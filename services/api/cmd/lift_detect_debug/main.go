@@ -84,14 +84,9 @@ func tracePts(rows []lifts.StreamPoint, cfg lifts.DetectorConfig, tStart, tEnd t
 				break
 			}
 		}
-		// Mark mountain mountain station case arrivals (top station at ~47.0000, 11.0000, alt>2700).
-		marker := ""
-		if math.Abs(endLat-47.0000) < 0.005 && math.Abs(endLng-11.0000) < 0.005 && endAlt > 2700 {
-			marker = " ★mountain station case"
-		}
-		fmt.Printf("  ride[%02d] start=%s dur=%ds asc=%.1f desc=%.1f conf=%s end=(%.4f,%.4f,%.0fm)%s\n",
+		fmt.Printf("  ride[%02d] start=%s dur=%ds asc=%.1f desc=%.1f conf=%s end=(%.4f,%.4f,%.0fm)\n",
 			i, r.StartedAt.Format("15:04:05"), r.DurationS, r.AscentM, r.DescentM, r.Confidence,
-			endLat, endLng, endAlt, marker)
+			endLat, endLng, endAlt)
 	}
 	if !tStart.IsZero() {
 		fmt.Println("\nTrace at indices in [start, end]:")
