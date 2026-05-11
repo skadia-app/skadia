@@ -47,6 +47,17 @@ func TestBuildStravaCSVSourceFileUsesCanonicalActivityTags(t *testing.T) {
 	}
 }
 
+func TestStravaActivityGearNameReadsLocalizedAndEnglishColumns(t *testing.T) {
+	germanHeader := map[string]int{"Ausrüstung": 1}
+	if got := stravaActivityGearName([]string{"Morning Ride", "Prototyp Trail 2020"}, germanHeader); got != "Prototyp Trail 2020" {
+		t.Fatalf("German gear name = %q, want Prototyp Trail 2020", got)
+	}
+	englishHeader := map[string]int{"Activity Gear": 0}
+	if got := stravaActivityGearName([]string{"Alpha RUN-Komfort 2011"}, englishHeader); got != "Alpha RUN-Komfort 2011" {
+		t.Fatalf("English gear name = %q, want Alpha RUN-Komfort 2011", got)
+	}
+}
+
 func TestBuildStravaCSVSourceFileHashIgnoresCanonicalSportMapping(t *testing.T) {
 	startedAt := time.Date(2026, 5, 3, 9, 8, 0, 0, time.UTC)
 	hdr := map[string]int{"Name": 0, "Activity ID": 1}
