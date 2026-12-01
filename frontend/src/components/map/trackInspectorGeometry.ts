@@ -165,6 +165,72 @@ export function computePreviewSide(
 }
 
 /**
+ * Computes clamped relative offsets for the adjacent desktop TrackPreviewCard
+ * wrapper so it stays inside safe container bounds both horizontally and
+ * vertically while preserving a hover bridge back to the list panel.
+ */
+export interface PreviewCardLayout {
+  side: 'right' | 'left'
+  wrapperLeft: number
+  topOffset: number
+  paddingLeft: number
+  paddingRight: number
+}
+
+export function computePreviewCardLayout(
+  popoverPos: Point2D,
+  panelSize: Size2D,
+  previewSize: Size2D,
+  containerSize: Size2D,
+  gap = 8,
+  safeInsets?: SafeInsets,
+): PreviewCardLayout {
+  const ins = resolveInsets(safeInsets)
+  const side = computePreviewSide(
+    popoverPos.x,
+    panelSize.width,
+    previewSize.width,
+    containerSize.width,
+    gap,
+    Math.max(ins.left, ins.right),
+  )
+
+  const minX = ins.left
+  const maxX = Math.max(minX, containerSize.width - ins.right - previewSize.width)
+
+  let previewX: number
+  let wrapperLeft: number
+  let paddingLeft = 0
+  let paddingRight = 0
+
+  if (side === 'right') {
+    const idealX = popoverPos.x + panelSize.width + gap
+    previewX = Math.min(Math.max(idealX, minX), maxX)
+    const relX = previewX - popoverPos.x
+    wrapperLeft = Math.min(panelSize.width, relX)
+    paddingLeft = Math.max(0, relX - panelSize.width)
+  } else {
+    const idealX = popoverPos.x - gap - previewSize.width
+    previewX = Math.min(Math.max(idealX, minX), maxX)
+    const relX = previewX - popoverPos.x
+    wrapperLeft = relX
+    paddingRight = Math.max(0, -(relX + previewSize.width))
+  }
+
+  const minY = ins.top
+  const maxY = Math.max(minY, containerSize.height - ins.bottom - previewSize.height)
+  const clampedY = Math.min(Math.max(popoverPos.y, minY), maxY)
+
+  return {
+    side,
+    wrapperLeft,
+    topOffset: clampedY - popoverPos.y,
+    paddingLeft,
+    paddingRight,
+  }
+}
+
+/**
  * Returns true only when pointer down and up points are within the click drag
  * threshold so map panning never triggers a track inspection click.
  */

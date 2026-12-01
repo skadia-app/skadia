@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   clampPopoverPosition,
   computeInitialPopoverPosition,
+  computePreviewCardLayout,
   computePreviewSide,
   extractUniqueHitActivityIds,
   isClickWithinDragThreshold,
@@ -130,5 +131,55 @@ describe('isClickWithinDragThreshold', () => {
     expect(isClickWithinDragThreshold({ x: 100, y: 100 }, { x: 100, y: 100 }, 5)).toBe(true)
     expect(isClickWithinDragThreshold({ x: 100, y: 100 }, { x: 103, y: 104 }, 5)).toBe(true) // dist = 5
     expect(isClickWithinDragThreshold({ x: 100, y: 100 }, { x: 104, y: 104 }, 5)).toBe(false) // dist ~5.66
+  })
+})
+
+describe('computePreviewCardLayout', () => {
+  const insets = { top: 64, right: 16, bottom: 56, left: 16 }
+
+  it('clamps preview vertically upward when lower-half click places short list near bottom', () => {
+    const layout = computePreviewCardLayout(
+      { x: 120, y: 500 },
+      { width: 296, height: 140 },
+      { width: 296, height: 340 },
+      { width: 1000, height: 700 },
+      8,
+      insets,
+    )
+    expect(layout.side).toBe('right')
+    expect(layout.wrapperLeft).toBe(296)
+    expect(layout.paddingLeft).toBe(8)
+    // Max allowed Y = 700 - 56 - 340 = 304 -> topOffset = 304 - 500 = -196
+    expect(layout.topOffset).toBe(-196)
+  })
+
+  it('clamps preview horizontally inside mid-width container without clipping', () => {
+    const leftLayout = computePreviewCardLayout(
+      { x: 200, y: 100 },
+      { width: 296, height: 220 },
+      { width: 296, height: 300 },
+      { width: 680, height: 700 },
+      8,
+      insets,
+    )
+    // Left space (176) > right space (160) -> left side, clamped to minX = 16 -> relX = -184
+    expect(leftLayout.side).toBe('left')
+    expect(leftLayout.wrapperLeft).toBe(-184)
+    expect(leftLayout.paddingRight).toBe(0)
+    expect(leftLayout.topOffset).toBe(0)
+
+    const rightLayout = computePreviewCardLayout(
+      { x: 180, y: 100 },
+      { width: 296, height: 220 },
+      { width: 296, height: 300 },
+      { width: 680, height: 700 },
+      8,
+      insets,
+    )
+    // Right space (180) > left space (156) -> right side, clamped to maxX = 368 -> relX = 188
+    expect(rightLayout.side).toBe('right')
+    expect(rightLayout.wrapperLeft).toBe(188)
+    expect(rightLayout.paddingLeft).toBe(0)
+    expect(rightLayout.topOffset).toBe(0)
   })
 })

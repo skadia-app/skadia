@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -30,7 +31,17 @@ func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxTrackPreviewBodyBytes)
 
 	var req model.TrackPreviewsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(&req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body exceeds 64 KiB limit", r.URL.Path)
+			return
+		}
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body exceeds 64 KiB limit", r.URL.Path)
 			return
@@ -47,13 +58,8 @@ func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.ActivityIDs) > maxTrackPreviewActivityIDs {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids exceeds maximum of 500", r.URL.Path)
-		return
-	}
-
-	seen := make(map[string]struct{}, len(req.ActivityIDs))
-	deduped := make([]string, 0, len(req.ActivityIDs))
+	seen := make(map[string]struct{}, min(len(req.ActivityIDs), maxTrackPreviewActivityIDs))
+	deduped := make([]string, 0, min(len(req.ActivityIDs), maxTrackPreviewActivityIDs))
 	for _, raw := range req.ActivityIDs {
 		parsed, err := uuid.Parse(raw)
 		if err != nil {
@@ -66,6 +72,10 @@ func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[canon] = struct{}{}
 		deduped = append(deduped, canon)
+		if len(deduped) > maxTrackPreviewActivityIDs {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids exceeds maximum of 500 unique IDs", r.URL.Path)
+			return
+		}
 	}
 
 	limit := req.Limit

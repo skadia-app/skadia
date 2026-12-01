@@ -125,6 +125,27 @@ func TestGetTrackPreviews_Validation(t *testing.T) {
 			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
 		}
 	})
+
+	t.Run("trailing JSON garbage returns 400", func(t *testing.T) {
+		rr := doTrackPreviewsRequest(t, h, userID, []byte(`{"activity_ids":[]}garbage`))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
+	t.Run("more than 500 raw IDs that deduplicate to <= 500 succeeds", func(t *testing.T) {
+		dup := uuid.NewString()
+		ids := make([]string, 550)
+		for i := range ids {
+			ids[i] = dup
+		}
+		rr := doTrackPreviewsJSON(t, h, userID, model.TrackPreviewsRequest{
+			ActivityIDs: ids,
+		})
+		if rr.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
 }
 
 func TestGetTrackPreviews_LimitClampingAndDeduplication(t *testing.T) {

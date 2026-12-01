@@ -334,4 +334,110 @@ describe('TrackInspectorPopover', () => {
     fireEvent.keyDown(window, { key: 'ArrowUp' })
     expect(props.onActiveActivityChange).toHaveBeenLastCalledWith('k1')
   })
+
+  it('suppresses Escape and ArrowDown when suspendKeyboard is true or an aria-modal dialog is open', () => {
+    const itemA = makeItem({ id: 's1', title: 'S1', display_title: 'S1' })
+    const itemB = makeItem({ id: 's2', title: 'S2', display_title: 'S2' })
+    const { props } = renderPopover({
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+      suspendKeyboard: true,
+    })
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    expect(props.onClose).not.toHaveBeenCalled()
+    expect(props.onActiveActivityChange).not.toHaveBeenCalledWith('s1')
+
+    // Also verify aria-modal="true" DOM guard when suspendKeyboard is false.
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(modal)
+    try {
+      const { props: props2 } = renderPopover({
+        items: [itemA, itemB],
+        total: 2,
+        initialHitCount: 2,
+        suspendKeyboard: false,
+      })
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(props2.onClose).not.toHaveBeenCalled()
+    } finally {
+      modal.remove()
+    }
+  })
+
+  it('stops ArrowDown propagation in capture phase and scrolls newly pinned row into view', () => {
+    const itemA = makeItem({ id: 'cap1', title: 'Cap 1', display_title: 'Cap 1' })
+    const itemB = makeItem({ id: 'cap2', title: 'Cap 2', display_title: 'Cap 2' })
+    renderPopover({
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+    })
+
+    const row1 = screen.getByTestId('track-inspector-row-cap1')
+    const scrollSpy = vi.fn()
+    row1.scrollIntoView = scrollSpy
+
+    const canvas = document.createElement('div')
+    canvas.tabIndex = 0
+    document.body.appendChild(canvas)
+    const canvasKeyDown = vi.fn()
+    canvas.addEventListener('keydown', canvasKeyDown)
+    try {
+      canvas.focus()
+      fireEvent.keyDown(canvas, { key: 'ArrowDown' })
+      expect(canvasKeyDown).not.toHaveBeenCalled()
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
+    } finally {
+      canvas.remove()
+    }
+  })
+
+  it('renders inline load error alert when Load more pagination fails', () => {
+    const itemA = makeItem({ id: 'e1', title: 'Err 1', display_title: 'Err 1' })
+    renderPopover({
+      items: [itemA],
+      total: 3,
+      initialHitCount: 3,
+      loading: false,
+      loadingMore: false,
+      error: 'network error',
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Aktivitäten konnten nicht geladen werden')
+    expect(screen.getByRole('button', { name: 'Weitere laden (1/3)' })).toBeInTheDocument()
+  })
+
+  it('resets pinned selection when inspectionKey changes at the same anchorPoint', () => {
+    const itemA = makeItem({ id: 'r1', title: 'R1', display_title: 'R1' })
+    const itemB = makeItem({ id: 'r2', title: 'R2', display_title: 'R2' })
+    const { rerender, props } = renderPopover({
+      anchorPoint: { x: 200, y: 200 },
+      inspectionKey: 1,
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+    })
+
+    fireEvent.click(screen.getByTestId('track-inspector-row-r1'))
+    expect(screen.getByLabelText('Auswahl fixiert')).toBeInTheDocument()
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <MemoryRouter>
+            <TrackInspectorPopover {...props} inspectionKey={2} />
+          </MemoryRouter>
+        </I18nextProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.queryByLabelText('Auswahl fixiert')).not.toBeInTheDocument()
+    expect(props.onActiveActivityChange).toHaveBeenLastCalledWith(null)
+  })
 })

@@ -7,7 +7,7 @@ import { SportIcon } from '@/components/SportIcon'
 import {
   clampPopoverPosition,
   computeInitialPopoverPosition,
-  computePreviewSide,
+  computePreviewCardLayout,
   type Point2D,
   type SafeInsets,
   type Size2D,
@@ -20,15 +20,16 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 export interface TrackInspectorPopoverProps {
   anchorPoint: Point2D
+  inspectionKey?: number
   containerRef: React.RefObject<HTMLDivElement | null>
   items: TrackPreviewItem[]
   total: number
   initialHitCount: number
   truncated: boolean
-  totalUniqueCount?: number
   loading: boolean
   loadingMore?: boolean
   error: string | null
+  suspendKeyboard?: boolean
   getSportColor?: (sportType: string) => string
   onActiveActivityChange: (activityId: string | null) => void
   onZoomToTrack: (bbox: [number, number, number, number]) => void
@@ -56,15 +57,16 @@ function getFallbackContainerSize(): Size2D {
  */
 export function TrackInspectorPopover({
   anchorPoint,
+  inspectionKey,
   containerRef,
   items,
   total,
   initialHitCount,
   truncated,
-  totalUniqueCount: _totalUniqueCount,
   loading,
   loadingMore = false,
   error,
+  suspendKeyboard = false,
   getSportColor = sportColor,
   onActiveActivityChange,
   onZoomToTrack,
@@ -76,12 +78,16 @@ export function TrackInspectorPopover({
   const unitFormatters = useUnitFormatters()
 
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const previewCardWrapRef = useRef<HTMLDivElement | null>(null)
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const [position, setPosition] = useState<Point2D>({ x: SAFE_INSETS.left ?? 16, y: SAFE_INSETS.top ?? 64 })
   const positionRef = useRef<Point2D>(position)
   positionRef.current = position
 
+  const [containerSizeState, setContainerSizeState] = useState<Size2D>(getFallbackContainerSize)
   const [containerWidth, setContainerWidth] = useState<number>(0)
   const [panelWidth, setPanelWidth] = useState<number>(DEFAULT_PANEL_SIZE.width)
+  const [previewHeight, setPreviewHeight] = useState<number>(DEFAULT_PANEL_SIZE.height)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [pinnedId, setPinnedId] = useState<string | null>(null)
 
@@ -133,17 +139,18 @@ export function TrackInspectorPopover({
     }, HOVER_LEAVE_DELAY_MS)
   }, [cancelHoverClear])
 
-  // Initialize position and clear selection state whenever the click anchor changes.
+  // Initialize position and clear selection state whenever the click anchor or inspectionKey changes.
   useLayoutEffect(() => {
     cancelHoverClear()
     setHoveredId(null)
     setPinnedId(null)
 
     const { rawContainerWidth, containerSize, panelSize } = measureSizes()
+    setContainerSizeState(containerSize)
     setContainerWidth(rawContainerWidth)
     setPanelWidth(panelSize.width)
     setPosition(computeInitialPopoverPosition(anchorPoint, containerSize, panelSize, SAFE_INSETS))
-  }, [anchorPoint.x, anchorPoint.y, cancelHoverClear, measureSizes])
+  }, [anchorPoint.x, anchorPoint.y, inspectionKey, cancelHoverClear, measureSizes])
 
   // Re-clamp position and track container/panel dimensions across resizes.
   useEffect(() => {
@@ -161,13 +168,20 @@ export function TrackInspectorPopover({
       }
 
       const { rawContainerWidth, containerSize, panelSize } = measureSizes(fallbackFromEntry)
+      setContainerSizeState(containerSize)
       setContainerWidth(rawContainerWidth)
       setPanelWidth(panelSize.width)
       setPosition(prev => clampPopoverPosition(prev, containerSize, panelSize, SAFE_INSETS))
+
+      const previewRect = previewCardWrapRef.current?.getBoundingClientRect()
+      if (previewRect && previewRect.height > 0) {
+        setPreviewHeight(previewRect.height)
+      }
     })
 
     if (containerRef.current) observer.observe(containerRef.current)
     if (panelRef.current) observer.observe(panelRef.current)
+    if (previewCardWrapRef.current) observer.observe(previewCardWrapRef.current)
 
     return () => observer.disconnect()
   }, [containerRef, measureSizes])
@@ -263,9 +277,30 @@ export function TrackInspectorPopover({
     }
   }, [activeActivityId, isInitialSingleHitLoading])
 
-  // Keyboard navigation: Escape closes, ArrowUp/ArrowDown steps pinned selection.
+  // Measure active preview card height (including async image load) for vertical edge clamping.
+  useLayoutEffect(() => {
+    if (isNarrow || !activePreviewItem) return
+    const el = previewCardWrapRef.current
+    if (!el) return
+    const updateHeight = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect && rect.height > 0) {
+        setPreviewHeight(rect.height)
+      }
+    }
+    updateHeight()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(updateHeight)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [isNarrow, activePreviewItem])
+
+  // Keyboard navigation (capture phase so MapLibre canvas does not pan/pitch on Arrow keys).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || suspendKeyboard) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -279,12 +314,14 @@ export function TrackInspectorPopover({
 
       if (e.key === 'Escape') {
         e.preventDefault()
+        e.stopPropagation()
         onCloseRef.current()
         return
       }
 
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isSingleHit && items.length > 0) {
         e.preventDefault()
+        e.stopPropagation()
         const currentId = pinnedId ?? (!isNarrow ? hoveredId : null)
         const currentIdx = currentId ? items.findIndex(item => item.id === currentId) : -1
         let nextIdx: number
@@ -293,13 +330,18 @@ export function TrackInspectorPopover({
         } else {
           nextIdx = currentIdx < 0 ? items.length - 1 : Math.max(currentIdx - 1, 0)
         }
-        setPinnedId(items[nextIdx].id)
+        const nextId = items[nextIdx].id
+        setPinnedId(nextId)
+        const rowEl = rowRefs.current.get(nextId)
+        if (rowEl && typeof rowEl.scrollIntoView === 'function') {
+          rowEl.scrollIntoView({ block: 'nearest' })
+        }
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isSingleHit, items, pinnedId, hoveredId, isNarrow])
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [isSingleHit, items, pinnedId, hoveredId, isNarrow, suspendKeyboard])
 
   const handleBackToList = useCallback(() => {
     cancelHoverClear()
@@ -307,14 +349,13 @@ export function TrackInspectorPopover({
     setHoveredId(null)
   }, [cancelHoverClear])
 
-  const effectiveContainerWidth = containerWidth > 0 ? containerWidth : getFallbackContainerSize().width
-  const previewSide = computePreviewSide(
-    position.x,
-    panelWidth,
-    PREVIEW_CARD_WIDTH,
-    effectiveContainerWidth,
+  const previewLayout = computePreviewCardLayout(
+    position,
+    { width: panelWidth, height: DEFAULT_PANEL_SIZE.height },
+    { width: PREVIEW_CARD_WIDTH, height: previewHeight },
+    containerSizeState,
     PREVIEW_GAP,
-    12,
+    SAFE_INSETS,
   )
 
   const displayCount = total > 0 ? total : initialHitCount
@@ -330,7 +371,7 @@ export function TrackInspectorPopover({
       role="dialog"
       aria-label={t('map.trackInspector.dialogLabel')}
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
-      className="absolute z-30 select-none"
+      className="absolute z-30"
     >
       {isSingleHitLoaded && (
         <TrackPreviewCard
@@ -389,7 +430,7 @@ export function TrackInspectorPopover({
       {!isSingleHit && (
         <div className="relative">
           <div className="w-[296px] max-w-[calc(100vw-24px)] rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/70">
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/70 select-none">
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
@@ -473,6 +514,10 @@ export function TrackInspectorPopover({
                   return (
                     <button
                       key={item.id}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(item.id, el)
+                        else rowRefs.current.delete(item.id)
+                      }}
                       type="button"
                       onClick={() => setPinnedId(item.id)}
                       onMouseEnter={
@@ -486,7 +531,7 @@ export function TrackInspectorPopover({
                       onMouseLeave={!isNarrow ? scheduleHoverClear : undefined}
                       aria-pressed={isPinned}
                       data-testid={`track-inspector-row-${item.id}`}
-                      className={`w-full text-left flex items-stretch gap-2.5 pr-3 py-2 cursor-pointer transition-colors ${
+                      className={`w-full text-left flex items-stretch gap-2.5 pr-3 py-2 cursor-pointer select-none transition-colors ${
                         isPinned
                           ? 'bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15'
                           : isHovered
@@ -538,6 +583,11 @@ export function TrackInspectorPopover({
 
             {showLoadMore && (
               <div className="border-t border-neutral-200/80 dark:border-neutral-800 p-2 bg-neutral-50/60 dark:bg-neutral-900/60">
+                {error && !loadingMore && (
+                  <p role="alert" className="text-xs text-red-600 dark:text-red-400 mb-1.5 text-center">
+                    {t('map.trackInspector.loadError')}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={onLoadMore}
@@ -556,16 +606,22 @@ export function TrackInspectorPopover({
               onMouseEnter={cancelHoverClear}
               onMouseLeave={scheduleHoverClear}
               data-testid="track-inspector-hover-bridge"
-              data-preview-side={previewSide}
-              className={`absolute top-0 z-10 ${
-                previewSide === 'right' ? 'left-full pl-2' : 'right-full pr-2'
-              }`}
+              data-preview-side={previewLayout.side}
+              style={{
+                left: `${previewLayout.wrapperLeft}px`,
+                top: `${previewLayout.topOffset}px`,
+                paddingLeft: previewLayout.paddingLeft > 0 ? `${previewLayout.paddingLeft}px` : undefined,
+                paddingRight: previewLayout.paddingRight > 0 ? `${previewLayout.paddingRight}px` : undefined,
+              }}
+              className="absolute z-10"
             >
-              <TrackPreviewCard
-                item={activePreviewItem}
-                getSportColor={getSportColor}
-                onZoomToTrack={onZoomToTrack}
-              />
+              <div ref={previewCardWrapRef}>
+                <TrackPreviewCard
+                  item={activePreviewItem}
+                  getSportColor={getSportColor}
+                  onZoomToTrack={onZoomToTrack}
+                />
+              </div>
             </div>
           )}
         </div>
