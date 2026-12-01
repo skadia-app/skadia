@@ -636,7 +636,10 @@ interface MultipartManifest {
 
 const webImportPartLimitBytes = 4 * 1024 * 1024 * 1024
 const accountDeletionConfirmation = 'ACCOUNT LÖSCHEN'
-type TranslationFn = (key: string, options?: Record<string, unknown>) => string
+interface TranslationFn {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
 
 export function formatDataImportProgressMessage(status: DataImportStatus, t: TranslationFn): string | null {
   const phaseName = status.phase_name ?? status.metadata?.phase_name

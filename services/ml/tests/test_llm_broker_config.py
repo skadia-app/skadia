@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import importlib
 
+import config
+
 
 def test_llm_broker_config_uses_roles_and_callback_secret(monkeypatch):
     monkeypatch.delenv("LLM_BASE_URL", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setenv("ML_CALLBACK_SECRET", "shared-secret")
     monkeypatch.delenv("ML_LLM_BROKER_TOKEN", raising=False)
-
-    import config
 
     cfg = importlib.reload(config)
 
@@ -31,8 +31,6 @@ def test_llm_broker_config_reads_callback_secret_file(monkeypatch, tmp_path):
     monkeypatch.delenv("ML_CALLBACK_SECRET", raising=False)
     monkeypatch.setenv("ML_CALLBACK_SECRET_FILE", str(secret_file))
 
-    import config
-
     cfg = importlib.reload(config)
 
     assert cfg.ML_LLM_BROKER_TOKEN == "file-secret"
@@ -42,8 +40,6 @@ def test_llm_broker_config_reads_callback_secret_file(monkeypatch, tmp_path):
 def test_role_statuses_do_not_contact_broker_without_token(monkeypatch):
     monkeypatch.delenv("ML_LLM_BROKER_TOKEN", raising=False)
     monkeypatch.delenv("ML_CALLBACK_SECRET", raising=False)
-
-    import config
 
     cfg = importlib.reload(config)
 
@@ -57,8 +53,6 @@ def test_role_statuses_do_not_contact_broker_without_token(monkeypatch):
 def test_llm_broker_readiness_degrades_for_configured_roles_without_token(monkeypatch):
     monkeypatch.delenv("ML_LLM_BROKER_TOKEN", raising=False)
     monkeypatch.delenv("ML_CALLBACK_SECRET", raising=False)
-
-    import config
 
     cfg = importlib.reload(config)
 
@@ -75,8 +69,6 @@ def test_llm_broker_readiness_degrades_for_configured_roles_without_token(monkey
 
 def test_llm_broker_readiness_degrades_when_configured_role_unavailable(monkeypatch):
     monkeypatch.setenv("ML_LLM_BROKER_TOKEN", "token")
-
-    import config
 
     cfg = importlib.reload(config)
     monkeypatch.setattr(cfg, "ML_LLM_ROLES", ("document_extract", "markdown_extract", "vision"))
@@ -98,8 +90,6 @@ def test_llm_broker_readiness_degrades_when_configured_role_unavailable(monkeypa
 
 
 def test_llm_broker_readiness_allows_explicitly_disabled_roles(monkeypatch):
-    import config
-
     cfg = importlib.reload(config)
     monkeypatch.setattr(cfg, "ML_LLM_ROLES", ("", "", ""))
 
@@ -110,8 +100,6 @@ def test_local_shadowfs_readiness_reports_missing_configured_path(monkeypatch, t
     monkeypatch.setenv("ML_SHADOWFS_BASE_PATH", str(tmp_path / "missing"))
     monkeypatch.delenv("LIBRARY_BASE_PATH", raising=False)
     monkeypatch.delenv("SHADOW_FS_BASE_PATH", raising=False)
-
-    import config
 
     cfg = importlib.reload(config)
 
@@ -126,8 +114,6 @@ def test_local_shadowfs_readiness_allows_unconfigured_mount(monkeypatch):
     monkeypatch.delenv("ML_SHADOWFS_BASE_PATH", raising=False)
     monkeypatch.delenv("LIBRARY_BASE_PATH", raising=False)
     monkeypatch.delenv("SHADOW_FS_BASE_PATH", raising=False)
-
-    import config
 
     cfg = importlib.reload(config)
 

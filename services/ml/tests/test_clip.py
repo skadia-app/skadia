@@ -13,7 +13,6 @@ import math
 import subprocess
 import sys
 import types
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -55,7 +54,7 @@ def _build_fake_torch():
     torch_mod = types.ModuleType("torch")
     torch_mod.Tensor = _FakeTensor
     torch_mod.no_grad = contextlib.nullcontext
-    torch_mod.from_numpy = lambda arr: _FakeTensor(arr)
+    torch_mod.from_numpy = _FakeTensor
 
     nn_mod = types.ModuleType("torch.nn")
     fn_mod = types.ModuleType("torch.nn.functional")
@@ -117,7 +116,7 @@ def test_extract_features_accepts_raw_tensor(clip_env):
 def test_extract_features_accepts_output_with_pooler_output(clip_env):
     clip, make_tensor = clip_env
     pooled = make_tensor([[3.0, 4.0]])
-    output = SimpleNamespace(last_hidden_state=make_tensor([[9.0, 9.0]]), pooler_output=pooled)
+    output = types.SimpleNamespace(last_hidden_state=make_tensor([[9.0, 9.0]]), pooler_output=pooled)
     assert clip._extract_features(output) is pooled
 
 
@@ -132,9 +131,9 @@ def test_extract_features_rejects_unknown_or_non_tensor_outputs(clip_env):
     clip, make_tensor = clip_env
     hidden = make_tensor([[9.0, 9.0]])
     with pytest.raises(TypeError, match="Unsupported SigLIP2 feature output type"):
-        clip._extract_features(SimpleNamespace(pooler_output=None))
+        clip._extract_features(types.SimpleNamespace(pooler_output=None))
     with pytest.raises(TypeError, match="Unsupported SigLIP2 feature output type"):
-        clip._extract_features(SimpleNamespace(pooler_output="not-a-tensor"))
+        clip._extract_features(types.SimpleNamespace(pooler_output="not-a-tensor"))
     with pytest.raises(TypeError, match="Unsupported SigLIP2 feature output type"):
         clip._extract_features((hidden, None))
 
@@ -146,10 +145,10 @@ async def test_embed_image_and_text_with_v5_pooled_output(clip_env, monkeypatch)
 
     class _FakeModel:
         def get_image_features(self, **kwargs):
-            return SimpleNamespace(last_hidden_state=make_tensor([[1.0, 0.0]]), pooler_output=pooled)
+            return types.SimpleNamespace(last_hidden_state=make_tensor([[1.0, 0.0]]), pooler_output=pooled)
 
         def get_text_features(self, **kwargs):
-            return SimpleNamespace(last_hidden_state=make_tensor([[0.0, 1.0]]), pooler_output=pooled)
+            return types.SimpleNamespace(last_hidden_state=make_tensor([[0.0, 1.0]]), pooler_output=pooled)
 
     def _fake_processor(**kwargs):
         return {"pixel_values": "stub"} if "images" in kwargs else {"input_ids": "stub"}
@@ -176,7 +175,7 @@ async def test_embed_video_bytes_with_v5_pooled_output(clip_env, monkeypatch):
 
     class _FakeModel:
         def get_image_features(self, **kwargs):
-            return SimpleNamespace(last_hidden_state=make_tensor([[1.0, 0.0]]), pooler_output=pooled)
+            return types.SimpleNamespace(last_hidden_state=make_tensor([[1.0, 0.0]]), pooler_output=pooled)
 
     def _fake_processor(**kwargs):
         return {"pixel_values": "stub"}
@@ -209,7 +208,7 @@ async def test_embed_video_bytes_falls_back_on_malformed_ffprobe_json(clip_env, 
 
     class _FakeModel:
         def get_image_features(self, **kwargs):
-            return SimpleNamespace(pooler_output=pooled)
+            return types.SimpleNamespace(pooler_output=pooled)
 
     async def _fake_get_clip():
         return _FakeModel(), lambda **kwargs: {"pixel_values": "stub"}

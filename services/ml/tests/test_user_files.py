@@ -102,7 +102,7 @@ async def test_download_s3_file_raises_retryable_error_on_client_failure(monkeyp
     monkeypatch.setenv("S3_SECRET_KEY", "secret")
     monkeypatch.delenv("S3_ACCESS_KEY_FILE", raising=False)
     monkeypatch.delenv("S3_SECRET_KEY_FILE", raising=False)
-    monkeypatch.setattr(user_files.aioboto3, "Session", lambda: _Session(), raising=False)
+    monkeypatch.setattr(user_files.aioboto3, "Session", _Session, raising=False)
 
     with pytest.raises(user_files.RetryableStorageReadError):
         await user_files.download_s3_user_file("bucket", "synthetic-photo.jpg", max_bytes=1024, label="photo")

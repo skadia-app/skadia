@@ -77,10 +77,10 @@ jobs:
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
       - name: Upload SARIF
-        # github/codeql-action v4.39.4 — pinned by SHA. Runs unconditionally so
+        # github/codeql-action v4.39.5 — pinned by SHA. Runs unconditionally so
         # findings reach the security tab even when zizmor exit was non-zero.
         if: always()
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934
         with:
           sarif_file: zizmor.sarif
           category: zizmor

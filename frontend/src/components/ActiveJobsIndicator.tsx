@@ -20,7 +20,12 @@ import {
 } from '@/lib/useEnrichmentProgress'
 import { getEnrichmentModuleLabel } from '@/lib/enrichmentModuleLabels'
 
-function formatElapsed(startedAt: string, t: (key: string, options?: Record<string, unknown>) => string): string {
+interface JobTranslator {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
+
+function formatElapsed(startedAt: string, t: JobTranslator): string {
   const diff = Date.now() - new Date(startedAt).getTime()
   const mins = Math.floor(diff / 60000)
   if (mins < 1) return t('jobs.elapsed.justStarted')

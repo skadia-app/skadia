@@ -57,10 +57,17 @@ updates:
       default-days: 7
     open-pull-requests-limit: 10
     groups:
+      i18next:
+        patterns: ["i18next", "react-i18next"]
       frontend-deps:
         patterns: ["*"]
         update-types: [minor, patch]
     labels: [dependencies, frontend]
+    ignore:
+      # TypeScript 7 removes the JS compiler AST API (ts.createSourceFile) used by
+      # frontend/src/i18n/hardcodedTextAudit.ts and catalogAudit.test.ts.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
 
   # GitHub Actions versions across all workflow files.
   # Keeps the SHA pins in `.github/workflows/*.yml` current — without this
@@ -74,6 +81,12 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies, actions]
+    groups:
+      # codeql-action sub-actions (init, analyze, upload-sarif) must move
+      # together; bumping one without the others fails CodeQL with a version mismatch.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   # Dockerfiles — base-image tag and digest updates.
   #

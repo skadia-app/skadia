@@ -18,13 +18,18 @@ const EXERCISE_LABEL_KEYS: Record<number, string> = {
   32: 'suspension', 33: 'kettlebell', 34: 'barbell', 35: 'dumbbell',
 }
 
-function exerciseLabel(categories: number[] | undefined, t: (key: string, options?: Record<string, unknown>) => string): string {
+interface StrengthSetTranslator {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
+
+function exerciseLabel(categories: number[] | undefined, t: StrengthSetTranslator): string {
   if (!categories?.length) return t('activityDetail.strengthSets.unknown')
   const key = EXERCISE_LABEL_KEYS[categories[0]]
   return key ? t(`activityDetail.strengthSets.exercises.${key}`) : t('activityDetail.strengthSets.exerciseNumber', { number: categories[0] })
 }
 
-function setTypeLabel(type: number | undefined, t: (key: string, options?: Record<string, unknown>) => string): string {
+function setTypeLabel(type: number | undefined, t: StrengthSetTranslator): string {
   if (type === 0) return t('activityDetail.strengthSets.workSet')
   if (type === 1) return t('activityDetail.strengthSets.rest')
   return t('activityDetail.strengthSets.typeNumber', { type: type ?? '?' })

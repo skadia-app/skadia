@@ -10,7 +10,7 @@ import {
   type SuggestRoutesTranslator,
 } from './suggest-routes'
 
-const t: SuggestRoutesTranslator = (key, options) => {
+const t: SuggestRoutesTranslator = (key: string, options?: Record<string, unknown>) => {
   if (key === 'routePlanner.summits.summary') {
     return `summits:${options?.count}`
   }
