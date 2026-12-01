@@ -1,0 +1,6 @@
+# Hash-pinned zizmor wheel/sdist hashes for .github/workflows/repo-hygiene.yml
+# (OpenSSF Scorecard Pinned-Dependencies). Verify against PyPI JSON API when bumping.
+zizmor==1.24.1 \
+    --hash=sha256:73083efc7a65e5a58f4439dd781cdcb0394b05a3750e664c7f7e414589dc49b1 \
+    --hash=sha256:9b0689c55854edb0f3e6430321a93ca0081d8e34028cdcb47b9504f8a8559c27 \
+    --hash=sha256:54ebb7a7061ebaa3a373126dcbafe970c9228fe274cfc40776a9714d2095b5e6

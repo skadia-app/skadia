@@ -12,7 +12,7 @@ aioboto3	aioboto3==15.5.0	15.5.0		not fetched
 neurokit2	neurokit2==0.3.0	0.3.0		not fetched
 tsfel	tsfel==0.3.0	0.3.0		not fetched
 ruptures	ruptures>=1.1.9			not fetched; requirement is not fully pinned
-sqlglot	sqlglot>=26.0			not fetched; requirement is not fully pinned
+sqlglot	sqlglot>=30.35.0			not fetched; requirement is not fully pinned
 python-json-logger	python-json-logger>=4.2.0,<5.0.0			not fetched; requirement is not fully pinned
 torch	torch>=2.10,<2.11			not fetched; requirement is not fully pinned
 transformers	transformers>=5.0.0,<6.0.0			not fetched; requirement is not fully pinned

@@ -1,20 +1,9 @@
 package	version	license	license_source	lock_path	resolved
 @adobe/css-tools	4.5.0	MIT	package-lock	node_modules/@adobe/css-tools	https://registry.npmjs.org/@adobe/css-tools/-/css-tools-4.5.0.tgz
-@asamuzakjp/css-color	5.1.11	MIT	package-lock	node_modules/@asamuzakjp/css-color	https://registry.npmjs.org/@asamuzakjp/css-color/-/css-color-5.1.11.tgz
-@asamuzakjp/dom-selector	7.1.1	MIT	package-lock	node_modules/@asamuzakjp/dom-selector	https://registry.npmjs.org/@asamuzakjp/dom-selector/-/dom-selector-7.1.1.tgz
-@asamuzakjp/generational-cache	1.0.1	MIT	package-lock	node_modules/@asamuzakjp/generational-cache	https://registry.npmjs.org/@asamuzakjp/generational-cache/-/generational-cache-1.0.1.tgz
-@asamuzakjp/nwsapi	2.3.9	MIT	package-lock	node_modules/@asamuzakjp/nwsapi	https://registry.npmjs.org/@asamuzakjp/nwsapi/-/nwsapi-2.3.9.tgz
 @babel/code-frame	7.29.7	MIT	package-lock	node_modules/@babel/code-frame	https://registry.npmjs.org/@babel/code-frame/-/code-frame-7.29.7.tgz
 @babel/helper-validator-identifier	7.29.7	MIT	package-lock	node_modules/@babel/helper-validator-identifier	https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-7.29.7.tgz
 @babel/runtime	7.29.14	MIT	package-lock	node_modules/@babel/runtime	https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.14.tgz
-@bramus/specificity	2.4.3	MIT	package-lock	node_modules/@bramus/specificity	https://registry.npmjs.org/@bramus/specificity/-/specificity-2.4.3.tgz
 @corvu/utils	0.4.2	MIT	package-lock	node_modules/@corvu/utils	https://registry.npmjs.org/@corvu/utils/-/utils-0.4.2.tgz
-@csstools/color-helpers	6.1.3	MIT-0	package-lock	node_modules/@csstools/color-helpers	https://registry.npmjs.org/@csstools/color-helpers/-/color-helpers-6.1.3.tgz
-@csstools/css-calc	3.4.4	MIT	package-lock	node_modules/@csstools/css-calc	https://registry.npmjs.org/@csstools/css-calc/-/css-calc-3.4.4.tgz
-@csstools/css-color-parser	4.2.8	MIT	package-lock	node_modules/@csstools/css-color-parser	https://registry.npmjs.org/@csstools/css-color-parser/-/css-color-parser-4.2.8.tgz
-@csstools/css-parser-algorithms	4.0.3	MIT	package-lock	node_modules/@csstools/css-parser-algorithms	https://registry.npmjs.org/@csstools/css-parser-algorithms/-/css-parser-algorithms-4.0.3.tgz
-@csstools/css-syntax-patches-for-csstree	1.1.17	MIT-0	package-lock	node_modules/@csstools/css-syntax-patches-for-csstree	https://registry.npmjs.org/@csstools/css-syntax-patches-for-csstree/-/css-syntax-patches-for-csstree-1.1.17.tgz
-@csstools/css-tokenizer	4.0.3	MIT	package-lock	node_modules/@csstools/css-tokenizer	https://registry.npmjs.org/@csstools/css-tokenizer/-/css-tokenizer-4.0.3.tgz
 @date-fns/tz	1.5.0	MIT	package-lock	node_modules/@date-fns/tz	https://registry.npmjs.org/@date-fns/tz/-/tz-1.5.0.tgz
 @exodus/bytes	1.16.0	MIT	package-lock	node_modules/@exodus/bytes	https://registry.npmjs.org/@exodus/bytes/-/bytes-1.16.0.tgz
 @floating-ui/core	1.8.0	MIT	package-lock	node_modules/@floating-ui/core	https://registry.npmjs.org/@floating-ui/core/-/core-1.8.0.tgz
@@ -300,6 +289,8 @@ aria-hidden	1.2.6	MIT	package-lock	node_modules/aria-hidden	https://registry.npm
 aria-query	5.3.0	Apache-2.0	package-lock	node_modules/aria-query	https://registry.npmjs.org/aria-query/-/aria-query-5.3.0.tgz
 assertion-error	2.0.1	MIT	package-lock	node_modules/assertion-error	https://registry.npmjs.org/assertion-error/-/assertion-error-2.0.1.tgz
 bail	2.0.2	MIT	package-lock	node_modules/bail	https://registry.npmjs.org/bail/-/bail-2.0.2.tgz
+bcp-47	2.1.2	MIT	package-lock	node_modules/bcp-47	https://registry.npmjs.org/bcp-47/-/bcp-47-2.1.2.tgz
+bcp-47-match	2.0.3	MIT	package-lock	node_modules/bcp-47-match	https://registry.npmjs.org/bcp-47-match/-/bcp-47-match-2.0.3.tgz
 bidi-js	1.1.0	MIT	package-lock	node_modules/bidi-js	https://registry.npmjs.org/bidi-js/-/bidi-js-1.1.0.tgz
 call-bind	1.0.9	MIT	package-lock	node_modules/call-bind	https://registry.npmjs.org/call-bind/-/call-bind-1.0.9.tgz
 call-bind-apply-helpers	1.0.2	MIT	package-lock	node_modules/call-bind-apply-helpers	https://registry.npmjs.org/call-bind-apply-helpers/-/call-bind-apply-helpers-1.0.2.tgz
@@ -317,13 +308,12 @@ concaveman	2.0.0	ISC	package-lock	node_modules/concaveman	https://registry.npmjs
 rbush	4.0.1	MIT	package-lock	node_modules/concaveman/node_modules/rbush	https://registry.npmjs.org/rbush/-/rbush-4.0.1.tgz
 cookie	1.1.1	MIT	package-lock	node_modules/cookie	https://registry.npmjs.org/cookie/-/cookie-1.1.1.tgz
 copy-anything	4.1.5	MIT	package-lock	node_modules/copy-anything	https://registry.npmjs.org/copy-anything/-/copy-anything-4.1.5.tgz
-css-tree	3.2.1	MIT	package-lock	node_modules/css-tree	https://registry.npmjs.org/css-tree/-/css-tree-3.2.1.tgz
 css.escape	1.5.1	MIT	package-lock	node_modules/css.escape	https://registry.npmjs.org/css.escape/-/css.escape-1.5.1.tgz
 csstype	3.2.4	MIT	package-lock	node_modules/csstype	https://registry.npmjs.org/csstype/-/csstype-3.2.4.tgz
 d3-array	1.2.4	BSD-3-Clause	package-lock	node_modules/d3-array	https://registry.npmjs.org/d3-array/-/d3-array-1.2.4.tgz
 d3-geo	1.7.1	BSD-3-Clause	package-lock	node_modules/d3-geo	https://registry.npmjs.org/d3-geo/-/d3-geo-1.7.1.tgz
 d3-voronoi	1.1.2	BSD-3-Clause	package-lock	node_modules/d3-voronoi	https://registry.npmjs.org/d3-voronoi/-/d3-voronoi-1.1.2.tgz
-data-urls	7.0.0	MIT	package-lock	node_modules/data-urls	https://registry.npmjs.org/data-urls/-/data-urls-7.0.0.tgz
+data-urls	8.0.0	MIT	package-lock	node_modules/data-urls	https://registry.npmjs.org/data-urls/-/data-urls-8.0.0.tgz
 date-fns	4.4.0	MIT	package-lock	node_modules/date-fns	https://registry.npmjs.org/date-fns/-/date-fns-4.4.0.tgz
 debug	4.4.3	MIT	package-lock	node_modules/debug	https://registry.npmjs.org/debug/-/debug-4.4.3.tgz
 decimal.js	10.6.0	MIT	package-lock	node_modules/decimal.js	https://registry.npmjs.org/decimal.js/-/decimal.js-10.6.0.tgz
@@ -377,7 +367,7 @@ hasown	2.0.4	MIT	package-lock	node_modules/hasown	https://registry.npmjs.org/has
 hast-util-to-jsx-runtime	2.3.7	MIT	package-lock	node_modules/hast-util-to-jsx-runtime	https://registry.npmjs.org/hast-util-to-jsx-runtime/-/hast-util-to-jsx-runtime-2.3.7.tgz
 hast-util-whitespace	3.0.0	MIT	package-lock	node_modules/hast-util-whitespace	https://registry.npmjs.org/hast-util-whitespace/-/hast-util-whitespace-3.0.0.tgz
 hat	0.0.3	MIT/X11	package-lock	node_modules/hat	https://registry.npmjs.org/hat/-/hat-0.0.3.tgz
-html-encoding-sniffer	6.0.0	MIT	package-lock	node_modules/html-encoding-sniffer	https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-6.0.0.tgz
+html-encoding-sniffer	7.0.0	MIT	package-lock	node_modules/html-encoding-sniffer	https://registry.npmjs.org/html-encoding-sniffer/-/html-encoding-sniffer-7.0.0.tgz
 html-parse-stringify	4.0.1	MIT	package-lock	node_modules/html-parse-stringify	https://registry.npmjs.org/html-parse-stringify/-/html-parse-stringify-4.0.1.tgz
 html-url-attributes	3.0.1	MIT	package-lock	node_modules/html-url-attributes	https://registry.npmjs.org/html-url-attributes/-/html-url-attributes-3.0.1.tgz
 i18next	27.2.10	MIT	package-lock	node_modules/i18next	https://registry.npmjs.org/i18next/-/i18next-27.2.10.tgz
@@ -397,7 +387,7 @@ is-regex	1.2.1	MIT	package-lock	node_modules/is-regex	https://registry.npmjs.org
 isexe	2.0.0	ISC	package-lock	node_modules/isexe	https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz
 jiti	2.7.0	MIT	package-lock	node_modules/jiti	https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz
 js-tokens	4.0.0	MIT	package-lock	node_modules/js-tokens	https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz
-jsdom	29.1.1	MIT	package-lock	node_modules/jsdom	https://registry.npmjs.org/jsdom/-/jsdom-29.1.1.tgz
+jsdom	31.0.1	MIT	package-lock	node_modules/jsdom	https://registry.npmjs.org/jsdom/-/jsdom-31.0.1.tgz
 lru-cache	11.5.3	BlueOak-1.0.0	package-lock	node_modules/jsdom/node_modules/lru-cache	https://registry.npmjs.org/lru-cache/-/lru-cache-11.5.3.tgz
 json-stringify-pretty-compact	4.0.0	MIT	package-lock	node_modules/json-stringify-pretty-compact	https://registry.npmjs.org/json-stringify-pretty-compact/-/json-stringify-pretty-compact-4.0.0.tgz
 kdbush	4.1.0	ISC	package-lock	node_modules/kdbush	https://registry.npmjs.org/kdbush/-/kdbush-4.1.0.tgz
@@ -454,7 +444,6 @@ mdast-util-phrasing	4.1.0	MIT	package-lock	node_modules/mdast-util-phrasing	http
 mdast-util-to-hast	13.2.2	MIT	package-lock	node_modules/mdast-util-to-hast	https://registry.npmjs.org/mdast-util-to-hast/-/mdast-util-to-hast-13.2.2.tgz
 mdast-util-to-markdown	2.2.4	MIT	package-lock	node_modules/mdast-util-to-markdown	https://registry.npmjs.org/mdast-util-to-markdown/-/mdast-util-to-markdown-2.2.4.tgz
 mdast-util-to-string	4.0.0	MIT	package-lock	node_modules/mdast-util-to-string	https://registry.npmjs.org/mdast-util-to-string/-/mdast-util-to-string-4.0.0.tgz
-mdn-data	2.27.1	CC0-1.0	package-lock	node_modules/mdn-data	https://registry.npmjs.org/mdn-data/-/mdn-data-2.27.1.tgz
 merge-refs	2.0.1	MIT	package-lock	node_modules/merge-refs	https://registry.npmjs.org/merge-refs/-/merge-refs-2.0.1.tgz
 micromark	4.0.3	MIT	package-lock	node_modules/micromark	https://registry.npmjs.org/micromark/-/micromark-4.0.3.tgz
 micromark-core-commonmark	2.0.4	MIT	package-lock	node_modules/micromark-core-commonmark	https://registry.npmjs.org/micromark-core-commonmark/-/micromark-core-commonmark-2.0.4.tgz
@@ -500,6 +489,7 @@ obug	3.0.0	MIT	package-lock	node_modules/obug	https://registry.npmjs.org/obug/-/
 parse-entities	4.0.2	MIT	package-lock	node_modules/parse-entities	https://registry.npmjs.org/parse-entities/-/parse-entities-4.0.2.tgz
 @types/unist	2.0.11	MIT	package-lock	node_modules/parse-entities/node_modules/@types/unist	https://registry.npmjs.org/@types/unist/-/unist-2.0.11.tgz
 parse5	8.1.1	MIT	package-lock	node_modules/parse5	https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz
+parse5-parser-stream	8.1.1	MIT	package-lock	node_modules/parse5-parser-stream	https://registry.npmjs.org/parse5-parser-stream/-/parse5-parser-stream-8.1.1.tgz
 pbf	5.2.0	BSD-3-Clause	package-lock	node_modules/pbf	https://registry.npmjs.org/pbf/-/pbf-5.2.0.tgz
 pdfjs-dist	6.5.438	Apache-2.0	package-lock	node_modules/pdfjs-dist	https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
 picocolors	1.1.1	ISC	package-lock	node_modules/picocolors	https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz
@@ -559,7 +549,6 @@ strip-indent	3.0.0	MIT	package-lock	node_modules/strip-indent	https://registry.n
 style-to-object	2.0.2	MIT	package-lock	node_modules/style-to-object	https://registry.npmjs.org/style-to-object/-/style-to-object-2.0.2.tgz
 supercluster	8.0.1	ISC	package-lock	node_modules/supercluster	https://registry.npmjs.org/supercluster/-/supercluster-8.0.1.tgz
 superjson	2.2.7	MIT	package-lock	node_modules/superjson	https://registry.npmjs.org/superjson/-/superjson-2.2.7.tgz
-symbol-tree	3.2.4	MIT	package-lock	node_modules/symbol-tree	https://registry.npmjs.org/symbol-tree/-/symbol-tree-3.2.4.tgz
 tailwind-merge	3.7.1	MIT	package-lock	node_modules/tailwind-merge	https://registry.npmjs.org/tailwind-merge/-/tailwind-merge-3.7.1.tgz
 tailwindcss	4.3.5	MIT	package-lock	node_modules/tailwindcss	https://registry.npmjs.org/tailwindcss/-/tailwindcss-4.3.5.tgz
 tapable	2.3.4	MIT	package-lock	node_modules/tapable	https://registry.npmjs.org/tapable/-/tapable-2.3.4.tgz
@@ -573,13 +562,13 @@ tldts-core	7.5.5	MIT	package-lock	node_modules/tldts-core	https://registry.npmjs
 topojson-client	3.1.0	ISC	package-lock	node_modules/topojson-client	https://registry.npmjs.org/topojson-client/-/topojson-client-3.1.0.tgz
 topojson-server	3.0.1	ISC	package-lock	node_modules/topojson-server	https://registry.npmjs.org/topojson-server/-/topojson-server-3.0.1.tgz
 tough-cookie	6.1.0	BSD-3-Clause	package-lock	node_modules/tough-cookie	https://registry.npmjs.org/tough-cookie/-/tough-cookie-6.1.0.tgz
-tr46	6.0.0	MIT	package-lock	node_modules/tr46	https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz
+tr46	7.0.0	MIT	package-lock	node_modules/tr46	https://registry.npmjs.org/tr46/-/tr46-7.0.0.tgz
 trim-lines	3.0.1	MIT	package-lock	node_modules/trim-lines	https://registry.npmjs.org/trim-lines/-/trim-lines-3.0.1.tgz
 trough	2.2.0	MIT	package-lock	node_modules/trough	https://registry.npmjs.org/trough/-/trough-2.2.0.tgz
 tslib	2.9.1	0BSD	package-lock	node_modules/tslib	https://registry.npmjs.org/tslib/-/tslib-2.9.1.tgz
 turf-jsts	1.2.3	(EDL-1.0 OR EPL-1.0)	package-lock	node_modules/turf-jsts	https://registry.npmjs.org/turf-jsts/-/turf-jsts-1.2.3.tgz
 typescript	6.0.3	Apache-2.0	package-lock	node_modules/typescript	https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz
-undici	7.30.2	MIT	package-lock	node_modules/undici	https://registry.npmjs.org/undici/-/undici-7.30.2.tgz
+undici	8.13.1	MIT	package-lock	node_modules/undici	https://registry.npmjs.org/undici/-/undici-8.13.1.tgz
 undici-types	8.9.0	MIT	package-lock	node_modules/undici-types	https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz
 unified	11.0.5	MIT	package-lock	node_modules/unified	https://registry.npmjs.org/unified/-/unified-11.0.5.tgz
 unist-util-is	6.0.1	MIT	package-lock	node_modules/unist-util-is	https://registry.npmjs.org/unist-util-is/-/unist-util-is-6.0.1.tgz
@@ -589,7 +578,6 @@ unist-util-visit	5.2.0	MIT	package-lock	node_modules/unist-util-visit	https://re
 unist-util-visit-parents	6.1.0	MIT	package-lock	node_modules/unist-util-visit-parents	https://registry.npmjs.org/unist-util-visit-parents/-/unist-util-visit-parents-6.1.0.tgz
 use-callback-ref	1.3.3	MIT	package-lock	node_modules/use-callback-ref	https://registry.npmjs.org/use-callback-ref/-/use-callback-ref-1.3.3.tgz
 use-sidecar	1.1.3	MIT	package-lock	node_modules/use-sidecar	https://registry.npmjs.org/use-sidecar/-/use-sidecar-1.1.3.tgz
-use-sync-external-store	1.7.0	MIT	package-lock	node_modules/use-sync-external-store	https://registry.npmjs.org/use-sync-external-store/-/use-sync-external-store-1.7.0.tgz
 util-deprecate	1.0.2	MIT	package-lock	node_modules/util-deprecate	https://registry.npmjs.org/util-deprecate/-/util-deprecate-1.0.2.tgz
 vfile	6.0.3	MIT	package-lock	node_modules/vfile	https://registry.npmjs.org/vfile/-/vfile-6.0.3.tgz
 vfile-message	4.0.4	MIT	package-lock	node_modules/vfile-message	https://registry.npmjs.org/vfile-message/-/vfile-message-4.0.4.tgz
@@ -599,12 +587,12 @@ vt-pbf	3.1.3	MIT	package-lock	node_modules/vt-pbf	https://registry.npmjs.org/vt-
 @mapbox/point-geometry	0.1.0	ISC	package-lock	node_modules/vt-pbf/node_modules/@mapbox/point-geometry	https://registry.npmjs.org/@mapbox/point-geometry/-/point-geometry-0.1.0.tgz
 @mapbox/vector-tile	1.3.1	BSD-3-Clause	package-lock	node_modules/vt-pbf/node_modules/@mapbox/vector-tile	https://registry.npmjs.org/@mapbox/vector-tile/-/vector-tile-1.3.1.tgz
 pbf	3.3.0	BSD-3-Clause	package-lock	node_modules/vt-pbf/node_modules/pbf	https://registry.npmjs.org/pbf/-/pbf-3.3.0.tgz
-w3c-xmlserializer	5.0.0	MIT	package-lock	node_modules/w3c-xmlserializer	https://registry.npmjs.org/w3c-xmlserializer/-/w3c-xmlserializer-5.0.0.tgz
+w3c-xmlserializer	6.0.0	MIT	package-lock	node_modules/w3c-xmlserializer	https://registry.npmjs.org/w3c-xmlserializer/-/w3c-xmlserializer-6.0.0.tgz
 warning	4.0.3	MIT	package-lock	node_modules/warning	https://registry.npmjs.org/warning/-/warning-4.0.3.tgz
 webidl-conversions	8.0.1	BSD-2-Clause	package-lock	node_modules/webidl-conversions	https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz
 wgs84	0.0.0	BSD-2-Clause	package-lock	node_modules/wgs84	https://registry.npmjs.org/wgs84/-/wgs84-0.0.0.tgz
 whatwg-mimetype	5.0.0	MIT	package-lock	node_modules/whatwg-mimetype	https://registry.npmjs.org/whatwg-mimetype/-/whatwg-mimetype-5.0.0.tgz
-whatwg-url	16.0.1	MIT	package-lock	node_modules/whatwg-url	https://registry.npmjs.org/whatwg-url/-/whatwg-url-16.0.1.tgz
+whatwg-url	17.3.0	MIT	package-lock	node_modules/whatwg-url	https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.3.0.tgz
 which	1.3.1	ISC	package-lock	node_modules/which	https://registry.npmjs.org/which/-/which-1.3.1.tgz
 why-is-node-running	3.2.1	MIT	package-lock	node_modules/why-is-node-running	https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-3.2.1.tgz
 xml-name-validator	5.0.0	Apache-2.0	package-lock	node_modules/xml-name-validator	https://registry.npmjs.org/xml-name-validator/-/xml-name-validator-5.0.0.tgz
