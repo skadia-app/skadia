@@ -24,6 +24,7 @@ search box:
 - `Repo Hygiene / test-db safety guard`
 - `Tests / Go`
 - `Tests / Frontend`
+- `Tests / ML`
 - `Tests / Migrations`
 - `Tests / Sport taxonomy generator`
 - `CodeQL / Analyze (go)`

@@ -20,7 +20,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
-- Upgraded the frontend build and UI toolchain to Node.js 26 LTS (Dockerfiles, CI, and `@types/node`), Vite 8 (Rolldown `codeSplitting`), `@vitejs/plugin-react` v6, TypeScript 6 (with isolated `tsconfig.test.json`), `react-day-picker` v10, `react-pdf` v11, `i18next` v27 / `react-i18next` v18, `lucide-react` v1, `tailwind-merge` v3, `@testing-library/jest-dom` v8, and `jsdom` v31.
+- Upgraded the frontend build and UI toolchain to Node.js 26 LTS (Dockerfiles, CI, and `@types/node`), Vite 8 (Rolldown `codeSplitting`), `@vitejs/plugin-react` v6, TypeScript 7 (`tsgo`, migrating the i18n AST audits to `@babel/parser` with isolated `tsconfig.test.json`), `react-day-picker` v10, `react-pdf` v11, `i18next` v27 / `react-i18next` v18, `lucide-react` v1, `tailwind-merge` v3, `@testing-library/jest-dom` v8, and `jsdom` v31.
+- Added a Python ML test job (`Tests / ML`) to `.github/workflows/tests.yml` with deterministic `neurokit2` and `tsfel` numerical regression tests, and lazy-loaded `torch` in `services/ml/api/{forecast,embed}.py`.
 - Upgraded the Go and Python ML service dependencies to `bep/imagemeta` v1, `aioboto3` v15, `transformers` v5 (`>=5.24.1`), `granite-tsfm` v0.3.12, `chronos-forecasting>=2.3.2`, `pillow-jxl-plugin>=1.3.8`, `scikit-learn>=1.7.2,<1.8`, `sqlglot>=30.35.0`, `python-json-logger` v4, `fastapi` 0.165, `nats-py` 2.17, `numpy` 2.5.5, `neurokit2` 0.3, `tsfel` 0.3, `pytest>=9.2.0`, and `pytest-asyncio` 1.5, adapting SigLIP2 feature extraction to support `transformers` v5 `BaseModelOutputWithPooling` responses.
 - Regenerated third-party dependency inventories under `legal/dependency-inventory/` to match the upgraded Go, frontend, ML, and container base dependencies, and updated CI/Dependabot grouping (`github/codeql-action` v4.39.5, `i18next`/`react-i18next`).
 
