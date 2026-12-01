@@ -21,6 +21,11 @@ search box:
 - `Repo Hygiene / hadolint (Dockerfile lint)`
 - `Repo Hygiene / shellcheck (shell-script lint)`
 - `Repo Hygiene / Block files > 500 KB outside whitelist`
+- `Repo Hygiene / test-db safety guard`
+- `Tests / Go`
+- `Tests / Frontend`
+- `Tests / Migrations`
+- `Tests / Sport taxonomy generator`
 - `CodeQL / Analyze (go)`
 - `CodeQL / Analyze (javascript-typescript)`
 
@@ -45,11 +50,16 @@ the latest `main`.
 ### Required reviews
 
 - "Require a pull request before merging" — on
-- "Require approvals" — 1 minimum (CODEOWNERS will additionally require
-  code-owner approval when touching protected paths)
-- "Require review from Code Owners" — on
 - "Dismiss stale pull request approvals when new commits are pushed" — on
-- "Require approval of the most recent reviewable push" — on
+- "Require conversation resolution before merging" — on
+- **Multi-maintainer target:** "Require approvals" — 1 minimum, "Require review
+  from Code Owners" — on, "Require approval of the most recent reviewable push"
+  — on, and "Do not allow bypassing the above settings" (`enforce_admins: true`).
+- **Solo-maintainer active config (current):** Because GitHub disallows
+  self-approval of own PRs, `required_approving_review_count` is set to `0`,
+  `require_code_owner_reviews` to `false`, and `enforce_admins` to `false` until
+  co-maintainers join. Force pushes and branch deletions remain blocked on
+  `main`.
 
 ### Other
 
