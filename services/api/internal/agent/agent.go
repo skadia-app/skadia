@@ -87,14 +87,6 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		return err
 	}
 
-	domains := []string{"activities", "health"}
-	route := RouteQuery(req.Message, profile)
-	if len(route.Domains) > 0 {
-		domains = route.Domains
-	}
-	activeSkills := a.skillsForDomains(domains)
-	systemPrompt := AssembleSystemPrompt(*profile, activeSkills, time.Now())
-
 	prefs, err := a.loadPrefs(ctx, req.UserID)
 	if err != nil {
 		slog.Warn("chat preferences load failed", "error", err)
@@ -102,9 +94,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	toolPlan := BuildToolPlan(req.Message, profile, prefs)
-	domains = toolPlan.Intent.Domains
-	activeSkills = a.skillsForDomains(domains)
-	systemPrompt = AssembleSystemPrompt(*profile, activeSkills, time.Now())
+	domains := toolPlan.Intent.Domains
+	activeSkills := a.skillsForDomains(domains)
+	systemPrompt := AssembleSystemPrompt(*profile, activeSkills, time.Now())
 	toolNames := toolPlan.Tools
 	toolDefs := []llmwire.ToolDefinition(nil)
 	if a.tools != nil {

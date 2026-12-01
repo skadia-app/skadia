@@ -292,7 +292,6 @@ func ComputePowerBestEffort[T model.BestEffortPoint](stream []T, cat Category, s
 
 	left := 0
 	for right := 1; right < n; right++ {
-		windowSec := stream[right].BETime().Sub(stream[left].BETime()).Seconds()
 		// Advance left to keep window at exactly the target duration.
 		for left < right-1 {
 			nextWindowSec := stream[right].BETime().Sub(stream[left+1].BETime()).Seconds()
@@ -302,7 +301,7 @@ func ComputePowerBestEffort[T model.BestEffortPoint](stream []T, cat Category, s
 				break
 			}
 		}
-		windowSec = stream[right].BETime().Sub(stream[left].BETime()).Seconds()
+		windowSec := stream[right].BETime().Sub(stream[left].BETime()).Seconds()
 		if windowSec < targetDuration {
 			continue
 		}

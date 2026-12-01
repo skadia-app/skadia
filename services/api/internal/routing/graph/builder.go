@@ -702,7 +702,6 @@ func StreamTopology(ctx context.Context, pool *pgxpool.Pool, totalWays int64,
 				rows2.Close()
 				return nil, fmt.Errorf("write way: %w", err)
 			}
-			waySegments = waySegments[:0]
 		}
 
 		pass2Count++

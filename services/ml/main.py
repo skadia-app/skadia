@@ -25,7 +25,7 @@ _log_handler.setFormatter(JsonFormatter(
     fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
     rename_fields={"asctime": "timestamp", "levelname": "level", "name": "logger"},
 ))
-logging.basicConfig(level=getattr(logging, log_level, logging.INFO), handlers=[_log_handler])
+logging.basicConfig(level=getattr(logging, log_level, logging.INFO), handlers=[_log_handler], force=True)
 logger = logging.getLogger(__name__)
 
 _nc: nats.NATS | None = None

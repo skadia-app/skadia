@@ -74,7 +74,6 @@ async def download_s3_user_file(s3_bucket: str, s3_key: str, *, max_bytes: int, 
     except Exception as e:
         logger.warning("S3 %s download failed for %s/%s: %s", label, s3_bucket, s3_key, e)
         raise RetryableStorageReadError(f"S3 {label} download failed") from e
-    return None
 
 
 async def download_user_file(

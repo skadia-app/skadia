@@ -78,11 +78,10 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
   return (
     <div
       className="fixed bottom-5 right-5 z-[100] rounded-xl shadow-2xl border border-neutral-300 dark:border-neutral-700 overflow-hidden cursor-pointer transition-all duration-300 w-[200px] h-[150px] sm:w-[300px] sm:h-[220px]"
-      style={{ opacity: visible ? 1 : 0, transform: visible ? 'scale(1)' : 'scale(0.9)' }}
+      style={{ opacity: 1, transform: 'scale(1)' }}
       onClick={onClickScrollToMap}
       role="button"
       aria-label={t('activityDetail.pipMap.previewAria')}
-      aria-hidden={!visible}
     >
       <button
         onClick={e => { e.stopPropagation(); setDismissed(true) }}

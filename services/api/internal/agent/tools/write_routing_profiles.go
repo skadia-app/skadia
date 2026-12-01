@@ -199,10 +199,8 @@ func resolveVariantBaseProfile(ctx context.Context, deps *Deps, userID, key stri
 		for _, profile := range profiles {
 			if profile.Key == key || profile.ID == key || profile.Label == key {
 				baseProfile := profile.BaseProfile
-				if isValidBadRouterProfile(profile.BaseProfile) {
-					baseProfile = profile.BaseProfile
-				} else {
-					mapped, err := brouterPreviewProfileToBadRouter(profile.BaseProfile)
+				if !isValidBadRouterProfile(baseProfile) {
+					mapped, err := brouterPreviewProfileToBadRouter(baseProfile)
 					if err != nil {
 						return routingProfileVariantBase{}, err
 					}

@@ -2883,7 +2883,6 @@ func (db *DB) ListActivityIDsFiltered(ctx context.Context, userID string, filter
 	if filter.After != nil {
 		where = append(where, fmt.Sprintf("started_at >= $%d", argIdx))
 		args = append(args, *filter.After)
-		argIdx++
 	}
 
 	query := fmt.Sprintf(

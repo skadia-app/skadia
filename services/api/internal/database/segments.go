@@ -1960,7 +1960,6 @@ func (db *DB) GetSegmentLeaderboardWithQuery(ctx context.Context, q model.Segmen
 	if q.OnlyUserID != "" {
 		query += fmt.Sprintf(" AND user_id = $%d", argIdx)
 		args = append(args, q.OnlyUserID)
-		argIdx++
 	} else {
 		query += " AND visibility = 'public'"
 	}

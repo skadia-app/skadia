@@ -15,8 +15,6 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-import aioboto3
-
 from config import (
     LLMRoleNotConfigured,
     ML_DOCUMENT_ROLE,

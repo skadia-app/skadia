@@ -13,9 +13,8 @@ function sameHighlight<H>(a: H | null, b: H | null): boolean {
   if (!a || !b) return false
   // Cast via unknown to satisfy strict structural overlap check.
   // At runtime H is always a subtype of HighlightKind, enforced by call-sites.
-  const ah = a as unknown as HighlightKind
-  const bh = b as unknown as HighlightKind
-  if (!ah || !bh) return false
+  const ah = a as unknown as NonNullable<HighlightKind>
+  const bh = b as unknown as NonNullable<HighlightKind>
   if (ah.kind !== bh.kind) return false
   if (ah.kind === 'descriptor' && bh.kind === 'descriptor') return ah.descriptorKey === bh.descriptorKey
   if ((ah.kind === 'highway' || ah.kind === 'surface') && (bh.kind === 'highway' || bh.kind === 'surface')) {

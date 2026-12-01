@@ -57,11 +57,9 @@ export function lockedMonthIndex(date: Date): number | null {
 }
 
 // Cumulative sum up to and including `upToMonth` (0-based, inclusive).
-// Returns 0 when upToMonth is null (no completed month in the lock window).
 // Uses the `cumulative` array from the API if available (avoids re-summing),
 // otherwise falls back to summing `monthly`.
-function cumulativeUpTo(yearData: YearProgressionYearData, upToMonth: number | null): number {
-  if (upToMonth === null) return 0
+function cumulativeUpTo(yearData: YearProgressionYearData, upToMonth: number): number {
   if (yearData.cumulative?.length > upToMonth) {
     return yearData.cumulative[upToMonth]
   }

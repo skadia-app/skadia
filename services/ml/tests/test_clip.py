@@ -199,3 +199,59 @@ async def test_embed_video_bytes_with_v5_pooled_output(clip_env, monkeypatch):
     assert len(vec) == 2
     assert math.isclose(vec[0], 0.6, rel_tol=1e-5)
     assert math.isclose(vec[1], 0.8, rel_tol=1e-5)
+
+
+@pytest.mark.asyncio
+async def test_embed_video_bytes_falls_back_on_malformed_ffprobe_json(clip_env, monkeypatch):
+    clip, make_tensor = clip_env
+    pooled = make_tensor([[3.0, 4.0]])
+    ffmpeg_offsets: list[str] = []
+
+    class _FakeModel:
+        def get_image_features(self, **kwargs):
+            return SimpleNamespace(pooler_output=pooled)
+
+    async def _fake_get_clip():
+        return _FakeModel(), lambda **kwargs: {"pixel_values": "stub"}
+
+    def _fake_subprocess_run(cmd, **kwargs):
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"not-valid-json", stderr=b"")
+        ffmpeg_offsets.append(cmd[cmd.index("-ss") + 1])
+        out_path = cmd[cmd.index("-q:v") + 2]
+        Image.new("RGB", (8, 8), color=(30, 60, 90)).save(out_path, format="JPEG")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(clip, "get_clip", _fake_get_clip)
+    monkeypatch.setattr(clip.subprocess, "run", _fake_subprocess_run)
+
+    vec = await clip.embed_video_bytes(b"fake-mp4-bytes", num_frames=3)
+    assert ffmpeg_offsets == ["0.0"]
+    assert math.isclose(vec[0], 0.6, rel_tol=1e-5)
+    assert math.isclose(vec[1], 0.8, rel_tol=1e-5)
+
+
+def test_jxl_plugin_side_effect_import_sets_flag(clip_env, monkeypatch):
+    clip, _ = clip_env
+    try:
+        with monkeypatch.context() as mp:
+            fake_jxl = types.ModuleType("pillow_jxl")
+            mp.setitem(sys.modules, "pillow_jxl", fake_jxl)
+            reloaded = importlib.reload(clip)
+            assert reloaded._jxl_available is True
+
+        with monkeypatch.context() as mp:
+            mp.delitem(sys.modules, "pillow_jxl", raising=False)
+            real_import = importlib.import_module
+
+            def _missing_jxl(name, *args, **kwargs):
+                if name == "pillow_jxl":
+                    raise ImportError("no pillow_jxl")
+                return real_import(name, *args, **kwargs)
+
+            mp.setattr(importlib, "import_module", _missing_jxl)
+            reloaded = importlib.reload(clip)
+            assert reloaded._jxl_available is False
+    finally:
+        # Restore module state so real-torch sessions never observe mutated flags.
+        importlib.reload(clip)
