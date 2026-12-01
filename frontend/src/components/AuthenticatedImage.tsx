@@ -36,7 +36,10 @@ export default function AuthenticatedImage({ src, fallbackSrc, alt, className }:
   })
 
   useEffect(() => {
-    if (!blob) return
+    if (!blob) {
+      setObjectUrl('')
+      return
+    }
     const url = URL.createObjectURL(blob)
     setObjectUrl(url)
     return () => URL.revokeObjectURL(url)

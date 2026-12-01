@@ -728,7 +728,7 @@
       "close": "Chiudi",
       "zoomToTrack": "Zoom sul track",
       "openActivity": "Apri attività",
-      "loadMore": "Carica altri ({{loaded}}/{{total}})",
+      "loadMore": "Carica altro ({{loaded}}/{{total}})",
       "loading": "Caricamento attività…",
       "loadError": "Impossibile caricare le attività",
       "retry": "Riprova",

@@ -419,6 +419,8 @@ export default function MapPage() {
     truncated: boolean
     items: TrackPreviewItem[]
     total: number
+    nextOffset: number
+    hasMore: boolean
     loading: boolean
     loadingMore: boolean
     error: string | null
@@ -1110,8 +1112,7 @@ export default function MapPage() {
       requestAnimationFrame(() => {
         const m = mapRef.current
         if (!m) return
-        applyOrderRef.current(m, findFirstVectorOverlayLayer(m))
-        enforceRouteLayersOnTop(m)
+        reconcileMapLayerOrder(m, applyOrderRef.current)
       })
     }
   }, [mapRef, styleVersion, systemOverlayLayers, userLayersData]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1710,10 +1711,13 @@ export default function MapPage() {
         if (resp.total === 1 && resp.items.length === 1) {
           setHighlightedActivityId(resp.items[0].id)
         }
+        const nextOffset = resp.items.length
         setTrackInspector(prev => prev ? {
           ...prev,
           items: resp.items,
           total: resp.total,
+          nextOffset,
+          hasMore: nextOffset > 0 && nextOffset < resp.total,
           loading: false,
           loadingMore: false,
           error: null,
@@ -1723,10 +1727,13 @@ export default function MapPage() {
           if (!prev) return null
           const seen = new Set(prev.items.map(it => it.id))
           const merged = [...prev.items, ...resp.items.filter(it => !seen.has(it.id))]
+          const nextOffset = offset + resp.items.length
           return {
             ...prev,
             items: merged,
             total: resp.total,
+            nextOffset,
+            hasMore: resp.items.length > 0 && nextOffset < resp.total,
             loading: false,
             loadingMore: false,
             error: null,
@@ -1735,6 +1742,9 @@ export default function MapPage() {
       }
     } catch (err) {
       if (trackInspectorReqIdRef.current !== reqId) return
+      if (offset === 0) {
+        setHighlightedActivityId(null)
+      }
       const message = err instanceof Error ? err.message : 'Failed to load activities'
       setTrackInspector(prev => prev ? {
         ...prev,
@@ -1747,10 +1757,10 @@ export default function MapPage() {
 
   const handleTrackInspectorLoadMore = useCallback(() => {
     const current = trackInspectorRef.current
-    if (!current || current.loadingMore || current.items.length >= current.total) return
+    if (!current || current.loadingMore || !current.hasMore) return
     const reqId = ++trackInspectorReqIdRef.current
     setTrackInspector(prev => prev ? { ...prev, loadingMore: true, error: null } : null)
-    void loadTrackPreviewsPage(current.activityIds, current.items.length, reqId)
+    void loadTrackPreviewsPage(current.activityIds, current.nextOffset, reqId)
   }, [loadTrackPreviewsPage])
 
   const handleTrackInspectorRetry = useCallback(() => {
@@ -1908,6 +1918,8 @@ export default function MapPage() {
         truncated,
         items: [],
         total: 0,
+        nextOffset: 0,
+        hasMore: false,
         loading: true,
         loadingMore: false,
         error: null,
@@ -3783,7 +3795,11 @@ export default function MapPage() {
 
         {/* Drag-to-merge confirmation dialog */}
         {tagMergeDialog && (
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-80 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-80 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3"
+          >
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('map.locationTags.mergeTitle')}</span>
               <button
@@ -4109,6 +4125,7 @@ export default function MapPage() {
             containerRef={mapRelativeRef}
             items={trackInspector.items}
             total={trackInspector.total}
+            hasMore={trackInspector.hasMore}
             initialHitCount={trackInspector.initialHitCount}
             truncated={trackInspector.truncated}
             loading={trackInspector.loading}
@@ -4118,6 +4135,7 @@ export default function MapPage() {
               selectedPhoto ||
               selectedLocationTag ||
               tagLightboxPhoto ||
+              tagMergeDialog ||
               showSuggestionDialog ||
               showSaveDialog ||
               isDropMode,
@@ -4248,22 +4266,21 @@ const TRACKS_LAYER_IDS = [
 ] as const
 
 const INTERACTIVE_OVERLAY_LAYERS_ABOVE_TRACKS = [
-  'segments-tracks',
-  'segment-direction-arrows',
   'segments-lines',
+  'segment-direction-arrows',
   'segments-overlay-favorites',
-  'segments-overlay-trails',
-  'segments-wintersport',
-  'segments-wassersport',
   'segments-overlay-lines',
-  'segments-overlay-dots',
   'segments-overlay-checkpoint-lines',
   'segments-overlay-checkpoint-areas',
   'segments-overlay-checkpoint-area-outlines',
-  'segments-overlay-checkpoint-point-radii',
   'segments-overlay-checkpoint-points',
   'segments-overlay-checkpoint-labels',
+  'segments-overlay-trails',
+  'segments-wintersport',
+  'segments-wassersport',
+  'segments-overlay-dots',
   'custom-markers-circles',
+  'custom-markers-labels',
   'suggestion-layer-0',
   'suggestion-layer-1',
   'suggestion-layer-2',
@@ -4288,7 +4305,12 @@ function reconcileMapLayerOrder(
 
 function computeTracksOpacity(opacityPercent: number, dimmed: boolean): { lineOpacity: number; glowOpacity: number } {
   const baseOpacity = Math.pow(opacityPercentToFloat(opacityPercent), 2)
-  const lineOpacity = dimmed && baseOpacity > 0 ? Math.max(0.08, baseOpacity * 0.22) : baseOpacity
+  const lineOpacity =
+    dimmed && baseOpacity > 0
+      ? baseOpacity <= 0.08
+        ? baseOpacity * 0.22
+        : Math.max(0.08, baseOpacity * 0.22)
+      : baseOpacity
   return {
     lineOpacity,
     glowOpacity: lineOpacity * 0.35,

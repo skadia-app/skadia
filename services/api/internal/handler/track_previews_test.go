@@ -119,6 +119,13 @@ func TestGetTrackPreviews_Validation(t *testing.T) {
 		}
 	})
 
+	t.Run("literal JSON null body returns 400", func(t *testing.T) {
+		rr := doTrackPreviewsRequest(t, h, userID, []byte(`null`))
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for null body, got %d: %s", rr.Code, rr.Body.String())
+		}
+	})
+
 	t.Run("malformed JSON returns 400", func(t *testing.T) {
 		rr := doTrackPreviewsRequest(t, h, userID, []byte(`{"activity_ids":[`))
 		if rr.Code != http.StatusBadRequest {

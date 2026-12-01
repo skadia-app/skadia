@@ -19,6 +19,13 @@ func (db *DB) GetTrackPreviews(ctx context.Context, userID string, activityIDs [
 		}, nil
 	}
 
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 100 {
+		limit = 100
+	}
+	offset = max(offset, 0)
+
 	displayTitleSQL := ActivityDisplayTitleSQL("a")
 	rows, err := db.Pool.Query(ctx, `
 		SELECT

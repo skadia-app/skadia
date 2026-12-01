@@ -4,6 +4,7 @@ export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
+  retryAfterRefresh?: boolean
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -52,7 +53,7 @@ export async function apiClient<T>(path: string, options: RequestOptions = {}): 
 
   if (response.status === 401) {
     const refreshed = await refreshToken()
-    if (refreshed && isIdempotentMethod(options.method)) {
+    if (refreshed && (isIdempotentMethod(options.method) || options.retryAfterRefresh)) {
       const retry = await doFetch(path, options)
       if (!retry.ok) throw await apiErrorFromResponse(retry)
       maybeStoreETag(path, retry, options)
@@ -169,9 +170,10 @@ function doFetch(path: string, options: RequestOptions): Promise<Response> {
   }
 
   const url = resolveApiRequestUrl(path)
+  const { retryAfterRefresh: _retryAfterRefresh, ...fetchOptions } = options
 
   return fetch(url, {
-    ...options,
+    ...fetchOptions,
     headers,
     credentials: 'include',
     body: options.body != null ? JSON.stringify(options.body) : undefined,

@@ -121,15 +121,27 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO heatmap_lines (user_id, activity_id, sport_type, geom, geom_3857, activity_date)
-		 VALUES (
+		 VALUES
+		 (
 		     $1, $2, 'cycling',
 		     ST_GeomFromText('LINESTRING(10.000 50.000, 10.002 50.002, 10.004 50.004)', 4326),
 		     ST_Transform(ST_GeomFromText('LINESTRING(10.000 50.000, 10.002 50.002, 10.004 50.004)', 4326), 3857),
+		     CURRENT_DATE
+		 ),
+		 (
+		     $1, NULL, 'cycling',
+		     ST_GeomFromText('LINESTRING(10.001 50.001, 10.003 50.003, 10.005 50.005)', 4326),
+		     ST_Transform(ST_GeomFromText('LINESTRING(10.001 50.001, 10.003 50.003, 10.005 50.005)', 4326), 3857),
 		     CURRENT_DATE
 		 )`,
 		userID, activityID,
 	); err != nil {
 		t.Fatalf("insert synthetic heatmap_lines: %v", err)
+	}
+
+	// Verify up.sql idempotency guard when re-executed while already applied.
+	if _, err := tx.Exec(ctx, string(upBytes)); err != nil {
+		t.Fatalf("re-exec up.sql idempotency: %v", err)
 	}
 
 	z := 12
@@ -152,9 +164,12 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 		t.Fatalf("expected MVT payload to contain synthetic activityID %s", activityID)
 	}
 
-	// Verify down -> up roundtrip inside the rolled-back transaction.
+	// Verify down -> up roundtrip and idempotency inside the rolled-back transaction.
 	if _, err := tx.Exec(ctx, string(downBytes)); err != nil {
 		t.Fatalf("exec down.sql: %v", err)
+	}
+	if _, err := tx.Exec(ctx, string(downBytes)); err != nil {
+		t.Fatalf("re-exec down.sql idempotency: %v", err)
 	}
 	if err := tx.QueryRow(ctx, `SELECT pg_get_functiondef('heatmap_lines_mvt(integer,integer,integer,json)'::regprocedure)`).Scan(&def); err != nil {
 		t.Fatalf("read functiondef after down: %v", err)
@@ -169,6 +184,12 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 	).Scan(&mvtDown); err != nil {
 		t.Fatalf("call heatmap_lines_mvt after down: %v", err)
 	}
+	if len(mvtDown) == 0 {
+		t.Fatal("expected non-empty MVT payload after down migration")
+	}
+	if bytes.Contains(mvtDown, []byte("activity_id")) {
+		t.Fatalf("expected MVT payload after down migration not to contain key 'activity_id'")
+	}
 	if bytes.Contains(mvtDown, []byte(activityID)) {
 		t.Fatalf("expected MVT payload after down migration not to contain activityID %s", activityID)
 	}
@@ -181,5 +202,21 @@ func TestMigration_HeatmapLinesMvtActivityID_LiveMVT(t *testing.T) {
 	}
 	if !strings.Contains(def, "hl.activity_id::text AS activity_id") {
 		t.Fatalf("heatmap_lines_mvt missing activity_id after up roundtrip")
+	}
+	var mvtUpAgain []byte
+	if err := tx.QueryRow(ctx,
+		`SELECT heatmap_lines_mvt($1, $2, $3, json_build_object('user_id', $4::text))`,
+		z, tileX, tileY, userID,
+	).Scan(&mvtUpAgain); err != nil {
+		t.Fatalf("call heatmap_lines_mvt after up roundtrip: %v", err)
+	}
+	if len(mvtUpAgain) == 0 {
+		t.Fatal("expected non-empty MVT payload after up roundtrip")
+	}
+	if !bytes.Contains(mvtUpAgain, []byte("activity_id")) {
+		t.Fatalf("expected MVT payload after up roundtrip to contain key 'activity_id'")
+	}
+	if !bytes.Contains(mvtUpAgain, []byte(activityID)) {
+		t.Fatalf("expected MVT payload after up roundtrip to contain synthetic activityID %s", activityID)
 	}
 }

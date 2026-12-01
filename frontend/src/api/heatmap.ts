@@ -73,6 +73,7 @@ export async function fetchTrackPreviews(
 ): Promise<TrackPreviewsResponse> {
   return apiClient<TrackPreviewsResponse>('/activities/track-previews', {
     method: 'POST',
+    retryAfterRefresh: true,
     body: {
       activity_ids: activityIds,
       ...(opts?.limit != null ? { limit: opts.limit } : {}),

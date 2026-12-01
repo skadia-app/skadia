@@ -164,8 +164,8 @@ describe('TrackInspectorPopover', () => {
           first_photo: {
             id: 'p1',
             is_video: false,
-            thumb_url: '/api/v1/media/p1/thumb',
-            preview_url: '/api/v1/media/p1/preview',
+            thumb_url: '/photos/p1/thumb',
+            preview_url: '/photos/p1/preview',
           },
         }),
       ],
@@ -174,7 +174,7 @@ describe('TrackInspectorPopover', () => {
     })
 
     const img = document.querySelector('img')
-    expect(img).toHaveAttribute('src', '/api/v1/media/p1/preview')
+    expect(img).toHaveAttribute('src', '/photos/p1/preview')
     expect(screen.getByText('1/5')).toBeInTheDocument()
   })
 
@@ -372,7 +372,13 @@ describe('TrackInspectorPopover', () => {
   it('stops ArrowDown propagation in capture phase and scrolls newly pinned row into view', () => {
     const itemA = makeItem({ id: 'cap1', title: 'Cap 1', display_title: 'Cap 1' })
     const itemB = makeItem({ id: 'cap2', title: 'Cap 2', display_title: 'Cap 2' })
+    const containerRef = createContainerRef(1000, 700)
+    const canvas = document.createElement('div')
+    canvas.tabIndex = 0
+    containerRef.current!.appendChild(canvas)
+    document.body.appendChild(containerRef.current!)
     renderPopover({
+      containerRef,
       items: [itemA, itemB],
       total: 2,
       initialHitCount: 2,
@@ -382,9 +388,6 @@ describe('TrackInspectorPopover', () => {
     const scrollSpy = vi.fn()
     row1.scrollIntoView = scrollSpy
 
-    const canvas = document.createElement('div')
-    canvas.tabIndex = 0
-    document.body.appendChild(canvas)
     const canvasKeyDown = vi.fn()
     canvas.addEventListener('keydown', canvasKeyDown)
     try {
@@ -393,7 +396,88 @@ describe('TrackInspectorPopover', () => {
       expect(canvasKeyDown).not.toHaveBeenCalled()
       expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' })
     } finally {
-      canvas.remove()
+      containerRef.current!.remove()
+    }
+  })
+
+  it('clears desktop hover preview when navigating rows with ArrowDown', () => {
+    const itemA = makeItem({ id: 'h1', title: 'Hover 1', display_title: 'Hover 1' })
+    const itemB = makeItem({ id: 'h2', title: 'Hover 2', display_title: 'Hover 2' })
+    const { props } = renderPopover({
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+    })
+
+    fireEvent.mouseEnter(screen.getByTestId('track-inspector-row-h1'))
+    expect(props.onActiveActivityChange).toHaveBeenLastCalledWith('h1')
+    expect(within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Hover 1' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    expect(props.onActiveActivityChange).toHaveBeenLastCalledWith('h2')
+    expect(within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Hover 2' })).toBeInTheDocument()
+  })
+
+  it('re-emits null active activity after a failed single-hit transition following multi-hit', () => {
+    const itemA = makeItem({ id: 'm1', title: 'M1', display_title: 'M1' })
+    const itemB = makeItem({ id: 'm2', title: 'M2', display_title: 'M2' })
+    const onActiveActivityChange = vi.fn()
+    const { rerender, props } = renderPopover({
+      inspectionKey: 1,
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+      onActiveActivityChange,
+    })
+    expect(onActiveActivityChange).toHaveBeenLastCalledWith(null)
+    onActiveActivityChange.mockClear()
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrap = (nextProps: Partial<TrackInspectorPopoverProps>) => (
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <MemoryRouter>
+            <TrackInspectorPopover {...props} {...nextProps} />
+          </MemoryRouter>
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+
+    // Single-hit starts loading at inspectionKey 2, then errors without any item loaded.
+    rerender(wrap({ inspectionKey: 2, items: [], total: 0, initialHitCount: 1, loading: true, error: null }))
+    rerender(wrap({ inspectionKey: 2, items: [], total: 0, initialHitCount: 1, loading: false, error: 'boom' }))
+    expect(onActiveActivityChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('ignores Escape and ArrowDown when a menu overlay or external control owns focus', () => {
+    const itemA = makeItem({ id: 'mn1', title: 'Menu 1', display_title: 'Menu 1' })
+    const itemB = makeItem({ id: 'mn2', title: 'Menu 2', display_title: 'Menu 2' })
+    const { props } = renderPopover({
+      items: [itemA, itemB],
+      total: 2,
+      initialHitCount: 2,
+    })
+
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    document.body.appendChild(menu)
+    try {
+      fireEvent.keyDown(window, { key: 'Escape' })
+      fireEvent.keyDown(window, { key: 'ArrowDown' })
+      expect(props.onClose).not.toHaveBeenCalled()
+      expect(props.onActiveActivityChange).not.toHaveBeenLastCalledWith('mn1')
+    } finally {
+      menu.remove()
+    }
+
+    const externalButton = document.createElement('button')
+    document.body.appendChild(externalButton)
+    try {
+      externalButton.focus()
+      fireEvent.keyDown(externalButton, { key: 'Escape' })
+      expect(props.onClose).not.toHaveBeenCalled()
+    } finally {
+      externalButton.remove()
     }
   })
 

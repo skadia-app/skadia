@@ -30,13 +30,17 @@ func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxTrackPreviewBodyBytes)
 
-	var req model.TrackPreviewsRequest
+	var req *model.TrackPreviewsRequest
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(&req); err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body exceeds 64 KiB limit", r.URL.Path)
 			return
 		}
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	if req == nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}

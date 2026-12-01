@@ -24,6 +24,7 @@ export interface TrackInspectorPopoverProps {
   containerRef: React.RefObject<HTMLDivElement | null>
   items: TrackPreviewItem[]
   total: number
+  hasMore?: boolean
   initialHitCount: number
   truncated: boolean
   loading: boolean
@@ -61,6 +62,7 @@ export function TrackInspectorPopover({
   containerRef,
   items,
   total,
+  hasMore,
   initialHitCount,
   truncated,
   loading,
@@ -100,6 +102,12 @@ export function TrackInspectorPopover({
   const prevEmittedActiveIdRef = useRef<string | null | undefined>(undefined)
 
   const isNarrow = containerWidth > 0 && containerWidth < NARROW_BREAKPOINT_PX
+  const canFitSideBySide =
+    containerSizeState.width <= 0 ||
+    position.x + panelWidth + PREVIEW_GAP + PREVIEW_CARD_WIDTH <=
+      containerSizeState.width - (SAFE_INSETS.right ?? 12) ||
+    position.x - PREVIEW_GAP - PREVIEW_CARD_WIDTH >= (SAFE_INSETS.left ?? 12)
+  const useInlinePreview = isNarrow || (containerWidth > 0 && !canFitSideBySide)
 
   const measureSizes = useCallback((fallbackContainer?: Size2D): {
     rawContainerWidth: number
@@ -144,6 +152,7 @@ export function TrackInspectorPopover({
     cancelHoverClear()
     setHoveredId(null)
     setPinnedId(null)
+    prevEmittedActiveIdRef.current = undefined
 
     const { rawContainerWidth, containerSize, panelSize } = measureSizes()
     setContainerSizeState(containerSize)
@@ -195,13 +204,13 @@ export function TrackInspectorPopover({
     }
   }, [cancelHoverClear])
 
-  // Clear hoveredId when switching into narrow viewport mode.
+  // Clear hoveredId when switching into inline/narrow preview mode.
   useEffect(() => {
-    if (isNarrow) {
+    if (useInlinePreview) {
       cancelHoverClear()
       setHoveredId(null)
     }
-  }, [isNarrow, cancelHoverClear])
+  }, [useInlinePreview, cancelHoverClear])
 
   const handleDragStart = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
@@ -211,12 +220,21 @@ export function TrackInspectorPopover({
 
       dragCleanupRef.current?.()
 
+      const activePointerId = e.pointerId
+      const targetEl = e.currentTarget
+      try {
+        targetEl.setPointerCapture(activePointerId)
+      } catch {
+        // tolerate synthetic events or unsupported targets
+      }
+
       const startPointerX = e.clientX
       const startPointerY = e.clientY
       const startPosX = positionRef.current.x
       const startPosY = positionRef.current.y
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== activePointerId) return
         const { containerSize, panelSize } = measureSizes()
         const nextPos = {
           x: startPosX + (moveEvent.clientX - startPointerX),
@@ -227,17 +245,29 @@ export function TrackInspectorPopover({
 
       const cleanup = () => {
         window.removeEventListener('pointermove', handlePointerMove)
-        window.removeEventListener('pointerup', cleanup)
-        window.removeEventListener('pointercancel', cleanup)
+        window.removeEventListener('pointerup', handlePointerEnd)
+        window.removeEventListener('pointercancel', handlePointerEnd)
+        try {
+          if (targetEl.hasPointerCapture?.(activePointerId)) {
+            targetEl.releasePointerCapture(activePointerId)
+          }
+        } catch {
+          // ignore
+        }
         if (dragCleanupRef.current === cleanup) {
           dragCleanupRef.current = null
         }
       }
 
+      const handlePointerEnd = (endEvent: PointerEvent) => {
+        if (endEvent.pointerId !== activePointerId) return
+        cleanup()
+      }
+
       dragCleanupRef.current = cleanup
       window.addEventListener('pointermove', handlePointerMove)
-      window.addEventListener('pointerup', cleanup)
-      window.addEventListener('pointercancel', cleanup)
+      window.addEventListener('pointerup', handlePointerEnd)
+      window.addEventListener('pointercancel', handlePointerEnd)
     },
     [measureSizes],
   )
@@ -258,7 +288,7 @@ export function TrackInspectorPopover({
 
   const activePreviewItem = isSingleHit
     ? null
-    : isNarrow
+    : useInlinePreview
       ? pinnedItem
       : (hoveredItem ?? pinnedItem)
 
@@ -279,7 +309,7 @@ export function TrackInspectorPopover({
 
   // Measure active preview card height (including async image load) for vertical edge clamping.
   useLayoutEffect(() => {
-    if (isNarrow || !activePreviewItem) return
+    if (useInlinePreview || !activePreviewItem) return
     const el = previewCardWrapRef.current
     if (!el) return
     const updateHeight = () => {
@@ -293,21 +323,32 @@ export function TrackInspectorPopover({
     const ro = new ResizeObserver(updateHeight)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [isNarrow, activePreviewItem])
+  }, [useInlinePreview, activePreviewItem])
 
   // Keyboard navigation (capture phase so MapLibre canvas does not pan/pitch on Arrow keys).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || suspendKeyboard) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"], [role="listbox"]')) return
 
-      const target = e.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
+      const target = e.target
+      if (target instanceof HTMLElement) {
+        if (
+          target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          target.isContentEditable
+        ) {
+          return
+        }
+      }
+      if (
+        target instanceof Node &&
+        target !== document &&
+        target !== document.body &&
+        target !== document.documentElement &&
+        !panelRef.current?.contains(target) &&
+        !containerRef.current?.contains(target)
       ) {
         return
       }
@@ -322,7 +363,7 @@ export function TrackInspectorPopover({
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isSingleHit && items.length > 0) {
         e.preventDefault()
         e.stopPropagation()
-        const currentId = pinnedId ?? (!isNarrow ? hoveredId : null)
+        const currentId = pinnedId ?? (!useInlinePreview ? hoveredId : null)
         const currentIdx = currentId ? items.findIndex(item => item.id === currentId) : -1
         let nextIdx: number
         if (e.key === 'ArrowDown') {
@@ -331,6 +372,8 @@ export function TrackInspectorPopover({
           nextIdx = currentIdx < 0 ? items.length - 1 : Math.max(currentIdx - 1, 0)
         }
         const nextId = items[nextIdx].id
+        cancelHoverClear()
+        setHoveredId(null)
         setPinnedId(nextId)
         const rowEl = rowRefs.current.get(nextId)
         if (rowEl && typeof rowEl.scrollIntoView === 'function') {
@@ -341,7 +384,7 @@ export function TrackInspectorPopover({
 
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [isSingleHit, items, pinnedId, hoveredId, isNarrow, suspendKeyboard])
+  }, [isSingleHit, items, pinnedId, hoveredId, useInlinePreview, suspendKeyboard, cancelHoverClear, containerRef])
 
   const handleBackToList = useCallback(() => {
     cancelHoverClear()
@@ -363,7 +406,7 @@ export function TrackInspectorPopover({
     ? t('map.trackInspector.activityCountCapped', { count: displayCount })
     : t('map.trackInspector.activityCount', { count: displayCount })
 
-  const showLoadMore = !loading && items.length > 0 && items.length < total && !(isNarrow && pinnedItem)
+  const showLoadMore = !loading && items.length > 0 && (hasMore ?? items.length < total) && !(useInlinePreview && pinnedItem)
 
   return (
     <div
@@ -477,7 +520,7 @@ export function TrackInspectorPopover({
               </div>
             )}
 
-            {items.length > 0 && isNarrow && pinnedItem && (
+            {items.length > 0 && useInlinePreview && pinnedItem && (
               <TrackPreviewCard
                 item={pinnedItem}
                 getSportColor={getSportColor}
@@ -486,10 +529,10 @@ export function TrackInspectorPopover({
               />
             )}
 
-            {items.length > 0 && !(isNarrow && pinnedItem) && (
+            {items.length > 0 && !(useInlinePreview && pinnedItem) && (
               <div
                 className="max-h-[clamp(220px,45vh,520px)] overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800"
-                onMouseLeave={!isNarrow ? scheduleHoverClear : undefined}
+                onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
               >
                 {items.map((item) => {
                   const color = getSportColor(item.sport_type)
@@ -509,7 +552,7 @@ export function TrackInspectorPopover({
                     : null
 
                   const isPinned = pinnedId === item.id
-                  const isHovered = !isNarrow && hoveredId === item.id
+                  const isHovered = !useInlinePreview && hoveredId === item.id
 
                   return (
                     <button
@@ -521,14 +564,14 @@ export function TrackInspectorPopover({
                       type="button"
                       onClick={() => setPinnedId(item.id)}
                       onMouseEnter={
-                        !isNarrow
+                        !useInlinePreview
                           ? () => {
                               cancelHoverClear()
                               setHoveredId(item.id)
                             }
                           : undefined
                       }
-                      onMouseLeave={!isNarrow ? scheduleHoverClear : undefined}
+                      onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
                       aria-pressed={isPinned}
                       data-testid={`track-inspector-row-${item.id}`}
                       className={`w-full text-left flex items-stretch gap-2.5 pr-3 py-2 cursor-pointer select-none transition-colors ${
@@ -601,7 +644,7 @@ export function TrackInspectorPopover({
             )}
           </div>
 
-          {!isNarrow && activePreviewItem && (
+          {!useInlinePreview && activePreviewItem && (
             <div
               onMouseEnter={cancelHoverClear}
               onMouseLeave={scheduleHoverClear}
