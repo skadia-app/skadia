@@ -1,4 +1,4 @@
-FROM node:26-alpine AS frontend-builder
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend-builder
 
 WORKDIR /frontend
 
@@ -19,7 +19,7 @@ RUN VITE_SKADIA_GIT_COMMIT="$SKADIA_GIT_COMMIT" \
       "$SKADIA_GIT_COMMIT" "$SKADIA_GIT_COMMIT_TIME" "$SKADIA_BUILD_TIME" "$SKADIA_CONFIG_VERSION" \
       > /frontend/dist/skadia-build.json
 
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
 
 WORKDIR /app
 
@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -ldflags "-X github.com/skadia-app/skadia/services/api/internal/buildinfo.GitCommit=${SKADIA_GIT_COMMIT} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.CommitTime=${SKADIA_GIT_COMMIT_TIME} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.BuildTime=${SKADIA_BUILD_TIME} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.ImageDigest=${SKADIA_IMAGE_DIGEST} -X github.com/skadia-app/skadia/services/api/internal/buildinfo.ConfigVersion=${SKADIA_CONFIG_VERSION}" \
       -o /api ./cmd/api
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # OCI image labels — make the published container traceable back to source,
 # license, and project. Standard set per OCI image spec; CI builds with
@@ -62,7 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # BRouter mapcreator JAR for building rd5 segments from PBF files.
 # Only the JAR is baked in; lookups.dat + profiles come via bind-mount
 # (data/brouter/profiles) so API and BRouter containers share the same version.
-COPY --from=ghcr.io/abrensch/brouter:v1.7.8 /brouter.jar /brouter/brouter.jar
+COPY --from=ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165 /brouter.jar /brouter/brouter.jar
 
 COPY --from=builder /api /api
 COPY --from=frontend-builder /frontend/dist /app/frontend

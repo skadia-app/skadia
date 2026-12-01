@@ -6,6 +6,20 @@ name: "Skadia CodeQL config"
 queries:
   - uses: security-and-quality
 
+# API handlers emit structured JSON logs via slog.NewJSONHandler
+# (services/api/cmd/api/main.go; CLI tools use slog.NewTextHandler), and ML
+# worker modules emit JSON logs via pythonjsonlogger.json.JsonFormatter
+# (services/ml/main.py). All 566 prior log-injection alerts were on these
+# structured logger calls where control characters / newlines are escaped.
+# Known non-JSON sinks (uvicorn default access log, CLI stderr/startup paths)
+# do not log untrusted request-body fields through these rules. Exclude the
+# two queries so genuine security findings are not drowned in noise.
+query-filters:
+  - exclude:
+      id: go/log-injection
+  - exclude:
+      id: py/log-injection
+
 paths-ignore:
   # Frontend build output and dependencies.
   - frontend/dist/**

@@ -75,15 +75,12 @@ updates:
     open-pull-requests-limit: 5
     labels: [dependencies, actions]
 
-  # Dockerfiles — base-image security updates.
+  # Dockerfiles — base-image tag and digest updates.
   #
-  # Caveat: Dependabot's docker ecosystem updates the FROM tag (e.g.
-  # `ubuntu:24.04` → `ubuntu:24.10`) but not the digest. OpenSSF Scorecard's
-  # Pinned-Dependencies check expects digest pins (`@sha256:...`) for full
-  # supply-chain hygiene. We accept the Scorecard hit on this dimension as
-  # a deliberate trade-off: digest pins block routine security-patch
-  # rebuilds (each pull would need a manual digest update) and the value
-  # add for a non-multi-tenant container we control end-to-end is low.
+  # All Dockerfile FROM and COPY --from image references are pinned with
+  # multi-arch OCI index digests (`tag@sha256:...`) for supply-chain hygiene
+  # (OpenSSF Scorecard Pinned-Dependencies). Dependabot keeps both tags and
+  # digests current on the monthly schedule below.
   - package-ecosystem: docker
     directory: /services/api
     schedule:
