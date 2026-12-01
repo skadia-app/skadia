@@ -42,8 +42,10 @@ updates:
       # ML stack: hold majors by hand, model-loading often regresses on bumps.
       # `sentence-transformers` is NOT in current services/ml/requirements.txt
       # (verified 2026-04-29) — re-add to this list if it returns.
+      # Pinned granite-tsfm (v0.3.12) declares `torch>=2.10,<2.12` and
+      # services/ml/Dockerfile pins `ARG TORCH_PACKAGE=torch==2.10.0+cpu`.
       - dependency-name: torch
-        update-types: [version-update:semver-major]
+        versions: [">=2.11"]
       - dependency-name: transformers
         update-types: [version-update:semver-major]
       # Pinned granite-tsfm (v0.3.12) declares `scikit-learn<1.8` in pyproject.toml;

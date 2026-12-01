@@ -6,7 +6,7 @@ nats-py	nats-py==2.17.0	2.17.0		not fetched
 scipy	scipy==1.18.1	1.18.1		not fetched
 numpy	numpy==2.5.5	2.5.5		not fetched
 shapely	shapely==2.2.0	2.2.0		not fetched
-scikit-learn	scikit-learn>=1.0.0,<1.8			not fetched; requirement is not fully pinned
+scikit-learn	scikit-learn>=1.7.2,<1.8			not fetched; requirement is not fully pinned
 httpx	httpx==0.28.1	0.28.1		not fetched
 aioboto3	aioboto3==15.5.0	15.5.0		not fetched
 neurokit2	neurokit2==0.3.0	0.3.0		not fetched
@@ -15,7 +15,7 @@ ruptures	ruptures>=1.1.9			not fetched; requirement is not fully pinned
 sqlglot	sqlglot>=30.35.0			not fetched; requirement is not fully pinned
 python-json-logger	python-json-logger>=4.2.0,<5.0.0			not fetched; requirement is not fully pinned
 torch	torch>=2.10,<2.11			not fetched; requirement is not fully pinned
-transformers	transformers>=5.0.0,<6.0.0			not fetched; requirement is not fully pinned
+transformers	transformers>=5.24.1,<6.0.0			not fetched; requirement is not fully pinned
 Pillow	Pillow>=13.0.0,<14.0.0			not fetched; requirement is not fully pinned
 pillow-heif	pillow-heif>=1.9.0,<2.0.0			not fetched; requirement is not fully pinned
 pillow-jxl-plugin	pillow-jxl-plugin>=1.3.8			not fetched; requirement is not fully pinned
