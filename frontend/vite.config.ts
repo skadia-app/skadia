@@ -10,7 +10,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
-    alias: [{ find: '@', replacement: path.resolve(__dirname, './src') }],
+    alias: [{ find: '@', replacement: path.resolve(import.meta.dirname, './src') }],
   },
   plugins: [
     {
@@ -32,7 +32,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   build: {
