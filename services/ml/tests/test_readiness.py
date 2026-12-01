@@ -14,10 +14,11 @@ Coverage:
 """
 from __future__ import annotations
 
-import json
 import asyncio
+import importlib
+import json
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import pytest
 
@@ -34,7 +35,6 @@ from analytics.readiness import (
     _load_training_load_factor,
     _load_manufacturer_factors,
     _load_dfa_alpha1,
-    _load_sample_entropy,
     _load_rhr_changepoint_signal,
     _refused_envelope,
     FactorInput,
@@ -645,7 +645,7 @@ async def test_pref_race_handle_message_republishes(conn, monkeypatch):
 
     # Intercept _read_pref: bump the pref between the first and second call so
     # the pref-version re-check inside _compute_readiness_locked sees a mismatch.
-    import analytics.readiness as mod
+    mod = importlib.import_module("analytics.readiness")
 
     orig = mod._read_pref
     call_count = {"n": 0}
@@ -688,7 +688,7 @@ async def test_pref_race_no_cache_write_on_stale(conn, monkeypatch):
     await _insert_sleep(conn, uid, score=82)
     await _insert_pref(conn, uid, "skadia")
 
-    import analytics.readiness as mod
+    mod = importlib.import_module("analytics.readiness")
     orig = mod._read_pref
     call_count = {"n": 0}
 
@@ -724,7 +724,7 @@ async def test_pref_race_handle_message_calls_publisher_once(conn, monkeypatch):
     await _insert_sleep(conn, uid, score=82)
     await _insert_pref(conn, uid, "skadia")
 
-    import analytics.readiness as mod
+    mod = importlib.import_module("analytics.readiness")
     orig = mod._read_pref
     call_count = {"n": 0}
 

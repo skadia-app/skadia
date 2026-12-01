@@ -1166,12 +1166,10 @@ def test_bounded_semaphore_map_cap():
     Only idle (not-acquired) semaphores may be evicted.  With cap=10 and
     10 001 distinct keys (all idle), the map must not exceed 10 000.
     """
-    from nats_consumer import _BoundedSemaphoreMap
-
     cap = 10_000
-    sm = _BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
+    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=cap, ttl=3600)
     for i in range(cap + 1):
-        sm[f"user-{i}"]
+        _ = sm[f"user-{i}"]
 
     assert len(sm) <= cap, f"map grew to {len(sm)}, expected <= {cap}"
 
@@ -1182,11 +1180,8 @@ def test_bounded_semaphore_map_ttl_eviction():
     We cannot inject wall-clock time directly, so we use a tiny TTL and
     monkeypatch time.monotonic to simulate passage of time.
     """
-    import nats_consumer as nc_mod
-    from nats_consumer import _BoundedSemaphoreMap
-
     ttl = 10  # 10 s TTL for the test
-    sm = _BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
+    sm = nats_consumer._BoundedSemaphoreMap(initial_value=2, cap=10_000, ttl=ttl)
 
     real_mono = time.monotonic
 
@@ -1197,8 +1192,8 @@ def test_bounded_semaphore_map_ttl_eviction():
     def fake_mono():
         return mono_calls[0]
 
-    original = nc_mod.time.monotonic
-    nc_mod.time.monotonic = fake_mono
+    original = nats_consumer.time.monotonic
+    nats_consumer.time.monotonic = fake_mono
     try:
         sem_a_first = sm["user-A"]
         assert sem_a_first._value == 2
@@ -1208,13 +1203,13 @@ def test_bounded_semaphore_map_ttl_eviction():
 
         # Add a second key to trigger _maybe_evict (cap not exceeded yet, but
         # TTL-expired stale entries should be cleaned up)
-        sm["user-B"]
+        _ = sm["user-B"]
 
         # At this point user-A should have been evicted (it was idle + stale).
         # Accessing user-A again must create a brand-new semaphore.
         sem_a_second = sm["user-A"]
     finally:
-        nc_mod.time.monotonic = original
+        nats_consumer.time.monotonic = original
 
     # A fresh Semaphore has _value == initial_value (2).
     assert sem_a_second._value == 2
@@ -1230,10 +1225,8 @@ def test_bounded_semaphore_map_acquired_never_evicted():
     Safety requirement: evicting an acquired semaphore would leave waiting
     coroutines permanently blocked on a semaphore that no-one will release.
     """
-    from nats_consumer import _BoundedSemaphoreMap
-
     cap = 5
-    sm = _BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Acquire user-protected's semaphore synchronously (no await needed for
     # Semaphore._value manipulation in a unit test — we set _value directly to
@@ -1243,7 +1236,7 @@ def test_bounded_semaphore_map_acquired_never_evicted():
 
     # Now flood with cap+1 additional idle users to trigger eviction.
     for i in range(cap + 1):
-        sm[f"user-idle-{i}"]
+        _ = sm[f"user-idle-{i}"]
 
     # The protected semaphore must still be present and identical.
     assert "user-protected" in sm, "acquired semaphore was evicted — safety violation"
@@ -1258,13 +1251,10 @@ def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     eviction keeps the map at or near cap, so exceeding 2x cap indicates that
     many semaphores are permanently locked and cannot be freed.
     """
-    import asyncio
     import logging
-    import time
-    from nats_consumer import _BoundedSemaphoreMap
 
     cap = 3
-    sm = _BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
+    sm = nats_consumer._BoundedSemaphoreMap(initial_value=1, cap=cap, ttl=3600)
 
     # Directly inject 2*cap+1 locked (stuck) semaphores into the internal store
     # without going through __getitem__ so that eviction is not triggered

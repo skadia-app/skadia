@@ -662,7 +662,7 @@ async def test_download_s3_doc_uses_aioboto3_credentials_and_size_cap(monkeypatc
     monkeypatch.setenv("S3_ENDPOINT", "http://garage.test")
     monkeypatch.setenv("S3_ACCESS_KEY", "access")
     monkeypatch.setenv("S3_SECRET_KEY", "secret")
-    monkeypatch.setattr(document_vlm.user_file_storage.aioboto3, "Session", lambda: _Session(), raising=False)
+    monkeypatch.setattr(document_vlm.user_file_storage.aioboto3, "Session", _Session, raising=False)
 
     assert await document_vlm.download_s3_doc("bucket", "huge.pdf") is None
 
@@ -717,7 +717,7 @@ async def test_download_s3_doc_reads_file_secrets_region_and_path_style(monkeypa
     monkeypatch.setenv("S3_SECRET_KEY_FILE", str(secret_file))
     monkeypatch.setenv("S3_REGION", "us-east-1")
     monkeypatch.setenv("S3_FORCE_PATH_STYLE", "true")
-    monkeypatch.setattr(document_vlm.user_file_storage.aioboto3, "Session", lambda: _Session(), raising=False)
+    monkeypatch.setattr(document_vlm.user_file_storage.aioboto3, "Session", _Session, raising=False)
 
     assert await document_vlm.download_s3_doc("bucket", "doc.pdf") == b"ok"
 
