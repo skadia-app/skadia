@@ -85,7 +85,6 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 	if f.Year != nil {
 		filters = append(filters, fmt.Sprintf("a.started_at >= $%d AND a.started_at < $%d", idx, idx+1))
 		args = append(args, time.Date(*f.Year, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(*f.Year+1, 1, 1, 0, 0, 0, 0, time.UTC))
-		idx += 2
 	}
 
 	filterSQL := ""

@@ -90,7 +90,6 @@ func RunActivityEnrichmentsBackfill(
 }
 
 func DryRunActivityEnrichmentsBackfill(ctx context.Context, db *database.DB, opts BackfillOptions) (int, error) {
-	opts.DryRun = true
 	if err := checkActivityEnrichmentsBackfillMutex(ctx, db, opts.OwnedJobID); err != nil {
 		return 0, err
 	}

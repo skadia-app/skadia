@@ -1083,23 +1083,21 @@ export default function TrackMap({
         )}
 
         {/* Metric colorization dropdown */}
-        {hasGps && (
-          <MapColorDropdown
-            streams={streams}
-            sportType={sportType}
-            subType={subType}
-            metric={metricColoring.metric}
-            onChange={metricColoring.setMetric}
-            modeByMetric={metricColoring.modeByMetric}
-            setMode={metricColoring.setMode}
-            zonesAvailable={metricColoring.zonesAvailable}
-            effectiveMode={metricColoring.effectiveMode}
-          />
-        )}
+        <MapColorDropdown
+          streams={streams}
+          sportType={sportType}
+          subType={subType}
+          metric={metricColoring.metric}
+          onChange={metricColoring.setMetric}
+          modeByMetric={metricColoring.modeByMetric}
+          setMode={metricColoring.setMode}
+          zonesAvailable={metricColoring.zonesAvailable}
+          effectiveMode={metricColoring.effectiveMode}
+        />
       </div>
 
       {/* Legend top-right (below NavigationControl) */}
-      {hasGps && <MapColorLegend scale={metricColoring.scale} />}
+      <MapColorLegend scale={metricColoring.scale} />
 
       {/* Scale legend — shown when a scale pin is active. Positioned bottom-right
           (matching route-planner convention from ScaleLegend.tsx). */}

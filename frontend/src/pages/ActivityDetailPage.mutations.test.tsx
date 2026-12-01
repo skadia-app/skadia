@@ -237,6 +237,7 @@ describe('ActivityDetailPage mutation errors', () => {
       },
     }
     global.IntersectionObserver = class {
+      constructor(_callback: IntersectionObserverCallback, _options?: IntersectionObserverInit) {}
       observe() {}
       disconnect() {}
       unobserve() {}

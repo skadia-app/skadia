@@ -15,8 +15,8 @@ sqlglot>=26.0
 python-json-logger>=4.2.0,<5.0.0
 torch>=2.10,<2.11
 transformers>=5.0.0,<6.0.0
-Pillow>=10.0.0
-pillow-heif>=0.21.0
+Pillow>=13.0.0,<14.0.0
+pillow-heif>=1.9.0,<2.0.0
 pillow-jxl-plugin>=0.4.0
 # granite-tsfm is not on PyPI; pin to the v0.3.12 release commit so the install
 # is reproducible and a moving HEAD on the upstream branch cannot change the

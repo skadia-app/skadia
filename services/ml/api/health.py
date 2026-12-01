@@ -20,6 +20,7 @@ async def list_models():
         from models.tsfm import available_models
         tsfm_status = available_models()
     except Exception:
+        # TSFM status is optional; return empty dict if TSFM dependencies are unavailable.
         pass
 
     return {
@@ -37,6 +38,7 @@ def _detect_gpu() -> dict:
             backend = "rocm" if getattr(torch.version, "hip", None) else "cuda"
             return {"type": backend, "name": torch.cuda.get_device_name(0)}
     except ImportError:
+        # PyTorch is optional in lightweight setups; fall through to /dev/kfd check.
         pass
     if os.path.exists("/dev/kfd"):
         return {"type": "cpu", "name": "GPU device present, but no active ML backend detected"}

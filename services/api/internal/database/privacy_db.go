@@ -126,7 +126,6 @@ func (db *DB) UpdatePrivacyZone(ctx context.Context, zoneID, userID string, upda
 	if update.Polygon != nil {
 		sets = append(sets, fmt.Sprintf("polygon = ST_GeomFromGeoJSON($%d)", argIdx))
 		args = append(args, *update.Polygon)
-		argIdx++
 	}
 
 	if len(sets) == 0 {

@@ -7,15 +7,29 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
+	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"math/bits"
 	"os"
 	"os/exec"
+	"strings"
 
+	"github.com/bep/imagemeta"
 	"github.com/corona10/goimagehash"
-	"github.com/disintegration/imaging"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
+)
+
+const (
+	// maxImageBytes caps single-image stream reads in Compute to avoid unbounded
+	// buffering of non-image or malicious inputs.
+	maxImageBytes int64 = 100 << 20 // 100 MiB
+	// maxImagePixels guards image.Decode against decompression bombs.
+	maxImagePixels int64 = 100_000_000 // 100 MP
 )
 
 // HammingDistance returns the number of differing bits between two 64-bit hashes.
@@ -29,19 +43,179 @@ func IsDuplicate(a, b uint64, threshold int) bool {
 }
 
 // Compute calculates the 64-bit perceptual hash from an image reader.
-// EXIF orientation is auto-applied before hashing via imaging.AutoOrientation.
-// Uses io.Reader (imaging.Decode only needs io.Reader, not io.ReadSeeker).
+// EXIF orientation (IFD0 tag 0x0112, values 1..8) is applied before hashing.
 func Compute(r io.Reader) (uint64, error) {
-	img, err := imaging.Decode(r, imaging.AutoOrientation(true))
+	data, err := io.ReadAll(io.LimitReader(r, maxImageBytes+1))
+	if err != nil {
+		return 0, fmt.Errorf("read image: %w", err)
+	}
+	if int64(len(data)) > maxImageBytes {
+		return 0, fmt.Errorf("image exceeds maximum size of %d bytes", maxImageBytes)
+	}
+	return ComputeFromBytes(data)
+}
+
+// ComputeFromBytes calculates pHash from raw image bytes.
+// EXIF orientation (IFD0 tag 0x0112, values 1..8) is applied before hashing.
+func ComputeFromBytes(data []byte) (uint64, error) {
+	img, err := decodeAndOrient(data)
 	if err != nil {
 		return 0, fmt.Errorf("decode image: %w", err)
 	}
 	return computeFromImage(img)
 }
 
-// ComputeFromBytes calculates pHash from raw image bytes.
-func ComputeFromBytes(data []byte) (uint64, error) {
-	return Compute(bytes.NewReader(data))
+func decodeAndOrient(data []byte) (image.Image, error) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		return nil, fmt.Errorf("image dimensions %dx%d exceed limit of %d pixels", cfg.Width, cfg.Height, maxImagePixels)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	orientation := readEXIFOrientation(data, format)
+	if orientation <= 1 || orientation > 8 {
+		return img, nil
+	}
+	return applyEXIFOrientation(img, orientation), nil
+}
+
+func exifImageFormat(format string) (imagemeta.ImageFormat, bool) {
+	switch format {
+	case "jpeg", "png", "webp", "tiff":
+		for f := imagemeta.ImageFormatAuto + 1; f <= imagemeta.PEF; f++ {
+			if strings.EqualFold(f.String(), format) {
+				return f, true
+			}
+		}
+	}
+	return imagemeta.ImageFormatAuto, false
+}
+
+func readEXIFOrientation(data []byte, format string) int {
+	imgFmt, ok := exifImageFormat(format)
+	if !ok {
+		return 1
+	}
+
+	orientation := 1
+	found := false
+	_, _ = imagemeta.Decode(imagemeta.Options{
+		R:           bytes.NewReader(data),
+		ImageFormat: imgFmt,
+		Sources:     imagemeta.EXIF,
+		ShouldHandleTag: func(ti imagemeta.TagInfo) bool {
+			return ti.Namespace == "IFD0" && ti.Tag == "Orientation"
+		},
+		HandleTag: func(info imagemeta.TagInfo) error {
+			if v, ok := orientationInt(info.Value); ok && v >= 1 && v <= 8 {
+				orientation = v
+				found = true
+				return imagemeta.ErrStopWalking
+			}
+			return nil
+		},
+	})
+	if !found {
+		return 1
+	}
+	return orientation
+}
+
+func orientationInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case uint8:
+		return int(n), true
+	case int8:
+		return int(n), true
+	case uint16:
+		return int(n), true
+	case int:
+		return n, true
+	case uint:
+		return int(n), true
+	case int16:
+		return int(n), true
+	case int32:
+		return int(n), true
+	case uint32:
+		return int(n), true
+	case int64:
+		return int(n), true
+	case uint64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func orientedCoords(x, y, w, h, orientation int) (int, int) {
+	switch orientation {
+	case 2: // flip horizontal
+		return w - 1 - x, y
+	case 3: // rotate 180
+		return w - 1 - x, h - 1 - y
+	case 4: // flip vertical
+		return x, h - 1 - y
+	case 5: // transpose (flip horizontal + rotate 270 CW)
+		return y, x
+	case 6: // rotate 90 CW
+		return h - 1 - y, x
+	case 7: // transverse (flip horizontal + rotate 90 CW)
+		return h - 1 - y, w - 1 - x
+	case 8: // rotate 270 CW (90 CCW)
+		return y, w - 1 - x
+	default:
+		return x, y
+	}
+}
+
+// applyEXIFOrientation transforms img according to EXIF 2.32 Orientation values 2..8
+// into a single destination *image.NRGBA without an intermediate full-frame copy.
+func applyEXIFOrientation(img image.Image, orientation int) image.Image {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w == 0 || h == 0 || orientation <= 1 || orientation > 8 {
+		return img
+	}
+
+	var dst *image.NRGBA
+	if orientation >= 5 {
+		dst = image.NewNRGBA(image.Rect(0, 0, h, w))
+	} else {
+		dst = image.NewNRGBA(image.Rect(0, 0, w, h))
+	}
+
+	if src, ok := img.(*image.NRGBA); ok {
+		for y := range h {
+			srcRow := y * src.Stride
+			for x := range w {
+				dx, dy := orientedCoords(x, y, w, h, orientation)
+				si := srcRow + x*4
+				di := dy*dst.Stride + dx*4
+				copy(dst.Pix[di:di+4], src.Pix[si:si+4])
+			}
+		}
+		return dst
+	}
+
+	for y := range h {
+		sy := b.Min.Y + y
+		for x := range w {
+			dx, dy := orientedCoords(x, y, w, h, orientation)
+			c := color.NRGBAModel.Convert(img.At(b.Min.X+x, sy)).(color.NRGBA)
+			di := dy*dst.Stride + dx*4
+			dst.Pix[di] = c.R
+			dst.Pix[di+1] = c.G
+			dst.Pix[di+2] = c.B
+			dst.Pix[di+3] = c.A
+		}
+	}
+	return dst
 }
 
 // ComputeViaFFmpeg decodes any format (HEIC, JXL, etc.) via ffmpeg pipe, then computes pHash.

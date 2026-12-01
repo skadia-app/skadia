@@ -732,7 +732,6 @@ func buildGearMaintenanceSQL(req gearMaintenanceArgs, limit int) string {
 	}
 	if strings.TrimSpace(req.Status) != "" {
 		conditions = append(conditions, fmt.Sprintf("gc.status = $%d", nextParam))
-		nextParam++
 	} else if !req.IncludeRetired {
 		conditions = append(conditions, "COALESCE(gc.is_retired, false) = false")
 	}

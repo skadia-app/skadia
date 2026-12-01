@@ -16,8 +16,8 @@ sqlglot	sqlglot>=26.0			not fetched; requirement is not fully pinned
 python-json-logger	python-json-logger>=4.2.0,<5.0.0			not fetched; requirement is not fully pinned
 torch	torch>=2.10,<2.11			not fetched; requirement is not fully pinned
 transformers	transformers>=5.0.0,<6.0.0			not fetched; requirement is not fully pinned
-Pillow	Pillow>=10.0.0			not fetched; requirement is not fully pinned
-pillow-heif	pillow-heif>=0.21.0			not fetched; requirement is not fully pinned
+Pillow	Pillow>=13.0.0,<14.0.0			not fetched; requirement is not fully pinned
+pillow-heif	pillow-heif>=1.9.0,<2.0.0			not fetched; requirement is not fully pinned
 pillow-jxl-plugin	pillow-jxl-plugin>=0.4.0			not fetched; requirement is not fully pinned
 granite-tsfm	granite-tsfm @ git+https://github.com/ibm-granite/granite-tsfm.git@5991892635904a1ef01d19dd63375fa577524c05	5991892635904a1ef01d19dd63375fa577524c05	Apache-2.0	GitHub source LICENSE at pinned commit
 chronos-forecasting	chronos-forecasting>=2.3.0			not fetched; requirement is not fully pinned

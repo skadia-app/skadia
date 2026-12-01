@@ -1015,7 +1015,7 @@ export default function SettingsPage() {
       tabListRef.current.querySelectorAll<HTMLButtonElement>('[role="tab"]')
     )
     const currentIndex = tabs.findIndex(t => t === document.activeElement)
-    let nextIndex = currentIndex
+    let nextIndex: number
 
     if (e.key === 'ArrowRight') {
       e.preventDefault()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
 import sys
 import time
@@ -19,69 +20,80 @@ import types
 import pytest
 
 # nats_consumer pulls aioboto3 + nats + sklearn (via analytics) at import-time;
-# the dev venv is minimal (asyncpg + pytest only). Stub heavy optional deps
-# before importing the module — the consumer code paths exercised here never
-# touch S3, NATS, or ML inference.
-for _name in ("aioboto3", "nats", "nats.js", "nats.js.api", "nats.js.errors"):
-    sys.modules.setdefault(_name, types.ModuleType(_name))
+# the dev venv may be minimal (asyncpg + pytest only). Try importing real
+# packages first and only inject stubs on ImportError so collection order can
+# never clobber real installed libraries (e.g. numpy in test_clip.py).
+try:
+    importlib.import_module("aioboto3")
+except ImportError:
+    sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
-# sklearn is pulled by analytics.clustering; stub it out so the import chain
-# resolves without the wheel installed.
-for _sk in ("sklearn", "sklearn.cluster", "sklearn.preprocessing", "sklearn.metrics"):
-    sys.modules.setdefault(_sk, types.ModuleType(_sk))
-sys.modules["sklearn.cluster"].KMeans = type("KMeans", (), {"__init__": lambda s, *a, **kw: None})
-sys.modules["sklearn.preprocessing"].StandardScaler = type("StandardScaler", (), {"__init__": lambda s, *a, **kw: None})
-sys.modules["sklearn.metrics"].silhouette_score = lambda *a, **kw: 0.0
-# ruptures and numpy are used by analytics sub-modules (changepoints, dfa_alpha1
-# etc.).  Stub them with just enough surface area so the import chain resolves.
-for _mod_name in ("ruptures", "numpy"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+try:
+    importlib.import_module("nats.js.api")
+    importlib.import_module("nats.js.errors")
+except ImportError:
+    for _name in ("nats", "nats.js", "nats.js.api", "nats.js.errors"):
+        sys.modules[_name] = types.ModuleType(_name)
+    _api = sys.modules["nats.js.api"]
+    for _attr in ("ConsumerConfig", "DeliverPolicy", "AckPolicy"):
+        setattr(_api, _attr, type(_attr, (), {}))
+    sys.modules["nats.js.errors"].NotFoundError = type("NotFoundError", (Exception,), {})
+    sys.modules["nats"].NATS = type("NATS", (), {})
+    sys.modules["nats"].js = sys.modules["nats.js"]
+    sys.modules["nats.js"].errors = sys.modules["nats.js.errors"]
+    sys.modules["nats.js"].api = sys.modules["nats.js.api"]
 
-_rpt_mod = sys.modules["ruptures"]
-_rpt_mod.Pelt = type(
-    "Pelt", (),
-    {
-        "__init__": lambda s, *a, **kw: None,
-        "fit": lambda s, *a, **kw: s,
-        "predict": lambda s, *a, **kw: [],
-    }
-)
+try:
+    importlib.import_module("sklearn.cluster")
+    importlib.import_module("sklearn.preprocessing")
+    importlib.import_module("sklearn.metrics")
+except ImportError:
+    for _sk in ("sklearn", "sklearn.cluster", "sklearn.preprocessing", "sklearn.metrics"):
+        sys.modules[_sk] = types.ModuleType(_sk)
+    sys.modules["sklearn.cluster"].KMeans = type("KMeans", (), {"__init__": lambda s, *a, **kw: None})
+    sys.modules["sklearn.preprocessing"].StandardScaler = type("StandardScaler", (), {"__init__": lambda s, *a, **kw: None})
+    sys.modules["sklearn.metrics"].silhouette_score = lambda *a, **kw: 0.0
 
-_np = sys.modules["numpy"]
+try:
+    importlib.import_module("ruptures")
+except ImportError:
+    _rpt_mod = types.ModuleType("ruptures")
+    _rpt_mod.Pelt = type(
+        "Pelt", (),
+        {
+            "__init__": lambda s, *a, **kw: None,
+            "fit": lambda s, *a, **kw: s,
+            "predict": lambda s, *a, **kw: [],
+        }
+    )
+    sys.modules["ruptures"] = _rpt_mod
 
+try:
+    importlib.import_module("numpy")
+except ImportError:
+    _np = types.ModuleType("numpy")
 
-class _NdArray:
-    pass
+    class _NdArray:
+        pass
 
-
-_np.ndarray = _NdArray
-_np.bool_ = bool
-_np.isscalar = lambda obj: not isinstance(obj, _NdArray)
-_np.array = lambda *a, **kw: _NdArray()
-_np.arange = lambda *a, **kw: _NdArray()
-_np.cumsum = lambda *a, **kw: _NdArray()
-_np.mean = lambda *a, **kw: 0.0
-_np.std = lambda *a, **kw: 0.0
-_np.nan = float("nan")
-_np.inf = float("inf")
-_np.log = lambda *a, **kw: 0.0
-_np.polyfit = lambda *a, **kw: [0.0, 0.0]
-_np.polyval = lambda *a, **kw: 0.0
-_np.isfinite = lambda *a, **kw: True
-_np.isnan = lambda *a, **kw: False
-_np.maximum = lambda *a, **kw: 0.0
-_np.float64 = float
-# nats.js.api needs ConsumerConfig/DeliverPolicy/AckPolicy attrs
-_api = sys.modules["nats.js.api"]
-for _attr in ("ConsumerConfig", "DeliverPolicy", "AckPolicy"):
-    setattr(_api, _attr, type(_attr, (), {}))
-# nats.js.errors needs NotFoundError
-sys.modules["nats.js.errors"].NotFoundError = type("NotFoundError", (Exception,), {})
-# nats.NATS is referenced as a type annotation in _process_analytics_message
-sys.modules["nats"].NATS = type("NATS", (), {})
-sys.modules["nats"].js = sys.modules["nats.js"]
-sys.modules["nats.js"].errors = sys.modules["nats.js.errors"]
-sys.modules["nats.js"].api = sys.modules["nats.js.api"]
+    _np.ndarray = _NdArray
+    _np.bool_ = bool
+    _np.isscalar = lambda obj: not isinstance(obj, _NdArray)
+    _np.array = lambda *a, **kw: _NdArray()
+    _np.arange = lambda *a, **kw: _NdArray()
+    _np.cumsum = lambda *a, **kw: _NdArray()
+    _np.mean = lambda *a, **kw: 0.0
+    _np.std = lambda *a, **kw: 0.0
+    _np.nan = float("nan")
+    _np.inf = float("inf")
+    _np.log = lambda *a, **kw: 0.0
+    _np.polyfit = lambda *a, **kw: [0.0, 0.0]
+    _np.polyval = lambda *a, **kw: 0.0
+    _np.isfinite = lambda *a, **kw: True
+    _np.isnan = lambda *a, **kw: False
+    _np.maximum = lambda *a, **kw: 0.0
+    _np.float64 = float
+    sys.modules["numpy"] = _np
 
 # enrichment.document_vlm pulls in optional deps too — stub if missing.
 try:  # pragma: no cover

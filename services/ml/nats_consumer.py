@@ -26,7 +26,6 @@ from enrichment.document_vlm import (
 from enrichment.user_files import download_user_file
 from analytics import (
     cluster_activities,
-    compute_readiness,
     handle_readiness_message,
 )
 
@@ -528,6 +527,7 @@ async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
                                 str(e),
                             )
                     except Exception:
+                        # Best-effort audit insert; never fail message ack on error-table write failure.
                         pass
                 else:
                     await msg.nak()
@@ -1046,7 +1046,6 @@ async def _catchup_missing_embeddings(pool, js) -> None:
                     for s in stats
                     if s["missing"] > 0
                 }
-                all_user_ids = {s["user_id"] for s in stats}
 
                 # --- upsert/update background_jobs per user with pending work ---
                 for user_id, counts in users_with_missing.items():

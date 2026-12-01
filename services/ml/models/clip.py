@@ -8,7 +8,7 @@ Supported formats:
 - Videos: MP4, MOV, AVI, MKV, WebM (frames extracted every 10s via ffmpeg, mean-pooled)
 """
 import asyncio
-import glob
+import importlib
 import io
 import logging
 import os
@@ -30,7 +30,7 @@ except ImportError:
 
 # Register JXL support (pillow-jxl-plugin)
 try:
-    import pillow_jxl  # noqa: F401 — side-effect: registers JXL opener
+    importlib.import_module("pillow_jxl")  # side-effect: registers JXL opener
     _jxl_available = True
 except ImportError:
     _jxl_available = False
@@ -166,6 +166,7 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
                 info = _json.loads(probe.stdout)
                 duration = float(info.get("format", {}).get("duration", 0))
             except (ValueError, KeyError):
+                # Fall back to single-frame extraction at 0s if ffprobe JSON is malformed.
                 pass
 
         # Compute offsets based on frame count:

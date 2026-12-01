@@ -79,3 +79,31 @@ async def test_download_user_file_retries_when_local_storage_mount_unavailable(m
             max_bytes=10,
             label="photo",
         )
+
+
+@pytest.mark.asyncio
+async def test_download_s3_file_raises_retryable_error_on_client_failure(monkeypatch):
+    entered = {"called": False}
+
+    class _BrokenS3:
+        async def __aenter__(self):
+            entered["called"] = True
+            raise RuntimeError("s3 connection reset")
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class _Session:
+        def client(self, service, **kwargs):
+            return _BrokenS3()
+
+    monkeypatch.setenv("S3_ENDPOINT", "http://garage.test")
+    monkeypatch.setenv("S3_ACCESS_KEY", "access")
+    monkeypatch.setenv("S3_SECRET_KEY", "secret")
+    monkeypatch.delenv("S3_ACCESS_KEY_FILE", raising=False)
+    monkeypatch.delenv("S3_SECRET_KEY_FILE", raising=False)
+    monkeypatch.setattr(user_files.aioboto3, "Session", lambda: _Session(), raising=False)
+
+    with pytest.raises(user_files.RetryableStorageReadError):
+        await user_files.download_s3_user_file("bucket", "synthetic-photo.jpg", max_bytes=1024, label="photo")
+    assert entered["called"] is True
