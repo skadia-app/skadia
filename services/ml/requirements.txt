@@ -7,7 +7,7 @@ numpy==2.5.5
 shapely==2.2.0
 scikit-learn>=1.0.0,<1.8
 httpx==0.28.1
-aioboto3==13.3.0
+aioboto3==15.5.0
 neurokit2==0.3.0
 tsfel==0.3.0
 ruptures>=1.1.9
