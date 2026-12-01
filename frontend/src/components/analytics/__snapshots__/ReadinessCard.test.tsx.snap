@@ -388,7 +388,7 @@ exports[`ReadinessCardFull — detail overlay snapshot > snapshot: fully-expande
   >
     <svg
       aria-hidden="true"
-      class="lucide lucide-triangle-alert text-amber-500 flex-shrink-0 mt-px"
+      class="lucide lucide-triangle-exclamation-point lucide-alert-triangle lucide-triangle-alert text-amber-500 flex-shrink-0 mt-px"
       fill="none"
       height="12"
       stroke="currentColor"
