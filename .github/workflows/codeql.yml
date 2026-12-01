@@ -61,8 +61,8 @@ jobs:
           cache-dependency-path: services/api/go.sum
 
       - name: Initialize CodeQL
-        # github/codeql-action v4.39.4 — pinned by SHA.
-        uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
+        # github/codeql-action v4.39.5 — pinned by SHA.
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -75,7 +75,7 @@ jobs:
           (cd scripts/lift_fixture_promote && go build ./...)
 
       - name: Perform CodeQL analysis
-        # github/codeql-action v4.39.4 — pinned by SHA.
-        uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea
+        # github/codeql-action v4.39.5 — pinned by SHA.
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
         with:
           category: "/language:${{ matrix.language }}"
