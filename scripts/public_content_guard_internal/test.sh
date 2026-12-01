@@ -197,6 +197,24 @@ public_backtick_tag_diff='diff --git a/docs/documentation/user/features/import.m
 @@ -1,1 +1,2 @@
 +Do not expose `#home` in public examples.'
 
+public_markdown_anchor_diff='diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,1 +1,2 @@
++[Features](#features) | [Quick Start](#quick-start)'
+
+public_markdown_anchor_trailing_tag_diff='diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,1 +1,2 @@
++[Features](#features) and #home'
+
+public_markdown_anchor_label_tag_diff='diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,1 +1,2 @@
++[#home](#features)'
+
 public_third_party_inspired_diff='diff --git a/docs/documentation/dev/subsystems/routing.md b/docs/documentation/dev/subsystems/routing.md
 --- a/docs/documentation/dev/subsystems/routing.md
 +++ b/docs/documentation/dev/subsystems/routing.md
@@ -320,6 +338,9 @@ assert_blocks_with "$public_doc_body_agent_diff" "agent/model name in public tex
 assert_blocks_with "$public_tag_diff" "private tag marker in public text"
 assert_blocks_with "$public_parenthesized_tag_diff" "private tag marker in public text"
 assert_blocks_with "$public_backtick_tag_diff" "private tag marker in public text"
+assert_passes "$public_markdown_anchor_diff"
+assert_blocks_with "$public_markdown_anchor_trailing_tag_diff" "private tag marker in public text"
+assert_blocks_with "$public_markdown_anchor_label_tag_diff" "private tag marker in public text"
 assert_blocks_with "$public_third_party_inspired_diff" "third-party platform framing in public text"
 assert_blocks_with "$public_third_party_standard_diff" "third-party platform framing in public text"
 assert_passes "$public_protocol_compatible_diff"

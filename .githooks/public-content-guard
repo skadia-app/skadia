@@ -164,11 +164,17 @@ current_is_public_wording_text=false
 
 validate_private_patterns_file "$PRIVATE_PATTERNS_FILE"
 
+strip_markdown_anchor_targets() {
+    local text="$1"
+    printf '%s\n' "$text" | sed -E 's/(\[[^][]+\])\(#[[:alnum:]_-]+\)/\1/g'
+}
+
 scan_line() {
     local path="$1"
     local line_no="$2"
     local text="$3"
     local local_private_text
+    local tag_scan_text
 
     if [ "$current_is_guard_fixture" != true ]; then
         case "$text" in
@@ -203,7 +209,8 @@ scan_line() {
     if [ "$current_is_privacy_text" = true ] && [ "$current_is_public_wording_text" != true ]; then
         case "$text" in
             *"#"*|*"tag:"*|*"tags:"*|*"Tag:"*|*"Tags:"*)
-                if printf '%s\n' "$text" | grep -Ei "$PRIVATE_TAG_RE" >/dev/null; then
+                tag_scan_text="$(strip_markdown_anchor_targets "$text")"
+                if printf '%s\n' "$tag_scan_text" | grep -Ei "$PRIVATE_TAG_RE" >/dev/null; then
                     WARNINGS+=("private tag marker in public/private text ${path}:${line_no}: ${text}")
                 fi
                 ;;
@@ -224,7 +231,8 @@ scan_line() {
             && printf '%s\n' "$text" | grep -Ei "$AGENT_MODEL_RE" >/dev/null; then
             WARNINGS+=("agent/model name in public text ${path}:${line_no}: ${text}")
         fi
-        if printf '%s\n' "$text" | grep -Ei "$PRIVATE_TAG_RE" >/dev/null; then
+        tag_scan_text="$(strip_markdown_anchor_targets "$text")"
+        if printf '%s\n' "$tag_scan_text" | grep -Ei "$PRIVATE_TAG_RE" >/dev/null; then
             WARNINGS+=("private tag marker in public text ${path}:${line_no}: ${text}")
         fi
     fi
