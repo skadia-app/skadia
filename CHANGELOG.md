@@ -4,6 +4,16 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-01
+
+### Added
+
+- Interactive Track Inspector on the map (Tracks mode): clicking a GPS track highlights the full activity across the map, dims other tracks, and opens a draggable preview card showing key metrics, tags, lead photo, a zoom-to-track action, and a direct link to the activity detail page.
+- Overlapping tracks at a clicked location open a paginated, newest-first activity list (up to 500 matches per click) with hover preview, click-to-pin selection, keyboard navigation, and inline preview navigation on narrow viewports.
+- Added the authenticated `POST /api/v1/activities/track-previews` batch endpoint and projected `activity_id` into `heatmap_lines_mvt` vector tiles (migration `000387`) for per-user full-track lookup and privacy-safe bounding boxes.
+
+---
+
 ## 2026-11-21
 
 ### Security
