@@ -118,6 +118,28 @@ describe('auditSourceText', () => {
     expect(issues.every(issue => issue.location === 'call-argument')).toBe(true)
   })
 
+  it('flags no-substitution template literals and string-keyed object properties', () => {
+    const issues = auditSourceText(
+      'Example.tsx',
+      'toast.error(`Verbindung unterbrochen`); const item = { "title": `Aktivitäten laden`, "label": `${dynamic}` }',
+    )
+
+    expect(issues).toEqual([
+      {
+        code: 'hardcoded-ui-text',
+        file: 'Example.tsx',
+        text: 'Verbindung unterbrochen',
+        location: 'call-argument',
+      },
+      {
+        code: 'hardcoded-ui-text',
+        file: 'Example.tsx',
+        text: 'Aktivitäten laden',
+        location: 'object-property',
+      },
+    ])
+  })
+
   it('flags user-visible object labels but allows translation keys', () => {
     const issues = auditSourceText(
       'Example.tsx',

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import ts from 'typescript'
+import { parse } from '@babel/parser'
+import type { TSTypeAliasDeclaration } from '@babel/types'
 import { auditCatalogResources } from './catalogAudit'
 import { resources } from './resources'
 
@@ -94,28 +95,37 @@ function catalogNode(locale: keyof typeof resources, path: string): unknown {
 
 function readinessSourceCodes(): string[] {
   const source = readFileSync(resolve(process.cwd(), 'src/api/analytics.ts'), 'utf8')
-  const sourceFile = ts.createSourceFile('analytics.ts', source, ts.ScriptTarget.Latest, true)
-  let typeNode: ts.TypeAliasDeclaration | undefined
+  const ast = parse(source, { sourceType: 'module', plugins: ['typescript'] })
+  let typeNode: TSTypeAliasDeclaration | undefined
 
-  sourceFile.forEachChild(node => {
-    if (ts.isTypeAliasDeclaration(node) && node.name.text === 'ReadinessSource') {
-      typeNode = node
+  for (const stmt of ast.program.body) {
+    if (stmt.type === 'TSTypeAliasDeclaration' && stmt.id.name === 'ReadinessSource') {
+      typeNode = stmt
+      break
     }
-  })
+    if (
+      stmt.type === 'ExportNamedDeclaration' &&
+      stmt.declaration?.type === 'TSTypeAliasDeclaration' &&
+      stmt.declaration.id.name === 'ReadinessSource'
+    ) {
+      typeNode = stmt.declaration
+      break
+    }
+  }
 
   if (!typeNode) {
     throw new Error('ReadinessSource union not found in src/api/analytics.ts')
   }
 
-  if (!ts.isUnionTypeNode(typeNode.type)) {
+  if (typeNode.typeAnnotation.type !== 'TSUnionType') {
     throw new Error('ReadinessSource is not a string-literal union in src/api/analytics.ts')
   }
 
-  return typeNode.type.types.map(node => {
-    if (!ts.isLiteralTypeNode(node) || !ts.isStringLiteral(node.literal)) {
+  return typeNode.typeAnnotation.types.map(node => {
+    if (node.type !== 'TSLiteralType' || node.literal.type !== 'StringLiteral') {
       throw new Error('ReadinessSource contains a non-string-literal member')
     }
-    return node.literal.text
+    return node.literal.value
   })
 }
 

@@ -69,11 +69,6 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
     labels: [dependencies, frontend]
-    ignore:
-      # TypeScript 7 removes the JS compiler AST API (ts.createSourceFile) used by
-      # frontend/src/i18n/hardcodedTextAudit.ts and catalogAudit.test.ts.
-      - dependency-name: typescript
-        update-types: [version-update:semver-major]
 
   # GitHub Actions versions across all workflow files.
   # Keeps the SHA pins in `.github/workflows/*.yml` current — without this
