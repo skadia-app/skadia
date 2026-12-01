@@ -1,0 +1,85 @@
+package handler
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+const (
+	maxTrackPreviewBodyBytes   = 64 << 10 // 64 KiB
+	maxTrackPreviewActivityIDs = 500
+	defaultTrackPreviewLimit   = 50
+	maxTrackPreviewLimit       = 100
+)
+
+// GetTrackPreviews handles POST /api/v1/activities/track-previews.
+// It returns paginated activity metadata, tags, lead photo, and privacy-safe
+// bounding boxes for a batch of activity IDs owned by the authenticated user.
+func (h *Handler) GetTrackPreviews(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxTrackPreviewBodyBytes)
+
+	var req model.TrackPreviewsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body exceeds 64 KiB limit", r.URL.Path)
+			return
+		}
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+
+	if len(req.ActivityIDs) == 0 {
+		httputil.WriteJSON(w, http.StatusOK, model.TrackPreviewsResponse{
+			Items: make([]model.TrackPreviewItem, 0),
+			Total: 0,
+		})
+		return
+	}
+
+	if len(req.ActivityIDs) > maxTrackPreviewActivityIDs {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids exceeds maximum of 500", r.URL.Path)
+		return
+	}
+
+	seen := make(map[string]struct{}, len(req.ActivityIDs))
+	deduped := make([]string, 0, len(req.ActivityIDs))
+	for _, raw := range req.ActivityIDs {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity_ids must contain valid UUIDs", r.URL.Path)
+			return
+		}
+		canon := parsed.String()
+		if _, exists := seen[canon]; exists {
+			continue
+		}
+		seen[canon] = struct{}{}
+		deduped = append(deduped, canon)
+	}
+
+	limit := req.Limit
+	if limit <= 0 {
+		limit = defaultTrackPreviewLimit
+	} else if limit > maxTrackPreviewLimit {
+		limit = maxTrackPreviewLimit
+	}
+	offset := max(req.Offset, 0)
+
+	resp, err := h.DB.GetTrackPreviews(r.Context(), userID, deduped, limit, offset)
+	if httputil.HandleDBErr(w, r, err, "activities not found", "op", "get_track_previews") {
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, resp)
+}

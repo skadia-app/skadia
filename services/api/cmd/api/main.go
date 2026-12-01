@@ -1538,6 +1538,7 @@ func main() {
 			r.Get("/jobs/stream", h.StreamJobProgress)
 			r.Get("/activities/sport-type-stats", h.GetSportTypeStats)
 			r.Get("/activities", h.ListActivities)
+			r.Post("/activities/track-previews", h.GetTrackPreviews)
 			r.Post("/activities/export-zip", h.ExportActivitiesZip)
 			r.Get("/activities/{id}", h.GetActivity)
 			r.Patch("/activities/{id}", h.UpdateActivity)

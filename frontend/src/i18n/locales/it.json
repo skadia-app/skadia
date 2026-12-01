@@ -718,6 +718,23 @@
       "dark": "Scuro",
       "local": "Locale",
       "offline": "Offline"
+    },
+    "trackInspector": {
+      "dialogLabel": "Ispettore track",
+      "activityCount_one": "{{count}} attività",
+      "activityCount_other": "{{count}} attività",
+      "activityCountCapped": "{{count}}+ attività",
+      "dragToMove": "Trascina per spostare",
+      "close": "Chiudi",
+      "zoomToTrack": "Zoom sul track",
+      "openActivity": "Apri attività",
+      "loadMore": "Carica altri ({{loaded}}/{{total}})",
+      "loading": "Caricamento attività…",
+      "loadError": "Impossibile caricare le attività",
+      "retry": "Riprova",
+      "backToList": "Torna alla lista",
+      "pinned": "Selezione fissata",
+      "photoCounter": "1/{{count}}"
     }
   },
   "account": {

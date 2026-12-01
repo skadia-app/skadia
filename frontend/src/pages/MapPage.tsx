@@ -69,6 +69,9 @@ import type { CoordRange } from '@/api/routes'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
+import { extractUniqueHitActivityIds, isClickWithinDragThreshold } from '@/components/map/trackInspectorGeometry'
+import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 
 // Re-export so existing consumers (if any) of the old MapPage exports still compile.
 export type { SportOption } from '@/lib/sportOptions'
@@ -258,7 +261,7 @@ function buildTileUrl(
 
   // Cache buster: forces fresh tiles after MVT function changes.
   // Bump after every heatmap_lines_mvt / heatmap_points_mvt migration.
-  params.set('_v', '000374')
+  params.set('_v', '900001')
 
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base
@@ -316,7 +319,7 @@ export default function MapPage() {
     colorConfig: loadColorConfig(),
     heatmapColor: loadHeatmapColor(),
   })
-  const { customColors: globalSportColors } = useGlobalSportSettings()
+  const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [viewMode, setViewMode] = useState<ViewMode>(
     VALID_VIEW_MODES.includes(savedViewport?.viewMode as ViewMode)
       ? (savedViewport!.viewMode as ViewMode)
@@ -407,6 +410,30 @@ export default function MapPage() {
   } | null>(null)
   const [showIndoorAssign, setShowIndoorAssign] = useState(false)
   const locationTagsRef = useRef<Tag[]>([])
+
+  // ── Track Inspector (Tracks mode) ─────────────────────────────────────────
+  interface TrackInspectorState {
+    anchorPoint: { x: number; y: number }
+    activityIds: string[]
+    totalUniqueCount: number
+    truncated: boolean
+    items: TrackPreviewItem[]
+    total: number
+    loading: boolean
+    loadingMore: boolean
+    error: string | null
+    initialHitCount: number
+  }
+  const [trackInspector, setTrackInspector] = useState<TrackInspectorState | null>(null)
+  const trackInspectorRef = useRef<TrackInspectorState | null>(null)
+  trackInspectorRef.current = trackInspector
+  const [highlightedActivityId, setHighlightedActivityId] = useState<string | null>(null)
+  const highlightedActivityIdRef = useRef<string | null>(null)
+  highlightedActivityIdRef.current = highlightedActivityId
+  const trackInspectorReqIdRef = useRef(0)
+  const didMoveSinceDownRef = useRef(false)
+  const pointerDownPointRef = useRef<{ x: number; y: number } | null>(null)
+  const trackCursorActiveRef = useRef(false)
 
   // ── Route Planner ─────────────────────────────────────────────────────────
   // Activated via toolbar button or URL param ?planner=1 (e.g. from RoutesPage)
@@ -1633,11 +1660,311 @@ export default function MapPage() {
       removeOverlayLayers(map)
       removeTerraIncognitaLayers(map)
       if (filters.sportTypes === null || filters.sportTypes.size > 0) {
-        addOverlayLayers(map, filters, viewMode, teleportThresholdM, samplingIntervalM, currentUserId, globalSportColors)
+        addOverlayLayers(map, filters, viewMode, teleportThresholdM, samplingIntervalM, currentUserId, globalSportColors, highlightedActivityIdRef.current)
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.sportTypes, filters.dateFrom, filters.dateTo, filters.opacity, filters.colorConfig, filters.heatmapColor, filters.tagFilters, filters.gearFilters, filters.countryCodes, filters.isElectric, filters.isCommute, viewMode, heatmapSettings, teleportThresholdM, samplingIntervalM, styleVersion, currentUserId, globalSportColors])
+
+  // ── Reactive highlight & dimming for Track Inspector ─────────────────────
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0 || viewMode !== 'tracks') return
+
+    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
+    const filterExpr: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
+    const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
+
+    if (map.getLayer('heatmap-lines')) {
+      map.setPaintProperty('heatmap-lines', 'line-opacity', lineOpacity)
+    }
+    if (map.getLayer('heatmap-tracks-glow')) {
+      map.setPaintProperty('heatmap-tracks-glow', 'line-opacity', glowOpacity)
+    }
+    if (map.getLayer('heatmap-track-highlight-halo')) {
+      map.setFilter('heatmap-track-highlight-halo', filterExpr)
+    }
+    if (map.getLayer('heatmap-track-highlight-line')) {
+      map.setFilter('heatmap-track-highlight-line', filterExpr)
+      map.setPaintProperty('heatmap-track-highlight-line', 'line-color', lineColor)
+    }
+  }, [highlightedActivityId, viewMode, filters.opacity, filters.colorConfig, globalSportColors, heatmapSettings, styleVersion])
+
+  const closeTrackInspector = useCallback(() => {
+    trackInspectorReqIdRef.current += 1
+    setTrackInspector(null)
+    setHighlightedActivityId(null)
+  }, [])
+
+  const loadTrackPreviewsPage = useCallback(async (ids: string[], offset: number, reqId: number) => {
+    try {
+      const resp = await fetchTrackPreviews(ids, { limit: 50, offset })
+      if (trackInspectorReqIdRef.current !== reqId) return
+
+      if (offset === 0) {
+        if (resp.total === 0 || resp.items.length === 0) {
+          closeTrackInspector()
+          return
+        }
+        if (resp.total === 1 && resp.items.length === 1) {
+          setHighlightedActivityId(resp.items[0].id)
+        }
+        setTrackInspector(prev => prev ? {
+          ...prev,
+          items: resp.items,
+          total: resp.total,
+          loading: false,
+          loadingMore: false,
+          error: null,
+        } : null)
+      } else {
+        setTrackInspector(prev => {
+          if (!prev) return null
+          const seen = new Set(prev.items.map(it => it.id))
+          const merged = [...prev.items, ...resp.items.filter(it => !seen.has(it.id))]
+          return {
+            ...prev,
+            items: merged,
+            total: resp.total,
+            loading: false,
+            loadingMore: false,
+            error: null,
+          }
+        })
+      }
+    } catch (err) {
+      if (trackInspectorReqIdRef.current !== reqId) return
+      const message = err instanceof Error ? err.message : 'Failed to load activities'
+      setTrackInspector(prev => prev ? {
+        ...prev,
+        loading: false,
+        loadingMore: false,
+        error: message,
+      } : null)
+    }
+  }, [closeTrackInspector])
+
+  const handleTrackInspectorLoadMore = useCallback(() => {
+    const current = trackInspectorRef.current
+    if (!current || current.loadingMore || current.items.length >= current.total) return
+    const reqId = ++trackInspectorReqIdRef.current
+    setTrackInspector(prev => prev ? { ...prev, loadingMore: true, error: null } : null)
+    void loadTrackPreviewsPage(current.activityIds, current.items.length, reqId)
+  }, [loadTrackPreviewsPage])
+
+  const handleTrackInspectorRetry = useCallback(() => {
+    const current = trackInspectorRef.current
+    if (!current) return
+    const reqId = ++trackInspectorReqIdRef.current
+    setTrackInspector(prev => prev ? { ...prev, loading: true, error: null } : null)
+    void loadTrackPreviewsPage(current.activityIds, 0, reqId)
+  }, [loadTrackPreviewsPage])
+
+  const handleZoomToTrack = useCallback((bbox: [number, number, number, number]) => {
+    const map = mapRef.current
+    if (!map) return
+    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], {
+      padding: 80,
+      maxZoom: 16,
+      duration: 600,
+    })
+  }, [])
+
+  // ── Track Inspector click, drag-guard & rAF hover cursor (Tracks mode) ────
+  useEffect(() => {
+    const map = mapRef.current
+    if (
+      !map ||
+      styleVersion === 0 ||
+      viewMode !== 'tracks' ||
+      plannerActive ||
+      addMarkerModeMapID ||
+      showIndoorAssign ||
+      newLocationPick
+    ) {
+      return
+    }
+
+    let hoverRafId = 0
+
+    const getExistingPriorityLayers = (): string[] =>
+      TRACK_INSPECTOR_PRIORITY_LAYERS.filter(id => Boolean(map.getLayer(id)))
+
+    const clearOwnedCursor = () => {
+      if (trackCursorActiveRef.current) {
+        map.getCanvas().style.cursor = ''
+        trackCursorActiveRef.current = false
+      }
+    }
+
+    const onMouseDown = (e: maplibregl.MapMouseEvent) => {
+      if (e.originalEvent.button === 0) {
+        didMoveSinceDownRef.current = false
+        pointerDownPointRef.current = { x: e.point.x, y: e.point.y }
+      } else {
+        didMoveSinceDownRef.current = true
+        pointerDownPointRef.current = null
+      }
+    }
+
+    const onTouchStart = (e: maplibregl.MapTouchEvent) => {
+      if (e.points && e.points.length === 1) {
+        didMoveSinceDownRef.current = false
+        pointerDownPointRef.current = { x: e.point.x, y: e.point.y }
+      } else {
+        didMoveSinceDownRef.current = true
+        pointerDownPointRef.current = null
+      }
+    }
+
+    const onMoveOrZoom = () => {
+      didMoveSinceDownRef.current = true
+      if (hoverRafId) {
+        cancelAnimationFrame(hoverRafId)
+        hoverRafId = 0
+      }
+      clearOwnedCursor()
+    }
+
+    const onMouseOut = () => {
+      if (hoverRafId) {
+        cancelAnimationFrame(hoverRafId)
+        hoverRafId = 0
+      }
+      clearOwnedCursor()
+    }
+
+    const onMouseMove = (e: maplibregl.MapMouseEvent) => {
+      if (e.originalEvent.buttons !== 0 || map.isMoving() || map.isZooming()) {
+        clearOwnedCursor()
+        return
+      }
+      const pt = { x: e.point.x, y: e.point.y }
+      if (hoverRafId) cancelAnimationFrame(hoverRafId)
+      hoverRafId = requestAnimationFrame(() => {
+        hoverRafId = 0
+        const existingPriority = getExistingPriorityLayers()
+        if (existingPriority.length > 0 && map.queryRenderedFeatures([pt.x, pt.y], { layers: existingPriority }).length > 0) {
+          // Yield cursor ownership to the priority layer without resetting its cursor style.
+          trackCursorActiveRef.current = false
+          return
+        }
+        if (!map.getLayer('heatmap-lines')) {
+          clearOwnedCursor()
+          return
+        }
+        const hitFeatures = map.queryRenderedFeatures(
+          [[pt.x - 5, pt.y - 5], [pt.x + 5, pt.y + 5]],
+          { layers: ['heatmap-lines'] },
+        )
+        if (hitFeatures.length > 0) {
+          map.getCanvas().style.cursor = 'pointer'
+          trackCursorActiveRef.current = true
+        } else {
+          clearOwnedCursor()
+        }
+      })
+    }
+
+    const onClick = (e: maplibregl.MapMouseEvent) => {
+      const moved = didMoveSinceDownRef.current
+      const downPt = pointerDownPointRef.current
+      didMoveSinceDownRef.current = false
+      pointerDownPointRef.current = null
+
+      if (moved || !isClickWithinDragThreshold(downPt, { x: e.point.x, y: e.point.y }, 5)) {
+        return
+      }
+
+      const existingPriority = getExistingPriorityLayers()
+      if (existingPriority.length > 0 && map.queryRenderedFeatures(e.point, { layers: existingPriority }).length > 0) {
+        return
+      }
+
+      if (!map.getLayer('heatmap-lines')) return
+
+      const features = map.queryRenderedFeatures(
+        [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]],
+        { layers: ['heatmap-lines'] },
+      )
+      const { ids, totalUniqueCount, truncated } = extractUniqueHitActivityIds(features, 500)
+      if (ids.length === 0) {
+        closeTrackInspector()
+        return
+      }
+
+      const reqId = ++trackInspectorReqIdRef.current
+      setHighlightedActivityId(ids.length === 1 ? ids[0] : null)
+      setTrackInspector({
+        anchorPoint: { x: e.point.x, y: e.point.y },
+        activityIds: ids,
+        totalUniqueCount,
+        truncated,
+        items: [],
+        total: 0,
+        loading: true,
+        loadingMore: false,
+        error: null,
+        initialHitCount: ids.length,
+      })
+      void loadTrackPreviewsPage(ids, 0, reqId)
+    }
+
+    map.on('mousedown', onMouseDown)
+    map.on('touchstart', onTouchStart)
+    map.on('dragstart', onMoveOrZoom)
+    map.on('movestart', onMoveOrZoom)
+    map.on('zoomstart', onMoveOrZoom)
+    map.on('mousemove', onMouseMove)
+    map.on('mouseout', onMouseOut)
+    map.on('click', onClick)
+
+    return () => {
+      if (hoverRafId) cancelAnimationFrame(hoverRafId)
+      map.off('mousedown', onMouseDown)
+      map.off('touchstart', onTouchStart)
+      map.off('dragstart', onMoveOrZoom)
+      map.off('movestart', onMoveOrZoom)
+      map.off('zoomstart', onMoveOrZoom)
+      map.off('mousemove', onMouseMove)
+      map.off('mouseout', onMouseOut)
+      map.off('click', onClick)
+      didMoveSinceDownRef.current = false
+      pointerDownPointRef.current = null
+      clearOwnedCursor()
+    }
+  }, [
+    styleVersion,
+    viewMode,
+    plannerActive,
+    addMarkerModeMapID,
+    showIndoorAssign,
+    newLocationPick,
+    closeTrackInspector,
+    loadTrackPreviewsPage,
+  ])
+
+  // ── Auto-close Track Inspector on mode/tool/data-filter changes ──────────
+  useEffect(() => {
+    if (viewMode !== 'tracks' || plannerActive || addMarkerModeMapID || showIndoorAssign || newLocationPick) {
+      closeTrackInspector()
+    }
+  }, [viewMode, plannerActive, addMarkerModeMapID, showIndoorAssign, newLocationPick, closeTrackInspector])
+
+  useEffect(() => {
+    closeTrackInspector()
+  }, [
+    filters.sportTypes,
+    filters.dateFrom,
+    filters.dateTo,
+    filters.tagFilters,
+    filters.gearFilters,
+    filters.countryCodes,
+    filters.isElectric,
+    filters.isCommute,
+    teleportThresholdM,
+    closeTrackInspector,
+  ])
 
   // ── Terra Incognita Overlay Layer ────────────────────────────────────────
   // styleVersion in deps: after style changes, the overlay must be rebuilt because
@@ -2854,7 +3181,7 @@ export default function MapPage() {
                   removeTerraIncognitaLayers(map)
                   if (enabled) {
                     if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current)
+                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
                     }
                     setViewMode('heatmap')
                   } else {
@@ -3142,12 +3469,13 @@ export default function MapPage() {
               </button>
               <button
                 onClick={() => {
+                  if (viewMode === 'tracks') return
                   const map = mapRef.current
                   if (map) {
                     removeOverlayLayers(map)
                     removeTerraIncognitaLayers(map)
                     if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'tracks', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current)
+                      addOverlayLayers(map, filtersRef.current, 'tracks', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
                     }
                   }
                   setViewMode('tracks')
@@ -3167,7 +3495,7 @@ export default function MapPage() {
                     removeOverlayLayers(map)
                     removeTerraIncognitaLayers(map)
                     if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current)
+                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
                     }
                   }
                   setViewMode('heatmap')
@@ -3765,6 +4093,27 @@ export default function MapPage() {
             </div>
           </div>
         )}
+
+        {trackInspector && (
+          <TrackInspectorPopover
+            anchorPoint={trackInspector.anchorPoint}
+            containerRef={mapRelativeRef}
+            items={trackInspector.items}
+            total={trackInspector.total}
+            initialHitCount={trackInspector.initialHitCount}
+            truncated={trackInspector.truncated}
+            totalUniqueCount={trackInspector.totalUniqueCount}
+            loading={trackInspector.loading}
+            loadingMore={trackInspector.loadingMore}
+            error={trackInspector.error}
+            getSportColor={getSportColor}
+            onActiveActivityChange={setHighlightedActivityId}
+            onZoomToTrack={handleZoomToTrack}
+            onLoadMore={handleTrackInspectorLoadMore}
+            onRetry={handleTrackInspectorRetry}
+            onClose={closeTrackInspector}
+          />
+        )}
         </div>{/* End: map area (relative flex-1 min-h-0) */}
 
         {/* ── Bottom bar: elevation profile (docked, collapsible) ────────── */}
@@ -3859,7 +4208,37 @@ export default function MapPage() {
   )
 }
 
-const TRACKS_LAYER_IDS = ['heatmap-tracks-glow', 'heatmap-lines'] as const
+const TRACK_INSPECTOR_PRIORITY_LAYERS = [
+  'custom-markers-circles',
+  'segments-lines',
+  'segments-overlay-favorites',
+  'segments-overlay-trails',
+  'segments-wintersport',
+  'segments-wassersport',
+  'segments-overlay-lines',
+  'segments-overlay-dots',
+  'segments-overlay-checkpoint-lines',
+  'segments-overlay-checkpoint-points',
+  'suggestion-layer-0',
+  'suggestion-layer-1',
+  'suggestion-layer-2',
+] as const
+
+const TRACKS_LAYER_IDS = [
+  'heatmap-tracks-glow',
+  'heatmap-lines',
+  'heatmap-track-highlight-halo',
+  'heatmap-track-highlight-line',
+] as const
+
+function computeTracksOpacity(opacityPercent: number, dimmed: boolean): { lineOpacity: number; glowOpacity: number } {
+  const baseOpacity = Math.pow(opacityPercentToFloat(opacityPercent), 2)
+  const lineOpacity = dimmed ? Math.max(0.08, baseOpacity * 0.22) : baseOpacity
+  return {
+    lineOpacity,
+    glowOpacity: lineOpacity * 0.35,
+  }
+}
 
 function removeOverlayLayers(map: maplibregl.Map) {
   for (const id of TRACKS_LAYER_IDS) {
@@ -3876,6 +4255,7 @@ function addOverlayLayers(
   samplingIntervalM?: number,
   userId?: string,
   globalSportColors: Record<string, string> = {},
+  highlightedActivityId: string | null = null,
 ) {
   // Fully remove and rebuild layers and source.
   // removeOverlayLayers() ensures no "Source already exists" error occurs.
@@ -3892,8 +4272,8 @@ function addOverlayLayers(
     })
 
     const lineColor = buildMapLineColor(filters.colorConfig, globalSportColors)
-    const opacity = Math.pow(opacityPercentToFloat(filters.opacity), 2)
-    const glowOpacity = opacity * 0.35
+    const { lineOpacity, glowOpacity } = computeTracksOpacity(filters.opacity, Boolean(highlightedActivityId))
+    const highlightFilter: maplibregl.FilterSpecification = ['==', ['get', 'activity_id'], highlightedActivityId ?? '']
 
     // Subtle glow layer below the actual tracks
     map.addLayer({
@@ -3918,7 +4298,44 @@ function addOverlayLayers(
       paint: {
         'line-color': lineColor,
         'line-width': 2,
-        'line-opacity': opacity,
+        'line-opacity': lineOpacity,
+      },
+    })
+
+    // Crisp white halo underneath the highlighted track
+    map.addLayer({
+      id: 'heatmap-track-highlight-halo',
+      type: 'line',
+      source: HEATMAP_SOURCE_ID,
+      'source-layer': 'heatmap_lines',
+      filter: highlightFilter,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+      },
+      paint: {
+        'line-color': '#FFFFFF',
+        'line-width': 8,
+        'line-blur': 2,
+        'line-opacity': 0.9,
+      },
+    })
+
+    // Full-opacity highlighted track line above all other tracks
+    map.addLayer({
+      id: 'heatmap-track-highlight-line',
+      type: 'line',
+      source: HEATMAP_SOURCE_ID,
+      'source-layer': 'heatmap_lines',
+      filter: highlightFilter,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round',
+      },
+      paint: {
+        'line-color': lineColor,
+        'line-width': 4,
+        'line-opacity': 1,
       },
     })
   } else {
