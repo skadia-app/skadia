@@ -16,6 +16,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ## 2026-11-21
 
+### Added
+
+- Expanded the FIT device catalog and `SUPPORTED_DEVICES.md` with 2026 wearables, bike computers, sensors, smart trainers, and additional FIT SDK manufacturer names, and marked virtual-platform client IDs as virtual on import.
+
 ### Security
 
 - Hardened the tile proxy to validate forwarded host and scheme headers, rewrite JSON responses structurally, set `X-Content-Type-Options: nosniff`, and cache per-user responses privately instead of publicly.
@@ -37,6 +41,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Fixed PostgreSQL parameter typing (`$1::text`) when automatically synchronizing the `skadia_readonly` database role password on startup.
 - Clamped negative `mph` speed values in OSM `maxspeed` parsing so they cannot underflow `uint8`.
 - Added bounded request context propagation for PDF text extraction during gear document uploads.
+- Fixed FIT development-device (`manufacturer_id=255`) handling by skipping synthetic exporter serial numbers and `DeviceInfo.product_name` overwrites so distinct models no longer collide on device upsert, and fixed alphanumeric model acronym lookup and duplicate brand prefixes.
 
 ---
 
