@@ -1,7 +1,7 @@
 import { i18n } from '@/i18n/i18n'
 
 function tt(key: string, options?: Record<string, unknown>): string {
-  return i18n.t(`trackSummary.${key}`, options)
+  return options ? i18n.t(`trackSummary.${key}`, options) : i18n.t(`trackSummary.${key}`)
 }
 
 export const labels = {

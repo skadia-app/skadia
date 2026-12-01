@@ -3,6 +3,7 @@ cloud.google.com/go/compute/metadata	v0.3.0	transitive	LICENSE
 github.com/alecthomas/kingpin/v2	v2.4.0	transitive	-
 github.com/alecthomas/units	v0.0.0-20240927000941-0f3dac36c52b	transitive	-
 github.com/alexedwards/argon2id	v1.0.0	direct	LICENSE
+github.com/andybalholm/brotli	v1.2.6	transitive	-
 github.com/aws/aws-sdk-go-v2	v1.48.0	direct	.github/workflows/license-check.yml; LICENSE.txt; NOTICE.txt; internal/sync/singleflight/LICENSE
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream	v1.7.27	transitive	LICENSE.txt
 github.com/aws/aws-sdk-go-v2/credentials	v1.21.3	direct	LICENSE.txt
@@ -22,7 +23,7 @@ github.com/aws/aws-sdk-go-v2/service/sts	v1.53.0	transitive	-
 github.com/aws/smithy-go	v1.28.9	transitive	LICENSE; NOTICE; internal/sync/singleflight/LICENSE; transport/http/protocol/internal/json/internal/stdlib/LICENSE
 github.com/aymerick/douceur	v0.2.0	transitive	LICENSE
 github.com/beorn7/perks	v1.0.1	transitive	LICENSE
-github.com/bep/imagemeta	v0.17.3	direct	LICENSE; testdata/images/bep/license.txt; testdata/images/goexif/license.txt; testdata/images/license.txt; testdata/images/metadata-extractor/license.txt
+github.com/bep/imagemeta	v1.1.2	direct	LICENSE; testdata/images/aykevl/license.txt; testdata/images/bep/license.txt; testdata/images/goexif/license.txt; testdata/images/license.txt; testdata/images/metadata-extractor/license.txt
 github.com/cespare/xxhash/v2	v2.3.0	transitive	LICENSE.txt
 github.com/client9/misspell	v0.3.4	transitive	-
 github.com/clipperhouse/uax29/v2	v2.7.0	transitive	LICENSE
@@ -81,8 +82,7 @@ github.com/ringsaturn/go-cities.json	v0.6.13	transitive	LICENSE; data/LICENSE
 github.com/ringsaturn/orb	v0.15.0	transitive	LICENSE.md
 github.com/ringsaturn/tzf	v1.2.5	direct	LICENSE; LICENSE_ANTI_CSDN.md; NOTICE; THIRD_PARTY_LICENSES/github.com/ringsaturn/orb/LICENSE.md; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf-dist/LICENSE; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf-dist/LICENSE_DATA; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf/LICENSE; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf/NOTICE; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf/internal/geom/LICENSE_GEOJSON; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf/internal/maps/LICENSE; THIRD_PARTY_LICENSES/github.com/ringsaturn/tzf/internal/polyline/LICENSE; THIRD_PARTY_LICENSES/github.com/tidwall/geoindex/child/LICENSE; THIRD_PARTY_LICENSES/github.com/tidwall/rtree/LICENSE; THIRD_PARTY_LICENSES/golang.org/x/sync/errgroup/LICENSE; THIRD_PARTY_LICENSES/google.golang.org/protobuf/LICENSE; internal/geom/LICENSE_GEOJSON; internal/maps/LICENSE; internal/polyline/LICENSE
 github.com/ringsaturn/tzf-dist	v0.0.2026-c-fix1	transitive	LICENSE; LICENSE_DATA
-github.com/rogpeppe/go-internal	v1.14.1	transitive	LICENSE
-github.com/rwcarlsen/goexif	v0.0.0-20190401172101-9e8deecbddbd	transitive	LICENSE
+github.com/rogpeppe/go-internal	v1.16.0	transitive	LICENSE
 github.com/santhosh-tekuri/jsonschema/v6	v6.0.3	direct	LICENSE
 github.com/sixdouglas/suncalc	v0.0.0-20250114185126-291b1938b70c	direct	LICENSE
 github.com/spf13/cobra	v1.10.2	transitive	-

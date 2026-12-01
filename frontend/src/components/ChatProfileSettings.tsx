@@ -68,7 +68,12 @@ function resolveProfile(setting: ChatUserSetting, presets: ChatProfileDefaults['
   return { ...base, ...setting.overrides }
 }
 
-function validateChatProfileSetting(setting: ChatUserSetting, t: (key: string, options?: Record<string, unknown>) => string): string | null {
+interface ProfileTranslator {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
+
+function validateChatProfileSetting(setting: ChatUserSetting, t: ProfileTranslator): string | null {
   const value = setting.overrides.max_context_tokens
   if (value === undefined) return null
   if (!Number.isInteger(value) || value < CONTEXT_WINDOW_MIN || value > CONTEXT_WINDOW_MAX) {

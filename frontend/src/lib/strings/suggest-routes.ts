@@ -1,4 +1,7 @@
-export type SuggestRoutesTranslator = (key: string, options?: Record<string, unknown>) => string
+export interface SuggestRoutesTranslator {
+  (key: string): string
+  (key: string, options: Record<string, unknown>): string
+}
 
 export const suggestRoutesStrings = {
   variants: {
