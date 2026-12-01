@@ -46,6 +46,10 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: transformers
         update-types: [version-update:semver-major]
+      # Pinned granite-tsfm (v0.3.12) declares `scikit-learn<1.8` in pyproject.toml;
+      # bumping past 1.7 breaks the ML container pip resolution.
+      - dependency-name: scikit-learn
+        versions: [">=1.8"]
 
   # Frontend npm.
   - package-ecosystem: npm

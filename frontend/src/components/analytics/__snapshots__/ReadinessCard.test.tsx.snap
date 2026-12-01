@@ -35,7 +35,7 @@ exports[`ReadinessCardFull — detail overlay snapshot > snapshot: fully-expande
         aria-label="Bereitschaftswert 58 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #eab30855);"
+        style="filter: drop-shadow(rgba(234, 179, 8, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -58,7 +58,7 @@ exports[`ReadinessCardFull — detail overlay snapshot > snapshot: fully-expande
           stroke-dashoffset="79.1681348704628"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -254,7 +254,7 @@ exports[`ReadinessCardFull — detail overlay snapshot > snapshot: fully-expande
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 58%; background-color: rgb(234, 179, 8); transition: width 0.6s ease;"
+        style="width: 58%; background-color: rgb(234, 179, 8); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
@@ -453,7 +453,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="critical" 1
         aria-label="Bereitschaftswert 15 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #ef444455);"
+        style="filter: drop-shadow(rgba(239, 68, 68, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -476,7 +476,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="critical" 1
           stroke-dashoffset="160.22122533307945"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -579,7 +579,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="critical" 1
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 15%; background-color: rgb(239, 68, 68); transition: width 0.6s ease;"
+        style="width: 15%; background-color: rgb(239, 68, 68); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
@@ -712,7 +712,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="good" 1`] =
         aria-label="Bereitschaftswert 72 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #22c55e55);"
+        style="filter: drop-shadow(rgba(34, 197, 94, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -735,7 +735,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="good" 1`] =
           stroke-dashoffset="52.778756580308524"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -838,7 +838,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="good" 1`] =
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 72%; background-color: rgb(34, 197, 94); transition: width 0.6s ease;"
+        style="width: 72%; background-color: rgb(34, 197, 94); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
@@ -971,7 +971,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="low" 1`] = 
         aria-label="Bereitschaftswert 30 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #f9731655);"
+        style="filter: drop-shadow(rgba(249, 115, 22, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -994,7 +994,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="low" 1`] = 
           stroke-dashoffset="131.9468914507713"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -1097,7 +1097,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="low" 1`] = 
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 30%; background-color: rgb(249, 115, 22); transition: width 0.6s ease;"
+        style="width: 30%; background-color: rgb(249, 115, 22); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
@@ -1230,7 +1230,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="moderate" 1
         aria-label="Bereitschaftswert 50 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #eab30855);"
+        style="filter: drop-shadow(rgba(234, 179, 8, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -1253,7 +1253,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="moderate" 1
           stroke-dashoffset="94.24777960769379"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -1356,7 +1356,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="moderate" 1
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 50%; background-color: rgb(234, 179, 8); transition: width 0.6s ease;"
+        style="width: 50%; background-color: rgb(234, 179, 8); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
@@ -1489,7 +1489,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="optimal" 1`
         aria-label="Bereitschaftswert 92 von 100"
         height="72"
         role="img"
-        style="filter: drop-shadow(0 1px 3px #10b98155);"
+        style="filter: drop-shadow(rgba(16, 185, 129, 0.333) 0px 1px 3px);"
         viewBox="0 0 72 72"
         width="72"
       >
@@ -1512,7 +1512,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="optimal" 1`
           stroke-dashoffset="15.079644737230998"
           stroke-linecap="round"
           stroke-width="6"
-          style="transition: stroke-dashoffset 0.6s ease;"
+          style="transition: stroke-dashoffset 0.6s;"
           transform="rotate(-90 36 36)"
         />
         <text
@@ -1615,7 +1615,7 @@ exports[`ReadinessCardFull — level snapshots > snapshot for level="optimal" 1`
     >
       <div
         class="absolute inset-y-0 left-0 rounded-full"
-        style="width: 92%; background-color: rgb(16, 185, 129); transition: width 0.6s ease;"
+        style="width: 92%; background-color: rgb(16, 185, 129); transition: width 0.6s;"
       />
       <div
         class="absolute top-[-2px] bottom-[-2px] w-px bg-neutral-300 dark:bg-neutral-500 opacity-70"
