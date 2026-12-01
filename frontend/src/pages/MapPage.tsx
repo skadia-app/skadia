@@ -70,7 +70,7 @@ import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
-import { extractUniqueHitActivityIds, isClickWithinDragThreshold } from '@/components/map/trackInspectorGeometry'
+import { extractUniqueHitActivityIds, hasInspectableTrackFeature, isClickWithinDragThreshold } from '@/components/map/trackInspectorGeometry'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 
 // Re-export so existing consumers (if any) of the old MapPage exports still compile.
@@ -261,7 +261,7 @@ function buildTileUrl(
 
   // Cache buster: forces fresh tiles after MVT function changes.
   // Bump after every heatmap_lines_mvt / heatmap_points_mvt migration.
-  params.set('_v', '000387')
+  params.set('_v', '000387-1')
 
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base
@@ -1863,7 +1863,7 @@ export default function MapPage() {
           [[pt.x - 5, pt.y - 5], [pt.x + 5, pt.y + 5]],
           { layers: ['heatmap-lines'] },
         )
-        if (hitFeatures.length > 0) {
+        if (hasInspectableTrackFeature(hitFeatures)) {
           map.getCanvas().style.cursor = 'pointer'
           trackCursorActiveRef.current = true
         } else {

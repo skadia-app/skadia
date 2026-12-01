@@ -71,6 +71,20 @@ export function extractUniqueHitActivityIds(
   }
 }
 
+/**
+ * Returns true if at least one rendered feature contains a non-empty string
+ * `activity_id`, matching the exact condition required for inspection clicks.
+ */
+export function hasInspectableTrackFeature(features: ReadonlyArray<FeatureLike>): boolean {
+  for (const feature of features) {
+    const rawId = feature.properties?.activity_id
+    if (typeof rawId === 'string' && rawId.trim().length > 0) {
+      return true
+    }
+  }
+  return false
+}
+
 function resolveInsets(insets?: number | SafeInsets): Required<SafeInsets> {
   if (typeof insets === 'number') {
     return { top: insets, right: insets, bottom: insets, left: insets }

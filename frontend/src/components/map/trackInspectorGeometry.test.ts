@@ -5,6 +5,7 @@ import {
   computePreviewCardLayout,
   computePreviewSide,
   extractUniqueHitActivityIds,
+  hasInspectableTrackFeature,
   isClickWithinDragThreshold,
   type FeatureLike,
 } from './trackInspectorGeometry'
@@ -45,6 +46,31 @@ describe('extractUniqueHitActivityIds', () => {
     expect(result.ids).toHaveLength(500)
     expect(result.totalUniqueCount).toBe(505)
     expect(result.truncated).toBe(true)
+  })
+})
+
+describe('hasInspectableTrackFeature', () => {
+  it('returns false for empty arrays or features missing a valid activity_id', () => {
+    expect(hasInspectableTrackFeature([])).toBe(false)
+    expect(
+      hasInspectableTrackFeature([
+        { properties: null },
+        { properties: {} },
+        { properties: { sport_type: 'cycling' } },
+        { properties: { activity_id: '' } },
+        { properties: { activity_id: '   ' } },
+        { properties: { activity_id: 12345 } },
+      ]),
+    ).toBe(false)
+  })
+
+  it('returns true as soon as any feature carries a non-empty string activity_id', () => {
+    expect(
+      hasInspectableTrackFeature([
+        { properties: {} },
+        { properties: { activity_id: 'e0e0e0e0-0002-4000-a000-000000000002' } },
+      ]),
+    ).toBe(true)
   })
 })
 

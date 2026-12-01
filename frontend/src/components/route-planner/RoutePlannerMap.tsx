@@ -119,6 +119,7 @@ function RoutePlannerMap({
       style: initialStyle,
       center: initialCenter,
       zoom: initialZoom,
+      clickTolerance: 5,
       attributionControl: { compact: false },
       transformRequest: (url: string): RequestParameters => {
         if (url.includes('/api/v1/tiles/')) {
