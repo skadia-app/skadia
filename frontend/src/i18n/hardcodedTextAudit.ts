@@ -1,4 +1,5 @@
-import * as ts from 'typescript'
+import { parse } from '@babel/parser'
+import type { Node } from '@babel/types'
 
 export interface HardcodedTextIssue {
   code: 'hardcoded-ui-text'
@@ -24,6 +25,19 @@ const UI_PROPERTY_NAMES = new Set([
   'tooltip',
 ])
 
+const SKIPPED_AST_KEYS = new Set([
+  'type',
+  'loc',
+  'start',
+  'end',
+  'extra',
+  'leadingComments',
+  'trailingComments',
+  'innerComments',
+  'comments',
+  'tokens',
+])
+
 function normalizedText(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
@@ -37,67 +51,97 @@ function isHumanText(text: string): boolean {
   return /[A-Za-zÄÖÜäöüßÀ-ÿ]/.test(value)
 }
 
-function literalText(node: ts.Node): string | undefined {
-  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : undefined
-}
-
-function calleeNames(node: ts.Expression): string[] {
-  if (ts.isIdentifier(node)) return [node.text]
-  if (ts.isPropertyAccessExpression(node)) return [node.name.text, ...calleeNames(node.expression)]
-  return []
-}
-
-function propertyName(node: ts.PropertyName): string | undefined {
-  if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNumericLiteral(node)) return node.text
+function literalText(node: Node | null | undefined): string | undefined {
+  if (!node) return undefined
+  if (node.type === 'StringLiteral') return node.value
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.length === 1) {
+    return node.quasis[0].value.cooked ?? node.quasis[0].value.raw
+  }
   return undefined
 }
 
+function calleeNames(node: Node): string[] {
+  if (node.type === 'Identifier') return [node.name]
+  if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
+    return [node.property.name, ...calleeNames(node.object)]
+  }
+  return []
+}
+
+function propertyName(node: Node): string | undefined {
+  if (node.type === 'Identifier') return node.name
+  if (node.type === 'StringLiteral') return node.value
+  if (node.type === 'NumericLiteral') return String(node.value)
+  return undefined
+}
+
+function isAstNode(value: unknown): value is Node {
+  return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string'
+}
+
 export function auditSourceText(file: string, source: string): HardcodedTextIssue[] {
-  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const ast = parse(source, {
+    sourceType: 'unambiguous',
+    plugins: ['typescript', 'jsx'],
+  })
   const issues: HardcodedTextIssue[] = []
 
-  function visit(node: ts.Node) {
-    if (ts.isJsxText(node)) {
-      const text = normalizedText(node.getText(sourceFile))
+  function visit(node: Node) {
+    if (node.type === 'JSXText') {
+      const raw = typeof node.extra?.raw === 'string' ? node.extra.raw : node.value
+      const text = normalizedText(raw)
       if (isHumanText(text)) {
         issues.push({ code: 'hardcoded-ui-text', file, text, location: 'jsx-text' })
       }
     }
 
-    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && UI_ATTRIBUTE_NAMES.has(node.name.text)) {
-      const initializer = node.initializer
-      if (initializer && ts.isStringLiteral(initializer)) {
-        const text = normalizedText(initializer.text)
-        if (isHumanText(text)) {
-          issues.push({ code: 'hardcoded-ui-text', file, text, location: 'jsx-attribute' })
-        }
+    if (
+      node.type === 'JSXAttribute' &&
+      node.name.type === 'JSXIdentifier' &&
+      UI_ATTRIBUTE_NAMES.has(node.name.name) &&
+      node.value?.type === 'StringLiteral'
+    ) {
+      const text = normalizedText(node.value.value)
+      if (isHumanText(text)) {
+        issues.push({ code: 'hardcoded-ui-text', file, text, location: 'jsx-attribute' })
       }
     }
 
-    if (ts.isCallExpression(node) && calleeNames(node.expression).some(name => UI_CALL_NAMES.has(name))) {
-      const text = node.arguments[0] ? literalText(node.arguments[0]) : undefined
+    if (node.type === 'CallExpression' && calleeNames(node.callee).some(name => UI_CALL_NAMES.has(name))) {
+      const firstArg = node.arguments[0]
+      const text = firstArg && isAstNode(firstArg) ? literalText(firstArg) : undefined
       if (text && isHumanText(text)) {
         issues.push({ code: 'hardcoded-ui-text', file, text: normalizedText(text), location: 'call-argument' })
       }
     }
 
-    if (ts.isNewExpression(node) && node.expression.getText(sourceFile) === 'Notification') {
-      const text = node.arguments?.[0] ? literalText(node.arguments[0]) : undefined
+    if (node.type === 'NewExpression' && node.callee.type === 'Identifier' && node.callee.name === 'Notification') {
+      const firstArg = node.arguments[0]
+      const text = firstArg && isAstNode(firstArg) ? literalText(firstArg) : undefined
       if (text && isHumanText(text)) {
         issues.push({ code: 'hardcoded-ui-text', file, text: normalizedText(text), location: 'call-argument' })
       }
     }
 
-    if (ts.isPropertyAssignment(node) && UI_PROPERTY_NAMES.has(propertyName(node.name) ?? '')) {
-      const text = literalText(node.initializer)
+    if (node.type === 'ObjectProperty' && !node.computed && UI_PROPERTY_NAMES.has(propertyName(node.key) ?? '')) {
+      const text = isAstNode(node.value) ? literalText(node.value) : undefined
       if (text && isHumanText(text)) {
         issues.push({ code: 'hardcoded-ui-text', file, text: normalizedText(text), location: 'object-property' })
       }
     }
 
-    ts.forEachChild(node, visit)
+    for (const [key, value] of Object.entries(node)) {
+      if (SKIPPED_AST_KEYS.has(key) || !value) continue
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (isAstNode(item)) visit(item)
+        }
+      } else if (isAstNode(value)) {
+        visit(value)
+      }
+    }
   }
 
-  visit(sourceFile)
+  visit(ast.program)
   return issues
 }
