@@ -184,3 +184,40 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+  ml-tests:
+    name: Tests / ML
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        # actions/setup-python v7.1.0 - pinned by SHA.
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            services/ml/requirements.txt
+            services/ml/requirements-dev.txt
+
+      - name: Install ML test dependencies
+        working-directory: services/ml
+        run: |
+          # Install test deps plus the pure-wheel subset of requirements.txt
+          # (excluding torch, transformers, git-pinned TSFM models, and native
+          # libheif/libjxl bindings) so API, analytics, NeuroKit2, and TSFEL
+          # regression tests run against the declared versions in requirements.txt.
+          grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin|granite-tsfm|chronos-forecasting)' requirements.txt > /tmp/requirements-ci-light.txt
+          pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
+
+      - name: Run ML unit and numerical regression tests
+        working-directory: services/ml
+        run: |
+          pytest -q
+          pytest -q tests/test_nats_consumer.py tests/test_clip.py

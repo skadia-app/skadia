@@ -10,7 +10,6 @@ from typing import Optional
 from uuid import UUID
 
 import numpy as np
-import torch
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -156,6 +155,7 @@ async def _predict_chronos(values: np.ndarray, horizon: int) -> np.ndarray:
         raise HTTPException(status_code=501, detail="Chronos-2 model not available")
 
     def _run():
+        import torch
         context = torch.tensor(values, dtype=torch.float32)
         forecast = pipeline.predict(context, prediction_length=horizon)
         # forecast shape: (1, num_samples, horizon) — take median
@@ -181,6 +181,7 @@ async def _predict_ttm(values: np.ndarray, horizon: int) -> np.ndarray:
         values = np.concatenate([np.full(pad_count, values[-1], dtype=values.dtype), values])
 
     def _run():
+        import torch
         tensor = torch.tensor(values, dtype=torch.float32).reshape(1, 512, 1)
         with torch.no_grad():
             out = model(tensor)
@@ -206,6 +207,8 @@ async def detect_anomalies(req: AnomalyRequest):
             status_code=422,
             detail=f"Insufficient data: {len(values)} points, need {MIN_POINTS_TSPULSE}+ for TSPulse"
         )
+
+    import torch
 
     # Process in sliding windows of 512
     window_size = 512

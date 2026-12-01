@@ -1,3 +1,4 @@
+import importlib
 import importlib.util
 import sys
 import types
@@ -5,6 +6,13 @@ from pathlib import Path
 
 
 def _install_sklearn_stubs() -> None:
+    try:
+        importlib.import_module("sklearn.cluster")
+        importlib.import_module("sklearn.preprocessing")
+        return
+    except ImportError:
+        pass
+
     sklearn = types.ModuleType("sklearn")
     cluster = types.ModuleType("sklearn.cluster")
     preprocessing = types.ModuleType("sklearn.preprocessing")
