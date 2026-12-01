@@ -261,7 +261,7 @@ function buildTileUrl(
 
   // Cache buster: forces fresh tiles after MVT function changes.
   // Bump after every heatmap_lines_mvt / heatmap_points_mvt migration.
-  params.set('_v', '900001')
+  params.set('_v', '000387')
 
   const qs = params.toString()
   return qs ? `${base}?${qs}` : base
