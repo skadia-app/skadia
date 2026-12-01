@@ -12,6 +12,12 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Overlapping tracks at a clicked location open a paginated, newest-first activity list (up to 500 matches per click) with hover preview, click-to-pin selection, keyboard navigation, and inline preview navigation on narrow viewports.
 - Added the authenticated `POST /api/v1/activities/track-previews` batch endpoint and projected `activity_id` into `heatmap_lines_mvt` vector tiles (migration `000387`) for per-user full-track lookup and privacy-safe bounding boxes.
 
+### Security
+
+- Replaced the unmaintained `github.com/disintegration/imaging` dependency (`CVE-2023-36308`) in perceptual photo hashing (`services/api/internal/phash`) with standard-library/`golang.org/x/image` decoding and `bep/imagemeta` EXIF orientation (1–8) handling, adding 100 MiB stream-size and 100 MP pixel-dimension guards.
+- Upgraded `github.com/klauspost/compress` to `v1.20.2` (`GO-2026-6865`) across both Go modules and tightened ML service dependency bounds (`Pillow>=13.0.0,<14.0.0`, `pillow-heif>=1.9.0,<2.0.0`, `pytest>=9.0.3,<10.0.0`).
+- Pinned all Dockerfile `FROM` and `COPY --from` image references to multi-arch OCI digests and filtered CodeQL `go/log-injection` / `py/log-injection` queries for structured JSON loggers.
+
 ### Changed
 
 - Upgraded the frontend build and UI toolchain to Node.js 26 LTS (Dockerfiles, CI, and `@types/node`), Vite 8 (Rolldown `codeSplitting`), `@vitejs/plugin-react` v6, TypeScript 6 (with isolated `tsconfig.test.json`), `react-day-picker` v10, `lucide-react` v1, and `tailwind-merge` v3.
@@ -21,6 +27,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Fixed date-range selection in the calendar pickers (`DateRangePicker` and `MapFilters`) to parse `YYYY-MM-DD` strings in local time (`parseLocalISO`), preventing off-by-one day shifts in UTC-negative timezones.
+- Cleaned up redundant conditionals, unused assignments, unreachable statements, and unannotated `except` blocks across the Go API, frontend, and Python ML service, and enforced `force=True` on ML JSON root logging initialization.
 
 ---
 
