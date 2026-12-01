@@ -76,9 +76,9 @@ def _extract_features(output) -> torch.Tensor:
     if isinstance(output, torch.Tensor):
         return output
     pooler = getattr(output, "pooler_output", None)
-    if pooler is not None:
+    if isinstance(pooler, torch.Tensor):
         return pooler
-    if isinstance(output, tuple) and len(output) > 1:
+    if isinstance(output, tuple) and len(output) > 1 and isinstance(output[1], torch.Tensor):
         return output[1]
     raise TypeError(f"Unsupported SigLIP2 feature output type: {type(output).__name__}")
 

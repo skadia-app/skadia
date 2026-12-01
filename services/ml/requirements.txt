@@ -22,4 +22,4 @@ pillow-jxl-plugin>=0.4.0
 # is reproducible and a moving HEAD on the upstream branch cannot change the
 # code we run. Bump SHA together with the version comment when upgrading.
 granite-tsfm @ git+https://github.com/ibm-granite/granite-tsfm.git@5991892635904a1ef01d19dd63375fa577524c05
-chronos-forecasting>=2.2.0
+chronos-forecasting>=2.3.0

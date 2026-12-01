@@ -17,7 +17,7 @@ import TagFilterInput from '@/components/TagFilterInput'
 import GearFilterInput, { gearTypeIcon } from '@/components/GearFilterInput'
 import type { TagFilter } from '@/components/TagFilterInput'
 import type { GearFilter, GearFilterState } from '@/components/GearFilterInput'
-import { toLocalISO } from '@/lib/dateUtils'
+import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
 import { SportFilter } from '@/components/sport/SportFilter'
 import { HeatmapApplicableModifierKeys } from '@/lib/generatedHeatmapApplicableModifiers'
@@ -143,8 +143,8 @@ function MapFilters({ filters, onChange, forceDark, viewMode = 'tracks', docked 
             mode="range"
             numberOfMonths={2}
             selected={{
-              from: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
-              to: filters.dateTo ? new Date(filters.dateTo) : undefined,
+              from: filters.dateFrom ? parseLocalISO(filters.dateFrom) : undefined,
+              to: filters.dateTo ? parseLocalISO(filters.dateTo) : undefined,
             }}
             onSelect={(range: DateRange | undefined) => {
               onChange({
