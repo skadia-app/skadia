@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { DayPicker, useDayPicker } from 'react-day-picker'
-import { toLocalISO } from '@/lib/dateUtils'
+import { parseLocalISO, toLocalISO } from '@/lib/dateUtils'
 import { dateFnsLocaleForLanguage } from '@/lib/format'
 import 'react-day-picker/style.css'
 import type { DateRange } from 'react-day-picker'
@@ -168,7 +168,7 @@ const SHORTCUTS: { key: string; getRange: () => [Date, Date] }[] = [
 function formatDisplay(from: string, to: string, t: ReturnType<typeof useTranslation>['t'], locale: string): string {
   if (!from && !to) return t('dateRangePicker.placeholder')
   const fmt = (s: string) =>
-    new Date(s).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: '2-digit' })
+    parseLocalISO(s).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: '2-digit' })
   if (from && to) return `${fmt(from)} – ${fmt(to)}`
   if (from) return t('dateRangePicker.from', { date: fmt(from) })
   return t('dateRangePicker.to', { date: fmt(to) })
@@ -247,8 +247,8 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
             mode="range"
             numberOfMonths={2}
             selected={{
-              from: dateFrom ? new Date(dateFrom) : undefined,
-              to: dateTo ? new Date(dateTo) : undefined,
+              from: dateFrom ? parseLocalISO(dateFrom) : undefined,
+              to: dateTo ? parseLocalISO(dateTo) : undefined,
             }}
             onSelect={(range: DateRange | undefined) => {
               onChange(

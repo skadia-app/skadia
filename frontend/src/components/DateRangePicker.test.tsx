@@ -19,11 +19,23 @@ describe('DateRangePicker (react-day-picker v10)', () => {
     expect(nextButtons.length).toBeGreaterThanOrEqual(2)
     expect(prevButtons.length).toBeGreaterThanOrEqual(2)
 
+    const getDisplayedMonths = () =>
+      screen.getAllByRole('grid').map((grid) => grid.getAttribute('aria-label') ?? '')
+
+    const initialMonths = getDisplayedMonths()
+    expect(initialMonths).toHaveLength(2)
+
+    // Next month advances displayed captions via useDayPicker().goToMonth()
     fireEvent.click(nextButtons[0])
-    fireEvent.click(prevButtons[0])
+    const afterNext = getDisplayedMonths()
+    expect(afterNext).not.toEqual(initialMonths)
+
+    // Previous month returns to initial months
+    fireEvent.click(screen.getAllByRole('button', { name: /prev|vorher/i })[0])
+    expect(getDisplayedMonths()).toEqual(initialMonths)
   })
 
-  it('selects a date on click and completes an open-ended range', () => {
+  it('selects a date on click and completes an open-ended range consistently across timezones', () => {
     const onChange = vi.fn()
     const { rerender } = render(
       <DateRangePicker

@@ -215,10 +215,11 @@ for raw in requirements.read_text().splitlines():
     name = normalize_name(line)
     version = exact_version(line)
     if name == "granite-tsfm":
+        pinned_sha = line.rsplit("@", 1)[1].strip() if "@" in line else ""
         print("\t".join([
             name,
             line,
-            "bd28309b53e7ec6470e71a13e511d3dea8f21123",
+            pinned_sha,
             "Apache-2.0",
             "GitHub source LICENSE at pinned commit",
         ]))
