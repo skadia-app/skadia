@@ -6,8 +6,18 @@
 
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ENV_FILE="${SKADIA_ENV_FILE:-$ROOT_DIR/.env}"
+
+env_get_file() {
+  local key="$1"
+  [ -f "$ENV_FILE" ] || return 1
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; found=1 } END { exit found ? 0 : 1 }' "$ENV_FILE"
+}
+
 BASE_URL="https://brouter.de/brouter/segments4"
-TARGET_DIR="$(dirname "$0")/../data/brouter/segments"
+DATA_ROOT="${SKADIA_DATA_ROOT:-$(env_get_file SKADIA_DATA_ROOT 2>/dev/null || printf '%s' "$ROOT_DIR/data")}"
+TARGET_DIR="${BROUTER_SEGMENTS_HOST_PATH:-$(env_get_file BROUTER_SEGMENTS_HOST_PATH 2>/dev/null || printf '%s' "$DATA_ROOT/brouter/segments")}"
 
 mkdir -p "$TARGET_DIR"
 

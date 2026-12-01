@@ -30,32 +30,68 @@ case "$REGION" in
     ;;
 esac
 
-DATA_DIR="${OSM_DATA_DIR:-./data/osm}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ENV_FILE="${SKADIA_ENV_FILE:-$ROOT_DIR/.env}"
+
+env_get_file() {
+  local key="$1"
+  [ -f "$ENV_FILE" ] || return 1
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; found=1 } END { exit found ? 0 : 1 }' "$ENV_FILE"
+}
+
+for cmd in curl osm2pgsql psql; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "Error: '$cmd' is required on the host for CLI OSM imports. You can also import OSM regions from the Skadia Admin UI (Settings -> Maps & Tiles)." >&2
+    exit 127
+  fi
+done
+
+DB_URL="${DATABASE_URL:-}"
+if [ -z "$DB_URL" ]; then
+  DB_URL="$(env_get_file DATABASE_URL 2>/dev/null || true)"
+fi
+if [ -z "$DB_URL" ]; then
+  PG_PW="$(env_get_file POSTGRES_PASSWORD 2>/dev/null || true)"
+  if [ -n "$PG_PW" ]; then
+    DB_URL="postgresql://skadia:${PG_PW}@127.0.0.1:5432/skadia?sslmode=disable"
+  else
+    DB_URL="skadia"
+  fi
+fi
+
+DATA_ROOT="${SKADIA_DATA_ROOT:-$(env_get_file SKADIA_DATA_ROOT 2>/dev/null || printf '%s' "$ROOT_DIR/data")}"
+DATA_DIR="${OSM_DATA_DIR:-$DATA_ROOT/osm}"
 mkdir -p "$DATA_DIR"
 PBF="$DATA_DIR/$FILE"
 
 echo "→ Downloading $REGION PBF from GeoFabrik..."
-curl -L --progress-bar -o "$PBF" "$URL"
+curl -fSL --progress-bar -o "$PBF" "$URL"
 
 echo "→ Importing into PostGIS via osm2pgsql..."
 osm2pgsql \
-  --database "${DATABASE_URL:-skadia}" \
+  --database "$DB_URL" \
   --output=flex \
-  --style "$(dirname "$0")/../services/api/internal/osm/skadia-osm.lua" \
+  --style "$ROOT_DIR/services/api/internal/osm/skadia-osm.lua" \
   --slim --drop \
   "$PBF"
 
-echo "→ Erstelle Geography-Indexes auf osm_* Tabellen..."
-psql "${DATABASE_URL:-skadia}" <<'SQL'
-CREATE INDEX IF NOT EXISTS osm_waterways_geog_idx ON osm_waterways USING gist ((geom::geography));
+echo "→ Creating spatial indexes on osm_* tables..."
+psql "$DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
+CREATE INDEX IF NOT EXISTS idx_osm_pois_geom       ON osm_pois       USING gist (geom);
+CREATE INDEX IF NOT EXISTS idx_osm_pois_category   ON osm_pois       (category);
+CREATE INDEX IF NOT EXISTS idx_osm_pois_summit     ON osm_pois       USING gist (geom) WHERE category = 'summit';
+CREATE INDEX IF NOT EXISTS idx_osm_pois_pass       ON osm_pois       USING gist (geom) WHERE category = 'pass';
+CREATE INDEX IF NOT EXISTS idx_osm_pois_settlement ON osm_pois       USING gist (geom) WHERE category = 'settlement';
+CREATE INDEX IF NOT EXISTS osm_waterways_geog_idx  ON osm_waterways  USING gist ((geom::geography));
 CREATE INDEX IF NOT EXISTS osm_waters_geog_idx     ON osm_waters     USING gist ((geom::geography));
-CREATE INDEX IF NOT EXISTS osm_peaks_geog_idx      ON osm_peaks      USING gist ((geom::geography));
-CREATE INDEX IF NOT EXISTS osm_amenities_geog_idx  ON osm_amenities  USING gist ((geom::geography));
 CREATE INDEX IF NOT EXISTS osm_lifts_geog_idx      ON osm_lifts      USING gist ((geom::geography));
-CREATE INDEX IF NOT EXISTS osm_settlements_geog_idx ON osm_settlements USING gist ((geom::geography));
+CREATE INDEX IF NOT EXISTS osm_forests_geog_idx    ON osm_forests    USING gist (geom);
+CREATE INDEX IF NOT EXISTS osm_pistes_geog_idx     ON osm_pistes     USING gist ((geom::geography));
+CREATE INDEX IF NOT EXISTS osm_routes_geog_idx     ON osm_routes     USING gist ((geom::geography));
 CREATE INDEX IF NOT EXISTS osm_boundaries_geog_idx ON osm_boundaries USING gist ((geom::geography));
-ANALYZE osm_waterways; ANALYZE osm_waters; ANALYZE osm_peaks;
-ANALYZE osm_amenities; ANALYZE osm_lifts; ANALYZE osm_settlements; ANALYZE osm_boundaries;
+ANALYZE osm_pois; ANALYZE osm_ways; ANALYZE osm_waterways; ANALYZE osm_waters;
+ANALYZE osm_lifts; ANALYZE osm_forests; ANALYZE osm_pistes; ANALYZE osm_routes;
+ANALYZE osm_boundaries;
 SQL
 
-echo "→ Done. Imported $REGION OSM data. planet_osm_* wurden automatisch geloescht (--slim --drop)."
+echo "→ Done. Imported $REGION OSM data (slim tables dropped automatically)."

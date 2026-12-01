@@ -19,10 +19,43 @@
 
 set -euo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ENV_FILE="${SKADIA_ENV_FILE:-$ROOT_DIR/.env}"
+
+env_get_file() {
+  local key="$1"
+  [ -f "$ENV_FILE" ] || return 1
+  awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; found=1 } END { exit found ? 0 : 1 }' "$ENV_FILE"
+}
+
+for cmd in raster2pgsql psql; do
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "Error: '$cmd' is required on the host for CLI DEM imports. You can also download DEM data from the Skadia Admin UI (Settings -> Maps & Tiles)." >&2
+    exit 127
+  fi
+done
+
 SOURCE="${1:?Usage: $0 <source_name> <geotiff_dir> <resolution_m>}"
 DIR="${2:?Usage: $0 <source_name> <geotiff_dir> <resolution_m>}"
 RESOLUTION="${3:?Usage: $0 <source_name> <geotiff_dir> <resolution_m>  (e.g. 30, 10, 1)}"
-DB_URL="${DATABASE_URL:-postgresql://skadia:skadia@localhost:5432/skadia}"
+if ! [[ "$RESOLUTION" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "Error: resolution_m must be numeric, got '$RESOLUTION'" >&2
+  exit 1
+fi
+
+DB_URL="${DATABASE_URL:-}"
+if [ -z "$DB_URL" ]; then
+  DB_URL="$(env_get_file DATABASE_URL 2>/dev/null || true)"
+fi
+if [ -z "$DB_URL" ]; then
+  PG_PW="$(env_get_file POSTGRES_PASSWORD 2>/dev/null || true)"
+  if [ -n "$PG_PW" ]; then
+    DB_URL="postgresql://skadia:${PG_PW}@127.0.0.1:5432/skadia?sslmode=disable"
+  else
+    echo "Error: set DATABASE_URL or configure POSTGRES_PASSWORD in .env" >&2
+    exit 1
+  fi
+fi
 
 if [ ! -d "$DIR" ]; then
   echo "Error: directory '$DIR' not found" >&2
@@ -45,9 +78,9 @@ for f in "$DIR"/*.tif "$DIR"/*.tiff "$DIR"/*.TIF "$DIR"/*.TIFF; do
     dem.raster_tiles \
     | PGAPPNAME=dem_import psql "$DB_URL" -q
 
-  # source und resolution_m setzen (raster2pgsql kann keine Custom-Spalten)
-  psql "$DB_URL" -q -c \
-    "UPDATE dem.raster_tiles SET source = '$SOURCE', resolution_m = $RESOLUTION WHERE source IS NULL;"
+  # Set source and resolution_m (raster2pgsql cannot populate custom columns)
+  psql "$DB_URL" -v ON_ERROR_STOP=1 -v source="$SOURCE" -v resolution="$RESOLUTION" -q \
+    -c "UPDATE dem.raster_tiles SET source = :'source', resolution_m = :resolution WHERE source IS NULL;"
 
   COUNT=$((COUNT + 1))
   echo "  Done: $(basename "$f")"

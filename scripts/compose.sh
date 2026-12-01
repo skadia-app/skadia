@@ -63,10 +63,10 @@ needs_build_metadata_refresh() {
 }
 
 runtime="${SKADIA_CONTAINER_RUNTIME:-}"
-if [ -z "$runtime" ]; then
+if [ -z "$runtime" ] || [ "$runtime" = "auto" ]; then
     runtime="$(env_get_file SKADIA_CONTAINER_RUNTIME 2>/dev/null || true)"
 fi
-if [ -z "$runtime" ]; then
+if [ -z "$runtime" ] || [ "$runtime" = "auto" ]; then
     if command -v podman >/dev/null 2>&1; then
         runtime="podman"
     elif command -v docker >/dev/null 2>&1; then
