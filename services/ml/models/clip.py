@@ -65,6 +65,24 @@ async def get_clip():
     return _model, _processor
 
 
+def _extract_features(output) -> torch.Tensor:
+    """Extract the pooled embedding tensor from SigLIP2 feature calls.
+
+    transformers v4 returned a ``torch.Tensor`` directly from
+    ``get_image_features`` / ``get_text_features``; transformers v5 returns a
+    ``BaseModelOutputWithPooling`` whose pooled embedding lives on
+    ``pooler_output`` (or index 1 when returned as a tuple).
+    """
+    if isinstance(output, torch.Tensor):
+        return output
+    pooler = getattr(output, "pooler_output", None)
+    if pooler is not None:
+        return pooler
+    if isinstance(output, tuple) and len(output) > 1:
+        return output[1]
+    raise TypeError(f"Unsupported SigLIP2 feature output type: {type(output).__name__}")
+
+
 async def embed_image(image_bytes: bytes) -> list[float]:
     """Compute 1152-dim L2-normalized embedding for an image.
 
@@ -82,10 +100,7 @@ async def embed_image(image_bytes: bytes) -> list[float]:
     inputs = processor(images=image, return_tensors="pt")
 
     with torch.no_grad():
-        # Siglip2Model.get_image_features() returns projected + pooled image embedding.
-        # Confirmed via transformers docs: AutoModel resolves to Siglip2Model which
-        # exposes get_image_features(**pixel_values) -> FloatTensor[batch, 1152].
-        outputs = model.get_image_features(**inputs)
+        outputs = _extract_features(model.get_image_features(**inputs))
 
     vec = F.normalize(outputs, p=2, dim=-1)
     return vec[0].cpu().tolist()
@@ -108,9 +123,7 @@ async def embed_text(query: str) -> list[float]:
     )
 
     with torch.no_grad():
-        # Siglip2Model.get_text_features() returns projected + pooled text embedding.
-        # Confirmed via transformers docs: returns FloatTensor[batch, 1152].
-        outputs = model.get_text_features(**inputs)
+        outputs = _extract_features(model.get_text_features(**inputs))
 
     vec = F.normalize(outputs, p=2, dim=-1)
     return vec[0].cpu().tolist()
@@ -194,7 +207,7 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
                 inputs = processor(images=img, return_tensors="pt")
 
             with torch.no_grad():
-                output = model.get_image_features(**inputs)
+                output = _extract_features(model.get_image_features(**inputs))
             vec = F.normalize(output, p=2, dim=-1)
             embeddings.append(vec[0].cpu().numpy())
 
