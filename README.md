@@ -1,175 +1,245 @@
 # Skadia
 
-Skadia is a self-hosted activity, health, routing, and training-data system.
-It is intended for operators who want to keep their activity files, media, maps,
-and derived analytics under their own control.
+Skadia is a self-hosted fitness and outdoor activity platform for cycling, running, hiking, mountaineering, skiing, swimming, and more. It imports recordings from your watches, bike computers, and existing archives, bringing together GPS mapping, local route planning, segment leaderboards, tagging and rule-based automation, equipment maintenance, and training and health analytics on your own server, with multi-user access control and a web interface in five languages (`de`, `en`, `fr`, `it`, `es`).
 
-> **Status:** Pre-release. The repository is being prepared for an initial
-> public release. Review the configuration before using it for real data.
+> **Status:** Active pre-release development. Prebuilt container images are not yet published, and public long-form documentation is still being prepared. Review `.env.example` and backup settings before storing production data.
 
-## What It Includes
+[Features](#features) | [Quick Start](#quick-start) | [Profiles & Resources](#deployment-profiles--resource-usage) | [Local Geodata](#local-geodata-maps-routing--elevation) | [Privacy](#network-access--privacy) | [Scope](#scope--non-goals) | [Tech Stack](#tech-stack)
 
-- Activity import for FIT, GPX, and TCX files.
-- Optional OAuth-based activity importers.
-- Health-data ingestion for sleep, HRV, heart rate, SpO2, weight, and blood
-  pressure where the source data contains those records.
-- Activity lists, maps, detail views, charts, gear assignments, tags, and
-  administrative maintenance screens.
-- Local route calculation and local vector-map serving when the required map
-  and routing data has been imported.
-- Privacy-zone masking for activity coordinates returned by the API.
-- Data export and import paths for user-controlled transfers.
-- Optional machine-learning services for media and document workflows.
+---
 
-## Runtime Requirements
+## Features
 
-Skadia is not a 4 GiB RAM application in the current Compose setup.
+### Activity Import, Editing & Export
 
-The default Compose configuration already sets these upper bounds:
+- **Formats, Multisport & Export:** Native parsing for FIT (including FIT Developer Data Fields), GPX, and TCX files, manual and indoor/virtual entries, multisport grouping, single-activity export (Original, GPX, TCX, FIT), and bulk ZIP downloads.
+- **Archive Imports, Connectors & Hot Folder:** Guided archive importers (with duplicate handling and date filters) for Garmin exports (activities, gear, profile, courses, steps, sleep, weight, and wearable monitoring data) and Strava exports (activities, gear, profile, privacy zones, routes, and media), an online Komoot connector (recorded tours, routes, and tour photos), and an optional hot-folder watcher (`disabled`, `admin-only`, or `self-service`).
+- **Non-Destructive Stream Editor:** Interpolate or remove GPS outliers using sport-specific speed limits, trim start or end sections, and split one recording into two activities. Edits are stored as sidecars so original streams remain restorable.
 
-- PostgreSQL container: `POSTGRES_MEM_LIMIT=8g`
-- PostgreSQL shared buffers: `POSTGRES_SHARED_BUFFERS=4GB`
-- API container: `mem_limit: 16g`
-- Routing service: Java heap capped at `512m`
-- Optional ML and LLM profiles add separate services
+### Multi-Device Recordings, Comparison & Fusion
 
-Recommended host sizing:
+- **Co-Recording Groups & Device Comparison:** Rejects exact SHA-256 and GPS-identical duplicates, links simultaneous multi-device recordings (for example a GPS watch and a cycling computer) into one group, and marks the sensor-richest file as primary so secondary recordings never double-count in stats, training load, records, or heatmaps. Compare all devices on an overlaid multi-track map, shared-time-axis stream charts (heart rate, power, pace/speed, elevation, cadence), and a metric summary table.
+- **Stream-by-Stream Fusion Editor:** Merge 2 to 6 co-recorded files into one activity by selecting each stream from its best source (GPS, altitude, heart rate, power, running dynamics, pedal analytics). Source recordings stay preserved and fusions remain reversible.
 
-| Installation shape | Recommended RAM | Notes |
-| --- | ---: | --- |
-| Development or small evaluation without ML/LLM | 16 GiB minimum | Keep imports and map data small. |
-| Default local-data setup | 32 GiB | Suitable for normal self-hosted testing with local routing and map data. |
-| ML or LLM profiles enabled | 32 GiB or more | CPU-only ML works, but model choice and image volume affect memory use. |
-| Larger imports or multi-user deployments | Size from measured load | Tune PostgreSQL, workers, storage, and routing data per deployment. |
+### Maps, Heatmaps & Terrain Enrichment
 
-Storage depends on imported activities, media, map data, routing data, and
-exports. Start with at least 50 GB free for a local evaluation. Larger regions
-and media libraries require more.
+- **Map Modes, Inspector & Custom Maps:** Explore your history in **Tracks**, **Heatmap**, or **Terra Incognita** (explored-area fog-of-war) mode with sport, modifier, date, tag, gear, and device filters, plus personal custom annotation maps with markers. Clicking a track in Tracks mode highlights its full course and lists overlapping activities at that point. *(Main-map Tracks and Heatmap vector tiles require the `full` profile; single-activity maps and Terra Incognita work in `core`.)*
+- **Surfaces, Way Types & Stream Coloring:** OpenStreetMap enrichment breaks down tracks by surface (asphalt, gravel, natural path, rock, snow, and more), way type, and passed summits, waters, and settlements, with synchronized hover markers between charts and map. Color activity tracks by heart rate, power, speed/pace, elevation, cadence, or temperature.
+- **Map Layers, Summits & Privacy Zones:** Built-in online map styles, self-hosted vector tiles (Martin), admin- and user-defined tile URLs, automatic summit collection, server-side privacy-zone coordinate masking on activity API responses, and privacy-zone intersection confirmation before publishing segments.
 
-## Prerequisites
+### Mechanical Lift Detection
 
-- Linux host.
-- OCI-compatible container runtime with Compose support. The tested path is
-  rootless Podman with `podman compose`.
-- Git, OpenSSL, and standard POSIX shell tooling.
-- A filesystem layout that can store PostgreSQL data safely.
+- **Hybrid Detection:** Identifies chairlifts, surface lifts (T-bars), gondolas, and aerial tramways (including downhill cable-car rides) using OpenStreetMap aerialway snapping and GPS stream heuristics across four modes (both on, OSM-snap only, heuristic only, or off), configurable per user and per activity.
+- **Review & Subtraction:** Inspect detected rides with endpoint markers and OSM lift overlays on an interactive map, confirm or reject individual rides, and automatically subtract confirmed lift distance, ascent, and descent from activity statistics and gear wear totals (overridable per activity).
 
-On btrfs, PostgreSQL data must use `chattr +C` on `data/postgres/` before the
-database is initialized. `scripts/setup.sh` handles this for the default local
-data path.
+### Route Planning & Local Routing
+
+- **Dual-Engine Outdoor Planner:** Design outdoor routes with waypoints, per-leg off-road toggles, and target-distance route suggestions. Supports BRouter (`core` and `full`) and an integrated local outdoor routing engine (`full`) with customizable profiles and JSON import/export.
+- **Terrain & Difficulty Preview:** Preview DEM elevation profiles, surface and trail-type shares, forest and protected-area coverage, water and low-traffic-noise descriptors, passed summits, trail-visibility penalties, and hiking (SAC T1 to T6), mountain-bike (S0 to S5), and via ferrata (K1 to K6, plus unscaled `K?` warnings) badges with interactive map highlighting (`full` profile; BRouter also displays trail, surface, and SAC/MTB metadata when present in routing segments).
+
+### Segments, Courses & Leaderboards
+
+- **Segments & Checkpoint Courses:** Automatic GPS matching for standard, trail, lap, winter sports, water sports, and OSM-imported lift segments, free-path checkpoint courses defined by ordered controls, and rankable courses published from saved routes.
+- **Editor, Filtering & Privacy-Aware Rankings:** Create segments from activity tracks or drawn map paths, filter by sport, SAC/MTB difficulty, surface, visibility, and map viewport, and track personal effort history and bidirectional leaderboards where other users' heart rate, power, and speed stay private.
+
+### Training Load, Workouts & Health
+
+- **Training Load, Records & Comparison:** Multi-sport Performance Management Chart (CTL/ATL/TSB), customizable heart-rate, power, and pace zones, automatic Best Efforts, personal records and PR timeline, multi-year progression overlays, 6-slot activity comparison across separate workouts, running form metrics, dive analytics, calendar, and dashboard.
+- **Structured FIT Workouts:** Automatically extracts structured workout definitions (steps, target durations, distances, and intensity zones) from imported FIT files and links completed activities to them.
+- **Health Tracking:** Track daily steps, sleep, HRV, resting heart rate, SpO2, weight, and blood pressure alongside physiological profile thresholds (FTP, LTHR); blood glucose is extracted from activity FIT developer-data streams when present.
+
+### Tags & Automation Rules Engine
+
+- **Four Tag Categories:** Organize activities with custom color tags (including tag merging), built-in **system tags** (Loop, E-Bike, Commute, Indoor, Virtual, Frost, Night, Lift), automatic **weather tags**, and map-based **location tags** (pin, radius, or polygon) that link GPS-less indoor sessions to a gym or pool and backfill local weather and sun times.
+- **Rules Engine with Dry Run:** Run priority-ordered rules on import, after enrichment, or retroactively across your library, with **Dry Run** previews before writing changes. Combine nested AND/OR groups and if/else-if/else branches across sport/sub-type, sensors and device IDs, circular or polygon geofences (start, end, pass-through, dwell time), time/season, distance/elevation, surface shares, and cumulative gear usage.
+- **Everyday Automations & Auto-Naming:** Assign a bike automatically from its power-meter pedal ID, detect bidirectional home-to-work commutes via dual geofences, tag distance milestones, format titles with `{city}`, `{sport}`, or `{distance_km}` templates, exclude e-bike or test rides from statistics and heatmaps, send notifications or HTTP webhooks, and enable separate route-aware automatic activity naming.
+
+### Gear, Component Wear & Device Registry
+
+- **Equipment & Component Maintenance:** Track bikes, shoes, winter/water/diving/climbing gear, and individual component slots (`active`, `stored`, `retired`) with distance, time, activity, age, or elevation service intervals, near-due wear alerts, bike chain rotation, descent-meter totals, bike-setup snapshots, and component transfer compatibility checks.
+- **Hardware & Sensor Registry:** Automatically catalogs recording devices, ANT+ and Bluetooth LE sensors, and FIT developer apps (such as running power pods, smart swim goggles, body-temperature sensors, and bike radar) with activity counts and first/last seen dates, device renaming, and device merging when firmware updates split one physical unit into two entries. See [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md).
+
+### Photos, Weather & Optional AI / ML
+
+- **Photo Gallery, Geo-Positioning & Weather:** Activity- and day-grouped photo/video gallery with EXIF coordinate extraction, timestamp track snapping, and drag-and-drop placement along a GPS track, plus per-activity historical weather enrichment (enabled by default; toggleable per user).
+- **Optional ML & LLM Workflows:** The `ml` profile adds daily 0 to 100 Readiness scoring, activity clustering, and semantic text-to-image photo search locally. With an LLM provider configured, `ml` also extracts draft gear entries (brand, model, price, weight) from uploaded PDF receipts or invoices into a review queue without external OCR services, and the `llm` profile (or an external compatible LLM endpoint) enables an experimental role-based chat assistant with route previews and write confirmations.
+
+### Multi-User, Notifications & Portability
+
+- **Access, Notifications & Localization:** Invite-only, approval-based, or open registration, real-time server-sent event (SSE) notification center, admin panel with audit log and per-user storage quotas, five UI languages, metric and imperial units, and customizable local library folder schemas.
+- **Storage & GDPR Transfers:** Local filesystem storage by default or S3-compatible object storage (including bundled Garage), plus full single-ZIP and multi-part GDPR account export with browser and multipart HTTP API import.
+
+---
 
 ## Quick Start
+
+### Prerequisites
+
+- Linux host with Docker Compose or Podman Compose (rootless Podman is the primary tested path).
+- Git, OpenSSL, and standard POSIX shell tools.
+- On **btrfs**, PostgreSQL data directories must have copy-on-write disabled (`chattr +C`) before database initialization. `scripts/setup.sh` applies this automatically for the default local data path.
+
+### Install and Start
 
 ```bash
 git clone https://github.com/skadia-app/skadia.git
 cd skadia
 ./scripts/setup.sh
-podman compose up -d --build --remove-orphans
+./scripts/compose.sh up -d --build --remove-orphans
 ```
 
 Open `http://localhost:8080`.
 
-The first account registration becomes the administrator account unless a
-bootstrap administrator is configured in the environment.
+- **First build:** Because prebuilt container images are not yet published, the initial `--build` compiles the React frontend and Go API binary locally (plus geospatial tools, and PyTorch if `ml` is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
+- **Setup & runtime:** `./scripts/setup.sh` initializes `.env` (do not copy `.env.example` directly), detects Podman or Docker, generates secrets, and lets you choose between the `core` and `full` profiles. `./scripts/compose.sh` runs Compose with the configured runtime.
+- **Memory defaults:** On smaller hosts (for example 4 to 8 GiB RAM), lower `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` in `.env` after `./scripts/setup.sh` and before starting the stack. See [Resource Usage](#resource-usage).
+- **Network binding:** Port `8080` binds to `127.0.0.1` by default. For LAN or internet access, select server mode during `./scripts/setup.sh` (enables the Traefik `proxy` profile) or place an external reverse proxy in front of Skadia.
+- **First account:** The first registered account becomes the administrator unless `BOOTSTRAP_ADMIN_USER` is set in `.env`.
 
-## Configuration
+---
 
-`scripts/setup.sh` creates local directories, writes `.env`, and generates
-secrets for a Compose installation.
+## Deployment Profiles & Resource Usage
 
-Important settings:
+### Core vs. Full Profile
 
-- `SKADIA_DATA_ROOT` controls where runtime data is stored. Default: `./data`.
-- `SKADIA_APP_PORT` controls the local HTTP port. Default: `8080`.
-- `COMPOSE_PROFILES` enables optional service groups such as `full-local-data`,
-  `s3`, `ml`, `llm`, or `proxy`.
-- `STORAGE_BACKEND` selects `local` or `s3` storage for library objects.
-- `REGISTRATION_MODE` controls whether registration is invite-only, open, or
-  approval-based.
-- `POSTGRES_*` settings tune database memory, checkpoint, and I/O behavior.
+Choose `SKADIA_DEPLOYMENT_PROFILE` during `./scripts/setup.sh`:
 
-Use `.env.example` as the reference for available variables. Do not copy
-development passwords or generated secrets into a shared deployment.
+| Capability | `core` | `full` (default) |
+| --- | --- | --- |
+| Activity imports, multi-device fusion, editor, workouts, tags, rules, photos, analytics, gear, GDPR | Yes | Yes |
+| Single-activity maps, custom annotation maps & Terra Incognita | Yes | Yes |
+| Main-map **Tracks** & **Heatmap** vector tiles (`martin`) | No | Yes (`full-local-data`) |
+| BRouter routing (after downloading routing segments) | Yes | Yes |
+| Local OSM enrichment (surfaces, summits, OSM lift snap) | No | Yes |
+| Integrated local routing engine, route suggestions, coverage & DEM | No | Yes |
+| Heuristic lift detection | Yes | Yes |
+| Public segment publishing & recompute | No | Yes |
+| Storage backend | Local only | Local or S3 / Garage (`s3`) |
+| Optional `ml` & local `llm` Compose profiles | Disabled (external LLM only for chat) | Optional (`ml`, `llm`) |
 
-## Optional Profiles
+### Optional Compose Profiles
 
-The base Compose stack runs the API, database, event broker, and routing
-support services. Optional profiles add more services:
+Configured via `COMPOSE_PROFILES` in `.env` (managed by `scripts/setup.sh`):
 
-- `full-local-data`: local map and routing data services.
-- `s3`: local S3-compatible object storage for deployments that need it.
-- `ml`: machine-learning worker service.
-- `llm`: local LLM broker services.
-- `proxy`: reverse proxy and TLS entrypoint.
+- `full-local-data`: Martin vector tile server for self-hosted vector maps, Tracks, and Heatmap tiles.
+- `s3`: Bundled Garage S3-compatible object storage.
+- `ml`: Python ML worker (daily Readiness score, activity clustering, CLIP photo embeddings, plus PDF receipt/document and vision extraction when an LLM provider is configured).
+- `llm`: Local Ollama and LiteLLM broker containers.
+- `proxy`: Traefik reverse proxy with ACME/TLS support.
 
-Enable only the profiles needed for the installation.
+### Resource Usage
 
-## Local Map And Routing Data
+CPU, memory, and disk requirements depend heavily on which profiles and geodata regions you enable:
 
-Route calculation and local maps require imported map/routing data for the
-selected region. The setup script can prepare the directory layout, but it does
-not make a large region import cheap. Import size, preprocessing time, and RAM
-usage scale with the selected region.
+- **Default tuning:** `docker-compose.yml` ships with generous defaults for an SSD/NVMe server (for example `POSTGRES_SHARED_BUFFERS=4GB` and `POSTGRES_MEM_LIMIT=8g`). On smaller hosts, lower those values in `.env` before starting.
+- **Resource-intensive workloads:** Large local OpenStreetMap and DEM imports, local routing graph builds, and the optional `ml` and `llm` profiles use significantly more RAM, CPU, and disk space. CPU-only ML works without CUDA, and storage scales with imported map regions, elevation rasters, and media volume.
+- **Multi-user scaling:** Larger multi-user or multi-replica deployments require shared storage or S3, tuned PostgreSQL settings, and workload-appropriate worker sizing.
 
-For a manual local import, use:
+---
 
-```bash
-./scripts/import-osm.sh germany
-```
+## Local Geodata (Maps, Routing & Elevation)
 
-Use a smaller region for initial tests.
+**Recommended path (Admin UI):** Open **Settings -> Maps & Tiles** as an administrator to download BRouter routing segments (works in both `core` and `full`), import OpenStreetMap regions, and download Copernicus DEM elevation data (`full` profile). All required geospatial tools run inside the API container, so no host geo packages are needed.
 
-## Development
-
-Frontend development:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-The development server listens on `http://localhost:5173`.
-
-Backend development normally runs through Compose:
+**Optional CLI helpers:** For headless server workflows:
 
 ```bash
-cp docker-compose.override.example.yml docker-compose.override.yml
-podman compose up -d --build api
+# BRouter routing segments (required for routing in both core and full; regions: alps, dach, europe)
+./scripts/brouter-download-segments.sh alps
+
+# CLI OSM import into PostGIS (full profile; requires osm2pgsql and psql on host; regions: bavaria, dach, europe)
+./scripts/import-osm.sh --region bavaria
+
+# CLI Copernicus GLO-30 DEM download + import (full profile; requires raster2pgsql and psql on host)
+./scripts/dem-download-glo30.sh
+./scripts/dem-import.sh glo30 ./data/dem/glo30_tiles/ 30
 ```
 
-Run focused backend tests from `services/api`:
+Start with a small region for initial testing. Import time, disk usage, and RAM scale with region size.
+
+---
+
+## Network Access & Privacy
+
+Core activity files, GPS streams, photos, gear, health entries, and imported geodata stay on your server. For transparency, note which features make outbound network requests:
+
+- **Enabled by default:**
+  - **Historical weather enrichment** queries Open-Meteo with activity start coordinates and timestamps on import (disable per user in Settings).
+  - **Built-in online map styles** (OSM, OpenTopoMap, CyclOSM, Esri, CARTO) load map tiles directly in your browser unless you switch to local Martin vector tiles; interactive place search on the map queries OpenStreetMap Nominatim when used.
+  - **Password breach check** sends a k-anonymity SHA-1 prefix to Have I Been Pwned during account registration and admin user creation.
+- **Opt-in only (disabled until configured):** External reverse-geocoding fallback on import (Nominatim/Photon), Open-Meteo elevation fallback, Komoot connector, Strava/Google social login, external LLM endpoints, HuggingFace model downloads (`ml`), and on-demand geodata downloads (GeoFabrik, BRouter, AWS Open Data).
+
+---
+
+## Scope & Non-Goals
+
+- **No automatic cloud sync with Garmin Connect or Strava:** Garmin and Strava imports use exported archives; Strava OAuth is used for social login only. Komoot is currently the only online pull connector.
+- **Web application only:** There is no native iOS or Android app.
+- **No social network:** Skadia supports multi-user instances and shared segment leaderboards, not a public social feed or follower graph.
+- **CLI geodata presets are Europe-focused:** Built-in shell presets cover European regions (`bavaria`, `dach`, `alps`, `europe`); other regions can be imported via the Admin UI or custom GeoFabrik/BRouter/DEM extracts.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Backend API** | Go 1.27, Chi, pgx, NATS JetStream |
+| **Web Frontend** | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, ECharts, i18next |
+| **Database** | PostgreSQL 18, TimescaleDB, PostGIS |
+| **Maps & Routing** | BRouter, local routing graph engine, Martin vector tile server |
+| **Optional Services** | Garage (S3), Python ML worker (PyTorch CPU), Ollama, LiteLLM, Traefik |
+
+---
+
+## Configuration, Backups & Development
+
+Use [`.env.example`](.env.example) as the reference for available environment variables (secrets also support `_FILE` variants). Common keys: `SKADIA_DATA_ROOT`, `SKADIA_APP_PORT`, `SKADIA_DEPLOYMENT_PROFILE`, `COMPOSE_PROFILES`, `STORAGE_BACKEND`, `REGISTRATION_MODE`, `HOTFOLDER_MODE`, and `POSTGRES_*`.
+
+### Backups, Updates & Migrations
+
+Back up your data before upgrades:
+
+- **PostgreSQL:** Do not copy `${SKADIA_DATA_ROOT}/postgres` while PostgreSQL is running (this can produce a corrupted backup). Stop the stack first (`./scripts/compose.sh stop`) before a filesystem backup, or take a logical dump while running (`./scripts/compose.sh exec -T postgres pg_dump -U skadia skadia > backup.sql`).
+- **Files & config:** Back up `${SKADIA_DATA_ROOT}/library`, `${SKADIA_DATA_ROOT}/exports` and `${SKADIA_DATA_ROOT}/imports` (unless backed by S3), and `.env` / secret files.
+- **Migrations:** Schema up-migrations run automatically when the API container starts. Down-migration SQL files are manual recovery documentation only.
+
+To update an existing installation (after backing up):
 
 ```bash
-go test ./internal/garmin ./internal/fitimport
+git pull
+./scripts/compose.sh up -d --build --remove-orphans
 ```
 
-## Backups And Data Safety
+### Local Development
 
-Back up at least these paths before upgrades:
+Host prerequisites: **Node.js 22+** (frontend) and **Go 1.27+** (backend tests).
 
-- PostgreSQL data under `${SKADIA_DATA_ROOT}/postgres`
-- Library data under `${SKADIA_DATA_ROOT}/library`
-- Export/import artifact storage if it is not backed by S3
-- `.env` and any external secret files
+```bash
+# Frontend dev server (http://localhost:5173)
+cd frontend && npm ci && npm run dev
 
-Schema migrations run automatically on startup through the API service.
-Rollback requires an operator decision. Down-migration files are documentation
-for manual recovery; they are not executed automatically by the migration
-runner.
+# Rebuild API container after backend changes
+./scripts/compose.sh up -d --build api
 
-## Limitations
+# Focused backend tests (from services/api)
+cd services/api && go test ./internal/garmin ./internal/fitimport
+```
 
-- The public documentation set is still being rebuilt for the initial release.
-- The default Compose tuning favors a capable self-hosted machine, not a
-  low-memory VPS.
-- Local map and routing imports can be large and slow.
-- Optional ML and LLM profiles depend heavily on model choice and host
-  resources.
-- Multi-process and Kubernetes-style deployments require shared storage,
-  explicit worker sizing, and deployment-specific configuration review.
+For local ML service development, copy `docker-compose.override.example.yml` to `docker-compose.override.yml` to bind-mount `./services/ml`.
+
+---
+
+## Documentation, Security & Contributing
+
+- [SUPPORTED_DEVICES.md](SUPPORTED_DEVICES.md): Recognized recording devices, sensors, smart trainers, and FIT developer apps
+- [CHANGELOG.md](CHANGELOG.md): Detailed change history
+- [CONTRIBUTING.md](CONTRIBUTING.md): Development workflow, hooks, and pull-request conventions
+- [SECURITY.md](SECURITY.md): Security scope and private vulnerability reporting
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): Upstream licenses, runtime images, and data-source attributions
+
+For questions use GitHub Discussions, for bugs and feature requests open a GitHub Issue, and for security vulnerabilities follow [SECURITY.md](SECURITY.md).
 
 ## License
 
-Skadia is licensed under the GNU Affero General Public License v3.0. See
-[LICENSE](LICENSE).
+Skadia is licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
