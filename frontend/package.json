@@ -21,7 +21,7 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "echarts": "^6.1.0",
-    "i18next": "^26.7.2",
+    "i18next": "^27.2.7",
     "lucide-react": "^1.79.0",
     "maplibre-gl": "^6.19.0",
     "maplibre-gl-draw": "^1.6.9",
