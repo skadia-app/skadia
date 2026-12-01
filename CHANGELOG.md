@@ -12,6 +12,16 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Overlapping tracks at a clicked location open a paginated, newest-first activity list (up to 500 matches per click) with hover preview, click-to-pin selection, keyboard navigation, and inline preview navigation on narrow viewports.
 - Added the authenticated `POST /api/v1/activities/track-previews` batch endpoint and projected `activity_id` into `heatmap_lines_mvt` vector tiles (migration `000387`) for per-user full-track lookup and privacy-safe bounding boxes.
 
+### Changed
+
+- Upgraded the frontend build and UI toolchain to Node.js 26 LTS (Dockerfiles, CI, and `@types/node`), Vite 8 (Rolldown `codeSplitting`), `@vitejs/plugin-react` v6, TypeScript 6 (with isolated `tsconfig.test.json`), `react-day-picker` v10, `lucide-react` v1, and `tailwind-merge` v3.
+- Upgraded the Python ML service dependencies to `transformers` v5, `granite-tsfm` v0.3.12, `chronos-forecasting>=2.3.0`, `python-json-logger` v4, `fastapi` 0.165, `nats-py` 2.17, `numpy` 2.5.5, `neurokit2` 0.3, `tsfel` 0.3, and `pytest-asyncio` 1.5, adapting SigLIP2 feature extraction to support `transformers` v5 `BaseModelOutputWithPooling` responses.
+- Regenerated third-party dependency inventories under `legal/dependency-inventory/` to match the upgraded frontend, ML, and container base dependencies.
+
+### Fixed
+
+- Fixed date-range selection in the calendar pickers (`DateRangePicker` and `MapFilters`) to parse `YYYY-MM-DD` strings in local time (`parseLocalISO`), preventing off-by-one day shifts in UTC-negative timezones.
+
 ---
 
 ## 2026-11-21
