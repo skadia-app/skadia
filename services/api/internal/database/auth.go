@@ -353,6 +353,13 @@ func (db *DB) CleanupExpiredTokens(ctx context.Context) error {
 		return fmt.Errorf("scrub old ip addresses: %w", err)
 	}
 
+	// Scrub IP addresses from API keys not used in the last 90 days.
+	_, err = db.Pool.Exec(ctx,
+		`UPDATE user_api_keys SET last_used_ip = NULL WHERE last_used_ip IS NOT NULL AND last_used_at < NOW() - INTERVAL '90 days'`)
+	if err != nil {
+		return fmt.Errorf("scrub api key last_used_ip: %w", err)
+	}
+
 	// Remove expired email tokens.
 	_, err = db.Pool.Exec(ctx,
 		`DELETE FROM email_tokens WHERE expires_at < NOW()`)
