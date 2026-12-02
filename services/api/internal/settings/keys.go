@@ -126,6 +126,15 @@ var AllKeys = []KeyDef{
 		},
 	},
 	{
+		Key: "auth.api_keys_enabled", EnvVar: "AUTH_API_KEYS_ENABLED", Default: "true", Encrypted: false, Group: "auth",
+		Validate: func(v string) error {
+			if v != "true" && v != "false" {
+				return fmt.Errorf("auth.api_keys_enabled must be 'true' or 'false', got %q", v)
+			}
+			return nil
+		},
+	},
+	{
 		Key: "app.name", EnvVar: "APP_NAME", Default: "Skadia", Encrypted: false, Group: "app",
 		Validate: func(v string) error {
 			if v == "" {

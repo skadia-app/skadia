@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -99,6 +100,7 @@ func TestGetAll_GroupedBySection(t *testing.T) {
 	expectedSections := []string{
 		"smtp",
 		"registration",
+		"auth",
 		"app",
 		"social",
 		"limits",
@@ -115,13 +117,7 @@ func TestGetAll_GroupedBySection(t *testing.T) {
 
 	// Verify no unexpected extra sections beyond what AllKeys defines.
 	for section := range result {
-		found := false
-		for _, expected := range expectedSections {
-			if section == expected {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(expectedSections, section)
 		if !found {
 			t.Errorf("unexpected section %q in GetAll result", section)
 		}
@@ -385,12 +381,10 @@ func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 
 	// Fire 100 parallel Gets
 	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 100 {
+		wg.Go(func() {
 			_ = store.Get("smtp.host")
-		}()
+		})
 	}
 	wg.Wait()
 

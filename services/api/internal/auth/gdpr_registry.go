@@ -162,6 +162,7 @@ var GDPRRegistry = map[string]TableCategory{
 	// System — security/transient; not exported
 	// -------------------------------------------------------------------------
 	"agent_audit_log":            System, // user_id SET NULL by design; args scrubbed on user deletion
+	"api_idempotency_keys":       System, // transient 24h dedup state; ON DELETE CASCADE on users(id)
 	"auth_audit_log":             System, // user_id SET NULL by design
 	"auth_codes":                 System,
 	"background_jobs":            System,
@@ -213,6 +214,7 @@ var GDPRRegistry = map[string]TableCategory{
 	// (generisch pro Grid-Zelle), Delete-on-User-Delete würde andere User schädigen.
 	"reverse_geocode_cache": System,
 	"strava_import_jobs":    System,
+	"user_api_keys":         System, // credentials; ON DELETE CASCADE on users(id), never exported
 
 	// -------------------------------------------------------------------------
 	// Global — no user_id; no GDPR relevance
