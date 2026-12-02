@@ -903,6 +903,102 @@
       "confirmDelete": "Supprimer définitivement",
       "confirmationPhrase": "SUPPRIMER LE COMPTE",
       "confirmationPlaceholder": "SUPPRIMER LE COMPTE"
+    },
+    "apiKeys": {
+      "title": "Clés API",
+      "description": "Crée des clés API personnelles à portée limitée pour tes scripts, tâches cron et automatisations d’upload.",
+      "disabledBanner": "Les clés API personnelles sont actuellement désactivées par un administrateur. Les clés existantes ne peuvent plus s’authentifier, mais tu peux toujours les consulter ou les révoquer.",
+      "activeQuota": "{{active}} sur {{max}} clés actives utilisées",
+      "loadError": "Impossible de charger les clés API.",
+      "empty": "Tu n’as encore créé aucune clé API.",
+      "never": "Jamais",
+      "neverExpires": "N’expire jamais",
+      "actions": {
+        "create": "Créer une clé API",
+        "revoke": "Révoquer"
+      },
+      "status": {
+        "active": "Active",
+        "expired": "Expirée",
+        "revoked": "Révoquée"
+      },
+      "table": {
+        "name": "Nom",
+        "prefix": "Préfixe",
+        "scopes": "Portées",
+        "status": "Statut",
+        "created": "Créée le",
+        "lastUsed": "Dernière utilisation",
+        "expires": "Expire le",
+        "actions": "Actions"
+      },
+      "create": {
+        "title": "Créer une clé API",
+        "subtitle": "Sélectionne uniquement les autorisations minimales nécessaires à ton client.",
+        "nameLabel": "Nom de la clé",
+        "namePlaceholder": "ex. Auto-Upload Mobile",
+        "presetsLabel": "Préréglages rapides",
+        "scopesLabel": "Autorisations (scopes)",
+        "expiryLabel": "Expiration",
+        "submit": "Créer la clé API",
+        "creating": "Création…"
+      },
+      "presets": {
+        "uploadOnly": "Upload d’activités uniquement",
+        "readOnly": "Lecture seule",
+        "uploadAndHealth": "Upload et santé",
+        "custom": "Personnalisé"
+      },
+      "scopeGroups": {
+        "activities": "Activités",
+        "health": "Santé",
+        "gear": "Équipement et matériel",
+        "routes": "Itinéraires et cartes",
+        "profile": "Profil",
+        "admin": "Administration"
+      },
+      "scopes": {
+        "activities_upload": "Téléverser des fichiers d’activité/FIT et créer des activités manuelles (écriture seule). Remarque : les fichiers FIT hors activité peuvent aussi importer des données de santé/suivi, des entraînements, des parcours ou des segments, et les uploads suivent ta stratégie de conflit d’import.",
+        "activities_read": "Lire et exporter les activités, flux, tours, temps intermédiaires, analyses, photos, tags et historique d’import.",
+        "activities_write": "Modifier ou supprimer les activités, tags, photos et groupes d’enregistrement (inclut activities:upload).",
+        "health_read": "Lire les résumés de santé, sommeil, HRV, poids, tension artérielle, préparation et analyses de santé.",
+        "health_write": "Importer des données de santé et enregistrer poids, tension artérielle et préférences de préparation.",
+        "gear_read": "Lire l’équipement, les composants, les configurations, la rotation de chaîne, les documents et le matériel.",
+        "gear_write": "Créer, modifier ou supprimer l’équipement, les composants, entretiens, configurations, documents et matériel.",
+        "routes_read": "Lire les itinéraires planifiés, profils de routage, requêtes d’altitude, cartes personnalisées et segments/cibles publics ou personnels.",
+        "routes_write": "Créer, modifier ou supprimer les itinéraires planifiés, profils de routage et cartes personnalisées.",
+        "profile_read": "Lire ton profil et tes paramètres d’import.",
+        "admin_ops": "Exécuter des tâches d’administration opérationnelles : état du système, backfills, maintenance OSM/DEM/routage/stockage (sans modification d’utilisateurs ni de paramètres).",
+        "admin_full": "Accès administrateur complet incluant la gestion des utilisateurs, le journal d’audit, les paramètres serveur et la configuration LLM/ML (inclut admin:ops ; expiration max. 90 jours)."
+      },
+      "adminFullWarning": "Attention : admin:full accorde un contrôle administratif complet sur cette instance Skadia, y compris la gestion des utilisateurs et les paramètres serveur. Les clés avec admin:full doivent expirer sous 90 jours maximum.",
+      "adminFullConfirm": "Je comprends l’impact de admin:full et je souhaite créer cette clé.",
+      "expiry": {
+        "days30": "30 jours",
+        "days90": "90 jours",
+        "days365": "365 jours",
+        "custom": "Date personnalisée",
+        "never": "N’expire jamais",
+        "customDateLabel": "Date d’expiration personnalisée",
+        "adminFullCapHint": "Les clés avec admin:full nécessitent une date d’expiration d’au plus 90 jours."
+      },
+      "reveal": {
+        "title": "Clé API créée : {{name}}",
+        "oneTimeNotice": "Copie et enregistre cette clé maintenant. Pour des raisons de sécurité, elle ne sera plus jamais affichée.",
+        "copy": "Copier",
+        "copied": "Copiée",
+        "copyFailed": "Impossible de copier la clé dans le presse-papiers.",
+        "curlExampleToggle": "Afficher un exemple curl d’upload (avec Idempotency-Key)",
+        "acknowledgeLabel": "J’ai copié et enregistré cette clé API en lieu sûr."
+      },
+      "revokeConfirm": {
+        "title": "Révoquer la clé API",
+        "message": "Révoquer « {{name}} » ({{prefix}}…) ? Tout client utilisant cette clé perdra immédiatement l’accès."
+      },
+      "toasts": {
+        "created": "Clé API créée.",
+        "revoked": "Clé API révoquée."
+      }
     }
   },
   "auth": {
@@ -1052,7 +1148,17 @@
       "registration_failed": "Inscription échouée.",
       "reset_failed": "Réinitialisation échouée.",
       "unknown_error": "Erreur inconnue",
-      "connection_error": "Erreur de connexion"
+      "connection_error": "Erreur de connexion",
+      "api_keys_disabled": "Les clés API personnelles sont actuellement désactivées sur cette instance.",
+      "admin_scope_forbidden": "Des droits administrateur sont requis pour les portées admin.",
+      "max_api_keys_reached": "Tu as atteint le nombre maximal de clés API actives (25).",
+      "admin_full_requires_expiry": "Les clés avec la portée admin:full nécessitent une date d’expiration (max. 90 jours).",
+      "invalid_name": "Saisis un nom de clé entre 1 et 100 caractères.",
+      "invalid_scopes": "Sélectionne au moins une portée valide.",
+      "invalid_expiry": "La date d’expiration sélectionnée est hors de la plage autorisée.",
+      "invalid_api_key_id": "Identifiant de clé API invalide.",
+      "api_key_not_found": "Clé API introuvable.",
+      "session_auth_required": "Ce point de terminaison requiert une connexion de session interactive et ne peut pas être utilisé avec une clé API."
     }
   },
   "jobs": {
@@ -1373,6 +1479,31 @@
       "toastRenameStarted_other": "Renommage démarré ({{count}} utilisateurs, {{fileType}})",
       "toastBulkAlreadyRunning": "Renommage groupé déjà en cours",
       "discardButton": "Annuler les changements"
+    },
+    "users": {
+      "apiKeys": {
+        "menuShow": "Afficher les clés API",
+        "menuRevokeAll": "Révoquer toutes les clés API",
+        "dialogTitle": "Clés API — {{username}}",
+        "revokeAll": "Révoquer toutes les clés API",
+        "loadError": "Impossible de charger les clés API de l’utilisateur.",
+        "empty": "Cet utilisateur ne possède aucune clé API.",
+        "confirmRevokeAll": {
+          "title": "Révoquer toutes les clés API",
+          "message": "Révoquer toutes les clés API actives de {{username}} ? Tous les clients utilisant ces clés perdront immédiatement l’accès."
+        },
+        "toasts": {
+          "revokedOne": "Clé API révoquée.",
+          "revokedAll_one": "{{count}} clé API révoquée.",
+          "revokedAll_other": "{{count}} clés API révoquées."
+        }
+      }
+    },
+    "system": {
+      "apiKeys": {
+        "toggleLabel": "Autoriser les clés API personnelles",
+        "toggleDescription": "Une fois désactivée, l’authentification par clé API et la création de nouvelles clés sont bloquées sur toute l’instance ; la consultation et la révocation restent disponibles."
+      }
     }
   },
   "settings": {
@@ -9426,7 +9557,11 @@
       "admin_delete_user": "Admin : utilisateur supprimé",
       "admin_settings_update": "Admin : paramètres serveur modifiés",
       "bootstrap_admin_created": "Admin bootstrap créé",
-      "unknown": "Événement inconnu"
+      "unknown": "Événement inconnu",
+      "api_key_created": "Clé API créée",
+      "api_key_revoked": "Clé API révoquée",
+      "admin_revoke_api_key": "Admin : clé API révoquée",
+      "admin_revoke_all_api_keys": "Admin : toutes les clés API révoquées"
     },
     "title": "Journal d'audit"
   },

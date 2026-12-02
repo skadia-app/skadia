@@ -903,6 +903,102 @@
       "confirmDelete": "Delete permanently",
       "confirmationPhrase": "DELETE ACCOUNT",
       "confirmationPlaceholder": "DELETE ACCOUNT"
+    },
+    "apiKeys": {
+      "title": "API Keys",
+      "description": "Create scoped personal API keys for scripts, cron jobs, and headless upload automation.",
+      "disabledBanner": "Personal API keys are currently disabled by an administrator. Existing keys cannot authenticate, but you can still inspect or revoke them.",
+      "activeQuota": "{{active}} of {{max}} active keys used",
+      "loadError": "Failed to load API keys.",
+      "empty": "You have not created any API keys yet.",
+      "never": "Never",
+      "neverExpires": "Never",
+      "actions": {
+        "create": "Create API Key",
+        "revoke": "Revoke"
+      },
+      "status": {
+        "active": "Active",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "table": {
+        "name": "Name",
+        "prefix": "Prefix",
+        "scopes": "Scopes",
+        "status": "Status",
+        "created": "Created",
+        "lastUsed": "Last used",
+        "expires": "Expires",
+        "actions": "Actions"
+      },
+      "create": {
+        "title": "Create API Key",
+        "subtitle": "Select the minimum scopes required for your automation client.",
+        "nameLabel": "Key name",
+        "namePlaceholder": "e.g. Mobile Auto-Upload",
+        "presetsLabel": "Quick presets",
+        "scopesLabel": "Permissions (scopes)",
+        "expiryLabel": "Expiration",
+        "submit": "Create API Key",
+        "creating": "Creating…"
+      },
+      "presets": {
+        "uploadOnly": "Activity Upload Only",
+        "readOnly": "Read-Only",
+        "uploadAndHealth": "Upload & Health",
+        "custom": "Custom"
+      },
+      "scopeGroups": {
+        "activities": "Activities",
+        "health": "Health",
+        "gear": "Gear & Hardware",
+        "routes": "Routes & Maps",
+        "profile": "Profile",
+        "admin": "Administrator"
+      },
+      "scopes": {
+        "activities_upload": "Upload activity/FIT files and create manual activities (write-only). Note: non-activity FIT files can also import health/monitoring, workouts, courses, or segments, and uploads follow your import conflict strategy.",
+        "activities_read": "Read and export activities, streams, laps, splits, analytics, photos, tags, and import history.",
+        "activities_write": "Modify or delete activities, tags, photos, and recording groups (includes activities:upload).",
+        "health_read": "Read health summaries, sleep, HRV, weight, blood pressure, readiness, and health analytics.",
+        "health_write": "Import health data and record weight, blood pressure, and readiness preferences.",
+        "gear_read": "Read gear, components, setups, chain rotation, documents, and hardware.",
+        "gear_write": "Create, update, or delete gear, components, services, setups, documents, and hardware.",
+        "routes_read": "Read planned routes, routing profiles, elevation queries, custom maps, and public/own segments and targets.",
+        "routes_write": "Create, update, or delete planned routes, routing profiles, and custom maps.",
+        "profile_read": "Read your own profile and import settings.",
+        "admin_ops": "Run operational admin tasks: system status, backfills, OSM/DEM/routing/storage maintenance (no user or settings mutations).",
+        "admin_full": "Full administrative access including user management, audit log, server settings, and LLM/ML configuration (includes admin:ops; max 90-day expiry)."
+      },
+      "adminFullWarning": "Warning: admin:full grants full administrative control over this Skadia instance, including user management and server settings. Keys with admin:full must expire within 90 days.",
+      "adminFullConfirm": "I understand the impact of admin:full and want to create this key.",
+      "expiry": {
+        "days30": "30 days",
+        "days90": "90 days",
+        "days365": "365 days",
+        "custom": "Custom date",
+        "never": "Never expires",
+        "customDateLabel": "Custom expiration date",
+        "adminFullCapHint": "Keys with admin:full require an expiration date of at most 90 days."
+      },
+      "reveal": {
+        "title": "API Key created: {{name}}",
+        "oneTimeNotice": "Copy and store this key now. For security reasons, it will never be shown again.",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyFailed": "Could not copy key to clipboard.",
+        "curlExampleToggle": "Show curl upload example (with Idempotency-Key)",
+        "acknowledgeLabel": "I have copied and safely stored this API key."
+      },
+      "revokeConfirm": {
+        "title": "Revoke API Key",
+        "message": "Revoke \"{{name}}\" ({{prefix}}…)? Any client using this key will immediately lose access."
+      },
+      "toasts": {
+        "created": "API key created.",
+        "revoked": "API key revoked."
+      }
     }
   },
   "auth": {
@@ -1052,7 +1148,17 @@
       "registration_failed": "Registration failed.",
       "reset_failed": "Reset failed.",
       "unknown_error": "Unknown error",
-      "connection_error": "Connection error"
+      "connection_error": "Connection error",
+      "api_keys_disabled": "Personal API keys are currently disabled on this instance.",
+      "admin_scope_forbidden": "Administrator privileges are required for admin API scopes.",
+      "max_api_keys_reached": "You have reached the maximum number of active API keys (25).",
+      "admin_full_requires_expiry": "Keys with the admin:full scope require an expiration date (max. 90 days).",
+      "invalid_name": "Please enter a key name between 1 and 100 characters.",
+      "invalid_scopes": "Please select at least one valid scope.",
+      "invalid_expiry": "The selected expiration date is outside the allowed range.",
+      "invalid_api_key_id": "Invalid API key ID.",
+      "api_key_not_found": "API key not found.",
+      "session_auth_required": "This endpoint requires an interactive session login and cannot be accessed with an API key."
     }
   },
   "jobs": {
@@ -1373,6 +1479,31 @@
       "toastRenameStarted_other": "Rename started ({{count}} users, {{fileType}})",
       "toastBulkAlreadyRunning": "Bulk rename already running",
       "discardButton": "Discard"
+    },
+    "users": {
+      "apiKeys": {
+        "menuShow": "Show API keys",
+        "menuRevokeAll": "Revoke all API keys",
+        "dialogTitle": "API Keys — {{username}}",
+        "revokeAll": "Revoke all API keys",
+        "loadError": "Failed to load user API keys.",
+        "empty": "This user has no API keys.",
+        "confirmRevokeAll": {
+          "title": "Revoke all API keys",
+          "message": "Revoke all active API keys for {{username}}? All automation clients using those keys will immediately lose access."
+        },
+        "toasts": {
+          "revokedOne": "API key revoked.",
+          "revokedAll_one": "Revoked {{count}} API key.",
+          "revokedAll_other": "Revoked {{count}} API keys."
+        }
+      }
+    },
+    "system": {
+      "apiKeys": {
+        "toggleLabel": "Allow personal API keys",
+        "toggleDescription": "When disabled, API-key authentication and new key creation are blocked instance-wide while listing and revoking remain available."
+      }
     }
   },
   "settings": {
@@ -9426,7 +9557,11 @@
       "admin_delete_user": "Admin: user deleted",
       "admin_settings_update": "Admin: server settings changed",
       "bootstrap_admin_created": "Bootstrap admin created",
-      "unknown": "Unknown event"
+      "unknown": "Unknown event",
+      "api_key_created": "API key created",
+      "api_key_revoked": "API key revoked",
+      "admin_revoke_api_key": "Admin: API key revoked",
+      "admin_revoke_all_api_keys": "Admin: All API keys revoked"
     },
     "title": "Audit Log"
   },

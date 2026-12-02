@@ -903,6 +903,102 @@
       "confirmDelete": "Eliminar definitivamente",
       "confirmationPhrase": "ELIMINAR CUENTA",
       "confirmationPlaceholder": "ELIMINAR CUENTA"
+    },
+    "apiKeys": {
+      "title": "Claves API",
+      "description": "Crea claves API personales con permisos limitados para scripts, tareas cron y automatización de uploads.",
+      "disabledBanner": "Un administrador ha desactivado las claves API personales. Las claves existentes no pueden autenticarse, pero puedes seguir consultándolas o revocándolas.",
+      "activeQuota": "{{active}} de {{max}} claves activas en uso",
+      "loadError": "No se pudieron cargar las claves API.",
+      "empty": "Todavía no has creado ninguna clave API.",
+      "never": "Nunca",
+      "neverExpires": "No caduca",
+      "actions": {
+        "create": "Crear clave API",
+        "revoke": "Revocar"
+      },
+      "status": {
+        "active": "Activa",
+        "expired": "Caducada",
+        "revoked": "Revocada"
+      },
+      "table": {
+        "name": "Nombre",
+        "prefix": "Prefijo",
+        "scopes": "Permisos",
+        "status": "Estado",
+        "created": "Creada",
+        "lastUsed": "Último uso",
+        "expires": "Caduca",
+        "actions": "Acciones"
+      },
+      "create": {
+        "title": "Crear clave API",
+        "subtitle": "Selecciona solo los permisos mínimos necesarios para tu cliente.",
+        "nameLabel": "Nombre de la clave",
+        "namePlaceholder": "p. ej. Auto-Upload Móvil",
+        "presetsLabel": "Preajustes rápidos",
+        "scopesLabel": "Permisos (scopes)",
+        "expiryLabel": "Caducidad",
+        "submit": "Crear clave API",
+        "creating": "Creando…"
+      },
+      "presets": {
+        "uploadOnly": "Solo upload de actividades",
+        "readOnly": "Solo lectura",
+        "uploadAndHealth": "Upload y salud",
+        "custom": "Personalizado"
+      },
+      "scopeGroups": {
+        "activities": "Actividades",
+        "health": "Salud",
+        "gear": "Equipamiento y hardware",
+        "routes": "Rutas y mapas",
+        "profile": "Perfil",
+        "admin": "Administración"
+      },
+      "scopes": {
+        "activities_upload": "Subir archivos de actividad/FIT y crear actividades manuales (solo escritura). Nota: los archivos FIT que no son de actividad también pueden importar datos de salud/monitorización, entrenamientos, recorridos o segmentos, y los uploads siguen tu estrategia de conflictos de importación.",
+        "activities_read": "Leer y exportar actividades, flujos, vueltas, parciales, analíticas, fotos, etiquetas e historial de importación.",
+        "activities_write": "Modificar o eliminar actividades, etiquetas, fotos y grupos de grabación (incluye activities:upload).",
+        "health_read": "Leer resúmenes de salud, sueño, HRV, peso, presión arterial, readiness y analíticas de salud.",
+        "health_write": "Importar datos de salud y registrar peso, presión arterial y preferencias de readiness.",
+        "gear_read": "Leer equipamiento, componentes, ajustes, rotación de cadena, documentos y hardware.",
+        "gear_write": "Crear, actualizar o eliminar equipamiento, componentes, mantenimientos, ajustes, documentos y hardware.",
+        "routes_read": "Leer rutas planificadas, perfiles de enrutamiento, consultas de elevación, mapas personalizados y segmentos/objetivos públicos o propios.",
+        "routes_write": "Crear, actualizar o eliminar rutas planificadas, perfiles de enrutamiento y mapas personalizados.",
+        "profile_read": "Leer tu perfil y tus ajustes de importación.",
+        "admin_ops": "Ejecutar tareas operativas de administración: estado del sistema, backfills, mantenimiento de OSM/DEM/enrutamiento/almacenamiento (sin cambios en usuarios ni ajustes).",
+        "admin_full": "Acceso administrativo completo incluyendo gestión de usuarios, registro de auditoría, ajustes del servidor y configuración LLM/ML (incluye admin:ops; caducidad máx. 90 días)."
+      },
+      "adminFullWarning": "Advertencia: admin:full otorga control administrativo completo sobre esta instancia de Skadia, incluyendo gestión de usuarios y ajustes del servidor. Las claves con admin:full deben caducar en un máximo de 90 días.",
+      "adminFullConfirm": "Entiendo el impacto de admin:full y quiero crear esta clave.",
+      "expiry": {
+        "days30": "30 días",
+        "days90": "90 días",
+        "days365": "365 días",
+        "custom": "Fecha personalizada",
+        "never": "No caduca",
+        "customDateLabel": "Fecha de caducidad personalizada",
+        "adminFullCapHint": "Las claves con admin:full requieren una fecha de caducidad de máximo 90 días."
+      },
+      "reveal": {
+        "title": "Clave API creada: {{name}}",
+        "oneTimeNotice": "Copia y guarda esta clave ahora. Por seguridad, no se volverá a mostrar nunca más.",
+        "copy": "Copiar",
+        "copied": "Copiada",
+        "copyFailed": "No se pudo copiar la clave al portapapeles.",
+        "curlExampleToggle": "Mostrar ejemplo de upload con curl (con Idempotency-Key)",
+        "acknowledgeLabel": "He copiado y guardado esta clave API en un lugar seguro."
+      },
+      "revokeConfirm": {
+        "title": "Revocar clave API",
+        "message": "¿Revocar \"{{name}}\" ({{prefix}}…)? Cualquier cliente que use esta clave perderá el acceso de inmediato."
+      },
+      "toasts": {
+        "created": "Clave API creada.",
+        "revoked": "Clave API revocada."
+      }
     }
   },
   "auth": {
@@ -1052,7 +1148,17 @@
       "registration_failed": "Registro fallido.",
       "reset_failed": "Restablecimiento fallido.",
       "unknown_error": "Error desconocido",
-      "connection_error": "Error de conexión"
+      "connection_error": "Error de conexión",
+      "api_keys_disabled": "Las claves API personales están desactivadas actualmente en esta instancia.",
+      "admin_scope_forbidden": "Se requieren privilegios de administrador para los permisos admin.",
+      "max_api_keys_reached": "Has alcanzado el número máximo de claves API activas (25).",
+      "admin_full_requires_expiry": "Las claves con el permiso admin:full requieren una fecha de caducidad (máx. 90 días).",
+      "invalid_name": "Introduce un nombre de clave entre 1 y 100 caracteres.",
+      "invalid_scopes": "Selecciona al menos un permiso válido.",
+      "invalid_expiry": "La fecha de caducidad seleccionada está fuera del rango permitido.",
+      "invalid_api_key_id": "ID de clave API no válido.",
+      "api_key_not_found": "Clave API no encontrada.",
+      "session_auth_required": "Este endpoint requiere un inicio de sesión interactivo y no puede usarse con una clave API."
     }
   },
   "jobs": {
@@ -1373,6 +1479,31 @@
       "toastRenameStarted_other": "Cambio de nombre iniciado ({{count}} usuarios, {{fileType}})",
       "toastBulkAlreadyRunning": "El cambio de nombre masivo ya está en curso",
       "discardButton": "Descartar cambios"
+    },
+    "users": {
+      "apiKeys": {
+        "menuShow": "Mostrar claves API",
+        "menuRevokeAll": "Revocar todas las claves API",
+        "dialogTitle": "Claves API — {{username}}",
+        "revokeAll": "Revocar todas las claves API",
+        "loadError": "No se pudieron cargar las claves API del usuario.",
+        "empty": "Este usuario no tiene claves API.",
+        "confirmRevokeAll": {
+          "title": "Revocar todas las claves API",
+          "message": "¿Revocar todas las claves API activas de {{username}}? Todos los clientes que usen estas claves perderán el acceso de inmediato."
+        },
+        "toasts": {
+          "revokedOne": "Clave API revocada.",
+          "revokedAll_one": "Se revocó {{count}} clave API.",
+          "revokedAll_other": "Se revocaron {{count}} claves API."
+        }
+      }
+    },
+    "system": {
+      "apiKeys": {
+        "toggleLabel": "Permitir claves API personales",
+        "toggleDescription": "Si está desactivado, la autenticación con clave API y la creación de nuevas claves se bloquean en toda la instancia; listar y revocar siguen disponibles."
+      }
     }
   },
   "settings": {
@@ -9426,7 +9557,11 @@
       "admin_delete_user": "Admin: usuario eliminado",
       "admin_settings_update": "Admin: ajustes del servidor cambiados",
       "bootstrap_admin_created": "Admin bootstrap creado",
-      "unknown": "Evento desconocido"
+      "unknown": "Evento desconocido",
+      "api_key_created": "Clave API creada",
+      "api_key_revoked": "Clave API revocada",
+      "admin_revoke_api_key": "Admin: clave API revocada",
+      "admin_revoke_all_api_keys": "Admin: todas las claves API revocadas"
     },
     "title": "Registro de auditoría"
   },

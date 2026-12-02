@@ -32,6 +32,7 @@ vi.mock('@/api/auth', async () => {
     ...actual,
     updateMe: updateMeMock,
     getSessions: vi.fn().mockResolvedValue({ sessions: [] }),
+    getMyAPIKeys: vi.fn().mockResolvedValue({ api_keys_enabled: true, api_keys: [], max_active_keys: 25, active_count: 0, available_scopes: [] }),
     getLatestDataExport: vi.fn().mockResolvedValue(null),
   }
 })

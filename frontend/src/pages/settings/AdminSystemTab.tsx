@@ -66,6 +66,7 @@ const ENV_VAR_NAMES: Record<string, string> = {
   'app.name': 'APP_NAME',
   'app.url': 'APP_URL',
   'registration.mode': 'REGISTRATION_MODE',
+  'auth.api_keys_enabled': 'AUTH_API_KEYS_ENABLED',
   'social.strava_client_id': 'STRAVA_CLIENT_ID',
   'social.strava_client_secret': 'STRAVA_CLIENT_SECRET',
   'social.google_client_id': 'GOOGLE_CLIENT_ID',
@@ -502,6 +503,7 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
   const [appName, setAppName] = useState('')
   const [appUrl, setAppUrl] = useState('')
   const [originalAppUrl, setOriginalAppUrl] = useState('')
+  const [apiKeysEnabled, setApiKeysEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -511,18 +513,30 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
     const url = getValue(settings, 'app', 'url')
     setAppUrl(url)
     setOriginalAppUrl(url)
+    setApiKeysEnabled(getValue(settings, 'auth', 'api_keys_enabled') !== 'false')
   }, [settings])
 
   const appUrlChanged = appUrl !== originalAppUrl
 
   async function handleSave() {
+    const payload: Record<string, string | null> = {}
+    if (!isLocked(settings, 'registration', 'mode')) {
+      payload['registration.mode'] = registrationMode || null
+    }
+    if (!isLocked(settings, 'app', 'name')) {
+      payload['app.name'] = appName || null
+    }
+    if (!isLocked(settings, 'app', 'url')) {
+      payload['app.url'] = appUrl || null
+    }
+    if (!isLocked(settings, 'auth', 'api_keys_enabled')) {
+      payload['auth.api_keys_enabled'] = apiKeysEnabled ? 'true' : 'false'
+    }
+    if (Object.keys(payload).length === 0) return
+
     setSaving(true)
     try {
-      await putAdminSettings({
-        'registration.mode': registrationMode || null,
-        'app.name': appName || null,
-        'app.url': appUrl || null,
-      })
+      await putAdminSettings(payload)
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       setOriginalAppUrl(appUrl)
       onSaved()
@@ -534,9 +548,10 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
   }
 
   function handleReset() {
-    setRegistrationMode('invite')
-    setAppName('')
-    setAppUrl('')
+    if (!isLocked(settings, 'registration', 'mode')) setRegistrationMode('invite')
+    if (!isLocked(settings, 'app', 'name')) setAppName('')
+    if (!isLocked(settings, 'app', 'url')) setAppUrl('')
+    if (!isLocked(settings, 'auth', 'api_keys_enabled')) setApiKeysEnabled(true)
   }
 
   const REGISTRATION_MODES = [
@@ -621,6 +636,28 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
             </div>
           )}
         </div>
+      </div>
+
+      <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('admin.system.apiKeys.toggleLabel')}
+            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('admin.system.apiKeys.toggleDescription')}
+            </p>
+          </div>
+          <Toggle
+            checked={apiKeysEnabled}
+            onChange={setApiKeysEnabled}
+            disabled={isLocked(settings, 'auth', 'api_keys_enabled')}
+            aria-label={t('admin.system.apiKeys.toggleLabel')}
+          />
+        </div>
+        {isLocked(settings, 'auth', 'api_keys_enabled') && (
+          <LockedHint fieldKey="auth.api_keys_enabled" />
+        )}
       </div>
 
       <SectionActions onSave={handleSave} onReset={handleReset} saving={saving} />

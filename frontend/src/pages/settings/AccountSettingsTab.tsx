@@ -30,6 +30,7 @@ import { fmtDateTime, parseUserAgent } from '@/lib/format'
 import type { UnitSystem } from '@/lib/units'
 import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
+import ApiKeysSection from './ApiKeysSection'
 
 function getAccountErrorMessage(err: unknown): string {
   const code = err instanceof Error ? err.message.trim() : ''
@@ -1563,6 +1564,7 @@ export default function AccountSettingsTab() {
       <EmailSection />
       <PasswordSection />
       <SessionsSection />
+      <ApiKeysSection />
       <DataImportSection />
       <DangerZoneSection />
     </div>
