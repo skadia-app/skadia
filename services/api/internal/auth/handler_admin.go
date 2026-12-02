@@ -316,6 +316,9 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 		if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
 			slog.Warn("admin reset-password: revoke tokens failed", "error", err, "user_id", targetID)
 		}
+		if _, err := h.DB.RevokeAllUserAPIKeys(r.Context(), targetID, adminID); err != nil {
+			slog.Warn("admin reset-password: revoke api keys failed", "error", err, "user_id", targetID)
+		}
 		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
 			map[string]string{"target_user_id": targetID, "method": "password"})
 		slog.Info("admin reset password (direct)", "target_user_id", targetID, "admin_id", adminID)
@@ -339,6 +342,12 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 			HashToken(token), "reset", time.Now().Add(1*time.Hour)); err != nil {
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
+		}
+		if err := h.DB.RevokeAllUserTokens(r.Context(), targetID); err != nil {
+			slog.Warn("admin reset-password (email): revoke tokens failed", "error", err, "user_id", targetID)
+		}
+		if _, err := h.DB.RevokeAllUserAPIKeys(r.Context(), targetID, adminID); err != nil {
+			slog.Warn("admin reset-password (email): revoke api keys failed", "error", err, "user_id", targetID)
 		}
 		go h.Mailer.SendResetEmail(targetID, *targetUser.Email, targetUser.Username, token)
 		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
@@ -437,14 +446,17 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 
 	// Check 2: Prevent removing the last active admin (system lock-out guard).
 	// Only reached when targetID != adminID — self-demotion is already blocked above.
-	// SELECT … FOR UPDATE locks the other admin rows, serializing concurrent
-	// demotions so the second request sees the first's committed result.
+	// Lock all active admins in deterministic ascending id order so concurrent
+	// demotions/deletions serialize cleanly without lock-inversion deadlocks.
 	if !req.IsAdmin {
 		var count int
 		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FROM users
-			 WHERE is_admin = true AND is_active = true AND id != $1 AND deleted_at IS NULL
-			 FOR UPDATE`,
+			`SELECT count(*) FILTER (WHERE id != $1) FROM (
+				SELECT id FROM users
+				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 ORDER BY id
+				 FOR UPDATE
+			) locked_admins`,
 			targetID).Scan(&count); err != nil {
 			slog.Error("admin set-admin: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -456,11 +468,24 @@ func (h *Handler) AdminSetUserAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if _, err := tx.Exec(r.Context(),
-		`UPDATE users SET is_admin = $2 WHERE id = $1`, targetID, req.IsAdmin); err != nil {
+	tag, err := tx.Exec(r.Context(),
+		`UPDATE users SET is_admin = $2 WHERE id = $1 AND deleted_at IS NULL`, targetID, req.IsAdmin)
+	if err != nil {
 		slog.Error("admin set-admin failed", "error", err, "target_user_id", targetID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
+	}
+	if tag.RowsAffected() == 0 {
+		httputil.WriteJSONNoCache(w, http.StatusNotFound, map[string]string{"error": "user_not_found"})
+		return
+	}
+
+	if !req.IsAdmin {
+		if _, err := h.DB.RevokeUserAdminAPIKeysTx(r.Context(), tx, targetID, adminID); err != nil {
+			slog.Error("admin set-admin: revoke admin api keys failed", "error", err, "target_user_id", targetID)
+			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+			return
+		}
 	}
 
 	if err := tx.Commit(r.Context()); err != nil {
@@ -525,13 +550,17 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 
 	// Check 2: Prevent deleting the last active admin (system lock-out guard).
 	// Only reached when targetID != adminID — self-deletion is already blocked above.
-	// SELECT … FOR UPDATE serializes concurrent deletions of admin accounts.
+	// Lock all active admins in deterministic ascending id order so concurrent
+	// admin deletions serialize cleanly without lock-inversion deadlocks.
 	if target.IsAdmin {
 		var count int
 		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FROM users
-			 WHERE is_admin = true AND is_active = true AND id != $1 AND deleted_at IS NULL
-			 FOR UPDATE`,
+			`SELECT count(*) FILTER (WHERE id != $1) FROM (
+				SELECT id FROM users
+				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 ORDER BY id
+				 FOR UPDATE
+			) locked_admins`,
 			targetID).Scan(&count); err != nil {
 			slog.Error("admin delete user: count admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
@@ -546,6 +575,12 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if _, err := tx.Exec(r.Context(),
 		`UPDATE users SET deleted_at = now(), is_active = false WHERE id = $1`, targetID); err != nil {
 		slog.Error("admin delete user failed", "error", err, "target_user_id", targetID)
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	if _, err := h.DB.RevokeAllUserAPIKeysTx(r.Context(), tx, targetID, adminID); err != nil {
+		slog.Error("admin delete user: revoke api keys failed", "error", err, "target_user_id", targetID)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}

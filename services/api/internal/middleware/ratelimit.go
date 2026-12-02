@@ -70,6 +70,20 @@ func (rl *RateLimiter) Allow(key string, rps float64, burst int) bool {
 	return e.limiter.Allow()
 }
 
+// IsLimited checks whether key currently has fewer than 1.0 tokens available
+// without consuming a token or creating an entry. Returns false if key is absent.
+func (rl *RateLimiter) IsLimited(key string) bool {
+	if rl == nil {
+		return false
+	}
+	entry, ok := rl.limiters.Load(key)
+	if !ok {
+		return false
+	}
+	e := entry.(*limiterEntry)
+	return e.limiter.Tokens() < 1.0
+}
+
 // Invalidate removes the rate limiter entry for key, forcing the next request
 // from that key to start with a fresh limit/burst. Use this when an admin changes
 // a rate-limit setting and wants the new value to take effect immediately for a
@@ -217,10 +231,7 @@ func RateLimitMapLayerWrite(rl *RateLimiter, perTenMin func() int) func(http.Han
 			}
 			n := perTenMin()
 			rps := float64(n) / 600.0
-			burst := n / 4
-			if burst < 5 {
-				burst = 5
-			}
+			burst := max(n/4, 5)
 			if !rl.Allow("maplayer:user:"+uid, rps, burst) {
 				w.Header().Set("Retry-After", "60")
 				writeJSONError(w, http.StatusTooManyRequests, "rate limit exceeded")
