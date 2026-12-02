@@ -76,8 +76,8 @@ func TestEnvVarSync_ComposeVarsInEnvExample(t *testing.T) {
 	}
 	envContent := string(envData)
 
-	// Match ${VAR_NAME} and ${VAR_NAME:-...} — capture just the name.
-	re := regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}`)
+	// Match ${VAR_NAME}, ${VAR_NAME:-...}, and ${VAR_NAME-...} — capture just the name.
+	re := regexp.MustCompile(`\$\{([A-Z_][A-Z0-9_]*)(?::?-[^}]*)?\}`)
 	matches := re.FindAllSubmatch(composeData, -1)
 
 	// Deduplicate.
@@ -201,5 +201,24 @@ func TestEnvVarSync_SecretsInSetupScript(t *testing.T) {
 		t.Errorf("secrets in .env.example not handled by scripts/setup.sh.\n"+
 			"Add generation logic to setup.sh, or to userProvidedSecrets if user-supplied:\n  %s",
 			strings.Join(missing, "\n  "))
+	}
+}
+
+// TestEnvExample_NoInlineCommentsOnActiveLines guards against inline `#` comments
+// on active KEY=... assignments in .env.example. Docker Compose v5 parses `# ...`
+// after an empty value (e.g. `KEY=   # comment`) as the literal value.
+func TestEnvExample_NoInlineCommentsOnActiveLines(t *testing.T) {
+	root := projectRoot(t)
+	envData, err := os.ReadFile(filepath.Join(root, ".env.example"))
+	if err != nil {
+		t.Fatalf("reading .env.example: %v", err)
+	}
+
+	inlineCommentRe := regexp.MustCompile(`^[A-Z_][A-Z0-9_]*=.*\s#`)
+	for i, line := range strings.Split(string(envData), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if inlineCommentRe.MatchString(line) {
+			t.Errorf(".env.example:%d has an inline comment on an active assignment; move the comment onto its own line: %s", i+1, line)
+		}
 	}
 }

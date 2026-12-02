@@ -1264,6 +1264,13 @@ test_static_install_defaults_are_compose_safe() {
     assert_contains "DOCKER_SOCKET=" "$ROOT/.env.example"
     assert_not_contains "SKADIA_VOLUME_OPTS_RW_PRIVATE=:Z" "$ROOT/.env.example"
     assert_not_contains "DOCKER_SOCKET=/var/run/docker.sock" "$ROOT/.env.example"
+    assert_contains '${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}' "$ROOT/docker-compose.yml"
+    assert_contains '${SKADIA_VOLUME_OPTS_RW_SHARED-:z}' "$ROOT/docker-compose.yml"
+    assert_not_contains '${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}' "$ROOT/docker-compose.yml"
+    assert_not_contains '${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}' "$ROOT/docker-compose.yml"
+    if grep -Eq '^[A-Z_][A-Z0-9_]*=.*[[:space:]]#' "$ROOT/.env.example"; then
+        fail ".env.example contains an inline comment on an active KEY= line (breaks Docker Compose v5)"
+    fi
     assert_contains 'traefik.http.routers.app.tls=${TRAEFIK_TLS_ENABLED:-true}' "$ROOT/docker-compose.yml"
     assert_not_contains "APP_URL=http://localhost:5173" "$ROOT/.env.example"
     assert_not_contains "FRONTEND_URL=http://localhost:5173" "$ROOT/.env.example"

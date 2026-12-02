@@ -8,7 +8,7 @@ services:
     stop_grace_period: 120s
     mem_limit: ${POSTGRES_MEM_LIMIT:-8g}
     volumes:
-      - ${SKADIA_DATA_ROOT:-./data}/postgres:/home/postgres/pgdata${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${SKADIA_DATA_ROOT:-./data}/postgres:/home/postgres/pgdata${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ./postgres/initdb.d:/docker-entrypoint-initdb.d${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -55,8 +55,8 @@ services:
       timeout: 5s
       retries: 3
     volumes:
-      - ${SKADIA_DATA_ROOT:-./data}/garage/meta:/var/lib/garage/meta${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      - ${SKADIA_DATA_ROOT:-./data}/garage/data:/var/lib/garage/data${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${SKADIA_DATA_ROOT:-./data}/garage/meta:/var/lib/garage/meta${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      - ${SKADIA_DATA_ROOT:-./data}/garage/data:/var/lib/garage/data${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ./garage/garage.toml:/etc/garage.toml${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
     environment:
       GARAGE_CONFIG_FILE: /etc/garage.toml
@@ -74,7 +74,7 @@ services:
       retries: 3
     command: -js -sd /data -m 8222
     volumes:
-      - ${SKADIA_DATA_ROOT:-./data}/nats:/data${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${SKADIA_DATA_ROOT:-./data}/nats:/data${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
     ports:
       - "127.0.0.1:4222:4222"
       - "127.0.0.1:8222:8222"
@@ -206,23 +206,23 @@ services:
       LANDMARK_STRATEGY: ${LANDMARK_STRATEGY:-}
       BADROUTER_PROFILE_DIR: ${BADROUTER_PROFILE_DIR:-config/badrouter}
     volumes:
-      - ${SHADOW_FS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/shadow-fs}:/data/shadow-fs${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      - ${HOTFOLDER_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/hotfolder}:/data/hotfolder${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      # ${SKADIA_VOLUME_OPTS_RW_SHARED:-:z} (shared) because api writes the generated config and litellm reads it.
-      - ${SKADIA_DATA_ROOT:-./data}/litellm:/data/litellm${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
+      - ${SHADOW_FS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/shadow-fs}:/data/shadow-fs${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      - ${HOTFOLDER_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/hotfolder}:/data/hotfolder${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      # ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} (shared) because api writes the generated config and litellm reads it.
+      - ${SKADIA_DATA_ROOT:-./data}/litellm:/data/litellm${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${IMPORT_DATA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/import}:/data/import${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
-      - ${OSM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/osm}:/data/osm${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      - ${ROUTING_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/routing}:/data/routing${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      # ${SKADIA_VOLUME_OPTS_RW_SHARED:-:z} (shared) because brouter container also mounts this path — ${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z} would cause SELinux permission denied
-      - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/data/brouter/segments${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
-      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
-      - ${DEM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/dem}:/data/dem${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${OSM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/osm}:/data/osm${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      - ${ROUTING_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/routing}:/data/routing${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      # ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} (shared) because brouter container also mounts this path — ${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z} would cause SELinux permission denied
+      - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/data/brouter/segments${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
+      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
+      - ${DEM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/dem}:/data/dem${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
-      # Shared with the ML container; ${SKADIA_VOLUME_OPTS_RW_SHARED:-:z} is required so both containers can read
+      # Shared with the ML container; ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} is required so both containers can read
       # document inputs and sidecars under rootless SELinux.
-      - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
-      - ${EXPORTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/exports}:/data/exports${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      - ${IMPORTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/imports}:/data/imports${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
+      - ${EXPORTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/exports}:/data/exports${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      - ${IMPORTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/imports}:/data/imports${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ./config/agent:/config/agent${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - ${BADROUTER_CONFIG_HOST_PATH:-./config/badrouter}:/config/badrouter${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
     ports:
@@ -252,7 +252,7 @@ services:
         done
     volumes:
       - ./config/brouter/profiles:/config/brouter/profiles${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
-      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
+      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   martin:
     image: ghcr.io/maplibre/martin:v0.18.0
@@ -291,9 +291,9 @@ services:
     ports:
       - "127.0.0.1:17777:17777"
     volumes:
-      # ${SKADIA_VOLUME_OPTS_RW_SHARED:-:z} (shared) because api container also mounts segments — ${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z} would cause SELinux permission denied
-      - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/segments4${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
-      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/profiles2${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
+      # ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} (shared) because api container also mounts segments — ${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z} would cause SELinux permission denied
+      - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/segments4${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
+      - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/profiles2${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
     environment:
       - JAVA_OPTS=-Xmx512m -Xss256k
 
@@ -302,7 +302,7 @@ services:
     image: ollama/ollama:0.5.7
     profiles: ["llm"]
     volumes:
-      - ${OLLAMA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ollama}:/root/.ollama${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
+      - ${OLLAMA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ollama}:/root/.ollama${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ${MODELS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/models}:/imported-models${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
     ports:
       - "127.0.0.1:11434:11434"
@@ -318,7 +318,7 @@ services:
     profiles: ["llm"]
     command: --config /app/litellm/config.yaml --port 4000 --num_workers 1
     volumes:
-      - ${SKADIA_DATA_ROOT:-./data}/litellm:/app/litellm${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
+      - ${SKADIA_DATA_ROOT:-./data}/litellm:/app/litellm${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
     environment:
       LITELLM_LOG: INFO
     expose:
@@ -393,10 +393,10 @@ services:
       timeout: 5s
       retries: 3
     volumes:
-      - ${ML_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ml}:/data${SKADIA_VOLUME_OPTS_RW_PRIVATE:-:Z}
-      # Shared with the API container; ${SKADIA_VOLUME_OPTS_RW_SHARED:-:z} is required so both containers can read
+      - ${ML_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ml}:/data${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
+      # Shared with the API container; ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} is required so both containers can read
       # document inputs and sidecars under rootless SELinux.
-      - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED:-:z}
+      - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   # ── Traefik Reverse Proxy ────────────────────────────────────────────────
   proxy:

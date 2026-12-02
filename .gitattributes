@@ -1,0 +1,29 @@
+* text=auto eol=lf
+
+# Shell scripts and Git hooks must always use LF so Linux containers and POSIX shells never fail on CR.
+*.sh text eol=lf
+.githooks/* text eol=lf
+
+# Config, SQL, and template files mounted into Linux containers.
+*.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.template text eol=lf
+*.example text eol=lf
+*.conf text eol=lf
+*.lua text eol=lf
+*.brf text eol=lf
+*.re text eol=lf
+
+# Explicitly binary assets.
+*.fit binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
