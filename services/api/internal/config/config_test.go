@@ -386,3 +386,37 @@ func TestLoadRejectsUnsafeLocalCapacityDefaults(t *testing.T) {
 		t.Fatal("Load accepted local artifact backend without min-free guard")
 	}
 }
+
+func TestLoadTrustedProxyCIDRsValidation(t *testing.T) {
+	t.Run("accepts valid CIDRs and bare IPs", func(t *testing.T) {
+		withBaseEnv(t)
+		t.Setenv("TRUSTED_PROXY_CIDRS", "127.0.0.1, ::1, 10.89.0.2/32, fd00::/8")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load rejected valid TRUSTED_PROXY_CIDRS: %v", err)
+		}
+		if cfg.TrustedProxyCIDRs != "127.0.0.1, ::1, 10.89.0.2/32, fd00::/8" {
+			t.Fatalf("TrustedProxyCIDRs = %q", cfg.TrustedProxyCIDRs)
+		}
+	})
+
+	for _, bad := range []string{
+		"10.89.0.0/33",
+		"10.89.0.0/16;127.0.0.1",
+		"[::1]",
+		"0.0.0.0/0",
+		"::/0",
+		"::ffff:0.0.0.0/96",
+		"fe80::1%eth0",
+	} {
+		t.Run("rejects "+bad, func(t *testing.T) {
+			withBaseEnv(t)
+			t.Setenv("TRUSTED_PROXY_CIDRS", bad)
+
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load accepted invalid TRUSTED_PROXY_CIDRS=%q", bad)
+			}
+		})
+	}
+}
