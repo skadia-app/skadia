@@ -30,6 +30,10 @@ const EVENT_TYPES = [
   'admin_delete_user',
   'admin_settings_update',
   'bootstrap_admin_created',
+  'api_key_created',
+  'api_key_revoked',
+  'admin_revoke_api_key',
+  'admin_revoke_all_api_keys',
 ] as const
 
 const EVENT_COLORS: Record<string, string> = {
@@ -57,6 +61,10 @@ const EVENT_COLORS: Record<string, string> = {
   admin_delete_user: 'bg-red-500/10 text-red-600 dark:text-red-400',
   admin_settings_update: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
   bootstrap_admin_created: 'bg-purple-500/10 text-purple-600 dark:text-purple-400',
+  api_key_created: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  api_key_revoked: 'bg-orange-500/10 text-orange-600 dark:text-orange-400',
+  admin_revoke_api_key: 'bg-red-500/10 text-red-600 dark:text-red-400',
+  admin_revoke_all_api_keys: 'bg-red-500/10 text-red-600 dark:text-red-400',
 }
 
 const PAGE_SIZE = 50

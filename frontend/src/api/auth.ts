@@ -8,6 +8,7 @@ export interface AuthConfig {
   social_providers: string[]
   smtp_configured: boolean
   bootstrap_mode?: boolean
+  api_keys_enabled?: boolean
 }
 
 export async function getAuthConfig(): Promise<AuthConfig> {
@@ -307,6 +308,116 @@ export async function adminRevokeUserSessions(id: string): Promise<{ status: str
     throw new Error(data.error ?? 'Session revocation failed')
   }
   return res.json() as Promise<{ status: string }>
+}
+
+// ── Personal & Admin API Keys ───────────────────────────────────────────────
+
+export type APIKeyStatus = 'active' | 'expired' | 'revoked'
+
+export interface APIKeyEntry {
+  id: string
+  name: string
+  key_prefix: string
+  scopes: string[]
+  status: APIKeyStatus
+  created_at: string
+  expires_at: string | null
+  revoked_at: string | null
+  last_used_at: string | null
+  last_used_ip: string | null
+}
+
+export interface MyAPIKeysResponse {
+  api_keys_enabled: boolean
+  api_keys: APIKeyEntry[]
+  max_active_keys: number
+  active_count: number
+  available_scopes: string[]
+}
+
+export interface CreateAPIKeyPayload {
+  name: string
+  scopes: string[]
+  expires_in_days?: number
+  expires_at?: string
+}
+
+export interface CreateAPIKeyResponse {
+  api_key: APIKeyEntry
+  key: string
+}
+
+export interface AdminUserAPIKeysResponse {
+  api_keys: APIKeyEntry[]
+  total: number
+  active_count: number
+  limit: number
+  offset: number
+}
+
+export async function getMyAPIKeys(): Promise<MyAPIKeysResponse> {
+  const res = await apiFetch('/api/v1/auth/api-keys')
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<MyAPIKeysResponse>
+}
+
+export async function createMyAPIKey(payload: CreateAPIKeyPayload): Promise<CreateAPIKeyResponse> {
+  const res = await apiFetch('/api/v1/auth/api-keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<CreateAPIKeyResponse>
+}
+
+export async function revokeMyAPIKey(id: string): Promise<{ status: string }> {
+  const res = await apiFetch(`/api/v1/auth/api-keys/${id}`, { method: 'DELETE' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<{ status: string }>
+}
+
+export async function getAdminUserAPIKeys(
+  userId: string,
+  params?: { limit?: number; offset?: number },
+): Promise<AdminUserAPIKeysResponse> {
+  const sp = new URLSearchParams()
+  if (params?.limit != null) sp.set('limit', String(params.limit))
+  if (params?.offset != null) sp.set('offset', String(params.offset))
+  const qs = sp.toString()
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/api-keys${qs ? `?${qs}` : ''}`)
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<AdminUserAPIKeysResponse>
+}
+
+export async function adminRevokeUserAPIKey(userId: string, keyId: string): Promise<{ status: string }> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/api-keys/${keyId}`, { method: 'DELETE' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<{ status: string }>
+}
+
+export async function adminRevokeAllUserAPIKeys(userId: string): Promise<{ status: string; revoked_count: number }> {
+  const res = await apiFetch(`/api/v1/admin/users/${userId}/revoke-api-keys`, { method: 'POST' })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string }
+    throw new Error(data.error ?? 'internal_error')
+  }
+  return res.json() as Promise<{ status: string; revoked_count: number }>
 }
 
 export async function adminSetUserAdmin(id: string, isAdmin: boolean): Promise<{ status: string }> {

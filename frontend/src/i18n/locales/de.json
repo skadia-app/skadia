@@ -903,6 +903,102 @@
       "confirmDelete": "Unwiderruflich löschen",
       "confirmationPhrase": "ACCOUNT LÖSCHEN",
       "confirmationPlaceholder": "ACCOUNT LÖSCHEN"
+    },
+    "apiKeys": {
+      "title": "API-Schlüssel",
+      "description": "Erstelle bereichsbezogene persönliche API-Schlüssel für Skripte, Cronjobs und automatisierte Uploads.",
+      "disabledBanner": "Persönliche API-Schlüssel wurden vom Administrator deaktiviert. Bestehende Schlüssel können sich nicht authentifizieren, lassen sich aber weiterhin einsehen und widerrufen.",
+      "activeQuota": "{{active}} von {{max}} aktiven Schlüsseln verwendet",
+      "loadError": "API-Schlüssel konnten nicht geladen werden.",
+      "empty": "Du hast noch keine API-Schlüssel erstellt.",
+      "never": "Nie",
+      "neverExpires": "Läuft nie ab",
+      "actions": {
+        "create": "API-Schlüssel erstellen",
+        "revoke": "Widerrufen"
+      },
+      "status": {
+        "active": "Aktiv",
+        "expired": "Abgelaufen",
+        "revoked": "Widerrufen"
+      },
+      "table": {
+        "name": "Name",
+        "prefix": "Präfix",
+        "scopes": "Berechtigungen",
+        "status": "Status",
+        "created": "Erstellt",
+        "lastUsed": "Zuletzt verwendet",
+        "expires": "Läuft ab",
+        "actions": "Aktionen"
+      },
+      "create": {
+        "title": "API-Schlüssel erstellen",
+        "subtitle": "Wähle nur die Berechtigungen aus, die dein Client wirklich benötigt.",
+        "nameLabel": "Schlüsselname",
+        "namePlaceholder": "z. B. Mobiler Auto-Upload",
+        "presetsLabel": "Vorlagen",
+        "scopesLabel": "Berechtigungen (Scopes)",
+        "expiryLabel": "Gültigkeit",
+        "submit": "API-Schlüssel erstellen",
+        "creating": "Erstelle…"
+      },
+      "presets": {
+        "uploadOnly": "Nur Aktivitäts-Upload",
+        "readOnly": "Nur Lesen",
+        "uploadAndHealth": "Upload & Gesundheit",
+        "custom": "Benutzerdefiniert"
+      },
+      "scopeGroups": {
+        "activities": "Aktivitäten",
+        "health": "Gesundheit",
+        "gear": "Ausrüstung & Hardware",
+        "routes": "Routen & Karten",
+        "profile": "Profil",
+        "admin": "Administration"
+      },
+      "scopes": {
+        "activities_upload": "Aktivitäts-/FIT-Dateien hochladen und manuelle Aktivitäten anlegen (nur Schreiben). Hinweis: Nicht-Aktivitäts-FIT-Dateien können auch Gesundheits-/Monitoring-Daten, Workouts, Strecken oder Segmente importieren, und Uploads folgen deiner Import-Konfliktstrategie.",
+        "activities_read": "Aktivitäten, Streams, Runden, Splits, Insights, Fotos, Tags und Importhistorie lesen und exportieren.",
+        "activities_write": "Aktivitäten, Tags, Fotos und Aufzeichnungsgruppen bearbeiten oder löschen (schließt activities:upload ein).",
+        "health_read": "Gesundheitsübersichten, Schlaf, HRV, Gewicht, Blutdruck, Readiness und Gesundheits-Analysen lesen.",
+        "health_write": "Gesundheitsdaten importieren sowie Gewicht, Blutdruck und Readiness-Einstellungen speichern.",
+        "gear_read": "Ausrüstung, Komponenten, Setups, Kettenrotation, Dokumente und Hardware lesen.",
+        "gear_write": "Ausrüstung, Komponenten, Wartungen, Setups, Dokumente und Hardware anlegen, ändern oder löschen.",
+        "routes_read": "Geplante Routen, Routing-Profile, Höhenabfragen, eigene Karten sowie öffentliche/eigene Segmente und Ziele lesen.",
+        "routes_write": "Geplante Routen, Routing-Profile und eigene Karten anlegen, bearbeiten oder löschen.",
+        "profile_read": "Eigenes Profil und Import-Einstellungen lesen.",
+        "admin_ops": "Operative Admin-Aufgaben: Systemstatus, Backfills, OSM-/DEM-/Routing-/Speicher-Wartung (keine Benutzer- oder Einstellungsänderungen).",
+        "admin_full": "Vollständiger Admin-Zugriff inkl. Benutzerverwaltung, Audit-Log, Server-Einstellungen und LLM-/ML-Konfiguration (schließt admin:ops ein; max. 90 Tage gültig)."
+      },
+      "adminFullWarning": "Warnung: admin:full gewährt vollständige administrative Kontrolle über diese Skadia-Instanz, einschließlich Benutzerverwaltung und Server-Einstellungen. Schlüssel mit admin:full müssen nach spätestens 90 Tagen ablaufen.",
+      "adminFullConfirm": "Ich verstehe die Tragweite von admin:full und möchte diesen Schlüssel erstellen.",
+      "expiry": {
+        "days30": "30 Tage",
+        "days90": "90 Tage",
+        "days365": "365 Tage",
+        "custom": "Benutzerdefiniertes Datum",
+        "never": "Läuft nie ab",
+        "customDateLabel": "Benutzerdefiniertes Ablaufdatum",
+        "adminFullCapHint": "Schlüssel mit admin:full erfordern ein Ablaufdatum von höchstens 90 Tagen."
+      },
+      "reveal": {
+        "title": "API-Schlüssel erstellt: {{name}}",
+        "oneTimeNotice": "Kopiere und speichere diesen Schlüssel jetzt. Aus Sicherheitsgründen wird er nie wieder angezeigt.",
+        "copy": "Kopieren",
+        "copied": "Kopiert",
+        "copyFailed": "Schlüssel konnte nicht in die Zwischenablage kopiert werden.",
+        "curlExampleToggle": "curl-Upload-Beispiel anzeigen (mit Idempotency-Key)",
+        "acknowledgeLabel": "Ich habe den API-Schlüssel kopiert und sicher gespeichert."
+      },
+      "revokeConfirm": {
+        "title": "API-Schlüssel widerrufen",
+        "message": "„{{name}}“ ({{prefix}}…) widerrufen? Alle Clients mit diesem Schlüssel verlieren sofort den Zugriff."
+      },
+      "toasts": {
+        "created": "API-Schlüssel erstellt.",
+        "revoked": "API-Schlüssel widerrufen."
+      }
     }
   },
   "auth": {
@@ -1052,7 +1148,17 @@
       "registration_failed": "Registrierung fehlgeschlagen.",
       "reset_failed": "Zurücksetzen fehlgeschlagen.",
       "unknown_error": "Unbekannter Fehler",
-      "connection_error": "Verbindungsfehler"
+      "connection_error": "Verbindungsfehler",
+      "api_keys_disabled": "Persönliche API-Schlüssel sind auf dieser Instanz derzeit deaktiviert.",
+      "admin_scope_forbidden": "Für Admin-Berechtigungen sind Administratorrechte erforderlich.",
+      "max_api_keys_reached": "Du hast die maximale Anzahl aktiver API-Schlüssel erreicht (25).",
+      "admin_full_requires_expiry": "Schlüssel mit dem Scope admin:full erfordern ein Ablaufdatum (max. 90 Tage).",
+      "invalid_name": "Bitte gib einen Schlüsselnamen zwischen 1 und 100 Zeichen ein.",
+      "invalid_scopes": "Bitte wähle mindestens eine gültige Berechtigung aus.",
+      "invalid_expiry": "Das gewählte Ablaufdatum liegt außerhalb des zulässigen Bereichs.",
+      "invalid_api_key_id": "Ungültige API-Schlüssel-ID.",
+      "api_key_not_found": "API-Schlüssel nicht gefunden.",
+      "session_auth_required": "Dieser Endpunkt erfordert einen interaktiven Login und kann nicht mit einem API-Schlüssel aufgerufen werden."
     }
   },
   "jobs": {
@@ -1373,6 +1479,31 @@
       "toastRenameStarted_other": "Umbenennung gestartet ({{count}} Benutzer, {{fileType}})",
       "toastBulkAlreadyRunning": "Massenumbenennung läuft bereits",
       "discardButton": "Verwerfen"
+    },
+    "users": {
+      "apiKeys": {
+        "menuShow": "API-Schlüssel anzeigen",
+        "menuRevokeAll": "Alle API-Schlüssel widerrufen",
+        "dialogTitle": "API-Schlüssel — {{username}}",
+        "revokeAll": "Alle API-Schlüssel widerrufen",
+        "loadError": "API-Schlüssel des Benutzers konnten nicht geladen werden.",
+        "empty": "Dieser Benutzer besitzt keine API-Schlüssel.",
+        "confirmRevokeAll": {
+          "title": "Alle API-Schlüssel widerrufen",
+          "message": "Alle aktiven API-Schlüssel von {{username}} widerrufen? Alle Clients mit diesen Schlüsseln verlieren sofort den Zugriff."
+        },
+        "toasts": {
+          "revokedOne": "API-Schlüssel widerrufen.",
+          "revokedAll_one": "{{count}} API-Schlüssel widerrufen.",
+          "revokedAll_other": "{{count}} API-Schlüssel widerrufen."
+        }
+      }
+    },
+    "system": {
+      "apiKeys": {
+        "toggleLabel": "Persönliche API-Schlüssel erlauben",
+        "toggleDescription": "Wenn deaktiviert, werden API-Schlüssel-Authentifizierung und das Erstellen neuer Schlüssel instanzweit blockiert; Einsehen und Widerrufen bleiben möglich."
+      }
     }
   },
   "settings": {
@@ -9426,7 +9557,11 @@
       "admin_delete_user": "Admin: Benutzer gelöscht",
       "admin_settings_update": "Admin: Server-Einstellungen geändert",
       "bootstrap_admin_created": "Bootstrap-Admin erstellt",
-      "unknown": "Unbekanntes Ereignis"
+      "unknown": "Unbekanntes Ereignis",
+      "api_key_created": "API-Schlüssel erstellt",
+      "api_key_revoked": "API-Schlüssel widerrufen",
+      "admin_revoke_api_key": "Admin: API-Schlüssel widerrufen",
+      "admin_revoke_all_api_keys": "Admin: Alle API-Schlüssel widerrufen"
     },
     "title": "Audit Log"
   },

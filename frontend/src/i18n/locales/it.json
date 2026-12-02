@@ -903,6 +903,102 @@
       "confirmDelete": "Elimina definitivamente",
       "confirmationPhrase": "ELIMINA ACCOUNT",
       "confirmationPlaceholder": "ELIMINA ACCOUNT"
+    },
+    "apiKeys": {
+      "title": "Chiavi API",
+      "description": "Crea chiavi API personali con permessi limitati per script, cron job e automazioni di upload.",
+      "disabledBanner": "Le chiavi API personali sono attualmente disattivate da un amministratore. Le chiavi esistenti non possono autenticarsi, ma puoi comunque visualizzarle o revocarle.",
+      "activeQuota": "{{active}} di {{max}} chiavi attive utilizzate",
+      "loadError": "Impossibile caricare le chiavi API.",
+      "empty": "Non hai ancora creato alcuna chiave API.",
+      "never": "Mai",
+      "neverExpires": "Nessuna scadenza",
+      "actions": {
+        "create": "Crea chiave API",
+        "revoke": "Revoca"
+      },
+      "status": {
+        "active": "Attiva",
+        "expired": "Scaduta",
+        "revoked": "Revocata"
+      },
+      "table": {
+        "name": "Nome",
+        "prefix": "Prefisso",
+        "scopes": "Permessi",
+        "status": "Stato",
+        "created": "Creata",
+        "lastUsed": "Ultimo utilizzo",
+        "expires": "Scadenza",
+        "actions": "Azioni"
+      },
+      "create": {
+        "title": "Crea chiave API",
+        "subtitle": "Seleziona solo i permessi minimi necessari per il tuo client.",
+        "nameLabel": "Nome chiave",
+        "namePlaceholder": "es. Upload automatico mobile",
+        "presetsLabel": "Preset rapidi",
+        "scopesLabel": "Permessi (scope)",
+        "expiryLabel": "Scadenza",
+        "submit": "Crea chiave API",
+        "creating": "Creazione…"
+      },
+      "presets": {
+        "uploadOnly": "Solo upload attività",
+        "readOnly": "Solo lettura",
+        "uploadAndHealth": "Upload e salute",
+        "custom": "Personalizzato"
+      },
+      "scopeGroups": {
+        "activities": "Attività",
+        "health": "Salute",
+        "gear": "Attrezzatura e hardware",
+        "routes": "Percorsi e mappe",
+        "profile": "Profilo",
+        "admin": "Amministrazione"
+      },
+      "scopes": {
+        "activities_upload": "Carica file attività/FIT e crea attività manuali (solo scrittura). Nota: i file FIT non di attività possono anche importare dati di salute/monitoraggio, allenamenti, percorsi o segmenti, e gli upload seguono la tua strategia per i conflitti di importazione.",
+        "activities_read": "Leggi ed esporta attività, flussi, giri, parziali, analisi, foto, tag e cronologia di importazione.",
+        "activities_write": "Modifica o elimina attività, tag, foto e gruppi di registrazione (include activities:upload).",
+        "health_read": "Leggi riepiloghi di salute, sonno, HRV, peso, pressione sanguigna, readiness e analisi salute.",
+        "health_write": "Importa dati sanitari e registra peso, pressione sanguigna e preferenze di readiness.",
+        "gear_read": "Leggi attrezzatura, componenti, setup, rotazione catena, documenti e hardware.",
+        "gear_write": "Crea, aggiorna o elimina attrezzatura, componenti, manutenzioni, setup, documenti e hardware.",
+        "routes_read": "Leggi percorsi pianificati, profili di routing, query altimetriche, mappe personalizzate e segmenti/obiettivi pubblici o personali.",
+        "routes_write": "Crea, aggiorna o elimina percorsi pianificati, profili di routing e mappe personalizzate.",
+        "profile_read": "Leggi il tuo profilo e le impostazioni di importazione.",
+        "admin_ops": "Esegui attività operative admin: stato sistema, backfill, manutenzione OSM/DEM/routing/archiviazione (nessuna modifica a utenti o impostazioni).",
+        "admin_full": "Accesso amministrativo completo inclusi gestione utenti, log di audit, impostazioni server e configurazione LLM/ML (include admin:ops; scadenza max 90 giorni)."
+      },
+      "adminFullWarning": "Attenzione: admin:full concede il controllo amministrativo completo su questa istanza Skadia, inclusi gestione utenti e impostazioni server. Le chiavi con admin:full devono scadere entro 90 giorni.",
+      "adminFullConfirm": "Comprendo l’impatto di admin:full e desidero creare questa chiave.",
+      "expiry": {
+        "days30": "30 giorni",
+        "days90": "90 giorni",
+        "days365": "365 giorni",
+        "custom": "Data personalizzata",
+        "never": "Nessuna scadenza",
+        "customDateLabel": "Data di scadenza personalizzata",
+        "adminFullCapHint": "Le chiavi con admin:full richiedono una scadenza di massimo 90 giorni."
+      },
+      "reveal": {
+        "title": "Chiave API creata: {{name}}",
+        "oneTimeNotice": "Copia e salva questa chiave ora. Per motivi di sicurezza non verrà mai più mostrata.",
+        "copy": "Copia",
+        "copied": "Copiata",
+        "copyFailed": "Impossibile copiare la chiave negli appunti.",
+        "curlExampleToggle": "Mostra esempio upload curl (con Idempotency-Key)",
+        "acknowledgeLabel": "Ho copiato e salvato al sicuro questa chiave API."
+      },
+      "revokeConfirm": {
+        "title": "Revoca chiave API",
+        "message": "Revocare \"{{name}}\" ({{prefix}}…)? Qualsiasi client che usa questa chiave perderà immediatamente l’accesso."
+      },
+      "toasts": {
+        "created": "Chiave API creata.",
+        "revoked": "Chiave API revocata."
+      }
     }
   },
   "auth": {
@@ -1052,7 +1148,17 @@
       "registration_failed": "Registrazione non riuscita.",
       "reset_failed": "Reimpostazione non riuscita.",
       "unknown_error": "Errore sconosciuto",
-      "connection_error": "Errore di connessione"
+      "connection_error": "Errore di connessione",
+      "api_keys_disabled": "Le chiavi API personali sono attualmente disattivate su questa istanza.",
+      "admin_scope_forbidden": "Sono necessari privilegi di amministratore per gli scope admin.",
+      "max_api_keys_reached": "Hai raggiunto il numero massimo di chiavi API attive (25).",
+      "admin_full_requires_expiry": "Le chiavi con scope admin:full richiedono una data di scadenza (max 90 giorni).",
+      "invalid_name": "Inserisci un nome per la chiave tra 1 e 100 caratteri.",
+      "invalid_scopes": "Seleziona almeno uno scope valido.",
+      "invalid_expiry": "La data di scadenza selezionata è fuori dall’intervallo consentito.",
+      "invalid_api_key_id": "ID chiave API non valido.",
+      "api_key_not_found": "Chiave API non trovata.",
+      "session_auth_required": "Questo endpoint richiede un login di sessione interattivo e non può essere chiamato con una chiave API."
     }
   },
   "jobs": {
@@ -1373,6 +1479,31 @@
       "toastRenameStarted_other": "Rinomina avviata ({{count}} utenti, {{fileType}})",
       "toastBulkAlreadyRunning": "Rinomina di massa già in corso",
       "discardButton": "Annulla modifiche"
+    },
+    "users": {
+      "apiKeys": {
+        "menuShow": "Mostra chiavi API",
+        "menuRevokeAll": "Revoca tutte le chiavi API",
+        "dialogTitle": "Chiavi API — {{username}}",
+        "revokeAll": "Revoca tutte le chiavi API",
+        "loadError": "Impossibile caricare le chiavi API dell’utente.",
+        "empty": "Questo utente non ha chiavi API.",
+        "confirmRevokeAll": {
+          "title": "Revoca tutte le chiavi API",
+          "message": "Revocare tutte le chiavi API attive di {{username}}? Tutti i client che usano queste chiavi perderanno immediatamente l’accesso."
+        },
+        "toasts": {
+          "revokedOne": "Chiave API revocata.",
+          "revokedAll_one": "Revocata {{count}} chiave API.",
+          "revokedAll_other": "Revocate {{count}} chiavi API."
+        }
+      }
+    },
+    "system": {
+      "apiKeys": {
+        "toggleLabel": "Consenti chiavi API personali",
+        "toggleDescription": "Se disattivata, l’autenticazione con chiave API e la creazione di nuove chiavi sono bloccate sull’intera istanza; visualizzazione e revoca restano disponibili."
+      }
     }
   },
   "settings": {
@@ -9426,7 +9557,11 @@
       "admin_delete_user": "Admin: utente eliminato",
       "admin_settings_update": "Admin: impostazioni server modificate",
       "bootstrap_admin_created": "Admin bootstrap creato",
-      "unknown": "Evento sconosciuto"
+      "unknown": "Evento sconosciuto",
+      "api_key_created": "Chiave API creata",
+      "api_key_revoked": "Chiave API revocata",
+      "admin_revoke_api_key": "Admin: chiave API revocata",
+      "admin_revoke_all_api_keys": "Admin: tutte le chiavi API revocate"
     },
     "title": "Registro audit"
   },

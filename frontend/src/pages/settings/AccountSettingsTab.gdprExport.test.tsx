@@ -39,6 +39,7 @@ vi.mock('@/api/auth', async () => {
   return {
     ...actual,
     getSessions: vi.fn().mockResolvedValue([]),
+    getMyAPIKeys: vi.fn().mockResolvedValue({ api_keys_enabled: true, api_keys: [], max_active_keys: 25, active_count: 0, available_scopes: [] }),
     getDataImportStatus: vi.fn().mockResolvedValue({ job_id: 'import-1', status: 'running' }),
     getLatestDataExport: apiMock.getLatestDataExport,
     createDataExportDownloadSession: apiMock.createDataExportDownloadSession,
