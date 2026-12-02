@@ -5,11 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/garmin"
@@ -28,14 +30,30 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	maxUpload, _ := strconv.ParseInt(h.Settings.Get("limits.max_upload_bytes").Value, 10, 64)
+	idempKey, idempPresent, idempErr := parseIdempotencyKeyHeader(r)
+	if idempErr != "" {
+		httputil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": idempErr})
+		return
+	}
+
+	var maxUpload int64
+	if h.Settings != nil {
+		maxUpload, _ = strconv.ParseInt(h.Settings.Get("limits.max_upload_bytes").Value, 10, 64)
+	}
 	if maxUpload <= 0 {
 		maxUpload = 52428800
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-	if err := r.ParseMultipartForm(maxUpload); err != nil {
+	if err := r.ParseMultipartForm(min(maxUpload, 32<<20)); err != nil {
+		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge || strings.Contains(err.Error(), "http: request body too large") {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file exceeds maximum upload size", r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "file too large or invalid multipart form", r.URL.Path)
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 
 	file, header, err := r.FormFile("file")
@@ -47,16 +65,27 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	fileBytes, err := io.ReadAll(file)
 	if err != nil {
+		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Payload Too Large", "file exceeds maximum upload size", r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to read file", r.URL.Path)
 		return
 	}
 
-	// Detect format + decompress .gz if needed
-	maxSize, _ := strconv.ParseInt(h.Settings.Get("limits.max_upload_bytes").Value, 10, 64)
-	if maxSize <= 0 {
-		maxSize = 52428800
+	if idempPresent {
+		reqHash := computeUploadRequestHash(header.Filename, fileBytes)
+		h.executeWithIdempotency(w, r, userID, routeActivitiesUpload, idempKey, reqHash, func(w http.ResponseWriter, r *http.Request) {
+			h.processUploadBytes(w, r, userID, header.Filename, fileBytes, maxUpload)
+		})
+		return
 	}
-	decompressed, format, decompErr := detectFormatAndDecompress(fileBytes, header.Filename, maxSize*10)
+	h.processUploadBytes(w, r, userID, header.Filename, fileBytes, maxUpload)
+}
+
+func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, userID, filename string, fileBytes []byte, maxSize int64) {
+	// Detect format + decompress .gz if needed
+	decompressed, format, decompErr := detectFormatAndDecompress(fileBytes, filename, maxSize*10)
 	if decompErr != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", fmt.Sprintf("unsupported or unreadable file: %s", decompErr), r.URL.Path)
 		return
@@ -72,15 +101,13 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		conflictStrategy = importer.ConflictStrategy(importSettings.ConflictStrategy)
 	}
 
-	filename := header.Filename
-
 	// Route monitoring FIT files (health data, no activity created)
 	if format == "fit" {
 		ftype := garmin.ReadFITFileType(decompressed)
 		handled, routeErr := garmin.RouteFITByType(r.Context(), h.DB, h.ShadowFS, decompressed, userID, ftype)
 		if routeErr != nil {
 			sz := int64(len(decompressed))
-			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", header.Filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
+			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
 			tracker.Processing(r.Context())
 			tracker.SetFileHash(r.Context(), hashStr)
 			tracker.Error(r.Context(), routeErr)
@@ -90,7 +117,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 		if handled {
 			sz := int64(len(decompressed))
-			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", header.Filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
+			tracker := h.DB.NewImportTracker(r.Context(), userID, "upload", filename, &sz, nil, garmin.ImportTypeForFITType(ftype))
 			tracker.Processing(r.Context())
 			tracker.SetFileHash(r.Context(), hashStr)
 			tracker.Completed(r.Context(), "")
@@ -307,6 +334,7 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	// GPX / TCX path
 	var data *model.ActivityData
+	var err error
 	switch format {
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(decompressed), filename)
