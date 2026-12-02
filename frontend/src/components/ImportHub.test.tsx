@@ -73,4 +73,20 @@ describe('ImportHub', () => {
 
     expect(screen.getByTestId('location')).toHaveTextContent('/imports?view=review')
   })
+
+  it('includes MIME types alongside activity extensions for iOS file picker compatibility', async () => {
+    const user = userEvent.setup()
+    const { container } = renderHub('/dashboard')
+
+    await user.click(screen.getByRole('button', { name: 'Import-Hub öffnen' }))
+    const fileInput = container.querySelector('input[type="file"]')
+    expect(fileInput).not.toBeNull()
+    const accept = fileInput?.getAttribute('accept') ?? ''
+    expect(accept).toContain('.fit')
+    expect(accept).toContain('.gpx')
+    expect(accept).toContain('.tcx')
+    expect(accept).toContain('application/octet-stream')
+    expect(accept).toContain('application/gpx+xml')
+    expect(accept).toContain('application/xml')
+  })
 })

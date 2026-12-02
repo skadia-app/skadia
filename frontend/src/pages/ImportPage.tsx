@@ -925,7 +925,7 @@ function ImportPanel({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".zip"
+        accept=".zip,application/zip,application/x-zip-compressed"
         className="hidden"
         onChange={e => {
           const file = e.target.files?.[0]

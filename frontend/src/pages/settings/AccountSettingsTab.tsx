@@ -970,7 +970,7 @@ function DataImportSection() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".zip"
+                  accept=".zip,application/zip,application/x-zip-compressed"
                   className="hidden"
                   onChange={e => setSelectedFile(e.target.files?.[0] ?? null)}
                 />
@@ -994,7 +994,7 @@ function DataImportSection() {
                   ref={multipartInputRef}
                   aria-label={t('account.dataImport.multipartFilesAria')}
                   type="file"
-                  accept=".json,.zip"
+                  accept=".json,.zip,application/json,application/zip,application/x-zip-compressed"
                   multiple
                   className="hidden"
                   onChange={e => { void handleMultipartFileSelection(e.target.files) }}

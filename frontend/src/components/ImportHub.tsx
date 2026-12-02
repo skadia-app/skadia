@@ -40,6 +40,10 @@ type UploadState =
 const ACTIVITY_REGEX = /\.(fit|gpx|tcx)$/i
 const MEDIA_REGEX = /\.(jpe?g|png|gif|webp|avif|hei[cf]|jxl|tiff?|bmp|pdf)$/i
 const ALL_ACCEPTED_REGEX = /\.(fit|gpx|tcx|jpe?g|png|gif|webp|avif|hei[cf]|jxl|tiff?|bmp|pdf)$/i
+// Include MIME types alongside extensions so iOS Safari does not grey out .fit/.gpx/.tcx files.
+const UPLOAD_ACCEPT_ATTR =
+  '.fit,.gpx,.tcx,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf,' +
+  'application/octet-stream,application/gpx+xml,application/xml,text/xml,image/*,application/pdf'
 
 function isActivityFile(f: File) { return ACTIVITY_REGEX.test(f.name) }
 function isMediaFile(f: File) { return MEDIA_REGEX.test(f.name) }
@@ -445,7 +449,7 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
       <input
         ref={inputRef}
         type="file"
-        accept=".fit,.gpx,.tcx,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf"
+        accept={UPLOAD_ACCEPT_ATTR}
         multiple
         className="hidden"
         onChange={handleChange}
