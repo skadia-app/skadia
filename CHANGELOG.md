@@ -4,6 +4,26 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-02
+
+### Added
+
+- Scoped personal API keys in Account Settings: users can create up to 25 active API keys (`ska_...`) using quick presets or fine-grained domain scopes (`activities:upload`, `activities:read`, `activities:write`, `health:read`, `health:write`, `gear:read`, `gear:write`, `routes:read`, `routes:write`, `profile:read`, plus admin-only `admin:ops` and `admin:full` with mandatory ≤90-day expiration), copy each secret once at creation, view last-used timestamps and IP addresses, and revoke keys individually.
+- Administrator API-key management: paginated per-user API key inspection and confirmation-gated single or bulk revocation in User Management, audit-log entries for API-key creation and revocation, and an instance-wide `auth.api_keys_enabled` (`AUTH_API_KEYS_ENABLED`) toggle in Admin System Settings.
+- Added `Idempotency-Key` replay support (24-hour TTL, `Idempotency-Replayed: true`, payload-mismatch `409` detection, in-flight locking with stale-lock reclamation, and automatic TTL cleanup) to `POST /api/v1/activities/upload`, `POST /api/v1/activities/manual`, `POST /api/v1/import/health-data`, `POST /api/v1/health/weight`, and `POST /api/v1/health/blood-pressure`, backed by migration `000388_user_api_keys_and_idempotency`.
+
+### Security
+
+- Enforced default-deny scope authorization (`403 scope_not_allowed`) for personal API keys across protected routes, strict session-JWT-only access on `/api/v1/auth/*` and `/metrics` (`403 session_auth_required`), admin-context isolation on non-admin routes, SHA-256-only key storage, per-IP failure / per-key / per-user aggregate rate limiting, automatic key revocation on admin demotion, account deletion, and admin password resets, and 90-day scrubbing of stored `last_used_ip` addresses.
+- Hardened reverse-proxy header handling (`TRUSTED_PROXY_CIDRS`): validated configured CIDRs at startup (rejecting malformed entries, IPv6 zone IDs, and `/0` wildcards), resolved `X-Forwarded-For` right-to-left across trusted hops, and gated `X-Forwarded-Proto` / `X-Forwarded-Host` on verified trusted proxy peers.
+
+### Fixed
+
+- Improved upload file pickers across Import Hub, Route Planner, Gear Documents, and GDPR Data Import with explicit MIME types for mobile browsers, format parity, and clearer feedback for rejected files.
+- Fixed PostgreSQL `FOR UPDATE` row locking in last-admin guards (`AdminSetUserAdmin`, `AdminDeleteUser`, `DeleteAccount`) by locking active admin rows in deterministic ascending ID order, preventing SQL aggregate errors and concurrent demotion or deletion deadlocks.
+
+---
+
 ## 2026-12-01
 
 ### Added
