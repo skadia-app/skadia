@@ -44,6 +44,12 @@ func (h *Handler) CreateManualActivity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.withJSONIdempotency(w, r, userID, routeActivitiesManual, func(w http.ResponseWriter, r *http.Request) {
+		h.createManualActivityInner(w, r, userID)
+	})
+}
+
+func (h *Handler) createManualActivityInner(w http.ResponseWriter, r *http.Request, userID string) {
 
 	req, ok := httputil.DecodeJSON[CreateManualActivityRequest](w, r)
 	if !ok {

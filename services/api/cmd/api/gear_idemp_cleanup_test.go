@@ -30,4 +30,12 @@ func TestGearIdempotencyCleanupEnabled_NoPgCron(t *testing.T) {
 	if enabled == hasCron {
 		t.Errorf("gearIdempotencyCleanupEnabled=%v but pg_cron present=%v; want inverse", enabled, hasCron)
 	}
+
+	// apiIdempotencyCleanupEnabled checks for an active 'api_idemp_gc' job in cron.job.
+	// Without pg_cron (dev/test default), it must return true so the Go fallback runs.
+	if !hasCron {
+		if !apiIdempotencyCleanupEnabled(ctx, pool) {
+			t.Error("apiIdempotencyCleanupEnabled=false when pg_cron absent, want true")
+		}
+	}
 }

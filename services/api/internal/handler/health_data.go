@@ -29,6 +29,12 @@ func (h *Handler) IngestHealthData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.withJSONIdempotency(w, r, userID, routeImportHealthData, func(w http.ResponseWriter, r *http.Request) {
+		h.ingestHealthDataInner(w, r, userID)
+	})
+}
+
+func (h *Handler) ingestHealthDataInner(w http.ResponseWriter, r *http.Request, userID string) {
 
 	req, ok := httputil.DecodeJSON[healthIngestRequest](w, r)
 	if !ok {
@@ -295,6 +301,12 @@ func (h *Handler) CreateHealthWeightEntry(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	h.withJSONIdempotency(w, r, userID, routeHealthWeight, func(w http.ResponseWriter, r *http.Request) {
+		h.createHealthWeightEntryInner(w, r, userID)
+	})
+}
+
+func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Request, userID string) {
 
 	create, ok := httputil.DecodeJSON[model.HealthWeightCreate](w, r)
 	if !ok {
@@ -357,6 +369,12 @@ func (h *Handler) CreateHealthBloodPressure(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	h.withJSONIdempotency(w, r, userID, routeHealthBloodPressure, func(w http.ResponseWriter, r *http.Request) {
+		h.createHealthBloodPressureInner(w, r, userID)
+	})
+}
+
+func (h *Handler) createHealthBloodPressureInner(w http.ResponseWriter, r *http.Request, userID string) {
 
 	req, ok := httputil.DecodeJSON[bloodPressureCreate](w, r)
 	if !ok {

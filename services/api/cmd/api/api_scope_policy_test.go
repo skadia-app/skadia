@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/auth"
+	"github.com/skadia-app/skadia/services/api/internal/config"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/handler"
+	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+)
+
+func buildLiveTestRouter(t *testing.T, db *database.DB) chi.Router {
+	t.Helper()
+	cfg := &config.Config{
+		JWTSecret:      strings.Repeat("ab", 32),
+		JWTSecretBytes: []byte(strings.Repeat("a", 32)),
+		AppURL:         "https://skadia.test",
+		DevAuth:        false,
+	}
+	st := settings.NewStoreForTest(map[string]string{
+		"auth.api_keys_enabled": "true",
+	})
+	authRL := middleware.NewRateLimiter(context.Background())
+	authH := auth.NewHandler(db, cfg, st, &auth.Mailer{}, authRL, context.Background())
+	h := &handler.Handler{
+		DB:       db,
+		Settings: st,
+	}
+	ah := analyticshandler.NewHandler(db, nil)
+	return buildRouter(cfg, db, st, authRL, authH, h, ah, context.Background())
+}
+
+func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
+	r := buildLiveTestRouter(t, nil)
+	validRoutes := middleware.CollectValidChiRoutes(r)
+	policy := middleware.DefaultAPIScopePolicy()
+
+	// 1. 100% of allowlist entries MUST match a real registered route in the live router.
+	for rk := range policy {
+		if _, ok := validRoutes[rk]; !ok {
+			t.Errorf("policy entry %s %s does not exist in live router (drift/typo)", rk.Method, rk.Pattern)
+		}
+	}
+
+	// 2. Zero /api/v1/auth/* routes and zero /metrics routes in policy.
+	for rk := range policy {
+		if strings.HasPrefix(rk.Pattern, "/api/v1/auth") {
+			t.Errorf("forbidden auth route found in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
+		if rk.Pattern == "/metrics" {
+			t.Errorf("forbidden /metrics route found in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
+		if strings.HasPrefix(rk.Pattern, "/api/v1/downloads/gdpr") {
+			t.Errorf("forbidden GDPR download route in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
+		if rk.Pattern == "/api/v1/files/{fileID}" {
+			t.Errorf("forbidden generic file route in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
+		if strings.HasPrefix(rk.Pattern, "/api/v1/routes/from-activity") ||
+			strings.HasSuffix(rk.Pattern, "/publish-course") ||
+			strings.HasSuffix(rk.Pattern, "/publication-privacy-review") ||
+			strings.HasPrefix(rk.Pattern, "/api/v1/route-publications/{id}/relationships") {
+			t.Errorf("forbidden publication/from-activity route in API-key policy: %s %s", rk.Method, rk.Pattern)
+		}
+	}
+
+	// 3. Sensitive admin routes MUST NEVER be satisfied by admin:ops or any user scope.
+	sensitivePrefixes := []string{
+		"/api/v1/admin/users",
+		"/api/v1/admin/settings",
+		"/api/v1/admin/llm-config",
+		"/api/v1/admin/audit-log",
+	}
+	for rk, rule := range policy {
+		for _, pref := range sensitivePrefixes {
+			if strings.HasPrefix(rk.Pattern, pref) {
+				if !rule.IsAdminRoute {
+					t.Errorf("sensitive admin route %s %s missing IsAdminRoute=true", rk.Method, rk.Pattern)
+				}
+				if middleware.ScopesSatisfy([]string{middleware.ScopeAdminOps}, rule.AnyOf) {
+					t.Errorf("sensitive admin route %s %s MUST NOT be satisfied by admin:ops", rk.Method, rk.Pattern)
+				}
+				for _, userScope := range middleware.AllUserScopes {
+					if middleware.ScopesSatisfy([]string{userScope}, rule.AnyOf) {
+						t.Errorf("sensitive admin route %s %s MUST NOT be satisfied by user scope %s", rk.Method, rk.Pattern, userScope)
+					}
+				}
+			}
+		}
+	}
+
+	// 4. Every registered route under /api/v1/admin/* MUST be explicitly mapped to admin:ops or admin:full.
+	for rk := range validRoutes {
+		if !strings.HasPrefix(rk.Pattern, "/api/v1/admin") {
+			continue
+		}
+		rule, ok := policy[rk]
+		if !ok {
+			t.Errorf("registered admin route %s %s is missing from DefaultAPIScopePolicy", rk.Method, rk.Pattern)
+			continue
+		}
+		if !rule.IsAdminRoute {
+			t.Errorf("admin route %s %s must have IsAdminRoute=true", rk.Method, rk.Pattern)
+		}
+		if !middleware.ScopesSatisfy([]string{middleware.ScopeAdminFull}, rule.AnyOf) {
+			t.Errorf("admin route %s %s must be satisfiable by admin:full", rk.Method, rk.Pattern)
+		}
+	}
+}
+
+func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	r := buildLiveTestRouter(t, db)
+
+	// Create an admin user and two real API keys: one admin:full, one activities:upload.
+	adminID := uuid.NewString()
+	_, err := db.Pool.Exec(context.Background(), `
+		INSERT INTO users (id, username, email, email_verified, registration_source, is_admin, is_active)
+		VALUES ($1, $2, $3, true, 'test', true, true)`,
+		adminID, "router_admin_"+adminID[:8], "router_admin_"+adminID[:8]+"@example.test",
+	)
+	if err != nil {
+		t.Fatalf("insert admin: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, adminID)
+	})
+
+	createKey := func(name string, scopes []string) string {
+		tok, err := auth.GenerateToken()
+		if err != nil {
+			t.Fatalf("generate token: %v", err)
+		}
+		full := "ska_" + tok
+		sum := sha256.Sum256([]byte(full))
+		hash := hex.EncodeToString(sum[:])
+		exp := time.Now().UTC().Add(30 * 24 * time.Hour)
+		if _, err := db.Pool.Exec(context.Background(), `
+			INSERT INTO user_api_keys (user_id, name, key_prefix, key_hash, scopes, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			adminID, name, full[:12], hash, scopes, exp,
+		); err != nil {
+			t.Fatalf("insert key %s: %v", name, err)
+		}
+		return full
+	}
+
+	adminFullKey := createKey("admin-full", []string{middleware.ScopeAdminFull})
+	uploadOnlyKey := createKey("upload-only", []string{middleware.ScopeActivitiesUpload})
+	routesReadKey := createKey("routes-read", []string{middleware.ScopeRoutesRead})
+
+	// 1. Every authenticated /api/v1/auth/* route and GET /metrics MUST reject admin:full API key with 403!
+	authenticatedAuthRoutes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/auth/change-password"},
+		{http.MethodGet, "/api/v1/auth/sessions"},
+		{http.MethodPost, "/api/v1/auth/sessions/00000000-0000-0000-0000-000000000001/revoke"},
+		{http.MethodGet, "/api/v1/auth/api-keys"},
+		{http.MethodPost, "/api/v1/auth/api-keys"},
+		{http.MethodDelete, "/api/v1/auth/api-keys/00000000-0000-0000-0000-000000000001"},
+		{http.MethodPost, "/api/v1/auth/link/strava"},
+		{http.MethodDelete, "/api/v1/auth/link/strava"},
+		{http.MethodPost, "/api/v1/auth/resend-verification"},
+		{http.MethodPost, "/api/v1/auth/change-email"},
+		{http.MethodDelete, "/api/v1/auth/account"},
+		{http.MethodPost, "/api/v1/auth/data-export"},
+		{http.MethodGet, "/api/v1/auth/data-export/latest"},
+		{http.MethodGet, "/api/v1/auth/data-export/00000000-0000-0000-0000-000000000001"},
+		{http.MethodPost, "/api/v1/auth/data-export/00000000-0000-0000-0000-000000000001/download-session"},
+		{http.MethodGet, "/api/v1/auth/data-export/00000000-0000-0000-0000-000000000001/download"},
+		{http.MethodPost, "/api/v1/auth/data-import"},
+		{http.MethodPost, "/api/v1/auth/data-import/multipart"},
+		{http.MethodPost, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001/parts/part-001"},
+		{http.MethodPost, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001/start"},
+		{http.MethodPost, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001/cancel"},
+		{http.MethodGet, "/api/v1/auth/data-import/00000000-0000-0000-0000-000000000001"},
+		{http.MethodGet, "/metrics"},
+	}
+
+	for _, rt := range authenticatedAuthRoutes {
+		req := httptest.NewRequest(rt.method, rt.path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminFullKey)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Errorf("%s %s with admin:full API key returned %d, want 403; body=%s", rt.method, rt.path, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 2. optionalJWTAuth tests (including POST /api/v1/segments/export):
+	// 2a. Invalid API key returns 401 (never silently downgraded to anonymous).
+	reqInv := httptest.NewRequest(http.MethodGet, "/api/v1/segments", nil)
+	reqInv.Header.Set("X-API-Key", "ska_"+strings.Repeat("Z", 43))
+	rrInv := httptest.NewRecorder()
+	r.ServeHTTP(rrInv, reqInv)
+	if rrInv.Code != http.StatusUnauthorized {
+		t.Fatalf("optionalJWTAuth invalid API key status=%d, want 401", rrInv.Code)
+	}
+
+	// 2b. Valid API key WITHOUT routes:read returns 403 on GET /segments and POST /segments/export.
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/segments"},
+		{http.MethodPost, "/api/v1/segments/export"},
+	} {
+		req := httptest.NewRequest(rt.method, rt.path, nil)
+		req.Header.Set("Authorization", "Bearer "+uploadOnlyKey)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("optionalJWTAuth %s %s without routes:read status=%d, want 403", rt.method, rt.path, rr.Code)
+		}
+	}
+
+	// 2c. Valid API key WITH routes:read passes auth + scope check on GET /api/v1/segments (not 401/403).
+	reqOk := httptest.NewRequest(http.MethodGet, "/api/v1/segments", nil)
+	reqOk.Header.Set("X-API-Key", routesReadKey)
+	rrOk := httptest.NewRecorder()
+	r.ServeHTTP(rrOk, reqOk)
+	if rrOk.Code == http.StatusUnauthorized || rrOk.Code == http.StatusForbidden {
+		t.Fatalf("optionalJWTAuth GET /segments with routes:read rejected: status=%d body=%s", rrOk.Code, rrOk.Body.String())
+	}
+
+	// 2d. Anonymous request to GET /api/v1/segments still succeeds (not 401/403).
+	reqAnon := httptest.NewRequest(http.MethodGet, "/api/v1/segments", nil)
+	rrAnon := httptest.NewRecorder()
+	r.ServeHTTP(rrAnon, reqAnon)
+	if rrAnon.Code == http.StatusUnauthorized || rrAnon.Code == http.StatusForbidden {
+		t.Fatalf("optionalJWTAuth anonymous GET /segments rejected: status=%d", rrAnon.Code)
+	}
+}
