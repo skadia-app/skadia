@@ -172,7 +172,10 @@
       }
     },
     "fusion": "Fusion",
-    "hotfolderLabel": "Dossier surveillé"
+    "hotfolderLabel": "Dossier surveillé",
+    "unsupportedFile_one": "Format de fichier non pris en charge : {{names}}",
+    "unsupportedFile_other": "{{count}} fichiers non pris en charge : {{names}}",
+    "unsupportedFormatShort": "Format de fichier non pris en charge"
   },
   "importQueue": {
     "loading": "Chargement de la file...",
@@ -887,7 +890,8 @@
       "errorsHeading": "Détails des erreurs",
       "resultEnrichmentHint": "Les données dérivées (Best Efforts, PMC, segments) sont calculées en arrière-plan - cela peut prendre quelques minutes.",
       "resultOAuthHint": "Les connexions aux services externes (Garmin, Wahoo etc.) doivent être reconnectées après l'import.",
-      "newImport": "Nouvel import"
+      "newImport": "Nouvel import",
+      "zipRequired": "Veuillez sélectionner un fichier .zip."
     },
     "delete": {
       "title": "Supprimer le compte",

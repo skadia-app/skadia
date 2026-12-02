@@ -273,3 +273,32 @@ describe('AccountSettingsTab account deletion confirmation', () => {
     }
   })
 })
+
+describe('AccountSettingsTab data import file pickers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    apiMock.getLatestDataExport.mockResolvedValue(null)
+  })
+
+  it('includes ZIP/JSON MIME types and rejects non-ZIP files in single-ZIP mode', async () => {
+    const { container } = renderSettings()
+
+    const singleInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    expect(singleInput).not.toBeNull()
+    expect(singleInput.getAttribute('accept')).toContain('application/zip')
+    expect(singleInput.getAttribute('accept')).toContain('application/x-zip-compressed')
+
+    const user = userEvent.setup({ applyAccept: false })
+    const nonZip = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    await user.upload(singleInput, nonZip)
+
+    expect(await screen.findByText('Bitte eine .zip-Datei auswählen.')).toBeInTheDocument()
+    expect(singleInput.value).toBe('')
+
+    await user.click(screen.getByRole('button', { name: 'Mehrteiliger Export' }))
+    const multipartInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    expect(multipartInput).not.toBeNull()
+    expect(multipartInput.getAttribute('accept')).toContain('application/json')
+    expect(multipartInput.getAttribute('accept')).toContain('application/zip')
+  })
+})
