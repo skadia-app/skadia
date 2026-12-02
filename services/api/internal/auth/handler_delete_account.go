@@ -60,14 +60,17 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	// Last-admin check: SELECT … FOR UPDATE serializes concurrent self-deletions
-	// so the second request sees the first's committed result.
+	// Last-admin check: lock all active admins in deterministic ascending id
+	// order so concurrent self-deletions serialize cleanly without deadlocks.
 	if user.IsAdmin {
 		var otherAdmins int
 		if err := tx.QueryRow(r.Context(),
-			`SELECT count(*) FROM users WHERE is_admin = true AND id != $1
-			 AND is_active = true AND deleted_at IS NULL
-			 FOR UPDATE`, userID).Scan(&otherAdmins); err != nil {
+			`SELECT count(*) FILTER (WHERE id != $1) FROM (
+				SELECT id FROM users
+				 WHERE is_admin = true AND is_active = true AND deleted_at IS NULL
+				 ORDER BY id
+				 FOR UPDATE
+			) locked_admins`, userID).Scan(&otherAdmins); err != nil {
 			slog.Error("delete account: count other admins failed", "error", err)
 			httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 			return
@@ -92,6 +95,14 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		`DELETE FROM email_tokens WHERE user_id = $1 AND type = 'email_change'`,
 		uuid.MustParse(userID)); err != nil {
 		slog.Error("delete account: cleanup email_tokens failed", "error", err)
+		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
+		return
+	}
+
+	// Revoke all active API keys inside the same transaction so a later restore
+	// cannot resurrect dormant credentials.
+	if _, err := h.DB.RevokeAllUserAPIKeysTx(r.Context(), tx, userID, userID); err != nil {
+		slog.Error("delete account: revoke api keys failed", "error", err)
 		httputil.WriteJSONNoCache(w, http.StatusInternalServerError, map[string]string{"error": "internal_error"})
 		return
 	}

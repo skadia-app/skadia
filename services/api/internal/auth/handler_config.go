@@ -33,5 +33,6 @@ func (h *Handler) AuthConfig(w http.ResponseWriter, r *http.Request) {
 		"social_providers":  providers,
 		"smtp_configured":   h.Settings.EmailDeliveryConfigured(),
 		"bootstrap_mode":    bootstrapMode,
+		"api_keys_enabled":  h.apiKeysEnabled(),
 	})
 }
