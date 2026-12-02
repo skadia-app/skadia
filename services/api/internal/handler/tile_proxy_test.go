@@ -1,8 +1,13 @@
 package handler
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 func TestSanitizeTileProxyScheme(t *testing.T) {
@@ -77,4 +82,53 @@ func TestRewriteMartinJSONURLs(t *testing.T) {
 	if got["base"] != "https://maps.example.test/api/v1/tiles" {
 		t.Errorf("rewritten base URL = %v", got["base"])
 	}
+}
+
+func TestResolveTileProxyBaseURL_TrustedProxyGating(t *testing.T) {
+	t.Run("ignores spoofed forwarded headers from untrusted peer", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://skadia.local/api/v1/tiles/style.json", nil)
+		req.Host = "skadia.local"
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", "evil.example.invalid")
+
+		got, ok := resolveTileProxyBaseURL(req)
+		if !ok {
+			t.Fatal("resolveTileProxyBaseURL returned ok=false")
+		}
+		if got != "http://skadia.local/api/v1/tiles" {
+			t.Fatalf("base URL = %q, want http://skadia.local/api/v1/tiles", got)
+		}
+	})
+
+	t.Run("uses TLS scheme on direct HTTPS request without trusted proxy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "https://skadia.local/api/v1/tiles/style.json", nil)
+		req.Host = "skadia.local"
+		req.TLS = &tls.ConnectionState{}
+		req.Header.Set("X-Forwarded-Proto", "http")
+		req.Header.Set("X-Forwarded-Host", "evil.example.invalid")
+
+		got, ok := resolveTileProxyBaseURL(req)
+		if !ok {
+			t.Fatal("resolveTileProxyBaseURL returned ok=false")
+		}
+		if got != "https://skadia.local/api/v1/tiles" {
+			t.Fatalf("base URL = %q, want https://skadia.local/api/v1/tiles", got)
+		}
+	})
+
+	t.Run("honors forwarded headers when peer is a trusted proxy", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://internal:8080/api/v1/tiles/style.json", nil)
+		req.Host = "internal:8080"
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-Host", "maps.example.test")
+		req = req.WithContext(middleware.WithTrustedProxyContext(req.Context(), true))
+
+		got, ok := resolveTileProxyBaseURL(req)
+		if !ok {
+			t.Fatal("resolveTileProxyBaseURL returned ok=false")
+		}
+		if got != "https://maps.example.test/api/v1/tiles" {
+			t.Fatalf("base URL = %q, want https://maps.example.test/api/v1/tiles", got)
+		}
+	})
 }

@@ -1026,7 +1026,7 @@ func (h *Handler) DataExportDownloadSession(w http.ResponseWriter, r *http.Reque
 		MaxAge:   int(dataExportDownloadSessionTTL.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   isRequestHTTPS(r),
+		Secure:   h.isHTTPS || isRequestHTTPS(r),
 	})
 	first := allowedRefs[0]
 	downloadURL := dataExportDownloadURL(jobID, first.Name, sessionID)
@@ -1132,7 +1132,7 @@ func (h *Handler) streamDataExportArtifact(w http.ResponseWriter, r *http.Reques
 			MaxAge:   -1,
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
-			Secure:   isRequestHTTPS(r),
+			Secure:   h.isHTTPS || isRequestHTTPS(r),
 		})
 	}
 	if reader.Size() >= 0 {
@@ -1307,7 +1307,17 @@ func sanitizeDownloadFilename(name string) string {
 }
 
 func isRequestHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if r.TLS != nil {
+		return true
+	}
+	if !middleware.IsFromTrustedProxy(r.Context()) {
+		return false
+	}
+	xfp := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
+	if idx := strings.LastIndexByte(xfp, ','); idx >= 0 {
+		xfp = strings.TrimSpace(xfp[idx+1:])
+	}
+	return strings.EqualFold(xfp, "https")
 }
 
 // DataExportDownload handles GET /auth/data-export/{jobID}/download — streams the export ZIP.
