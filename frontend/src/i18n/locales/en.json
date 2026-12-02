@@ -1048,7 +1048,9 @@
       "successTitle": "Registration successful!",
       "successDescription": "We sent you a verification email. Click the link in the email to activate your account.",
       "bootstrapTitle": "First-time setup",
-      "bootstrapDescription": "You are creating the first account for this Skadia installation. This account automatically receives administrator rights."
+      "bootstrapDescription": "You are creating the first account for this Skadia installation. This account automatically receives administrator rights.",
+      "bootstrapSuccessTitle": "Administrator account created!",
+      "bootstrapSuccessDescription": "Your initial administrator account is active. You can sign in now."
     },
     "forgot": {
       "title": "Reset password",

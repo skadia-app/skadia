@@ -11,8 +11,9 @@ package database
 //   - Add a brief comment explaining which feature uses it
 const (
 	// LockBootstrapAdmin serializes the first-admin creation path in
-	// CreateBootstrapAdmin. Prevents races between parallel registration
-	// requests when the install has zero users.
+	// CreateBootstrapAdmin and startup dev-user reconciliation so concurrent
+	// replicas cannot race between removing the dev placeholder and creating
+	// the first administrator.
 	LockBootstrapAdmin int64 = 0x666974706970655f // "skadia_" as int64
 
 	// LockGDPRTransferAdmission serializes GDPR export/import admission checks

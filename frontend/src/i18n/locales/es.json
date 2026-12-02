@@ -1048,7 +1048,9 @@
       "successTitle": "¡Registro completado!",
       "successDescription": "Te hemos enviado un e-mail de confirmación. Haz clic en el enlace del e-mail para activar tu cuenta.",
       "bootstrapTitle": "Configuración inicial",
-      "bootstrapDescription": "Estás creando la primera cuenta de esta instalación de Skadia. Esta cuenta recibe automáticamente permisos de administrador."
+      "bootstrapDescription": "Estás creando la primera cuenta de esta instalación de Skadia. Esta cuenta recibe automáticamente permisos de administrador.",
+      "bootstrapSuccessTitle": "¡Cuenta de administrador creada!",
+      "bootstrapSuccessDescription": "Tu primera cuenta de administrador está activa. Ya puedes iniciar sesión."
     },
     "forgot": {
       "title": "Restablecer contraseña",
