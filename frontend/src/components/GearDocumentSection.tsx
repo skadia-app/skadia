@@ -389,7 +389,7 @@ function UploadDialog({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.jpg,.jpeg,.png,.webp"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
               className="hidden"
               onChange={handleFileSelect}
             />

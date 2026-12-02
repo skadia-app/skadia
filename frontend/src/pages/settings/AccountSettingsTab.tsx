@@ -731,6 +731,7 @@ function DataImportSection() {
   const [phase, setPhase] = useState<ImportPhase>('upload')
   const [importMode, setImportMode] = useState<ImportMode>('single')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [singleFileError, setSingleFileError] = useState<string | null>(null)
   const [multipartFiles, setMultipartFiles] = useState<File[]>([])
   const [multipartManifest, setMultipartManifest] = useState<MultipartManifest | null>(null)
   const [multipartParts, setMultipartParts] = useState<MultipartManifestPart[]>([])
@@ -914,6 +915,7 @@ function DataImportSection() {
   function handleReset() {
     setPhase('upload')
     setSelectedFile(null)
+    setSingleFileError(null)
     setMultipartFiles([])
     setMultipartManifest(null)
     setMultipartParts([])
@@ -970,9 +972,19 @@ function DataImportSection() {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".zip"
+                  accept=".zip,application/zip,application/x-zip-compressed"
                   className="hidden"
-                  onChange={e => setSelectedFile(e.target.files?.[0] ?? null)}
+                  onChange={e => {
+                    const file = e.target.files?.[0] ?? null
+                    e.target.value = ''
+                    if (file && !file.name.toLowerCase().endsWith('.zip')) {
+                      setSelectedFile(null)
+                      setSingleFileError(t('account.dataImport.zipRequired'))
+                      return
+                    }
+                    setSingleFileError(null)
+                    setSelectedFile(file)
+                  }}
                 />
                 <button
                   type="button"
@@ -985,6 +997,7 @@ function DataImportSection() {
                   {selectedFile ? selectedFile.name : t('account.dataImport.noFileSelected')}
                 </span>
               </div>
+              {singleFileError && <p className="text-xs text-red-600 dark:text-red-400">{singleFileError}</p>}
               <p className="text-xs text-neutral-400 dark:text-neutral-500">{t('account.dataImport.uploadHint')}</p>
             </>
           ) : (
@@ -994,10 +1007,14 @@ function DataImportSection() {
                   ref={multipartInputRef}
                   aria-label={t('account.dataImport.multipartFilesAria')}
                   type="file"
-                  accept=".json,.zip"
+                  accept=".json,.zip,application/json,application/zip,application/x-zip-compressed"
                   multiple
                   className="hidden"
-                  onChange={e => { void handleMultipartFileSelection(e.target.files) }}
+                  onChange={e => {
+                    const files = e.target.files
+                    void handleMultipartFileSelection(files)
+                    e.target.value = ''
+                  }}
                 />
                 <button
                   type="button"

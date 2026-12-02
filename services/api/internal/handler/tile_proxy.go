@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
 // hopByHopHeaders lists headers that must not be forwarded to clients per HTTP/1.1 spec.
@@ -103,20 +104,14 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	// #2/#9: URL-rewriting for JSON responses (style.json, TileJSON).
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "application/json") {
-		// Determine and strictly validate the public base URL from forwarded
-		// headers or the request host so untrusted header values cannot inject
-		// malformed JSON, HTML/XSS, or foreign origins.
-		scheme := sanitizeTileProxyScheme(r.Header.Get("X-Forwarded-Proto"))
-		rawHost := r.Header.Get("X-Forwarded-Host")
-		if rawHost == "" {
-			rawHost = r.Host
-		}
-		host, hostOK := sanitizeTileProxyHost(rawHost)
-		if !hostOK {
+		// Determine and strictly validate the public base URL; forwarded headers are only
+		// honored when the direct peer matched TRUSTED_PROXY_CIDRS so untrusted clients
+		// cannot spoof host/scheme values into rewritten TileJSON URLs.
+		replacement, baseOK := resolveTileProxyBaseURL(r)
+		if !baseOK {
 			http.Error(w, "Bad Request", http.StatusBadRequest)
 			return
 		}
-		replacement := scheme + "://" + host + "/api/v1/tiles"
 
 		body, readErr := io.ReadAll(resp.Body)
 		if readErr != nil {
@@ -144,8 +139,10 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Add("Vary", "Host")
-		w.Header().Add("Vary", "X-Forwarded-Host")
-		w.Header().Add("Vary", "X-Forwarded-Proto")
+		if middleware.IsFromTrustedProxy(r.Context()) {
+			w.Header().Add("Vary", "X-Forwarded-Host")
+			w.Header().Add("Vary", "X-Forwarded-Proto")
+		}
 
 		w.WriteHeader(resp.StatusCode)
 		if _, copyErr := w.Write(encoded); copyErr != nil {
@@ -160,6 +157,37 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	if _, copyErr := io.Copy(w, resp.Body); copyErr != nil {
 		slog.Warn("tile proxy: failed to copy tile response body", "err", copyErr)
 	}
+}
+
+func resolveTileProxyBaseURL(r *http.Request) (string, bool) {
+	trusted := middleware.IsFromTrustedProxy(r.Context())
+
+	var scheme string
+	if trusted {
+		if xfp := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); xfp != "" {
+			scheme = sanitizeTileProxyScheme(xfp)
+		}
+	}
+	if scheme == "" {
+		if r.TLS != nil {
+			scheme = "https"
+		} else {
+			scheme = "http"
+		}
+	}
+
+	rawHost := ""
+	if trusted {
+		rawHost = r.Header.Get("X-Forwarded-Host")
+	}
+	if rawHost == "" {
+		rawHost = r.Host
+	}
+	host, ok := sanitizeTileProxyHost(rawHost)
+	if !ok {
+		return "", false
+	}
+	return scheme + "://" + host + "/api/v1/tiles", true
 }
 
 func sanitizeTileProxyScheme(raw string) string {

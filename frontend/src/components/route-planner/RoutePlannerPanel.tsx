@@ -594,7 +594,7 @@ export default function RoutePlannerPanel({
               <input
                 ref={importInputRef}
                 type="file"
-                accept=".json"
+                accept=".json,application/json"
                 multiple
                 className="hidden"
                 onChange={(e) => {

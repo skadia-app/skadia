@@ -37,9 +37,29 @@ type UploadState =
 // File type helpers
 // ---------------------------------------------------------------------------
 
-const ACTIVITY_REGEX = /\.(fit|gpx|tcx)$/i
+const ACTIVITY_REGEX = /\.(?:(?:fit|gpx|tcx)(?:\.gz)?|xml)$/i
 const MEDIA_REGEX = /\.(jpe?g|png|gif|webp|avif|hei[cf]|jxl|tiff?|bmp|pdf)$/i
-const ALL_ACCEPTED_REGEX = /\.(fit|gpx|tcx|jpe?g|png|gif|webp|avif|hei[cf]|jxl|tiff?|bmp|pdf)$/i
+const DESKTOP_UPLOAD_ACCEPT_ATTR =
+  '.fit,.gpx,.tcx,.fit.gz,.gpx.gz,.tcx.gz,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf'
+
+export function isIOSPlatform(
+  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined =
+    typeof navigator !== 'undefined' ? navigator : undefined,
+): boolean {
+  if (!nav) return false
+  if (/iP(ad|hone|od)/i.test(nav.userAgent)) return true
+  return nav.platform === 'MacIntel' && nav.maxTouchPoints > 1
+}
+
+// On iOS/iPadOS Safari, combining unregistered extensions (.fit/.tcx/.gpx) with
+// concrete UTIs in accept= greys out activity files in the Files picker. Omit
+// accept on iOS and rely on explicit client-side + server-side validation.
+export function getImportHubAcceptAttr(
+  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined =
+    typeof navigator !== 'undefined' ? navigator : undefined,
+): string | undefined {
+  return isIOSPlatform(nav) ? undefined : DESKTOP_UPLOAD_ACCEPT_ATTR
+}
 
 function isActivityFile(f: File) { return ACTIVITY_REGEX.test(f.name) }
 function isMediaFile(f: File) { return MEDIA_REGEX.test(f.name) }
@@ -414,9 +434,7 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
     e.stopPropagation()
     setDragging(false)
     if (disabled) return
-    const files = Array.from(e.dataTransfer.files).filter(f =>
-      ALL_ACCEPTED_REGEX.test(f.name)
-    )
+    const files = Array.from(e.dataTransfer.files)
     if (files.length > 0) onFiles(files)
   }
 
@@ -425,6 +443,8 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
     if (files.length > 0) onFiles(files)
     e.target.value = ''
   }
+
+  const acceptAttr = getImportHubAcceptAttr()
 
   return (
     <button
@@ -445,7 +465,7 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
       <input
         ref={inputRef}
         type="file"
-        accept=".fit,.gpx,.tcx,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf"
+        accept={acceptAttr}
         multiple
         className="hidden"
         onChange={handleChange}
@@ -460,30 +480,38 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Reusable upload panel
+// Shared upload handler hook (used by ImportUploadPanel and ImportHub)
 // ---------------------------------------------------------------------------
 
-interface ImportUploadPanelProps {
-  onGoToQueue: () => void
-  onNavigate: (path: string) => void
-}
-
-export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanelProps) {
+function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
-
-  const { refetch: refetchQueueCount } = useQuery({
-    queryKey: ['import-queue-count'],
-    queryFn: fetchImportQueueCount,
-    enabled: false,
-    retry: false,
-  })
 
   const handleFiles = useCallback(async (files: File[]) => {
     if (files.length === 0) return
 
     const activityFiles = files.filter(isActivityFile)
     const mediaFiles = files.filter(isMediaFile)
+    const unsupportedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
+
+    if (activityFiles.length === 0 && mediaFiles.length === 0) {
+      const shownNames = unsupportedFiles.slice(0, 3).map(f => f.name).join(', ')
+      const suffix = unsupportedFiles.length > 3 ? '…' : ''
+      setUploadState({
+        type: 'error',
+        message: t('importHub.unsupportedFile', {
+          count: unsupportedFiles.length,
+          names: shownNames + suffix,
+        }),
+      })
+      return
+    }
+
+    const rejectedEntries: BatchResultEntry[] = unsupportedFiles.map(file => ({
+      filename: file.name,
+      status: 'error',
+      error: t('importHub.unsupportedFormatShort'),
+    }))
 
     if (activityFiles.length > 0) {
       const batchResults: BatchResultEntry[] = []
@@ -497,8 +525,9 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
           batchResults.push({ filename: file.name, status: 'error', error: msg })
         }
       }
+      batchResults.push(...rejectedEntries)
       if (mediaFiles.length === 0) {
-        if (activityFiles.length === 1 && batchResults[0].status !== 'error') {
+        if (activityFiles.length === 1 && rejectedEntries.length === 0 && batchResults[0].status !== 'error') {
           const entry = batchResults[0]
           const count = entry.status !== 'skipped' ? 1 : 0
           setUploadState({ type: 'success', count })
@@ -517,14 +546,48 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
       })
       try {
         const result = await uploadMediaFiles(mediaFiles)
-        setUploadState({ type: 'media_success', result })
+        const rejectedMediaItems: MediaUploadResultItem[] = unsupportedFiles.map(file => ({
+          filename: file.name,
+          status: 'error',
+          error: t('importHub.unsupportedFormatShort'),
+        }))
+        setUploadState({
+          type: 'media_success',
+          result: rejectedMediaItems.length > 0
+            ? { results: [...result.results, ...rejectedMediaItems] }
+            : result,
+        })
         refetchQueueCount()
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         setUploadState({ type: 'error', message: msg })
       }
     }
-  }, [refetchQueueCount])
+  }, [refetchQueueCount, t])
+
+  return { uploadState, setUploadState, handleFiles }
+}
+
+// ---------------------------------------------------------------------------
+// Reusable upload panel
+// ---------------------------------------------------------------------------
+
+interface ImportUploadPanelProps {
+  onGoToQueue: () => void
+  onNavigate: (path: string) => void
+}
+
+export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanelProps) {
+  const { t } = useTranslation()
+
+  const { refetch: refetchQueueCount } = useQuery({
+    queryKey: ['import-queue-count'],
+    queryFn: fetchImportQueueCount,
+    enabled: false,
+    retry: false,
+  })
+
+  const { uploadState, setUploadState, handleFiles } = useImportHubUpload(refetchQueueCount)
 
   return (
     <div className="space-y-2">
@@ -597,7 +660,6 @@ export default function ImportHub() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
   const [hotfolderEnabled, setHotfolderEnabled] = useState<boolean | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -608,6 +670,8 @@ export default function ImportHub() {
     staleTime: 60_000,
     retry: false,
   })
+
+  const { uploadState, setUploadState, handleFiles } = useImportHubUpload(refetchQueueCount)
 
   // Load hotfolder status when popover opens
   useEffect(() => {
@@ -632,57 +696,6 @@ export default function ImportHub() {
 
   useEscapeKey(() => setOpen(false), open)
 
-  const handleFiles = useCallback(async (files: File[]) => {
-    if (files.length === 0) return
-
-    const activityFiles = files.filter(isActivityFile)
-    const mediaFiles = files.filter(isMediaFile)
-
-    // Handle activity files — collect per-file results, continue on error
-    if (activityFiles.length > 0) {
-      const batchResults: BatchResultEntry[] = []
-      for (const file of activityFiles) {
-        setUploadState({ type: 'uploading', filename: file.name })
-        try {
-          const result = await uploadActivityFile(file)
-          batchResults.push({ filename: file.name, status: result.status, activity_id: result.activity_id })
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          batchResults.push({ filename: file.name, status: 'error', error: msg })
-        }
-      }
-      // If only activity files, show batch results (no auto-dismiss)
-      if (mediaFiles.length === 0) {
-        if (activityFiles.length === 1 && batchResults[0].status !== 'error') {
-          // Single successful file — keep the simple success banner with auto-dismiss
-          const entry = batchResults[0]
-          const count = entry.status !== 'skipped' ? 1 : 0
-          setUploadState({ type: 'success', count })
-          setTimeout(() => setUploadState({ type: 'idle' }), 4000)
-        } else {
-          setUploadState({ type: 'batch_results', results: batchResults })
-        }
-        return
-      }
-    }
-
-    // Handle media files
-    if (mediaFiles.length > 0) {
-      setUploadState({
-        type: 'uploading',
-        filename: mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length }),
-      })
-      try {
-        const result = await uploadMediaFiles(mediaFiles)
-        setUploadState({ type: 'media_success', result })
-        refetchQueueCount()
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        setUploadState({ type: 'error', message: msg })
-      }
-    }
-  }, [refetchQueueCount])
-
   // Global drag & drop — opens the popover when files are dragged anywhere on the page
   useEffect(() => {
     const handleWindowDragOver = (e: DragEvent) => {
@@ -696,9 +709,7 @@ export default function ImportHub() {
     const handleWindowDrop = (e: DragEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      const files = Array.from(e.dataTransfer?.files ?? []).filter(f =>
-        ALL_ACCEPTED_REGEX.test(f.name)
-      )
+      const files = Array.from(e.dataTransfer?.files ?? [])
       if (files.length > 0) {
         setOpen(true)
         handleFiles(files)

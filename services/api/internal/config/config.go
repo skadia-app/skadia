@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -115,7 +116,7 @@ type Config struct {
 	GoogleClientSecret string
 	AppName            string // e.g. "Skadia"
 	AppURL             string // e.g. "https://fit.example.com" (used in emails, redirects)
-	TrustedProxyCIDRs  string // comma-separated CIDRs
+	TrustedProxyCIDRs  string // comma-separated CIDRs or bare IPs
 	MobileRedirectURI  string // e.g. "skadia://auth"
 
 	// SMTP
@@ -365,6 +366,11 @@ func Load() (*Config, error) {
 			}
 			return nil, fmt.Errorf("S3_SECRET_KEY is required when STORAGE_BACKEND=s3")
 		}
+	}
+
+	// Validate TRUSTED_PROXY_CIDRS when set: reject malformed entries, zone IDs, and /0 wildcards.
+	if err := validateTrustedProxyCIDRs(cfg.TrustedProxyCIDRs); err != nil {
+		return nil, err
 	}
 
 	// M21: Validate LIBRARY_BASE_PATH.
@@ -715,4 +721,39 @@ func parseMaxUploadSize(s string, defaultVal int64) int64 {
 		return defaultVal
 	}
 	return v
+}
+
+// validateTrustedProxyCIDRs ensures every entry in TRUSTED_PROXY_CIDRS is a valid
+// CIDR prefix or bare IP without IPv6 zone IDs and rejects /0 wildcards (0.0.0.0/0, ::/0).
+func validateTrustedProxyCIDRs(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	for entry := range strings.SplitSeq(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			if p.Addr().Zone() != "" {
+				return fmt.Errorf("TRUSTED_PROXY_CIDRS entry %q must not include an IPv6 zone ID", entry)
+			}
+			bits := p.Bits()
+			if p.Addr().Is4In6() && bits >= 96 {
+				bits -= 96
+			}
+			if bits == 0 {
+				return fmt.Errorf("TRUSTED_PROXY_CIDRS entry %q must not use a /0 wildcard prefix", entry)
+			}
+			continue
+		}
+		if addr, err := netip.ParseAddr(entry); err == nil {
+			if addr.Zone() != "" {
+				return fmt.Errorf("TRUSTED_PROXY_CIDRS entry %q must not include an IPv6 zone ID", entry)
+			}
+			continue
+		}
+		return fmt.Errorf("TRUSTED_PROXY_CIDRS contains invalid CIDR or IP %q", entry)
+	}
+	return nil
 }
