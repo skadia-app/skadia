@@ -21,6 +21,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Improved upload file pickers across Import Hub, Route Planner, Gear Documents, and GDPR Data Import with explicit MIME types for mobile browsers, format parity, and clearer feedback for rejected files.
 - Fixed PostgreSQL `FOR UPDATE` row locking in last-admin guards (`AdminSetUserAdmin`, `AdminDeleteUser`, `DeleteAccount`) by locking active admin rows in deterministic ascending ID order, preventing SQL aggregate errors and concurrent demotion or deletion deadlocks.
+- Fixed Docker Compose v5 startup compatibility and cross-platform checkout hygiene: moved inline comments in `.env.example` (`TRUSTED_PROXY_CIDRS`, `MOBILE_REDIRECT_URI`, `SMTP_TLS`) onto standalone comment lines, switched read-write SELinux bind-mount fallbacks in `docker-compose.yml` to `${VAR-default}` so empty non-SELinux overrides from `setup.sh` are respected, and added `.gitattributes` to enforce LF line endings on scripts and container-mounted config files (#112).
 
 ---
 
