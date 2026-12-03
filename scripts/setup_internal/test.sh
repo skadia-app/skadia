@@ -1652,8 +1652,8 @@ SH
 test_martin_waits_for_healthy_api_in_compose() {
     local martin_block
     martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
-    printf '%s\n' "$martin_block" | grep -Fq "api:" || fail "martin does not depend on api in docker-compose.yml"
-    printf '%s\n' "$martin_block" | grep -Fq "condition: service_healthy" || fail "martin does not wait for service_healthy"
+    grep -Fq "api:" <<<"$martin_block" || fail "martin does not depend on api in docker-compose.yml"
+    grep -Fq "condition: service_healthy" <<<"$martin_block" || fail "martin does not wait for service_healthy"
 }
 
 test_kubernetes_target_exits_before_compose_state_mutation
