@@ -6,13 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
@@ -381,27 +378,12 @@ func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
 	shutdown.Go(jobID, func(ctx context.Context) {
 		hgtDirs := dem.HGTDirsForConfig(h.Config.DEMDataDir)
 		workers := 2
-		var tilesBuilt atomic.Int64
-		var countedTiles sync.Map // tileID → true, prevents double-counting
 		err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, tileCacheBytes,
 			hgtDirs, workers, filterBBox, req.Force,
-			func(tileID uint32, step string, pct int) {
-				if step == "discovering" {
-					_ = h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(pct))
-				} else if tileID == math.MaxUint32 {
-					// Landmark preprocessing phase — update phase column for UI display
-					_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, step)
-				} else if pct == 100 {
-					// Only count once per tile — sync.Map handles concurrent workers.
-					if _, loaded := countedTiles.LoadOrStore(tileID, true); !loaded {
-						n := tilesBuilt.Add(1)
-						_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, n)
-					}
-				}
-			})
+			newTileBuildProgressCallback(h.DB, jobID))
 		if err != nil {
 			slog.Error("tile build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, "")
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
 		} else {
 			slog.Info("tile build completed", "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -565,7 +547,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 			DEMDir:      h.Config.DEMDataDir,
 		}, regions, osmDataDir, segmentsDir, reporter); err != nil {
 			slog.Error("BRouter segment build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, "")
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
 		} else {
 			slog.Info("BRouter segment build completed", "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -664,7 +646,7 @@ func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request
 		bgCtx := context.Background()
 		if err != nil {
 			slog.Error("brouter download failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "")
+			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, err.Error())
 		} else {
 			// Update entity_name with actual counts so notification is informative.
 			summary := fmt.Sprintf("%d heruntergeladen", res.Downloaded)

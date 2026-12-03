@@ -2910,9 +2910,9 @@ func (db *DB) ImportLiftSegments(ctx context.Context, userID string) (int, error
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT l.osm_id, l.name, ST_AsGeoJSON(l.geom) AS geojson
+		SELECT DISTINCT ON (l.osm_id) l.osm_id, l.name, ST_AsGeoJSON(l.geom) AS geojson
 		FROM osm_lifts l
-		ORDER BY l.osm_id
+		ORDER BY l.osm_id, (l.name IS NULL), (l.aerialway IS NULL), ST_Length(l.geom) DESC, COALESCE(l.source_region, '')
 	`)
 	if err != nil {
 		return 0, fmt.Errorf("query osm_lifts: %w", err)

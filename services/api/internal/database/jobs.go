@@ -138,18 +138,25 @@ func (db *DB) UpdateBackgroundJobMetadata(ctx context.Context, jobID string, met
 }
 
 // CompleteBackgroundJob sets status to 'completed' or 'failed' and records finished_at.
-// It also creates a best-effort notification for the user.
+// It only transitions jobs still in 'running' or 'pending' state so a concurrent
+// cancellation cannot be overwritten back to 'completed' and duplicate completion
+// notifications are not emitted. It also creates a best-effort notification.
 func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bool, errorText string) error {
 	status := "completed"
 	if failed {
 		status = "failed"
 	}
-	_, err := db.Pool.Exec(ctx,
-		`UPDATE background_jobs SET status = $1, finished_at = NOW(), error = NULLIF($3, '') WHERE id = $2`,
+	tag, err := db.Pool.Exec(ctx,
+		`UPDATE background_jobs
+		 SET status = $1, finished_at = NOW(), error = NULLIF($3, '')
+		 WHERE id = $2 AND status IN ('running', 'pending')`,
 		status, jobID, errorText,
 	)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
 	}
 
 	// Create completion notification

@@ -15,6 +15,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 ### Fixed
 
 - Delayed `martin` startup in `docker-compose.yml` until `api` reports healthy (`/readyz`), preventing fresh installations from starting Martin before initial PostGIS/MVT migrations complete (#113).
+- Fixed OSM region staging merges and fresh-database schema parity: excluded sequence-backed/identity columns (`osm_pois.id`, `osm_ways.way_id`) during staging-to-public merges, deduplicated intra-staging `osm_ways` rows before `ON CONFLICT DO UPDATE`, stopped swallowing SQL errors inside the merge transaction (preventing `SQLSTATE 25P02` cascades), wrapped standalone `ClearRegionData`/`ImportRegionFromStaging` in transactions, added migration `000389_osm_tables_staging_parity` to align area geometry types (`geometry(Geometry, 4326)`), missing Lua columns (`osm_forests.landuse`, `osm_waters.water`), and multi-region `osm_id`/`osm_route_way_members` constraints on fresh databases, and hardened multi-region `osm_lifts` queries with deterministic tie-breaking (#125).
+- Fixed OSM import and update background job reporting, progress, lifecycle, and PostgreSQL tuning: preserved `background_jobs.error` messages across `jobReporter.Fail()`, partial failures, and routing/BRouter jobs, guarded `CompleteBackgroundJob` against overwriting cancelled jobs, isolated per-region failure metadata in `regionReporter`, fixed monotonic tile-build and DEM download progress tracking, kept `osm_import` active through synchronous post-processing without mutating completed jobs, and replaced the unused pinned PostgreSQL tuning connection with `PGOPTIONS` passed to `osm2pgsql` (respecting `SKADIA_OSM_DISABLE_PGOPTIONS=1` and operator overrides) (#126).
 
 ---
 

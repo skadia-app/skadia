@@ -556,7 +556,7 @@ func enrichStreamLiftsCore(
 // they cannot be snapped onto.
 func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, userID string) ([]lifts.OSMLiftCandidate, error) {
 	const query = `
-		SELECT
+		SELECT DISTINCT ON (l.osm_id)
 			l.osm_id,
 			COALESCE(l.name, '') AS name,
 			ST_Length(l.geom::geography) AS length_m,
@@ -578,7 +578,7 @@ func loadOSMLiftCandidates(ctx context.Context, db *database.DB, activityID, use
 			WHERE at.activity_id = $1 AND a.user_id = $2
 		) route
 		WHERE ST_DWithin(route.geom::geography, l.geom::geography, $3)
-		ORDER BY l.osm_id
+		ORDER BY l.osm_id, (l.name IS NULL), (l.aerialway IS NULL), ST_Length(l.geom) DESC, COALESCE(l.source_region, '')
 	`
 	rows, err := db.Pool.Query(ctx, query, activityID, userID, float64(lifts.ProximityM))
 	if err != nil {
@@ -634,6 +634,12 @@ func computeRideOSMOverlaps(
 				SELECT (dp).geom AS geom
 				FROM route,
 				LATERAL ST_DumpPoints(ST_Segmentize(route.geom::geography, 10)::geometry) AS dp
+			),
+			dedup_lifts AS (
+				SELECT DISTINCT ON (osm_id) osm_id, geom
+				FROM osm_lifts
+				WHERE osm_id = ANY($2)
+				ORDER BY osm_id, (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '')
 			)
 			SELECT
 				l.osm_id,
@@ -647,8 +653,7 @@ func computeRideOSMOverlaps(
 						l.geom
 					)::geography
 				) AS intersection_len_m
-			FROM osm_lifts l, route
-			WHERE l.osm_id = ANY($2)
+			FROM dedup_lifts l, route
 		`
 		rows, err := db.Pool.Query(ctx, query, wkt, osmIDs, osmSnapShapeMaxM)
 		if err != nil {
@@ -1177,7 +1182,7 @@ func readStage3WindowRow(
 		  AND ast.lat IS NOT NULL
 		  AND ST_DWithin(
 				ST_SetSRID(ST_MakePoint(ast.lng, ast.lat), 4326)::geography,
-				(SELECT geom::geography FROM osm_lifts WHERE osm_id = $2),
+				(SELECT geom::geography FROM osm_lifts WHERE osm_id = $2 ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '') LIMIT 1),
 				$4
 			  )
 			ORDER BY ast.time
@@ -1267,6 +1272,8 @@ func stage3RunShapeMetrics(ctx context.Context, db *database.DB, osmID int64, pt
 			ST_LineLocatePoint(l.geom, ST_EndPoint(route.geom)) AS end_frac
 		FROM osm_lifts l, route
 		WHERE l.osm_id = $2
+		ORDER BY (l.name IS NULL), (l.aerialway IS NULL), ST_Length(l.geom) DESC, COALESCE(l.source_region, '')
+		LIMIT 1
 	`, wkt, osmID).Scan(&metrics.deviationM, &metrics.startFrac, &metrics.endFrac)
 	if err != nil {
 		if err == pgx.ErrNoRows {
