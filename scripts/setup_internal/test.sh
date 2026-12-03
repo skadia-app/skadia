@@ -1602,6 +1602,7 @@ test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user() {
     assert_contains "Filesystem: Windows ntfs detected for SKADIA_DATA_ROOT." "$tmp/out"
     warn_count="$(grep -c "POSIX 0600 is not enforced by Windows filesystems" "$tmp/out" || true)"
     [ "$warn_count" = "1" ] || fail "expected 1 Windows mode warning, got $warn_count"
+    assert_contains "MSYS_NO_PATHCONV=1" "$ROOT/scripts/init-garage.sh"
 }
 
 test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat() {

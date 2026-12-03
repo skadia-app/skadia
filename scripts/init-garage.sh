@@ -117,7 +117,8 @@ detect_compose() {
 }
 
 compose() {
-    "${COMPOSE[@]}" "$@"
+    # Prevent Git Bash / MSYS2 from rewriting container paths like /garage into Windows paths.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${COMPOSE[@]}" "$@"
 }
 
 append_bucket() {

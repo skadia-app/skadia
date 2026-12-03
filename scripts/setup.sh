@@ -690,7 +690,7 @@ detect_fs_type() {
     fi
     if [ -z "$fs_type" ] || [[ "$fs_type" == UNKNOWN* ]] || [ "$fs_type" = "unknown" ]; then
         if secure_env_is_windows_bash && command -v df &>/dev/null; then
-            fs_type="$(df -T "$path" 2>/dev/null | awk 'NR==2 {print tolower($2)}' || echo "")"
+            fs_type="$(df -PT "$path" 2>/dev/null | awk 'NR==2 {print tolower($2)}' || echo "")"
         fi
     fi
     echo "${fs_type:-unknown}"
