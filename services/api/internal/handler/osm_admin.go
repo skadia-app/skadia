@@ -111,14 +111,6 @@ func (r *jobReporter) SetMessageCode(code string, params map[string]any) {
 	}
 }
 
-func (r *regionReporter) SetMessageCode(code string, params map[string]any) {
-	if structured, ok := r.inner.(interface {
-		SetMessageCode(string, map[string]any)
-	}); ok {
-		structured.SetMessageCode(code, params)
-	}
-}
-
 // GetOSMStatus returns counts from OSM tables.
 // GET /api/v1/admin/osm-status
 func (h *Handler) GetOSMStatus(w http.ResponseWriter, r *http.Request) {
@@ -718,25 +710,29 @@ func (h *Handler) runRegionUpdate(ctx context.Context, jobID, regionID, label, r
 		// Recovery path: user re-imports the region via the Import Assistant.
 		// RunPerRegion uses ON CONFLICT DO UPDATE SET status='importing', which works
 		// regardless of the previous status — so 'needs_redownload' is a valid starting point.
-		h.DB.Pool.Exec(ctx, `UPDATE osm_import_regions SET status = 'needs_redownload' WHERE region_id = $1`, regionID)
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.DB.Pool.Exec(bgCtx, `UPDATE osm_import_regions SET status = 'needs_redownload' WHERE region_id = $1`, regionID)
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.osm.update.pbf_too_old",
 			StatusCode:  "failed",
 			EntityKey:   "osm.update",
 			Params:      map[string]any{"region_id": regionID},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "PBF zu alt für inkrementelles Update — bitte neu herunterladen")
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "PBF zu alt für inkrementelles Update — bitte neu herunterladen")
 		return
 	}
 	if err != nil {
 		slog.Error("osm update: patchPBF failed", "region", regionID, "error", err)
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.osm.update.patch_failed",
 			StatusCode:  "failed",
 			EntityKey:   "osm.update",
 			Params:      map[string]any{"region_id": regionID, "error": err.Error()},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, err.Error())
 		return
 	}
 
@@ -747,13 +743,15 @@ func (h *Handler) runRegionUpdate(ctx context.Context, jobID, regionID, label, r
 	reg, ok := osmregions.RegionByID(regionID)
 	if !ok {
 		slog.Error("osm update: region not in catalog", "region", regionID)
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.osm.update.region_not_in_catalog",
 			StatusCode:  "failed",
 			EntityKey:   "osm.update",
 			Params:      map[string]any{"region_id": regionID},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "Region nicht im Katalog: "+regionID)
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "Region nicht im Katalog: "+regionID)
 		return
 	}
 
@@ -773,6 +771,9 @@ func (h *Handler) runRegionUpdate(ctx context.Context, jobID, regionID, label, r
 	success := pipeline.RunPerRegion(ctx, reg, config, reporter)
 	if !success {
 		slog.Error("osm update: reimport failed", "region", regionID)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h.DB.Pool.Exec(bgCtx, `UPDATE osm_import_regions SET status = 'failed' WHERE region_id = $1`, regionID)
+		cancel()
 		// RunPerRegion already calls reporter.Fail, job status is set via reporter
 		return
 	}
@@ -783,30 +784,42 @@ func (h *Handler) runRegionUpdate(ctx context.Context, jobID, regionID, label, r
 		UPDATE osm_import_regions SET last_sequence_number = $1, last_updated_at = now()
 		WHERE region_id = $2`, newSeq, regionID)
 
-	// Phase 4: Enrichment (synchronous — OOM-safe, one region at a time)
+	// Phase 4: Enrichment (synchronous — OOM-safe, one region at a time).
+	// Wrap reporter so RunEnrichmentAndSplitting's internal Complete()/Fail()
+	// calls do not prematurely complete or double-notify the parent update job.
 	reporter.SetPhase("enrichment")
-	pipeline.RunEnrichmentAndSplitting(ctx, regionID, reporter)
+	enrichReporter := &regionReporter{inner: reporter}
+	pipeline.RunEnrichmentAndSplitting(ctx, regionID, enrichReporter)
 
-	if reporter.failed {
-		slog.Error("osm update: enrichment failed", "region", regionID)
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if enrichReporter.failed || ctx.Err() != nil {
+		slog.Error("osm update: enrichment failed", "region", regionID, "error", enrichReporter.lastErr)
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.osm.update.enrichment_failed",
 			StatusCode:  "failed",
 			EntityKey:   "osm.update",
 			Params:      map[string]any{"region_id": regionID},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "Reimport OK, Enrichment fehlgeschlagen")
+		errText := "Reimport OK, Enrichment fehlgeschlagen"
+		if enrichReporter.lastErr != "" {
+			errText += ": " + enrichReporter.lastErr
+		} else if ctx.Err() != nil {
+			errText += ": cancelled"
+		}
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, errText)
 		return
 	}
 
 	slog.Info("osm update: completed", "region", regionID, "new_seq", newSeq)
-	h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+	h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 		MessageCode: "admin.osm.update.completed",
 		StatusCode:  "completed",
 		EntityKey:   "osm.update",
 		Params:      map[string]any{"region_id": regionID, "sequence_number": newSeq},
 	})
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	h.DB.CompleteBackgroundJob(bgCtx, jobID, false, "")
 }
 
 // TriggerOSMRegionUpdate triggers an immediate incremental update for a single region.
@@ -1030,13 +1043,15 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 		if len(needsRedownload) > 0 {
 			msg += ". Neu herunterladen: " + strings.Join(needsRedownload, ", ")
 		}
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.osm.update_all.no_regions_patched",
 			StatusCode:  "failed",
 			EntityKey:   "osm.update_all",
 			Params:      map[string]any{"needs_redownload": needsRedownload},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, msg)
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, msg)
 		return
 	}
 
@@ -1064,6 +1079,8 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 		categories = allCategoryIDs()
 	}
 
+	var succeededTargets []patchTarget
+	var failedRegionDetails []string
 	for _, t := range patchedRegions {
 		if ctx.Err() != nil {
 			break
@@ -1073,26 +1090,82 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 			continue
 		}
 		config := osmregions.PipelineConfig{Categories: categories}
-		pipeline.RunPerRegion(ctx, reg, config, reporter)
+		regReporter := &regionReporter{inner: reporter}
+		if pipeline.RunPerRegion(ctx, reg, config, regReporter) {
+			succeededTargets = append(succeededTargets, t)
+		} else {
+			if regReporter.lastErr != "" {
+				failedRegionDetails = append(failedRegionDetails, fmt.Sprintf("%s: %s", t.RegionID, regReporter.lastErr))
+			} else {
+				failedRegionDetails = append(failedRegionDetails, t.RegionID)
+			}
+			slog.Error("batch update: region reimport failed", "region", t.RegionID, "error", regReporter.lastErr)
+			ctx5s, cancel5s := context.WithTimeout(context.Background(), 5*time.Second)
+			h.DB.Pool.Exec(ctx5s, `UPDATE osm_import_regions SET status = 'failed' WHERE region_id = $1`, t.RegionID)
+			cancel5s()
+		}
 	}
 
-	// Phase 3: Update sequence numbers + timestamps
-	for _, t := range patchedRegions {
+	if ctx.Err() != nil {
+		slog.Info("batch update: cancelled", "job_id", jobID)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "cancelled")
+		return
+	}
+	if len(succeededTargets) == 0 {
+		msg := "Batch-Update fehlgeschlagen: " + strings.Join(failedRegionDetails, "; ")
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
+			MessageCode: "admin.osm.update_all.failed",
+			StatusCode:  "failed",
+			EntityKey:   "osm.update_all",
+			Params:      map[string]any{"failed_regions": len(failedRegionDetails)},
+		})
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, msg)
+		return
+	}
+
+	// Phase 3: Update sequence numbers + timestamps for succeeded regions only
+	for _, t := range succeededTargets {
 		h.DB.Pool.Exec(ctx, `
 			UPDATE osm_import_regions SET last_sequence_number = $1, last_updated_at = now()
 			WHERE region_id = $2`, t.LastSeq, t.RegionID)
 	}
 
-	// Phase 4: Enrichment
+	// Phase 4: Enrichment — wrap reporter so internal Complete() does not close
+	// the parent batch job before optional coverage + tile builds finish.
 	reporter.SetPhase("enrichment")
-	regionIDs := make([]string, len(patchedRegions))
-	for i, t := range patchedRegions {
+	regionIDs := make([]string, len(succeededTargets))
+	for i, t := range succeededTargets {
 		regionIDs[i] = t.RegionID
 	}
-	pipeline.RunEnrichmentAndSplitting(ctx, strings.Join(regionIDs, ","), reporter)
-	if reporter.failed {
-		// reporter.Fail() already called CompleteBackgroundJob — do not call again
+	enrichReporter := &regionReporter{inner: reporter}
+	pipeline.RunEnrichmentAndSplitting(ctx, strings.Join(regionIDs, ","), enrichReporter)
+	if enrichReporter.failed || ctx.Err() != nil {
+		errText := "Enrichment fehlgeschlagen"
+		if enrichReporter.lastErr != "" {
+			errText += ": " + enrichReporter.lastErr
+		} else if ctx.Err() != nil {
+			errText += ": cancelled"
+		}
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
+			MessageCode: "admin.osm.update_all.enrichment_failed",
+			StatusCode:  "failed",
+			EntityKey:   "osm.update_all",
+			Params:      map[string]any{"patched_regions": len(succeededTargets)},
+		})
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, errText)
 		return
+	}
+
+	var batchWarnings []string
+	if len(failedRegionDetails) > 0 {
+		batchWarnings = append(batchWarnings, fmt.Sprintf("%d/%d Regionen aktualisiert. Fehlgeschlagen: %s",
+			len(succeededTargets), len(patchedRegions), strings.Join(failedRegionDetails, "; ")))
 	}
 
 	// Phase 5: Optional tiles
@@ -1110,19 +1183,23 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 		}
 		if !hasHGT {
 			slog.Warn("batch update: skipping tiles — no DEM data found", "dir", hgtDir)
-			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+			batchWarnings = append(batchWarnings, "Import + Enrichment OK. Routing-Tiles übersprungen — DEM-Höhendaten fehlen.")
+			bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 				MessageCode: "admin.osm.update_all.completed_tiles_skipped_missing_dem",
 				StatusCode:  "completed",
 				EntityKey:   "osm.update_all",
-				Params:      map[string]any{"patched_regions": len(patchedRegions)},
+				Params:      map[string]any{"patched_regions": len(succeededTargets)},
 			})
-			h.DB.CompleteBackgroundJob(ctx, jobID, false,
-				"Import + Enrichment OK. Routing-Tiles übersprungen — DEM-Höhendaten fehlen.")
+			h.DB.CompleteBackgroundJob(bgCtx, jobID, false, strings.Join(batchWarnings, "; "))
 			return
 		}
 
 		// Coverage Build
 		reporter.SetPhase("coverage")
+		reporter.SetTotal(0)
+		reporter.SetProgress(0)
 		graphPath := h.Config.RoutingGraphPath
 		coverageDir := filepath.Join(filepath.Dir(graphPath), "coverage")
 		coverageOpts := coverage.BuildCoverageOptions{
@@ -1131,11 +1208,13 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 		}
 		if err := coverage.RunBuildCoverage(ctx, h.DB.Pool, coverageOpts, func(_, _ int64) {}); err != nil {
 			slog.Error("batch update: coverage build failed", "error", err)
-			// Non-fatal: continue to tiles
+			batchWarnings = append(batchWarnings, "Coverage-Grids fehlgeschlagen: "+err.Error())
 		}
 
 		// Tile Build
 		reporter.SetPhase("tiles")
+		reporter.SetTotal(0)
+		reporter.SetProgress(0)
 		tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
 		// Filter HGT dirs to those that actually exist (highest resolution first).
 		hgtDirs := []string{}
@@ -1147,22 +1226,31 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []pa
 		if h.GraphManager != nil {
 			if err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, 1_000_000_000,
 				hgtDirs, 2, [4]float64{}, true,
-				func(tileID uint32, step string, pct int) {}); err != nil {
+				newTileBuildProgressCallback(h.DB, jobID)); err != nil {
 				slog.Error("batch update: tile build failed", "error", err)
+				batchWarnings = append(batchWarnings, "Routing-Tiles fehlgeschlagen: "+err.Error())
 			}
 		}
 	}
 
-	slog.Info("batch update: completed", "patched", len(patchedRegions), "needs_redownload", len(needsRedownload))
-	h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if ctx.Err() != nil {
+		slog.Info("batch update: cancelled during post-processing", "job_id", jobID)
+		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "cancelled")
+		return
+	}
+
+	slog.Info("batch update: completed", "succeeded", len(succeededTargets), "failed", len(failedRegionDetails), "needs_redownload", len(needsRedownload))
+	h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 		MessageCode: "admin.osm.update_all.completed",
 		StatusCode:  "completed",
 		EntityKey:   "osm.update_all",
 		Params: map[string]any{
-			"patched_regions":  len(patchedRegions),
+			"patched_regions":  len(succeededTargets),
 			"needs_redownload": len(needsRedownload),
 			"rebuild_tiles":    rebuildTiles,
 		},
 	})
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	h.DB.CompleteBackgroundJob(bgCtx, jobID, false, strings.Join(batchWarnings, "; "))
 }

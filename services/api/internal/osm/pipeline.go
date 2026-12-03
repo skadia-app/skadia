@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -398,24 +399,15 @@ func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineCon
 		}
 	}
 
-	// PostgreSQL Import-Tuning (connection-level, not ALTER SYSTEM which affects all connections).
-	// Note: osm2pgsql manages its own connections — these settings apply to post-import queries only.
-	maintWorkMemMB := max(min(availableRAMMB()*15/100, 8192), 256)
-
-	importConn, err := p.Pool.Acquire(ctx)
-	if err != nil {
-		slog.Warn("osm import: failed to acquire tuning conn (non-fatal)", "error", err)
-	} else {
-		for _, stmt := range []string{
-			fmt.Sprintf("SET maintenance_work_mem = '%dMB'", maintWorkMemMB),
-			"SET max_parallel_maintenance_workers = 4",
-		} {
-			if _, stmtErr := importConn.Exec(ctx, stmt); stmtErr != nil {
-				slog.Warn("osm import: PG tuning failed (non-fatal)", "stmt", stmt, "error", stmtErr)
-			}
-		}
-		slog.Info("osm import: PG import tuning applied (connection-level)", "maintenance_work_mem_mb", maintWorkMemMB)
-		defer importConn.Release()
+	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (session-scoped
+	// for osm2pgsql's own libpq connections without pinning a pgx pool connection).
+	if shouldInjectPGOptions(p.DBURL) {
+		maintWorkMemMB, maxParallelMaintWorkers := resolveOSMImportPGTuning(ctx, p.Pool)
+		pgOptions := buildOSM2PGSQLPGOptions(getEnvVar(envVars, "PGOPTIONS"), maintWorkMemMB, maxParallelMaintWorkers)
+		envVars = setEnvVar(envVars, "PGOPTIONS", pgOptions)
+		slog.Info("osm import: PGOPTIONS configured for osm2pgsql",
+			"maintenance_work_mem_mb", maintWorkMemMB,
+			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
 	}
 
 	// Dynamischer Cache: Verfügbaren RAM ermitteln und osm2pgsql --cache setzen.
@@ -1107,11 +1099,212 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+type pgTuningInput struct {
+	AvailRAMMB          int64
+	HasSharedBuffers    bool
+	PGSharedBuffersMB   int64
+	HasMaintWorkMem     bool
+	PGMaintWorkMemMB    int64
+	HasMaxParallelMaint bool
+	PGMaxParallelMaint  int
+}
+
+// shouldInjectPGOptions returns false when PGOPTIONS injection is explicitly
+// disabled (e.g. PgBouncer / RDS Proxy deployments that reject startup options)
+// or when dbURL already supplies an explicit options query parameter.
+func shouldInjectPGOptions(dbURL string) bool {
+	if os.Getenv("SKADIA_OSM_DISABLE_PGOPTIONS") == "1" {
+		return false
+	}
+	if u, err := url.Parse(dbURL); err == nil {
+		if u.Query().Has("options") {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveOSMImportPGTuning determines safe per-session PostgreSQL tuning values
+// for osm2pgsql's libpq connections (passed via PGOPTIONS). When the live server's
+// shared_buffers / maintenance_work_mem settings can be inspected, maintenance_work_mem
+// is bounded so concurrent osm2pgsql index-build sessions stay within PostgreSQL's
+// container memory limit.
+func resolveOSMImportPGTuning(ctx context.Context, pool *pgxpool.Pool) (maintWorkMemMB int64, maxParallelMaintWorkers int) {
+	in := pgTuningInput{AvailRAMMB: availableRAMMB()}
+	if pool == nil {
+		return computeOSMImportPGTuning(in)
+	}
+
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	rows, err := pool.Query(queryCtx, `
+		SELECT name, setting, COALESCE(unit, '')
+		FROM pg_settings
+		WHERE name IN ('shared_buffers', 'maintenance_work_mem', 'max_parallel_maintenance_workers')
+	`)
+	if err != nil {
+		slog.Warn("osm import: failed to inspect pg_settings for tuning (using fallback)", "error", err)
+		return computeOSMImportPGTuning(in)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, setting, unit string
+		if scanErr := rows.Scan(&name, &setting, &unit); scanErr != nil {
+			continue
+		}
+		val, parseErr := strconv.ParseInt(setting, 10, 64)
+		if parseErr != nil {
+			continue
+		}
+		switch name {
+		case "shared_buffers":
+			if mb, ok := pgSettingToMB(val, unit); ok {
+				in.HasSharedBuffers = true
+				in.PGSharedBuffersMB = mb
+			}
+		case "maintenance_work_mem":
+			if mb, ok := pgSettingToMB(val, unit); ok {
+				in.HasMaintWorkMem = true
+				in.PGMaintWorkMemMB = mb
+			}
+		case "max_parallel_maintenance_workers":
+			if workers, atoiErr := strconv.Atoi(setting); atoiErr == nil && workers >= 0 && workers <= 1024 {
+				in.HasMaxParallelMaint = true
+				in.PGMaxParallelMaint = workers
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("osm import: pg_settings iteration error (using fallback)", "error", err)
+		return computeOSMImportPGTuning(pgTuningInput{AvailRAMMB: in.AvailRAMMB})
+	}
+	return computeOSMImportPGTuning(in)
+}
+
+func pgSettingToMB(val int64, unit string) (int64, bool) {
+	switch unit {
+	case "B":
+		return val / (1024 * 1024), true
+	case "kB":
+		return val / 1024, true
+	case "8kB":
+		return (val * 8) / 1024, true
+	case "16kB":
+		return (val * 16) / 1024, true
+	case "32kB":
+		return (val * 32) / 1024, true
+	case "MB":
+		return val, true
+	case "GB":
+		return val * 1024, true
+	case "TB":
+		return val * 1024 * 1024, true
+	default:
+		return 0, false
+	}
+}
+
+func computeOSMImportPGTuning(in pgTuningInput) (maintWorkMemMB int64, maxParallelMaintWorkers int) {
+	if in.HasSharedBuffers {
+		// osm2pgsql opens up to ~4 concurrent connections during Stage 2 index
+		// builds. Bound per-session maintenance_work_mem to shared_buffers/6
+		// (capped at 1024MB) so 4 concurrent sessions + shared_buffers stay
+		// safely below Postgres's container mem_limit (e.g. 4GB shared_buffers +
+		// 4*682MB = 6.7GB < 8GB), while never lowering below PostgreSQL's own
+		// configured maintenance_work_mem.
+		sharedMB := max(in.PGSharedBuffersMB, 1)
+		pgCap := max(sharedMB/6, 64)
+		target := min(min(in.AvailRAMMB*10/100, 1024), pgCap)
+		floor := int64(64)
+		if in.HasMaintWorkMem {
+			floor = max(in.PGMaintWorkMemMB, 64)
+		}
+		maintWorkMemMB = max(target, floor)
+
+		// Preserve explicit 0 (operator disabled parallel maintenance workers).
+		if in.HasMaxParallelMaint && in.PGMaxParallelMaint == 0 {
+			return maintWorkMemMB, 0
+		}
+		if sharedMB < 1024 {
+			if in.HasMaxParallelMaint {
+				maxParallelMaintWorkers = min(in.PGMaxParallelMaint, 2)
+			} else {
+				maxParallelMaintWorkers = 2
+			}
+		} else {
+			maxParallelMaintWorkers = max(in.PGMaxParallelMaint, 4)
+		}
+		return maintWorkMemMB, maxParallelMaintWorkers
+	}
+
+	// Conservative fallback when pg_settings cannot be read.
+	maintWorkMemMB = max(min(in.AvailRAMMB*10/100, 512), 128)
+	return maintWorkMemMB, 2
+}
+
+// buildOSM2PGSQLPGOptions prepends Skadia's computed defaults before any
+// operator-supplied PGOPTIONS so operator flags win (PostgreSQL parses -c
+// options left-to-right) and a trailing backslash in existing cannot escape
+// the separator before Skadia's flags.
+func buildOSM2PGSQLPGOptions(existing string, maintWorkMemMB int64, maxParallelMaintWorkers int) string {
+	tuning := fmt.Sprintf("-c maintenance_work_mem=%dMB -c max_parallel_maintenance_workers=%d",
+		maintWorkMemMB, maxParallelMaintWorkers)
+	existing = strings.TrimSpace(existing)
+	if existing == "" {
+		return tuning
+	}
+	return tuning + " " + existing
+}
+
+func getEnvVar(env []string, key string) string {
+	prefix := key + "="
+	for i := len(env) - 1; i >= 0; i-- {
+		if strings.HasPrefix(env[i], prefix) {
+			return strings.TrimPrefix(env[i], prefix)
+		}
+	}
+	return ""
+}
+
+func setEnvVar(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	replaced := false
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			if !replaced {
+				out = append(out, prefix+value)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !replaced {
+		out = append(out, prefix+value)
+	}
+	return out
+}
+
 // ClearRegionData removes all OSM data associated with a specific region.
 // Junction tables (osm_way_regions, osm_route_regions) track ownership — orphaned
 // ways/routes (no remaining region) are cleaned up afterward.
 func (p *Pipeline) ClearRegionData(ctx context.Context, regionID string) error {
-	return clearRegionData(ctx, p.Pool, regionID)
+	tx, err := p.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin clear region transaction: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if err := clearRegionData(ctx, tx, regionID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit clear region transaction: %w", err)
+	}
+	return nil
 }
 
 func clearRegionData(ctx context.Context, q querier, regionID string) error {
@@ -1121,28 +1314,42 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 	// Do this BEFORE deleting junction entries, so we know which IDs to target.
 	// A way is region-exclusive if it belongs ONLY to this region (no other region owns it).
 	// Using TEMP tables to avoid scanning the entire osm_ways/osm_routes tables later.
-	_, _ = q.Exec(ctx, `CREATE TEMP TABLE IF NOT EXISTS _clear_way_ids ON COMMIT DROP AS
+	if _, err := q.Exec(ctx, `DROP TABLE IF EXISTS pg_temp._clear_way_ids`); err != nil {
+		return fmt.Errorf("drop temp _clear_way_ids: %w", err)
+	}
+	if _, err := q.Exec(ctx, `CREATE TEMP TABLE _clear_way_ids ON COMMIT DROP AS
 		SELECT wr.osm_id FROM osm_way_regions wr
 		WHERE wr.region_id = $1
 		  AND NOT EXISTS (
 			SELECT 1 FROM osm_way_regions wr2
 			WHERE wr2.osm_id = wr.osm_id AND wr2.region_id != $1
-		  )`, regionID)
-	_, _ = q.Exec(ctx, `CREATE TEMP TABLE IF NOT EXISTS _clear_route_ids ON COMMIT DROP AS
+		  )`, regionID); err != nil {
+		return fmt.Errorf("clear osm_way_regions: %w", err)
+	}
+	if _, err := q.Exec(ctx, `DROP TABLE IF EXISTS pg_temp._clear_route_ids`); err != nil {
+		return fmt.Errorf("drop temp _clear_route_ids: %w", err)
+	}
+	if _, err := q.Exec(ctx, `CREATE TEMP TABLE _clear_route_ids ON COMMIT DROP AS
 		SELECT rr.osm_id FROM osm_route_regions rr
 		WHERE rr.region_id = $1
 		  AND NOT EXISTS (
 			SELECT 1 FROM osm_route_regions rr2
 			WHERE rr2.osm_id = rr.osm_id AND rr2.region_id != $1
-		  )`, regionID)
+		  )`, regionID); err != nil {
+		return fmt.Errorf("clear osm_route_regions: %w", err)
+	}
 
 	// Step 2: Delete route_way_members for orphaned routes AND orphaned ways.
 	// Must happen BEFORE deleting the routes/ways themselves, using the collected IDs.
 	// Two targeted deletes using pre-collected temp tables — no full table scan.
-	_, _ = q.Exec(ctx, `DELETE FROM osm_route_way_members m
-		WHERE m.route_osm_id IN (SELECT osm_id FROM _clear_route_ids)`)
-	_, _ = q.Exec(ctx, `DELETE FROM osm_route_way_members m
-		WHERE m.way_osm_id IN (SELECT osm_id FROM _clear_way_ids)`)
+	if _, err := q.Exec(ctx, `DELETE FROM osm_route_way_members m
+		WHERE m.route_osm_id IN (SELECT osm_id FROM _clear_route_ids)`); err != nil {
+		return fmt.Errorf("clear osm_route_way_members: %w", err)
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM osm_route_way_members m
+		WHERE m.way_osm_id IN (SELECT osm_id FROM _clear_way_ids)`); err != nil {
+		return fmt.Errorf("clear osm_route_way_members: %w", err)
+	}
 
 	// Step 3: Junction-Tables: Region-Ownership entfernen
 	for _, jt := range []string{"osm_way_regions", "osm_route_regions"} {
@@ -1153,8 +1360,12 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 	}
 
 	// Step 4: Delete orphaned ways/routes using the pre-collected IDs (not full table scan).
-	_, _ = q.Exec(ctx, `DELETE FROM osm_ways w WHERE w.osm_id IN (SELECT osm_id FROM _clear_way_ids)`)
-	_, _ = q.Exec(ctx, `DELETE FROM osm_routes r WHERE r.osm_id IN (SELECT osm_id FROM _clear_route_ids)`)
+	if _, err := q.Exec(ctx, `DELETE FROM osm_ways w WHERE w.osm_id IN (SELECT osm_id FROM _clear_way_ids)`); err != nil {
+		return fmt.Errorf("clear osm_ways: %w", err)
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM osm_routes r WHERE r.osm_id IN (SELECT osm_id FROM _clear_route_ids)`); err != nil {
+		return fmt.Errorf("clear osm_routes: %w", err)
+	}
 
 	// Step 5: Alle Tabellen mit source_region
 	for _, table := range []string{
@@ -1179,7 +1390,19 @@ func clearRegionData(ctx context.Context, q querier, regionID string) error {
 // osm_ways/osm_routes: INSERT + junction table registration.
 // All others: INSERT with source_region.
 func (p *Pipeline) ImportRegionFromStaging(ctx context.Context, stagingSchema, regionID string) error {
-	return importRegionFromStaging(ctx, p.Pool, stagingSchema, regionID)
+	tx, err := p.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin staging import transaction: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if err := importRegionFromStaging(ctx, tx, stagingSchema, regionID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit staging import transaction: %w", err)
+	}
+	return nil
 }
 
 func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regionID string) error {
@@ -1191,9 +1414,10 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	}
 
 	// getStagingColumns returns the intersection of columns in both staging and public schemas.
-	// excludeCols allows excluding auto-generated ID columns that public generates via sequence.
-	// Only osm_ways excludes way_id (router needs sequential IDs for version ordering).
-	// All other tables copy their IDs from staging (deterministic OSM IDs, no routing involvement).
+	// Sequence-backed (nextval) and identity columns on public (e.g. public.osm_pois.id,
+	// public.osm_ways.way_id) are always excluded so PostgreSQL generates fresh PK/sequence values
+	// instead of copying non-unique osm2pgsql staging IDs (e.g. osm_pois type='any' node/way IDs).
+	// excludeCols provides explicit defense-in-depth exclusions (e.g. way_id on osm_ways).
 	getStagingColumns := func(table string, excludeCols ...string) ([]string, error) {
 		rows, err := q.Query(ctx, `
 			SELECT s.column_name
@@ -1202,6 +1426,8 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 			  ON p.table_schema = 'public' AND p.table_name = s.table_name AND p.column_name = s.column_name
 			WHERE s.table_schema = $1 AND s.table_name = $2
 			  AND ($3::text[] IS NULL OR s.column_name != ALL($3))
+			  AND COALESCE(p.column_default, '') NOT LIKE 'nextval(%'
+			  AND p.is_identity = 'NO'
 			ORDER BY s.ordinal_position`, stagingSchema, table, excludeCols)
 		if err != nil {
 			return nil, err
@@ -1221,8 +1447,9 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	// === osm_ways: dynamic columns, ON CONFLICT to enforce unique osm_id ===
 	// Migration 000195 added a UNIQUE constraint on osm_id. Border ways from
 	// multi-region imports are resolved by keeping the latest import (DO UPDATE).
-	// Lua-level duplicates (highway+ferry for same osm_id) are also resolved —
-	// the last row wins, which is acceptable for the rare route=ferry overlap.
+	// DISTINCT ON (osm_id) ... ORDER BY osm_id, ctid DESC collapses any
+	// intra-staging Lua duplicates (e.g. highway+ferry on the same osm_id)
+	// before ON CONFLICT DO UPDATE so PostgreSQL never raises SQLSTATE 21000.
 	wayCols, err := getStagingColumns("osm_ways", "way_id")
 	if err != nil {
 		return fmt.Errorf("get way columns: %w", err)
@@ -1242,7 +1469,9 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_ways (%s, length_m)
-			SELECT %s, ST_Length(geom::geography) FROM %s.osm_ways
+			SELECT DISTINCT ON (osm_id) %s, ST_Length(geom::geography)
+			FROM %s.osm_ways
+			ORDER BY osm_id, ctid DESC
 			ON CONFLICT (osm_id) DO UPDATE SET %s
 		`, colList, colList, stagingSchema, onConflict))
 		if err != nil {
@@ -1252,11 +1481,11 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 		// Junction-Table: Region-Ownership registrieren
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_way_regions (osm_id, region_id)
-			SELECT osm_id, $1 FROM %s.osm_ways
+			SELECT DISTINCT osm_id, $1 FROM %s.osm_ways
 			ON CONFLICT DO NOTHING
 		`, stagingSchema), regionID)
 		if err != nil {
-			return fmt.Errorf("import way_regions: %w", err)
+			return fmt.Errorf("import osm_way_regions: %w", err)
 		}
 	}
 
@@ -1277,40 +1506,57 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 
 		_, err = q.Exec(ctx, fmt.Sprintf(`
 			INSERT INTO public.osm_route_regions (osm_id, region_id)
-			SELECT osm_id, $1 FROM %s.osm_routes
+			SELECT DISTINCT osm_id, $1 FROM %s.osm_routes
 			ON CONFLICT DO NOTHING
 		`, stagingSchema), regionID)
 		if err != nil {
-			return fmt.Errorf("import route_regions: %w", err)
+			return fmt.Errorf("import osm_route_regions: %w", err)
 		}
 	}
 
 	// [C2] osm_route_way_members: clean stale memberships for this region's routes,
 	// then re-insert current memberships from staging.
 	// Routes were just cleared and re-inserted above, so staging contains the authoritative set.
-	_, err = q.Exec(ctx, fmt.Sprintf(`
-		DELETE FROM osm_route_way_members m
-		WHERE m.route_osm_id IN (
-			SELECT osm_id FROM %s.osm_routes
-		)`, stagingSchema))
+	routeMemberCols, err := getStagingColumns("osm_route_way_members")
 	if err != nil {
-		slog.Warn("osm import: stale route_way_members cleanup failed", "error", err)
+		return fmt.Errorf("get osm_route_way_members columns: %w", err)
 	}
+	if len(routeMemberCols) > 0 {
+		var deleteSQL string
+		if len(routeCols) > 0 {
+			deleteSQL = fmt.Sprintf(`
+				DELETE FROM osm_route_way_members m
+				WHERE m.route_osm_id IN (
+					SELECT osm_id FROM %s.osm_routes
+					UNION
+					SELECT route_osm_id FROM %s.osm_route_way_members
+				)`, stagingSchema, stagingSchema)
+		} else {
+			deleteSQL = fmt.Sprintf(`
+				DELETE FROM osm_route_way_members m
+				WHERE m.route_osm_id IN (
+					SELECT DISTINCT route_osm_id FROM %s.osm_route_way_members
+				)`, stagingSchema)
+		}
+		if _, err := q.Exec(ctx, deleteSQL); err != nil {
+			return fmt.Errorf("clear osm_route_way_members: %w", err)
+		}
 
-	// Plain INSERT with DISTINCT — the C2-DELETE above already removed all
-	// memberships for routes in this staging set, so no cross-region dedup needed.
-	// DISTINCT guards against staging-internal duplicates (osm2pgsql can produce
-	// duplicate relation members for forward+backward traversal of the same way).
-	// DO NOT use ON CONFLICT — there is no unique constraint (by design: border
-	// regions with different data dates produce legitimate duplicate tuples that
-	// are resolved by "newest import wins" via the C2-DELETE-then-INSERT pattern).
-	// DO NOT use WHERE NOT EXISTS — causes sequential scans on 50M+ row table (9h hang).
-	_, err = q.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO public.osm_route_way_members (route_osm_id, way_osm_id, source)
-		SELECT DISTINCT s.route_osm_id, s.way_osm_id, s.source FROM %s.osm_route_way_members s
-	`, stagingSchema))
-	if err != nil {
-		slog.Warn("osm import: route_way_members staging insert failed", "error", err)
+		// Plain INSERT with DISTINCT — the C2-DELETE above already removed all
+		// memberships for routes in this staging set, so no cross-region dedup needed.
+		// DISTINCT guards against staging-internal duplicates (osm2pgsql can produce
+		// duplicate relation members for forward+backward traversal of the same way).
+		// DO NOT use ON CONFLICT — there is no unique constraint (by design: border
+		// regions with different data dates produce legitimate duplicate tuples that
+		// are resolved by "newest import wins" via the C2-DELETE-then-INSERT pattern).
+		// DO NOT use WHERE NOT EXISTS — causes sequential scans on 50M+ row table (9h hang).
+		rmColList := strings.Join(routeMemberCols, ", ")
+		if _, err := q.Exec(ctx, fmt.Sprintf(`
+			INSERT INTO public.osm_route_way_members (%s)
+			SELECT DISTINCT %s FROM %s.osm_route_way_members
+		`, rmColList, rmColList, stagingSchema)); err != nil {
+			return fmt.Errorf("import osm_route_way_members: %w", err)
+		}
 	}
 
 	// === All other tables: dynamic columns + source_region ===
@@ -1322,18 +1568,16 @@ func importRegionFromStaging(ctx context.Context, q querier, stagingSchema, regi
 	for _, table := range otherTables {
 		cols, err := getStagingColumns(table)
 		if err != nil {
-			slog.Warn("osm import: get columns failed", "table", table, "error", err)
-			continue
+			return fmt.Errorf("get %s columns: %w", table, err)
 		}
 		if len(cols) == 0 {
 			continue
 		}
 		cl := strings.Join(cols, ", ")
-		_, err = q.Exec(ctx, fmt.Sprintf(
+		if _, err := q.Exec(ctx, fmt.Sprintf(
 			"INSERT INTO public.%s (%s, source_region) SELECT %s, $1 FROM %s.%s",
-			table, cl, cl, stagingSchema, table), regionID)
-		if err != nil {
-			slog.Warn("osm import: staging insert failed", "table", table, "error", err)
+			table, cl, cl, stagingSchema, table), regionID); err != nil {
+			return fmt.Errorf("import %s: %w", table, err)
 		}
 	}
 
@@ -1548,21 +1792,16 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		}
 	}
 
-	// PostgreSQL Import-Tuning (connection-level, not ALTER SYSTEM which affects all connections).
-	maintWorkMemMB := max(min(availableRAMMB()*15/100, 8192), 256)
-	regionImportConn, err := p.Pool.Acquire(ctx)
-	if err != nil {
-		slog.Warn("osm import: failed to acquire tuning conn (non-fatal)", "error", err)
-	} else {
-		for _, stmt := range []string{
-			fmt.Sprintf("SET maintenance_work_mem = '%dMB'", maintWorkMemMB),
-			"SET max_parallel_maintenance_workers = 4",
-		} {
-			if _, stmtErr := regionImportConn.Exec(ctx, stmt); stmtErr != nil {
-				slog.Warn("osm import: PG tuning failed (non-fatal)", "stmt", stmt, "error", stmtErr)
-			}
-		}
-		defer regionImportConn.Release()
+	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (applies to
+	// osm2pgsql's own libpq sessions without pinning an unused pgx pool connection).
+	if shouldInjectPGOptions(p.DBURL) {
+		maintWorkMemMB, maxParallelMaintWorkers := resolveOSMImportPGTuning(ctx, p.Pool)
+		pgOptions := buildOSM2PGSQLPGOptions(getEnvVar(envVars, "PGOPTIONS"), maintWorkMemMB, maxParallelMaintWorkers)
+		envVars = setEnvVar(envVars, "PGOPTIONS", pgOptions)
+		slog.Info("osm import: PGOPTIONS configured for osm2pgsql",
+			"region", regionID,
+			"maintenance_work_mem_mb", maintWorkMemMB,
+			"max_parallel_maintenance_workers", maxParallelMaintWorkers)
 	}
 
 	// Dynamic cache

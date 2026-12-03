@@ -752,7 +752,13 @@ func (db *DB) GetLiftCandidates(ctx context.Context, activityID, userID string, 
 		JOIN activities a ON a.id = alc.activity_id
 		LEFT JOIN segment_efforts se ON se.id = alc.segment_effort_id
 		LEFT JOIN segments s ON s.id = se.segment_id
-		LEFT JOIN osm_lifts ol ON ol.osm_id = s.osm_lift_id
+		LEFT JOIN LATERAL (
+			SELECT name, aerialway
+			FROM osm_lifts
+			WHERE osm_id = s.osm_lift_id
+			ORDER BY (name IS NULL), (aerialway IS NULL), ST_Length(geom) DESC, COALESCE(source_region, '')
+			LIMIT 1
+		) ol ON true
 		WHERE alc.activity_id = $1 AND a.user_id = $2
 	`
 	args := []any{activityID, userID}
