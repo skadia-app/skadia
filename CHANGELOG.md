@@ -4,6 +4,18 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-03
+
+### Added
+
+- Windows 11 / Docker Desktop setup compatibility and Quick Start documentation: `scripts/lib/secure_env.sh` downgrades non-POSIX `0600` mode verification to a single warning under Git Bash (`MINGW*`/`MSYS*`/`CYGWIN*`) while preserving strict Linux/macOS enforcement, `scripts/setup.sh` and `scripts/init-garage.sh` strip `\r` from `openssl rand` secret generation, `scripts/setup.sh` sets `SKADIA_CONTAINER_USER=0:0` for Docker Desktop Windows bind mounts, detects Windows filesystems via `df -T` (allowing NTFS/ReFS with a WSL2 durability recommendation while rejecting FAT32/exFAT), and `README.md` documents WSL2, Git Bash, Hyper-V, and `.wslconfig` memory reclaim guidance (#113).
+
+### Fixed
+
+- Delayed `martin` startup in `docker-compose.yml` until `api` reports healthy (`/readyz`), preventing fresh installations from starting Martin before initial PostGIS/MVT migrations complete (#113).
+
+---
+
 ## 2026-12-02
 
 ### Added

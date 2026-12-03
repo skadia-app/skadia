@@ -276,6 +276,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      api:
+        condition: service_healthy
 
   brouter:
     image: ghcr.io/abrensch/brouter:v1.7.8
