@@ -1170,8 +1170,10 @@ func resolveOSMImportPGTuning(ctx context.Context, pool *pgxpool.Pool) (maintWor
 				in.PGMaintWorkMemMB = mb
 			}
 		case "max_parallel_maintenance_workers":
-			in.HasMaxParallelMaint = true
-			in.PGMaxParallelMaint = int(val)
+			if workers, atoiErr := strconv.Atoi(setting); atoiErr == nil && workers >= 0 && workers <= 1024 {
+				in.HasMaxParallelMaint = true
+				in.PGMaxParallelMaint = workers
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
