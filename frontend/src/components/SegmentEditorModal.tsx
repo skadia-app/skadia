@@ -294,19 +294,23 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => { trackPointsRef.current = trackPoints }, [trackPoints])
 
   const { base } = useMapLayers()
+  const supportedBase = useMemo(
+    () => base.filter((l) => l.source_kind !== 'protomaps_offline'),
+    [base],
+  )
   const { data: caps } = useCapabilities()
   const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
   const [mapStyle, setMapStyle] = useState<string>('osm')
 
-  // Sync styleKey to DB reality: if the persisted key is no longer in base
-  // (admin disabled it), fall back to base[0].
+  // Sync styleKey to DB reality: if the persisted key is no longer in supportedBase
+  // (admin disabled it or it is protomaps_offline), fall back to supportedBase[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find((l) => l.key === mapStyle)) {
-      setMapStyle(base[0].key)
+    if (supportedBase.length > 0 && !supportedBase.find((l) => l.key === mapStyle)) {
+      setMapStyle(supportedBase[0].key)
     }
-  }, [base, mapStyle])
+  }, [supportedBase, mapStyle])
 
-  const selectedBaseLayer = base.find((l) => l.key === mapStyle) ?? base[0]
+  const selectedBaseLayer = supportedBase.find((l) => l.key === mapStyle) ?? supportedBase[0]
   const [heatmapOn, setHeatmapOn] = useState(false)
 
   // ── styleVersion: bumped by persistent style.load handler (A4) ───────────
@@ -555,7 +559,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     const initialCenter: [number, number] =
       pts && pts.length > 0 ? [pts[0].lng, pts[0].lat] : [11.0, 48.0]
 
-    const initLayer = base.find((l) => l.key === mapStyle) ?? base[0]
+    const initLayer = supportedBase.find((l) => l.key === mapStyle) ?? supportedBase[0]
     const initStyle = initLayer ? buildLayerStyle(initLayer, caps ?? {}) : null
     if (!initStyle) return
 
@@ -693,9 +697,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       map.remove()
       mapRef.current = null
     }
-    // base[0]?.key triggers init once layers arrive; mapRef.current guard prevents re-init.
+    // supportedBase[0]?.key triggers init once layers arrive; mapRef.current guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base[0]?.key])
+  }, [supportedBase[0]?.key])
 
   // ── Map style switch (A4) ──────────────────────────────────────────────────
   // When mapStyle changes, save camera position then call setStyle().
@@ -744,6 +748,18 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       }
     }
 
+    // Draw-mode: setStyle() wipes mapbox-gl-draw sources/layers without
+    // re-firing map 'load', so re-attach the control and restore features.
+    if (mode === 'draw' && drawRef.current && !map.getSource('mapbox-gl-draw-cold')) {
+      const draw = drawRef.current
+      const existingFeatures = draw.getAll()
+      try { map.removeControl(draw as unknown as maplibregl.IControl) } catch { /* ignore */ }
+      map.addControl(draw as unknown as maplibregl.IControl)
+      if (existingFeatures.features.length > 0) {
+        draw.set(existingFeatures)
+      }
+    }
+
     // Re-add heatmap layers if active
     if (heatmapOn && currentUserId) {
       addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor())
@@ -754,19 +770,19 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // ── Heatmap toggle useEffect ──────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
+    if (!map || styleVersion === 0) return
     if (heatmapOn && currentUserId) {
       addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor())
     } else {
       removeHeatmapLayers(map)
     }
-  }, [heatmapOn, currentUserId])
+  }, [heatmapOn, currentUserId, styleVersion])
 
   // ── Track-mode: segment preview layer ────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
     if (!map || mode !== 'track') return
-    if (!map.isStyleLoaded()) return
+    if (styleVersion === 0) return
     // No orange sub-segment when hasUserSelection is false (e.g. after Reset).
     if (!hasUserSelection) {
       const src = map.getSource('segment-preview') as maplibregl.GeoJSONSource | undefined
@@ -806,7 +822,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => {
     const map = mapRef.current
     if (!map || mode !== 'track') return
-    if (!map.isStyleLoaded()) return
+    if (styleVersion === 0) return
 
     const emptyGeoJSON: GeoJSON.Feature = {
       type: 'Feature',
@@ -852,7 +868,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => {
     const map = mapRef.current
     if (!map || mode !== 'lap' || lapCrossings.length < 2) return
-    if (!map.isStyleLoaded()) return
+    if (styleVersion === 0) return
 
     // Remove old lap layers (only up to the count added in the previous render).
     const existingLayers = map.getStyle()?.layers ?? []
@@ -893,7 +909,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     }
     // Record how many sources were added so cleanup is exact on the next render.
     prevLapSegCountRef.current = lapCrossings.length - 1
-  }, [mode, lapCrossings, trackPoints])
+  }, [mode, lapCrossings, trackPoints, styleVersion])
 
   // ── Click-to-place: lat-corrected nearest-point (track) ──────────────────
   useEffect(() => {
@@ -990,7 +1006,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => {
     if (mode !== 'checkpoint') return
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
+    if (!map || styleVersion === 0) return
     const sourceID = 'checkpoint-controls'
     const lineID = 'checkpoint-display-line'
     const radiusID = 'checkpoint-control-radii'
@@ -1043,7 +1059,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         type: 'symbol',
         source: sourceID,
         filter: ['==', ['get', 'kind'], 'control'],
-        layout: { 'text-field': ['get', 'label'], 'text-size': 11 },
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 11,
+        },
         paint: { 'text-color': '#111827' },
       })
     }
@@ -1290,7 +1310,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
         {/* B1 — Map-Style toggles: genuine segmented control */}
         <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
-          {base.filter((l) => l.source_kind === 'raster_tiles').map((l) => (
+          {supportedBase.map((l) => (
             <button
               key={l.key}
               type="button"

@@ -5,6 +5,7 @@ import {
   featureAvailable,
   featureConfigured,
   featureReason,
+  isFeatureUnavailableError,
   legacyCapability,
   storageBackend,
   storageMode,
@@ -69,5 +70,16 @@ describe('deploymentCapabilities', () => {
     expect(validateCapabilityKey('route_suggestion')).toBe(true)
     expect(validateCapabilityKey('route-suggestion')).toBe(false)
     expect(validateCapabilityKey('RouteSuggestion')).toBe(false)
+  })
+
+  it('detects structured 503 feature_unavailable errors without matching generic 503s', () => {
+    expect(isFeatureUnavailableError({ status: 503, json: { code: 'feature_unavailable' } })).toBe(true)
+    expect(isFeatureUnavailableError({ status: 503, json: { error_code: 'feature_unavailable' } })).toBe(true)
+    expect(isFeatureUnavailableError({ status: 503, body: '<html>503 Bad Gateway</html>' })).toBe(false)
+    expect(isFeatureUnavailableError({ status: 503, json: { code: 'upstream_timeout' } })).toBe(false)
+    expect(isFeatureUnavailableError({ status: 500, json: { code: 'feature_unavailable' } })).toBe(false)
+    expect(isFeatureUnavailableError(new Error('network'))).toBe(false)
+    expect(isFeatureUnavailableError(null)).toBe(false)
+    expect(isFeatureUnavailableError('feature_unavailable')).toBe(false)
   })
 })

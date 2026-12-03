@@ -2049,6 +2049,7 @@ export default function MapPage() {
       source: 'custom-markers',
       layout: {
         'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
         'text-size': 11,
         'text-offset': [0, 1.5],
         'text-anchor': 'top',
@@ -2884,7 +2885,7 @@ export default function MapPage() {
             'icon-size': 0.8,
             'icon-allow-overlap': false,
             'text-field': ['get', 'name'] as maplibregl.ExpressionSpecification,
-            'text-font': ['Open Sans Regular'],
+            'text-font': ['Noto Sans Regular'],
             'text-size': 11,
             'text-offset': [0, 1.2],
             'text-anchor': 'top',

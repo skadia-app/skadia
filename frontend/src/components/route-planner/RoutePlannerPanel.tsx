@@ -7,6 +7,8 @@ import { useModal } from '@/lib/modal'
 import type { ProfileConfig } from '@/lib/routingProfiles'
 import { getProfileDefaults, cacheServerDefaults } from '@/lib/routingProfiles'
 import { getProfileDefaults as fetchProfileDefaults } from '@/api/routes'
+import { isFeatureUnavailableError } from '@/lib/deploymentCapabilities'
+import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import { fmtDurationMin } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import ProfileEditor from './ProfileEditor'
@@ -375,7 +377,17 @@ export default function RoutePlannerPanel({
       cacheServerDefaults(profileName, resp)
       const fresh = getProfileDefaults(profileName)
       if (fresh) onProfileChange(fresh)
-    } catch {
+    } catch (err) {
+      if (isFeatureUnavailableError(err)) {
+        void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
+        addToast({
+          type: 'info',
+          title: t('routePlanner.hook.badRouterUnavailable'),
+          message: t('routePlanner.panel.profileLoadFailedMessage', { profile: profileName }),
+          duration: 5000,
+        })
+        return
+      }
       addToast({
         type: 'error',
         title: t('routePlanner.panel.resetFailed'),
@@ -404,7 +416,17 @@ export default function RoutePlannerPanel({
       cacheServerDefaults(p.base_profile, resp)
       const fresh = getProfileDefaults(p.base_profile)
       if (fresh) onProfileChange(fresh)
-    } catch {
+    } catch (err) {
+      if (isFeatureUnavailableError(err)) {
+        void queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
+        addToast({
+          type: 'info',
+          title: t('routePlanner.hook.badRouterUnavailable'),
+          message: t('routePlanner.panel.profileLoadFailedMessage', { profile: p.base_profile }),
+          duration: 5000,
+        })
+        return
+      }
       addToast({
         type: 'error',
         title: t('routePlanner.panel.profileLoadFailed'),

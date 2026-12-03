@@ -627,7 +627,7 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
   // ── Heatmap effect ────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
+    if (!map || styleVersion === 0) return
     removeHeatmapLayers(map)
     if (showHeatmap && userId) {
       addHeatmapLayers(map, buildHeatmapTileUrl(userId), heatmapColor, 'track-line')

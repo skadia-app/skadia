@@ -84,3 +84,15 @@ export function storageMode(caps: Capabilities | null | undefined): string {
 export function storageBackend(caps: Capabilities | null | undefined): string {
   return typeof caps?.storage_backend === 'string' ? caps.storage_backend : 'local'
 }
+
+/**
+ * Returns true when an API error is a structured 503 `feature_unavailable`
+ * response from a capability-gated backend endpoint.
+ */
+export function isFeatureUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const candidate = err as { status?: unknown; json?: Record<string, unknown> }
+  if (candidate.status !== 503) return false
+  const code = candidate.json?.code ?? candidate.json?.error_code
+  return code === 'feature_unavailable'
+}
