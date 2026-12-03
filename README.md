@@ -92,8 +92,8 @@ Open `http://localhost:8080`.
 
 - **First build:** Because prebuilt container images are not yet published, the initial `--build` compiles the React frontend and Go API binary locally (plus geospatial tools, and PyTorch if `ml` is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
 - **Setup & runtime:** `./scripts/setup.sh` initializes `.env` (do not copy `.env.example` directly), detects Podman or Docker, generates secrets, and lets you choose between the `core` and `full` profiles. `./scripts/compose.sh` runs Compose with the configured runtime.
-- **Memory defaults:** On smaller hosts (for example 4 to 8 GiB RAM), lower `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` in `.env` after `./scripts/setup.sh` and before starting the stack. See [Resource Usage](#resource-usage).
-- **Network binding:** Port `8080` binds to `127.0.0.1` by default. For LAN or internet access, select server mode during `./scripts/setup.sh` (enables the Traefik `proxy` profile) or place an external reverse proxy in front of Skadia.
+- **Memory defaults:** `./scripts/setup.sh` detects available container-runtime or host RAM and writes matching `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` defaults to `.env` (capped conservatively for the `core` profile). You can still tune those values manually in `.env` at any time. See [Resource Usage](#resource-usage).
+- **Network binding:** Port `8080` binds to `127.0.0.1` by default; if port `8080` is already in use during interactive `./scripts/setup.sh`, the wizard offers a free fallback port and updates `SKADIA_APP_PORT`, `APP_URL`, and `FRONTEND_URL` together. For LAN or internet access, select server mode during `./scripts/setup.sh` (enables the Traefik `proxy` profile) or place an external reverse proxy in front of Skadia.
 - **First account:** The first registered account becomes the administrator unless `BOOTSTRAP_ADMIN_USER` is set in `.env`.
 
 #### Windows 11 / Docker Desktop Notes
@@ -144,7 +144,7 @@ Configured via `COMPOSE_PROFILES` in `.env` (managed by `scripts/setup.sh`):
 
 CPU, memory, and disk requirements depend heavily on which profiles and geodata regions you enable:
 
-- **Default tuning:** `docker-compose.yml` ships with generous defaults for an SSD/NVMe server (for example `POSTGRES_SHARED_BUFFERS=4GB` and `POSTGRES_MEM_LIMIT=8g`). On smaller hosts, lower those values in `.env` before starting.
+- **Default tuning:** `./scripts/setup.sh` automatically selects `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` tiers based on detected container-runtime or host RAM (with conservative limits for `core`), while `docker-compose.yml` keeps `4GB` / `8g` as fallback defaults when run without `setup.sh`. Existing custom values in `.env` are preserved across setup re-runs.
 - **Resource-intensive workloads:** Large local OpenStreetMap and DEM imports, local routing graph builds, and the optional `ml` and `llm` profiles use significantly more RAM, CPU, and disk space. CPU-only ML works without CUDA, and storage scales with imported map regions, elevation rasters, and media volume.
 - **Multi-user scaling:** Larger multi-user or multi-replica deployments require shared storage or S3, tuned PostgreSQL settings, and workload-appropriate worker sizing.
 
