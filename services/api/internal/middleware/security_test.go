@@ -134,3 +134,19 @@ func TestSecurityHeaders_HSTSEnabledOnHTTPS(t *testing.T) {
 		t.Errorf("expected HSTS header when isHTTPS=true, got %q", got)
 	}
 }
+
+// Raster tile servers block browser tile requests without a Referer header.
+// The document policy must therefore send at least the origin cross-origin,
+// while never exposing paths or query strings to third parties.
+func TestSecurityHeaders_ReferrerPolicySendsOriginOnlyCrossOrigin(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/map", nil)
+
+	SecurityHeaders(false)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})).ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+		t.Errorf("Referrer-Policy = %q, want %q", got, "strict-origin-when-cross-origin")
+	}
+}
