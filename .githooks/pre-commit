@@ -99,7 +99,8 @@ done
 # decrease. Only runs when .ts/.tsx files under frontend/ are staged. Runs
 # before the heavier secret/PII scans so a TS regression aborts early.
 # ----------------------------------------------------------------------------
-if git diff --cached --name-only --diff-filter=ACMR | grep -qE '^frontend/.*\.(ts|tsx)$'; then
+STAGED_NAMES_FOR_TSC="$(git diff --cached --name-only --diff-filter=ACMR)"
+if grep -qE '^frontend/.*\.(ts|tsx)$' <<<"$STAGED_NAMES_FOR_TSC"; then
     REPO_ROOT_FOR_TSC="$(git rev-parse --show-toplevel)"
     BASELINE_FILE="$REPO_ROOT_FOR_TSC/frontend/.tsc-baseline"
     TSC_BIN="$REPO_ROOT_FOR_TSC/frontend/node_modules/.bin/tsc"

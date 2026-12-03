@@ -47,15 +47,15 @@ TEST_OR_FIXTURE_PATH_RE='(^|/)(testdata|fixtures?)/|_test\.(go|ts|tsx|js|jsx)$|(
 
 is_internal_doc_text_path() {
     local path="$1"
-    printf '%s\n' "$path" | grep -Eq "$INTERNAL_DOC_TEXT_PATH_RE"
+    grep -Eq "$INTERNAL_DOC_TEXT_PATH_RE" <<<"$path"
 }
 
 is_public_wording_text_path() {
     local path="$1"
-    if printf '%s\n' "$path" | grep -Eq "$PUBLIC_WORDING_TEXT_PATH_RE"; then
+    if grep -Eq "$PUBLIC_WORDING_TEXT_PATH_RE" <<<"$path"; then
         return 0
     fi
-    if printf '%s\n' "$path" | grep -Eq "$PUBLIC_DOC_TEXT_PATH_RE" \
+    if grep -Eq "$PUBLIC_DOC_TEXT_PATH_RE" <<<"$path" \
         && ! is_internal_doc_text_path "$path"; then
         return 0
     fi
@@ -64,25 +64,25 @@ is_public_wording_text_path() {
 
 is_privacy_text_path() {
     local path="$1"
-    printf '%s\n' "$path" | grep -Eq "$PUBLIC_PRIVACY_TEXT_PATH_RE|$PUBLIC_DOC_TEXT_PATH_RE|$INTERNAL_DOC_TEXT_PATH_RE"
+    grep -Eq "$PUBLIC_PRIVACY_TEXT_PATH_RE|$PUBLIC_DOC_TEXT_PATH_RE|$INTERNAL_DOC_TEXT_PATH_RE" <<<"$path"
 }
 
 is_guard_fixture_path() {
     local path="$1"
-    printf '%s\n' "$path" | grep -Eq "$GUARD_FIXTURE_PATH_RE"
+    grep -Eq "$GUARD_FIXTURE_PATH_RE" <<<"$path"
 }
 
 is_test_or_fixture_path() {
     local path="$1"
-    printf '%s\n' "$path" | grep -Eq "$TEST_OR_FIXTURE_PATH_RE"
+    grep -Eq "$TEST_OR_FIXTURE_PATH_RE" <<<"$path"
 }
 
 is_allowed_public_doc_provenance_metadata() {
     local path="$1"
     local text="$2"
 
-    printf '%s\n' "$path" | grep -Eq '^docs/documentation/.*\.(md|mdx)$' || return 1
-    printf '%s\n' "$text" | grep -Eq '^\*(Created|Last updated):[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}([[:space:]]+\([A-Za-z0-9_. -]+\))?\*$'
+    grep -Eq '^docs/documentation/.*\.(md|mdx)$' <<<"$path" || return 1
+    grep -Eq '^\*(Created|Last updated):[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}([[:space:]]+\([A-Za-z0-9_. -]+\))?\*$' <<<"$text"
 }
 
 has_blocking_sensitive_filename() {
@@ -95,7 +95,7 @@ has_blocking_sensitive_filename() {
         *.*) ;;
         *) return 1 ;;
     esac
-    if ! printf '%s\n' "$text" | grep -Eiq '\.(fit|gpx|tcx|kml|kmz|zip|tar|tgz|7z|xlsx|xls|docx|pdf|png|jpe?g|heic|avif)([^[:alnum:]_-]|$)'; then
+    if ! grep -Eiq '\.(fit|gpx|tcx|kml|kmz|zip|tar|tgz|7z|xlsx|xls|docx|pdf|png|jpe?g|heic|avif)([^[:alnum:]_-]|$)' <<<"$text"; then
         return 1
     fi
 
@@ -124,7 +124,7 @@ has_blocking_sensitive_filename() {
         token=$(printf '%s\n' "$token" | sed -E 's/^[^[:alnum:]_.-]+//; s/[^[:alnum:]_-]+$//')
         [ -n "$token" ] || continue
         saw=true
-        if ! printf '%s\n' "$token" | grep -Eiq "$SYNTHETIC_FILENAME_TOKEN_RE"; then
+        if ! grep -Eiq "$SYNTHETIC_FILENAME_TOKEN_RE" <<<"$token"; then
             return 0
         fi
     done < <(printf '%s\n' "$text" | grep -Eoi "$SENSITIVE_FILENAME_TOKEN_RE")
@@ -146,7 +146,7 @@ validate_private_patterns_file() {
 
     while IFS= read -r pattern; do
         [ -z "$pattern" ] && continue
-        printf 'x\n' | grep -Eq "$pattern" >/dev/null 2>&1
+        grep -Eq "$pattern" <<<'x' >/dev/null 2>&1
         status=$?
         if [ "$status" -eq 2 ]; then
             echo "public-content-guard: invalid regex in $file: $pattern" >&2
@@ -180,14 +180,14 @@ scan_line() {
         case "$text" in
             *"/var/home/"*|*"/home/"*|*"/Users/"*|*"\\Users\\"*)
                 local_private_text="$(printf '%s\n' "$text" | sed -E 's#/home/postgres(/|$)# #g')"
-                if printf '%s\n' "$local_private_text" | grep -Eq "$LOCAL_PRIVATE_RE"; then
+                if grep -Eq "$LOCAL_PRIVATE_RE" <<<"$local_private_text"; then
                     WARNINGS+=("local/private detail in ${path}:${line_no}: ${text}")
                 fi
                 ;;
         esac
 
         if [ -f "$PRIVATE_PATTERNS_FILE" ]; then
-            if printf '%s\n' "$text" | grep -Eq -f <(awk 'NF && $0 !~ /^[[:space:]]*#/ {print}' "$PRIVATE_PATTERNS_FILE"); then
+            if grep -Eq -f <(awk 'NF && $0 !~ /^[[:space:]]*#/ {print}' "$PRIVATE_PATTERNS_FILE") <<<"$text"; then
                 WARNINGS+=("local private pattern in ${path}:${line_no}: ${text}")
             fi
         fi

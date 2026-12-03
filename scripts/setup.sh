@@ -406,7 +406,7 @@ case "$OS" in
     Linux)
         if grep -qi microsoft /proc/version 2>/dev/null; then
             info "WSL2 detected."
-            if echo "$PROJECT_ROOT" | grep -qE '^/mnt/[A-Za-z]/'; then
+            if grep -qE '^/mnt/[A-Za-z]/' <<<"$PROJECT_ROOT"; then
                 warn "Your project is on the Windows filesystem (/mnt/<drive>/)."
                 warn "Move your project to the Linux filesystem for acceptable I/O performance."
                 warn "Recommended: mv '$PROJECT_ROOT' ~/skadia && cd ~/skadia"
@@ -690,7 +690,8 @@ check_nocow() {
     if ! command -v lsattr &>/dev/null; then return 2; fi
     local attrs
     attrs=$(lsattr -d "$path" 2>/dev/null) || return 2
-    echo "$attrs" | grep -q "C" && return 0 || return 1
+    # Match only the attribute field; the path after it may contain a "C".
+    [[ "${attrs%%[[:space:]]*}" == *C* ]] && return 0 || return 1
 }
 
 set_nocow() {
@@ -702,7 +703,9 @@ set_nocow() {
 
 db_dir_has_existing_files() {
     local path="$1"
-    find "$path" -mindepth 1 -maxdepth 3 2>/dev/null | grep -q .
+    local entries
+    entries="$(find "$path" -mindepth 1 -maxdepth 3 2>/dev/null || true)"
+    [[ -n "$entries" ]]
 }
 
 print_btrfs_existing_data_migration_hint() {
@@ -1750,9 +1753,13 @@ case "$_app_port" in
 esac
 
 _port_ok=true
+# Capture listener tables once: piping into grep -q under pipefail can
+# report a busy port as free when the producer gets SIGPIPE.
+_listeners_ss="$(ss -tlnp 2>/dev/null || true)"
+_listeners_netstat="$(netstat -tlnp 2>/dev/null || true)"
 for port in "${_ports_to_check[@]}"; do
-    if ss -tlnp 2>/dev/null | grep -q ":$port " || \
-       netstat -tlnp 2>/dev/null | grep -q ":$port " 2>/dev/null; then
+    if grep -q ":$port " <<<"$_listeners_ss" || \
+       grep -q ":$port " <<<"$_listeners_netstat"; then
         warn "Port $port is already in use — Skadia may not start correctly."
         _port_ok=false
     fi

@@ -48,7 +48,7 @@ validate_private_patterns_file() {
 
     while IFS= read -r pattern; do
         [ -z "$pattern" ] && continue
-        printf 'x\n' | grep -Eq "$pattern" >/dev/null 2>&1
+        grep -Eq "$pattern" <<<'x' >/dev/null 2>&1
         status=$?
         if [ "$status" -eq 2 ]; then
             echo "commit-msg: invalid regex in $file: $pattern" >&2
