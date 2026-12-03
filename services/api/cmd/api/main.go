@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -447,6 +448,12 @@ func main() {
 		slog.Error("failed to run migrations", "error", err)
 		os.Exit(1)
 	}
+	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
+		slog.Error("failed to reconcile dev auth user", "error", err)
+		os.Exit(1)
+	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
+		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
+	}
 	courseEligibilityProjectionReady := &atomic.Bool{}
 	if cfg.ReadonlyDatabaseURL != "" {
 		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
@@ -496,28 +503,21 @@ func main() {
 		if cfg.BootstrapAdminPassword == "" {
 			slog.Error("BOOTSTRAP_ADMIN_USER is set but BOOTSTRAP_ADMIN_PASSWORD is empty — refusing to create admin with empty password")
 		} else {
-			var userCount int
-			if err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&userCount); err != nil {
-				slog.Error("bootstrap admin: count users failed", "error", err)
-			} else if userCount == 0 {
-				hash, err := argon2id.CreateHash(cfg.BootstrapAdminPassword, auth.GetArgon2Params())
-				if err != nil {
-					slog.Error("bootstrap admin: hash password failed", "error", err)
-				} else {
-					var newUserID string
-					err := db.Pool.QueryRow(ctx, `INSERT INTO users (id, username, password_hash, is_admin, is_active, email_verified, created_at)
-						VALUES (gen_random_uuid(), $1, $2, true, true, true, now()) RETURNING id`,
-						cfg.BootstrapAdminUser, hash).Scan(&newUserID)
-					if err != nil {
-						slog.Error("bootstrap admin: create user failed", "error", err)
-					} else {
-						slog.Info("bootstrap admin created", "username", cfg.BootstrapAdminUser, "user_id", newUserID)
-						go db.LogAuthEvent(ctx, newUserID, "bootstrap_admin_created", "127.0.0.1", "setup.sh",
-							map[string]string{"username": cfg.BootstrapAdminUser})
-					}
-				}
+			email, username := database.ResolveBootstrapAdminIdentity(cfg.BootstrapAdminUser)
+			hash, err := argon2id.CreateHash(cfg.BootstrapAdminPassword, auth.GetArgon2Params())
+			if err != nil {
+				slog.Error("bootstrap admin: hash password failed", "error", err)
 			} else {
-				slog.Warn("BOOTSTRAP_ADMIN_USER is set but users already exist — remove BOOTSTRAP_ADMIN_PASSWORD from .env")
+				created, err := db.CreateBootstrapAdminSeeded(ctx, email, username, hash, net.ParseIP("127.0.0.1"), automation.EnsureSystemArtifactsTx)
+				if err != nil {
+					slog.Error("bootstrap admin: create user failed", "error", err)
+				} else if created == nil {
+					slog.Warn("BOOTSTRAP_ADMIN_USER is set but users already exist — remove BOOTSTRAP_ADMIN_PASSWORD from .env")
+				} else {
+					slog.Info("bootstrap admin created", "username", created.Username, "email", created.Email, "user_id", created.ID)
+					go db.LogAuthEvent(ctx, created.ID, "bootstrap_admin_created", "127.0.0.1", "setup.sh",
+						map[string]string{"username": created.Username})
+				}
 			}
 		}
 		slog.Warn("SECURITY: BOOTSTRAP_ADMIN_PASSWORD is still set in .env — remove it for security")

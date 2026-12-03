@@ -16,6 +16,7 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
+  const [registrationStatus, setRegistrationStatus] = useState<string | null>(null)
   const [config, setConfig] = useState<AuthConfig | null>(null)
 
   useEffect(() => {
@@ -49,7 +50,8 @@ export default function RegisterPage() {
 
     setLoading(true)
     try {
-      await register(email, username, password)
+      const res = await register(email, username, password)
+      setRegistrationStatus(res.status)
       setSuccess(true)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'registration_failed'
@@ -60,6 +62,7 @@ export default function RegisterPage() {
   }
 
   if (success) {
+    const isBootstrapAdmin = registrationStatus === 'admin_created'
     return (
       <div className="min-h-screen flex items-center justify-center bg-white dark:bg-neutral-950">
         <div className="w-full max-w-sm space-y-6 px-4">
@@ -68,10 +71,10 @@ export default function RegisterPage() {
           </div>
           <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
             <p className="text-sm text-green-700 dark:text-green-400 font-medium">
-              {t('auth.register.successTitle')}
+              {t(isBootstrapAdmin ? 'auth.register.bootstrapSuccessTitle' : 'auth.register.successTitle')}
             </p>
             <p className="text-sm text-green-600 dark:text-green-500 mt-1">
-              {t('auth.register.successDescription')}
+              {t(isBootstrapAdmin ? 'auth.register.bootstrapSuccessDescription' : 'auth.register.successDescription')}
             </p>
           </div>
           <div className="text-center">
@@ -157,12 +160,14 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
-          {t('auth.register.hasAccount')}{' '}
-          <Link to="/login" className="font-medium text-accent-DEFAULT hover:underline">
-            {t('auth.login.submit')}
-          </Link>
-        </div>
+        {config?.bootstrap_mode !== true && (
+          <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
+            {t('auth.register.hasAccount')}{' '}
+            <Link to="/login" className="font-medium text-accent-DEFAULT hover:underline">
+              {t('auth.login.submit')}
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   )

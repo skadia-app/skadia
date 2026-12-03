@@ -51,7 +51,13 @@ export default function LoginPage() {
     }
 
     getAuthConfig()
-      .then(setConfig)
+      .then((cfg) => {
+        if (cfg.bootstrap_mode === true && !isDevAuth()) {
+          navigate('/register', { replace: true })
+          return
+        }
+        setConfig(cfg)
+      })
       .catch(() => {})
   }, [navigate, searchParams, addToast, t])
 
