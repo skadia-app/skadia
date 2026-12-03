@@ -1432,6 +1432,7 @@ test_database_tuning_uses_env_not_compose_command_override() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" "34359738368"
 
     run_setup "$tmp"
 
@@ -1657,6 +1658,188 @@ test_martin_waits_for_healthy_api_in_compose() {
     grep -Fq "condition: service_healthy" <<<"$martin_block" || fail "martin does not wait for service_healthy"
 }
 
+install_ram_stub_podman() {
+    local tmp="$1"
+    local mem_bytes="$2"
+    cat > "$tmp/bin/podman" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+case "\$*" in
+    "compose version"*)
+        echo "2.30.0"
+        ;;
+    "info --format"*)
+        echo "$mem_bytes"
+        ;;
+    "unshare true"*|"unshare chown"*)
+        exit 0
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+SH
+    chmod +x "$tmp/bin/podman"
+}
+
+test_setup_ram_aware_postgres_memory_tiers_for_full_and_core() {
+    local case_spec ram_bytes profile want_sb want_ml want_ecs want_mwm
+    for case_spec in \
+        "4294967296:full:256MB:1536m:768MB:192MB" \
+        "8589934592:full:512MB:2g:1GB:256MB" \
+        "17179869184:full:2GB:4g:2GB:512MB" \
+        "34359738368:full:4GB:8g:4GB:512MB" \
+        "4294967296:core:256MB:1g:512MB:128MB" \
+        "8589934592:core:512MB:2g:1GB:256MB" \
+        "34359738368:core:1GB:2g:1GB:256MB"; do
+        IFS=':' read -r ram_bytes profile want_sb want_ml want_ecs want_mwm <<< "$case_spec"
+        local tmp
+        tmp="$(new_fixture)"
+        install_ram_stub_podman "$tmp" "$ram_bytes"
+        cat > "$tmp/.env" <<ENV
+SKADIA_DEPLOYMENT_PROFILE=$profile
+ENV
+        chmod 0600 "$tmp/.env"
+        run_setup "$tmp"
+        assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "$want_sb"
+        assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "$want_ml"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "$want_ecs"
+        assert_env "$tmp/.env" "POSTGRES_MAINTENANCE_WORK_MEM" "$want_mwm"
+        rm -rf "$tmp"
+    done
+}
+
+test_setup_preserves_existing_custom_postgres_memory_settings() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" "4294967296"
+    cat > "$tmp/.env" <<'ENV'
+POSTGRES_SHARED_BUFFERS=768MB
+POSTGRES_MEM_LIMIT=3g
+ENV
+    chmod 0600 "$tmp/.env"
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "768MB"
+    assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "3g"
+    assert_contains "PostgreSQL memory limits (shared_buffers=768MB, mem_limit=3g) — already configured, skipping." "$tmp/out"
+}
+
+test_interactive_port_collision_offers_fallback_and_updates_urls() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/bin/ss" <<'SH'
+#!/usr/bin/env bash
+printf 'LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*\n'
+SH
+    chmod +x "$tmp/bin/ss"
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-local
+SKADIA_DEPLOYMENT_PROFILE=full
+SKADIA_STORAGE_MODE=local
+STORAGE_BACKEND=local
+COMPOSE_PROFILES=full-local-data
+POSTGRES_RANDOM_PAGE_COST=1.1
+POSTGRES_EFFECTIVE_IO_CONCURRENCY=200
+POSTGRES_EFFECTIVE_CACHE_SIZE=4GB
+POSTGRES_MAINTENANCE_WORK_MEM=512MB
+POSTGRES_SHARED_BUFFERS=2GB
+POSTGRES_MEM_LIMIT=4g
+REGISTRATION_MODE=invite
+JWT_SECRET=existing-jwt
+OAUTH_ENCRYPTION_KEY=existing-oauth
+SKADIA_APP_PORT=8080
+ENV
+    chmod 0600 "$tmp/.env"
+
+    # Interactive answers: SMTP (n), Admin (n), Port fallback (Enter -> accept 8088)
+    run_setup_interactive_input "$tmp" $'n\nn\n\n'
+
+    assert_env "$tmp/.env" "SKADIA_APP_PORT" "8088"
+    assert_env "$tmp/.env" "APP_URL" "http://localhost:8088"
+    assert_env "$tmp/.env" "FRONTEND_URL" "http://localhost:8088"
+    assert_contains "Updated SKADIA_APP_PORT to 8088." "$tmp/out"
+    assert_contains "Ports 8088 are free." "$tmp/out"
+    assert_contains "http://localhost:8088" "$tmp/out"
+}
+
+test_quiet_port_collision_warns_without_changing_port() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/bin/ss" <<'SH'
+#!/usr/bin/env bash
+printf 'LISTEN 0 128 127.0.0.1:8080 0.0.0.0:*\n'
+SH
+    chmod +x "$tmp/bin/ss"
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "SKADIA_APP_PORT" "8080"
+    assert_env "$tmp/.env" "APP_URL" "http://localhost:8080"
+    assert_contains "Port 8080 is already in use" "$tmp/out"
+}
+
+test_rerun_preserves_custom_app_port_in_compose_local_urls() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_APP_PORT=8088
+ENV
+    chmod 0600 "$tmp/.env"
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "SKADIA_APP_PORT" "8088"
+    assert_env "$tmp/.env" "APP_URL" "http://localhost:8088"
+    assert_env "$tmp/.env" "FRONTEND_URL" "http://localhost:8088"
+    assert_contains "Ports 8088 are free." "$tmp/out"
+}
+
+test_windows_netstat_port_check_is_locale_independent() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/bin/uname" <<'SH'
+#!/usr/bin/env bash
+echo "MINGW64_NT-10.0-26200"
+SH
+    chmod +x "$tmp/bin/uname"
+    cat > "$tmp/bin/netstat" <<'SH'
+#!/usr/bin/env bash
+printf '  Proto  Lokale Adresse         Remoteadresse          Status           PID\r\n'
+printf '  TCP    0.0.0.0:8080           0.0.0.0:0              ABHOEREN         1234\r\n'
+SH
+    chmod +x "$tmp/bin/netstat"
+
+    run_setup "$tmp"
+
+    assert_contains "Port 8080 is already in use" "$tmp/out"
+
+    local tmp6
+    tmp6="$(new_fixture)"
+    cat > "$tmp6/bin/uname" <<'SH'
+#!/usr/bin/env bash
+echo "MINGW64_NT-10.0-26200"
+SH
+    chmod +x "$tmp6/bin/uname"
+    cat > "$tmp6/bin/netstat" <<'SH'
+#!/usr/bin/env bash
+printf '  Proto  Lokale Adresse         Remoteadresse          Status           PID\r\n'
+printf '  TCP    [::]:8080              [::]:0                 ABHOEREN         1234\r\n'
+SH
+    chmod +x "$tmp6/bin/netstat"
+
+    run_setup "$tmp6"
+
+    assert_contains "Port 8080 is already in use" "$tmp6/out"
+    rm -rf "$tmp6"
+}
+
 test_kubernetes_target_exits_before_compose_state_mutation
 test_env_file_is_created_private
 test_secure_temp_helper_contract_exists
@@ -1724,5 +1907,11 @@ test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user
 test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat
 test_linux_rejects_exfat_vfat_and_refs
 test_martin_waits_for_healthy_api_in_compose
+test_setup_ram_aware_postgres_memory_tiers_for_full_and_core
+test_setup_preserves_existing_custom_postgres_memory_settings
+test_interactive_port_collision_offers_fallback_and_updates_urls
+test_quiet_port_collision_warns_without_changing_port
+test_rerun_preserves_custom_app_port_in_compose_local_urls
+test_windows_netstat_port_check_is_locale_independent
 
 echo "setup internal tests passed"

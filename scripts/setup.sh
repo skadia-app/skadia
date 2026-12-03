@@ -1112,6 +1112,8 @@ step "Step 6: Domain & URLs"
 if ! env_is_set "SKADIA_APP_PORT"; then
     env_set "SKADIA_APP_PORT" "8080"
 fi
+_configured_app_port="$(env_get "SKADIA_APP_PORT")"
+_configured_app_port="${_configured_app_port:-8080}"
 
 _domain_already_set=false
 if [ "$DEPLOYMENT_MODE" = "compose-server" ] && ! $RECONFIG && env_is_set "DOMAIN"; then
@@ -1143,8 +1145,8 @@ elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
     env_set "TRAEFIK_ENTRYPOINT" "web"
     env_set "TRAEFIK_TLS_ENABLED" "false"
     env_set "TRAEFIK_CERTRESOLVER" ""
-    env_set "APP_URL" "http://localhost:8080"
-    env_set "FRONTEND_URL" "http://localhost:8080"
+    env_set "APP_URL" "http://localhost:${_configured_app_port}"
+    env_set "FRONTEND_URL" "http://localhost:${_configured_app_port}"
     env_set "DEV_AUTH" "false"
     ok "Local Compose mode: HTTP only, built app container, DEV_AUTH disabled."
     mkdir -p traefik/dynamic
@@ -1336,6 +1338,119 @@ case "$DEPLOYMENT_PROFILE" in
         ;;
 esac
 profile_summary "$DEPLOYMENT_PROFILE"
+
+detect_available_ram_mib() {
+    local mem_bytes=""
+    local mem_mib=""
+
+    if [ "$RUNTIME" = "docker" ]; then
+        mem_bytes="$("$RUNTIME" info --format '{{.MemTotal}}' 2>/dev/null | tr -d '\r\n ' || true)"
+    elif [ "$RUNTIME" = "podman" ]; then
+        mem_bytes="$("$RUNTIME" info --format '{{.Host.MemTotal}}' 2>/dev/null | tr -d '\r\n ' || true)"
+    fi
+    if [[ "$mem_bytes" =~ ^[0-9]+$ ]] && [ "$mem_bytes" -gt 0 ]; then
+        echo $(( mem_bytes / 1048576 ))
+        return 0
+    fi
+
+    if [ -r /proc/meminfo ]; then
+        mem_mib="$(awk '/^MemTotal:/ { printf "%d", int($2 / 1024) }' /proc/meminfo 2>/dev/null || true)"
+        if [[ "$mem_mib" =~ ^[0-9]+$ ]] && [ "$mem_mib" -gt 0 ]; then
+            echo "$mem_mib"
+            return 0
+        fi
+    fi
+
+    if command -v free >/dev/null 2>&1; then
+        mem_mib="$(free -m 2>/dev/null | awk '/^Mem:/ { print $2 }' || true)"
+        if [[ "$mem_mib" =~ ^[0-9]+$ ]] && [ "$mem_mib" -gt 0 ]; then
+            echo "$mem_mib"
+            return 0
+        fi
+    fi
+
+    if command -v sysctl >/dev/null 2>&1; then
+        mem_bytes="$(sysctl -n hw.memsize 2>/dev/null | tr -d '\r\n ' || true)"
+        if [[ "$mem_bytes" =~ ^[0-9]+$ ]] && [ "$mem_bytes" -gt 0 ]; then
+            echo $(( mem_bytes / 1048576 ))
+            return 0
+        fi
+    fi
+
+    echo ""
+}
+
+_pg_ram_mib="$(detect_available_ram_mib)"
+if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
+    if [ -n "$_pg_ram_mib" ] && [ "$_pg_ram_mib" -le 4096 ]; then
+        _pg_shared_buffers_default="256MB"
+        _pg_mem_limit_default="1g"
+    elif [ -n "$_pg_ram_mib" ] && [ "$_pg_ram_mib" -le 8192 ]; then
+        _pg_shared_buffers_default="512MB"
+        _pg_mem_limit_default="2g"
+    else
+        _pg_shared_buffers_default="1GB"
+        _pg_mem_limit_default="2g"
+    fi
+else
+    if [ -n "$_pg_ram_mib" ] && [ "$_pg_ram_mib" -le 4096 ]; then
+        _pg_shared_buffers_default="256MB"
+        _pg_mem_limit_default="1536m"
+    elif [ -n "$_pg_ram_mib" ] && [ "$_pg_ram_mib" -le 8192 ]; then
+        _pg_shared_buffers_default="512MB"
+        _pg_mem_limit_default="2g"
+    elif [ -n "$_pg_ram_mib" ] && [ "$_pg_ram_mib" -le 16384 ]; then
+        _pg_shared_buffers_default="2GB"
+        _pg_mem_limit_default="4g"
+    else
+        _pg_shared_buffers_default="4GB"
+        _pg_mem_limit_default="8g"
+    fi
+fi
+
+_pg_mem_updated=false
+if $RECONFIG || ! env_is_set "POSTGRES_SHARED_BUFFERS"; then
+    env_set "POSTGRES_SHARED_BUFFERS" "$_pg_shared_buffers_default"
+    _pg_mem_updated=true
+fi
+if $RECONFIG || ! env_is_set "POSTGRES_MEM_LIMIT"; then
+    env_set "POSTGRES_MEM_LIMIT" "$_pg_mem_limit_default"
+    _pg_mem_updated=true
+fi
+_pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
+_pg_ml_effective="$(env_get "POSTGRES_MEM_LIMIT")"
+if $_pg_mem_updated && ! $_db_tuning_done; then
+    # Keep Step 7 defaults within the selected container memory tier so
+    # CREATE INDEX / VACUUM do not OOM-kill PostgreSQL on 4-8 GiB hosts.
+    case "$_pg_ml_effective" in
+        1g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "512MB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "128MB"
+            ;;
+        1536m)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "768MB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "192MB"
+            ;;
+        2g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "1GB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "256MB"
+            ;;
+        4g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "2GB"
+            ;;
+    esac
+fi
+if $_pg_mem_updated; then
+    if [ -n "$_pg_ram_mib" ]; then
+        _pg_ram_gib=$(( (_pg_ram_mib + 512) / 1024 ))
+        ok "PostgreSQL memory defaults set for ~${_pg_ram_gib} GiB RAM ($DEPLOYMENT_PROFILE profile): shared_buffers=${_pg_sb_effective}, mem_limit=${_pg_ml_effective}."
+    else
+        ok "PostgreSQL memory defaults set ($DEPLOYMENT_PROFILE profile): shared_buffers=${_pg_sb_effective}, mem_limit=${_pg_ml_effective}."
+    fi
+else
+    skipped "PostgreSQL memory limits (shared_buffers=${_pg_sb_effective}, mem_limit=${_pg_ml_effective})"
+fi
+DB_TUNING_LABEL="${DB_TUNING_LABEL:-configured} (shared_buffers=${_pg_sb_effective}, mem_limit=${_pg_ml_effective})"
 
 # ─── Step 9: Storage backend ──────────────────────────────────────────────────
 
@@ -1759,6 +1874,52 @@ fi
 
 step "Step 15: Port collision check"
 
+port_is_in_use() {
+    local port="$1"
+    local listeners
+    case "$(uname -s 2>/dev/null || echo "")" in
+        MINGW*|MSYS*|CYGWIN*)
+            if command -v netstat >/dev/null 2>&1; then
+                # Capture output before awk (avoids pipefail SIGPIPE on early exit)
+                # and omit `-p tcp` so Windows IPv6 TCP listeners ([::]:port) are included.
+                listeners="$(netstat -ano 2>/dev/null || true)"
+                awk -v p=":${port}" '
+                    { sub(/\r$/, "") }
+                    $1 == "TCP" && length($2) >= length(p) && substr($2, length($2) - length(p) + 1) == p && ($3 == "0.0.0.0:0" || $3 == "[::]:0") {
+                        found = 1
+                        exit
+                    }
+                    END { exit found ? 0 : 1 }
+                ' <<<"$listeners"
+                return $?
+            fi
+            return 1
+            ;;
+        *)
+            # Capture listener tables before matching: piping into grep -q under
+            # pipefail can report a false "free" when the producer gets SIGPIPE.
+            listeners="$(ss -tlnp 2>/dev/null || true)"
+            grep -qE ":${port}([[:space:]]|$)" <<<"$listeners" && return 0
+            listeners="$(netstat -tlnp 2>/dev/null || true)"
+            grep -qE ":${port}([[:space:]]|$)" <<<"$listeners"
+            return $?
+            ;;
+    esac
+}
+
+find_free_app_port() {
+    local busy_port="$1"
+    local candidate
+    for candidate in 8088 8480 8081 8082 8083 8084 8085 8086 8087 8089 8090 8091 8092 8093 8094 8095 8096 8097 8098 8099; do
+        [ "$candidate" = "$busy_port" ] && continue
+        if ! port_is_in_use "$candidate"; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    echo "8088"
+}
+
 _app_port="$(env_get "SKADIA_APP_PORT")"
 _app_port="${_app_port:-8080}"
 case "$_app_port" in
@@ -1767,6 +1928,36 @@ case "$_app_port" in
         _ports_to_check=()
         ;;
     *)
+        if ! $QUIET && port_is_in_use "$_app_port"; then
+            warn "Port $_app_port is already in use — Skadia may not start correctly."
+            _suggested_port="$(find_free_app_port "$_app_port")"
+            read -rp "Use alternative host port for Skadia [$_suggested_port] (Enter to accept, enter a port, or 'keep'): " _port_choice
+            _port_choice="${_port_choice:-$_suggested_port}"
+            case "$_port_choice" in
+                keep|KEEP|Keep)
+                    warn "Keeping occupied port $_app_port."
+                    ;;
+                ''|*[!0-9]*)
+                    warn "Invalid port '$_port_choice' — keeping $_app_port."
+                    ;;
+                *)
+                    if [ "$_port_choice" -ge 1 ] && [ "$_port_choice" -le 65535 ]; then
+                        _old_app_port="$_app_port"
+                        _app_port="$_port_choice"
+                        env_set "SKADIA_APP_PORT" "$_app_port"
+                        if [ "$(env_get "APP_URL")" = "http://localhost:${_old_app_port}" ]; then
+                            env_set "APP_URL" "http://localhost:${_app_port}"
+                        fi
+                        if [ "$(env_get "FRONTEND_URL")" = "http://localhost:${_old_app_port}" ]; then
+                            env_set "FRONTEND_URL" "http://localhost:${_app_port}"
+                        fi
+                        ok "Updated SKADIA_APP_PORT to $_app_port."
+                    else
+                        warn "Port '$_port_choice' out of range (1-65535) — keeping $_app_port."
+                    fi
+                    ;;
+            esac
+        fi
         case "$DEPLOYMENT_MODE" in
             compose-server)
                 _ports_to_check=(80 443 "$_app_port")
@@ -1782,13 +1973,8 @@ case "$_app_port" in
 esac
 
 _port_ok=true
-# Capture listener tables once: piping into grep -q under pipefail can
-# report a busy port as free when the producer gets SIGPIPE.
-_listeners_ss="$(ss -tlnp 2>/dev/null || true)"
-_listeners_netstat="$(netstat -tlnp 2>/dev/null || true)"
 for port in "${_ports_to_check[@]}"; do
-    if grep -q ":$port " <<<"$_listeners_ss" || \
-       grep -q ":$port " <<<"$_listeners_netstat"; then
+    if port_is_in_use "$port"; then
         warn "Port $port is already in use — Skadia may not start correctly."
         _port_ok=false
     fi
@@ -1827,7 +2013,7 @@ step "Step 17: Summary"
 DOMAIN_DISPLAY=$(env_get "DOMAIN")
 DOMAIN_URL=$(env_get "APP_URL")
 if [ -z "$DOMAIN_URL" ]; then
-    [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:8080" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
+    [[ "$DOMAIN_DISPLAY" == "localhost" ]] && DOMAIN_URL="http://localhost:${_app_port:-8080}" || DOMAIN_URL="https://$DOMAIN_DISPLAY"
 fi
 
 echo ""
