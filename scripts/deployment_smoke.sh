@@ -156,7 +156,7 @@ if [ -e "$DATA_ROOT" ] && [ ! -d "$DATA_ROOT" ]; then
     exit 2
 fi
 if [ -d "$DATA_ROOT" ] && [ ! -f "$DATA_ROOT/.skadia-smoke-root" ]; then
-    if find "$DATA_ROOT" -mindepth 1 -maxdepth 1 2>/dev/null | grep -q .; then
+    if [ -n "$(find "$DATA_ROOT" -mindepth 1 -maxdepth 1 2>/dev/null || true)" ]; then
         echo "ERROR: refusing to run deployment smoke against a non-empty unmarked data root: $DATA_ROOT" >&2
         echo "Use a fresh empty directory, or a directory containing .skadia-smoke-root from a previous smoke run." >&2
         exit 2

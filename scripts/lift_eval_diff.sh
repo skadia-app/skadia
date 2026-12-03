@@ -108,7 +108,7 @@ orig_tree="$workdir/orig/api"
 detect_path="services/api/internal/enrichment/lifts/detect.go"
 
 mkdir -p "$workdir/orig"
-cp -r --reflink=auto "$repo_root/services/api" "$workdir/orig/api"
+cp -R --reflink=auto "$repo_root/services/api" "$workdir/orig/api"
 git -C "$repo_root" show "$head_ref:$detect_path" \
   > "$orig_tree/internal/enrichment/lifts/detect.go"
 

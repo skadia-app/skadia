@@ -218,7 +218,7 @@ fi
 echo "Node ID: $NODE_ID"
 
 LAYOUT_SHOW="$(compose exec garage /garage layout show 2>/dev/null || true)"
-if $FORCE_LAYOUT || ! printf '%s\n' "$LAYOUT_SHOW" | grep -q "$NODE_ID"; then
+if $FORCE_LAYOUT || ! grep -q "$NODE_ID" <<<"$LAYOUT_SHOW"; then
     echo "Assigning layout..."
     compose exec garage /garage layout assign -z dc1 -c 1G "$NODE_ID"
     LAYOUT_SHOW="$(compose exec garage /garage layout show 2>/dev/null || true)"

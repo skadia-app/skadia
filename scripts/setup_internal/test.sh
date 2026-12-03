@@ -286,7 +286,7 @@ test_secure_env_writer_uses_target_directory_tempfiles() {
 
     assert_file_mode "$tmp/envdir/.env" "600"
     assert_env "$tmp/envdir/.env" "JWT_SECRET" "secret-value"
-    if find "$tmp/envdir" -maxdepth 1 -name '.env.tmp.*' | grep -q .; then
+    if [ -n "$(find "$tmp/envdir" -maxdepth 1 -name '.env.tmp.*')" ]; then
         fail "secure_env left target-directory temp files behind"
     fi
     assert_contains 'secure_env_tmp_dir_for_file "$file"' "$ROOT/scripts/lib/secure_env.sh"
@@ -1342,7 +1342,7 @@ test_generated_postgres_password_updates_direct_database_url() {
 
     run_setup "$tmp"
 
-    if grep '^DATABASE_URL=' "$tmp/.env" | grep -q "skadia_dev_password"; then
+    if grep -q '^DATABASE_URL=.*skadia_dev_password' "$tmp/.env"; then
         fail "DATABASE_URL still contains the old POSTGRES_PASSWORD placeholder"
     fi
 }
@@ -1374,7 +1374,7 @@ ENV
 
     run_setup "$tmp"
 
-    if grep '^READONLY_DATABASE_URL=' "$tmp/.env" | grep -q "skadia_readonly_password"; then
+    if grep -q '^READONLY_DATABASE_URL=.*skadia_readonly_password' "$tmp/.env"; then
         fail "READONLY_DATABASE_URL still contains the old READONLY_PASSWORD placeholder"
     fi
 }

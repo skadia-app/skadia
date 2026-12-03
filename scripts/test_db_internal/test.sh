@@ -256,7 +256,7 @@ test_inspect_lists_current_db() {
   local db out
   db="$(source "$SCRIPT_DIR/lib.sh"; worktree_db_name)"
   out="$("$TEST_DB_SH" inspect)"
-  if ! echo "$out" | grep -q "$db"; then
+  if ! grep -q "$db" <<<"$out"; then
     echo "  FAIL: inspect did not list current DB"
     return 1
   fi
