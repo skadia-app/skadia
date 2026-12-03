@@ -5,6 +5,22 @@ _secure_env_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/secure_temp.sh
 source "$_secure_env_lib_dir/secure_temp.sh"
 
+secure_env_is_windows_bash() {
+    case "$(uname -s 2>/dev/null || echo "")" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_secure_env_warn_windows_mode_once() {
+    local file="$1"
+    local mode="$2"
+    if [ "${_SECURE_ENV_WINDOWS_MODE_WARNED:-false}" != "true" ]; then
+        _SECURE_ENV_WINDOWS_MODE_WARNED=true
+        echo "WARN: $file permissions are ${mode:-non-POSIX} on Windows; POSIX 0600 is not enforced by Windows filesystems. Ensure $file is on an ACL-protected drive (NTFS/ReFS) restricted to your user." >&2
+    fi
+}
+
 secure_env_stat_mode() {
     local file="$1"
     stat -c '%a' "$file" 2>/dev/null || stat -f '%Lp' "$file" 2>/dev/null || echo ""
@@ -20,10 +36,18 @@ secure_env_ensure_private() {
     fi
     mode="$(secure_env_stat_mode "$file")"
     if [ "$quiet" = "true" ] && [ -n "$mode" ] && [ "$mode" != "600" ]; then
+        if secure_env_is_windows_bash; then
+            _secure_env_warn_windows_mode_once "$file" "$mode"
+            return 0
+        fi
         echo "ERROR: $file permissions are $mode; expected 600." >&2
         return 1
     fi
     chmod 0600 "$file" 2>/dev/null || {
+        if secure_env_is_windows_bash; then
+            _secure_env_warn_windows_mode_once "$file" "$mode"
+            return 0
+        fi
         if [ "$quiet" = "true" ]; then
             echo "ERROR: cannot set private permissions on $file" >&2
             return 1
@@ -34,6 +58,10 @@ secure_env_ensure_private() {
 
     mode="$(secure_env_stat_mode "$file")"
     if [ -n "$mode" ] && [ "$mode" != "600" ]; then
+        if secure_env_is_windows_bash; then
+            _secure_env_warn_windows_mode_once "$file" "$mode"
+            return 0
+        fi
         echo "ERROR: $file permissions are $mode; expected 600." >&2
         return 1
     fi

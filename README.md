@@ -75,8 +75,8 @@ Skadia is a self-hosted fitness and outdoor activity platform for cycling, runni
 
 ### Prerequisites
 
-- Linux host with Docker Compose or Podman Compose (rootless Podman is the primary tested path).
-- Git, OpenSSL, and standard POSIX shell tools.
+- **Linux (primary tested path):** Docker Compose or Podman Compose (rootless Podman is the primary tested runtime), Git, OpenSSL, and standard POSIX shell tools.
+- **Windows 11 (Docker Desktop):** Supported with either the **WSL2** or **Hyper-V** backend. Cloning into a native WSL2 Linux distribution (`~/skadia`) is recommended for best I/O performance, POSIX file modes, and PostgreSQL durability; running directly on Windows NTFS/ReFS drives via **Git Bash** (from Git for Windows, which bundles `openssl`) also works.
 - On **btrfs**, PostgreSQL data directories must have copy-on-write disabled (`chattr +C`) before database initialization. `scripts/setup.sh` applies this automatically for the default local data path.
 
 ### Install and Start
@@ -95,6 +95,19 @@ Open `http://localhost:8080`.
 - **Memory defaults:** On smaller hosts (for example 4 to 8 GiB RAM), lower `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` in `.env` after `./scripts/setup.sh` and before starting the stack. See [Resource Usage](#resource-usage).
 - **Network binding:** Port `8080` binds to `127.0.0.1` by default. For LAN or internet access, select server mode during `./scripts/setup.sh` (enables the Traefik `proxy` profile) or place an external reverse proxy in front of Skadia.
 - **First account:** The first registered account becomes the administrator unless `BOOTSTRAP_ADMIN_USER` is set in `.env`.
+
+#### Windows 11 / Docker Desktop Notes
+
+- **Shell & filesystem:** Run `./scripts/setup.sh` and `./scripts/compose.sh` inside a WSL2 Linux shell (recommended, repo under `~/skadia`) or in **Git Bash** on an NTFS/ReFS drive (avoid FAT32/exFAT for PostgreSQL data and `.env`). PowerShell alone cannot execute the `.sh` scripts.
+- **WSL2 memory reclaim (`vmmemWSL`):** During the first local image build, WSL2 caches several GiB of Linux page cache and may keep it allocated in Windows Task Manager even when containers are idle. Add `%USERPROFILE%\.wslconfig` and run `wsl --shutdown` once if you want Windows to reclaim build cache automatically:
+
+  ```ini
+  [wsl2]
+  memory=8GB
+  autoMemoryReclaim=gradual
+  ```
+
+  *(If you use Docker Desktop's **Hyper-V** backend instead of WSL2, configure container memory limits under **Docker Desktop -> Settings -> Resources**.)*
 
 ---
 

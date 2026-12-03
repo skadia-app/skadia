@@ -211,14 +211,22 @@ if [ "$DATA_ROOT_CANONICAL" = "$PROJECT_ROOT_CANONICAL" ]; then
     exit 1
 fi
 
+# gen_hex_bytes N — generates N random bytes as lowercase hex without CR/LF
+gen_hex_bytes() {
+    local bytes="$1"
+    local raw=""
+    raw="$(openssl rand -hex "$bytes" 2>/dev/null || head -c "$bytes" /dev/urandom | xxd -p 2>/dev/null || echo "")"
+    printf '%s' "$raw" | tr -d '\r\n'
+}
+
 # gen_secret — generates 32 random bytes as hex (64 chars)
 gen_secret() {
-    openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | xxd -p 2>/dev/null || echo ""
+    gen_hex_bytes 32
 }
 
 gen_garage_access_key() {
     local suffix
-    suffix="$(openssl rand -hex 12 2>/dev/null || head -c 12 /dev/urandom | xxd -p 2>/dev/null || echo "")"
+    suffix="$(gen_hex_bytes 12)"
     if [ -n "$suffix" ]; then
         printf 'GK%s\n' "$suffix"
     fi
@@ -334,18 +342,8 @@ render_garage_config() {
 }
 
 ensure_garage_config() {
-    local mode
-
     if [ -f garage/garage.toml ]; then
-        mode="$(secure_env_stat_mode garage/garage.toml)"
-        if $QUIET && [ -n "$mode" ] && [ "$mode" != "600" ]; then
-            error "garage/garage.toml permissions are $mode; expected 600."
-            exit 1
-        fi
-        chmod 0600 garage/garage.toml 2>/dev/null || {
-            error "Cannot set private permissions on garage/garage.toml"
-            exit 1
-        }
+        secure_env_ensure_private garage/garage.toml "$QUIET" || exit 1
         ok "garage/garage.toml already exists."
         return
     fi
@@ -424,6 +422,11 @@ case "$OS" in
     Darwin)
         warn "macOS detected. The standard compose workflow is supported on Linux; macOS should be treated as experimental."
         ;;
+    MINGW*|MSYS*|CYGWIN*)
+        info "Windows ($OS / Git Bash) detected."
+        warn "Running directly on Windows host drives uses Docker Desktop bind mounts (slower I/O and no POSIX file modes)."
+        warn "For best PostgreSQL durability and I/O performance, consider cloning into a native WSL2 Linux filesystem (e.g. ~/skadia)."
+        ;;
     *)
         warn "Unknown OS: $OS — proceeding anyway."
         ;;
@@ -485,6 +488,9 @@ ok "Using: $RUNTIME compose ($($RUNTIME compose version --short 2>/dev/null || e
 
 SKADIA_SELECTED_CONTAINER_RUNTIME="$RUNTIME"
 SKADIA_SELECTED_CONTAINER_USER="$(id -u):$(id -g)"
+if secure_env_is_windows_bash && [ "$RUNTIME" = "docker" ]; then
+    SKADIA_SELECTED_CONTAINER_USER="0:0"
+fi
 SKADIA_SELECTED_DOCKER_SOCKET=""
 SKADIA_SELECTED_API_USERNS_MODE=""
 SKADIA_SELECTED_ML_USERNS_MODE=""
@@ -678,11 +684,16 @@ DB_DIRS=("$DATA_ROOT/postgres" "$DATA_ROOT/nats")
 
 detect_fs_type() {
     local path="$1"
+    local fs_type=""
     if command -v stat &>/dev/null; then
-        stat -f -c %T "$path" 2>/dev/null || echo "unknown"
-    else
-        echo "unknown"
+        fs_type="$(stat -f -c %T "$path" 2>/dev/null || echo "")"
     fi
+    if [ -z "$fs_type" ] || [[ "$fs_type" == UNKNOWN* ]] || [ "$fs_type" = "unknown" ]; then
+        if secure_env_is_windows_bash && command -v df &>/dev/null; then
+            fs_type="$(df -PT "$path" 2>/dev/null | awk 'NR==2 {print tolower($2)}' || echo "")"
+        fi
+    fi
+    echo "${fs_type:-unknown}"
 }
 
 check_nocow() {
@@ -791,7 +802,19 @@ case "$FS_TYPE" in
         warn "  zfs set recordsize=8K <pool>/skadia/postgres"
         warn "See: https://wiki.postgresql.org/wiki/ZFS"
         ;;
-    msdos|fuseblk|ntfs|ntfs3|nfs|nfs4|cifs|smb2|9p|fuse.sshfs|sshfs)
+    ntfs|ntfs3|refs)
+        if secure_env_is_windows_bash; then
+            warn "Filesystem: Windows $FS_TYPE detected for SKADIA_DATA_ROOT."
+            warn "Docker Desktop bind mounts on Windows drives work, but a native WSL2 Linux filesystem (ext4) offers better I/O performance and PostgreSQL crash durability."
+        elif [ "${SKADIA_ALLOW_UNSAFE_DATA_ROOT:-false}" = "true" ]; then
+            warn "Unsafe database filesystem override accepted for SKADIA_DATA_ROOT on $FS_TYPE."
+        else
+            error "SKADIA_DATA_ROOT is on unsafe filesystem $FS_TYPE for database storage."
+            error "Use a native Linux filesystem (ext4, xfs, or btrfs with nocow), or set SKADIA_ALLOW_UNSAFE_DATA_ROOT=true after accepting the durability risk."
+            exit 1
+        fi
+        ;;
+    msdos|vfat|fat|fat32|exfat|fuseblk|nfs|nfs4|cifs|smb2|9p|fuse.sshfs|sshfs)
         if [ "${SKADIA_ALLOW_UNSAFE_DATA_ROOT:-false}" = "true" ]; then
             warn "Unsafe database filesystem override accepted for SKADIA_DATA_ROOT on $FS_TYPE."
         else
@@ -916,7 +939,10 @@ if [[ "$_pg_val" == "skadia_dev_password" || -z "$_pg_val" ]]; then
         warn "POSTGRES_PASSWORD still uses the setup placeholder, but an existing PostgreSQL data directory is present."
         warn "Leaving POSTGRES_PASSWORD and DATABASE_URL unchanged; rotate the database password explicitly instead."
     else
-        _pg_new=$(openssl rand -hex 16 2>/dev/null || gen_secret | head -c 32)
+        _pg_new="$(gen_hex_bytes 16)"
+        if [ -z "$_pg_new" ]; then
+            _pg_new="$(gen_secret | head -c 32)"
+        fi
         env_set "POSTGRES_PASSWORD" "$_pg_new"
         _db_url=$(env_get "DATABASE_URL")
         if [[ "$_db_url" == *"skadia_dev_password"* ]]; then
@@ -931,7 +957,10 @@ fi
 
 _readonly_val=$(env_get "READONLY_PASSWORD")
 if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" ]]; then
-    _readonly_new=$(openssl rand -hex 16 2>/dev/null || gen_secret | head -c 32)
+    _readonly_new="$(gen_hex_bytes 16)"
+    if [ -z "$_readonly_new" ]; then
+        _readonly_new="$(gen_secret | head -c 32)"
+    fi
     env_set "READONLY_PASSWORD" "$_readonly_new"
     _readonly_url=$(env_get "READONLY_DATABASE_URL")
     if [[ "$_readonly_url" == *"skadia_readonly_password"* ]]; then

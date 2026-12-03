@@ -77,13 +77,20 @@ env_default() {
     fi
 }
 
+gen_hex_bytes() {
+    local bytes="$1"
+    local raw=""
+    raw="$(openssl rand -hex "$bytes" 2>/dev/null || head -c "$bytes" /dev/urandom | xxd -p 2>/dev/null || echo "")"
+    printf '%s' "$raw" | tr -d '\r\n'
+}
+
 gen_secret() {
-    openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | xxd -p 2>/dev/null || echo ""
+    gen_hex_bytes 32
 }
 
 gen_garage_access_key() {
     local suffix
-    suffix="$(openssl rand -hex 12 2>/dev/null || head -c 12 /dev/urandom | xxd -p 2>/dev/null || echo "")"
+    suffix="$(gen_hex_bytes 12)"
     if [ -n "$suffix" ]; then
         printf 'GK%s\n' "$suffix"
     fi
@@ -110,7 +117,8 @@ detect_compose() {
 }
 
 compose() {
-    "${COMPOSE[@]}" "$@"
+    # Prevent Git Bash / MSYS2 from rewriting container paths like /garage into Windows paths.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${COMPOSE[@]}" "$@"
 }
 
 append_bucket() {

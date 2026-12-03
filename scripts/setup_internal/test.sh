@@ -1513,6 +1513,150 @@ test_setup_step_numbers_are_unique_and_ordered() {
     [ "$steps" = "$(seq 0 17)" ] || fail "setup step sequence is: $(printf '%s' "$steps" | tr '\n' ' ')"
 }
 
+install_windows_git_bash_stubs() {
+    local tmp="$1"
+    local fs_type="${2:-ntfs}"
+
+    cat > "$tmp/bin/uname" <<'SH'
+#!/usr/bin/env bash
+echo "MINGW64_NT-10.0-26200"
+SH
+    chmod +x "$tmp/bin/uname"
+
+    cat > "$tmp/bin/docker" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+    "compose version"*)
+        echo "5.0.0"
+        ;;
+    *)
+        exit 0
+        ;;
+esac
+SH
+    chmod +x "$tmp/bin/docker"
+
+    cat > "$tmp/bin/stat" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = "-f" ]; then
+    echo "UNKNOWN (0x3e72eff)"
+elif [ "$1" = "-c" ] && [ "${2:-}" = "%a" ]; then
+    echo "644"
+else
+    /usr/bin/stat "$@"
+fi
+SH
+    chmod +x "$tmp/bin/stat"
+
+    cat > "$tmp/bin/df" <<SH
+#!/usr/bin/env bash
+printf 'Filesystem     Type  1K-blocks Used Available Use%% Mounted on\n'
+printf 'D:             %s 1000000 500000 500000 50%% /d\n' "$fs_type"
+SH
+    chmod +x "$tmp/bin/df"
+
+    cat > "$tmp/bin/id" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+    -u) echo "197609" ;;
+    -g) echo "197121" ;;
+    *) /usr/bin/id "$@" ;;
+esac
+SH
+    chmod +x "$tmp/bin/id"
+
+    cat > "$tmp/bin/openssl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "rand" ] && [ "${2:-}" = "-hex" ]; then
+    bytes="${3:-16}"
+    head -c "$bytes" /dev/zero | od -v -An -tx1 | tr -d ' \n'
+    printf '\r\n'
+    exit 0
+fi
+exit 1
+SH
+    chmod +x "$tmp/bin/openssl"
+}
+
+test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user() {
+    local tmp
+    local warn_count
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_windows_git_bash_stubs "$tmp" "ntfs"
+
+    run_setup "$tmp" --runtime docker
+
+    assert_env "$tmp/.env" "SKADIA_CONTAINER_RUNTIME" "docker"
+    assert_env "$tmp/.env" "SKADIA_CONTAINER_USER" "0:0"
+    assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
+    assert_env_matches "$tmp/.env" "POSTGRES_PASSWORD" '^[0-9a-f]{32}$'
+    assert_env_matches "$tmp/.env" "READONLY_PASSWORD" '^[0-9a-f]{32}$'
+    if grep -q $'\r' "$tmp/.env"; then
+        fail ".env contains CR characters after Windows Git Bash secret generation"
+    fi
+    assert_contains "Windows (MINGW64_NT-10.0-26200 / Git Bash) detected." "$tmp/out"
+    assert_contains "Filesystem: Windows ntfs detected for SKADIA_DATA_ROOT." "$tmp/out"
+    warn_count="$(grep -c "POSIX 0600 is not enforced by Windows filesystems" "$tmp/out" || true)"
+    [ "$warn_count" = "1" ] || fail "expected 1 Windows mode warning, got $warn_count"
+    assert_contains "MSYS_NO_PATHCONV=1" "$ROOT/scripts/init-garage.sh"
+}
+
+test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_windows_git_bash_stubs "$tmp" "refs"
+    run_setup "$tmp" --runtime docker
+    assert_contains "Filesystem: Windows refs detected for SKADIA_DATA_ROOT." "$tmp/out"
+
+    for unsafe_fs in fat32 exfat; do
+        local tmp_bad
+        tmp_bad="$(new_fixture)"
+        install_windows_git_bash_stubs "$tmp_bad" "$unsafe_fs"
+        if run_setup "$tmp_bad" --runtime docker; then
+            rm -rf "$tmp_bad"
+            fail "setup accepted unsafe Windows filesystem $unsafe_fs"
+        fi
+        assert_contains "unsafe filesystem $unsafe_fs" "$tmp_bad/out"
+        rm -rf "$tmp_bad"
+    done
+}
+
+test_linux_rejects_exfat_vfat_and_refs() {
+    local unsafe_fs
+    for unsafe_fs in exfat vfat refs; do
+        local tmp
+        tmp="$(new_fixture)"
+        cat > "$tmp/bin/stat" <<SH
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "\$1" = "-f" ]; then
+    echo "$unsafe_fs"
+else
+    /usr/bin/stat "\$@"
+fi
+SH
+        chmod +x "$tmp/bin/stat"
+        if run_setup "$tmp"; then
+            rm -rf "$tmp"
+            fail "Linux setup accepted unsafe filesystem $unsafe_fs"
+        fi
+        assert_contains "unsafe filesystem $unsafe_fs" "$tmp/out"
+        rm -rf "$tmp"
+    done
+}
+
+test_martin_waits_for_healthy_api_in_compose() {
+    local martin_block
+    martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    grep -Fq "api:" <<<"$martin_block" || fail "martin does not depend on api in docker-compose.yml"
+    grep -Fq "condition: service_healthy" <<<"$martin_block" || fail "martin does not wait for service_healthy"
+}
+
 test_kubernetes_target_exits_before_compose_state_mutation
 test_env_file_is_created_private
 test_secure_temp_helper_contract_exists
@@ -1576,5 +1720,9 @@ test_env_updates_preserve_secret_metacharacters
 test_build_metadata_written_from_git_stub
 test_timescale_compression_is_admin_managed_not_setup_managed
 test_setup_step_numbers_are_unique_and_ordered
+test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user
+test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat
+test_linux_rejects_exfat_vfat_and_refs
+test_martin_waits_for_healthy_api_in_compose
 
 echo "setup internal tests passed"
