@@ -1419,6 +1419,27 @@ if $RECONFIG || ! env_is_set "POSTGRES_MEM_LIMIT"; then
 fi
 _pg_sb_effective="$(env_get "POSTGRES_SHARED_BUFFERS")"
 _pg_ml_effective="$(env_get "POSTGRES_MEM_LIMIT")"
+if $_pg_mem_updated && ! $_db_tuning_done; then
+    # Keep Step 7 defaults within the selected container memory tier so
+    # CREATE INDEX / VACUUM do not OOM-kill PostgreSQL on 4-8 GiB hosts.
+    case "$_pg_ml_effective" in
+        1g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "512MB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "128MB"
+            ;;
+        1536m)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "768MB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "192MB"
+            ;;
+        2g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "1GB"
+            env_set "POSTGRES_MAINTENANCE_WORK_MEM" "256MB"
+            ;;
+        4g)
+            env_set "POSTGRES_EFFECTIVE_CACHE_SIZE" "2GB"
+            ;;
+    esac
+fi
 if $_pg_mem_updated; then
     if [ -n "$_pg_ram_mib" ]; then
         _pg_ram_gib=$(( (_pg_ram_mib + 512) / 1024 ))
@@ -1855,16 +1876,21 @@ step "Step 15: Port collision check"
 
 port_is_in_use() {
     local port="$1"
+    local listeners
     case "$(uname -s 2>/dev/null || echo "")" in
         MINGW*|MSYS*|CYGWIN*)
             if command -v netstat >/dev/null 2>&1; then
-                netstat -ano -p tcp 2>/dev/null | awk -v p=":${port}" '
+                # Capture output before awk (avoids pipefail SIGPIPE on early exit)
+                # and omit `-p tcp` so Windows IPv6 TCP listeners ([::]:port) are included.
+                listeners="$(netstat -ano 2>/dev/null || true)"
+                awk -v p=":${port}" '
+                    { sub(/\r$/, "") }
                     $1 == "TCP" && length($2) >= length(p) && substr($2, length($2) - length(p) + 1) == p && ($3 == "0.0.0.0:0" || $3 == "[::]:0") {
                         found = 1
                         exit
                     }
                     END { exit found ? 0 : 1 }
-                '
+                ' <<<"$listeners"
                 return $?
             fi
             return 1
@@ -1872,11 +1898,10 @@ port_is_in_use() {
         *)
             # Capture listener tables before matching: piping into grep -q under
             # pipefail can report a false "free" when the producer gets SIGPIPE.
-            local listeners
             listeners="$(ss -tlnp 2>/dev/null || true)"
-            grep -q ":$port " <<<"$listeners" && return 0
+            grep -qE ":${port}([[:space:]]|$)" <<<"$listeners" && return 0
             listeners="$(netstat -tlnp 2>/dev/null || true)"
-            grep -q ":$port " <<<"$listeners"
+            grep -qE ":${port}([[:space:]]|$)" <<<"$listeners"
             return $?
             ;;
     esac

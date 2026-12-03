@@ -1432,6 +1432,7 @@ test_database_tuning_uses_env_not_compose_command_override() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
+    install_ram_stub_podman "$tmp" "34359738368"
 
     run_setup "$tmp"
 
@@ -1682,16 +1683,16 @@ SH
 }
 
 test_setup_ram_aware_postgres_memory_tiers_for_full_and_core() {
-    local case_spec ram_bytes profile want_sb want_ml
+    local case_spec ram_bytes profile want_sb want_ml want_ecs want_mwm
     for case_spec in \
-        "4294967296:full:256MB:1536m" \
-        "8589934592:full:512MB:2g" \
-        "17179869184:full:2GB:4g" \
-        "34359738368:full:4GB:8g" \
-        "4294967296:core:256MB:1g" \
-        "8589934592:core:512MB:2g" \
-        "34359738368:core:1GB:2g"; do
-        IFS=':' read -r ram_bytes profile want_sb want_ml <<< "$case_spec"
+        "4294967296:full:256MB:1536m:768MB:192MB" \
+        "8589934592:full:512MB:2g:1GB:256MB" \
+        "17179869184:full:2GB:4g:2GB:512MB" \
+        "34359738368:full:4GB:8g:4GB:512MB" \
+        "4294967296:core:256MB:1g:512MB:128MB" \
+        "8589934592:core:512MB:2g:1GB:256MB" \
+        "34359738368:core:1GB:2g:1GB:256MB"; do
+        IFS=':' read -r ram_bytes profile want_sb want_ml want_ecs want_mwm <<< "$case_spec"
         local tmp
         tmp="$(new_fixture)"
         install_ram_stub_podman "$tmp" "$ram_bytes"
@@ -1702,6 +1703,8 @@ ENV
         run_setup "$tmp"
         assert_env "$tmp/.env" "POSTGRES_SHARED_BUFFERS" "$want_sb"
         assert_env "$tmp/.env" "POSTGRES_MEM_LIMIT" "$want_ml"
+        assert_env "$tmp/.env" "POSTGRES_EFFECTIVE_CACHE_SIZE" "$want_ecs"
+        assert_env "$tmp/.env" "POSTGRES_MAINTENANCE_WORK_MEM" "$want_mwm"
         rm -rf "$tmp"
     done
 }
@@ -1816,6 +1819,25 @@ SH
     run_setup "$tmp"
 
     assert_contains "Port 8080 is already in use" "$tmp/out"
+
+    local tmp6
+    tmp6="$(new_fixture)"
+    cat > "$tmp6/bin/uname" <<'SH'
+#!/usr/bin/env bash
+echo "MINGW64_NT-10.0-26200"
+SH
+    chmod +x "$tmp6/bin/uname"
+    cat > "$tmp6/bin/netstat" <<'SH'
+#!/usr/bin/env bash
+printf '  Proto  Lokale Adresse         Remoteadresse          Status           PID\r\n'
+printf '  TCP    [::]:8080              [::]:0                 ABHOEREN         1234\r\n'
+SH
+    chmod +x "$tmp6/bin/netstat"
+
+    run_setup "$tmp6"
+
+    assert_contains "Port 8080 is already in use" "$tmp6/out"
+    rm -rf "$tmp6"
 }
 
 test_kubernetes_target_exits_before_compose_state_mutation
