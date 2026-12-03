@@ -27,7 +27,12 @@ func SecurityHeaders(isHTTPS bool) func(http.Handler) http.Handler {
 			w.Header().Set("Content-Security-Policy", csp)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("X-Frame-Options", "DENY")
-			w.Header().Set("Referrer-Policy", "same-origin")
+			// strict-origin-when-cross-origin sends only the origin (never the
+			// path or query) on cross-origin requests and nothing on HTTPS→HTTP
+			// downgrades. Public raster tile servers reject browser requests
+			// without a Referer, so a stricter policy breaks the default base
+			// layers. Sensitive responses override this per handler.
+			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 			w.Header().Set("X-XSS-Protection", "0")
 
