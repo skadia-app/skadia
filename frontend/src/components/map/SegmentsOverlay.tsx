@@ -174,7 +174,8 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       }
     }
 
-    if (!enabled || !shouldQuerySegmentsOverlay(mergedFilters) || !map.isStyleLoaded()) {
+    const styleReady = styleVersion !== undefined ? styleVersion > 0 : Boolean(map.getStyle())
+    if (!enabled || !shouldQuerySegmentsOverlay(mergedFilters) || !styleReady) {
       cleanup()
       return
     }
@@ -448,6 +449,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       filter: ['==', ['get', 'kind'], 'control_point'],
       layout: {
         'text-field': ['get', 'label'],
+        'text-font': ['Noto Sans Regular'],
         'text-size': 10,
         'text-allow-overlap': true,
       },

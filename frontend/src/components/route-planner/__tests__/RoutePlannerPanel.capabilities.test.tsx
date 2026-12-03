@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RoutePlannerPanelProps } from '../RoutePlannerPanel'
 import RoutePlannerPanel from '../RoutePlannerPanel'
 import { ModalProvider } from '@/lib/modal'
-import { ToastProvider } from '@/lib/toast'
+import { ToastProvider, useToast } from '@/lib/toast'
 import * as routesApi from '@/api/routes'
 
 const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({ locale: 'de', units: 'metric' }))
@@ -201,5 +201,79 @@ describe('RoutePlannerPanel capability gates', () => {
 
     expect(screen.getAllByText('1.0 mi').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/328 ft/).length).toBeGreaterThan(0)
+  })
+
+  it('invalidates capabilities cache and shows non-permanent info toast on 503 feature_unavailable during profile reset', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    const props: RoutePlannerPanelProps = {
+      waypoints: [],
+      segments: [],
+      profileConfig: { profile: 'hiking' },
+      showHeatmap: false,
+      routingEngine: 'badrouter',
+      brouterProfile: 'trekking',
+      badRouterAvailable: true,
+      routeSuggestionAvailable: false,
+      onRoutingEngineChange: vi.fn(),
+      onBrouterProfileChange: vi.fn(),
+      totalDistanceM: 0,
+      totalElevationGain: 0,
+      totalElevationLoss: 0,
+      onProfileChange: vi.fn(),
+      onRemoveWaypoint: vi.fn(),
+      onReorderWaypoints: vi.fn(),
+      onRecalculateAll: vi.fn(),
+      onToggleSegmentMode: vi.fn(),
+      onToggleHeatmap: vi.fn(),
+      onClearRoute: vi.fn(),
+      onSave: vi.fn(),
+      onSuggest: vi.fn(),
+      onClose: vi.fn(),
+    }
+
+    let capturedToasts: ReturnType<typeof useToast>['toasts'] = []
+    function ToastObserver() {
+      capturedToasts = useToast().toasts
+      return null
+    }
+
+    render(
+      <ToastProvider>
+        <ToastObserver />
+        <ModalProvider>
+          <QueryClientProvider client={queryClient}>
+            <RoutePlannerPanel {...props} />
+          </QueryClientProvider>
+        </ModalProvider>
+      </ToastProvider>,
+    )
+
+    // Configure 503 feature_unavailable after mount (ProfileEditor also calls
+    // getProfileDefaults on mount) so the explicit user reset triggers it.
+    vi.mocked(routesApi.getProfileDefaults).mockRejectedValueOnce({
+      status: 503,
+      json: { code: 'feature_unavailable' },
+    })
+
+    // Open profile management dropdown (Radix DropdownMenu opens on pointerDown/keyDown)
+    // and trigger "Auf Standard zurücksetzen".
+    const trigger = screen.getByTitle('Profilverwaltung')
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByText('Auf Standard zurücksetzen'))
+
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['capabilities'] })
+      expect(capturedToasts).toContainEqual(
+        expect.objectContaining({
+          type: 'info',
+          title: 'BadRouter nicht verfügbar',
+          duration: 5000,
+        }),
+      )
+    })
   })
 })

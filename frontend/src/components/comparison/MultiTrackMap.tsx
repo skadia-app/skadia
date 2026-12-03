@@ -143,7 +143,7 @@ export default function MultiTrackMap({
   // ── Heatmap ─────────────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !map.isStyleLoaded()) return
+    if (!map || styleVersion === 0) return
     removeHeatmapLayers(map)
     if (showHeatmapState && userId) {
       const firstLayerId = visibleSourcesRef.current.length > 0
