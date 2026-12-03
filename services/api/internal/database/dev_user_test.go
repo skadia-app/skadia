@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -282,5 +283,125 @@ func TestReconcileDevAuthUser_CreatesUserWhenDevAuthEnabled(t *testing.T) {
 	if username != "dev" || email != "dev@localhost" || !isAdmin || !isActive || !verified {
 		t.Fatalf("unexpected dev user row: username=%q email=%q admin=%v active=%v verified=%v",
 			username, email, isAdmin, isActive, verified)
+	}
+}
+
+func TestReconcileDevAuthUser_RespectsForceRLSUnderNonSuperuserRole(t *testing.T) {
+	ctx := context.Background()
+	mainPool := testdb.Open(t)
+	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
+	schema := "devrec_rls_" + suffix
+	role := "devrec_role_" + suffix
+
+	if _, err := mainPool.Exec(ctx, `CREATE SCHEMA `+schema); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = mainPool.Exec(context.Background(), `DROP SCHEMA IF EXISTS `+schema+` CASCADE`)
+	})
+
+	ddls := []string{
+		`CREATE TABLE ` + schema + `.users (LIKE public.users INCLUDING ALL)`,
+		`CREATE TABLE ` + schema + `.automation_rules (
+			id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+			user_id uuid NOT NULL REFERENCES ` + schema + `.users(id) ON DELETE CASCADE,
+			name text NOT NULL,
+			is_system boolean NOT NULL DEFAULT false
+		)`,
+		`CREATE TABLE ` + schema + `.oauth_connections (
+			id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+			user_id uuid NOT NULL REFERENCES ` + schema + `.users(id) ON DELETE CASCADE
+		)`,
+	}
+	for _, ddl := range ddls {
+		if _, err := mainPool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("setup schema DDL: %v\nSQL: %s", err, ddl)
+		}
+	}
+
+	if _, err := mainPool.Exec(ctx, `
+		INSERT INTO `+schema+`.users (id, username, display_name, email, is_admin, is_active)
+		VALUES ($1, 'dev', 'Dev User', 'dev@localhost', true, true)
+	`, DevAuthUserID); err != nil {
+		t.Fatalf("seed dev user: %v", err)
+	}
+	if _, err := mainPool.Exec(ctx, `
+		INSERT INTO `+schema+`.automation_rules (user_id, name, is_system)
+		VALUES ($1, 'my-custom-rule', false)
+	`, DevAuthUserID); err != nil {
+		t.Fatalf("seed custom automation rule: %v", err)
+	}
+
+	rlsDDLs := []string{
+		`ALTER TABLE ` + schema + `.automation_rules ENABLE ROW LEVEL SECURITY`,
+		`ALTER TABLE ` + schema + `.automation_rules FORCE ROW LEVEL SECURITY`,
+		`CREATE POLICY automation_rules_owner_all ON ` + schema + `.automation_rules
+			FOR ALL TO PUBLIC
+			USING (user_id = current_setting('app.current_user_id', true)::uuid)
+			WITH CHECK (user_id = current_setting('app.current_user_id', true)::uuid)`,
+	}
+	for _, ddl := range rlsDDLs {
+		if _, err := mainPool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("setup RLS DDL: %v\nSQL: %s", err, ddl)
+		}
+	}
+
+	var isSuperuser string
+	if err := mainPool.QueryRow(ctx, `SELECT current_setting('is_superuser')`).Scan(&isSuperuser); err != nil {
+		t.Fatalf("check is_superuser: %v", err)
+	}
+
+	cfg, err := pgxpool.ParseConfig(testdb.RequireSafeDSN(t))
+	if err != nil {
+		t.Fatalf("parse test dsn: %v", err)
+	}
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+
+	if isSuperuser == "on" {
+		if _, err := mainPool.Exec(ctx, `CREATE ROLE `+role+` NOLOGIN NOBYPASSRLS`); err != nil {
+			t.Fatalf("create non-superuser role: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = mainPool.Exec(context.Background(), `DROP OWNED BY `+role)
+			_, _ = mainPool.Exec(context.Background(), `DROP ROLE IF EXISTS `+role)
+		})
+		for _, grant := range []string{
+			`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
+			`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ` + schema + ` TO ` + role,
+		} {
+			if _, err := mainPool.Exec(ctx, grant); err != nil {
+				t.Fatalf("grant role privileges: %v", err)
+			}
+		}
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			_, err := conn.Exec(ctx, `SET ROLE `+role)
+			return err
+		}
+	}
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("open non-superuser pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	db := &DB{Pool: pool}
+	res, err := db.ReconcileDevAuthUser(ctx, false)
+	if err != nil {
+		t.Fatalf("ReconcileDevAuthUser(false): %v", err)
+	}
+	if res != DevUserReconcileDeactivated {
+		t.Fatalf("got result %q, want %q (FORCE RLS must not hide custom automation_rules)", res, DevUserReconcileDeactivated)
+	}
+
+	var ruleCount int
+	if _, err := mainPool.Exec(ctx, `ALTER TABLE `+schema+`.automation_rules NO FORCE ROW LEVEL SECURITY`); err != nil {
+		t.Fatalf("disable force RLS for verification: %v", err)
+	}
+	if err := mainPool.QueryRow(ctx, `SELECT count(*) FROM `+schema+`.automation_rules WHERE user_id = $1`, DevAuthUserID).Scan(&ruleCount); err != nil {
+		t.Fatalf("count rules: %v", err)
+	}
+	if ruleCount != 1 {
+		t.Fatalf("expected custom automation rule to survive reconciliation, got %d", ruleCount)
 	}
 }

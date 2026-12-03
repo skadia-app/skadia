@@ -160,12 +160,14 @@ export default function RegisterPage() {
           </button>
         </form>
 
-        <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
-          {t('auth.register.hasAccount')}{' '}
-          <Link to="/login" className="font-medium text-accent-DEFAULT hover:underline">
-            {t('auth.login.submit')}
-          </Link>
-        </div>
+        {config?.bootstrap_mode !== true && (
+          <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
+            {t('auth.register.hasAccount')}{' '}
+            <Link to="/login" className="font-medium text-accent-DEFAULT hover:underline">
+              {t('auth.login.submit')}
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   )

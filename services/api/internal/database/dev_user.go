@@ -65,6 +65,11 @@ BEGIN
 		RETURN;
 	END IF;
 
+	-- Set transaction-local RLS context so tables with FORCE ROW LEVEL SECURITY
+	-- (e.g. automation_rules, chat_user_preferences, agent_audit_log) remain
+	-- visible when running under non-superuser database roles.
+	PERFORM set_config('app.current_user_id', dev_id::text, true);
+
 	FOR fk_rec IN
 		SELECT n.nspname, cl.relname, a.attname
 		FROM pg_constraint c
@@ -73,6 +78,9 @@ BEGIN
 		JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
 		WHERE c.contype = 'f'
 		  AND c.confrelid = users_regclass
+		  AND cl.relkind IN ('r', 'p')
+		  AND NOT cl.relispartition
+		  AND n.nspname NOT LIKE '!_timescaledb!_%' ESCAPE '!'
 		ORDER BY n.nspname, cl.relname, a.attname
 	LOOP
 		has_ref := false;
