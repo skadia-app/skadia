@@ -137,6 +137,10 @@ and `ruff format` defines the Python formatting. The frontend formatting is
 defined in `frontend/biome.json`; `npm run format` applies it. Generated
 files under `frontend/src/lib/` are excluded from formatting.
 
+The commits that reformatted the code in bulk are listed in
+`.git-blame-ignore-revs`. GitHub's blame view skips them; for local
+`git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
+
 ## Coding conventions
 
 - **Comments in English.** Explain why a non-obvious choice was made, which

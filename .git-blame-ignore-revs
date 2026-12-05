@@ -1,0 +1,11 @@
+# Bulk formatting commits that change no behaviour. `git blame` skips them when
+# configured with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub's blame view reads this file automatically.
+
+# style(api): apply gofmt to all Go sources
+060293e2b03ae2c41f1c748341a1eacfe35f7861
+# style(ml): apply ruff format to the ML service
+74feaf1eb12e7bd22d93632a805922382ac56091
+# style(frontend): apply the Biome formatter to the frontend sources
+956484912de02dd219f2e469f2883996e267a120
