@@ -146,6 +146,11 @@ jobs:
         run: |
           ./scripts/test_db.sh run -- sh -c 'cd services/api && go test -count=1 ./internal/migrate/migrations'
 
+      - name: Test the test-database helper
+        run: |
+          bash -n scripts/test_db.sh scripts/test_db_internal/test.sh
+          scripts/test_db_internal/test.sh
+
   frontend-tests:
     name: Tests / Frontend
     runs-on: ubuntu-24.04

@@ -24,6 +24,20 @@ updates:
         update-types: [minor, patch]
     labels: [dependencies, go]
 
+  # Standalone fixture-promotion tool (own go.mod, replaces services/api).
+  - package-ecosystem: gomod
+    directory: /scripts/lift_fixture_promote
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      lift-fixture-promote-deps:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    labels: [dependencies, go]
+
   # ML service Python deps.
   - package-ecosystem: pip
     directory: /services/ml
@@ -120,4 +134,17 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    labels: [dependencies, docker]
+
+  # Service images referenced directly in docker-compose.yml (database,
+  # object storage, message bus, routing, tiles, local LLM, proxy). The
+  # Dockerfile entries above do not cover them. Review majors by hand:
+  # Postgres/TimescaleDB and Garage upgrades can need data migrations.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
     labels: [dependencies, docker]
