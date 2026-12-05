@@ -27,6 +27,8 @@ search box:
 - `Tests / ML`
 - `Tests / Migrations`
 - `Tests / Sport taxonomy generator`
+- `Images / api`
+- `Images / ml`
 - `CodeQL / Analyze (go)`
 - `CodeQL / Analyze (javascript-typescript)`
 
@@ -35,6 +37,11 @@ search box:
 Python CodeQL alerts on test fixtures (which deliberately exercise error
 paths) would block PRs without security value. The job still appears in the
 Security tab when it finds something — treat findings as informational.
+
+`Images / frontend` is not required: the frontend image is not used by
+`docker-compose.yml` (the api image serves the frontend build). `Images / ml`
+is required, so a base image or dependency update that breaks the ML image
+cannot be merged.
 
 `Scorecard supply-chain audit / Scorecard analysis` is **not** a required
 status check. The Scorecard workflow only triggers on `push`,

@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import subprocess
-
-import pytest
-
 import sys
 import types
 
+import pytest
+
 sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
-from enrichment import document_vlm
+from enrichment import document_vlm  # noqa: E402
 
 
 @pytest.mark.asyncio
@@ -614,12 +613,15 @@ async def test_download_user_file_rejects_s3_size_before_download(monkeypatch):
 
     monkeypatch.setattr(document_vlm, "download_s3_doc", fake_s3)
 
-    assert await document_vlm.download_user_file(
-        "s3",
-        "documents/synthetic-large-document",
-        "document",
-        size_bytes=document_vlm.MAX_DOCUMENT_DOWNLOAD_BYTES + 1,
-    ) is None
+    assert (
+        await document_vlm.download_user_file(
+            "s3",
+            "documents/synthetic-large-document",
+            "document",
+            size_bytes=document_vlm.MAX_DOCUMENT_DOWNLOAD_BYTES + 1,
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio

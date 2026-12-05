@@ -3,6 +3,7 @@
 Computes ~15 curated HRV metrics from RR intervals, plus full 124-metric JSONB blob.
 Writes results to user_daily_features table.
 """
+
 import logging
 from datetime import date
 from uuid import UUID
@@ -14,11 +15,20 @@ logger = logging.getLogger(__name__)
 
 # Curated metrics to store as individual features (for fast queries)
 CURATED_METRICS = [
-    "HRV_RMSSD", "HRV_SDNN", "HRV_pNN50", "HRV_MeanNN",
-    "HRV_LF", "HRV_HF", "HRV_LFHF",
-    "HRV_SD1", "HRV_SD2", "HRV_SD1SD2",
-    "HRV_SampEn", "HRV_ApEn",
-    "HRV_DFA_alpha1", "HRV_DFA_alpha2",
+    "HRV_RMSSD",
+    "HRV_SDNN",
+    "HRV_pNN50",
+    "HRV_MeanNN",
+    "HRV_LF",
+    "HRV_HF",
+    "HRV_LFHF",
+    "HRV_SD1",
+    "HRV_SD2",
+    "HRV_SD1SD2",
+    "HRV_SampEn",
+    "HRV_ApEn",
+    "HRV_DFA_alpha1",
+    "HRV_DFA_alpha2",
     "HRV_CSI",  # Cardiac Stress Index
 ]
 
@@ -40,8 +50,9 @@ async def compute_hrv_extended(
     )
 
     if not rr_rows or len(rr_rows) < 30:
-        logger.info("Skipping HRV: too few RR intervals (%d) for activity %s",
-                     len(rr_rows) if rr_rows else 0, activity_id)
+        logger.info(
+            "Skipping HRV: too few RR intervals (%d) for activity %s", len(rr_rows) if rr_rows else 0, activity_id
+        )
         return {}
 
     rr_ms = np.array([r["rr_ms"] for r in rr_rows], dtype=np.float64)
@@ -61,6 +72,7 @@ async def compute_hrv_extended(
         hrv_freq = nk.hrv_frequency(peaks, sampling_rate=sampling_rate, show=False)
         hrv_nonlinear = nk.hrv_nonlinear(peaks, sampling_rate=sampling_rate, show=False)
         import pandas as pd
+
         hrv_all = pd.concat([hrv_time, hrv_freq, hrv_nonlinear], axis=1)
         hrv_dict = hrv_all.iloc[0].to_dict()
     except Exception as e:
@@ -81,6 +93,7 @@ async def compute_hrv_extended(
 
     # Store in user_daily_features
     import json
+
     async with pool.acquire() as conn:
         # Individual curated metrics
         for key, value in curated.items():
@@ -91,7 +104,11 @@ async def compute_hrv_extended(
                 ON CONFLICT (user_id, date, feature_key, activity_id)
                 DO UPDATE SET value_num = $5, computed_at = NOW()
                 """,
-                user_id, activity_date, activity_id, f"hrv.{key}", value,
+                user_id,
+                activity_date,
+                activity_id,
+                f"hrv.{key}",
+                value,
             )
 
         # Full JSONB blob
@@ -102,7 +119,10 @@ async def compute_hrv_extended(
             ON CONFLICT (user_id, date, feature_key, activity_id)
             DO UPDATE SET value_json = $4::jsonb, computed_at = NOW()
             """,
-            user_id, activity_date, activity_id, json.dumps(full_blob),
+            user_id,
+            activity_date,
+            activity_id,
+            json.dumps(full_blob),
         )
 
     return curated

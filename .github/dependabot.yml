@@ -48,6 +48,11 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     groups:
+      # Linter updates can bring new rules or formatting changes that need
+      # code fixes; their own PR keeps them from blocking the other updates.
+      # Dependabot puts a dependency into the first group that matches.
+      ml-lint:
+        patterns: ["ruff"]
       ml-deps:
         patterns: ["*"]
         update-types: [minor, patch]
@@ -79,6 +84,9 @@ updates:
     groups:
       i18next:
         patterns: ["i18next", "react-i18next"]
+      # Linter updates get their own PR, see ml-lint above.
+      biome:
+        patterns: ["@biomejs/*"]
       frontend-deps:
         patterns: ["*"]
         update-types: [minor, patch]

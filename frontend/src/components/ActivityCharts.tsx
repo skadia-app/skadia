@@ -2206,7 +2206,7 @@ function sma(arr: number[], window = 30): number[] {
 function formatMinutePace(minutes: number, unit: string): string {
   if (isNaN(minutes) || !isFinite(minutes) || minutes <= 0) return '—'
   const min = Math.floor(minutes)
-  let sec = Math.round((minutes - min) * 60)
+  const sec = Math.round((minutes - min) * 60)
   if (sec >= 60) { return `${min + 1}:00\u202f${unit}` }
   return `${min}:${sec.toString().padStart(2, '0')}\u202f${unit}`
 }

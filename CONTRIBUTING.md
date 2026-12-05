@@ -36,8 +36,9 @@ and to AI coding agents working on their behalf.
    including the AI tooling disclosure if any AI assistance was involved.
 6. CI must be green before review. It runs the hooks again with the versions
    from `main` (a PR cannot loosen its own checks), gitleaks, CodeQL,
-   actionlint, zizmor, hadolint, shellcheck, a file-size gate, and the Go,
-   frontend, ML, migration, and generator tests.
+   actionlint, zizmor, hadolint, shellcheck, a file-size gate, the Go,
+   frontend, ML, migration, and generator tests, the frontend and ML
+   linters, and container image builds.
 7. Resolve every automated review comment before asking for human review.
 
 ### Branch protection and merging
@@ -120,12 +121,18 @@ Run what your change touches; CI runs everything.
 | Area | Command |
 | --- | --- |
 | Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` |
-| Frontend | `cd frontend && npm test && npm run build` |
-| ML service | `cd services/ml && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
+| Frontend | `cd frontend && npm run lint && npm test && npm run build` |
+| ML service | `cd services/ml && ruff check . && ruff format --check . && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
+| Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (Podman works the same way) |
 | Setup and helper scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
 | Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh` |
 | Migrations | `./scripts/test_db.sh ensure` (needs PostgreSQL) |
 | Generated files | `scripts/generate-sport-taxonomy.sh --check` and the other `scripts/generate-*.sh --check` |
+
+Linting starts from a baseline. `frontend/biome.json` turns off the rules
+the existing code does not satisfy yet; remove a rule from that list once
+the code passes it. `services/ml/ruff.toml` selects the enabled rule groups,
+and `ruff format` defines the Python formatting.
 
 ## Coding conventions
 

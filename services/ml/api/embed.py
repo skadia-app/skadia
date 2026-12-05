@@ -1,4 +1,5 @@
 """Text embedding endpoint for semantic photo search."""
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -25,6 +26,7 @@ async def embed_text_endpoint(req: TextEmbedRequest) -> TextEmbedResponse:
         raise HTTPException(status_code=400, detail="text must not be empty")
     try:
         from models.clip import embed_text
+
         vec = await embed_text(req.text)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"embedding failed: {exc}") from exc

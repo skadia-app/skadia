@@ -3,10 +3,11 @@
 Detects significant changes in HR, HRV, CTL time series.
 Results stored in analytics_cache as JSONB.
 """
+
+import json
 import logging
 from datetime import date, timedelta
 from uuid import UUID
-import json
 
 import numpy as np
 import ruptures as rpt
@@ -33,7 +34,8 @@ async def detect_changepoints(
               AND date >= $2 AND value_num IS NOT NULL
             ORDER BY date
             """,
-            user_id, since,
+            user_id,
+            since,
         )
     elif metric == "resting_hr":
         rows = await pool.fetch(
@@ -45,7 +47,8 @@ async def detect_changepoints(
               AND extra_data->>'resting_hr' IS NOT NULL
             ORDER BY measured_at_utc::date
             """,
-            user_id, since,
+            user_id,
+            since,
         )
     elif metric == "ctl":
         rows = await pool.fetch(
@@ -54,7 +57,8 @@ async def detect_changepoints(
             WHERE user_id = $1 AND date >= $2 AND ctl IS NOT NULL
             ORDER BY date
             """,
-            user_id, since,
+            user_id,
+            since,
         )
     else:
         logger.warning("Unknown metric: %s", metric)
@@ -79,19 +83,21 @@ async def detect_changepoints(
         if bp >= len(dates):
             continue
 
-        before = values[max(0, bp - 14):bp]
-        after = values[bp:min(len(values), bp + 14)]
+        before = values[max(0, bp - 14) : bp]
+        after = values[bp : min(len(values), bp + 14)]
 
         if len(before) > 0 and len(after) > 0:
             magnitude = float(np.mean(after) - np.mean(before))
-            changepoints.append({
-                "date": dates[bp].isoformat(),
-                "index": bp,
-                "magnitude": round(magnitude, 2),
-                "direction": "up" if magnitude > 0 else "down",
-                "before_mean": round(float(np.mean(before)), 2),
-                "after_mean": round(float(np.mean(after)), 2),
-            })
+            changepoints.append(
+                {
+                    "date": dates[bp].isoformat(),
+                    "index": bp,
+                    "magnitude": round(magnitude, 2),
+                    "direction": "up" if magnitude > 0 else "down",
+                    "before_mean": round(float(np.mean(before)), 2),
+                    "after_mean": round(float(np.mean(after)), 2),
+                }
+            )
 
     # Store in analytics_cache
     # 7-day TTL — matches the readiness-worker stale-recompute threshold.
@@ -103,7 +109,9 @@ async def detect_changepoints(
         DO UPDATE SET data = $3::jsonb, computed_at = NOW(),
                       expires_at = NOW() + INTERVAL '7 days'
         """,
-        user_id, f"changepoints.{metric}", json.dumps(changepoints),
+        user_id,
+        f"changepoints.{metric}",
+        json.dumps(changepoints),
     )
 
     return changepoints

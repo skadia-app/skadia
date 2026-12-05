@@ -1,4 +1,5 @@
 """Activity clustering via KMeans."""
+
 import logging
 
 import numpy as np
@@ -60,9 +61,7 @@ _LABELS: dict[str, dict[str, str]] = {
 def _normalize_locale(locale: str | None) -> str:
     if not locale:
         return _DEFAULT_LOCALE
-    normalized = (
-        locale.strip().lower().split("-", maxsplit=1)[0].split("_", maxsplit=1)[0]
-    )
+    normalized = locale.strip().lower().split("-", maxsplit=1)[0].split("_", maxsplit=1)[0]
     if normalized in _SUPPORTED_LOCALES:
         return normalized
     return _DEFAULT_LOCALE
@@ -75,9 +74,7 @@ async def _fetch_user_locale(conn, user_id: str) -> str:
             user_id,
         )
     except Exception as e:
-        logger.warning(
-            "cluster_activities: locale query failed for user %s: %s", user_id, e
-        )
+        logger.warning("cluster_activities: locale query failed for user %s: %s", user_id, e)
         return _DEFAULT_LOCALE
     if row is None:
         return _DEFAULT_LOCALE
@@ -142,9 +139,7 @@ async def cluster_activities(conn, user_id: str) -> list:
             [
                 safe_float(r["elapsed_s"]) / 3600.0,  # duration_h
                 (
-                    safe_float(r["avg_hr"]) / safe_float(r["max_hr"]) * 100.0
-                    if safe_float(r["max_hr"]) > 0
-                    else 0.0
+                    safe_float(r["avg_hr"]) / safe_float(r["max_hr"]) * 100.0 if safe_float(r["max_hr"]) > 0 else 0.0
                 ),  # hr_pct
                 safe_float(r["elevation_m"]),  # elevation_m
                 safe_float(r["power_w"]),  # power_w

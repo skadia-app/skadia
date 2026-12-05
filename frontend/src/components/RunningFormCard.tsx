@@ -125,14 +125,17 @@ interface RunningFormCardProps {
 export function RunningFormCard({ activity }: RunningFormCardProps) {
   const { t } = useTranslation()
   const tier = activity.running_form_tier
-  if (!tier || tier < 1) return null
+  const hasRunningForm = tier != null && tier >= 1
 
+  // Hooks run on every render; the early return comes after them.
   const { data: baseline } = useQuery({
     queryKey: ['running-form-baseline'],
     queryFn: fetchRunningFormBaseline,
     staleTime: 5 * 60 * 1000, // 5 minutes
-    enabled: tier >= 1,
+    enabled: hasRunningForm,
   })
+
+  if (!hasRunningForm) return null
 
   const usable = isBaselineUsable(baseline)
 
