@@ -98,9 +98,10 @@ export default function AdminMapTilesSubTab() {
 
   const importLiftsMut = useMutation({ mutationFn: importLifts })
 
-  // Local vector-tile server (configured via VITE_MARTIN_URL)
+  // Local vector-tile server (configured via VITE_MARTIN_URL). The tile server's
+  // catalog endpoint lists every published tile source under `tiles`.
   const tileBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? '/api/v1/tiles'
-  const styleUrl = `${tileBase}/style.json`
+  const catalogUrl = `${tileBase}/catalog`
   const [tileStatus, setTileStatus] = useState<'loading' | 'ok' | 'unavailable'>('loading')
   const [tileSources, setTileSources] = useState<string[]>([])
   const [tileCheckKey, setTileCheckKey] = useState(0)
@@ -115,7 +116,8 @@ export default function AdminMapTilesSubTab() {
     setTileStatus('loading')
     setTileSources([])
     const token = getToken()
-    fetch(styleUrl, {
+    fetch(catalogUrl, {
+      cache: 'no-store',
       signal: AbortSignal.timeout(5000),
       ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     })
@@ -123,11 +125,11 @@ export default function AdminMapTilesSubTab() {
         if (!r.ok) throw new Error(`HTTP ${r.status}`)
         return r.json()
       })
-      .then((json: { sources?: Record<string, unknown> }) => {
+      .then((json: { tiles?: Record<string, unknown> | null }) => {
         if (cancelled) return
         setTileStatus('ok')
-        if (json.sources && typeof json.sources === 'object') {
-          setTileSources(Object.keys(json.sources))
+        if (json.tiles && typeof json.tiles === 'object') {
+          setTileSources(Object.keys(json.tiles).sort())
         }
       })
       .catch(() => {
@@ -136,7 +138,7 @@ export default function AdminMapTilesSubTab() {
     return () => {
       cancelled = true
     }
-  }, [styleUrl, tileCheckKey, tileProbeAvailable])
+  }, [catalogUrl, tileCheckKey, tileProbeAvailable])
 
   // OSM region list + schedule (only meaningful when at least one region is imported)
   const { data: regionData } = useQuery({
@@ -593,7 +595,7 @@ export default function AdminMapTilesSubTab() {
             </p>
           </div>
 
-          {/* Sub-block A: local vector-tile server (status fetched from style.json) */}
+          {/* Sub-block A: local vector-tile server (status fetched from its tile catalog) */}
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <h4 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
@@ -622,7 +624,7 @@ export default function AdminMapTilesSubTab() {
               </code>
               ).
             </p>
-            <p className="text-xs text-neutral-400 dark:text-neutral-500 font-mono break-all">{styleUrl}</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 font-mono break-all">{catalogUrl}</p>
             {tileStatus === 'ok' && tileSources.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1.5">
