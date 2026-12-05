@@ -7,7 +7,7 @@ import {
   Folder,
   Upload,
   Activity,
-  Map,
+  Map as MapIcon,
   Loader2,
   CheckCircle2,
   XCircle,
@@ -142,7 +142,7 @@ function getPlatformConfig(platform: string): PlatformConfig {
       }
     case 'komoot':
       return {
-        icon: <Map className={iconSize} />,
+        icon: <MapIcon className={iconSize} />,
         label: 'Komoot',
         badgeClass:
           'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
@@ -199,7 +199,7 @@ function StatusBadge({ status, linkQueued = false }: { status: string; linkQueue
           {t('importsPage.hub.status.error')}
         </span>
       )
-    case 'queued':
+    case 'queued': {
       const badge = (
         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
           <Inbox className="h-3 w-3" />
@@ -211,6 +211,7 @@ function StatusBadge({ status, linkQueued = false }: { status: string; linkQueue
           {badge}
         </Link>
       ) : badge
+    }
     default:
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">

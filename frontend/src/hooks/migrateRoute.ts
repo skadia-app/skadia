@@ -218,7 +218,7 @@ export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]>
   const totalDistM = route.segments.reduce((acc, s) => acc + (s.distance_m ?? 0), 0)
 
   // Stage 1+2: try local sources first. Collect remaining (no-profile) for DEM.
-  let stageFilledMap = new Map<string, RouteSegment>()
+  const stageFilledMap = new Map<string, RouteSegment>()
   const stillNeedsDem: RouteSegment[] = []
 
   for (const seg of segsNeedingFill) {

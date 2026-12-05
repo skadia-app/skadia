@@ -238,7 +238,7 @@ export default function CalendarPage() {
   // ── Build weeks array ─────────────────────────────────────────────────────
   const weeks = useMemo(() => {
     const result: Date[][] = []
-    let current = new Date(gridStart)
+    const current = new Date(gridStart)
     for (let w = 0; w < weekCount; w++) {
       const days: Date[] = []
       for (let d = 0; d < 7; d++) {

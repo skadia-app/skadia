@@ -202,7 +202,7 @@ function primaryWeatherTag(tags: string[] | undefined): (typeof WEATHER_TAG_PRIO
 function documentedConditionKey(condition: string | null | undefined): string | undefined {
   if (!condition) return undefined
   const key = condition.toLowerCase()
-  return Object.prototype.hasOwnProperty.call(WEATHER_CONDITION_COPY, key) ? key : undefined
+  return Object.hasOwn(WEATHER_CONDITION_COPY, key) ? key : undefined
 }
 
 function getConditionTextIcon(condition: string | null | undefined): string {

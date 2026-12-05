@@ -35,7 +35,7 @@ vi.mock('@/providers/UserProvider', () => ({
 }))
 
 vi.mock('maplibre-gl', () => {
-  class Map {
+  class MockMap {
     addControl = vi.fn()
     remove = vi.fn()
     on = vi.fn((event: string, cb: () => void) => {
@@ -66,7 +66,7 @@ vi.mock('maplibre-gl', () => {
     setHTML = vi.fn(() => this)
   }
   const api = {
-    Map,
+    Map: MockMap,
     Marker,
     Popup,
     NavigationControl: class {},
