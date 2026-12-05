@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -122,6 +122,69 @@ describe('AdminMapTilesSubTab capability gates', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(screen.getByText('Import-Assistent')).toBeInTheDocument()
     expect(screen.queryByText('Lift-Segmente importieren')).not.toBeInTheDocument()
+  })
+
+  it('probes the tile server catalog and lists its tile sources', async () => {
+    useCapabilities.mockReturnValue({
+      isLoading: false,
+      data: {
+        features: {
+          osm_import: { configured: false, available: false, reason: 'core_profile' },
+          dem_correction: { configured: false, available: false, reason: 'core_profile' },
+          offline_map: { configured: false, available: false, reason: 'core_profile' },
+          routing_tiles: { configured: false, available: false, reason: 'core_profile' },
+          system_layers_vector: { configured: true, available: true },
+        },
+      },
+    })
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          tiles: {
+            waters: { content_type: 'application/x-protobuf' },
+            heatmap_lines: { content_type: 'application/x-protobuf' },
+          },
+          sprites: {},
+          fonts: {},
+          styles: {},
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    render(<AdminMapTilesSubTab />, { wrapper: wrapper() })
+
+    expect(await screen.findByText('Verbunden')).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/v1/tiles/catalog', expect.objectContaining({ cache: 'no-store' }))
+    expect(screen.getByText('/api/v1/tiles/catalog')).toBeInTheDocument()
+    const sourcesBlock = screen.getByText('Tile-Quellen (2)').parentElement as HTMLElement
+    const sources = within(sourcesBlock)
+      .getAllByRole('listitem')
+      .map(li => li.textContent)
+    expect(sources).toEqual(['heatmap_lines', 'waters'])
+  })
+
+  it('reports the tile server as unavailable when the catalog request fails', async () => {
+    useCapabilities.mockReturnValue({
+      isLoading: false,
+      data: {
+        features: {
+          osm_import: { configured: false, available: false, reason: 'core_profile' },
+          dem_correction: { configured: false, available: false, reason: 'core_profile' },
+          offline_map: { configured: false, available: false, reason: 'core_profile' },
+          routing_tiles: { configured: false, available: false, reason: 'core_profile' },
+          system_layers_vector: { configured: true, available: true },
+        },
+      },
+    })
+    vi.mocked(fetch).mockResolvedValue(new Response('Not Found', { status: 404 }))
+
+    render(<AdminMapTilesSubTab />, { wrapper: wrapper() })
+
+    expect(await screen.findByRole('button', { name: 'Erneut versuchen' })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/v1/tiles/catalog', expect.anything())
+    expect(screen.getAllByText('Nicht verfügbar').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Tile-Quellen/)).not.toBeInTheDocument()
   })
 
   it('uses a generic label for unknown OSM status categories', async () => {
