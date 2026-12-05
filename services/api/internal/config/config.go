@@ -132,6 +132,7 @@ type Config struct {
 
 	// Bootstrap admin (consumed once on first start when no users exist)
 	BootstrapAdminUser     string
+	BootstrapAdminEmail    string
 	BootstrapAdminPassword string
 
 	// Hotfolder (new 3-mode model, replaces HotfolderEnabled boolean)
@@ -246,6 +247,7 @@ func Load() (*Config, error) {
 		SettingsEncryptionKey: getSecret("SETTINGS_ENCRYPTION_KEY", getSecret("OAUTH_ENCRYPTION_KEY", "")),
 
 		BootstrapAdminUser:     os.Getenv("BOOTSTRAP_ADMIN_USER"),
+		BootstrapAdminEmail:    os.Getenv("BOOTSTRAP_ADMIN_EMAIL"),
 		BootstrapAdminPassword: getSecret("BOOTSTRAP_ADMIN_PASSWORD", ""),
 
 		HotfolderMode:     getEnvDefault("HOTFOLDER_MODE", ""),
