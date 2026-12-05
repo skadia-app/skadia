@@ -3,8 +3,8 @@ package auth
 import (
 	"context"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func lockGDPRTransferAdmission(ctx context.Context, tx pgx.Tx) error {

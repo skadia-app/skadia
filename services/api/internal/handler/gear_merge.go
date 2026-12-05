@@ -5,8 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
 // GetGearDuplicateCandidates godoc

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func migrateTestSHA256Hex(data []byte) string {

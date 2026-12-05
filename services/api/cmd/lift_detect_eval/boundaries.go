@@ -65,15 +65,15 @@ func loadBoundCase(yamlPath, fileKey string) (boundCase, error) {
 }
 
 type rideEndpoints struct {
-	idx       int
-	durS      int
-	ascM      float64
-	descM     float64
-	conf      string
-	sLat      float64
-	sLng      float64
-	eLat      float64
-	eLng      float64
+	idx   int
+	durS  int
+	ascM  float64
+	descM float64
+	conf  string
+	sLat  float64
+	sLng  float64
+	eLat  float64
+	eLng  float64
 }
 
 // matchRide returns (best lift id, orientation label, start_off, end_off, max_off).

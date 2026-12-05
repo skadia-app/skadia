@@ -36,8 +36,8 @@ func TestBodyBatteryFieldExtraction(t *testing.T) {
 		{"zero_boundary", 0, true, 0},
 		{"mid_range", 50, true, 50},
 		{"max_boundary", 100, true, 100},
-		{"above_max", 101, false, 0},      // must be rejected
-		{"negative_minus1", -1, false, 0}, // must be rejected
+		{"above_max", 101, false, 0},        // must be rejected
+		{"negative_minus1", -1, false, 0},   // must be rejected
 		{"negative_minus16", -16, false, 0}, // Garmin blank marker
 	}
 

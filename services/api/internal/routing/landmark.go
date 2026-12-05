@@ -37,8 +37,8 @@ type LandmarkHeuristic struct {
 
 	// Dual-destination mode (for edge-projected destinations).
 	dstDistsB *[LandmarksPerSet]float32 // nil = single-destination mode
-	costA     float32                    // partial edge cost for dstA
-	costB     float32                    // partial edge cost for dstB
+	costA     float32                   // partial edge cost for dstA
+	costB     float32                   // partial edge cost for dstB
 }
 
 // NewLandmarkHeuristic creates a heuristic pre-loaded with destination distances.

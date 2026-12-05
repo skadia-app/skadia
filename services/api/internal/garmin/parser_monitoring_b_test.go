@@ -23,11 +23,11 @@ func TestHsaInterval(t *testing.T) {
 		input    uint16
 		wantSecs int64
 	}{
-		{0, 60},                          // Fallback auf 60s
-		{basetype.Uint16Invalid, 60},     // Invalid → Fallback
-		{30, 30},                         // 30s-Intervall
-		{60, 60},                         // 60s-Intervall
-		{120, 120},                       // 2 Minuten
+		{0, 60},                      // Fallback auf 60s
+		{basetype.Uint16Invalid, 60}, // Invalid → Fallback
+		{30, 30},                     // 30s-Intervall
+		{60, 60},                     // 60s-Intervall
+		{120, 120},                   // 2 Minuten
 	}
 	for _, tc := range cases {
 		got := hsaInterval(tc.input)
@@ -175,16 +175,16 @@ func TestHsaRespirationFilterLogic(t *testing.T) {
 		want  float64
 	}
 	cases := []respCase{
-		{1500, true, 15.0},                     // valider Wert
-		{240, false, 0},                         // Blank-Marker
-		{25200, false, 0},                       // Blank-Marker
-		{25300, false, 0},                       // Blank-Marker
-		{25400, false, 0},                       // Blank-Marker
-		{25500, false, 0},                       // Blank-Marker
-		{basetype.Sint16Invalid, false, 0},      // FIT Invalid
-		{2000, true, 20.0},                      // valider Wert
-		{0, false, 0},                            // scaled = 0 → ungültig
-		{10001, false, 0},                        // scaled > 100 → ungültig
+		{1500, true, 15.0},                 // valider Wert
+		{240, false, 0},                    // Blank-Marker
+		{25200, false, 0},                  // Blank-Marker
+		{25300, false, 0},                  // Blank-Marker
+		{25400, false, 0},                  // Blank-Marker
+		{25500, false, 0},                  // Blank-Marker
+		{basetype.Sint16Invalid, false, 0}, // FIT Invalid
+		{2000, true, 20.0},                 // valider Wert
+		{0, false, 0},                      // scaled = 0 → ungültig
+		{10001, false, 0},                  // scaled > 100 → ungültig
 	}
 
 	for _, tc := range cases {

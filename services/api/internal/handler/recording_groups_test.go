@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
-	"github.com/go-chi/chi/v5"
 )
 
 // doAddGroupMember sends POST /recording-groups/{groupID}/members with the given

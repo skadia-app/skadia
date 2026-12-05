@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestObjectAccessScopeCreateValidateAndResolve(t *testing.T) {

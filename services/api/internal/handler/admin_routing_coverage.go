@@ -37,8 +37,8 @@ type TileCount struct {
 }
 
 const (
-	hwViaFerrata = uint8(22) // routing/graph/tags.go: "via_ferrata": 22
-	vfCoverageTopN = 20      // TopUnscaledTiles capped at 20 entries
+	hwViaFerrata   = uint8(22) // routing/graph/tags.go: "via_ferrata": 22
+	vfCoverageTopN = 20        // TopUnscaledTiles capped at 20 entries
 )
 
 // GetVfEncodingCoverage scans all routing tiles and classifies via_ferrata edges.
@@ -47,7 +47,7 @@ const (
 //
 // Query parameters:
 //   - limit=N   Scan at most N tiles (default 100, max 1000).
-//               When more tiles exist, truncated=true is set in the response.
+//     When more tiles exist, truncated=true is set in the response.
 //
 // The handler honours ctx.Done(): it stops scanning mid-way and returns a
 // partial result with truncated=true if the request context is cancelled.
@@ -91,9 +91,9 @@ func (h *Handler) GetVfEncodingCoverage(w http.ResponseWriter, r *http.Request) 
 
 	// --- Per-tile edge scan ---
 	type tileResult struct {
-		id        uint32
-		vfTotal   int
-		vfScaled  int
+		id         uint32
+		vfTotal    int
+		vfScaled   int
 		vfUnscaled int
 	}
 

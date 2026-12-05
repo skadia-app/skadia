@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestSearchDocumentsRequiresDocumentTextPreference(t *testing.T) {

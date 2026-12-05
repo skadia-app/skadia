@@ -53,10 +53,10 @@ func TestReclassifyPureDescentRides(t *testing.T) {
 	cfg := DefaultDetectorConfig("ski")
 
 	type tc struct {
-		name       string
-		rows       []StreamPoint
-		ride       rideWithIdx
-		wantConf   string
+		name     string
+		rows     []StreamPoint
+		ride     rideWithIdx
+		wantConf string
 	}
 
 	// Canonical pure-descent gondola: 511 m drop over 350 s, asc 0.3 m, sin ≈ 1.0,

@@ -76,10 +76,10 @@ func (p *ProfileImporter) Import(ctx context.Context, params ImportParams) (*Imp
 			dateStr := colVal(row, idx)
 			var parsed bool
 			for _, layout := range []string{
-				"02.01.2006",        // German: DD.MM.YYYY
-				"Jan 2, 2006",       // English: Mon D, YYYY
-				"January 2, 2006",   // English long
-				"2006-01-02",        // ISO
+				"02.01.2006",      // German: DD.MM.YYYY
+				"Jan 2, 2006",     // English: Mon D, YYYY
+				"January 2, 2006", // English long
+				"2006-01-02",      // ISO
 			} {
 				if t, err := time.Parse(layout, dateStr); err == nil {
 					birthDate = t.Format("2006-01-02")

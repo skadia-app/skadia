@@ -46,7 +46,7 @@ func CropGridToCore(g *CoverageGrid, core orb.Bound) *CoverageGrid {
 
 	// Copy row-by-row from expanded grid
 	for r := range dstRows {
-		srcOff := (startRow + r) * g.Cols + startCol
+		srcOff := (startRow+r)*g.Cols + startCol
 		dstOff := r * dstCols
 		copy(data[dstOff:dstOff+dstCols], g.Data[srcOff:srcOff+dstCols])
 	}

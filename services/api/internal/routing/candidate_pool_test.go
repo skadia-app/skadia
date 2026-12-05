@@ -102,8 +102,8 @@ func TestBuildCandidatePool_MinDistConstraint(t *testing.T) {
 	// node 2: south  (~4.4 km from start)
 	// node 3: ~20 m north of node 1 — should be excluded by minDist=300
 	nodes := []ReachableNode{
-		makeNode(1, 49.03, 12.10, 4400), // north
-		makeNode(2, 48.95, 12.10, 4500), // south
+		makeNode(1, 49.03, 12.10, 4400),     // north
+		makeNode(2, 48.95, 12.10, 4500),     // south
 		makeNode(3, 49.030180, 12.10, 4420), // ~20 m north of node 1
 	}
 

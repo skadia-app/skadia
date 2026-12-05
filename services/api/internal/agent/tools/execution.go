@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/agent"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 type ToolExecutionRequest struct {

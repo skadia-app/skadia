@@ -6,10 +6,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 // resolverTestPool bootstraps a pgxpool from TEST_DATABASE_URL (consistent with

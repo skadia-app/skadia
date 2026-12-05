@@ -26,9 +26,9 @@ type veTailProfileReader interface {
 //
 // Direction logic (verified against extractPartialEdgeGeometry, unified.go:769):
 //
-//	             |  isSource=true       |  isSource=false
-//	  seedIsA    |  proj(f)→A(0): rev   |  A(0)→proj(f): natural
-//	  seedIsB    |  proj(f)→B(1): nat   |  B(1)→proj(f): rev
+//	           |  isSource=true       |  isSource=false
+//	seedIsA    |  proj(f)→A(0): rev   |  A(0)→proj(f): natural
+//	seedIsB    |  proj(f)→B(1): nat   |  B(1)→proj(f): rev
 //
 // "Natural" = SliceEdgeElevProf direction (DistM ascends with edge fraction).
 // "Reverse" = traversal goes from high fraction to low fraction; we flip the

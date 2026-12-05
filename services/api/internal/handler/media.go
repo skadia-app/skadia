@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
 // ServeMedia proxies authenticated media requests to storage.

@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"path/filepath"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func (h *Handler) requireFeature(w http.ResponseWriter, r *http.Request, key string) bool {

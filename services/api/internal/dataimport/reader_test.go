@@ -45,7 +45,7 @@ func createTestZip(t *testing.T) string {
 
 	writeEntry("manifest.json", map[string]any{
 		"format_version":   1,
-		"skadia_version":  "2026.04",
+		"skadia_version":   "2026.04",
 		"schema_migration": 293,
 		"exported_at":      "2026-04-12T10:00:00Z",
 		"user_id":          "test-user-uuid",
@@ -165,7 +165,7 @@ func TestDirSource_Manifest(t *testing.T) {
 
 	manifest := map[string]any{
 		"format_version":   1,
-		"skadia_version":  "2026.04",
+		"skadia_version":   "2026.04",
 		"schema_migration": 293,
 		"exported_at":      "2026-04-12T10:00:00Z",
 		"user_id":          "dir-user-uuid",
@@ -295,7 +295,7 @@ func writeManifestForReaderTest(t *testing.T, dir string, parts []ManifestPart) 
 	t.Helper()
 	raw, err := json.Marshal(Manifest{
 		FormatVersion:   1,
-		SkadiaVersion:  "2026.04",
+		SkadiaVersion:   "2026.04",
 		SchemaMigration: 293,
 		ExportedAt:      time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC),
 		UserID:          "reader-test-user",

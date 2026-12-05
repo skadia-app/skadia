@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/fsnotify/fsnotify"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 // FileCallback is called when a new file is detected in the hotfolder.

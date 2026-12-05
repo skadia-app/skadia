@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestGetSportsTaxonomyUsesTaxonomyOrder(t *testing.T) {

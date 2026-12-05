@@ -110,14 +110,14 @@ func TestIsStrictOneway(t *testing.T) {
 		{"pedestrian", "", "", "", true},
 		{"bridleway", "", "", "", true},
 		// Track: depends on grade + trail ratings
-		{"track", "", "", "", true},          // unknown grade → strict (conservative)
-		{"track", "grade3", "", "", true},     // rough track → strict
-		{"track", "grade4", "", "", true},     // rough track → strict
-		{"track", "grade5", "", "", true},     // rough track → strict
-		{"track", "grade1", "", "", false},    // paved farm road → vehicle
-		{"track", "grade2", "", "", false},    // gravel farm road → vehicle
-		{"track", "grade1", "T1", "", true},   // has sac_scale → strict
-		{"track", "grade2", "", "0", true},    // has mtb_scale → strict
+		{"track", "", "", "", true},         // unknown grade → strict (conservative)
+		{"track", "grade3", "", "", true},   // rough track → strict
+		{"track", "grade4", "", "", true},   // rough track → strict
+		{"track", "grade5", "", "", true},   // rough track → strict
+		{"track", "grade1", "", "", false},  // paved farm road → vehicle
+		{"track", "grade2", "", "", false},  // gravel farm road → vehicle
+		{"track", "grade1", "T1", "", true}, // has sac_scale → strict
+		{"track", "grade2", "", "0", true},  // has mtb_scale → strict
 		// Streets: never strict
 		{"residential", "", "", "", false},
 		{"tertiary", "", "", "", false},

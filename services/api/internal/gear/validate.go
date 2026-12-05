@@ -210,8 +210,8 @@ func validateAttributeValue(attr Attribute, val any) *ValidationError {
 			validKeys[i] = opt.Key
 		}
 		return &ValidationError{
-			Field:   attr.Key,
-			Code:    "gear.schema_validation_failed",
+			Field: attr.Key,
+			Code:  "gear.schema_validation_failed",
 			Message: fmt.Sprintf("attribute %q has unknown %s option %q (valid: %s)",
 				attr.Key, attr.OptionSetKey, strVal, strings.Join(validKeys, ", ")),
 		}
@@ -334,8 +334,8 @@ func validateUnitNumberValue(attr Attribute, val any) *ValidationError {
 		}
 	}
 	return &ValidationError{
-		Field:   attr.Key,
-		Code:    "gear.schema_validation_failed",
+		Field: attr.Key,
+		Code:  "gear.schema_validation_failed",
 		Message: fmt.Sprintf("attribute %q (unit_number) unit %q is not in allowed units [%s]",
 			attr.Key, unitStr, strings.Join(attr.AllowedUnits, ", ")),
 	}
@@ -389,8 +389,8 @@ func validateMultiEnumValue(attr Attribute, val any) *ValidationError {
 					validKeys[j] = opt.Key
 				}
 				return &ValidationError{
-					Field:   attr.Key,
-					Code:    "gear.schema_validation_failed",
+					Field: attr.Key,
+					Code:  "gear.schema_validation_failed",
 					Message: fmt.Sprintf("attribute %q (multi_enum) has unknown option %q (valid: %s)",
 						attr.Key, strItem, strings.Join(validKeys, ", ")),
 				}

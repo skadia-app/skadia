@@ -229,7 +229,7 @@ func overrideCoord2FromProfile(coords [][]float64, profile []routing.ElevationPo
 			// geo.DistanceHaversine expects (lat, lon).
 			distAccum += geo.DistanceHaversine(
 				coords[i-1][1], coords[i-1][0], // prev: lat, lon
-				c[1], c[0],                     // curr: lat, lon
+				c[1], c[0], // curr: lat, lon
 			)
 		}
 		nc[2] = routing.InterpolateProfileEleAt(profile, distAccum)

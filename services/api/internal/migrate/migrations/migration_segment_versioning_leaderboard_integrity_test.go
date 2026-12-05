@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/auth"
 )
 
 func TestMigration_SegmentVersioningLeaderboardIntegrity_AddsRevisionRecalcAndEquivalenceTables(t *testing.T) {

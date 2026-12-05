@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	dto "github.com/prometheus/client_model/go"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 // makeMetricsDB wires a test-scoped prometheus.Registry into a fresh DB

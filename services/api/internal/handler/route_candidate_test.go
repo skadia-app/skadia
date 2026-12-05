@@ -37,10 +37,10 @@ func (m *mockGraphReader) EdgeDistanceCm(h uint64) uint32 {
 }
 
 // Remaining GraphReader methods are no-op stubs.
-func (m *mockGraphReader) ForEachEdge(_ uint64, _ func(routing.EdgeView))    {}
-func (m *mockGraphReader) ForEachInEdge(_ uint64, _ func(routing.EdgeView))  {}
-func (m *mockGraphReader) NodeCoord(_ uint64) (int32, int32, int32)          { return 0, 0, 0 }
-func (m *mockGraphReader) NearestNode(_, _ float64) (uint64, float64, bool)  { return 0, 0, false }
+func (m *mockGraphReader) ForEachEdge(_ uint64, _ func(routing.EdgeView))   {}
+func (m *mockGraphReader) ForEachInEdge(_ uint64, _ func(routing.EdgeView)) {}
+func (m *mockGraphReader) NodeCoord(_ uint64) (int32, int32, int32)         { return 0, 0, 0 }
+func (m *mockGraphReader) NearestNode(_, _ float64) (uint64, float64, bool) { return 0, 0, false }
 func (m *mockGraphReader) FindNearestEdge(_, _ float64, _ func(uint64) bool) (graph.EdgeProjection, bool) {
 	return graph.EdgeProjection{}, false
 }
@@ -213,7 +213,10 @@ func TestAssignLabels_K3(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("K=3: expected 3 results, got %d", len(got))
 	}
-	want := []struct{ id string; dist float64 }{
+	want := []struct {
+		id   string
+		dist float64
+	}{
 		{"shortest", 8000},
 		{"medium", 10000},
 		{"longest", 14000},

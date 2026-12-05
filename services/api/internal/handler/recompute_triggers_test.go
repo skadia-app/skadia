@@ -80,8 +80,8 @@ func TestRecomputeAllTSS_Triggers_AnalyticsInvalidate(t *testing.T) {
 	// background_jobs.user_id is plain TEXT — no FK cascade from users deletion.
 	t.Cleanup(func() {
 		ctx := context.Background()
-		pool.Exec(ctx, "DELETE FROM notifications WHERE user_id = $1", uid)    //nolint:errcheck
-		pool.Exec(ctx, "DELETE FROM background_jobs WHERE user_id = $1", uid)  //nolint:errcheck
+		pool.Exec(ctx, "DELETE FROM notifications WHERE user_id = $1", uid)   //nolint:errcheck
+		pool.Exec(ctx, "DELETE FROM background_jobs WHERE user_id = $1", uid) //nolint:errcheck
 	})
 
 	// Drain all shutdown.Go goroutines at test end so no goroutines leak.

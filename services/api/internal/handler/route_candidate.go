@@ -131,17 +131,17 @@ func aggregateLeg2Coverage(handles []uint64, reader routing.GraphReader) leg2Cov
 
 // legOutdoor holds aggregated outdoor-tag metrics. Populated by aggregateLegOutdoor.
 type legOutdoor struct {
-	DistM              float32
-	TaggedDistMtb      float32
-	TaggedDistSac      float32
-	TaggedDistVia      float32
-	TaggedDistTv       float32
-	MaxMtbScale        uint8 // max(mtb_scale, mtb:scale:uphill)
-	MaxSacScale        uint8
-	MaxViaFerrataScale uint8
+	DistM                float32
+	TaggedDistMtb        float32
+	TaggedDistSac        float32
+	TaggedDistVia        float32
+	TaggedDistTv         float32
+	MaxMtbScale          uint8 // max(mtb_scale, mtb:scale:uphill)
+	MaxSacScale          uint8
+	MaxViaFerrataScale   uint8
 	HasViaFerrataHighway bool
-	MaxTrailVisibility uint8
-	IntermediateDistTv float32 // sum over edges where tv == 3
+	MaxTrailVisibility   uint8
+	IntermediateDistTv   float32 // sum over edges where tv == 3
 }
 
 // aggregateLegOutdoor walks merged edge handles, decodes outdoor tags from

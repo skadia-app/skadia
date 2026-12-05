@@ -103,7 +103,7 @@ func decodeSpO2(raw []byte, userID string) (parsedSpo2Data, error) {
 					SourceType:    "garmin_fit",
 				})
 			}
-		// msg 318 (proprietary) and all other unknown messages are silently skipped.
+			// msg 318 (proprietary) and all other unknown messages are silently skipped.
 		}
 	}
 

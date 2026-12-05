@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // landmarkDijkstraUnified runs a single-source Dijkstra on the unified flat CSR.

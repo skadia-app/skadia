@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/google/uuid"
 )
 
 func activityEnrichmentsTestDB(t *testing.T) *database.DB {

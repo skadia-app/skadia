@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
-	"github.com/google/uuid"
 )
 
 func TestRebuildSegmentCourseEligibilityProjectionExplicitPredicates(t *testing.T) {

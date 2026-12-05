@@ -5,8 +5,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // systemLayersTestPool returns a pgxpool connected to TEST_DATABASE_URL or skips.

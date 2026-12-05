@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestGetActivityAsMapIncludesBooleanRuleModifiers(t *testing.T) {

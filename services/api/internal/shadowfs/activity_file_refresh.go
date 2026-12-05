@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/activitytitle"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 type ActivityFileRefreshRequest struct {

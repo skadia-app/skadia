@@ -66,12 +66,12 @@ func decodeMonitoringB(raw []byte, userID string) (parsedMonitoringBData, error)
 		legacySpo2       []monSample // msg 269
 
 		// HSA sources
-		hsaStress   []monSample // msg 306
-		hsaBB       []monSample // msg 314
-		hsaResp     []monSample // msg 307
-		hsaHR       []monSample // msg 308
-		hsaSpo2     []monSample // msg 305
-		hsaWristT   []monSample // msg 409
+		hsaStress []monSample // msg 306
+		hsaBB     []monSample // msg 314
+		hsaResp   []monSample // msg 307
+		hsaHR     []monSample // msg 308
+		hsaSpo2   []monSample // msg 305
+		hsaWristT []monSample // msg 409
 
 		hasHsaStress bool
 		hasHsaBB     bool

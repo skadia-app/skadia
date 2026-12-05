@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // insertBikeGearWithType inserts a gear row of the given gear-type key and

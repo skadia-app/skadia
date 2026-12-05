@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // insertGearForUsageTest inserts a minimal gear row (type='bike', scope='bike')

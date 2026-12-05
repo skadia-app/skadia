@@ -37,7 +37,7 @@ type UnifiedRouter struct {
 	reader GraphReader
 	sem    chan struct{}
 	isoSem chan struct{} // separate semaphore for isochrone (2 concurrent)
-	demSvc dem.Servicer // injected at boot for off-graph DEM lookups (Spec §3.2)
+	demSvc dem.Servicer  // injected at boot for off-graph DEM lookups (Spec §3.2)
 }
 
 // NewUnifiedRouter creates a router backed by any GraphReader.
@@ -285,12 +285,12 @@ func (r *UnifiedRouter) routeSameEdge(srcVE, dstVE *VirtualEndpoint, cfg *CostCo
 	cost := float64(float32(distCm)/100.0*cf + hyst.ElevCost)
 
 	return &RouteResult{
-		Coordinates:    slicedCoords,
-		DistanceM:      directDist,
-		TotalDistanceM: directDist, // same-edge: approach-free at this stage; addApproach overrides
-		AscentM:        ascent,
-		DescentM:       descent,
-		Cost:           cost,
+		Coordinates:      slicedCoords,
+		DistanceM:        directDist,
+		TotalDistanceM:   directDist, // same-edge: approach-free at this stage; addApproach overrides
+		AscentM:          ascent,
+		DescentM:         descent,
+		Cost:             cost,
 		ElevationProfile: &slicedProfile, // Spec §5.8, T1.3 — full-resolution profile (T0 C.4)
 	}
 }
@@ -715,19 +715,19 @@ func (r *UnifiedRouter) FindReachableWithCoords(ctx context.Context,
 
 		// Set deprecated aliases from States[0] for backward compat
 		rn := ReachableNode{
-			NodeID:       nodeID,
-			Lat:          float64(nodeLat) / 1e7,
-			Lon:          float64(nodeLon) / 1e7,
-			Unknown:      unknown,
-			States:       states,
-			StateSlabIDs: slabIDs,
-			Cost:         minCostState.cost,
-			ForestPct:    states[0].ForestPct,
-			NoiseScore:   states[0].NoiseScore,
-			ProtectedArea: states[0].ProtectedArea,
-			Urbanization: states[0].Urbanization,
+			NodeID:         nodeID,
+			Lat:            float64(nodeLat) / 1e7,
+			Lon:            float64(nodeLon) / 1e7,
+			Unknown:        unknown,
+			States:         states,
+			StateSlabIDs:   slabIDs,
+			Cost:           minCostState.cost,
+			ForestPct:      states[0].ForestPct,
+			NoiseScore:     states[0].NoiseScore,
+			ProtectedArea:  states[0].ProtectedArea,
+			Urbanization:   states[0].Urbanization,
 			RiverProximity: states[0].RiverProximity,
-			TrafficClass: states[0].TrafficClass,
+			TrafficClass:   states[0].TrafficClass,
 		}
 		result = append(result, rn)
 	}

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
-	"github.com/google/uuid"
 )
 
 func TestValidateAutomationRuleJSONRejectsInvalidSportTuple(t *testing.T) {

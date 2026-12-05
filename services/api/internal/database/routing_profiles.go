@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 // RoutingProfile is a persisted custom routing profile.

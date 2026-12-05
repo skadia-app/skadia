@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // clipVecLiteralRe validates pgvector literal format: '[float,float,...]'

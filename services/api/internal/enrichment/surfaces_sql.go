@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 )
 
 // TrackResampleSpacingM is the uniform point spacing used when resampling tracks
@@ -15,10 +15,10 @@ import (
 const TrackResampleSpacingM = 10.0
 
 const (
-	surfaceMatchToleranceM = 25.0              // max distance GPS point → nearest way
+	surfaceMatchToleranceM = 25.0                  // max distance GPS point → nearest way
 	surfaceResampleM       = TrackResampleSpacingM // resample track to uniform point spacing
-	surfaceBBoxExpand      = 0.0006            // ST_Expand in degrees (~28m lon at 65°, ~67m lat)
-	surfaceModeWindowSize  = 5                 // sliding window for mode filter (5 points = 50m)
+	surfaceBBoxExpand      = 0.0006                // ST_Expand in degrees (~28m lon at 65°, ~67m lat)
+	surfaceModeWindowSize  = 5                     // sliding window for mode filter (5 points = 50m)
 )
 
 type matchedPoint struct {
@@ -32,9 +32,9 @@ type matchedPoint struct {
 }
 
 type SurfaceBreakdown struct {
-	Type       string              `json:"type"`
-	LengthM    float64             `json:"length_m"`
-	Percentage float64             `json:"percentage"`
+	Type       string                `json:"type"`
+	LengthM    float64               `json:"length_m"`
+	Percentage float64               `json:"percentage"`
 	Ranges     []edgetags.CoordRange `json:"-"` // not serialised; used internally for persistence
 }
 
