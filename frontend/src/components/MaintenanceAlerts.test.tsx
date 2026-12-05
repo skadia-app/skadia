@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import MaintenanceAlerts from './MaintenanceAlerts'
 import { fetchMaintenanceAlerts } from '@/api/gear'
+import { i18n } from '@/i18n/i18n'
 
 const userPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' as 'metric' | 'imperial' }))
 
@@ -67,5 +68,28 @@ describe('MaintenanceAlerts', () => {
     expect(checkLink).toHaveAttribute('href', '/gear/g1?tab=components&component=c2')
     expect(screen.getByText('Tauschen: 279.6 mi / 310.7 mi')).toBeInTheDocument()
     expect(screen.getByText('Prüfen: 12 h / 10 h')).toBeInTheDocument()
+    expect(swapLink).toHaveTextContent('90%')
+    expect(checkLink).toHaveTextContent('Überfällig um 2 h')
+  })
+
+
+  it('shows overdue amounts in the selected units and keeps a one-second threshold visible', async () => {
+    await i18n.changeLanguage('en')
+    const alert = { interval_id: 'i3', gear_id: 'g1', gear_name: 'Test bike', component_id: 'c3',
+      component_name: 'Test chain', interval_name: 'Check chain', interval_type: 'elapsed_time_s',
+      is_overdue: true, current_value: 61, threshold_value: 1 }
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      alert,
+      { ...alert, interval_id: 'i4', component_name: 'Test tire', interval_type: 'distance_m',
+        current_value: 3218.688, threshold_value: 1609.344 },
+      { ...alert, interval_id: 'i5', component_name: 'Test brake', current_value: 1 },
+    ])
+    renderAlerts()
+
+    const chain = await screen.findByRole('link', { name: /Test chain/ })
+    expect(chain).toHaveTextContent('1 min / 1 sec')
+    expect(chain).toHaveTextContent('Overdue by 1 min')
+    expect(screen.getByRole('link', { name: /Test tire/ })).toHaveTextContent('Overdue by 1.0 mi')
+    expect(screen.getByRole('link', { name: /Test brake/ })).toHaveTextContent('Maintenance due')
   })
 })

@@ -7469,7 +7469,7 @@
       "entryCount_other": "{{count}} entradas",
       "due": "Mantenimiento vencido",
       "dueSoon": "Vence pronto",
-      "overduePercent": "Vencido ({{pct}}%)"
+      "overdueBy": "Vencido por {{amount}}"
     },
     "gear": {
       "title": "Equipo",

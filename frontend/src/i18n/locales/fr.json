@@ -7469,7 +7469,7 @@
       "entryCount_other": "{{count}} entrées",
       "due": "Maintenance due",
       "dueSoon": "Bientôt due",
-      "overduePercent": "En retard ({{pct}}%)"
+      "overdueBy": "En retard de {{amount}}"
     },
     "gear": {
       "title": "Équipement",

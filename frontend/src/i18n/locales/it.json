@@ -7469,7 +7469,7 @@
       "entryCount_other": "{{count}} voci",
       "due": "Manutenzione dovuta",
       "dueSoon": "In scadenza",
-      "overduePercent": "Scaduta ({{pct}}%)"
+      "overdueBy": "Scaduta da {{amount}}"
     },
     "gear": {
       "title": "Attrezzatura",
