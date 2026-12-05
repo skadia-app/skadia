@@ -30,6 +30,8 @@ mkdir -p "$tmp/scripts/lib" "$tmp/bin"
 cp "$ROOT/scripts/init-garage.sh" "$tmp/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$tmp/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$tmp/scripts/lib/secret_gen.sh"
 chmod +x "$tmp/scripts/init-garage.sh" "$tmp/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_env.sh"
 
 cat > "$tmp/.env" <<'ENV'
@@ -55,13 +57,34 @@ case "$*" in
     "compose version"*)
         echo "2.30.0"
         ;;
-    "compose up -d garage"*)
+    "compose --profile s3 up -d garage"*)
         ;;
-    "compose exec garage /garage status"*)
+    "compose exec -T garage /garage status"*)
         echo "Node ID: 0123456789abcdef"
         ;;
-    "compose exec garage /garage layout show"*)
-        echo "Current cluster layout version 1"
+    "compose exec -T garage /garage layout show"*)
+        # Mimics Garage v2 layout output: .version holds the applied layout
+        # version, .assigned marks a staged role change waiting for apply.
+        version="$(cat "$SKADIA_TEST_COMMAND_LOG.version" 2>/dev/null || echo 0)"
+        if [ "$version" = "0" ]; then
+            printf '==== CURRENT CLUSTER LAYOUT ====\nNo nodes currently have a role in the cluster.\n\nCurrent cluster layout version: 0\n'
+        else
+            printf '==== CURRENT CLUSTER LAYOUT ====\n0123456789abcdef  []  dc1  1000.0 MB\n\nCurrent cluster layout version: %s\n' "$version"
+        fi
+        if [ -f "$SKADIA_TEST_COMMAND_LOG.assigned" ]; then
+            printf '\n==== STAGED ROLE CHANGES ====\n0123456789abcdef  []  dc1  1000.0 MB\n'
+            if [ "${SKADIA_TEST_GARAGE_NO_APPLY_HINT:-}" != "1" ]; then
+                printf '\nTo enact the staged role changes, type:\n\n    garage layout apply --version %s\n' "$((version + 1))"
+            fi
+        fi
+        ;;
+    "compose exec -T garage /garage layout assign"*)
+        : > "$SKADIA_TEST_COMMAND_LOG.assigned"
+        ;;
+    "compose exec -T garage /garage layout apply"*)
+        version="$(cat "$SKADIA_TEST_COMMAND_LOG.version" 2>/dev/null || echo 0)"
+        rm -f "$SKADIA_TEST_COMMAND_LOG.assigned"
+        printf '%s\n' "$((version + 1))" > "$SKADIA_TEST_COMMAND_LOG.version"
         ;;
     *)
         ;;
@@ -73,14 +96,35 @@ cp "$tmp/bin/podman" "$tmp/bin/docker"
 export PATH="$tmp/bin:$PATH"
 export SKADIA_TEST_COMMAND_LOG="$tmp/commands.log"
 
-(cd "$tmp" && ./scripts/init-garage.sh --start >/tmp/skadia-init-garage-test.out)
+(cd "$tmp" && ./scripts/init-garage.sh --start >"$tmp/test.out")
 
-assert_contains "compose up -d garage" "$SKADIA_TEST_COMMAND_LOG"
-assert_contains "compose exec garage /garage key import --yes -n skadia-dev-key custom-key custom-secret" "$SKADIA_TEST_COMMAND_LOG"
+assert_contains "compose --profile s3 up -d garage" "$SKADIA_TEST_COMMAND_LOG"
+assert_contains "compose exec -T garage /garage layout assign -z dc1 -c 1G 0123456789abcdef" "$SKADIA_TEST_COMMAND_LOG"
+assert_contains "compose exec -T garage /garage layout apply --version 1" "$SKADIA_TEST_COMMAND_LOG"
+
+# Re-running on an initialized node must neither re-assign nor re-apply the layout.
+(cd "$tmp" && ./scripts/init-garage.sh --start >"$tmp/rerun.out")
+[ "$(grep -c 'layout assign' "$SKADIA_TEST_COMMAND_LOG")" = "1" ] || fail "init-garage re-assigned layout on re-run"
+[ "$(grep -c 'layout apply' "$SKADIA_TEST_COMMAND_LOG")" = "1" ] || fail "init-garage re-applied layout on re-run"
+grep -Fq "No staged Garage layout changes" "$tmp/rerun.out" || fail "missing re-run layout message"
+assert_contains "compose exec -T garage /garage key import --yes -n skadia-dev-key custom-key custom-secret" "$SKADIA_TEST_COMMAND_LOG"
+
+# --force-layout re-stages the role and applies the next layout version.
+(cd "$tmp" && ./scripts/init-garage.sh --start --force-layout >"$tmp/force.out")
+[ "$(grep -c 'layout assign' "$SKADIA_TEST_COMMAND_LOG")" = "2" ] || fail "--force-layout did not re-assign the layout"
+assert_contains "compose exec -T garage /garage layout apply --version 2" "$SKADIA_TEST_COMMAND_LOG"
+
+# A run aborted after "layout assign" leaves a staged change: the next run
+# applies it without assigning again, also when the apply hint is missing.
+printf '3\n' > "$SKADIA_TEST_COMMAND_LOG.version"
+: > "$SKADIA_TEST_COMMAND_LOG.assigned"
+(cd "$tmp" && SKADIA_TEST_GARAGE_NO_APPLY_HINT=1 ./scripts/init-garage.sh --start >"$tmp/staged.out")
+[ "$(grep -c 'layout assign' "$SKADIA_TEST_COMMAND_LOG")" = "2" ] || fail "init-garage re-assigned a staged layout"
+assert_contains "compose exec -T garage /garage layout apply --version 4" "$SKADIA_TEST_COMMAND_LOG"
 
 for bucket in skadia-library custom-exports custom-imports skadia-activities skadia-media; do
-    assert_contains "compose exec garage /garage bucket create $bucket" "$SKADIA_TEST_COMMAND_LOG"
-    assert_contains "compose exec garage /garage bucket allow $bucket --read --write --key custom-key" "$SKADIA_TEST_COMMAND_LOG"
+    assert_contains "compose exec -T garage /garage bucket create $bucket" "$SKADIA_TEST_COMMAND_LOG"
+    assert_contains "compose exec -T garage /garage bucket allow $bucket --read --write --key custom-key" "$SKADIA_TEST_COMMAND_LOG"
 done
 
 fresh="$(mktemp -d)"
@@ -88,6 +132,8 @@ mkdir -p "$fresh/scripts/lib" "$fresh/bin"
 cp "$ROOT/scripts/init-garage.sh" "$fresh/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$fresh/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$fresh/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$fresh/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$fresh/scripts/lib/secret_gen.sh"
 chmod +x "$fresh/scripts/init-garage.sh" "$fresh/scripts/lib/secure_temp.sh" "$fresh/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$fresh/bin/podman"
 cp "$tmp/bin/docker" "$fresh/bin/docker"
@@ -101,11 +147,11 @@ SKADIA_S3_PROVIDER=local-garage
 ENV
 chmod 0600 "$fresh/.env"
 
-(cd "$fresh" && ./scripts/init-garage.sh --start >/tmp/skadia-init-garage-fresh-test.out)
+(cd "$fresh" && ./scripts/init-garage.sh --start >"$tmp/fresh-test.out")
 
 assert_env_matches "$fresh/.env" "S3_ACCESS_KEY" '^GK[0-9a-f]{24}$'
 assert_env_matches "$fresh/.env" "S3_SECRET_KEY" '^[0-9a-f]{64}$'
-assert_contains "compose exec garage /garage bucket allow skadia-exports --read --write --key GK" "$fresh/commands.log"
+assert_contains "compose exec -T garage /garage bucket allow skadia-exports --read --write --key GK" "$fresh/commands.log"
 rm -rf "$fresh"
 
 file_secrets="$(mktemp -d)"
@@ -113,6 +159,8 @@ mkdir -p "$file_secrets/scripts/lib" "$file_secrets/bin" "$file_secrets/secrets"
 cp "$ROOT/scripts/init-garage.sh" "$file_secrets/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$file_secrets/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$file_secrets/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$file_secrets/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$file_secrets/scripts/lib/secret_gen.sh"
 chmod +x "$file_secrets/scripts/init-garage.sh" "$file_secrets/scripts/lib/secure_temp.sh" "$file_secrets/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$file_secrets/bin/podman"
 cp "$tmp/bin/docker" "$file_secrets/bin/docker"
@@ -130,9 +178,9 @@ chmod 0600 "$file_secrets/.env"
 export PATH="$file_secrets/bin:$PATH"
 export SKADIA_TEST_COMMAND_LOG="$file_secrets/commands.log"
 
-(cd "$file_secrets" && ./scripts/init-garage.sh --start >/tmp/skadia-init-garage-file-secret-test.out)
+(cd "$file_secrets" && ./scripts/init-garage.sh --start >"$tmp/file-secret-test.out")
 
-assert_contains "compose exec garage /garage key import --yes -n skadia-dev-key file-key file-secret" "$file_secrets/commands.log"
+assert_contains "compose exec -T garage /garage key import --yes -n skadia-dev-key file-key file-secret" "$file_secrets/commands.log"
 if grep -Eq '^(S3_ACCESS_KEY|S3_SECRET_KEY|GARAGE_ACCESS_KEY|GARAGE_SECRET_KEY)=' "$file_secrets/.env"; then
     fail "init-garage converted _FILE secrets into inline .env secrets"
 fi
@@ -143,6 +191,8 @@ mkdir -p "$legacy/scripts/lib" "$legacy/bin"
 cp "$ROOT/scripts/init-garage.sh" "$legacy/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$legacy/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$legacy/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$legacy/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$legacy/scripts/lib/secret_gen.sh"
 chmod +x "$legacy/scripts/init-garage.sh" "$legacy/scripts/lib/secure_temp.sh" "$legacy/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$legacy/bin/podman"
 cp "$tmp/bin/docker" "$legacy/bin/docker"
@@ -160,11 +210,11 @@ chmod 0600 "$legacy/.env"
 export PATH="$legacy/bin:$PATH"
 export SKADIA_TEST_COMMAND_LOG="$legacy/commands.log"
 
-(cd "$legacy" && ./scripts/init-garage.sh --start >/tmp/skadia-init-garage-legacy-test.out)
+(cd "$legacy" && ./scripts/init-garage.sh --start >"$tmp/legacy-test.out")
 
 assert_env_matches "$legacy/.env" "S3_ACCESS_KEY" '^GK[0-9a-f]{24}$'
 assert_env_matches "$legacy/.env" "S3_SECRET_KEY" '^[0-9a-f]{64}$'
-assert_contains "compose exec garage /garage bucket allow skadia-exports --read --write --key GK" "$legacy/commands.log"
+assert_contains "compose exec -T garage /garage bucket allow skadia-exports --read --write --key GK" "$legacy/commands.log"
 rm -rf "$legacy"
 
 metachar="$(mktemp -d)"
@@ -172,6 +222,8 @@ mkdir -p "$metachar/scripts/lib" "$metachar/bin"
 cp "$ROOT/scripts/init-garage.sh" "$metachar/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$metachar/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$metachar/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$metachar/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$metachar/scripts/lib/secret_gen.sh"
 chmod +x "$metachar/scripts/init-garage.sh" "$metachar/scripts/lib/secure_temp.sh" "$metachar/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$metachar/bin/podman"
 cp "$tmp/bin/docker" "$metachar/bin/docker"
@@ -188,7 +240,7 @@ chmod 0600 "$metachar/.env"
 export PATH="$metachar/bin:$PATH"
 export SKADIA_TEST_COMMAND_LOG="$metachar/commands.log"
 
-(cd "$metachar" && ./scripts/init-garage.sh --start >/tmp/skadia-init-garage-metachar-test.out)
+(cd "$metachar" && ./scripts/init-garage.sh --start >"$tmp/metachar-test.out")
 
 grep -Fq 'S3_SECRET_KEY=abc&def|ghi\jkl' "$metachar/.env" || fail "S3_SECRET_KEY metacharacters were not preserved"
 rm -rf "$metachar"
@@ -198,6 +250,8 @@ mkdir -p "$external/scripts/lib" "$external/bin"
 cp "$ROOT/scripts/init-garage.sh" "$external/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$external/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$external/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$external/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$external/scripts/lib/secret_gen.sh"
 chmod +x "$external/scripts/init-garage.sh" "$external/scripts/lib/secure_temp.sh" "$external/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$external/bin/podman"
 cp "$tmp/bin/docker" "$external/bin/docker"
@@ -216,7 +270,7 @@ if (cd "$external" && ./scripts/init-garage.sh --start >"$external/out" 2>&1); t
     fail "init-garage accepted external S3 mode"
 fi
 grep -Fq "Garage initialization requires SKADIA_STORAGE_MODE=s3-local-garage" "$external/out" || fail "missing external S3 rejection"
-if [ -f "$external/commands.log" ] && grep -Fq "compose up -d garage" "$external/commands.log"; then
+if [ -f "$external/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$external/commands.log"; then
     fail "init-garage started Garage for external S3"
 fi
 rm -rf "$external"
@@ -226,6 +280,8 @@ mkdir -p "$local_storage/scripts/lib" "$local_storage/bin"
 cp "$ROOT/scripts/init-garage.sh" "$local_storage/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$local_storage/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$local_storage/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$local_storage/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$local_storage/scripts/lib/secret_gen.sh"
 chmod +x "$local_storage/scripts/init-garage.sh" "$local_storage/scripts/lib/secure_temp.sh" "$local_storage/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$local_storage/bin/podman"
 cp "$tmp/bin/docker" "$local_storage/bin/docker"
@@ -242,7 +298,7 @@ if (cd "$local_storage" && ./scripts/init-garage.sh --start >"$local_storage/out
     fail "init-garage accepted local storage mode"
 fi
 grep -Fq "Garage initialization requires S3 storage" "$local_storage/out" || fail "missing local storage rejection"
-if [ -f "$local_storage/commands.log" ] && grep -Fq "compose up -d garage" "$local_storage/commands.log"; then
+if [ -f "$local_storage/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$local_storage/commands.log"; then
     fail "init-garage started Garage for local storage"
 fi
 rm -rf "$local_storage"
@@ -252,6 +308,8 @@ mkdir -p "$provider_only/scripts/lib" "$provider_only/bin"
 cp "$ROOT/scripts/init-garage.sh" "$provider_only/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$provider_only/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$provider_only/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$provider_only/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$provider_only/scripts/lib/secret_gen.sh"
 chmod +x "$provider_only/scripts/init-garage.sh" "$provider_only/scripts/lib/secure_temp.sh" "$provider_only/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$provider_only/bin/podman"
 cp "$tmp/bin/docker" "$provider_only/bin/docker"
@@ -267,7 +325,7 @@ if (cd "$provider_only" && ./scripts/init-garage.sh --start >"$provider_only/out
     fail "init-garage accepted provider-only local Garage config"
 fi
 grep -Fq "Garage initialization requires STORAGE_BACKEND=s3" "$provider_only/out" || fail "missing provider-only storage backend rejection"
-if [ -f "$provider_only/commands.log" ] && grep -Fq "compose up -d garage" "$provider_only/commands.log"; then
+if [ -f "$provider_only/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$provider_only/commands.log"; then
     fail "init-garage started Garage for provider-only config"
 fi
 rm -rf "$provider_only"
@@ -277,6 +335,8 @@ mkdir -p "$ambiguous/scripts/lib" "$ambiguous/bin"
 cp "$ROOT/scripts/init-garage.sh" "$ambiguous/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$ambiguous/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$ambiguous/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$ambiguous/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$ambiguous/scripts/lib/secret_gen.sh"
 chmod +x "$ambiguous/scripts/init-garage.sh" "$ambiguous/scripts/lib/secure_temp.sh" "$ambiguous/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$ambiguous/bin/podman"
 cp "$tmp/bin/docker" "$ambiguous/bin/docker"
@@ -288,7 +348,7 @@ if (cd "$ambiguous" && ./scripts/init-garage.sh --start >"$ambiguous/out" 2>&1);
     fail "init-garage accepted ambiguous storage mode"
 fi
 grep -Fq "Garage initialization requires SKADIA_STORAGE_MODE=s3-local-garage" "$ambiguous/out" || fail "missing ambiguous storage rejection"
-if [ -f "$ambiguous/commands.log" ] && grep -Fq "compose up -d garage" "$ambiguous/commands.log"; then
+if [ -f "$ambiguous/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$ambiguous/commands.log"; then
     fail "init-garage started Garage for ambiguous storage"
 fi
 rm -rf "$ambiguous"
@@ -298,6 +358,8 @@ mkdir -p "$garage_endpoint_external/scripts/lib" "$garage_endpoint_external/bin"
 cp "$ROOT/scripts/init-garage.sh" "$garage_endpoint_external/scripts/init-garage.sh"
 cp "$ROOT/scripts/lib/secure_temp.sh" "$garage_endpoint_external/scripts/lib/secure_temp.sh"
 cp "$ROOT/scripts/lib/secure_env.sh" "$garage_endpoint_external/scripts/lib/secure_env.sh"
+cp "$ROOT/scripts/lib/runtime.sh" "$garage_endpoint_external/scripts/lib/runtime.sh"
+cp "$ROOT/scripts/lib/secret_gen.sh" "$garage_endpoint_external/scripts/lib/secret_gen.sh"
 chmod +x "$garage_endpoint_external/scripts/init-garage.sh" "$garage_endpoint_external/scripts/lib/secure_temp.sh" "$garage_endpoint_external/scripts/lib/secure_env.sh"
 cp "$tmp/bin/podman" "$garage_endpoint_external/bin/podman"
 cp "$tmp/bin/docker" "$garage_endpoint_external/bin/docker"
@@ -316,7 +378,7 @@ if (cd "$garage_endpoint_external" && ./scripts/init-garage.sh --start >"$garage
     fail "init-garage accepted external GARAGE_ENDPOINT for local Garage mode"
 fi
 grep -Fq "Garage initialization cannot run with external GARAGE_ENDPOINT=https://s3.example.invalid" "$garage_endpoint_external/out" || fail "missing external GARAGE_ENDPOINT rejection"
-if [ -f "$garage_endpoint_external/commands.log" ] && grep -Fq "compose up -d garage" "$garage_endpoint_external/commands.log"; then
+if [ -f "$garage_endpoint_external/commands.log" ] && grep -Fq "compose --profile s3 up -d garage" "$garage_endpoint_external/commands.log"; then
     fail "init-garage started Garage with external GARAGE_ENDPOINT"
 fi
 rm -rf "$garage_endpoint_external"
