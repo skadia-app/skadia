@@ -1,0 +1,79 @@
+name: Images
+
+# Builds the container images without pushing them, so a broken Dockerfile,
+# an unresolvable base image or a dependency that fails inside the image is
+# caught before someone runs the setup or compose scripts. Every push and
+# pull request builds all three images:
+#
+#   - api:      the image also contains the frontend build, so it covers the
+#               frontend sources as well.
+#   - frontend: the standalone nginx image.
+#   - ml:       the Python service with its CPU-only torch build (about two
+#               minutes without a layer cache).
+#
+# The weekly run rebuilds only the ml image: several of its requirements are
+# version ranges, so a new upstream release can break the build without a
+# change in this repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  api-image:
+    name: Images / api
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build api image
+        run: docker build --file services/api/Dockerfile --tag skadia-api:ci .
+
+  frontend-image:
+    name: Images / frontend
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build frontend image
+        run: docker build --file frontend/Dockerfile --tag skadia-frontend:ci frontend
+
+      - name: Check the nginx configuration
+        run: docker run --rm skadia-frontend:ci nginx -t
+
+  ml-image:
+    name: Images / ml
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Build ml image
+        run: docker build --file services/ml/Dockerfile --tag skadia-ml:ci services/ml
