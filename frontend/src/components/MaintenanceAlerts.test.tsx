@@ -72,7 +72,6 @@ describe('MaintenanceAlerts', () => {
     expect(checkLink).toHaveTextContent('Überfällig um 2 h')
   })
 
-
   it('shows overdue amounts in the selected units and keeps a one-second threshold visible', async () => {
     await i18n.changeLanguage('en')
     const alert = { interval_id: 'i3', gear_id: 'g1', gear_name: 'Test bike', component_id: 'c3',
@@ -91,5 +90,19 @@ describe('MaintenanceAlerts', () => {
     expect(chain).toHaveTextContent('Overdue by 1 min')
     expect(screen.getByRole('link', { name: /Test tire/ })).toHaveTextContent('Overdue by 1.0 mi')
     expect(screen.getByRole('link', { name: /Test brake/ })).toHaveTextContent('Maintenance due')
+  })
+
+  it('promotes sub-hour times to the next unit when rounding reaches it', async () => {
+    await i18n.changeLanguage('en')
+    vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
+      { interval_id: 'i6', gear_id: 'g1', gear_name: 'Test bike', component_id: 'c6',
+        component_name: 'Test cassette', interval_name: 'Check cassette', interval_type: 'moving_time_s',
+        is_overdue: true, current_value: 3599, threshold_value: 59.96 },
+    ])
+    renderAlerts()
+
+    const cassette = await screen.findByRole('link', { name: /Test cassette/ })
+    expect(cassette).toHaveTextContent('1 h / 1 min')
+    expect(cassette).toHaveTextContent('Overdue by 59 min')
   })
 })

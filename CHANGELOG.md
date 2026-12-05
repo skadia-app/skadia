@@ -4,7 +4,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
-## 2026-12-04 — Maintenance alerts
+## 2026-12-04
 
 ### Fixed
 

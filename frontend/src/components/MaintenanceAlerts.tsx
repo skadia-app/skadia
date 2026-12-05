@@ -99,15 +99,26 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
 }
 
 function formatAlertValue(metric: string, value: number, options: UnitFormatOptions): string {
-  if ((metric === 'elapsed_time_s' || metric === 'moving_time_s') && value > 0 && value < 3600) {
-    const useMinutes = value >= 60
-    return new Intl.NumberFormat(options.locale, {
-      style: 'unit',
-      unit: useMinutes ? 'minute' : 'second',
-      maximumFractionDigits: 1,
-    }).format(useMinutes ? value / 60 : value)
+  if ((metric === 'elapsed_time_s' || metric === 'moving_time_s') && value > 0) {
+    // Round first, so a value that reaches the next unit is shown in that unit (59.96 s -> 1 min, not 60 sec).
+    const seconds = roundToTenth(value)
+    if (seconds < 60) return formatTimeUnit(seconds, 'second', options)
+    const minutes = roundToTenth(value / 60)
+    if (minutes < 60) return formatTimeUnit(minutes, 'minute', options)
   }
   return formatUsageMetricValue(metric, value, options)
+}
+
+function roundToTenth(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+function formatTimeUnit(value: number, unit: 'second' | 'minute', options: UnitFormatOptions): string {
+  return new Intl.NumberFormat(options.locale, {
+    style: 'unit',
+    unit,
+    maximumFractionDigits: 1,
+  }).format(value)
 }
 
 function groupAlertsByGear(alerts: MaintenanceAlert[]): AlertGroup[] {
