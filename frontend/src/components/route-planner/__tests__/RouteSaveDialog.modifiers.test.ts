@@ -22,17 +22,25 @@ describe('RouteSaveDialog save payload', () => {
     const payload = buildRouteSavePayload({
       metadata,
       waypoints: [],
-      segments: [{
-        from_waypoint: 'a',
-        to_waypoint: 'b',
-        mode: 'routed',
-        geometry: { type: 'LineString', coordinates: [[11, 47], [11.01, 47.01]] },
-        control_points: [],
-        smooth: false,
-        distance_m: 100,
-        elevation_gain: 10,
-        elevation_loss: 5,
-      }],
+      segments: [
+        {
+          from_waypoint: 'a',
+          to_waypoint: 'b',
+          mode: 'routed',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11, 47],
+              [11.01, 47.01],
+            ],
+          },
+          control_points: [],
+          smooth: false,
+          distance_m: 100,
+          elevation_gain: 10,
+          elevation_loss: 5,
+        },
+      ],
     })
 
     expect(payload).toMatchObject({

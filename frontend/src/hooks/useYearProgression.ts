@@ -29,9 +29,13 @@ interface UseYearProgressionResult<T> {
 }
 
 // Overload for 'progress' mode — returns YearProgressionResponse.
-export function useYearProgression(args: UseYearProgressionArgs & { mode: 'progress' }): UseYearProgressionResult<YearProgressionResponse>
+export function useYearProgression(
+  args: UseYearProgressionArgs & { mode: 'progress' },
+): UseYearProgressionResult<YearProgressionResponse>
 // Overload for 'rolling' mode — returns YearProgressionRollingResponse.
-export function useYearProgression(args: UseYearProgressionArgs & { mode: 'rolling' }): UseYearProgressionResult<YearProgressionRollingResponse>
+export function useYearProgression(
+  args: UseYearProgressionArgs & { mode: 'rolling' },
+): UseYearProgressionResult<YearProgressionRollingResponse>
 // Implementation signature (not visible to callers) handles both modes with
 // disjoint cache keys so React Query never conflates the two response shapes.
 export function useYearProgression(args: UseYearProgressionArgs): UseYearProgressionResult<unknown> {
@@ -78,12 +82,7 @@ export function useYearProgression(args: UseYearProgressionArgs): UseYearProgres
   }
 }
 
-function buildRollingParams(
-  base: string,
-  metric: MetricKey,
-  periodDays: number,
-  granularity: 'day' | 'week',
-): string {
+function buildRollingParams(base: string, metric: MetricKey, periodDays: number, granularity: 'day' | 'week'): string {
   const params = new URLSearchParams(base)
   params.set('metric', metric)
   params.set('period_days', String(periodDays))

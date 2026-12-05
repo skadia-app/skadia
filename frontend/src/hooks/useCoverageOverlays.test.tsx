@@ -7,7 +7,7 @@ vi.mock('./useMapLayers', () => ({
 }))
 
 // Mock useQuery so coverage-info fetch doesn't fire
-vi.mock('@tanstack/react-query', async (importOriginal) => {
+vi.mock('@tanstack/react-query', async importOriginal => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>()
   return {
     ...actual,
@@ -80,9 +80,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
 
     const { map, setLayoutProperty } = makeMapMock(['coverage-noise-layer'])
 
-    const { result } = renderHook(() =>
-      useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1),
-    )
+    const { result } = renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
 
     // User enables the noise composite — without visibility gate this would call setLayoutProperty('visible')
     act(() => {
@@ -92,7 +90,7 @@ describe('useCoverageOverlays — visibility filtering', () => {
     // The 'noise' sublayer should have been forced to 'none' (not 'visible')
     // because coverage_noise is admin-disabled
     const visibleCalls = setLayoutProperty.mock.calls.filter(
-      (args) => args[0] === 'coverage-noise-layer' && args[2] === 'visible',
+      args => args[0] === 'coverage-noise-layer' && args[2] === 'visible',
     )
     expect(visibleCalls).toHaveLength(0)
   })
@@ -103,16 +101,14 @@ describe('useCoverageOverlays — visibility filtering', () => {
 
     const { map, setLayoutProperty } = makeMapMock(['coverage-noise-layer'])
 
-    const { result } = renderHook(() =>
-      useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1),
-    )
+    const { result } = renderHook(() => useCoverageOverlays(map as unknown as import('maplibre-gl').Map, 1))
 
     act(() => {
       result.current.updateComposite('noise', { enabled: true })
     })
 
     const visibleCalls = setLayoutProperty.mock.calls.filter(
-      (args) => args[0] === 'coverage-noise-layer' && args[2] === 'visible',
+      args => args[0] === 'coverage-noise-layer' && args[2] === 'visible',
     )
     expect(visibleCalls.length).toBeGreaterThan(0)
   })

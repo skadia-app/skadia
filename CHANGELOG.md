@@ -20,9 +20,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The versioned service images in `docker-compose.yml` (object storage, routing, tiles, local LLM, reverse proxy) are pinned by digest, so `compose pull` and fresh installs get exactly the reviewed builds; the images themselves are unchanged. The database and message bus stay on their major-version tags, because a newer database build can lack the extension versions an existing database was created with; pull such a build deliberately after checking them (see the comment in `docker-compose.yml`).
 - `docker-compose.override.yml` is loaded through `COMPOSE_FILE` after a one-time opt-in with `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh` (#136).
 - The README Quick Start has separate Linux, Windows WSL2 (including WSL installation and Docker Desktop's WSL integration), and Windows Git Bash instructions with download links, warns against PowerShell before the install commands, documents the Garage initialization step, and moves platform tuning notes into a collapsible section (#135).
+- A database migration removes the unused `peaks_mvt` and `amenities_mvt` tile functions, which read tables that no longer exist and were no longer published by the tile server (#163).
 
 ### Fixed
 
+- The summit layer on the map, which stayed empty, shows summits and mountain passes again (passes with their own icon), with the ones you have visited highlighted and the "only visited" option working. Restart the tile server once the API has applied the database update, so that it picks up the new source (#163).
+- The map tiles admin page shows the status and tile sources of the local vector tile server again instead of always reporting it as unavailable (#163).
+- Per-user map tiles (heatmap, summits, forests) are no longer requested before the signed-in user is known, and the tile proxy marks its responses as depending on the `Authorization` header, so a browser or shared cache cannot hand one user's tiles to another (#163).
+- The summit layer on the map shows newly visited summits and passes as visited right after an activity has been imported or re-enriched, instead of showing tiles cached in the browser; the new `GET /api/v1/summits/tile-version` endpoint returns a per-user token that changes with the visits (#163).
 - The running form card on an activity no longer crashes when the running form data arrives after the page has loaded (#156).
 - The ML service keeps answering other requests while it loads a model, embeds photos and videos for photo search, detects anomalies in a metric, or computes activity features, change points and clusters; these steps no longer block it.
 - The local LLM profile starts again: the `ollama` and `litellm` health checks no longer depend on `curl`, which neither image contains (#136).

@@ -52,7 +52,9 @@ function timeDiffText(members: RecordingGroupMember[], t: TFunction): string {
 }
 
 function sportChoice(member: RecordingGroupMember): SportConflictChoice {
-  const suffix = [member.is_electric ? 'e' : '', member.is_indoor ? 'i' : '', member.is_virtual ? 'v' : ''].filter(Boolean).join('')
+  const suffix = [member.is_electric ? 'e' : '', member.is_indoor ? 'i' : '', member.is_virtual ? 'v' : '']
+    .filter(Boolean)
+    .join('')
   return {
     key: `${member.sport_type}:${member.sub_type ?? ''}:${suffix}`,
     sportType: member.sport_type,
@@ -75,17 +77,18 @@ function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoic
 function SportBadge({ member }: { member: RecordingGroupMember }) {
   const { i18n } = useTranslation()
   const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
-  const suffix = sportModifierSuffix({
-    isElectric: member.is_electric,
-    isIndoor: member.is_indoor,
-    isVirtual: member.is_virtual,
-  }, language)
+  const suffix = sportModifierSuffix(
+    {
+      isElectric: member.is_electric,
+      isIndoor: member.is_indoor,
+      isVirtual: member.is_virtual,
+    },
+    language,
+  )
   return (
     <span className={`text-xs px-1.5 py-0.5 rounded font-medium ${sportBadgeClass(member.sport_type)}`}>
       {sportDetailLabel(member.sport_type, member.sub_type, language)}
-      {suffix && (
-        <span className="ml-1 uppercase">{suffix}</span>
-      )}
+      {suffix && <span className="ml-1 uppercase">{suffix}</span>}
     </span>
   )
 }
@@ -97,7 +100,11 @@ interface GroupCardProps {
 
 function GroupCard({ member, isRichest }: GroupCardProps) {
   const { t, i18n } = useTranslation()
-  const dl = deviceLabel(member.recording_device_name ?? member.source_device, member.source, member.original_file_format)
+  const dl = deviceLabel(
+    member.recording_device_name ?? member.source_device,
+    member.source,
+    member.original_file_format,
+  )
 
   return (
     <div
@@ -110,19 +117,26 @@ function GroupCard({ member, isRichest }: GroupCardProps) {
       {/* First line: "more data" spacer + sport badge, keeping all cards the same height. */}
       <div className="flex items-center justify-between mb-1.5">
         {isRichest ? (
-          <span className="text-xs text-accent-DEFAULT dark:text-orange-400 font-semibold">{t('workshopOperations.duplicateReview.moreData')}</span>
+          <span className="text-xs text-accent-DEFAULT dark:text-orange-400 font-semibold">
+            {t('workshopOperations.duplicateReview.moreData')}
+          </span>
         ) : (
-          <span className="text-xs invisible" aria-hidden="true">{t('workshopOperations.duplicateReview.moreData')}</span>
+          <span className="text-xs invisible" aria-hidden="true">
+            {t('workshopOperations.duplicateReview.moreData')}
+          </span>
         )}
         <SportBadge member={member} />
       </div>
 
-      <p className="font-semibold text-sm text-neutral-900 dark:text-neutral-100 truncate">{member.display_title ?? member.title}</p>
+      <p className="font-semibold text-sm text-neutral-900 dark:text-neutral-100 truncate">
+        {member.display_title ?? member.title}
+      </p>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
         {new Date(member.started_at).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}
       </p>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {fmtDist(member.distance_m)} · {t('workshopOperations.duplicateReview.fieldCount', { count: member.field_richness })}
+        {fmtDist(member.distance_m)} ·{' '}
+        {t('workshopOperations.duplicateReview.fieldCount', { count: member.field_richness })}
       </p>
       <p className="text-xs text-neutral-400 dark:text-neutral-500 truncate mt-1">
         {dl ?? <span className="invisible">—</span>}
@@ -150,7 +164,12 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
     const el = cardRef.current
     if (!el) return
     const observer = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting) { setInView(true); observer.disconnect() } },
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
       { rootMargin: '200px' },
     )
     observer.observe(el)
@@ -169,15 +188,18 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
 
   const tracks: MiniMapTrack[] = (group.members ?? []).map((m, i) => {
     const gpsIdx = gpsMembers.findIndex(gm => gm.activity_id === m.activity_id)
-    const points = gpsIdx >= 0
-      ? (streamQueries[gpsIdx]?.data ?? [])
-          .filter(p => p.lat != null && p.lng != null)
-          .map(p => ({ lat: p.lat!, lng: p.lng! }))
-      : []
+    const points =
+      gpsIdx >= 0
+        ? (streamQueries[gpsIdx]?.data ?? [])
+            .filter(p => p.lat != null && p.lng != null)
+            .map(p => ({ lat: p.lat!, lng: p.lng! }))
+        : []
     return {
       points,
       color: getSourceColor(i),
-      label: deviceLabel(m.recording_device_name ?? m.source_device, m.source, m.original_file_format) ?? t('workshopOperations.duplicateReview.recordingNumber', { number: i + 1 }),
+      label:
+        deviceLabel(m.recording_device_name ?? m.source_device, m.source, m.original_file_format) ??
+        t('workshopOperations.duplicateReview.recordingNumber', { number: i + 1 }),
     }
   })
 
@@ -200,7 +222,11 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
       await dissolveRecordingGroup(group.id)
       onDissolved()
     } catch {
-      addToast({ type: 'error', title: t('workshopOperations.duplicateReview.toasts.dissolveFailedTitle'), message: t('workshopOperations.duplicateReview.toasts.dissolveFailedMessage') })
+      addToast({
+        type: 'error',
+        title: t('workshopOperations.duplicateReview.toasts.dissolveFailedTitle'),
+        message: t('workshopOperations.duplicateReview.toasts.dissolveFailedMessage'),
+      })
     } finally {
       setDissolving(false)
     }
@@ -212,7 +238,10 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   const timeDiff = timeDiffText(members, t)
 
   return (
-    <div ref={cardRef} className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 mb-6 shadow-sm">
+    <div
+      ref={cardRef}
+      className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 mb-6 shadow-sm"
+    >
       {/* Header */}
       <div className="flex items-center gap-3 mb-4">
         <span className="text-xs bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-0.5 rounded-full font-semibold">
@@ -227,11 +256,7 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
       {/* Activity Cards */}
       <div className={`${useGrid ? 'grid grid-cols-3' : 'flex'} gap-3 mb-4`}>
         {sorted.map(member => (
-          <GroupCard
-            key={member.activity_id}
-            member={member}
-            isRichest={member.activity_id === richestId}
-          />
+          <GroupCard key={member.activity_id} member={member} isRichest={member.activity_id === richestId} />
         ))}
       </div>
 
@@ -280,7 +305,9 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
           disabled={dissolving}
           className="flex-1 border border-neutral-300 dark:border-neutral-600 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer disabled:opacity-60"
         >
-          {dissolving ? t('workshopOperations.duplicateReview.separating') : t('workshopOperations.duplicateReview.separateActivities')}
+          {dissolving
+            ? t('workshopOperations.duplicateReview.separating')
+            : t('workshopOperations.duplicateReview.separateActivities')}
         </button>
       </div>
 

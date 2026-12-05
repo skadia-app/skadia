@@ -36,7 +36,11 @@ import {
 const READONLY_SYNC_SYSTEM_TYPES = ['electric_sync', 'virtual_sync', 'indoor_sync'] as const
 
 function isReadonlySyncRule(rule: AutomationRule): boolean {
-  return Boolean(rule.is_system && rule.system_type && READONLY_SYNC_SYSTEM_TYPES.includes(rule.system_type as typeof READONLY_SYNC_SYSTEM_TYPES[number]))
+  return Boolean(
+    rule.is_system &&
+      rule.system_type &&
+      READONLY_SYNC_SYSTEM_TYPES.includes(rule.system_type as (typeof READONLY_SYNC_SYSTEM_TYPES)[number]),
+  )
 }
 
 interface DryRunMatch {
@@ -49,7 +53,12 @@ interface DryRunMatch {
 }
 
 const OP_SYMBOLS: Record<string, string> = {
-  eq: '=', neq: '≠', gt: '>', lt: '<', gte: '≥', lte: '≤',
+  eq: '=',
+  neq: '≠',
+  gt: '>',
+  lt: '<',
+  gte: '≥',
+  lte: '≤',
 }
 
 const OP_I18N_KEYS: Record<string, string> = {
@@ -62,9 +71,22 @@ const OP_I18N_KEYS: Record<string, string> = {
 }
 
 const DISTANCE_FIELDS = new Set(['distance_m', 'start_end_distance_m', 'net_distance_m', 'lift_distance_m'])
-const SPEED_FIELDS = new Set(['avg_speed_ms', 'max_speed_ms', 'min_speed_ms', 'weather_wind_speed_ms', 'weather_wind_gusts_ms'])
+const SPEED_FIELDS = new Set([
+  'avg_speed_ms',
+  'max_speed_ms',
+  'min_speed_ms',
+  'weather_wind_speed_ms',
+  'weather_wind_gusts_ms',
+])
 const PACE_FIELDS = new Set(['avg_pace_min_km', 'min_pace_min_km', 'max_pace_min_km'])
-const TEMPERATURE_FIELDS = new Set(['avg_temperature_c', 'min_temperature_c', 'max_temperature_c', 'weather_temp_c', 'weather_temp_min_c', 'weather_temp_max_c'])
+const TEMPERATURE_FIELDS = new Set([
+  'avg_temperature_c',
+  'min_temperature_c',
+  'max_temperature_c',
+  'weather_temp_c',
+  'weather_temp_min_c',
+  'weather_temp_max_c',
+])
 
 function currentLanguage(language: string): SupportedLanguage {
   const code = language.split('-')[0]
@@ -108,7 +130,12 @@ function formatNumericConditionValue(field: string, value: unknown, unitOptions:
   return null
 }
 
-function formatConditionValue(c: { field: string; op: string; value: unknown }, t: TFunction, language: SupportedLanguage, unitOptions: UnitFormatOptions): string {
+function formatConditionValue(
+  c: { field: string; op: string; value: unknown },
+  t: TFunction,
+  language: SupportedLanguage,
+  unitOptions: UnitFormatOptions,
+): string {
   if (c.field === 'sport_tuple') return formatSportTupleConditionValue(c.value, t, language)
   if (typeof c.value === 'boolean') return yesNo(c.value, t)
   if (c.value === null || c.value === undefined) return ''
@@ -124,7 +151,8 @@ function formatConditionValue(c: { field: string; op: string; value: unknown }, 
   // Between: "min,max" → formatted
   if (c.op === 'between' && v.includes(',')) {
     const [lo, hi] = v.split(',', 2)
-    const loN = Number(lo), hiN = Number(hi)
+    const loN = Number(lo),
+      hiN = Number(hi)
     if (!isNaN(loN) && !isNaN(hiN)) {
       const formattedLo = formatNumericConditionValue(c.field, loN, unitOptions)
       const formattedHi = formatNumericConditionValue(c.field, hiN, unitOptions)
@@ -137,29 +165,46 @@ function formatConditionValue(c: { field: string; op: string; value: unknown }, 
 
 function formatSportTupleConditionValue(value: unknown, t: TFunction, language: SupportedLanguage): string {
   if (!Array.isArray(value)) return ''
-  return value.map((entry) => {
-    const tuple = entry as RuleSportTupleConditionValue
-    const parts = [sportDetailLabel(tuple.sport_type, tuple.sub_type ?? null, language)]
-    if (tuple.is_electric !== undefined) parts.push(`${t('automationRules.summary.modifiers.electric')}=${yesNo(tuple.is_electric, t)}`)
-    if (tuple.is_indoor !== undefined) parts.push(`${t('automationRules.summary.modifiers.indoor')}=${yesNo(tuple.is_indoor, t)}`)
-    if (tuple.is_virtual !== undefined) parts.push(`${t('automationRules.summary.modifiers.virtual')}=${yesNo(tuple.is_virtual, t)}`)
-    if (tuple.is_commute !== undefined) parts.push(`${t('automationRules.summary.modifiers.commute')}=${yesNo(tuple.is_commute, t)}`)
-    return parts.join(', ')
-  }).join(` ${t('ruleEditor.logic.or')} `)
+  return value
+    .map(entry => {
+      const tuple = entry as RuleSportTupleConditionValue
+      const parts = [sportDetailLabel(tuple.sport_type, tuple.sub_type ?? null, language)]
+      if (tuple.is_electric !== undefined)
+        parts.push(`${t('automationRules.summary.modifiers.electric')}=${yesNo(tuple.is_electric, t)}`)
+      if (tuple.is_indoor !== undefined)
+        parts.push(`${t('automationRules.summary.modifiers.indoor')}=${yesNo(tuple.is_indoor, t)}`)
+      if (tuple.is_virtual !== undefined)
+        parts.push(`${t('automationRules.summary.modifiers.virtual')}=${yesNo(tuple.is_virtual, t)}`)
+      if (tuple.is_commute !== undefined)
+        parts.push(`${t('automationRules.summary.modifiers.commute')}=${yesNo(tuple.is_commute, t)}`)
+      return parts.join(', ')
+    })
+    .join(` ${t('ruleEditor.logic.or')} `)
 }
 
-function formatActionParams(action: string, params: Record<string, unknown> | undefined, tags: { id: string; name: string; display_key?: string | null }[] | undefined, t: TFunction, language: SupportedLanguage): string {
+function formatActionParams(
+  action: string,
+  params: Record<string, unknown> | undefined,
+  tags: { id: string; name: string; display_key?: string | null }[] | undefined,
+  t: TFunction,
+  language: SupportedLanguage,
+): string {
   if (!params) return ''
   if (!hasActionLabel(action, t)) return ''
   if ((action === 'add_tag' || action === 'remove_tag') && params.tag_id) {
-    const tag = tags?.find((t) => t.id === params.tag_id)
+    const tag = tags?.find(t => t.id === params.tag_id)
     return tag ? `"${displayTagName(tag, t)}"` : String(params.tag_id)
   }
   if (action === 'set_field' && params.field) {
     const label = fieldLabel(String(params.field), t)
     return `${label} = ${params.value}`
   }
-  if (action === 'set_sport_type') return sportDetailLabel(String(params.sport_type || ''), params.sub_type == null ? null : String(params.sub_type), language)
+  if (action === 'set_sport_type')
+    return sportDetailLabel(
+      String(params.sport_type || ''),
+      params.sub_type == null ? null : String(params.sub_type),
+      language,
+    )
   if (action === 'set_electric') return yesNo(params.electric, t)
   if (action === 'set_name') return `"${params.template || ''}"`
   if (action === 'set_visibility') return String(params.visibility || '')
@@ -194,12 +239,13 @@ export default function AutomationRulesPage() {
   const [dryRunLoading, setDryRunLoading] = useState(false)
 
   // Build initial rule data from URL params
-  const initialRuleData: Partial<AutomationRule> | undefined = urlNew && (urlTagName || urlTagId)
-    ? {
-        name: urlTagName ? `${t('automationRules.summary.actions.add_tag')} "${urlTagName}"` : '',
-        actions: [{ action: 'add_tag', params: { tag: urlTagName ?? '' } }],
-      }
-    : undefined
+  const initialRuleData: Partial<AutomationRule> | undefined =
+    urlNew && (urlTagName || urlTagId)
+      ? {
+          name: urlTagName ? `${t('automationRules.summary.actions.add_tag')} "${urlTagName}"` : '',
+          actions: [{ action: 'add_tag', params: { tag: urlTagName ?? '' } }],
+        }
+      : undefined
 
   async function handleDryRunAll() {
     setDryRunLoading(true)
@@ -260,9 +306,14 @@ export default function AutomationRulesPage() {
     onError: (err: unknown) => {
       // Prefer RFC7807 `detail` field over the raw body string so the user sees
       // the human-readable message rather than the full JSON envelope.
-      const msg = err instanceof ApiError
-        ? (typeof err.json?.detail === 'string' ? err.json.detail : err.body)
-        : err instanceof Error ? err.message : t('tagsPage.unknownError')
+      const msg =
+        err instanceof ApiError
+          ? typeof err.json?.detail === 'string'
+            ? err.json.detail
+            : err.body
+          : err instanceof Error
+            ? err.message
+            : t('tagsPage.unknownError')
       addToast({ type: 'error', title: t('automationRules.toasts.deleteFailed'), message: msg, duration: 0 })
     },
   })
@@ -276,7 +327,7 @@ export default function AutomationRulesPage() {
 
   const applyMutation = useMutation({
     mutationFn: applyRules,
-    onSuccess: (result) => {
+    onSuccess: result => {
       setApplyResult(result)
       queryClient.invalidateQueries({ queryKey: ['automation-rules'] })
       setTimeout(() => setApplyResult(null), 5000)
@@ -375,11 +426,16 @@ export default function AutomationRulesPage() {
       {/* Create form */}
       {creating && (
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">{t('automationRules.newRule')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+            {t('automationRules.newRule')}
+          </h2>
           <RuleEditor
             initialData={initialRuleData}
-            onSave={(data) => createMutation.mutate(data)}
-            onCancel={() => { setCreating(false); clearUrlParams() }}
+            onSave={data => createMutation.mutate(data)}
+            onCancel={() => {
+              setCreating(false)
+              clearUrlParams()
+            }}
             isSaving={createMutation.isPending}
           />
         </div>
@@ -388,16 +444,20 @@ export default function AutomationRulesPage() {
       {/* System rules section */}
       {systemRules.length > 0 && (
         <div className="mb-6">
-          <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2">{t('automationRules.systemRules')}</h3>
+          <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+            {t('automationRules.systemRules')}
+          </h3>
           <div className="space-y-3">
-            {sortedSystemRules.map((rule) => (
+            {sortedSystemRules.map(rule => (
               <div key={rule.id}>
                 {editingId === rule.id ? (
                   <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">{t('automationRules.editRule')}</h2>
+                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+                      {t('automationRules.editRule')}
+                    </h2>
                     <RuleEditor
                       rule={rule}
-                      onSave={(data) => updateMutation.mutate({ id: rule.id, data })}
+                      onSave={data => updateMutation.mutate({ id: rule.id, data })}
                       onCancel={() => setEditingId(null)}
                       isSaving={updateMutation.isPending}
                     />
@@ -407,7 +467,7 @@ export default function AutomationRulesPage() {
                     rule={rule}
                     tags={allTags}
                     onEdit={() => setEditingId(rule.id)}
-                    onToggle={(active) => toggleMutation.mutate({ id: rule.id, is_active: active })}
+                    onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
                     onDelete={() => setDeleteConfirmId(rule.id)}
                     onBackfill={addToast}
                   />
@@ -422,17 +482,21 @@ export default function AutomationRulesPage() {
       {userRules.length > 0 ? (
         <div>
           {systemRules.length > 0 && (
-            <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2">{t('automationRules.myRules')}</h3>
+            <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+              {t('automationRules.myRules')}
+            </h3>
           )}
           <div className="space-y-3">
-            {userRules.map((rule) => (
+            {userRules.map(rule => (
               <div key={rule.id}>
                 {editingId === rule.id ? (
                   <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">{t('automationRules.editRule')}</h2>
+                    <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+                      {t('automationRules.editRule')}
+                    </h2>
                     <RuleEditor
                       rule={rule}
-                      onSave={(data) => updateMutation.mutate({ id: rule.id, data })}
+                      onSave={data => updateMutation.mutate({ id: rule.id, data })}
                       onCancel={() => setEditingId(null)}
                       isSaving={updateMutation.isPending}
                     />
@@ -442,7 +506,7 @@ export default function AutomationRulesPage() {
                     rule={rule}
                     tags={allTags}
                     onEdit={() => setEditingId(rule.id)}
-                    onToggle={(active) => toggleMutation.mutate({ id: rule.id, is_active: active })}
+                    onToggle={active => toggleMutation.mutate({ id: rule.id, is_active: active })}
                     onDelete={() => setDeleteConfirmId(rule.id)}
                     onBackfill={addToast}
                   />
@@ -452,19 +516,21 @@ export default function AutomationRulesPage() {
           </div>
         </div>
       ) : (
-        !creating && systemRules.length === 0 && (
-          <div className="text-center py-16 text-neutral-400">
-            {t('automationRules.empty')}
-          </div>
+        !creating &&
+        systemRules.length === 0 && (
+          <div className="text-center py-16 text-neutral-400">{t('automationRules.empty')}</div>
         )
       )}
 
       {/* Dry-run preview modal */}
       {dryRunResults !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setDryRunResults(null)}>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          onClick={() => setDryRunResults(null)}
+        >
           <div
             className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-6 shadow-xl max-w-2xl w-full mx-4 space-y-4 max-h-[80vh] flex flex-col"
-            onClick={(e) => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
@@ -476,7 +542,11 @@ export default function AutomationRulesPage() {
                 title={t('common.close')}
               >
                 <svg className="w-5 h-5" viewBox="0 0 20 20" fill="currentColor">
-                  <path fillRule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clipRule="evenodd" />
+                  <path
+                    fillRule="evenodd"
+                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                    clipRule="evenodd"
+                  />
                 </svg>
               </button>
             </div>
@@ -490,27 +560,35 @@ export default function AutomationRulesPage() {
             </p>
             {dryRunResults.matches.length > 0 && (
               <div className="overflow-y-auto flex-1 space-y-2">
-                {(dryRunResults.matches as DryRunMatch[]).map((m) => (
-                  <div key={m.activity_id} className="rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2">
+                {(dryRunResults.matches as DryRunMatch[]).map(m => (
+                  <div
+                    key={m.activity_id}
+                    className="rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-2"
+                  >
                     <a
                       href={`/activities/${m.activity_id}`}
                       className="text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:text-accent-DEFAULT truncate block"
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={e => e.stopPropagation()}
                     >
                       {m.activity_title || m.activity_id}
-                      {m.started_at && (
-                        <span className="text-neutral-400 font-normal ml-2">{m.started_at}</span>
-                      )}
+                      {m.started_at && <span className="text-neutral-400 font-normal ml-2">{m.started_at}</span>}
                       {m.sport_type && (
-                        <span className="text-neutral-400 font-normal ml-2">{sportLabel(m.sport_type, null, { language: currentLanguage(i18n.language) })}</span>
+                        <span className="text-neutral-400 font-normal ml-2">
+                          {sportLabel(m.sport_type, null, { language: currentLanguage(i18n.language) })}
+                        </span>
                       )}
                       {m.distance_m != null && m.distance_m > 0 && (
-                        <span className="text-neutral-400 font-normal ml-2">{unitFormatters.formatDistanceCompact(m.distance_m)}</span>
+                        <span className="text-neutral-400 font-normal ml-2">
+                          {unitFormatters.formatDistanceCompact(m.distance_m)}
+                        </span>
                       )}
                     </a>
                     <div className="mt-0.5 flex flex-wrap gap-1.5">
                       {m.rules.map((rm, i) => (
-                        <span key={i} className="inline-flex items-center gap-1 text-xs bg-orange-50 dark:bg-orange-900/20 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-800 rounded px-1.5 py-0.5">
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1 text-xs bg-orange-50 dark:bg-orange-900/20 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-800 rounded px-1.5 py-0.5"
+                        >
                           <span className="font-medium">{displaySystemTagName(rm.rule_name, t)}</span>
                           <span className="text-orange-500 dark:text-orange-500">→</span>
                           <span>{rm.action}</span>
@@ -529,7 +607,10 @@ export default function AutomationRulesPage() {
                 {t('common.cancel')}
               </button>
               <button
-                onClick={() => { setDryRunResults(null); applyMutation.mutate() }}
+                onClick={() => {
+                  setDryRunResults(null)
+                  applyMutation.mutate()
+                }}
                 disabled={applyMutation.isPending}
                 className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
@@ -541,41 +622,51 @@ export default function AutomationRulesPage() {
       )}
 
       {/* Delete confirmation dialog */}
-      {deleteConfirmId !== null && (() => {
-        const ruleToDelete = rules?.find(r => r.id === deleteConfirmId)
-        if (!ruleToDelete) return null
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setDeleteConfirmId(null)}>
+      {deleteConfirmId !== null &&
+        (() => {
+          const ruleToDelete = rules?.find(r => r.id === deleteConfirmId)
+          if (!ruleToDelete) return null
+          return (
             <div
-              className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-6 shadow-xl max-w-sm w-full mx-4 space-y-4"
-              onClick={(e) => e.stopPropagation()}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+              onClick={() => setDeleteConfirmId(null)}
             >
-              <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('automationRules.deleteDialog.title')}</h3>
-              <p className="text-sm text-neutral-600 dark:text-neutral-400">
-                {t('automationRules.deleteDialog.confirmPrefix')}{' '}
-                <span className="font-semibold text-neutral-900 dark:text-neutral-100">"{displayAutomationRuleName(ruleToDelete, t)}"</span>{' '}
-                {t('automationRules.deleteDialog.confirmSuffix')}
-              </p>
-              <div className="flex items-center justify-end gap-3">
-                <button
-                  onClick={() => setDeleteConfirmId(null)}
-                  disabled={deleteMutation.isPending}
-                  className="px-3 py-1.5 rounded-lg text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  onClick={() => deleteMutation.mutate(deleteConfirmId)}
-                  disabled={deleteMutation.isPending}
-                  className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-rose-500 hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  {deleteMutation.isPending ? t('automationRules.deleteDialog.deleting') : t('automationRules.deleteDialog.delete')}
-                </button>
+              <div
+                className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-700 p-6 shadow-xl max-w-sm w-full mx-4 space-y-4"
+                onClick={e => e.stopPropagation()}
+              >
+                <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+                  {t('automationRules.deleteDialog.title')}
+                </h3>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                  {t('automationRules.deleteDialog.confirmPrefix')}{' '}
+                  <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                    "{displayAutomationRuleName(ruleToDelete, t)}"
+                  </span>{' '}
+                  {t('automationRules.deleteDialog.confirmSuffix')}
+                </p>
+                <div className="flex items-center justify-end gap-3">
+                  <button
+                    onClick={() => setDeleteConfirmId(null)}
+                    disabled={deleteMutation.isPending}
+                    className="px-3 py-1.5 rounded-lg text-sm font-medium text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                  <button
+                    onClick={() => deleteMutation.mutate(deleteConfirmId)}
+                    disabled={deleteMutation.isPending}
+                    className="px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-rose-500 hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {deleteMutation.isPending
+                      ? t('automationRules.deleteDialog.deleting')
+                      : t('automationRules.deleteDialog.delete')}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        )
-      })()}
+          )
+        })()}
     </div>
   )
 }
@@ -610,7 +701,12 @@ function RuleCard({
       const result = await dryRunSingleRule(rule.id)
       setBackfillPreview(result)
     } catch {
-      onBackfill({ type: 'error', title: t('automationRules.toasts.previewFailed'), message: t('automationRules.toasts.ruleCouldNotBeEvaluated'), duration: 0 })
+      onBackfill({
+        type: 'error',
+        title: t('automationRules.toasts.previewFailed'),
+        message: t('automationRules.toasts.ruleCouldNotBeEvaluated'),
+        duration: 0,
+      })
     } finally {
       setBackfillLoading(false)
     }
@@ -624,7 +720,12 @@ function RuleCard({
       setBackfillPreview(null)
       onBackfill({ type: 'success', title: t('automationRules.toasts.ruleWillBeApplied', { name: ruleLabel }) })
     } catch {
-      onBackfill({ type: 'error', title: t('automationRules.toasts.backfillFailed'), message: t('automationRules.toasts.ruleCouldNotBeApplied'), duration: 0 })
+      onBackfill({
+        type: 'error',
+        title: t('automationRules.toasts.backfillFailed'),
+        message: t('automationRules.toasts.ruleCouldNotBeApplied'),
+        duration: 0,
+      })
     } finally {
       setBackfillApplying(false)
     }
@@ -637,7 +738,9 @@ function RuleCard({
     virtual_sync: t('automationRules.readonly.virtualSync'),
     indoor_sync: t('automationRules.readonly.indoorSync'),
   }
-  const readonlyDescription = rule.system_type ? (readonlyDescriptions[rule.system_type] ?? t('automationRules.readonly.default')) : ''
+  const readonlyDescription = rule.system_type
+    ? (readonlyDescriptions[rule.system_type] ?? t('automationRules.readonly.default'))
+    : ''
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
@@ -653,19 +756,29 @@ function RuleCard({
                 {t('automationRules.card.system')}
               </span>
             )}
-            <span className="text-xs text-neutral-400 tabular-nums">{t('automationRules.card.priority', { priority: rule.priority })}</span>
+            <span className="text-xs text-neutral-400 tabular-nums">
+              {t('automationRules.card.priority', { priority: rule.priority })}
+            </span>
             {rule.trigger_event && rule.trigger_event !== 'on_import' && (
               <span className="text-xs text-neutral-400 tabular-nums">
-                · {rule.trigger_event === 'on_enrichment_complete' ? t('ruleEditor.triggers.onEnrichmentComplete') : t('ruleEditor.triggers.onManualApply')}
+                ·{' '}
+                {rule.trigger_event === 'on_enrichment_complete'
+                  ? t('ruleEditor.triggers.onEnrichmentComplete')
+                  : t('ruleEditor.triggers.onManualApply')}
               </span>
             )}
             {rule.stop_on_match && (
               <span className="text-xs text-amber-500 tabular-nums">· {t('automationRules.card.stops')}</span>
             )}
-            <span className="text-xs text-neutral-400 tabular-nums">{t('automationRules.card.timesApplied', { count: rule.times_applied })}</span>
+            <span className="text-xs text-neutral-400 tabular-nums">
+              {t('automationRules.card.timesApplied', { count: rule.times_applied })}
+            </span>
             {rule.last_evaluated_at && (
               <span className="text-xs text-neutral-400 tabular-nums">
-                · {t('automationRules.card.lastEvaluated', { date: new Date(rule.last_evaluated_at).toLocaleDateString(i18n.language) })}
+                ·{' '}
+                {t('automationRules.card.lastEvaluated', {
+                  date: new Date(rule.last_evaluated_at).toLocaleDateString(i18n.language),
+                })}
                 {rule.last_matched_count != null && (
                   <> ({t('automationRules.card.matches', { count: rule.last_matched_count })})</>
                 )}
@@ -673,23 +786,35 @@ function RuleCard({
             )}
           </div>
           {isReadonlySystem ? (
-            <div className="mt-1 text-sm text-neutral-500 dark:text-neutral-400 italic">
-              {readonlyDescription}
-            </div>
+            <div className="mt-1 text-sm text-neutral-500 dark:text-neutral-400 italic">{readonlyDescription}</div>
           ) : rule.branches && rule.branches.length > 0 ? (
             <div className="mt-1 space-y-0.5">
               {rule.branches.map((branch, i) => {
-                const condStr = branch.condition_groups?.flatMap(g => g.conditions).map(c =>
-                  `${fieldLabel(c.field, t)} ${opLabel(c.op, t)} ${formatConditionValue(c, t, language, unitFormatters.options)}`
-                ).join(` ${t('ruleEditor.logic.and')} `) || ''
-                const actStr = branch.actions.map(a =>
-                  `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`
-                ).join(', ')
-                const prefix = branch.type === 'if' ? t('automationRules.summary.if') : branch.type === 'else' ? t('automationRules.summary.else') : t('automationRules.summary.elseIf')
+                const condStr =
+                  branch.condition_groups
+                    ?.flatMap(g => g.conditions)
+                    .map(
+                      c =>
+                        `${fieldLabel(c.field, t)} ${opLabel(c.op, t)} ${formatConditionValue(c, t, language, unitFormatters.options)}`,
+                    )
+                    .join(` ${t('ruleEditor.logic.and')} `) || ''
+                const actStr = branch.actions
+                  .map(
+                    a =>
+                      `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`,
+                  )
+                  .join(', ')
+                const prefix =
+                  branch.type === 'if'
+                    ? t('automationRules.summary.if')
+                    : branch.type === 'else'
+                      ? t('automationRules.summary.else')
+                      : t('automationRules.summary.elseIf')
                 return (
                   <div key={i} className="text-sm text-neutral-500 dark:text-neutral-400">
                     <span className="font-mono text-xs">
-                      {prefix}{condStr ? ` ${condStr}` : ''} → {actStr}
+                      {prefix}
+                      {condStr ? ` ${condStr}` : ''} → {actStr}
                     </span>
                   </div>
                 )
@@ -700,16 +825,23 @@ function RuleCard({
               <div className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
                 <span className="font-mono text-xs">
                   {(() => {
-                    const displayConditions = rule.conditions.length > 0
-                      ? rule.conditions
-                      : (rule.condition_groups ?? []).flatMap(g => g.conditions)
-                    return `${t('automationRules.summary.if')} ${displayConditions.map((c) => `${fieldLabel(c.field, t)} ${opLabel(c.op, t)} ${formatConditionValue(c, t, language, unitFormatters.options)}`).join(` ${t('ruleEditor.logic.and')} `)}`
+                    const displayConditions =
+                      rule.conditions.length > 0
+                        ? rule.conditions
+                        : (rule.condition_groups ?? []).flatMap(g => g.conditions)
+                    return `${t('automationRules.summary.if')} ${displayConditions.map(c => `${fieldLabel(c.field, t)} ${opLabel(c.op, t)} ${formatConditionValue(c, t, language, unitFormatters.options)}`).join(` ${t('ruleEditor.logic.and')} `)}`
                   })()}
                 </span>
               </div>
               <div className="mt-0.5 text-sm text-neutral-500 dark:text-neutral-400">
                 <span className="font-mono text-xs">
-                  {t('automationRules.summary.then')} {rule.actions.map((a) => `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`).join(', ')}
+                  {t('automationRules.summary.then')}{' '}
+                  {rule.actions
+                    .map(
+                      a =>
+                        `${actionLabel(a.action, t)}(${formatActionParams(a.action, a.params as Record<string, unknown> | undefined, tags, t, language)})`,
+                    )
+                    .join(', ')}
                 </span>
               </div>
             </>
@@ -721,7 +853,7 @@ function RuleCard({
             {/* Toggle */}
             <Toggle
               checked={rule.is_active}
-              onChange={(active) => onToggle(active)}
+              onChange={active => onToggle(active)}
               aria-label={t('automationRules.card.toggleActive', { name: ruleLabel })}
             />
             {/* Backfill button: for all non-readonly system rules */}
@@ -740,10 +872,18 @@ function RuleCard({
               onClick={rule.is_system ? undefined : onDelete}
               disabled={rule.is_system}
               className="text-neutral-400 hover:text-rose-500 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-neutral-400"
-              title={rule.is_system ? t('automationRules.card.systemRulesCannotBeDeleted') : t('automationRules.card.deleteRule')}
+              title={
+                rule.is_system
+                  ? t('automationRules.card.systemRulesCannotBeDeleted')
+                  : t('automationRules.card.deleteRule')
+              }
             >
               <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clipRule="evenodd" />
+                <path
+                  fillRule="evenodd"
+                  d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z"
+                  clipRule="evenodd"
+                />
               </svg>
             </button>
           </div>
@@ -763,8 +903,10 @@ function RuleCard({
           </p>
           {backfillPreview.matches.length > 0 && (
             <ul className="text-xs text-neutral-600 dark:text-neutral-400 space-y-0.5 max-h-32 overflow-y-auto">
-              {backfillPreview.matches.map((m) => (
-                <li key={m.activity_id} className="truncate">· {m.activity_title || m.activity_id}</li>
+              {backfillPreview.matches.map(m => (
+                <li key={m.activity_id} className="truncate">
+                  · {m.activity_title || m.activity_id}
+                </li>
               ))}
             </ul>
           )}

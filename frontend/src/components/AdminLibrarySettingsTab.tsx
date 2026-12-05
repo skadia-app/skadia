@@ -30,14 +30,7 @@ interface AdminSchemaRowProps {
   onSaved: () => void
 }
 
-function AdminSchemaRow({
-  fileType,
-  savedValue,
-  effective,
-  expanded,
-  onToggle,
-  onSaved,
-}: AdminSchemaRowProps) {
+function AdminSchemaRow({ fileType, savedValue, effective, expanded, onToggle, onSaved }: AdminSchemaRowProps) {
   const { addToast } = useToast()
   const { t } = useTranslation()
   const [localValue, setLocalValue] = useState<string | null>(null)
@@ -58,13 +51,12 @@ function AdminSchemaRow({
       onSaved()
       addToast({ type: 'success', title: t('admin.library.toastSaved') })
     },
-    onError: (e: Error) =>
-      addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
+    onError: (e: Error) => addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
   })
 
   const bulkMut = useMutation({
     mutationFn: () => adminRenameBulk(fileType),
-    onSuccess: (res) => {
+    onSuccess: res => {
       setBulkConfirm(false)
       if (res.status === API_STATUS.bulkRenameInProgress) {
         addToast({ type: 'warning', title: t('admin.library.toastBulkAlreadyRunning') })
@@ -78,8 +70,7 @@ function AdminSchemaRow({
         })
       }
     },
-    onError: (e: Error) =>
-      addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
+    onError: (e: Error) => addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
   })
 
   const bulkRenameButton = (
@@ -116,7 +107,9 @@ function AdminSchemaRow({
   )
 
   const saveError = saveMut.isError
-    ? (saveMut.error instanceof Error ? saveMut.error.message : t('common.unknown'))
+    ? saveMut.error instanceof Error
+      ? saveMut.error.message
+      : t('common.unknown')
     : null
 
   return (
@@ -156,9 +149,7 @@ export function AdminLibrarySettingsTab() {
 
   const [expandedType, setExpandedType] = useState<FileType | null>(null)
 
-  const effective = data
-    ? { ...data, ...(localToggles ?? {}) }
-    : null
+  const effective = data ? { ...data, ...(localToggles ?? {}) } : null
 
   const toggleDirty = localToggles !== null
   const localActionsAvailable = effective
@@ -174,8 +165,7 @@ export function AdminLibrarySettingsTab() {
       setLocalToggles(null)
       addToast({ type: 'success', title: t('admin.library.toastSaved') })
     },
-    onError: (e: Error) =>
-      addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
+    onError: (e: Error) => addToast({ type: 'error', title: t('common.error'), message: e.message, duration: 0 }),
   })
 
   function invalidateAfterRowSave() {
@@ -185,19 +175,13 @@ export function AdminLibrarySettingsTab() {
   }
 
   if (!effective) {
-    return (
-      <div className="text-sm text-neutral-500 dark:text-neutral-400">
-        {t('admin.library.loading')}
-      </div>
-    )
+    return <div className="text-sm text-neutral-500 dark:text-neutral-400">{t('admin.library.loading')}</div>
   }
 
   if (!localActionsAvailable) {
     return (
       <div className="space-y-6">
-        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('admin.library.title')}
-        </h2>
+        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">{t('admin.library.title')}</h2>
         <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{t('admin.library.schemaS3Inactive')}</span>
@@ -208,9 +192,7 @@ export function AdminLibrarySettingsTab() {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-        {t('admin.library.title')}
-      </h2>
+      <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">{t('admin.library.title')}</h2>
 
       {/* ── Boolean toggles ──────────────────────────────────────────────── */}
       <div className="space-y-3">
@@ -218,7 +200,7 @@ export function AdminLibrarySettingsTab() {
           <input
             type="checkbox"
             checked={effective.user_can_edit_dir_name}
-            onChange={(e) =>
+            onChange={e =>
               setLocalToggles({
                 user_can_edit_dir_name: e.target.checked,
                 user_can_edit_schemas: effective.user_can_edit_schemas,
@@ -235,7 +217,7 @@ export function AdminLibrarySettingsTab() {
           <input
             type="checkbox"
             checked={effective.user_can_edit_schemas}
-            onChange={(e) =>
+            onChange={e =>
               setLocalToggles({
                 user_can_edit_dir_name: effective.user_can_edit_dir_name,
                 user_can_edit_schemas: e.target.checked,
@@ -285,7 +267,7 @@ export function AdminLibrarySettingsTab() {
             savedValue={effective.default_schemas[ft] ?? ''}
             effective={effective}
             expanded={expandedType === ft}
-            onToggle={() => setExpandedType(prev => prev === ft ? null : ft)}
+            onToggle={() => setExpandedType(prev => (prev === ft ? null : ft))}
             onSaved={invalidateAfterRowSave}
           />
         ))}

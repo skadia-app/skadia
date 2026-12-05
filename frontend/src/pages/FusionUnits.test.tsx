@@ -204,20 +204,20 @@ describe('Fusion unit formatting', () => {
   it('formats fusion queue candidate distances with the active unit preference', async () => {
     render(<FusionQueuePage />, { wrapper: wrapper() })
 
-    expect(await screen.findByText((content) => content.includes('1.0 mi'))).toBeInTheDocument()
-    expect(screen.getByText((content) => content.includes('2,640 ft'))).toBeInTheDocument()
-    expect(screen.queryByText((content) => content.includes('1.6 km'))).not.toBeInTheDocument()
-    expect(screen.queryByText((content) => content.includes('805 m'))).not.toBeInTheDocument()
+    expect(await screen.findByText(content => content.includes('1.0 mi'))).toBeInTheDocument()
+    expect(screen.getByText(content => content.includes('2,640 ft'))).toBeInTheDocument()
+    expect(screen.queryByText(content => content.includes('1.6 km'))).not.toBeInTheDocument()
+    expect(screen.queryByText(content => content.includes('805 m'))).not.toBeInTheDocument()
   })
 
   it('formats fusion source dropdown distances with the active unit preference', async () => {
     render(<FusionPage />, { wrapper: wrapper('/fusion?group=group-1') })
 
-    expect(await screen.findByText((content, element) => (
-      element?.tagName === 'OPTION' && content.includes('1.0 mi')
-    ))).toBeInTheDocument()
-    expect(screen.queryByText((content, element) => (
-      element?.tagName === 'OPTION' && content.includes('1.6 km')
-    ))).not.toBeInTheDocument()
+    expect(
+      await screen.findByText((content, element) => element?.tagName === 'OPTION' && content.includes('1.0 mi')),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText((content, element) => element?.tagName === 'OPTION' && content.includes('1.6 km')),
+    ).not.toBeInTheDocument()
   })
 })

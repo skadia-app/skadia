@@ -87,11 +87,7 @@ function EventBadge({ eventType, t }: { eventType: string; t: TFunction }) {
     ? t(`adminAuditLog.events.${eventType}`)
     : t('adminAuditLog.events.unknown')
 
-  return (
-    <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${color}`}>
-      {label}
-    </span>
-  )
+  return <span className={`inline-flex items-center rounded px-2 py-0.5 text-xs font-medium ${color}`}>{label}</span>
 }
 
 function DetailsCell({ details }: { details: Record<string, unknown> | null }) {
@@ -109,9 +105,7 @@ function DetailsCell({ details }: { details: Record<string, unknown> | null }) {
     <div>
       {expanded ? (
         <div className="relative">
-          <pre className="max-w-xs overflow-auto rounded bg-neutral-100 p-2 text-xs dark:bg-neutral-800">
-            {json}
-          </pre>
+          <pre className="max-w-xs overflow-auto rounded bg-neutral-100 p-2 text-xs dark:bg-neutral-800">{json}</pre>
           <button
             onClick={() => setExpanded(false)}
             className="mt-1 text-xs text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
@@ -198,7 +192,7 @@ export default function AdminAuditLogPage() {
             className="h-9 rounded border border-neutral-300 bg-white px-2 text-sm dark:border-neutral-600 dark:bg-neutral-800"
           >
             <option value="">{t('adminAuditLog.filters.allTypes')}</option>
-            {EVENT_TYPES.map((key) => (
+            {EVENT_TYPES.map(key => (
               <option key={key} value={key}>
                 {t(`adminAuditLog.events.${key}`)}
               </option>
@@ -318,10 +312,10 @@ export default function AdminAuditLogPage() {
         <span>
           {total > 0
             ? t('adminAuditLog.pagination.range', {
-              start: offset + 1,
-              end: Math.min(offset + PAGE_SIZE, total),
-              total,
-            })
+                start: offset + 1,
+                end: Math.min(offset + PAGE_SIZE, total),
+                total,
+              })
             : t('adminAuditLog.pagination.empty')}
         </span>
         <div className="flex items-center gap-2">
@@ -332,9 +326,7 @@ export default function AdminAuditLogPage() {
           >
             {t('common.back')}
           </button>
-          <span>
-            {t('adminAuditLog.pagination.page', { currentPage, totalPages })}
-          </span>
+          <span>{t('adminAuditLog.pagination.page', { currentPage, totalPages })}</span>
           <button
             onClick={() => setOffset(offset + PAGE_SIZE)}
             disabled={offset + PAGE_SIZE >= total}

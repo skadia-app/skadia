@@ -22,10 +22,7 @@ describe('deepEqual', () => {
   })
 
   it('returns true for nested objects with reordered keys', () => {
-    expect(deepEqual(
-      { outer: { x: 1, y: 2 }, z: 3 },
-      { z: 3, outer: { y: 2, x: 1 } },
-    )).toBe(true)
+    expect(deepEqual({ outer: { x: 1, y: 2 }, z: 3 }, { z: 3, outer: { y: 2, x: 1 } })).toBe(true)
   })
 
   it('treats undefined values as missing keys', () => {
@@ -47,10 +44,7 @@ describe('deepEqual', () => {
   })
 
   it('returns true for equal arrays of objects', () => {
-    expect(deepEqual(
-      [{ a: 1 }, { b: 2 }],
-      [{ a: 1 }, { b: 2 }],
-    )).toBe(true)
+    expect(deepEqual([{ a: 1 }, { b: 2 }], [{ a: 1 }, { b: 2 }])).toBe(true)
   })
 
   it('returns false when comparing array to object with same keys', () => {

@@ -58,9 +58,8 @@ export default function PhysiologicalProfilePage() {
   })
 
   const weightUnit = weightInputUnit(unitOptions.units)
-  const displayedWeight = profileForm.weight_kg == null
-    ? ''
-    : weightToDisplayValue(profileForm.weight_kg, unitOptions.units).toFixed(1)
+  const displayedWeight =
+    profileForm.weight_kg == null ? '' : weightToDisplayValue(profileForm.weight_kg, unitOptions.units).toFixed(1)
   const displayWeightMin = weightToDisplayValue(20, unitOptions.units).toFixed(1)
   const displayWeightMax = weightToDisplayValue(300, unitOptions.units).toFixed(1)
   const weightPlaceholder = unitOptions.units === 'imperial' ? '154.0' : '70.0'
@@ -73,7 +72,9 @@ export default function PhysiologicalProfilePage() {
         </Link>
       </div>
 
-      <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('physiologicalProfile.title')}</h1>
+      <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('physiologicalProfile.title')}
+      </h1>
 
       <div className="rounded-md bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 px-4 py-3 text-sm text-blue-700 dark:text-blue-300">
         {t('physiologicalProfile.garminHint')}
@@ -81,7 +82,9 @@ export default function PhysiologicalProfilePage() {
 
       <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-6">
         <div>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('physiologicalProfile.bodyPerformanceTitle')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {t('physiologicalProfile.bodyPerformanceTitle')}
+          </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
             {t('physiologicalProfile.bodyPerformanceDescription')}
           </p>
@@ -90,7 +93,9 @@ export default function PhysiologicalProfilePage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {/* Geburtsdatum */}
           <div className="space-y-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.birthDate')}</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('physiologicalProfile.birthDate')}
+            </label>
             <input
               type="date"
               value={profileForm.birth_date ?? ''}
@@ -99,14 +104,19 @@ export default function PhysiologicalProfilePage() {
             />
             {profileForm.birth_date && (
               <p className="text-xs text-neutral-500">
-                {t('physiologicalProfile.ageFormula', { age: calcAge(profileForm.birth_date), bpm: tanakaFormula(profileForm.birth_date) })}
+                {t('physiologicalProfile.ageFormula', {
+                  age: calcAge(profileForm.birth_date),
+                  bpm: tanakaFormula(profileForm.birth_date),
+                })}
               </p>
             )}
           </div>
 
           {/* Geschlecht */}
           <div className="space-y-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.gender')}</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('physiologicalProfile.gender')}
+            </label>
             <select
               value={profileForm.gender ?? ''}
               onChange={e => setProfileForm(f => ({ ...f, gender: e.target.value as any }))}
@@ -121,13 +131,27 @@ export default function PhysiologicalProfilePage() {
 
           {/* Weight */}
           <div className="space-y-1">
-            <label htmlFor="physiological-weight" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.weightKg', { unit: weightUnit })}</label>
+            <label
+              htmlFor="physiological-weight"
+              className="text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
+              {t('physiologicalProfile.weightKg', { unit: weightUnit })}
+            </label>
             <input
               id="physiological-weight"
               type="number"
-              min={displayWeightMin} max={displayWeightMax} step="0.1"
+              min={displayWeightMin}
+              max={displayWeightMax}
+              step="0.1"
               value={displayedWeight}
-              onChange={e => setProfileForm(f => ({ ...f, weight_kg: e.target.value ? weightFromDisplayValue(parseFloat(e.target.value), unitOptions.units) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({
+                  ...f,
+                  weight_kg: e.target.value
+                    ? weightFromDisplayValue(parseFloat(e.target.value), unitOptions.units)
+                    : undefined,
+                }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.weightPlaceholder', { value: weightPlaceholder })}
             />
@@ -135,12 +159,17 @@ export default function PhysiologicalProfilePage() {
 
           {/* Height */}
           <div className="space-y-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.heightCm')}</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('physiologicalProfile.heightCm')}
+            </label>
             <input
               type="number"
-              min="100" max="250"
+              min="100"
+              max="250"
               value={profileForm.height_cm ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, height_cm: e.target.value ? parseInt(e.target.value) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({ ...f, height_cm: e.target.value ? parseInt(e.target.value) : undefined }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.heightPlaceholder')}
             />
@@ -150,12 +179,18 @@ export default function PhysiologicalProfilePage() {
           <div className="space-y-1">
             <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               FTP (Watt)
-              <span className="ml-1 text-xs text-neutral-400 font-normal">{t('physiologicalProfile.ftpDescription')}</span>
+              <span className="ml-1 text-xs text-neutral-400 font-normal">
+                {t('physiologicalProfile.ftpDescription')}
+              </span>
             </label>
             <input
-              type="number" min="0" max="1000"
+              type="number"
+              min="0"
+              max="1000"
               value={profileForm.ftp_w ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, ftp_w: e.target.value ? parseInt(e.target.value) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({ ...f, ftp_w: e.target.value ? parseInt(e.target.value) : undefined }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.ftpPlaceholder')}
             />
@@ -165,12 +200,18 @@ export default function PhysiologicalProfilePage() {
           <div className="space-y-1">
             <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               LTHR (bpm)
-              <span className="ml-1 text-xs text-neutral-400 font-normal">{t('physiologicalProfile.lthrDescription')}</span>
+              <span className="ml-1 text-xs text-neutral-400 font-normal">
+                {t('physiologicalProfile.lthrDescription')}
+              </span>
             </label>
             <input
-              type="number" min="0" max="250"
+              type="number"
+              min="0"
+              max="250"
               value={profileForm.lthr_bpm ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, lthr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({ ...f, lthr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.lthrPlaceholder')}
             />
@@ -178,28 +219,46 @@ export default function PhysiologicalProfilePage() {
 
           {/* HR-Max */}
           <div className="space-y-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.hrMaxOverride')}</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('physiologicalProfile.hrMaxOverride')}
+            </label>
             <input
-              type="number" min="0" max="250"
+              type="number"
+              min="0"
+              max="250"
               value={profileForm.max_hr_bpm ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, max_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({ ...f, max_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.optional')}
             />
             <div className="text-xs text-neutral-400 space-x-3">
-              {profile?.max_hr_formula && <span>{t('physiologicalProfile.formulaBpm', { value: profile.max_hr_formula })}</span>}
-              {profile?.max_hr_detected && <span>{t('physiologicalProfile.detectedBpm', { value: profile.max_hr_detected })}</span>}
-              <span className="font-medium text-neutral-600 dark:text-neutral-300">{t('physiologicalProfile.effectiveBpm', { value: profile?.effective_max_hr ?? 220 })}</span>
+              {profile?.max_hr_formula && (
+                <span>{t('physiologicalProfile.formulaBpm', { value: profile.max_hr_formula })}</span>
+              )}
+              {profile?.max_hr_detected && (
+                <span>{t('physiologicalProfile.detectedBpm', { value: profile.max_hr_detected })}</span>
+              )}
+              <span className="font-medium text-neutral-600 dark:text-neutral-300">
+                {t('physiologicalProfile.effectiveBpm', { value: profile?.effective_max_hr ?? 220 })}
+              </span>
             </div>
           </div>
 
           {/* Ruhepuls */}
           <div className="space-y-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('physiologicalProfile.restingHr')}</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('physiologicalProfile.restingHr')}
+            </label>
             <input
-              type="number" min="0" max="120"
+              type="number"
+              min="0"
+              max="120"
               value={profileForm.resting_hr_bpm ?? ''}
-              onChange={e => setProfileForm(f => ({ ...f, resting_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))}
+              onChange={e =>
+                setProfileForm(f => ({ ...f, resting_hr_bpm: e.target.value ? parseInt(e.target.value) : undefined }))
+              }
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm"
               placeholder={t('physiologicalProfile.restingHrPlaceholder')}
             />
@@ -220,20 +279,22 @@ export default function PhysiologicalProfilePage() {
       {/* Training Zones */}
       <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-5">
         <div>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('physiologicalProfile.trainingZonesTitle')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {t('physiologicalProfile.trainingZonesTitle')}
+          </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
             {t('physiologicalProfile.trainingZonesDescription')}
           </p>
         </div>
 
         {zonesLoading && (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400 py-2">{t('physiologicalProfile.loadingZones')}</div>
+          <div className="text-sm text-neutral-500 dark:text-neutral-400 py-2">
+            {t('physiologicalProfile.loadingZones')}
+          </div>
         )}
 
         {!zonesLoading && (!zonesData?.sports || zonesData.sports.length === 0) && (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400 py-2">
-            {t('physiologicalProfile.noZones')}
-          </div>
+          <div className="text-sm text-neutral-500 dark:text-neutral-400 py-2">{t('physiologicalProfile.noZones')}</div>
         )}
 
         {!zonesLoading && zonesData && zonesData.sports.length > 0 && (

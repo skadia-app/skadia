@@ -12,7 +12,9 @@ export function SensorList({ sensors }: SensorListProps) {
 
   return (
     <div>
-      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">{t('activityTables.sensors.title')}</h2>
+      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+        {t('activityTables.sensors.title')}
+      </h2>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {sensors.map(sensor => {
           const isInvalidManufacturer = !sensor.manufacturer || sensor.manufacturer.includes('ManufacturerInvalid')
@@ -22,9 +24,7 @@ export function SensorList({ sensors }: SensorListProps) {
             <>
               {/* Header: product name + connection type badge */}
               <div className="flex items-center gap-2">
-                <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                  {title}
-                </span>
+                <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{title}</span>
                 {sourceLabel && (
                   <span className="shrink-0 text-xs px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
                     {sourceLabel}
@@ -53,25 +53,33 @@ export function SensorList({ sensors }: SensorListProps) {
               {(sensor.serial_number != null || sensor.ant_device_number != null || sensor.serial_text) && (
                 <div className="text-xs text-neutral-400 dark:text-neutral-500 space-y-0.5 pt-0.5 border-t border-neutral-100 dark:border-neutral-800">
                   {sensor.serial_number != null && (
-                    <div>S/N: <span className="font-mono">{sensor.serial_number}</span></div>
+                    <div>
+                      S/N: <span className="font-mono">{sensor.serial_number}</span>
+                    </div>
                   )}
                   {sensor.serial_text && (
-                    <div>S/N: <span className="font-mono">{sensor.serial_text}</span></div>
+                    <div>
+                      S/N: <span className="font-mono">{sensor.serial_text}</span>
+                    </div>
                   )}
                   {sensor.ant_device_number != null && (
-                    <div>ANT+: <span className="font-mono">{sensor.ant_device_number}</span></div>
+                    <div>
+                      ANT+: <span className="font-mono">{sensor.ant_device_number}</span>
+                    </div>
                   )}
                 </div>
               )}
 
               {/* Battery status */}
               {sensor.battery_status && sensor.battery_status !== 'unknown' && (
-                <div className="text-xs text-neutral-400">{t('activityTables.sensors.battery')}: {batteryStatusLabel(sensor.battery_status, t)}</div>
+                <div className="text-xs text-neutral-400">
+                  {t('activityTables.sensors.battery')}: {batteryStatusLabel(sensor.battery_status, t)}
+                </div>
               )}
             </>
           )
 
-          const cardClass = "rounded-lg border border-neutral-200 dark:border-neutral-800 p-3 space-y-1.5"
+          const cardClass = 'rounded-lg border border-neutral-200 dark:border-neutral-800 p-3 space-y-1.5'
 
           return sensor.device_id ? (
             <Link

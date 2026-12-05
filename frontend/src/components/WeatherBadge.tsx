@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 const UNIT_VALUE = '__SKADIA_UNIT_VALUE__'
 
 const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
-  'klar': {
+  klar: {
     de: 'klar',
     en: 'clear',
     fr: 'dégagé',
@@ -28,21 +28,21 @@ const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
     it: 'parzialmente nuvoloso',
     es: 'parcialmente nublado',
   },
-  'bedeckt': {
+  bedeckt: {
     de: 'bedeckt',
     en: 'overcast',
     fr: 'couvert',
     it: 'coperto',
     es: 'cubierto',
   },
-  'nebel': {
+  nebel: {
     de: 'Nebel',
     en: 'fog',
     fr: 'brouillard',
     it: 'nebbia',
     es: 'niebla',
   },
-  'nieselregen': {
+  nieselregen: {
     de: 'Nieselregen',
     en: 'drizzle',
     fr: 'bruine',
@@ -56,7 +56,7 @@ const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
     it: 'pioviggine congelante',
     es: 'llovizna engelante',
   },
-  'regen': {
+  regen: {
     de: 'Regen',
     en: 'rain',
     fr: 'pluie',
@@ -70,35 +70,35 @@ const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
     it: 'pioggia congelante',
     es: 'lluvia engelante',
   },
-  'schneefall': {
+  schneefall: {
     de: 'Schneefall',
     en: 'snowfall',
     fr: 'Chute de neige',
     it: 'nevicata',
     es: 'nevada',
   },
-  'schneegriesel': {
+  schneegriesel: {
     de: 'Schneegriesel',
     en: 'snow grains',
     fr: 'neige en grains',
     it: 'neve granulare',
     es: 'cinarra',
   },
-  'regenschauer': {
+  regenschauer: {
     de: 'Regenschauer',
     en: 'rain showers',
     fr: 'averses de pluie',
     it: 'rovesci di pioggia',
     es: 'chubascos',
   },
-  'schneeschauer': {
+  schneeschauer: {
     de: 'Schneeschauer',
     en: 'snow showers',
     fr: 'averses de neige',
     it: 'rovesci di neve',
     es: 'chubascos de nieve',
   },
-  'gewitter': {
+  gewitter: {
     de: 'Gewitter',
     en: 'thunderstorm',
     fr: 'orage',
@@ -119,7 +119,7 @@ const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
     it: 'temporale con grandine forte',
     es: 'tormenta con granizo fuerte',
   },
-  'unbekannt': {
+  unbekannt: {
     de: 'unbekannt',
     en: 'unknown',
     fr: 'inconnu',
@@ -129,42 +129,42 @@ const WEATHER_CONDITION_COPY: Record<string, LocalizedString> = {
 }
 
 const WEATHER_TAG_COPY: Record<string, LocalizedString> = {
-  'sonnig': {
+  sonnig: {
     de: 'sonnig',
     en: 'sunny',
     fr: 'ensoleillé',
     it: 'soleggiato',
     es: 'soleado',
   },
-  'bewölkt': {
+  bewölkt: {
     de: 'bewölkt',
     en: 'cloudy',
     fr: 'nuageux',
     it: 'nuvoloso',
     es: 'nublado',
   },
-  'regen': {
+  regen: {
     de: 'Regen',
     en: 'rain',
     fr: 'pluie',
     it: 'pioggia',
     es: 'lluvia',
   },
-  'schnee': {
+  schnee: {
     de: 'Schnee',
     en: 'snow',
     fr: 'neige',
     it: 'neve',
     es: 'nieve',
   },
-  'nebel': {
+  nebel: {
     de: 'Nebel',
     en: 'fog',
     fr: 'brouillard',
     it: 'nebbia',
     es: 'niebla',
   },
-  'gewitter': {
+  gewitter: {
     de: 'Gewitter',
     en: 'thunderstorm',
     fr: 'orage',
@@ -180,7 +180,7 @@ const WEATHER_TAG_ICON: Record<(typeof WEATHER_TAG_PRIORITY)[number], string> = 
   schnee: '❄️',
   regen: '🌧️',
   nebel: '🌫️',
-  'bewölkt': '☁️',
+  bewölkt: '☁️',
   sonnig: '☀️',
 }
 
@@ -192,11 +192,11 @@ function replaceLegacyMetricUnit(template: string, formattedValue: string, legac
 }
 
 function hasWeatherTag(tags: string[] | undefined, tag: string): boolean {
-  return tags?.some((value) => value.toLowerCase() === tag) ?? false
+  return tags?.some(value => value.toLowerCase() === tag) ?? false
 }
 
 function primaryWeatherTag(tags: string[] | undefined): (typeof WEATHER_TAG_PRIORITY)[number] | undefined {
-  return WEATHER_TAG_PRIORITY.find((tag) => hasWeatherTag(tags, tag))
+  return WEATHER_TAG_PRIORITY.find(tag => hasWeatherTag(tags, tag))
 }
 
 function documentedConditionKey(condition: string | null | undefined): string | undefined {
@@ -254,9 +254,7 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
   const icon = getConditionIcon(reading.condition, reading.tags)
   const conditionLabel = localizedWeatherCondition(reading.condition, reading.tags)
   const tempDiff =
-    reading.temp_c != null && reading.apparent_temp_c != null
-      ? Math.abs(reading.temp_c - reading.apparent_temp_c)
-      : 0
+    reading.temp_c != null && reading.apparent_temp_c != null ? Math.abs(reading.temp_c - reading.apparent_temp_c) : 0
 
   return (
     <div
@@ -267,11 +265,11 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
       {(reading.label || reading.recorded_at) && (
         <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400 leading-none mb-0.5">
           {reading.label && <span>{reading.label}</span>}
-          {reading.label && reading.recorded_at && <span className="font-normal text-neutral-300 dark:text-neutral-600">·</span>}
+          {reading.label && reading.recorded_at && (
+            <span className="font-normal text-neutral-300 dark:text-neutral-600">·</span>
+          )}
           {reading.recorded_at && (
-            <span className="font-medium tabular-nums">
-              {fmtTime(reading.recorded_at, timezone)}
-            </span>
+            <span className="font-medium tabular-nums">{fmtTime(reading.recorded_at, timezone)}</span>
           )}
         </div>
       )}
@@ -279,13 +277,9 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
       {/* Main row: icon, temperature, and condition. */}
       <div className="flex items-center gap-1.5 font-medium text-neutral-800 dark:text-neutral-200">
         <span>{icon}</span>
-        {reading.temp_c != null && show('temp_c') && (
-          <span>{formatTemperature(reading.temp_c)}</span>
-        )}
+        {reading.temp_c != null && show('temp_c') && <span>{formatTemperature(reading.temp_c)}</span>}
         {conditionLabel && show('condition') && (
-          <span className="text-neutral-500 dark:text-neutral-400 font-normal">
-            {conditionLabel}
-          </span>
+          <span className="text-neutral-500 dark:text-neutral-400 font-normal">{conditionLabel}</span>
         )}
       </div>
 
@@ -302,9 +296,7 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
 
       {/* Detail row. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-        {reading.humidity != null && show('humidity') && (
-          <span>💧 {reading.humidity}%</span>
-        )}
+        {reading.humidity != null && show('humidity') && <span>💧 {reading.humidity}%</span>}
         {reading.wind_speed_ms != null && show('wind_speed_ms') && (
           <span>
             💨 {formatSpeed(reading.wind_speed_ms)}
@@ -331,9 +323,7 @@ function WeatherBadgeCard({ reading, displayFields, timezone, variant = 'inline'
 
       {/* UV index, only when high. */}
       {reading.uv_index != null && reading.uv_index > 5 && show('uv_index') && (
-        <div className="text-xs font-medium text-orange-500 dark:text-orange-400">
-          UV {reading.uv_index.toFixed(0)}
-        </div>
+        <div className="text-xs font-medium text-orange-500 dark:text-orange-400">UV {reading.uv_index.toFixed(0)}</div>
       )}
     </div>
   )
@@ -347,12 +337,20 @@ interface WeatherBadgeProps {
   variant?: 'inline' | 'context'
 }
 
-export default function WeatherBadge({ readings, displayFields, className, timezone, variant = 'inline' }: WeatherBadgeProps) {
+export default function WeatherBadge({
+  readings,
+  displayFields,
+  className,
+  timezone,
+  variant = 'inline',
+}: WeatherBadgeProps) {
   if (!readings || readings.length === 0) return null
 
   return (
-    <div className={`${variant === 'context' ? 'flex flex-col divide-y divide-neutral-100 dark:divide-neutral-800' : 'flex flex-wrap gap-1.5'}${className ? ` ${className}` : ''}`}>
-      {readings.map((r) => (
+    <div
+      className={`${variant === 'context' ? 'flex flex-col divide-y divide-neutral-100 dark:divide-neutral-800' : 'flex flex-wrap gap-1.5'}${className ? ` ${className}` : ''}`}
+    >
+      {readings.map(r => (
         <WeatherBadgeCard key={r.id} reading={r} displayFields={displayFields} timezone={timezone} variant={variant} />
       ))}
     </div>

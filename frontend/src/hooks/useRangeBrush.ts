@@ -19,7 +19,7 @@ export interface UseRangeBrushResult {
   setRange: (r: [number, number]) => void
   setStart: (i: number) => void
   setEnd: (i: number) => void
-  bindEcharts: (ec: EchartsLike | null) => void  // attaches brush + dataZoom handlers
+  bindEcharts: (ec: EchartsLike | null) => void // attaches brush + dataZoom handlers
 }
 
 // Declare the ECharts type loosely — we only use event-binding + dispatchAction.
@@ -42,9 +42,7 @@ function clampRange(r: [number, number], total: number): [number, number] {
 
 export function useRangeBrush(opts: UseRangeBrushOptions): UseRangeBrushResult {
   const { totalPoints, initial, onBrushChange, coordToIndex } = opts
-  const [range, setRangeState] = useState<[number, number]>(
-    clampRange(initial ?? [0, totalPoints - 1], totalPoints),
-  )
+  const [range, setRangeState] = useState<[number, number]>(clampRange(initial ?? [0, totalPoints - 1], totalPoints))
   const echartsRef = useRef<EchartsLike | null>(null)
   const onBrushChangeRef = useRef(onBrushChange)
   onBrushChangeRef.current = onBrushChange
@@ -60,20 +58,17 @@ export function useRangeBrush(opts: UseRangeBrushOptions): UseRangeBrushResult {
     [totalPoints],
   )
 
-  const setStart = useCallback(
-    (i: number) => {
-      setRangeState(prev => {
-        // Clamp i to valid range, but preserve prev[1] (end does not move).
-        // start must be in [0, end-1].
-        const end = prev[1]
-        const s = Math.max(0, Math.min(i, end - 1))
-        const next: [number, number] = [s, end]
-        onBrushChangeRef.current?.(next)
-        return next
-      })
-    },
-    [],
-  )
+  const setStart = useCallback((i: number) => {
+    setRangeState(prev => {
+      // Clamp i to valid range, but preserve prev[1] (end does not move).
+      // start must be in [0, end-1].
+      const end = prev[1]
+      const s = Math.max(0, Math.min(i, end - 1))
+      const next: [number, number] = [s, end]
+      onBrushChangeRef.current?.(next)
+      return next
+    })
+  }, [])
 
   const setEnd = useCallback(
     (i: number) => {

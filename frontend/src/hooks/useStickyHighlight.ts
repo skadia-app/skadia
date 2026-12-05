@@ -47,7 +47,10 @@ export function useStickyHighlight<H = HighlightKind>(): StickyHighlightApi<H> {
   const clearSticky = useCallback(() => setSticky(null), [])
 
   const handleClick = useCallback((h: H | null) => {
-    if (!h) { setSticky(null); return }
+    if (!h) {
+      setSticky(null)
+      return
+    }
     setSticky(prev => (sameHighlight(prev, h) ? null : h))
   }, [])
 

@@ -13,10 +13,14 @@ const LB_PER_CUBIC_FOOT_PER_KG_PER_LITER = 62.4279606
 
 function waterTypeLabel(raw: string, t: (key: string) => string): string {
   switch (raw.toLowerCase()) {
-    case 'fresh': return t('activityDetail.dive.waterTypes.fresh')
-    case 'salt': return t('activityDetail.dive.waterTypes.salt')
-    case 'en13319': return 'EN 13319'
-    default: return raw
+    case 'fresh':
+      return t('activityDetail.dive.waterTypes.fresh')
+    case 'salt':
+      return t('activityDetail.dive.waterTypes.salt')
+    case 'en13319':
+      return 'EN 13319'
+    default:
+      return raw
   }
 }
 
@@ -75,7 +79,6 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
 
   return (
     <div className="space-y-4">
-
       {/* A) Equipment Info */}
       {diveInfo?.settings && (
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-4">
@@ -102,7 +105,9 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityDetail.dive.waterDensity')}</dt>
+              <dt className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t('activityDetail.dive.waterDensity')}
+              </dt>
               <dd className="font-medium text-neutral-900 dark:text-neutral-100">
                 {formatWaterDensity(diveInfo.settings.water_density)}
               </dd>
@@ -110,18 +115,36 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
             <div>
               <dt className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityDetail.dive.po2Limits')}</dt>
               <dd className="font-medium text-neutral-900 dark:text-neutral-100">
-                {diveInfo.settings.po2_warn?.toLocaleString(options.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? '–'} / {diveInfo.settings.po2_critical?.toLocaleString(options.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? '–'} / {diveInfo.settings.po2_deco?.toLocaleString(options.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) ?? '–'} bar
+                {diveInfo.settings.po2_warn?.toLocaleString(options.locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }) ?? '–'}{' '}
+                /{' '}
+                {diveInfo.settings.po2_critical?.toLocaleString(options.locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }) ?? '–'}{' '}
+                /{' '}
+                {diveInfo.settings.po2_deco?.toLocaleString(options.locale, {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                }) ?? '–'}{' '}
+                bar
               </dd>
             </div>
             {((diveInfo.settings.ccr_low_setpoint ?? 0) > 0 || (diveInfo.settings.ccr_high_setpoint ?? 0) > 0) && (
               <div>
-                <dt className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityDetail.dive.ccrSetpoints')}</dt>
+                <dt className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {t('activityDetail.dive.ccrSetpoints')}
+                </dt>
                 <dd className="font-medium text-neutral-900 dark:text-neutral-100">
                   {t('activityDetail.dive.ccrLow')}: {diveInfo.settings.ccr_low_setpoint?.toFixed(2) ?? '–'} bar
-                  {' @ '}{formatDepth(diveInfo.settings.ccr_low_setpoint_depth_m)}
+                  {' @ '}
+                  {formatDepth(diveInfo.settings.ccr_low_setpoint_depth_m)}
                   {' · '}
                   {t('activityDetail.dive.ccrHigh')}: {diveInfo.settings.ccr_high_setpoint?.toFixed(2) ?? '–'} bar
-                  {' @ '}{formatDepth(diveInfo.settings.ccr_high_setpoint_depth_m)}
+                  {' @ '}
+                  {formatDepth(diveInfo.settings.ccr_high_setpoint_depth_m)}
                 </dd>
               </div>
             )}
@@ -133,19 +156,27 @@ export function DiveDecoPanel({ activityId, streams }: DiveDecoPanelProps) {
       {ndlMin !== null && (
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-4 flex items-center gap-6">
           <div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.dive.ndlGauge')}</div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              {t('activityDetail.dive.ndlGauge')}
+            </div>
             {ndlMin <= 0 ? (
-              <div className="text-2xl font-bold text-red-600 dark:text-red-400">{t('activityDetail.dive.ndlDeco')}</div>
+              <div className="text-2xl font-bold text-red-600 dark:text-red-400">
+                {t('activityDetail.dive.ndlDeco')}
+              </div>
             ) : (
-              <div className={`text-3xl font-bold tabular-nums ${
-                ndlMin > 10
-                  ? 'text-green-600 dark:text-green-400'
-                  : ndlMin >= 5
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : 'text-red-600 dark:text-red-400'
-              }`}>
+              <div
+                className={`text-3xl font-bold tabular-nums ${
+                  ndlMin > 10
+                    ? 'text-green-600 dark:text-green-400'
+                    : ndlMin >= 5
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-red-600 dark:text-red-400'
+                }`}
+              >
                 {ndlMin}
-                <span className="text-base font-normal text-neutral-500 dark:text-neutral-400 ml-1">{t('activityDetail.dive.minutesShort')}</span>
+                <span className="text-base font-normal text-neutral-500 dark:text-neutral-400 ml-1">
+                  {t('activityDetail.dive.minutesShort')}
+                </span>
               </div>
             )}
           </div>

@@ -17,7 +17,11 @@ vi.mock('echarts/core', () => ({
     off: vi.fn(),
     dispatchAction: vi.fn(),
   })),
-  graphic: { LinearGradient: class { constructor() {} } },
+  graphic: {
+    LinearGradient: class {
+      constructor() {}
+    },
+  },
 }))
 vi.mock('echarts/charts', () => ({
   BarChart: {},
@@ -178,7 +182,11 @@ describe('HealthTab — range propagation to health-daily components', () => {
     const metricsParams = new URLSearchParams(metricsCall)
 
     // from/to must be present and the range must be approximately 7 days
-    for (const [label, params] of [['sleep', sleepParams], ['weight', weightParams], ['metrics', metricsParams]] as [string, URLSearchParams][]) {
+    for (const [label, params] of [
+      ['sleep', sleepParams],
+      ['weight', weightParams],
+      ['metrics', metricsParams],
+    ] as [string, URLSearchParams][]) {
       const from = params.get('from')
       const to = params.get('to')
       expect(from, `${label} must have from param`).not.toBeNull()
@@ -244,9 +252,10 @@ describe('HealthTab — range propagation to health-daily components', () => {
     const stressFrom = vi.mocked(analytics.fetchHealthStress).mock.calls[0][0]
     const bpFrom = vi.mocked(analytics.fetchHealthBloodPressure).mock.calls[0][0]
     const spo2From = vi.mocked(analytics.fetchHealthSpO2).mock.calls[0][0]
-    const glucoseFrom = vi.mocked(analytics.fetchActivityGlucose).mock.calls.length > 0
-      ? vi.mocked(analytics.fetchActivityGlucose).mock.calls[0][0]
-      : stressFrom
+    const glucoseFrom =
+      vi.mocked(analytics.fetchActivityGlucose).mock.calls.length > 0
+        ? vi.mocked(analytics.fetchActivityGlucose).mock.calls[0][0]
+        : stressFrom
 
     expect(bpFrom).toBe(stressFrom)
     expect(spo2From).toBe(stressFrom)

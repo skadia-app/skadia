@@ -53,7 +53,11 @@ export default function WorkoutDetailPage() {
   const { t } = useTranslation()
   const { formatDistance, formatDistanceCompact } = useUnitFormatters()
   const { id } = useParams<{ id: string }>()
-  const { data: workout, isLoading, isError } = useQuery({
+  const {
+    data: workout,
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['workout', id],
     queryFn: () => fetchWorkout(id ?? ''),
     enabled: !!id,
@@ -84,16 +88,14 @@ export default function WorkoutDetailPage() {
         >
           <span aria-hidden="true">←</span> {t('workoutDetail.allWorkouts')}
         </Link>
-        <h1 className="text-2xl font-bold">
-          {workout.name || t('workoutDetail.unnamed')}
-        </h1>
-        {workout.description && (
-          <p className="text-neutral-500 mt-1">{workout.description}</p>
-        )}
+        <h1 className="text-2xl font-bold">{workout.name || t('workoutDetail.unnamed')}</h1>
+        {workout.description && <p className="text-neutral-500 mt-1">{workout.description}</p>}
         <div className="flex gap-4 mt-2 text-sm text-neutral-400">
           <span>{t('workoutDetail.stepCount', { count: workout.num_valid_steps ?? 0 })}</span>
           {workout.pool_length_m != null && (
-            <span>{t('activityStats.poolLength')}: {formatDistanceCompact(workout.pool_length_m)}</span>
+            <span>
+              {t('activityStats.poolLength')}: {formatDistanceCompact(workout.pool_length_m)}
+            </span>
           )}
         </div>
       </div>
@@ -105,9 +107,7 @@ export default function WorkoutDetailPage() {
       {workout.steps.length > 0 && (
         <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
           <div className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
-            <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
-              {t('workoutDetail.steps')}
-            </h2>
+            <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('workoutDetail.steps')}</h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -121,12 +121,17 @@ export default function WorkoutDetailPage() {
               </thead>
               <tbody>
                 {workout.steps.map((step, i) => {
-                  const intensityLabel = step.intensity != null
-                    ? (INTENSITY_LABEL_KEYS[step.intensity] ? t(INTENSITY_LABEL_KEYS[step.intensity]) : String(step.intensity))
-                    : '—'
-                  const badgeClass = step.intensity != null
-                    ? (INTENSITY_BADGE[step.intensity] ?? 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400')
-                    : ''
+                  const intensityLabel =
+                    step.intensity != null
+                      ? INTENSITY_LABEL_KEYS[step.intensity]
+                        ? t(INTENSITY_LABEL_KEYS[step.intensity])
+                        : String(step.intensity)
+                      : '—'
+                  const badgeClass =
+                    step.intensity != null
+                      ? (INTENSITY_BADGE[step.intensity] ??
+                        'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400')
+                      : ''
 
                   return (
                     <tr
@@ -136,16 +141,16 @@ export default function WorkoutDetailPage() {
                       <td className="px-4 py-2 text-neutral-400">{i + 1}</td>
                       <td className="px-4 py-2 font-medium">
                         {step.step_name || '—'}
-                        {step.notes && (
-                          <div className="text-xs text-neutral-400 font-normal">{step.notes}</div>
-                        )}
+                        {step.notes && <div className="text-xs text-neutral-400 font-normal">{step.notes}</div>}
                       </td>
                       <td className="px-4 py-2 tabular-nums text-neutral-600 dark:text-neutral-400">
                         {formatStepDuration(step, t, formatDistance)}
                       </td>
                       <td className="px-4 py-2">
                         {step.intensity != null ? (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${badgeClass}`}>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${badgeClass}`}
+                          >
                             {intensityLabel}
                           </span>
                         ) : (
@@ -161,9 +166,7 @@ export default function WorkoutDetailPage() {
         </div>
       )}
 
-      {workout.steps.length === 0 && (
-        <p className="text-neutral-400 text-sm">{t('workoutDetail.noSteps')}</p>
-      )}
+      {workout.steps.length === 0 && <p className="text-neutral-400 text-sm">{t('workoutDetail.noSteps')}</p>}
 
       {/* Completed activities */}
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
@@ -188,21 +191,15 @@ export default function WorkoutDetailPage() {
                 className="flex items-center gap-3 px-4 py-3 hover:bg-neutral-50 dark:hover:bg-neutral-900/40 transition-colors"
               >
                 <div className="flex-1 min-w-0">
-                  <div className="font-medium truncate text-sm">
-                    {a.title || sportLabel(a.sport_type)}
-                  </div>
-                  <div className="text-xs text-neutral-400 mt-0.5">
-                    {fmtDateCompact(a.started_at)}
-                  </div>
+                  <div className="font-medium truncate text-sm">{a.title || sportLabel(a.sport_type)}</div>
+                  <div className="text-xs text-neutral-400 mt-0.5">{fmtDateCompact(a.started_at)}</div>
                 </div>
                 <div className="flex items-center gap-3 text-xs text-neutral-400 shrink-0 tabular-nums">
-                  {a.distance_m != null && (
-                    <span>{formatDistance(a.distance_m)}</span>
-                  )}
-                  {a.elapsed_time_s != null && (
-                    <span>{fmtDuration(a.elapsed_time_s, 'short')}</span>
-                  )}
-                  <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">→</span>
+                  {a.distance_m != null && <span>{formatDistance(a.distance_m)}</span>}
+                  {a.elapsed_time_s != null && <span>{fmtDuration(a.elapsed_time_s, 'short')}</span>}
+                  <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">
+                    →
+                  </span>
                 </div>
               </Link>
             ))}

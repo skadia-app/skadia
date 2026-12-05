@@ -6,16 +6,13 @@ import type { MetricKey } from '@/hooks/useYearProgression'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 const FIXED_METRIC_META: Partial<Record<MetricKey, { unit: string; factor: number; decimals: number }>> = {
-  moving_time_s:  { unit: 'h',    factor: 1 / 3600, decimals: 1 },
-  tss:            { unit: 'TSS',  factor: 1,        decimals: 0 },
-  total_calories: { unit: 'kcal', factor: 1,        decimals: 0 },
+  moving_time_s: { unit: 'h', factor: 1 / 3600, decimals: 1 },
+  tss: { unit: 'TSS', factor: 1, decimals: 0 },
+  total_calories: { unit: 'kcal', factor: 1, decimals: 0 },
 }
 
 // ECharts palette, same order as YearProgressionChart so pills match lines.
-const YEAR_COLORS = [
-  '#3b82f6', '#10b981', '#f59e0b', '#ef4444',
-  '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16',
-]
+const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_NAME_KEYS = [
   'analyticsTrainingStats.months.long.january',
@@ -132,23 +129,23 @@ export default function YearComparisonTable({
 
   const formatDelta = (diff: number): string => {
     if (metric === 'distance_m') return signedUnitLabel(diff, unitFormatters.formatDistance)
-    if (metric === 'elevation_gain_m' || metric === 'elevation_loss_m') return signedUnitLabel(diff, unitFormatters.formatElevation)
+    if (metric === 'elevation_gain_m' || metric === 'elevation_loss_m')
+      return signedUnitLabel(diff, unitFormatters.formatElevation)
     return fmtFixedDelta(diff, FIXED_METRIC_META[metric]!)
   }
 
   // Determine up-to-month index (0-based) from lockedDate.
   // null means either no lock or January edge case (no completed month available).
-  const upToMonth: number | null = lockedDate !== null
-    ? lockedMonthIndex(lockedDate)
-    : null
+  const upToMonth: number | null = lockedDate !== null ? lockedMonthIndex(lockedDate) : null
 
   // Compute values for each year.
-  const rows = years.map((yd) => {
-    const value = (lockedDate !== null && upToMonth !== null)
-      ? cumulativeUpTo(yd, upToMonth)
-      : (lockedDate !== null && upToMonth === null)
-        ? 0
-        : yd.total
+  const rows = years.map(yd => {
+    const value =
+      lockedDate !== null && upToMonth !== null
+        ? cumulativeUpTo(yd, upToMonth)
+        : lockedDate !== null && upToMonth === null
+          ? 0
+          : yd.total
     return { year: yd.year, value }
   })
 
@@ -166,9 +163,7 @@ export default function YearComparisonTable({
     <div className="flex flex-col gap-2">
       {/* Header with date range + lock-reset button */}
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-          {headerLabel}
-        </span>
+        <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{headerLabel}</span>
         {lockedDate !== null && (
           <button
             type="button"
@@ -196,7 +191,9 @@ export default function YearComparisonTable({
             <tr className="text-neutral-500 dark:text-neutral-500 border-b border-neutral-200 dark:border-neutral-800">
               <th className="text-left py-1.5 pr-2 font-medium">{t('analyticsTrainingStats.yearComparison.year')}</th>
               <th className="text-right py-1.5 pr-2 font-medium">{t('analyticsTrainingStats.yearComparison.value')}</th>
-              <th className="text-right py-1.5 pr-2 font-medium">{t('analyticsTrainingStats.yearComparison.deltaPreviousYear')}</th>
+              <th className="text-right py-1.5 pr-2 font-medium">
+                {t('analyticsTrainingStats.yearComparison.deltaPreviousYear')}
+              </th>
               <th className="text-right py-1.5 font-medium">Δ {currentYear}</th>
             </tr>
           </thead>
@@ -217,10 +214,7 @@ export default function YearComparisonTable({
               const valueLabel = formatValue(row.value)
 
               return (
-                <tr
-                  key={row.year}
-                  className="border-b border-neutral-100 dark:border-neutral-800/60"
-                >
+                <tr key={row.year} className="border-b border-neutral-100 dark:border-neutral-800/60">
                   {/* Year pill */}
                   <td className="py-1.5 pr-2">
                     <span

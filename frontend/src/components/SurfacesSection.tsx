@@ -4,19 +4,17 @@ import { useTranslation } from 'react-i18next'
 import { Info, Loader2 } from 'lucide-react'
 import type { ActivityTrackSummary, TrackSummarySurfaceItem } from '@/api/trackSummary'
 import type { HighlightKind } from '@/hooks/useStickyHighlight'
-import {
-  SURFACE_COLORS,
-  HIGHWAY_COLORS,
-  aggregateSurfaces,
-  aggregateHighways,
-} from '@/lib/surfaceConstants'
+import { SURFACE_COLORS, HIGHWAY_COLORS, aggregateSurfaces, aggregateHighways } from '@/lib/surfaceConstants'
 import StackedBar from '@/components/shared/StackedBar'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 
 export type SurfaceHighlight = { kind: 'highway' | 'surface'; key: string } | null
 
 interface Props {
-  summary?: Pick<ActivityTrackSummary, 'surfaces' | 'highways' | 'graph_snap_used' | 'surface_ranges' | 'highway_ranges'> | null
+  summary?: Pick<
+    ActivityTrackSummary,
+    'surfaces' | 'highways' | 'graph_snap_used' | 'surface_ranges' | 'highway_ranges'
+  > | null
   /**
    * Whether the parent query is still loading (undefined = query in flight).
    * When true, a skeleton/pulse state is shown instead of this section.
@@ -51,13 +49,9 @@ interface SurfaceDisplayRow {
 
 const OTHER_DISPLAY_KEY = '__other_display__'
 
-function localizedAggregated(
-  aggregated: ReturnType<typeof aggregateSurfaces>,
-): ReturnType<typeof aggregateSurfaces> {
+function localizedAggregated(aggregated: ReturnType<typeof aggregateSurfaces>): ReturnType<typeof aggregateSurfaces> {
   return aggregated.map(item =>
-    item.surface_type === '__other__'
-      ? { ...item, surface_type: OTHER_DISPLAY_KEY }
-      : item,
+    item.surface_type === '__other__' ? { ...item, surface_type: OTHER_DISPLAY_KEY } : item,
   )
 }
 
@@ -65,9 +59,7 @@ function displayKeyToHighlightKey(key: string | null): string | null {
   return key === OTHER_DISPLAY_KEY ? '__other__' : key
 }
 
-function summaryRows(
-  summary: Pick<ActivityTrackSummary, 'surfaces' | 'highways'> | null
-): SurfaceDisplayRow[] {
+function summaryRows(summary: Pick<ActivityTrackSummary, 'surfaces' | 'highways'> | null): SurfaceDisplayRow[] {
   if (!summary) return []
   const surfaces = (summary.surfaces ?? []).map(item => summarySurfaceRow(item, 'surface'))
   const highways = (summary.highways ?? []).map(item => summarySurfaceRow(item, 'highway'))
@@ -85,7 +77,16 @@ function summarySurfaceRow(item: TrackSummarySurfaceItem, category: 'surface' | 
   }
 }
 
-export default function SurfacesSection({ summary, summaryLoading, activityId, onHighlight, pinnedType = null, onPin, streamsLoading, pills }: Props) {
+export default function SurfacesSection({
+  summary,
+  summaryLoading,
+  activityId,
+  onHighlight,
+  pinnedType = null,
+  onPin,
+  streamsLoading,
+  pills,
+}: Props) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
 
@@ -102,8 +103,14 @@ export default function SurfacesSection({ summary, summaryLoading, activityId, o
   const aggregatedHighways = aggregateHighways(highwayRows)
   const displayedSurfaces = localizedAggregated(aggregatedSurfaces)
   const displayedHighways = localizedAggregated(aggregatedHighways)
-  const surfaceLabels = t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }) as Record<string, string>
-  const highwayLabels = t('activityOperations.surfaces.highwayLabels', { returnObjects: true }) as Record<string, string>
+  const surfaceLabels = t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }) as Record<
+    string,
+    string
+  >
+  const highwayLabels = t('activityOperations.surfaces.highwayLabels', { returnObjects: true }) as Record<
+    string,
+    string
+  >
   const otherLabel = t('activityOperations.surfaces.other')
   const displayedSurfaceLabels = { ...surfaceLabels, [OTHER_DISPLAY_KEY]: otherLabel }
   const displayedHighwayLabels = { ...highwayLabels, [OTHER_DISPLAY_KEY]: otherLabel }
@@ -113,48 +120,61 @@ export default function SurfacesSection({ summary, summaryLoading, activityId, o
   // Whether map highlight is available for this activity:
   // - graph_snap_used explicitly false → SQL fallback was used, ranges are null
   // - graph_snap_used absent AND all ranges null → treat as unavailable
-  const rangesAvailable = summary != null && (
-    summary.graph_snap_used === true ||
-    (summary.graph_snap_used == null && (
-      (summary.surface_ranges != null && Object.keys(summary.surface_ranges).length > 0) ||
-      (summary.highway_ranges != null && Object.keys(summary.highway_ranges).length > 0)
-    ))
-  )
+  const rangesAvailable =
+    summary != null &&
+    (summary.graph_snap_used === true ||
+      (summary.graph_snap_used == null &&
+        ((summary.surface_ranges != null && Object.keys(summary.surface_ranges).length > 0) ||
+          (summary.highway_ranges != null && Object.keys(summary.highway_ranges).length > 0))))
 
   // Hover/pin handlers — mirror RouteSurfacesBar so the route-planner pattern
   // is the single source of truth for hover-coordination semantics.
   // When ranges or streams are not available, suppress the highlight callback.
-  const handleHwHover = useCallback((key: string | null) => {
-    if (!rangesAvailable || streamsLoading) return
-    if (!key) { onHighlight?.(null); return }
-    // Pass overflow raw types so TrackMap can union ranges for the '__other__' bucket.
-    const bucket = aggregatedHighways.find(a => a.surface_type === key)
-    onHighlight?.({ kind: 'highway' as const, key, overflowRawTypes: bucket?.overflowRawTypes })
-  }, [onHighlight, rangesAvailable, streamsLoading, aggregatedHighways])
+  const handleHwHover = useCallback(
+    (key: string | null) => {
+      if (!rangesAvailable || streamsLoading) return
+      if (!key) {
+        onHighlight?.(null)
+        return
+      }
+      // Pass overflow raw types so TrackMap can union ranges for the '__other__' bucket.
+      const bucket = aggregatedHighways.find(a => a.surface_type === key)
+      onHighlight?.({ kind: 'highway' as const, key, overflowRawTypes: bucket?.overflowRawTypes })
+    },
+    [onHighlight, rangesAvailable, streamsLoading, aggregatedHighways],
+  )
 
-  const handleHwPin = useCallback((key: string) => {
-    const next: SurfaceHighlight =
-      pinnedType?.kind === 'highway' && pinnedType.key === key
-        ? null
-        : { kind: 'highway', key }
-    onPin?.(next)
-  }, [pinnedType, onPin])
+  const handleHwPin = useCallback(
+    (key: string) => {
+      const next: SurfaceHighlight =
+        pinnedType?.kind === 'highway' && pinnedType.key === key ? null : { kind: 'highway', key }
+      onPin?.(next)
+    },
+    [pinnedType, onPin],
+  )
 
-  const handleSfHover = useCallback((key: string | null) => {
-    if (!rangesAvailable || streamsLoading) return
-    if (!key) { onHighlight?.(null); return }
-    // Pass overflow raw types (display-group names) so TrackMap can union ranges for '__other__'.
-    const bucket = aggregatedSurfaces.find(a => a.surface_type === key)
-    onHighlight?.({ kind: 'surface' as const, key, overflowRawTypes: bucket?.overflowRawTypes })
-  }, [onHighlight, rangesAvailable, streamsLoading, aggregatedSurfaces])
+  const handleSfHover = useCallback(
+    (key: string | null) => {
+      if (!rangesAvailable || streamsLoading) return
+      if (!key) {
+        onHighlight?.(null)
+        return
+      }
+      // Pass overflow raw types (display-group names) so TrackMap can union ranges for '__other__'.
+      const bucket = aggregatedSurfaces.find(a => a.surface_type === key)
+      onHighlight?.({ kind: 'surface' as const, key, overflowRawTypes: bucket?.overflowRawTypes })
+    },
+    [onHighlight, rangesAvailable, streamsLoading, aggregatedSurfaces],
+  )
 
-  const handleSfPin = useCallback((key: string) => {
-    const next: SurfaceHighlight =
-      pinnedType?.kind === 'surface' && pinnedType.key === key
-        ? null
-        : { kind: 'surface', key }
-    onPin?.(next)
-  }, [pinnedType, onPin])
+  const handleSfPin = useCallback(
+    (key: string) => {
+      const next: SurfaceHighlight =
+        pinnedType?.kind === 'surface' && pinnedType.key === key ? null : { kind: 'surface', key }
+      onPin?.(next)
+    },
+    [pinnedType, onPin],
+  )
 
   // Query still in flight — let the parent's skeleton handle it.
   if (summaryLoading) return null
@@ -180,25 +200,23 @@ export default function SurfacesSection({ summary, summaryLoading, activityId, o
   if (rows.length === 0) return null
   if (!hasAnything) return null
 
-  const hwActiveKey = pinnedType?.kind === 'highway'
-    ? (pinnedType.key === '__other__' ? OTHER_DISPLAY_KEY : pinnedType.key)
-    : null
-  const sfActiveKey = pinnedType?.kind === 'surface'
-    ? (pinnedType.key === '__other__' ? OTHER_DISPLAY_KEY : pinnedType.key)
-    : null
+  const hwActiveKey =
+    pinnedType?.kind === 'highway' ? (pinnedType.key === '__other__' ? OTHER_DISPLAY_KEY : pinnedType.key) : null
+  const sfActiveKey =
+    pinnedType?.kind === 'surface' ? (pinnedType.key === '__other__' ? OTHER_DISPLAY_KEY : pinnedType.key) : null
 
   // Bars are interactive only when ranges are present and streams have loaded.
   const barsInteractive = rangesAvailable && !streamsLoading
 
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 group cursor-pointer"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 group cursor-pointer">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>

@@ -59,7 +59,7 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
       setAdding(false)
       await refreshActivity()
     },
-    onError: (error) => {
+    onError: error => {
       if (error instanceof ApiError && error.status === 404) {
         setErrorMessage(t('activityGear.errors.endpointUnavailable'))
         return
@@ -113,7 +113,9 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               >
                 {assignment.gear_name}
               </Link>
-              <span className="shrink-0 text-xs text-neutral-400">{assignment.role_label || gearTypeLabel(assignment.gear_type, language)}</span>
+              <span className="shrink-0 text-xs text-neutral-400">
+                {assignment.role_label || gearTypeLabel(assignment.gear_type, language)}
+              </span>
               <button
                 type="button"
                 onClick={() => removeMut.mutate(assignment.id)}
@@ -133,12 +135,14 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
               aria-label={t('activityGear.choose')}
               value=""
               disabled={busy}
-              onChange={(event) => {
+              onChange={event => {
                 if (event.target.value) addMut.mutate(event.target.value)
               }}
               className="w-full rounded-md border border-neutral-200 bg-white px-2 py-1.5 text-sm text-neutral-900 outline-none focus:border-orange-400 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             >
-              <option value="">{selectableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}</option>
+              <option value="">
+                {selectableGear.length ? t('activityGear.choose') : t('activityGear.noActiveGear')}
+              </option>
               {selectableGear.map(gear => (
                 <option key={gear.id} value={gear.id}>
                   {gear.name} ({gearTypeLabel(gear.type, language)})
@@ -154,7 +158,10 @@ export default function ActivityGearSection({ activityId, assignments = [] }: Ac
           )}
 
           {errorMessage && (
-            <div className="rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300" role="alert">
+            <div
+              className="rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300"
+              role="alert"
+            >
               <div className="font-semibold">{t('activityGear.errors.addFailed')}</div>
               <div>{errorMessage}</div>
             </div>

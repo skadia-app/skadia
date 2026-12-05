@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  filterSegmentSportSelection,
-  removeSegmentSportSelectionKeys,
-} from './segmentSportSelection'
+import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segmentSportSelection'
 
 describe('segment sport selection helpers', () => {
   it('keeps an explicit empty selection when the last selected sport is removed', () => {

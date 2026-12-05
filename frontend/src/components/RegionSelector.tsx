@@ -17,15 +17,12 @@ interface RegionSelectorProps {
 
 export default function RegionSelector({ regions, selected, onChange, showContinentTabs, hint }: RegionSelectorProps) {
   const { t } = useTranslation()
-  const continents = showContinentTabs
-    ? ([...new Set(regions.map(r => r.continent).filter(Boolean))] as string[])
-    : []
+  const continents = showContinentTabs ? ([...new Set(regions.map(r => r.continent).filter(Boolean))] as string[]) : []
 
   const [activeContinent, setActiveContinent] = useState(continents[0] ?? '')
 
-  const visibleRegions = showContinentTabs && activeContinent
-    ? regions.filter(r => r.continent === activeContinent)
-    : regions
+  const visibleRegions =
+    showContinentTabs && activeContinent ? regions.filter(r => r.continent === activeContinent) : regions
 
   const allSelected = visibleRegions.length > 0 && visibleRegions.every(r => selected.includes(r.id))
 

@@ -74,7 +74,15 @@ export function SportIcon({ sport, subType, isElectric, className = 'w-4 h-4' }:
  */
 function BikeIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="18.5" cy="17.5" r="3.5" />
       <circle cx="5.5" cy="17.5" r="3.5" />
       {/* Sattel */}
@@ -98,7 +106,15 @@ function BikeIcon({ className }: { className?: string }) {
  */
 function RoadBikeIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="18.5" cy="17.5" r="3.5" />
       <circle cx="5.5" cy="17.5" r="3.5" />
       {/* Sattel — flach und weit hinten */}
@@ -125,7 +141,15 @@ function RoadBikeIcon({ className }: { className?: string }) {
  */
 function MtbIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {/* Dicke Reifen (doppelter Kreis) */}
       <circle cx="18.5" cy="17.5" r="3.5" />
       <circle cx="18.5" cy="17.5" r="2" strokeWidth="1" strokeOpacity="0.4" />
@@ -154,7 +178,15 @@ function MtbIcon({ className }: { className?: string }) {
  */
 function EBikeIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="18.5" cy="17.5" r="3.5" />
       <circle cx="5.5" cy="17.5" r="3.5" />
       {/* Rahmen (identisch BikeIcon) */}
@@ -175,7 +207,15 @@ function EBikeIcon({ className }: { className?: string }) {
 
 function RunIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="13" cy="4" r="1" />
       <path d="M7 21l3-4 2 1 2-4" />
       <path d="M16 21l-2-7-3-1 1-5" />
@@ -186,7 +226,15 @@ function RunIcon({ className }: { className?: string }) {
 
 function HikeIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="12" cy="4" r="1" />
       <path d="m9 20 3-7 3 7" />
       <path d="M9 12H6l2-5h5l1 3" />
@@ -198,7 +246,15 @@ function HikeIcon({ className }: { className?: string }) {
 
 function SwimIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M2 20c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
       <path d="M2 16c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
       <circle cx="13" cy="6" r="1" />
@@ -209,7 +265,15 @@ function SwimIcon({ className }: { className?: string }) {
 
 function SkiIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="7" cy="5" r="1" />
       <path d="m6 8 1 3 5 2 2 4-1 2-8-3" />
       <path d="m3 20 18-6" />
@@ -220,7 +284,15 @@ function SkiIcon({ className }: { className?: string }) {
 
 function PaddleIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M12 19V5" />
       <path d="M9 8c0-2 1.5-3 3-3s3 1 3 3-1.5 3-3 3-3-1-3-3z" />
       <path d="M9 16c0 2 1.5 3 3 3s3-1 3-3-1.5-3-3-3-3 1-3 3z" />
@@ -230,7 +302,15 @@ function PaddleIcon({ className }: { className?: string }) {
 
 function WalkIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="13" cy="4" r="1" />
       <path d="m10 21 2-6 3 3" />
       <path d="m8 21 4-12 4 2" />
@@ -241,7 +321,15 @@ function WalkIcon({ className }: { className?: string }) {
 
 function StrengthIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M6.5 6.5h11M6.5 17.5h11" />
       <rect x="2" y="5" width="4" height="4" rx="1" />
       <rect x="2" y="15" width="4" height="4" rx="1" />
@@ -257,7 +345,15 @@ function StrengthIcon({ className }: { className?: string }) {
  */
 function RockClimbingIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {/* Wand */}
       <line x1="22" y1="2" x2="22" y2="22" />
       {/* Griffe */}
@@ -284,7 +380,15 @@ function RockClimbingIcon({ className }: { className?: string }) {
  */
 function SupIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       {/* Kopf */}
       <circle cx="11" cy="6" r="1.5" />
       {/* Rumpf */}
@@ -311,7 +415,15 @@ function SupIcon({ className }: { className?: string }) {
  */
 function GenericIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M2 12 L6 12 L8 6 L11 18 L14 9 L16 14 L18 12 L22 12" />
     </svg>
   )
@@ -319,7 +431,15 @@ function GenericIcon({ className }: { className?: string }) {
 
 function UnknownIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <circle cx="12" cy="12" r="10" />
       <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
       <path d="M12 17h.01" />

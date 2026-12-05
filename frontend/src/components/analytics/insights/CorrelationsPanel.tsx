@@ -13,19 +13,25 @@ function correlationColor(r: number): string {
   return '#3b82f6'
 }
 
-function correlationLabel(r: number, direction: CorrelationInsight['direction'], t: ReturnType<typeof useTranslation>['t']): string {
+function correlationLabel(
+  r: number,
+  direction: CorrelationInsight['direction'],
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
   const abs = Math.abs(r)
-  const strength = abs >= 0.7
-    ? t('analyticsHealthInsights.correlations.strength.strong')
-    : abs >= 0.4
-      ? t('analyticsHealthInsights.correlations.strength.moderate')
-      : t('analyticsHealthInsights.correlations.strength.weak')
+  const strength =
+    abs >= 0.7
+      ? t('analyticsHealthInsights.correlations.strength.strong')
+      : abs >= 0.4
+        ? t('analyticsHealthInsights.correlations.strength.moderate')
+        : t('analyticsHealthInsights.correlations.strength.weak')
   if (direction === 'neutral') return t('analyticsHealthInsights.correlations.labelNeutral', { strength })
   return t('analyticsHealthInsights.correlations.labelDirected', {
     strength,
-    direction: direction === 'positive'
-      ? t('analyticsHealthInsights.correlations.direction.positive')
-      : t('analyticsHealthInsights.correlations.direction.negative'),
+    direction:
+      direction === 'positive'
+        ? t('analyticsHealthInsights.correlations.direction.positive')
+        : t('analyticsHealthInsights.correlations.direction.negative'),
   })
 }
 
@@ -72,7 +78,9 @@ function CorrelationBar({ r }: { r: number }) {
               maxWidth: '100%',
             }}
           />
-        ) : <div className="h-3" />}
+        ) : (
+          <div className="h-3" />
+        )}
       </div>
 
       {/* Center line */}
@@ -89,7 +97,9 @@ function CorrelationBar({ r }: { r: number }) {
               maxWidth: '100%',
             }}
           />
-        ) : <div className="h-3" />}
+        ) : (
+          <div className="h-3" />
+        )}
       </div>
     </div>
   )
@@ -131,15 +141,21 @@ export default function CorrelationsPanel() {
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
       <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">{t('analyticsHealthInsights.correlations.title')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
+          {t('analyticsHealthInsights.correlations.title')}
+        </h3>
         <FilterActiveBadge />
       </div>
 
       {(isError || correlations.length === 0) && (
         <div className="flex flex-col items-center justify-center h-[150px] gap-2 text-neutral-400">
           <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-              d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.5}
+              d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"
+            />
           </svg>
           <span className="text-sm">{t('analyticsHealthInsights.correlations.noData')}</span>
         </div>
@@ -170,10 +186,7 @@ export default function CorrelationsPanel() {
                 <CorrelationBar r={corr.correlation} />
 
                 <div className="flex items-center justify-between text-xs">
-                  <span
-                    className="text-neutral-500"
-                    style={{ color: correlationColor(corr.correlation) }}
-                  >
+                  <span className="text-neutral-500" style={{ color: correlationColor(corr.correlation) }}>
                     r = {corr.correlation.toFixed(2)} &middot; {correlationLabel(corr.correlation, corr.direction, t)}
                   </span>
                 </div>

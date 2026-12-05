@@ -206,3 +206,22 @@ func (db *DB) GetSummitActivities(ctx context.Context, userID string, osmID *int
 	}
 	return acts, rows.Err()
 }
+
+// GetSummitTileVersion returns an opaque token that changes whenever the set of
+// summit and pass geo tags on the user's activities changes (a tag is added,
+// removed, or re-created by enrichment). The map appends it to the summit tile
+// URL so tiles cached with an older "visited" state are not reused.
+func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, error) {
+	var count int64
+	var newest time.Time
+	err := db.Pool.QueryRow(ctx, `
+		SELECT COUNT(*), COALESCE(MAX(g.created_at), 'epoch'::timestamptz)
+		FROM activity_geo_tags g
+		JOIN activities a ON g.activity_id = a.id
+		WHERE a.user_id = $1 AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL
+	`, userID).Scan(&count, &newest)
+	if err != nil {
+		return "", fmt.Errorf("summit tile version query: %w", err)
+	}
+	return fmt.Sprintf("%d-%d", count, newest.UnixMicro()), nil
+}

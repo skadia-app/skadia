@@ -20,7 +20,14 @@ function Dot() {
 
 function ClockIcon() {
   return (
-    <svg className="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <svg
+      className="w-3 h-3 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    >
       <circle cx="8" cy="8" r="6" />
       <path d="M8 5v3l2 1.5" />
     </svg>
@@ -29,7 +36,15 @@ function ClockIcon() {
 
 function RouteIcon() {
   return (
-    <svg className="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className="w-3 h-3 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M2 8h12M10 5l4 3-4 3" />
     </svg>
   )
@@ -37,7 +52,15 @@ function RouteIcon() {
 
 function ElevUpIcon() {
   return (
-    <svg className="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className="w-3 h-3 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M8 13V3M4 7l4-4 4 4" />
     </svg>
   )
@@ -45,7 +68,15 @@ function ElevUpIcon() {
 
 function ElevDownIcon() {
   return (
-    <svg className="w-3 h-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className="w-3 h-3 shrink-0"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M8 3v10M4 9l4 4 4-4" />
     </svg>
   )
@@ -141,7 +172,12 @@ export default function MultisportSection({ children, onHoverChild }: Props) {
             onMouseEnter={() => onHoverChild?.(child.id)}
             onMouseLeave={() => onHoverChild?.(null)}
           >
-            <SportIcon sport={child.sport_type} subType={child.sub_type} isElectric={child.is_electric} className="w-5 h-5 shrink-0" />
+            <SportIcon
+              sport={child.sport_type}
+              subType={child.sub_type}
+              isElectric={child.is_electric}
+              className="w-5 h-5 shrink-0"
+            />
             <div className="flex-1 min-w-0">
               <div className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
                 {displayActivityTitle(child, sportLabel(child.sport_type, child.sub_type))}
@@ -155,9 +191,7 @@ export default function MultisportSection({ children, onHoverChild }: Props) {
                 ))}
               </div>
             </div>
-            <span className="text-xs text-neutral-400 dark:text-neutral-600 shrink-0">
-              #{i + 1}
-            </span>
+            <span className="text-xs text-neutral-400 dark:text-neutral-600 shrink-0">#{i + 1}</span>
           </Link>
         )
       })}

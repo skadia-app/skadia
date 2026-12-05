@@ -31,7 +31,9 @@ export async function createPrivacyZone(zone: {
 
 export async function updatePrivacyZone(
   id: string,
-  update: Partial<Pick<PrivacyZone, 'name' | 'lat' | 'lng' | 'radius_m' | 'color' | 'is_active' | 'zone_type' | 'polygon'>>,
+  update: Partial<
+    Pick<PrivacyZone, 'name' | 'lat' | 'lng' | 'radius_m' | 'color' | 'is_active' | 'zone_type' | 'polygon'>
+  >,
 ): Promise<PrivacyZone> {
   return apiClient<PrivacyZone>(`/privacy-zones/${id}`, { method: 'PUT', body: update })
 }

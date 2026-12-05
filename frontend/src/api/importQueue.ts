@@ -6,7 +6,14 @@ import { apiClient } from './client'
 
 export interface ImportQueueItem {
   id: string
-  item_type: 'image_no_exif' | 'image_ambiguous' | 'image_no_match' | 'pdf_untyped' | 'duplicate' | 'import_error' | 'sport_conflict'
+  item_type:
+    | 'image_no_exif'
+    | 'image_ambiguous'
+    | 'image_no_match'
+    | 'pdf_untyped'
+    | 'duplicate'
+    | 'import_error'
+    | 'sport_conflict'
   status: 'pending' | 'resolved' | 'dismissed'
   filename: string
   file_size?: number

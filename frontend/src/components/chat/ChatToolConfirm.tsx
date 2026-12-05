@@ -33,12 +33,16 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   const [error, setError] = useState('')
   const [localStatus, setLocalStatus] = useState<ToolConfirmRequest['status']>()
   const expiresAt = useMemo(() => new Date(request.expiresAtISO).getTime(), [request.expiresAtISO])
-  const effectiveStatus = request.status && request.status !== 'pending' ? request.status : (localStatus ?? request.status)
+  const effectiveStatus =
+    request.status && request.status !== 'pending' ? request.status : (localStatus ?? request.status)
   const remainingMs = Math.max(0, expiresAt - now)
   const remainingSeconds = Math.ceil(remainingMs / 1000)
   const expired = remainingMs <= 0 || effectiveStatus === 'expired'
   const disabled = busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
-  const previewText = useMemo(() => formatPreview(request.preview, t, formatDistance), [formatDistance, request.preview, t])
+  const previewText = useMemo(
+    () => formatPreview(request.preview, t, formatDistance),
+    [formatDistance, request.preview, t],
+  )
 
   useEffect(() => {
     setLocalStatus(undefined)
@@ -93,7 +97,9 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
       onKeyDown={handleKeyDown}
       className={cn(
         'my-2 rounded-lg border p-3 text-sm',
-        disabled ? 'border-neutral-300 bg-neutral-50 text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900' : 'border-amber-300 bg-amber-50 text-neutral-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-neutral-100',
+        disabled
+          ? 'border-neutral-300 bg-neutral-50 text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900'
+          : 'border-amber-300 bg-amber-50 text-neutral-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-neutral-100',
       )}
     >
       <div id={`confirm-${request.toolCallID}`} className="font-medium">
@@ -106,12 +112,21 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
         </pre>
       )}
       {error && (
-        <div role="alert" className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200">
+        <div
+          role="alert"
+          className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 dark:border-red-900/70 dark:bg-red-950/30 dark:text-red-200"
+        >
           {error}
         </div>
       )}
-      {effectiveStatus === 'confirmed' && <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">{t('chatPage.confirm.confirmedRunning')}</div>}
-      {effectiveStatus === 'declined' && <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.declined')}</div>}
+      {effectiveStatus === 'confirmed' && (
+        <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">
+          {t('chatPage.confirm.confirmedRunning')}
+        </div>
+      )}
+      {effectiveStatus === 'declined' && (
+        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.declined')}</div>
+      )}
       <div className="mt-3 flex items-center gap-2">
         <button
           type="button"
@@ -135,7 +150,9 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
           {expired ? t('chatPage.confirm.expired') : t('chatPage.confirm.remainingShort', { count: remainingSeconds })}
         </span>
       </div>
-      <div aria-live="polite" className="sr-only">{announcement}</div>
+      <div aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
     </div>
   )
 }
@@ -172,7 +189,9 @@ function formatPreview(
     }
     if (Array.isArray(preview.sample_activities) && preview.sample_activities.length > 0) {
       lines.push(`${t('chatPage.confirm.preview.examples')}:`)
-      lines.push(...preview.sample_activities.slice(0, 5).map(item => `  - ${formatActivitySample(item, t, formatDistance)}`))
+      lines.push(
+        ...preview.sample_activities.slice(0, 5).map(item => `  - ${formatActivitySample(item, t, formatDistance)}`),
+      )
     }
     if (Array.isArray(preview.sample_ids) && preview.sample_ids.length > 0) {
       lines.push(`${t('chatPage.confirm.preview.sampleIds')}: ${preview.sample_ids.slice(0, 5).join(', ')}`)
@@ -248,15 +267,20 @@ function formatActivitySample(
   formatDistance: (meters: number | null | undefined) => string,
 ): string {
   if (!isRecord(value)) return String(value)
-  const title = textValue(value.title) || textValue(value.name) || textValue(value.id) || t('chatPage.confirm.preview.activityFallback')
+  const title =
+    textValue(value.title) ||
+    textValue(value.name) ||
+    textValue(value.id) ||
+    t('chatPage.confirm.preview.activityFallback')
   const startedAt = textValue(value.started_at) || textValue(value.date)
   const sportType = textValue(value.sport_type) || textValue(value.sport)
-  const distance = typeof value.distance_km === 'number'
-    ? formatDistance(value.distance_km * 1000)
-    : typeof value.km === 'number'
-      ? formatDistance(value.km * 1000)
-    : typeof value.distance_m === 'number'
-      ? formatDistance(value.distance_m)
-      : ''
+  const distance =
+    typeof value.distance_km === 'number'
+      ? formatDistance(value.distance_km * 1000)
+      : typeof value.km === 'number'
+        ? formatDistance(value.km * 1000)
+        : typeof value.distance_m === 'number'
+          ? formatDistance(value.distance_m)
+          : ''
   return [title, startedAt, sportType, distance].filter(Boolean).join(' · ')
 }

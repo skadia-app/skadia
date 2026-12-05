@@ -62,11 +62,16 @@ describe('WeatherSettings unit preferences', () => {
 
     fireEvent.change(input, { target: { value: '656.168' } })
 
-    await waitFor(() => {
-      expect(mocks.updateWeatherSettings).toHaveBeenCalled()
-    }, { timeout: 1200 })
-    expect(mocks.updateWeatherSettings.mock.calls[0][0]).toEqual(expect.objectContaining({
-      mountain_threshold_m: 200,
-    }))
+    await waitFor(
+      () => {
+        expect(mocks.updateWeatherSettings).toHaveBeenCalled()
+      },
+      { timeout: 1200 },
+    )
+    expect(mocks.updateWeatherSettings.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        mountain_threshold_m: 200,
+      }),
+    )
   })
 })

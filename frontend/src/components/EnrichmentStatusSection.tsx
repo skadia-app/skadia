@@ -31,7 +31,12 @@ interface Props {
   onToggleModule: (name: string) => void
 }
 
-export default function EnrichmentStatusSection({ activityId, enrichmentStatus, hiddenModules, onToggleModule }: Props) {
+export default function EnrichmentStatusSection({
+  activityId,
+  enrichmentStatus,
+  hiddenModules,
+  onToggleModule,
+}: Props) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(true)
   const queryClient = useQueryClient()
@@ -61,6 +66,7 @@ export default function EnrichmentStatusSection({ activityId, enrichmentStatus, 
       queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['geo-tags', activityId] })
+      queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
       queryClient.invalidateQueries({ queryKey: ['activity-stops', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-track-summary', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-climbs', activityId] })
@@ -99,13 +105,13 @@ export default function EnrichmentStatusSection({ activityId, enrichmentStatus, 
 
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 cursor-pointer group"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 cursor-pointer group">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>
@@ -240,7 +246,10 @@ function ModuleTile({
 
       <svg
         className={`w-4 h-4 shrink-0 text-neutral-500 dark:text-neutral-400 ${globallyDisabled ? 'opacity-40' : ''}`}
-        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}
+        fill="none"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        strokeWidth={1.5}
       >
         <path strokeLinecap="round" strokeLinejoin="round" d={meta?.icon ?? ''} />
       </svg>
@@ -260,9 +269,7 @@ function ModuleTile({
           </div>
         )}
         {globallyDisabled && (
-          <div className="text-[10px] text-neutral-400 dark:text-neutral-600">
-            {t('enrichmentStatus.globallyOff')}
-          </div>
+          <div className="text-[10px] text-neutral-400 dark:text-neutral-600">{t('enrichmentStatus.globallyOff')}</div>
         )}
       </div>
     </button>

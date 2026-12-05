@@ -14,21 +14,31 @@ interface Props {
 
 function acwrStatusColor(status: string | null): string {
   switch (status) {
-    case 'BALANCED': return '#22c55e'
-    case 'HIGH': return '#f59e0b'
-    case 'OVERREACHING': return '#ef4444'
-    case 'LOW': return '#6b7280'
-    default: return '#6b7280'
+    case 'BALANCED':
+      return '#22c55e'
+    case 'HIGH':
+      return '#f59e0b'
+    case 'OVERREACHING':
+      return '#ef4444'
+    case 'LOW':
+      return '#6b7280'
+    default:
+      return '#6b7280'
   }
 }
 
 function acwrStatusLabel(status: string | null, t: ReturnType<typeof useTranslation>['t']): string {
   switch (status) {
-    case 'BALANCED': return t('healthCharts.acwrStatus.BALANCED')
-    case 'HIGH': return t('healthCharts.acwrStatus.HIGH')
-    case 'OVERREACHING': return t('healthCharts.acwrStatus.OVERREACHING')
-    case 'LOW': return t('healthCharts.acwrStatus.LOW')
-    default: return status ?? ''
+    case 'BALANCED':
+      return t('healthCharts.acwrStatus.BALANCED')
+    case 'HIGH':
+      return t('healthCharts.acwrStatus.HIGH')
+    case 'OVERREACHING':
+      return t('healthCharts.acwrStatus.OVERREACHING')
+    case 'LOW':
+      return t('healthCharts.acwrStatus.LOW')
+    default:
+      return status ?? ''
   }
 }
 
@@ -37,7 +47,7 @@ export default function TrainingLoadChart({ data }: Props) {
   const atlLabel = t('healthCharts.atlShortTerm')
   const ctlLabel = t('healthCharts.ctlLongTerm')
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const sorted = [...data].sort((a, b) => a.calendar_date.localeCompare(b.calendar_date))
       const dates = sorted.map(d => d.calendar_date)
       const atl = sorted.map(d => d.atl_acute)
@@ -57,7 +67,13 @@ export default function TrainingLoadChart({ data }: Props) {
           trigger: 'axis',
           axisPointer: { type: 'cross' },
           formatter: (params: unknown) => {
-            const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string; dataIndex: number }>
+            const items = params as Array<{
+              seriesName: string
+              value: number | null
+              axisValueLabel: string
+              color: string
+              dataIndex: number
+            }>
             if (!Array.isArray(items) || items.length === 0) return ''
             const idx = items[0].dataIndex
             const entry = sorted[idx]

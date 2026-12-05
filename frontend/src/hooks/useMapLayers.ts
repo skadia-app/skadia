@@ -63,19 +63,19 @@ function buildResult(
     return featureAvailable(caps, l.requires_capability)
   }
 
-  const enabledLayers = (data?.layers ?? []).filter((l) => l.enabled)
-  const filtered = enabledLayers.filter((l) => passesCap(l))
+  const enabledLayers = (data?.layers ?? []).filter(l => l.enabled)
+  const filtered = enabledLayers.filter(l => passesCap(l))
 
   const disabled: DisabledLayer[] = caps
     ? enabledLayers
-        .filter((l) => !passesCap(l) && !!l.requires_capability)
-        .map((l) => ({ layer: l, missingCapability: l.requires_capability! }))
+        .filter(l => !passesCap(l) && !!l.requires_capability)
+        .map(l => ({ layer: l, missingCapability: l.requires_capability! }))
     : []
 
   return {
     isLoading: isLoading || capsLoading,
-    base: filtered.filter((l) => l.role === 'base'),
-    overlay: filtered.filter((l) => l.role === 'overlay'),
+    base: filtered.filter(l => l.role === 'base'),
+    overlay: filtered.filter(l => l.role === 'overlay'),
     disabled,
     raw: data?.layers ?? [],
     systemVisibility: data?.system_visibility ?? {},
@@ -154,19 +154,19 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
     queryKey: ['user-map-layers', userId],
     queryFn: fetchUserMapLayers,
     staleTime: 60_000,
-    select: (d) => d ?? [],
+    select: d => d ?? [],
   })
 
   const userLayers = userLayersRaw ?? []
 
   // Only include enabled user layers; for overlays restrict to raster_tiles.
   const userBase: MapLayer[] = userLayers
-    .filter((ul) => ul.enabled && ul.role === 'base')
+    .filter(ul => ul.enabled && ul.role === 'base')
     .map(userLayerToMapLayer)
     .sort((a, b) => a.sort_order - b.sort_order)
 
   const userOverlay: MapLayer[] = userLayers
-    .filter((ul) => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
+    .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
     .map(userLayerToMapLayer)
     .sort((a, b) => a.sort_order - b.sort_order)
 

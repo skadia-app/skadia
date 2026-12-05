@@ -156,13 +156,16 @@ export default function TrackMap({
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const hasSummarySummitPois = highlightedPois.some(p => p.category === 'summit' || p.category === 'pass')
-  const poiLabels = useMemo<Record<HighlightedPoiCategory, string>>(() => ({
-    summit: t('trackMap.poi.summit'),
-    pass: t('trackMap.poi.pass'),
-    still_water: t('trackMap.poi.stillWater'),
-    flowing_water: t('trackMap.poi.flowingWater'),
-    settlement: t('trackMap.poi.settlement'),
-  }), [t])
+  const poiLabels = useMemo<Record<HighlightedPoiCategory, string>>(
+    () => ({
+      summit: t('trackMap.poi.summit'),
+      pass: t('trackMap.poi.pass'),
+      still_water: t('trackMap.poi.stillWater'),
+      flowing_water: t('trackMap.poi.flowingWater'),
+      settlement: t('trackMap.poi.settlement'),
+    }),
+    [t],
+  )
 
   const { data: allPhotos = [] } = useQuery({
     queryKey: ['activity-photos', activityId],
@@ -309,9 +312,9 @@ export default function TrackMap({
         source: 'track',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
-          'line-color': sportColor,   // overridden by hook immediately
+          'line-color': sportColor, // overridden by hook immediately
           'line-width': 3,
-          'line-opacity': 0.85,       // overridden by hook
+          'line-opacity': 0.85, // overridden by hook
         },
       })
 
@@ -364,13 +367,11 @@ export default function TrackMap({
       }
 
       // Restaurant-Pins aus Stops (duration >= 900s) — Fallback ohne GeoTags
-      const poiStops = (stops ?? []).filter(
-        (s) => s.name && (s.duration_s ?? 0) >= 900 && s.lat != null
-      )
+      const poiStops = (stops ?? []).filter(s => s.name && (s.duration_s ?? 0) >= 900 && s.lat != null)
       if (poiStops.length > 0) {
         const poiGeoJSON = {
           type: 'FeatureCollection' as const,
-          features: poiStops.map((s) => ({
+          features: poiStops.map(s => ({
             type: 'Feature' as const,
             geometry: { type: 'Point' as const, coordinates: [s.lng!, s.lat!] },
             properties: {
@@ -392,7 +393,7 @@ export default function TrackMap({
             'circle-stroke-width': 2,
           },
         })
-        map.on('click', 'activity-pois-layer', (e) => {
+        map.on('click', 'activity-pois-layer', e => {
           const props = e.features?.[0]?.properties
           if (!props) return
           new maplibregl.Popup()
@@ -404,12 +405,12 @@ export default function TrackMap({
 
       // Gastronomy-Pins aus GeoTags (category: gastronomy)
       const gastronomyTags = (geoTags ?? []).filter(
-        (t) => t.category === 'gastronomy' && t.map_point_lat != null && t.map_point_lon != null
+        t => t.category === 'gastronomy' && t.map_point_lat != null && t.map_point_lon != null,
       )
       if (gastronomyTags.length > 0) {
         const gastronomyGeoJSON = {
           type: 'FeatureCollection' as const,
-          features: gastronomyTags.map((t) => ({
+          features: gastronomyTags.map(t => ({
             type: 'Feature' as const,
             geometry: { type: 'Point' as const, coordinates: [t.map_point_lon!, t.map_point_lat!] },
             properties: {
@@ -431,7 +432,7 @@ export default function TrackMap({
             'circle-stroke-color': '#fff',
           },
         })
-        map.on('click', 'activity-gastronomy-layer', (e) => {
+        map.on('click', 'activity-gastronomy-layer', e => {
           const props = e.features?.[0]?.properties
           if (!props) return
           const durationStr = props.duration_min != null ? `<br>${props.duration_min} min` : ''
@@ -542,9 +543,12 @@ export default function TrackMap({
           'circle-color': [
             'match',
             ['get', 'category'],
-            'still_water', '#0ea5e9',
-            'flowing_water', '#38bdf8',
-            'settlement', '#64748b',
+            'still_water',
+            '#0ea5e9',
+            'flowing_water',
+            '#38bdf8',
+            'settlement',
+            '#64748b',
             '#64748b',
           ],
           'circle-opacity': 0.68,
@@ -673,11 +677,17 @@ export default function TrackMap({
       const dist = props.distM != null ? ` · ${escapeHtml(formatDistanceCompact(Number(props.distM)))}` : ''
       popup
         .setLngLat(e.lngLat)
-        .setHTML(`<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}${dist}</span>`)
+        .setHTML(
+          `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}${dist}</span>`,
+        )
         .addTo(map)
     }
-    const setPointer = () => { map.getCanvas().style.cursor = 'pointer' }
-    const clearPointer = () => { map.getCanvas().style.cursor = '' }
+    const setPointer = () => {
+      map.getCanvas().style.cursor = 'pointer'
+    }
+    const clearPointer = () => {
+      map.getCanvas().style.cursor = ''
+    }
 
     map.on('click', SUMMARY_SUMMIT_LAYER_ID, showPopup)
     map.on('click', SUMMARY_POI_LAYER_ID, showPopup)
@@ -696,7 +706,16 @@ export default function TrackMap({
       map.off('mouseleave', SUMMARY_SUMMIT_LAYER_ID, clearPointer)
       map.off('mouseleave', SUMMARY_POI_LAYER_ID, clearPointer)
     }
-  }, [formatDistanceCompact, formatElevation, hasTrack, hasSummarySummitPois, highlightedPoiHoverKind, highlightedPois, mapLoaded, poiLabels])
+  }, [
+    formatDistanceCompact,
+    formatElevation,
+    hasTrack,
+    hasSummarySummitPois,
+    highlightedPoiHoverKind,
+    highlightedPois,
+    mapLoaded,
+    poiLabels,
+  ])
 
   // Surface/highway highlight overlay — yellow line over the matching parts
   // of the resampled track. Mirrors the route-planner highlight semantics
@@ -724,7 +743,7 @@ export default function TrackMap({
           ranges = ranges.concat(highwayRanges?.[rawType] ?? [])
         }
       } else {
-        ranges = (highwayRanges?.[surfaceHighlight.key]) ?? []
+        ranges = highwayRanges?.[surfaceHighlight.key] ?? []
       }
     } else {
       // surface key is the GROUP label (e.g. "Naturweg") — union all raw
@@ -841,7 +860,9 @@ export default function TrackMap({
       .addTo(map)
 
     locationPinMapRef.current = map
-    return () => { map.remove() }
+    return () => {
+      map.remove()
+    }
   }, [locationPin?.lat, locationPin?.lng, locationPin?.name, locationPin?.color]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hover-Marker: Index bezieht sich auf das volle streams-Array,
@@ -858,7 +879,8 @@ export default function TrackMap({
       if (!markerRef.current) {
         const el = document.createElement('div')
         el.className = 'track-hover-marker'
-        el.style.cssText = 'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
+        el.style.cssText =
+          'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
         markerRef.current = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map)
       } else {
         markerRef.current.setLngLat(lngLat)
@@ -1006,8 +1028,17 @@ export default function TrackMap({
         <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden h-48 relative">
           <div ref={locationPinMapContainerRef} className="w-full h-full" />
           <div className="absolute top-2 left-2 flex items-center gap-1.5 bg-white/90 dark:bg-neutral-900/90 rounded-full px-2.5 py-1 text-xs font-medium shadow-sm pointer-events-none">
-            <svg className="w-3 h-3 shrink-0" style={{ color: locationPin.color }} viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z" clipRule="evenodd" />
+            <svg
+              className="w-3 h-3 shrink-0"
+              style={{ color: locationPin.color }}
+              viewBox="0 0 20 20"
+              fill="currentColor"
+            >
+              <path
+                fillRule="evenodd"
+                d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z"
+                clipRule="evenodd"
+              />
             </svg>
             <span className="text-neutral-700 dark:text-neutral-300">{locationPin.name}</span>
           </div>
@@ -1037,9 +1068,12 @@ export default function TrackMap({
     )
   }
 
-  const btnBase = 'flex items-center justify-center w-8 h-8 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md cursor-pointer transition-colors'
-  const btnActive = 'text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
-  const btnDimmed = 'text-neutral-400 dark:text-neutral-600 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
+  const btnBase =
+    'flex items-center justify-center w-8 h-8 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md cursor-pointer transition-colors'
+  const btnActive =
+    'text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
+  const btnDimmed =
+    'text-neutral-400 dark:text-neutral-600 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
 
   return (
     <div className="relative rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
@@ -1048,11 +1082,7 @@ export default function TrackMap({
       {/* Toolbar top-left */}
       <div className="absolute top-3 left-3 z-10 flex gap-2">
         {/* Maximize */}
-        <button
-          onClick={onMaximize}
-          className={`${btnBase} ${btnActive}`}
-          title={t('trackMap.maximize')}
-        >
+        <button onClick={onMaximize} className={`${btnBase} ${btnActive}`} title={t('trackMap.maximize')}>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
             <path d="M13.28 7.78l3.22-3.22v2.69a.75.75 0 001.5 0v-4.5a.75.75 0 00-.75-.75h-4.5a.75.75 0 000 1.5h2.69l-3.22 3.22a.75.75 0 001.06 1.06zM2 17.25v-4.5a.75.75 0 011.5 0v2.69l3.22-3.22a.75.75 0 011.06 1.06L4.56 16.5h2.69a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z" />
           </svg>
@@ -1066,7 +1096,11 @@ export default function TrackMap({
             title={showPhotos ? t('trackMap.hidePhotos') : t('trackMap.showPhotos')}
           >
             <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path fillRule="evenodd" d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" />
+              <path
+                fillRule="evenodd"
+                d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a3 3 0 100-6 3 3 0 000 6z"
+                clipRule="evenodd"
+              />
             </svg>
           </button>
         )}
@@ -1101,10 +1135,7 @@ export default function TrackMap({
 
       {/* Scale legend — shown when a scale pin is active. Positioned bottom-right
           (matching route-planner convention from ScaleLegend.tsx). */}
-      <ScaleLegend
-        kind={scaleHighlight ?? null}
-        hasUnknownVf={hasUnknownVf}
-      />
+      <ScaleLegend kind={scaleHighlight ?? null} hasUnknownVf={hasUnknownVf} />
     </div>
   )
 }

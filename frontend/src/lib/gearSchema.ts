@@ -13,15 +13,7 @@ import {
   type RecommendedConstraints,
 } from './generatedGearSchema'
 
-export type {
-  GearSchema,
-  Attribute,
-  GearType,
-  Condition,
-  ConditionOp,
-  RecommendedAttribute,
-  RecommendedConstraints,
-}
+export type { GearSchema, Attribute, GearType, Condition, ConditionOp, RecommendedAttribute, RecommendedConstraints }
 
 export function lookupAttribute(key: string): Attribute | undefined {
   return generated.attributes.find(a => a.key === key)

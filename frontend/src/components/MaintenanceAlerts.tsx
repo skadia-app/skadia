@@ -28,14 +28,19 @@ export default function MaintenanceAlerts() {
   return (
     <section className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 shadow-sm shadow-amber-950/5 dark:border-amber-800/70 dark:bg-amber-950/20 dark:shadow-none">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold text-amber-900 dark:text-amber-200">{t('activityOperations.maintenance.title')}</h2>
+        <h2 className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+          {t('activityOperations.maintenance.title')}
+        </h2>
         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
           {t('activityOperations.maintenance.entryCount', { count: alerts.length })}
         </span>
       </div>
       <div className="space-y-3">
-        {groups.map((group) => (
-          <div key={group.gearId} className="rounded-lg border border-amber-200/80 bg-white/60 p-2 dark:border-amber-800/60 dark:bg-neutral-950/25">
+        {groups.map(group => (
+          <div
+            key={group.gearId}
+            className="rounded-lg border border-amber-200/80 bg-white/60 p-2 dark:border-amber-800/60 dark:bg-neutral-950/25"
+          >
             <div className="mb-1 flex items-center justify-between gap-3 px-2 py-1">
               <h3 className="truncate text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                 {group.gearName}
@@ -47,7 +52,7 @@ export default function MaintenanceAlerts() {
               </span>
             </div>
             <div className="space-y-1">
-              {group.alerts.map((alert) => (
+              {group.alerts.map(alert => (
                 <AlertItem key={alert.interval_id} alert={alert} />
               ))}
             </div>
@@ -62,9 +67,7 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
   const overdueBy = alert.current_value - alert.threshold_value
-  const pct = alert.threshold_value > 0
-    ? Math.round((alert.current_value / alert.threshold_value) * 100)
-    : 0
+  const pct = alert.threshold_value > 0 ? Math.round((alert.current_value / alert.threshold_value) * 100) : 0
 
   return (
     <Link
@@ -76,7 +79,9 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
           {alert.component_name}
         </div>
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
-          {displayServiceIntervalName(alert.interval_name, t)}: {formatAlertValue(alert.interval_type, alert.current_value, unitOptions)} / {formatAlertValue(alert.interval_type, alert.threshold_value, unitOptions)}
+          {displayServiceIntervalName(alert.interval_name, t)}:{' '}
+          {formatAlertValue(alert.interval_type, alert.current_value, unitOptions)} /{' '}
+          {formatAlertValue(alert.interval_type, alert.threshold_value, unitOptions)}
         </div>
       </div>
       <span
@@ -89,8 +94,8 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
         {alert.is_overdue
           ? overdueBy > 0
             ? t('activityOperations.maintenance.overdueBy', {
-              amount: formatAlertValue(alert.interval_type, overdueBy, unitOptions),
-            })
+                amount: formatAlertValue(alert.interval_type, overdueBy, unitOptions),
+              })
             : t('activityOperations.maintenance.due')
           : `${pct}%`}
       </span>

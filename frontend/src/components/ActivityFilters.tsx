@@ -53,10 +53,14 @@ export const EMPTY_FILTERS: ActivityFilterState = {
 }
 
 function parseCountryCodes(value: string): string[] {
-  return [...new Set(value
-    .split(',')
-    .map(v => v.trim().toUpperCase())
-    .filter(v => /^[A-Z]{2}$/.test(v)))]
+  return [
+    ...new Set(
+      value
+        .split(',')
+        .map(v => v.trim().toUpperCase())
+        .filter(v => /^[A-Z]{2}$/.test(v)),
+    ),
+  ]
 }
 
 /** Serialize filter state to URL search params */
@@ -135,7 +139,7 @@ export function filtersToApiParams(f: ActivityFilterState) {
     isElectric: f.isElectric,
     isVirtual: f.isVirtual,
     isCommute: f.isCommute,
-    liftReview: f.liftReviewPending ? 'pending' as const : undefined,
+    liftReview: f.liftReviewPending ? ('pending' as const) : undefined,
     gearId: f.gearId,
     search: f.search,
     includeTags: includeTags.length ? includeTags : undefined,
@@ -210,39 +214,75 @@ export default function ActivityFilters({ filters, onChange }: Props) {
       const [sport, sub] = k.split(':')
       return sportLabel(sport, sub || undefined, { language })
     })
-    const display = labels.length <= 3 ? labels.join(', ') : t('activityOperations.filters.sportCount', { count: labels.length })
+    const display =
+      labels.length <= 3 ? labels.join(', ') : t('activityOperations.filters.sportCount', { count: labels.length })
     chips.push({ label: display, onRemove: () => onChange({ ...filters, sportTypes: null }) })
   }
   if (filters.dateFrom) {
-    chips.push({ label: t('activityOperations.filters.fromDate', { date: filters.dateFrom }), onRemove: () => onChange({ ...filters, dateFrom: '' }) })
+    chips.push({
+      label: t('activityOperations.filters.fromDate', { date: filters.dateFrom }),
+      onRemove: () => onChange({ ...filters, dateFrom: '' }),
+    })
   }
   if (filters.dateTo) {
-    chips.push({ label: t('activityOperations.filters.toDate', { date: filters.dateTo }), onRemove: () => onChange({ ...filters, dateTo: '' }) })
+    chips.push({
+      label: t('activityOperations.filters.toDate', { date: filters.dateTo }),
+      onRemove: () => onChange({ ...filters, dateTo: '' }),
+    })
   }
   if (filters.hasGPS !== null) {
-    chips.push({ label: filters.hasGPS ? t('activityOperations.filters.withGps') : t('activityOperations.filters.withoutGps'), onRemove: () => onChange({ ...filters, hasGPS: null }) })
+    chips.push({
+      label: filters.hasGPS ? t('activityOperations.filters.withGps') : t('activityOperations.filters.withoutGps'),
+      onRemove: () => onChange({ ...filters, hasGPS: null }),
+    })
   }
   if (filters.isIndoor !== null) {
-    chips.push({ label: filters.isIndoor ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_indoor', language) }) : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_indoor', language) }), onRemove: () => onChange({ ...filters, isIndoor: null }) })
+    chips.push({
+      label: filters.isIndoor
+        ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_indoor', language) })
+        : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_indoor', language) }),
+      onRemove: () => onChange({ ...filters, isIndoor: null }),
+    })
   }
   if (filters.isElectric !== null) {
-    chips.push({ label: filters.isElectric ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_electric', language) }) : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_electric', language) }), onRemove: () => onChange({ ...filters, isElectric: null }) })
+    chips.push({
+      label: filters.isElectric
+        ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_electric', language) })
+        : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_electric', language) }),
+      onRemove: () => onChange({ ...filters, isElectric: null }),
+    })
   }
   if (filters.isVirtual !== null) {
-    chips.push({ label: filters.isVirtual ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_virtual', language) }) : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_virtual', language) }), onRemove: () => onChange({ ...filters, isVirtual: null }) })
+    chips.push({
+      label: filters.isVirtual
+        ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_virtual', language) })
+        : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_virtual', language) }),
+      onRemove: () => onChange({ ...filters, isVirtual: null }),
+    })
   }
   if (filters.isCommute !== null) {
-    chips.push({ label: filters.isCommute ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_commute', language) }) : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_commute', language) }), onRemove: () => onChange({ ...filters, isCommute: null }) })
+    chips.push({
+      label: filters.isCommute
+        ? t('activityOperations.filters.onlyModifier', { modifier: modifierLabel('is_commute', language) })
+        : t('activityOperations.filters.withoutModifier', { modifier: modifierLabel('is_commute', language) }),
+      onRemove: () => onChange({ ...filters, isCommute: null }),
+    })
   }
   if (filters.liftReviewPending) {
-    chips.push({ label: t('activityOperations.filters.liftReviewPending'), onRemove: () => onChange({ ...filters, liftReviewPending: false }) })
+    chips.push({
+      label: t('activityOperations.filters.liftReviewPending'),
+      onRemove: () => onChange({ ...filters, liftReviewPending: false }),
+    })
   }
   if (filters.gearId) {
     chips.push({ label: t('activityOperations.gear.title'), onRemove: () => onChange({ ...filters, gearId: '' }) })
   }
   if (filters.countryCodes.length) {
     chips.push({
-      label: filters.countryCodes.length <= 3 ? filters.countryCodes.join(', ') : t('activityOperations.filters.countryCount', { count: filters.countryCodes.length }),
+      label:
+        filters.countryCodes.length <= 3
+          ? filters.countryCodes.join(', ')
+          : t('activityOperations.filters.countryCount', { count: filters.countryCodes.length }),
       onRemove: () => onChange({ ...filters, countryCodes: [] }),
     })
   }
@@ -260,7 +300,11 @@ export default function ActivityFilters({ filters, onChange }: Props) {
         }`}
       >
         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
+          />
         </svg>
         {t('activityOperations.filters.trigger')}
         {activeCount > 0 && (
@@ -278,7 +322,6 @@ export default function ActivityFilters({ filters, onChange }: Props) {
           style={{ maxHeight: 'calc(100vh - 80px)' }}
         >
           <div className="overflow-y-auto p-4 space-y-4" style={{ maxHeight: 'calc(100vh - 82px)' }}>
-
             <SportFilter
               preset="ACTIVITY_ALL"
               modifierKeys={ACTIVITY_MODIFIER_KEYS}
@@ -291,22 +334,28 @@ export default function ActivityFilters({ filters, onChange }: Props) {
                   is_commute: filters.isCommute ?? undefined,
                 },
               }}
-              onChange={(next) => onChange({
-                ...filters,
-                sportTypes: next.sportTypes === null ? null : new Set(next.sportTypes),
-                isElectric: next.modifiers?.is_electric ?? null,
-                isIndoor: next.modifiers?.is_indoor ?? null,
-                isVirtual: next.modifiers?.is_virtual ?? null,
-                isCommute: next.modifiers?.is_commute ?? null,
-              })}
+              onChange={next =>
+                onChange({
+                  ...filters,
+                  sportTypes: next.sportTypes === null ? null : new Set(next.sportTypes),
+                  isElectric: next.modifiers?.is_electric ?? null,
+                  isIndoor: next.modifiers?.is_indoor ?? null,
+                  isVirtual: next.modifiers?.is_virtual ?? null,
+                  isCommute: next.modifiers?.is_commute ?? null,
+                })
+              }
             />
 
             {/* Zeitraum */}
             <div>
-              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">{t('activityOperations.filters.period')}</div>
+              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+                {t('activityOperations.filters.period')}
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] text-neutral-400 mb-0.5 block">{t('activityOperations.filters.from')}</label>
+                  <label className="text-[10px] text-neutral-400 mb-0.5 block">
+                    {t('activityOperations.filters.from')}
+                  </label>
                   <input
                     type="date"
                     value={filters.dateFrom}
@@ -315,7 +364,9 @@ export default function ActivityFilters({ filters, onChange }: Props) {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-neutral-400 mb-0.5 block">{t('activityOperations.filters.to')}</label>
+                  <label className="text-[10px] text-neutral-400 mb-0.5 block">
+                    {t('activityOperations.filters.to')}
+                  </label>
                   <input
                     type="date"
                     value={filters.dateTo}
@@ -327,7 +378,9 @@ export default function ActivityFilters({ filters, onChange }: Props) {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2 block">{t('activityOperations.filters.countries')}</label>
+              <label className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2 block">
+                {t('activityOperations.filters.countries')}
+              </label>
               <input
                 value={countryInput}
                 onChange={e => {
@@ -343,13 +396,17 @@ export default function ActivityFilters({ filters, onChange }: Props) {
             {/* GPS */}
             <div>
               <div>
-                <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">{t('automationRules.summary.fields.has_gps')}</div>
+                <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
+                  {t('automationRules.summary.fields.has_gps')}
+                </div>
                 <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
-                  {([
-                    [null, t('common.all')],
-                    [true, t('common.yes')],
-                    [false, t('common.no')],
-                  ] as [boolean | null, string][]).map(([val, label]) => (
+                  {(
+                    [
+                      [null, t('common.all')],
+                      [true, t('common.yes')],
+                      [false, t('common.no')],
+                    ] as [boolean | null, string][]
+                  ).map(([val, label]) => (
                     <button
                       key={String(val)}
                       onClick={() => onChange({ ...filters, hasGPS: val })}
@@ -411,7 +468,10 @@ export default function ActivityFilters({ filters, onChange }: Props) {
       )}
 
       {/* Active filter chips (rendered inline below button) */}
-      {(chips.length > 0 || filters.tagFilters.length > 0 || filters.gearFilters.length > 0 || filters.deviceFilters.length > 0) && (
+      {(chips.length > 0 ||
+        filters.tagFilters.length > 0 ||
+        filters.gearFilters.length > 0 ||
+        filters.deviceFilters.length > 0) && (
         <div className="flex flex-wrap gap-1.5 mt-2">
           {chips.map(chip => (
             <Pill
@@ -430,7 +490,12 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               key={`tag-${tf.id}`}
               onClick={() => {
                 if (tf.state === 'include') {
-                  onChange({ ...filters, tagFilters: filters.tagFilters.map(f => f.id === tf.id ? { ...f, state: 'exclude' as TagFilterState } : f) })
+                  onChange({
+                    ...filters,
+                    tagFilters: filters.tagFilters.map(f =>
+                      f.id === tf.id ? { ...f, state: 'exclude' as TagFilterState } : f,
+                    ),
+                  })
                 } else {
                   onChange({ ...filters, tagFilters: filters.tagFilters.filter(f => f.id !== tf.id) })
                 }
@@ -451,7 +516,12 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               key={`gear-${gf.id}`}
               onClick={() => {
                 if (gf.state === 'include') {
-                  onChange({ ...filters, gearFilters: filters.gearFilters.map(f => f.id === gf.id ? { ...f, state: 'exclude' as GearFilterState } : f) })
+                  onChange({
+                    ...filters,
+                    gearFilters: filters.gearFilters.map(f =>
+                      f.id === gf.id ? { ...f, state: 'exclude' as GearFilterState } : f,
+                    ),
+                  })
                 } else {
                   onChange({ ...filters, gearFilters: filters.gearFilters.filter(f => f.id !== gf.id) })
                 }
@@ -472,7 +542,12 @@ export default function ActivityFilters({ filters, onChange }: Props) {
               key={`device-${df.id}`}
               onClick={() => {
                 if (df.state === 'include') {
-                  onChange({ ...filters, deviceFilters: filters.deviceFilters.map(f => f.id === df.id ? { ...f, state: 'exclude' as GearFilterState } : f) })
+                  onChange({
+                    ...filters,
+                    deviceFilters: filters.deviceFilters.map(f =>
+                      f.id === df.id ? { ...f, state: 'exclude' as GearFilterState } : f,
+                    ),
+                  })
                 } else {
                   onChange({ ...filters, deviceFilters: filters.deviceFilters.filter(f => f.id !== df.id) })
                 }

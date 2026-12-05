@@ -112,16 +112,18 @@ describe('GeoTagsList', () => {
   })
 
   it('does not label every boundary settlement as Gemeinde', () => {
-    mockTags = [{
-      id: 'geo-settlement-1',
-      activity_id: 'act-1',
-      category: 'settlement',
-      name: 'Affing',
-      osm_id: 42,
-      created_at: '2026-01-01T00:00:00Z',
-      source: 'boundary',
-      admin_level: 8,
-    }]
+    mockTags = [
+      {
+        id: 'geo-settlement-1',
+        activity_id: 'act-1',
+        category: 'settlement',
+        name: 'Affing',
+        osm_id: 42,
+        created_at: '2026-01-01T00:00:00Z',
+        source: 'boundary',
+        admin_level: 8,
+      },
+    ]
 
     render(<GeoTagsList activityId="act-1" />)
     fireEvent.click(screen.getByText(i18n.t('geoTags.title')))

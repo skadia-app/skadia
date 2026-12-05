@@ -65,8 +65,11 @@ export default function DashboardPage() {
   const { data: hrv } = useQuery<HRVAnalysis | null>({
     queryKey: ['analytics', 'hrv', '7d'],
     queryFn: async () => {
-      try { return await fetchHRVAnalysis('from=' + sevenDaysAgo()) }
-      catch { return null }
+      try {
+        return await fetchHRVAnalysis('from=' + sevenDaysAgo())
+      } catch {
+        return null
+      }
     },
     staleTime: 5 * 60 * 1000,
     retry: false,
@@ -104,24 +107,19 @@ export default function DashboardPage() {
 
       {/* ── Row 1: Readiness / this week / HRV ─────────────────────────── */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-
         {/* Readiness Score Card */}
         <ReadinessCardCompact />
 
         {/* This week card */}
         <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-4">
-          <div className="text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-3">{t('dashboardPage.thisWeek')}</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-3">
+            {t('dashboardPage.thisWeek')}
+          </div>
           <div className="grid grid-cols-2 gap-y-2 gap-x-3">
             <MiniStat label={t('dashboardPage.activities')} value={String(weekStats.count)} />
-            <MiniStat
-              label={t('dashboardPage.distance')}
-              value={formatDistanceCompact(weekStats.distance)}
-            />
+            <MiniStat label={t('dashboardPage.distance')} value={formatDistanceCompact(weekStats.distance)} />
             <MiniStat label={t('dashboardPage.time')} value={formatDuration(weekStats.duration)} />
-            <MiniStat
-              label={t('dashboardPage.elevation')}
-              value={formatElevation(weekStats.elevation)}
-            />
+            <MiniStat label={t('dashboardPage.elevation')} value={formatElevation(weekStats.elevation)} />
           </div>
         </div>
 
@@ -132,18 +130,20 @@ export default function DashboardPage() {
                      hover:border-neutral-300 dark:hover:border-neutral-700
                      hover:bg-neutral-50 dark:hover:bg-neutral-900/50 transition-colors group"
         >
-          <div className="text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">{t('dashboardPage.hrvSevenDays')}</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
+            {t('dashboardPage.hrvSevenDays')}
+          </div>
           <div className="flex items-end gap-2">
             <span className="text-2xl font-bold tabular-nums text-neutral-900 dark:text-neutral-100">
               {hrvAvg != null ? Math.round(hrvAvg) : '–'}
             </span>
             <span className="text-sm text-neutral-400 mb-0.5">ms</span>
             {hrvDiff != null && (
-              <span className={`text-sm font-medium mb-0.5 ${
-                hrvDiff > 0
-                  ? 'text-green-600 dark:text-green-400'
-                  : 'text-red-500 dark:text-red-400'
-              }`}>
+              <span
+                className={`text-sm font-medium mb-0.5 ${
+                  hrvDiff > 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500 dark:text-red-400'
+                }`}
+              >
                 {hrvDiff > 0 ? '↑' : '↓'} {Math.abs(Math.round(hrvDiff))}
               </span>
             )}
@@ -153,9 +153,7 @@ export default function DashboardPage() {
               {t('dashboardPage.baseline', { value: Math.round(hrvBaseline) })}
             </div>
           )}
-          {hrv == null && (
-            <div className="text-sm text-neutral-400">{t('dashboardPage.noHrvData')}</div>
-          )}
+          {hrv == null && <div className="text-sm text-neutral-400">{t('dashboardPage.noHrvData')}</div>}
         </Link>
       </div>
 
@@ -201,7 +199,8 @@ export default function DashboardPage() {
                 </span>
                 <span className="text-xs text-neutral-400 flex-shrink-0">
                   {new Date(a.started_at).toLocaleDateString(locale, {
-                    day: '2-digit', month: 'short',
+                    day: '2-digit',
+                    month: 'short',
                     ...(normTz(a.timezone) ? { timeZone: normTz(a.timezone) } : {}),
                   })}
                 </span>
@@ -227,7 +226,6 @@ export default function DashboardPage() {
           </div>
         )}
       </section>
-
     </div>
   )
 }

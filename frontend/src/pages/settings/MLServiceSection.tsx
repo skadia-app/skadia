@@ -1,12 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import Toggle from '@/components/Toggle'
-import {
-  getMLStatus,
-  getMLSystemSettings,
-  updateNightlyJob,
-  type NightlyJobKey,
-} from '@/api/ml'
+import { getMLStatus, getMLSystemSettings, updateNightlyJob, type NightlyJobKey } from '@/api/ml'
 import { useToast } from '@/lib/toast'
 
 const NIGHTLY_JOBS = [
@@ -63,10 +58,10 @@ export function MLServiceSection() {
     <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('settings.mlService.title')}</h2>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-            {t('settings.mlService.description')}
-          </p>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {t('settings.mlService.title')}
+          </h2>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('settings.mlService.description')}</p>
         </div>
         <span
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium flex-shrink-0 ${
@@ -75,9 +70,7 @@ export function MLServiceSection() {
               : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
           }`}
         >
-          <span
-            className={`h-2 w-2 rounded-full ${isAvailable ? 'bg-emerald-500' : 'bg-neutral-400'}`}
-          />
+          <span className={`h-2 w-2 rounded-full ${isAvailable ? 'bg-emerald-500' : 'bg-neutral-400'}`} />
           {isAvailable ? t('settings.mlService.available') : t('settings.mlService.unavailable')}
         </span>
       </div>

@@ -94,9 +94,7 @@ describe('GearPage', () => {
     vi.mocked(fetchGear).mockResolvedValue([
       gearFixture({ id: 'bike-1', name: 'Bulls 600', type: 'bike', scope: 'bike' }),
     ])
-    vi.mocked(fetchGearDocuments).mockResolvedValue([
-      gearDocumentFixture({ id: 'doc-photo', gear_id: 'bike-1' }),
-    ])
+    vi.mocked(fetchGearDocuments).mockResolvedValue([gearDocumentFixture({ id: 'doc-photo', gear_id: 'bike-1' })])
     vi.mocked(downloadGearDocumentBlob).mockResolvedValue('blob:doc-photo')
 
     const { container } = renderGearPage('/gear?type=bike')
@@ -117,10 +115,7 @@ describe('GearPage', () => {
         scope: 'bike',
         total_distance_m: 3_262_140,
         total_time_s: 1_590_180,
-        applicable_sport_predicates: [
-          { sport_type: 'generic' },
-          { sport_type: 'cycling' },
-        ],
+        applicable_sport_predicates: [{ sport_type: 'generic' }, { sport_type: 'cycling' }],
       }),
     ])
 

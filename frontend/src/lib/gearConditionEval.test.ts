@@ -1,10 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  evaluateCondition,
-  evaluateAllAnd,
-  isAttributeVisible,
-  type EvalContext,
-} from './gearConditionEval'
+import { evaluateCondition, evaluateAllAnd, isAttributeVisible, type EvalContext } from './gearConditionEval'
 import type { Attribute, Condition } from './gearSchema'
 
 // ── evaluateCondition ─────────────────────────────────────────────────────────

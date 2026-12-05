@@ -90,9 +90,7 @@ export function Pill(props: PillProps) {
     // Focus ring
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1 focus-visible:ring-offset-white dark:focus-visible:ring-offset-neutral-900',
     // Size variants
-    size === 'sm'
-      ? 'gap-1 rounded-full px-2 py-0.5 text-xs'
-      : 'gap-1.5 rounded-lg px-3 py-1.5 text-sm',
+    size === 'sm' ? 'gap-1 rounded-full px-2 py-0.5 text-xs' : 'gap-1.5 rounded-lg px-3 py-1.5 text-sm',
     // Active state — orange accent (same for ALL pill types)
     active
       ? 'border-accent-DEFAULT bg-accent-DEFAULT/10 text-accent-700 dark:text-accent-300'

@@ -7,14 +7,16 @@ describe('SportConflictBanner', () => {
   it('renders all active modifiers instead of collapsing to one suffix', () => {
     render(
       <SportConflictBanner
-        choices={[{
-          key: 'cycling:mountain:eiv',
-          sportType: 'cycling',
-          subType: 'mountain',
-          isElectric: true,
-          isIndoor: true,
-          isVirtual: true,
-        }]}
+        choices={[
+          {
+            key: 'cycling:mountain:eiv',
+            sportType: 'cycling',
+            subType: 'mountain',
+            isElectric: true,
+            isIndoor: true,
+            isVirtual: true,
+          },
+        ]}
         selectedKey={null}
         onSelect={vi.fn()}
       />,

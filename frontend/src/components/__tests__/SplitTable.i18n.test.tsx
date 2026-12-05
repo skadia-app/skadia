@@ -34,14 +34,7 @@ describe('SplitTable i18n', () => {
       avg_speed_ms: 3,
     } as unknown as Split
 
-    render(
-      <SplitTable
-        splits={[split]}
-        summaries={[]}
-        sportType="running"
-        activityId="activity-1"
-      />,
-    )
+    render(<SplitTable splits={[split]} summaries={[]} sportType="running" activityId="activity-1" />)
 
     expect(screen.getByText('Unbekannter Split-Typ')).toBeInTheDocument()
     expect(screen.queryByText('backend_private_split_type')).not.toBeInTheDocument()

@@ -49,7 +49,7 @@ export function SummitBadge({ summits, onHover, isPinned, onTogglePin }: Props) 
           {...popoverProps}
         >
           <ul className="space-y-1">
-            {summits.map((s) => (
+            {summits.map(s => (
               <li
                 key={summitKey(s)}
                 role="option"
@@ -57,7 +57,9 @@ export function SummitBadge({ summits, onHover, isPinned, onTogglePin }: Props) 
                 className="flex items-center justify-between gap-2 text-neutral-700 dark:text-neutral-300"
               >
                 <span className="flex items-center gap-1 min-w-0 shrink">
-                  <span aria-hidden="true" className="shrink-0">{summitIcon(s.category)}</span>
+                  <span aria-hidden="true" className="shrink-0">
+                    {summitIcon(s.category)}
+                  </span>
                   <span className="break-words">{s.name || t('routePlanner.summits.noName')}</span>
                 </span>
                 <span className="text-right text-neutral-500 dark:text-neutral-400 tabular-nums shrink-0 ml-auto pl-2">

@@ -11,15 +11,24 @@ function DeviceCard({ device }: { device: Device }) {
   const productName = cleanDisplayName(device.product_name)
   const name = device.custom_name || productName || manufacturer || t('devicePages.unknownDevice')
   const connType = connectionTypeLabel(device.source_type)
-  const connBadgeStyle = device.source_type === 'antplus'
-    ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
-    : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
+  const connBadgeStyle =
+    device.source_type === 'antplus'
+      ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
+      : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
 
   const firstSeen = device.first_seen_at
-    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })
+    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
     : null
   const lastSeen = device.last_seen_at
-    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })
+    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
     : null
 
   return (
@@ -108,7 +117,9 @@ export default function DeviceListPage() {
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center h-64 text-neutral-400">{t('devicePages.loadingList', { title })}</div>
+        <div className="flex items-center justify-center h-64 text-neutral-400">
+          {t('devicePages.loadingList', { title })}
+        </div>
       ) : devices && devices.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {devices.map(device => (
@@ -116,9 +127,7 @@ export default function DeviceListPage() {
           ))}
         </div>
       ) : (
-        <div className="text-center py-16 text-neutral-400">
-          {t('devicePages.emptyList', { title })}
-        </div>
+        <div className="text-center py-16 text-neutral-400">{t('devicePages.emptyList', { title })}</div>
       )}
     </div>
   )

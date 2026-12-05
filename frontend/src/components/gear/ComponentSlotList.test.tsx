@@ -50,14 +50,7 @@ function makeComponent(overrides: Partial<GearComponent> = {}): GearComponent {
 
 describe('ComponentSlotList', () => {
   it('TestListsAllSlotsFromGearType', () => {
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={vi.fn()} />)
     expect(screen.getByTestId('slot-fork')).toBeInTheDocument()
     expect(screen.getByTestId('slot-saddle')).toBeInTheDocument()
   })
@@ -68,40 +61,19 @@ describe('ComponentSlotList', () => {
       brand: 'Fox',
       model: '36 Factory',
     })
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[fork]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[fork]} onComponentSave={vi.fn()} />)
     expect(screen.getByText('Fox 36 Factory')).toBeInTheDocument()
   })
 
   it('TestOpensModalOnSlotClick', () => {
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={vi.fn()} />)
     fireEvent.click(screen.getByTestId('slot-fork'))
     // Modal should appear with the slot title
     expect(screen.getByRole('dialog', { name: 'Gabel' })).toBeInTheDocument()
   })
 
   it('TestAddsCustomComponentViaPlusButton', () => {
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={vi.fn()} />)
     fireEvent.click(screen.getByTestId('add-component-button'))
     // Free-component modal opens (slot is null — shows component type selector)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
@@ -109,14 +81,7 @@ describe('ComponentSlotList', () => {
   })
 
   it('TestSlotMarkedOptionalIsLabeledOptional', () => {
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={vi.fn()} />)
     // saddle slot has optional: true
     const saddleSlot = screen.getByTestId('slot-saddle')
     expect(saddleSlot).toHaveTextContent('(optional)')
@@ -125,12 +90,7 @@ describe('ComponentSlotList', () => {
   it('TestSaveCallsOnComponentSave', () => {
     const onComponentSave = vi.fn()
     render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={onComponentSave}
-      />,
+      <ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={onComponentSave} />,
     )
     fireEvent.click(screen.getByTestId('slot-fork'))
     // Click save in modal
@@ -183,14 +143,7 @@ describe('ComponentSlotList', () => {
   })
 
   it('TestSlotItemsAreNotDraggable', () => {
-    render(
-      <ComponentSlotList
-        gearType={bikeGearType}
-        schema={schema}
-        components={[]}
-        onComponentSave={vi.fn()}
-      />,
-    )
+    render(<ComponentSlotList gearType={bikeGearType} schema={schema} components={[]} onComponentSave={vi.fn()} />)
     const slotFork = screen.getByTestId('slot-fork')
     // Slot items must not have draggable attribute
     expect(slotFork).not.toHaveAttribute('draggable', 'true')
