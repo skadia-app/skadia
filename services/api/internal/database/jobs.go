@@ -142,11 +142,23 @@ func (db *DB) UpdateBackgroundJobMetadata(ctx context.Context, jobID string, met
 	return err
 }
 
+// CompleteJobOptions controls notification emission when completing a background job.
+type CompleteJobOptions struct {
+	SuppressSuccessNotification bool
+	SuppressFailureNotification bool
+}
+
 // CompleteBackgroundJob sets status to 'completed' or 'failed' and records finished_at.
 // It only transitions jobs still in 'running' or 'pending' state so a concurrent
 // cancellation cannot be overwritten back to 'completed' and duplicate completion
 // notifications are not emitted. It also creates a best-effort notification.
 func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bool, errorText string) error {
+	return db.CompleteBackgroundJobWithOptions(ctx, jobID, failed, errorText, CompleteJobOptions{})
+}
+
+// CompleteBackgroundJobWithOptions transitions a running or pending job to
+// 'completed' or 'failed' and optionally emits a completion/failure notification.
+func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string, failed bool, errorText string, opts CompleteJobOptions) error {
 	status := "completed"
 	if failed {
 		status = "failed"
@@ -161,6 +173,9 @@ func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bo
 		return err
 	}
 	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if (!failed && opts.SuppressSuccessNotification) || (failed && opts.SuppressFailureNotification) {
 		return nil
 	}
 
@@ -221,20 +236,64 @@ func jobCompletionNotificationData(jobType string, entityName *string, failed bo
 	})
 }
 
+// HasRecentJobFailureNotification reports whether a job_error notification for
+// the given user and jobType was already created within window.
+func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobType string, window time.Duration) (bool, error) {
+	if window <= 0 {
+		return false, nil
+	}
+	var exists bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			FROM notifications
+			WHERE user_id = $1
+			  AND category = 'job_error'
+			  AND data->'params'->>'jobType' = $2
+			  AND created_at > NOW() - ($3::double precision * INTERVAL '1 second')
+		)`,
+		userID, jobType, window.Seconds(),
+	).Scan(&exists)
+	return exists, err
+}
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
-// completed or failed jobs for one user.
+// completed or failed jobs for one user. Completed internal fusion_queue_compute
+// cache refreshes are capped to the single most recent completion within 30s so
+// SSE clients still observe completion for query invalidation without flooding
+// the Jobs popover; shutdown-cancelled and restart-interrupted
+// fusion_queue_compute rows are omitted from the 5-minute failure display.
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
+		WITH ranked AS (
+			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
+			       progress_current, progress_total, started_at, finished_at, error,
+			       COALESCE(metadata, '{}'::jsonb) AS metadata,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY job_type, status
+			           ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC
+			       ) AS status_rank
+			FROM background_jobs
+			WHERE user_id = $1
+			  AND (
+			        status = 'running'
+			        OR (status = 'failed'
+			            AND finished_at > NOW() - INTERVAL '5 minutes'
+			            AND NOT (job_type = 'fusion_queue_compute' AND COALESCE(error, '') IN ('cancelled', 'interrupted')))
+			        OR (status = 'completed'
+			            AND job_type != 'fusion_queue_compute'
+			            AND finished_at > NOW() - INTERVAL '5 minutes')
+			        OR (status = 'completed'
+			            AND job_type = 'fusion_queue_compute'
+			            AND finished_at > NOW() - INTERVAL '30 seconds')
+			      )
+		)
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-		       progress_current, progress_total, started_at, finished_at, error,
-		       COALESCE(metadata, '{}'::jsonb)
-		FROM background_jobs
-		WHERE user_id = $1
-		  AND (
-		        status = 'running'
-		        OR (status IN ('completed', 'failed')
-		            AND finished_at > NOW() - INTERVAL '5 minutes')
-		      )
+		       progress_current, progress_total, started_at, finished_at, error, metadata
+		FROM ranked
+		WHERE status != 'completed'
+		   OR job_type != 'fusion_queue_compute'
+		   OR status_rank = 1
 		ORDER BY
 			CASE WHEN status = 'running' THEN 0 ELSE 1 END,
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,

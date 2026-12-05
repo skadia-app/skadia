@@ -122,6 +122,7 @@ type Service struct {
 
 	postImportMu     sync.Mutex
 	postImportTimers map[string]*time.Timer
+	postImportClosed bool
 }
 
 // NewService constructs a Service with the provided dependencies.
@@ -140,9 +141,24 @@ func NewService(
 	}
 }
 
-const defaultPostImportDebounce = 30 * time.Second
+const (
+	defaultPostImportDebounce = 15 * time.Second
+	postImportHookTimeout     = 30 * time.Second
+)
 
-func (s *Service) schedulePostImportHook(ctx context.Context, userID string) {
+// Close stops and clears all pending debounced post-import timers and prevents
+// new timers from being armed during graceful shutdown.
+func (s *Service) Close() {
+	s.postImportMu.Lock()
+	s.postImportClosed = true
+	for userID, timer := range s.postImportTimers {
+		timer.Stop()
+		delete(s.postImportTimers, userID)
+	}
+	s.postImportMu.Unlock()
+}
+
+func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 	if s.PostImportHook == nil || userID == "" {
 		return
 	}
@@ -152,6 +168,10 @@ func (s *Service) schedulePostImportHook(ctx context.Context, userID string) {
 	}
 
 	s.postImportMu.Lock()
+	if s.postImportClosed {
+		s.postImportMu.Unlock()
+		return
+	}
 	if s.postImportTimers == nil {
 		s.postImportTimers = make(map[string]*time.Timer)
 	}
@@ -161,14 +181,15 @@ func (s *Service) schedulePostImportHook(ctx context.Context, userID string) {
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
 		s.postImportMu.Lock()
-		if s.postImportTimers[userID] != timer {
+		if s.postImportClosed || s.postImportTimers[userID] != timer {
 			s.postImportMu.Unlock()
 			return
 		}
 		delete(s.postImportTimers, userID)
 		s.postImportMu.Unlock()
 
-		hookCtx := context.WithoutCancel(ctx)
+		hookCtx, cancel := context.WithTimeout(context.Background(), postImportHookTimeout)
+		defer cancel()
 		s.PostImportHook(hookCtx, userID)
 	})
 	s.postImportTimers[userID] = timer
@@ -647,6 +668,16 @@ func (s *Service) PostProcess(
 		"sensors", len(data.Sensors),
 		"has_gps", data.HasGPS,
 	)
+	// Bump the fusion cache invalidation sequence/timestamp now that GPS streams
+	// and tracks are committed (covering immediate GET /fusion-queue runs that
+	// happened before InsertStreams committed, as well as StrategyReplaceAll),
+	// then re-arm the trailing post-import debounce.
+	if data.HasGPS && s.DB != nil {
+		if err := s.DB.InvalidateFusionCache(ctx, userID); err != nil {
+			slog.Warn("activity post-processed: invalidate fusion cache failed", "user_id", userID, "error", err)
+		}
+	}
+	s.schedulePostImportHook(ctx, userID)
 	return nil
 }
 

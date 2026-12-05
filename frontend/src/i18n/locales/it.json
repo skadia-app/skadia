@@ -1343,6 +1343,13 @@
         "title": "Regola di automazione: {{ruleName}}",
         "body": "{{message}}"
       }
+    },
+    "fusion": {
+      "candidatesFound": {
+        "title_one": "{{count}} possibile candidato di fusione trovato",
+        "title_other": "{{count}} possibili candidati di fusione trovati",
+        "body": "Controlla le tue attività per individuare registrazioni duplicate."
+      }
     }
   },
   "admin": {

@@ -135,4 +135,16 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segment-performances', 'segment-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segments'] })
   })
+
+  it('invalidates fusion queue, recording groups, and notifications after fusion_queue_compute finishes', async () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+    invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: 'fusion_queue_compute' }))
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['fusion-queue'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+  })
 })

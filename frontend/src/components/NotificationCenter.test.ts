@@ -146,4 +146,57 @@ describe('localizeNotification', () => {
       body: 'Markiert als Arbeitsweg',
     })
   })
+
+  it('localizes pluralized fusion candidate notifications across languages', async () => {
+    const single: NotificationItem = {
+      id: 'n6',
+      category: 'fusion',
+      title: '1 new fusion candidate found',
+      body: '',
+      read: false,
+      created_at: '2026-12-06T00:00:00Z',
+      data: {
+        key: 'notifications.fusion.candidatesFound',
+        params: { count: 1 },
+      },
+    }
+    const multiple: NotificationItem = {
+      ...single,
+      id: 'n7',
+      data: {
+        key: 'notifications.fusion.candidatesFound',
+        params: { count: 3 },
+      },
+    }
+
+    expect(localizeNotification(single)).toEqual({
+      title: '1 möglicher Fusionskandidat gefunden',
+      body: 'Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren.',
+    })
+    expect(localizeNotification(multiple)).toEqual({
+      title: '3 mögliche Fusionskandidaten gefunden',
+      body: 'Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren.',
+    })
+
+    await i18n.changeLanguage('en')
+
+    expect(localizeNotification(single)).toEqual({
+      title: '1 possible fusion candidate found',
+      body: 'Review your activities for duplicate multi-device recordings.',
+    })
+    expect(localizeNotification(multiple)).toEqual({
+      title: '3 possible fusion candidates found',
+      body: 'Review your activities for duplicate multi-device recordings.',
+    })
+
+    for (const [lang, expectedSingle, expectedMultiple] of [
+      ['es', '1 posible candidato de fusión encontrado', '3 posibles candidatos de fusión encontrados'],
+      ['fr', '1 candidat de fusion potentiel trouvé', '3 candidats de fusion potentiels trouvés'],
+      ['it', '1 possibile candidato di fusione trovato', '3 possibili candidati di fusione trovati'],
+    ] as const) {
+      await i18n.changeLanguage(lang)
+      expect(localizeNotification(single).title, `${lang} singular`).toBe(expectedSingle)
+      expect(localizeNotification(multiple).title, `${lang} plural`).toBe(expectedMultiple)
+    }
+  })
 })

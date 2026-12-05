@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -101,6 +102,14 @@ type Handler struct {
 	Stage1Deps          *enrichment.Stage1Deps
 	StorageProbe        systemStatusStorageProbe
 	GDPRArtifactCounter gdprartifacts.IncompleteMultipartCounter
+
+	// FusionQueueDebounce overrides the trailing debounce window for automatic
+	// fusion_queue_compute triggers. Zero uses the production default (15s);
+	// a negative value disables debouncing (useful in tests).
+	FusionQueueDebounce time.Duration
+	fusionQueueMu       sync.Mutex
+	fusionQueueTimers   map[string]*time.Timer
+	fusionQueueClosed   bool
 }
 
 type HandlerConfig struct {

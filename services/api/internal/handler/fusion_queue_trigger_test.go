@@ -1,0 +1,448 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+)
+
+func insertGPSActivityWithTrack(t *testing.T, db *database.DB, userID string, startedAt, endedAt time.Time, latBase, lngBase float64) string {
+	t.Helper()
+	ctx := context.Background()
+	actID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO activities (id, user_id, sport_type, started_at, ended_at, has_gps, distance_m)
+		 VALUES ($1, $2, 'cycling', $3, $4, TRUE, 5000)`,
+		actID, userID, startedAt, endedAt,
+	); err != nil {
+		t.Fatalf("insert GPS activity: %v", err)
+	}
+
+	points := make([]model.StreamPoint, 20)
+	for i := range points {
+		lat := latBase + float64(i)*0.0005
+		lng := lngBase + float64(i)*0.0005
+		points[i] = model.StreamPoint{
+			Time: startedAt.Add(time.Duration(i*10) * time.Second),
+			Lat:  &lat,
+			Lng:  &lng,
+		}
+	}
+	if err := db.InsertStreams(ctx, actID, points); err != nil {
+		t.Fatalf("insert GPS streams: %v", err)
+	}
+	return actID
+}
+
+func cleanupUserJobsAndNotifs(t *testing.T, db *database.DB, userID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM notifications WHERE user_id = $1`, userID)
+	})
+}
+
+func countUserRows(t *testing.T, db *database.DB, table, userID string) int {
+	t.Helper()
+	var n int
+	if err := db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM "+table+" WHERE user_id = $1", userID).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+func TestFusionQueue_EmptyAndSingleActivityDoNotCreateJobOrNotification(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	h := &Handler{DB: db, FusionQueueDebounce: -1}
+
+	// 1. Brand-new empty user calling GET /recording-groups and GET /fusion-queue.
+	for _, path := range []string{"/api/v1/recording-groups", "/api/v1/fusion-queue"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+		rr := httptest.NewRecorder()
+		if path == "/api/v1/recording-groups" {
+			h.GetRecordingGroups(rr, req)
+		} else {
+			h.GetFusionQueue(rr, req)
+		}
+		if rr.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, body = %s", path, rr.Code, rr.Body.String())
+		}
+		if path == "/api/v1/fusion-queue" {
+			var resp fusionQueueResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode fusion-queue response: %v", err)
+			}
+			if resp.Computing {
+				t.Fatal("empty user GET /fusion-queue computing = true, want false")
+			}
+		}
+	}
+
+	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 0 {
+		t.Fatalf("empty user background_jobs = %d, want 0", jobs)
+	}
+	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
+		t.Fatalf("empty user notifications = %d, want 0", notifs)
+	}
+
+	// 2. Single GPS activity: cache is stale after INSERT, but fast-path must sync
+	// fusion_computed_seq without creating a background job or notification.
+	base := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(30*time.Minute), 47.0, 11.0)
+
+	stateBefore, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState before: %v", err)
+	}
+	if !stateBefore.Stale {
+		t.Fatal("expected cache stale after 1st activity insert")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/recording-groups", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rr := httptest.NewRecorder()
+	h.GetRecordingGroups(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /recording-groups status = %d", rr.Code)
+	}
+
+	stateAfter, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState after: %v", err)
+	}
+	if stateAfter.Stale {
+		t.Fatalf("single-activity cache still stale (inv=%d, comp=%d), want synced via fast-path",
+			stateAfter.InvalidationSeq, stateAfter.ComputedSeq)
+	}
+	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 0 {
+		t.Fatalf("single-activity background_jobs = %d, want 0", jobs)
+	}
+	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
+		t.Fatalf("single-activity notifications = %d, want 0", notifs)
+	}
+}
+
+func TestFusionQueue_RecordingGroupsDefersDuringDebounceWindow(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	base := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(30*time.Minute), 47.0, 11.0)
+	insertGPSActivityWithTrack(t, db, userID, base.Add(2*time.Hour), base.Add(3*time.Hour), 47.5, 11.5)
+
+	h := &Handler{DB: db, FusionQueueDebounce: 5 * time.Minute}
+	t.Cleanup(func() { h.StopPendingTimers() })
+
+	// GET /recording-groups while fusion_invalidated_at is fresh must defer, not start a job.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/recording-groups", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rr := httptest.NewRecorder()
+	h.GetRecordingGroups(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /recording-groups status = %d", rr.Code)
+	}
+	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 0 {
+		t.Fatalf("background_jobs during debounce window = %d, want 0", jobs)
+	}
+
+	// Verify state is still stale (waiting for debounce to elapse).
+	state, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState: %v", err)
+	}
+	if !state.Stale {
+		t.Fatal("expected cache to remain stale while deferred")
+	}
+}
+
+func TestFusionQueue_BurstOfFiveInsertsCoalescesIntoSingleJob(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	h := &Handler{DB: db, FusionQueueDebounce: 80 * time.Millisecond}
+	t.Cleanup(func() { h.StopPendingTimers() })
+
+	base := time.Date(2026, 6, 8, 8, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		start := base.Add(time.Duration(i*3) * time.Hour)
+		insertGPSActivityWithTrack(t, db, userID, start, start.Add(20*time.Minute), 47.0+float64(i)*0.1, 11.0+float64(i)*0.1)
+		h.MaybeTriggerFusionQueueCompute(ctx, userID)
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Wait for the single debounced timer + background compute to complete.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		state, err := db.GetFusionCacheState(ctx, userID)
+		if err != nil {
+			t.Fatalf("GetFusionCacheState: %v", err)
+		}
+		if !state.Stale {
+			var running int
+			if err := db.Pool.QueryRow(ctx,
+				`SELECT count(*) FROM background_jobs WHERE user_id = $1 AND status = 'running'`,
+				userID,
+			).Scan(&running); err == nil && running == 0 {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	state, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("final GetFusionCacheState: %v", err)
+	}
+	if state.Stale {
+		t.Fatalf("cache still stale after debounced burst (inv=%d, comp=%d)", state.InvalidationSeq, state.ComputedSeq)
+	}
+	if jobs := countUserRows(t, db, "background_jobs", userID); jobs != 1 {
+		t.Fatalf("background_jobs created for 5-insert burst = %d, want exactly 1", jobs)
+	}
+}
+
+func TestRunFusionQueueCompute_NotifiesOnlyOnNewCandidates(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	h := &Handler{DB: db, FusionQueueDebounce: -1}
+	base := time.Date(2026, 6, 4, 10, 0, 0, 0, time.UTC)
+
+	// 1. Two non-overlapping activities far apart → 0 candidates, 0 notifications.
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(16*time.Minute), 47.0, 11.0)
+	insertGPSActivityWithTrack(t, db, userID, base.Add(3*time.Hour), base.Add(4*time.Hour), 47.0, 11.0)
+
+	state, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState: %v", err)
+	}
+	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
+	}
+	h.runFusionQueueCompute(ctx, jobID, userID, state.InvalidationSeq)
+
+	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
+		t.Fatalf("notifications after 0-candidate run = %d, want 0", notifs)
+	}
+
+	// 2. Add an overlapping duplicate recording of the first ride → 1 candidate, 1 fusion notification.
+	insertGPSActivityWithTrack(t, db, userID, base.Add(time.Minute), base.Add(16*time.Minute), 47.0, 11.0)
+
+	state, err = db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState (dup): %v", err)
+	}
+	jobID2, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded #2: created=%v err=%v", created, err)
+	}
+	h.runFusionQueueCompute(ctx, jobID2, userID, state.InvalidationSeq)
+
+	notifs, err := db.ListNotifications(ctx, userID, 10)
+	if err != nil {
+		t.Fatalf("ListNotifications: %v", err)
+	}
+	if len(notifs) != 1 {
+		t.Fatalf("notifications after new candidate = %d, want 1 (%+v)", len(notifs), notifs)
+	}
+	if notifs[0].Category != "fusion" {
+		t.Errorf("notification category = %q, want fusion", notifs[0].Category)
+	}
+	if gotKey, _ := notifs[0].Data["key"].(string); gotKey != "notifications.fusion.candidatesFound" {
+		t.Errorf("notification key = %q, want notifications.fusion.candidatesFound", gotKey)
+	}
+
+	// 3. Re-running with no new candidates must not emit a duplicate notification.
+	if err := db.InvalidateFusionCache(ctx, userID); err != nil {
+		t.Fatalf("InvalidateFusionCache: %v", err)
+	}
+	state, err = db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState #3: %v", err)
+	}
+	jobID3, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded #3: created=%v err=%v", created, err)
+	}
+	h.runFusionQueueCompute(ctx, jobID3, userID, state.InvalidationSeq)
+
+	if total := countUserRows(t, db, "notifications", userID); total != 1 {
+		t.Fatalf("notifications after repeat recompute = %d, want still 1", total)
+	}
+}
+
+func TestRunFusionQueueCompute_CancelledUsesDetachedCompletion(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	base := time.Date(2026, 6, 5, 10, 0, 0, 0, time.UTC)
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(30*time.Minute), 47.0, 11.0)
+	insertGPSActivityWithTrack(t, db, userID, base.Add(time.Minute), base.Add(30*time.Minute), 47.0, 11.0)
+
+	state, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState: %v", err)
+	}
+	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
+	}
+
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	h := &Handler{DB: db, FusionQueueDebounce: -1}
+	h.runFusionQueueCompute(cancelledCtx, jobID, userID, state.InvalidationSeq)
+
+	var status string
+	var errText *string
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT status, error FROM background_jobs WHERE id = $1`, jobID,
+	).Scan(&status, &errText); err != nil {
+		t.Fatalf("query cancelled job: %v", err)
+	}
+	if status != "failed" || errText == nil || *errText != "cancelled" {
+		t.Fatalf("cancelled job = (status=%q, error=%v), want ('failed', 'cancelled')", status, errText)
+	}
+	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
+		t.Fatalf("notifications after cancel = %d, want 0", notifs)
+	}
+	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListActiveBackgroundJobs: %v", err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("cancelled fusion_queue_compute visible in active jobs: %+v", active)
+	}
+}
+
+func TestRunFusionQueueCompute_DismissedPairExcludedFromCliqueIntegration(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	base := time.Date(2026, 6, 6, 10, 0, 0, 0, time.UTC)
+	actA := insertGPSActivityWithTrack(t, db, userID, base, base.Add(25*time.Minute), 47.0, 11.0)
+	actB := insertGPSActivityWithTrack(t, db, userID, base.Add(time.Minute), base.Add(25*time.Minute), 47.0, 11.0)
+	if actA > actB {
+		actA, actB = actB, actA
+	}
+
+	// Pre-seed the pair as dismissed before the job runs.
+	if _, err := db.Pool.Exec(ctx,
+		`INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent, dismissed_at)
+		 VALUES ($1, $2, $3, 95.0, NOW())`,
+		userID, actA, actB,
+	); err != nil {
+		t.Fatalf("seed dismissed candidate: %v", err)
+	}
+
+	state, err := db.GetFusionCacheState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetFusionCacheState: %v", err)
+	}
+	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
+	}
+
+	h := &Handler{DB: db, FusionQueueDebounce: -1}
+	h.runFusionQueueCompute(ctx, jobID, userID, state.InvalidationSeq)
+
+	groups, err := db.GetRecordingGroupsForUser(ctx, userID, 10, 0)
+	if err != nil {
+		t.Fatalf("GetRecordingGroupsForUser: %v", err)
+	}
+	if len(groups) != 0 {
+		t.Fatalf("recording groups created for dismissed pair = %d, want 0", len(groups))
+	}
+	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
+		t.Fatalf("notifications for dismissed pair = %d, want 0", notifs)
+	}
+}
+
+func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	cleanupUserJobsAndNotifs(t, db, userID)
+
+	base := time.Date(2026, 6, 7, 10, 0, 0, 0, time.UTC)
+	insertGPSActivityWithTrack(t, db, userID, base, base.Add(20*time.Minute), 47.0, 11.0)
+	insertGPSActivityWithTrack(t, db, userID, base.Add(2*time.Hour), base.Add(3*time.Hour), 47.5, 11.5)
+
+	future := time.Now().UTC().Add(5 * time.Second)
+	h := &Handler{DB: db, FusionQueueDebounce: 2 * time.Minute}
+	state := database.FusionCacheState{
+		Stale:           true,
+		InvalidationSeq: 2,
+		ComputedSeq:     0,
+		InvalidatedAt:   &future,
+		DBNow:           time.Now().UTC(),
+	}
+
+	started := h.triggerFusionQueueCompute(ctx, userID, state, false)
+	if started {
+		t.Fatal("triggerFusionQueueCompute with negative age (InvalidatedAt > DBNow) started immediately, want deferred")
+	}
+	h.StopPendingTimers()
+
+	// After StopPendingTimers, scheduling new timers must be ignored.
+	h.scheduleFusionQueueCompute(userID, 10*time.Millisecond)
+	h.fusionQueueMu.Lock()
+	remainingTimers := len(h.fusionQueueTimers)
+	h.fusionQueueMu.Unlock()
+	if remainingTimers != 0 {
+		t.Fatalf("fusionQueueTimers after StopPendingTimers = %d, want 0", remainingTimers)
+	}
+
+	// Verify shutdown.IsClosed() blocks new triggers and failInterruptedJob hides
+	// restart-interrupted fusion_queue_compute rows without notifying.
+	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil || !created {
+		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
+	}
+	h.failInterruptedJob(ctx, database.BackgroundJob{ID: jobID, JobType: "fusion_queue_compute"})
+	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	if err != nil {
+		t.Fatalf("ListActiveBackgroundJobs: %v", err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("interrupted fusion_queue_compute visible in active jobs: %+v", active)
+	}
+	if shutdown.IsClosed() {
+		t.Fatal("default shutdown manager unexpectedly closed")
+	}
+}
