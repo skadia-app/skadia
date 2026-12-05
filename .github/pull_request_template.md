@@ -14,10 +14,12 @@
 
 <!-- Required if any AI assistance was used to write any part of this diff.
 Reviewers use this to interpret the diff (verbose comments, scaffolding
-patterns, etc.), not to filter PRs. -->
+patterns, etc.), not to filter PRs. Name the tool AND the model that ran,
+e.g. "ExampleAgent CLI (Example Model 2.1)". End this description and each AI-assisted commit
+with one `Assisted-by: <Tool> (<Model>)` line per tool (see CONTRIBUTING.md). -->
 
 - [ ] No AI assistance used
-- [ ] AI agent used (tool: __________)
+- [ ] AI assistance used — tool and model: __________
 
 If you used an AI agent, confirm what YOU verified personally:
 
@@ -31,5 +33,6 @@ If you used an AI agent, confirm what YOU verified personally:
 
 - [ ] All bot-review comments resolved before requesting human review
 - [ ] CHANGELOG entry added (if user-facing)
-- [ ] Doc-Sync task completed (if part of an implementation plan)
+- [ ] Docs updated for changed setup steps, settings, or behaviour (README, `.env.example`)
 - [ ] CODEOWNERS for sensitive paths approved (if applicable)
+- [ ] Intended merge method stated (squash, merge commit, or rebase — see CONTRIBUTING.md)
