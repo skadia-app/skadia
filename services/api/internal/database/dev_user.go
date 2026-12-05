@@ -2,7 +2,9 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/mail"
 	"strings"
 )
 
@@ -221,22 +223,69 @@ func (db *DB) ReconcileDevAuthUser(ctx context.Context, devAuth bool) (DevUserRe
 	return result, nil
 }
 
-// ResolveBootstrapAdminIdentity derives a login-capable (email, username) pair
-// from BOOTSTRAP_ADMIN_USER. POST /auth/login looks up accounts by email, so
-// plain usernames receive a deterministic @localhost fallback while email inputs
-// derive their username from the local part.
-func ResolveBootstrapAdminIdentity(raw string) (email, username string) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", ""
+// ErrBootstrapAdminEmailRequired is returned when neither BOOTSTRAP_ADMIN_EMAIL
+// nor an email-shaped BOOTSTRAP_ADMIN_USER is configured. POST /auth/login looks
+// accounts up by email, so a bootstrap admin without a real address could never
+// sign in; no placeholder address is invented.
+var ErrBootstrapAdminEmailRequired = errors.New("BOOTSTRAP_ADMIN_EMAIL is required: the admin signs in with an email address")
+
+// ResolveBootstrapAdminIdentity derives the (email, username) pair for the
+// bootstrap admin from BOOTSTRAP_ADMIN_USER and BOOTSTRAP_ADMIN_EMAIL.
+//
+//   - rawEmail set: it is the login address; the username is rawUser, or a
+//     username derived from the email local part when rawUser is empty.
+//   - rawEmail empty and rawUser contains "@": rawUser is the login address and
+//     the username is derived from its local part (legacy single-variable form).
+//   - otherwise: ErrBootstrapAdminEmailRequired.
+//
+// Returns ("", "", nil) when both inputs are empty (bootstrap disabled). The
+// error never echoes the configured address, so it is safe to log.
+func ResolveBootstrapAdminIdentity(rawUser, rawEmail string) (email, username string, err error) {
+	user := strings.TrimSpace(rawUser)
+	email = strings.ToLower(strings.TrimSpace(rawEmail))
+	if user == "" && email == "" {
+		return "", "", nil
 	}
-	if at := strings.IndexByte(trimmed, '@'); at > 0 && at < len(trimmed)-1 {
-		email = strings.ToLower(trimmed)
-		local := strings.TrimSpace(trimmed[:at])
-		if local == "" {
-			local = "admin"
+	if email == "" {
+		if !strings.Contains(user, "@") {
+			return "", "", ErrBootstrapAdminEmailRequired
 		}
-		return email, local
+		email = strings.ToLower(user)
+		user = ""
 	}
-	return strings.ToLower(trimmed) + "@localhost", trimmed
+	addr, parseErr := mail.ParseAddress(email)
+	if parseErr != nil || addr.Address != email {
+		return "", "", errors.New("the configured bootstrap admin email is not a valid email address")
+	}
+	if user == "" {
+		user = bootstrapUsernameFromLocalPart(email[:strings.LastIndexByte(email, '@')])
+	}
+	return email, user, nil
+}
+
+// bootstrapUsernameFromLocalPart turns an email local part into a username
+// that passes auth.ValidateUsername: characters outside [A-Za-z0-9_] become
+// "_", leading underscores are dropped, the result is cut to 30 characters and
+// padded with "_" to the minimum length of 3. An empty result becomes "admin".
+func bootstrapUsernameFromLocalPart(local string) string {
+	var b strings.Builder
+	for _, r := range local {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	name := strings.TrimLeft(b.String(), "_")
+	if name == "" {
+		return "admin"
+	}
+	if len(name) > 30 {
+		name = name[:30]
+	}
+	for len(name) < 3 {
+		name += "_"
+	}
+	return name
 }

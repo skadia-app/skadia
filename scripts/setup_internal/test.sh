@@ -77,8 +77,10 @@ new_fixture() {
     cp "$ROOT/scripts/setup.sh" "$tmp/scripts/setup.sh"
     cp "$ROOT/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_temp.sh"
     cp "$ROOT/scripts/lib/secure_env.sh" "$tmp/scripts/lib/secure_env.sh"
+    cp "$ROOT/scripts/lib/runtime.sh" "$tmp/scripts/lib/runtime.sh"
+    cp "$ROOT/scripts/lib/secret_gen.sh" "$tmp/scripts/lib/secret_gen.sh"
     cp "$ROOT/.env.example" "$tmp/.env.example"
-    chmod +x "$tmp/scripts/setup.sh" "$tmp/scripts/lib/secure_temp.sh" "$tmp/scripts/lib/secure_env.sh"
+    chmod +x "$tmp/scripts/setup.sh" "$tmp/scripts/lib/"*.sh
 
     cat > "$tmp/bin/podman" <<'SH'
 #!/usr/bin/env bash
@@ -154,7 +156,7 @@ install_fake_smoke_runtime() {
 set -euo pipefail
 printf 'COMPOSE_PROJECT_NAME=%s SKADIA_DATA_ROOT=%s COMPOSE_FILE=%s\n' "${COMPOSE_PROJECT_NAME:-}" "${SKADIA_DATA_ROOT:-}" "${COMPOSE_FILE:-}" >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
 printf 'LIBRARY_HOST_PATH=%s SHADOW_FS_HOST_PATH=%s HOTFOLDER_HOST_PATH=%s IMPORT_DATA_HOST_PATH=%s OSM_HOST_PATH=%s ROUTING_HOST_PATH=%s DEM_HOST_PATH=%s TILES_HOST_PATH=%s EXPORTS_HOST_PATH=%s IMPORTS_HOST_PATH=%s ML_HOST_PATH=%s\n' "${LIBRARY_HOST_PATH:-}" "${SHADOW_FS_HOST_PATH:-}" "${HOTFOLDER_HOST_PATH:-}" "${IMPORT_DATA_HOST_PATH:-}" "${OSM_HOST_PATH:-}" "${ROUTING_HOST_PATH:-}" "${DEM_HOST_PATH:-}" "${TILES_HOST_PATH:-}" "${EXPORTS_HOST_PATH:-}" "${IMPORTS_HOST_PATH:-}" "${ML_HOST_PATH:-}" >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
-printf 'STORAGE_MODE=%s STORAGE_BACKEND=%s S3_ENDPOINT=%s S3_BUCKET=%s AWS_ACCESS_KEY_ID=%s GARAGE_ADMIN_TOKEN=%s COMPOSE_PROFILES=%s\n' "${STORAGE_MODE:-}" "${STORAGE_BACKEND:-}" "${S3_ENDPOINT:-}" "${S3_BUCKET:-}" "${AWS_ACCESS_KEY_ID:-}" "${GARAGE_ADMIN_TOKEN:-}" "${COMPOSE_PROFILES:-}" >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
+printf 'SKADIA_STORAGE_MODE=%s STORAGE_BACKEND=%s S3_ENDPOINT=%s S3_BUCKET=%s AWS_ACCESS_KEY_ID=%s GARAGE_ADMIN_TOKEN=%s COMPOSE_PROFILES=%s\n' "${SKADIA_STORAGE_MODE:-}" "${STORAGE_BACKEND:-}" "${S3_ENDPOINT:-}" "${S3_BUCKET:-}" "${AWS_ACCESS_KEY_ID:-}" "${GARAGE_ADMIN_TOKEN:-}" "${COMPOSE_PROFILES:-}" >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
 printf '%q ' "$@" >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
 printf '\n' >> "${SKADIA_TEST_COMMAND_LOG:-/dev/null}"
 case "$*" in
@@ -356,11 +358,14 @@ test_fresh_env_example_interactive_setup_prompts_for_install_decisions() {
     cp "$tmp/.env.example" "$tmp/.env"
     chmod 0600 "$tmp/.env"
 
-    run_setup_interactive_input "$tmp" $'\n\n\n\n\ny\nn\n\n\n'
+    # Answers: mode, DB storage type, deployment profile, ML (y), local LLM (n),
+    # storage backend, SMTP, admin account.
+    run_setup_interactive_input "$tmp" $'\n\n\ny\nn\n\n\n\n'
 
     assert_contains "Deployment mode:" "$tmp/out"
     assert_contains "Deployment profile:" "$tmp/out"
-    assert_contains "What storage backend do you want to use?" "$tmp/out"
+    assert_contains "Optional services for the Full profile:" "$tmp/out"
+    assert_contains "What storage backend do you want to use" "$tmp/out"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,ml"
     assert_not_contains "Deployment mode (compose-local) — already configured, skipping." "$tmp/out"
     assert_not_contains "Deployment profile (full) — already configured, skipping." "$tmp/out"
@@ -689,30 +694,25 @@ ENV
     [ ! -d "$tmp/data/garage/meta" ] || fail "core created local Garage meta dir"
 }
 
-test_compose_server_defaults_to_external_s3_when_storage_unset() {
+test_compose_server_defaults_to_local_storage_when_storage_unset() {
     local tmp
     tmp="$(new_fixture)"
     trap 'rm -rf "$tmp"' RETURN
     cat > "$tmp/.env" <<'ENV'
 SKADIA_DEPLOYMENT_MODE=compose-server
 DOMAIN=skadia.example.invalid
-S3_ENDPOINT=https://s3.example.invalid
-S3_ACCESS_KEY=external-key
-S3_SECRET_KEY=external-secret
-S3_BUCKET=external-library
-S3_BUCKET_EXPORTS=external-exports
-S3_BUCKET_IMPORTS=external-imports
-S3_REGION=external-region
 ENV
 
     run_setup "$tmp"
 
     assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_PROFILE" "full"
     assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml"
-    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
-    assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "local"
+    assert_env "$tmp/.env" "STORAGE_BACKEND" "local"
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "letsencrypt"
     assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,proxy"
     assert_contains "Ports 80, 443, 8080 are free." "$tmp/out"
+    assert_not_contains "External S3 is missing" "$tmp/out"
 }
 
 test_local_garage_generates_real_s3_credentials_and_profile() {
@@ -922,7 +922,9 @@ GARAGE_RPC_SECRET=existing-rpc
 GARAGE_ADMIN_TOKEN=existing-admin
 ENV
 
-    run_setup_interactive_input "$tmp" $'\n\n\n2\n\n\n\n\n\n' --reconfigure
+    # Answers: mode, DB storage type, profile, ML (n), local LLM (n), storage (2 = Garage),
+    # SMTP, registration, admin, Garage init now (n).
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n\n\n\nn\n' --reconfigure
 
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
@@ -958,7 +960,9 @@ GARAGE_RPC_SECRET=existing-rpc
 GARAGE_ADMIN_TOKEN=existing-admin
 ENV
 
-    run_setup_interactive_input "$tmp" $'\n\n\n2\n\n\n\n\n\n' --reconfigure
+    # Answers: mode, DB storage type, profile, ML (n), local LLM (n), storage (2 = Garage),
+    # SMTP, registration, admin, Garage init now (n).
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n2\n\n\n\nn\n' --reconfigure
 
     assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-local-garage"
     assert_env "$tmp/.env" "STORAGE_BACKEND" "s3"
@@ -1176,7 +1180,7 @@ test_smoke_does_not_inherit_external_storage_or_profile_env() {
 
     install_fake_smoke_runtime "$tmp"
 
-    STORAGE_MODE=s3-external \
+    SKADIA_STORAGE_MODE=s3-external \
         STORAGE_BACKEND=s3 \
         S3_ENDPOINT=https://object-store.example.invalid \
         S3_BUCKET=real-bucket \
@@ -1190,7 +1194,7 @@ test_smoke_does_not_inherit_external_storage_or_profile_env() {
     assert_command_log_not_contains "AWS_ACCESS_KEY_ID=real-access-key" "$tmp/commands.log"
     assert_command_log_not_contains "GARAGE_ADMIN_TOKEN=real-admin-token" "$tmp/commands.log"
     assert_command_log_not_contains "COMPOSE_PROFILES=ml,garage" "$tmp/commands.log"
-    assert_command_log_contains "STORAGE_MODE=local STORAGE_BACKEND=local" "$tmp/commands.log"
+    assert_command_log_contains "SKADIA_STORAGE_MODE=local STORAGE_BACKEND=local" "$tmp/commands.log"
     assert_command_log_contains "COMPOSE_PROFILES=" "$tmp/commands.log"
 }
 
@@ -1282,7 +1286,8 @@ test_static_install_defaults_are_compose_safe() {
     assert_contains 'APP_URL: ${APP_URL:-http://localhost:8080}' "$ROOT/docker-compose.yml"
     assert_contains 'FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}' "$ROOT/docker-compose.yml"
     assert_contains 'FRONTEND_STATIC_DIR: ${FRONTEND_STATIC_DIR:-/app/frontend}' "$ROOT/docker-compose.yml"
-    assert_contains '127.0.0.1:${SKADIA_APP_PORT:-8080}:8080' "$ROOT/docker-compose.yml"
+    assert_contains '${SKADIA_APP_BIND:-127.0.0.1}:${SKADIA_APP_PORT:-8080}:8080' "$ROOT/docker-compose.yml"
+    assert_contains 'SKADIA_APP_BIND=127.0.0.1' "$ROOT/.env.example"
     assert_contains 'profiles: ["proxy"]' "$ROOT/docker-compose.yml"
     assert_contains 'data/' "$ROOT/.dockerignore"
     assert_contains 'frontend/node_modules/' "$ROOT/.dockerignore"
@@ -1511,7 +1516,7 @@ SH
 test_setup_step_numbers_are_unique_and_ordered() {
     local steps
     steps="$(grep -o 'step "Step [0-9][0-9]*:' "$ROOT/scripts/setup.sh" | awk '{print $3}' | tr -d ':')"
-    [ "$steps" = "$(seq 0 17)" ] || fail "setup step sequence is: $(printf '%s' "$steps" | tr '\n' ' ')"
+    [ "$steps" = "$(seq 0 18)" ] || fail "setup step sequence is: $(printf '%s' "$steps" | tr '\n' ' ')"
 }
 
 install_windows_git_bash_stubs() {
@@ -1840,6 +1845,583 @@ SH
     rm -rf "$tmp6"
 }
 
+# Baseline .env for an already completed compose-local full install; interactive
+# runs against it only reach SMTP, registration (when unset), admin, and ports.
+write_completed_local_env() {
+    local file="$1"
+    cat > "$file" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-local
+SKADIA_DEPLOYMENT_PROFILE=full
+SKADIA_STORAGE_MODE=local
+STORAGE_BACKEND=local
+COMPOSE_PROFILES=full-local-data
+POSTGRES_RANDOM_PAGE_COST=1.1
+POSTGRES_EFFECTIVE_IO_CONCURRENCY=200
+POSTGRES_EFFECTIVE_CACHE_SIZE=4GB
+POSTGRES_MAINTENANCE_WORK_MEM=512MB
+POSTGRES_SHARED_BUFFERS=2GB
+POSTGRES_MEM_LIMIT=4g
+JWT_SECRET=existing-jwt
+OAUTH_ENCRYPTION_KEY=existing-oauth
+SKADIA_APP_PORT=8080
+ENV
+    chmod 0600 "$file"
+}
+
+test_aborted_first_run_reasks_install_decisions() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # First run is aborted after the deployment-mode answer (stdin ends).
+    if run_setup_interactive_input "$tmp" $'2\n'; then
+        fail "aborted setup run unexpectedly succeeded"
+    fi
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "incomplete"
+    assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
+    local jwt_before
+    jwt_before="$(grep '^JWT_SECRET=' "$tmp/.env" | cut -d= -f2-)"
+
+    # Answers: mode 1 (the default is now the aborted run's choice), DB storage
+    # type, profile, ML (default), local LLM (default), storage, SMTP,
+    # registration, admin.
+    run_setup_interactive_input "$tmp" $'1\n\n\n\n\n\n\n\n\n'
+
+    assert_contains "The previous setup run did not finish" "$tmp/out"
+    assert_contains "Deployment mode:" "$tmp/out"
+    assert_contains "Optional services for the Full profile:" "$tmp/out"
+    assert_contains "What storage backend do you want to use" "$tmp/out"
+    assert_contains "Registration mode:" "$tmp/out"
+    assert_not_contains "Deployment mode (compose-server) — already configured" "$tmp/out"
+    assert_not_contains "Deployment profile (full) — already configured" "$tmp/out"
+    assert_not_contains "Storage (local / backend local) — already configured" "$tmp/out"
+    assert_not_contains "Registration mode (invite) — already configured" "$tmp/out"
+    assert_not_contains "Storage backend changed" "$tmp/out"
+    assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_MODE" "compose-local"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,ml,llm"
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_env "$tmp/.env" "JWT_SECRET" "$jwt_before"
+}
+
+test_quiet_fresh_setup_marks_complete_without_optional_services() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+}
+
+test_interactive_admin_requires_email_and_valid_credentials() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+    # SMTP skip, admin create, invalid then valid username, invalid then valid
+    # email, too-short password, then matching valid password.
+    run_setup_interactive_input "$tmp" $'2\n1\nab\nadmin_one\nnot-an-email\nAdmin@example.org\nshort\nlongpassword1\nlongpassword1\n'
+
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_USER" "admin_one"
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_EMAIL" "admin@example.org"
+    assert_env "$tmp/.env" "BOOTSTRAP_ADMIN_PASSWORD" "longpassword1"
+    assert_contains "Invalid username" "$tmp/out"
+    assert_contains "Enter a valid email address" "$tmp/out"
+    assert_contains "Password must be at least 10 characters" "$tmp/out"
+    assert_contains "sign in with admin@example.org" "$tmp/out"
+    assert_contains "login with admin@example.org (username admin_one)" "$tmp/out"
+    [ "$(grep -c '^BOOTSTRAP_ADMIN_USER=' "$tmp/.env")" = "1" ] || fail "BOOTSTRAP_ADMIN_USER duplicated"
+}
+
+test_existing_bootstrap_user_without_email_warns() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+BOOTSTRAP_ADMIN_USER=admin
+BOOTSTRAP_ADMIN_PASSWORD=longpassword1
+ENV
+
+    run_setup "$tmp"
+
+    assert_contains "BOOTSTRAP_ADMIN_USER is set without BOOTSTRAP_ADMIN_EMAIL" "$tmp/out"
+    assert_contains "the API will refuse to start" "$tmp/out"
+    assert_contains "incomplete: BOOTSTRAP_ADMIN_EMAIL missing" "$tmp/out"
+}
+
+test_existing_install_explains_earlier_bootstrap_login() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/data/postgres/base"
+    cat > "$tmp/.env" <<'ENV'
+BOOTSTRAP_ADMIN_USER=admin
+POSTGRES_PASSWORD=existing-postgres-password
+ENV
+
+    run_setup "$tmp"
+
+    assert_contains "signs in with admin@localhost" "$tmp/out"
+    assert_not_contains "the API will refuse to start" "$tmp/out"
+}
+
+test_invalid_bootstrap_password_is_reported() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+BOOTSTRAP_ADMIN_USER=admin
+BOOTSTRAP_ADMIN_EMAIL=owner@example.org
+BOOTSTRAP_ADMIN_PASSWORD=short
+ENV
+
+    run_setup "$tmp"
+
+    assert_contains "Bootstrap admin settings are invalid: Password must be at least 10 characters." "$tmp/out"
+    assert_contains "invalid: fix BOOTSTRAP_ADMIN_* in .env" "$tmp/out"
+}
+
+test_env_value_and_admin_validation_helpers() {
+    local fn
+    fn="$(mktemp)"
+    trap 'rm -f "$fn"' RETURN
+    sed -n '/^ascii_matches() (/,/^)/p; /^byte_length() (/,/^)/p; /^env_value_safe() {/,/^}/p; /^admin_email_valid() {/,/^}/p; /^admin_username_valid() {/,/^}/p' "$ROOT/scripts/setup.sh" > "$fn"
+    (
+        # shellcheck disable=SC1090
+        source "$fn"
+        env_value_safe 'correct-horse-battery' || fail "safe value rejected"
+        for bad in 'pa$$word1234' 'abc #defghijk' "it's-a-secret" ' leading-space' 'back\slash12'; do
+            if env_value_safe "$bad"; then fail "unsafe value accepted: $bad"; fi
+        done
+        admin_email_valid 'jane.doe@example.org' || fail "valid email rejected"
+        for bad in 'a..b@example.org' 'a,b@example.org' 'admin@example.org.' 'admin@'; do
+            if admin_email_valid "$bad"; then fail "invalid email accepted: $bad"; fi
+        done
+        admin_username_valid 'admin_1' || fail "valid username rejected"
+        if LC_ALL=C.UTF-8 admin_username_valid $'\xc3\x84dmin'; then fail "non-ASCII username accepted"; fi
+    )
+}
+
+test_compose_server_upgrade_infers_lan_http() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+DOMAIN=skadia.example.invalid
+TRAEFIK_TLS_ENABLED=false
+COMPOSE_PROFILES=full-local-data,proxy
+ENV
+
+    run_setup "$tmp"
+
+    assert_contains "detected 'lan-http'" "$tmp/out"
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "lan-http"
+    assert_env "$tmp/.env" "TRAEFIK_TLS_ENABLED" "false"
+    assert_env "$tmp/.env" "APP_URL" "http://skadia.example.invalid"
+}
+
+test_quiet_tls_mode_from_environment() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+DOMAIN=skadia.example.invalid
+ENV
+
+    SKADIA_SERVER_TLS_MODE=external-proxy run_setup "$tmp"
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "external-proxy"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+}
+
+test_external_proxy_prompts_on_fresh_example_env() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # mode 2, access mode 3, domain, HTTPS no, bind, invalid CIDR, valid CIDR,
+    # then Enter for DB type, profile, ML, LLM, storage, SMTP, registration, admin.
+    run_setup_interactive_input "$tmp" $'2\n3\nproxy.example.invalid\nn\n0.0.0.0\n10.0.0.5/0\n10.0.0.5\n\n\nn\nn\n\n\n\n\n'
+
+    assert_env "$tmp/.env" "SKADIA_SERVER_TLS_MODE" "external-proxy"
+    assert_env "$tmp/.env" "SKADIA_APP_BIND" "0.0.0.0"
+    assert_env "$tmp/.env" "TRUSTED_PROXY_CIDRS" "10.0.0.5"
+    assert_env "$tmp/.env" "APP_URL" "http://proxy.example.invalid"
+    assert_contains "Enter IPs or CIDRs" "$tmp/out"
+    assert_contains "usually bypass host firewall rules" "$tmp/out"
+    assert_not_contains "The previous setup run did not finish" "$tmp/out"
+    assert_env "$tmp/.env" "SKADIA_SETUP_STATE" "complete"
+}
+
+test_quiet_garage_init_failure_exits_nonzero() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    printf 'exit 1\n' >> "$tmp/scripts/init-garage.sh"
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_STORAGE_MODE=s3-local-garage
+ENV
+
+    if run_setup_args "$tmp" --quiet --init-garage; then
+        fail "quiet setup ignored a failed Garage initialization"
+    fi
+    assert_contains "Garage initialization failed" "$tmp/out"
+}
+
+test_open_registration_without_smtp_offers_approval_mode() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+
+    # SMTP skip, registration open (2), accept switch to approval (Enter), admin skip.
+    run_setup_interactive_input "$tmp" $'2\n2\n\n\n'
+
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "approval"
+    assert_contains "Open registration sends verification emails, but SMTP is not configured." "$tmp/out"
+}
+
+test_quiet_open_registration_without_smtp_warns() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+REGISTRATION_MODE=open
+ENV
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "REGISTRATION_MODE" "open"
+    assert_contains "REGISTRATION_MODE=open without SMTP" "$tmp/out"
+}
+
+test_compose_server_lan_http_mode_uses_plain_http_proxy() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/traefik/dynamic"
+    printf '%s\n' '# Generated by scripts/setup.sh. The setup script may replace or remove this file.' > "$tmp/traefik/dynamic/redirect.yml"
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=lan-http
+DOMAIN=192.168.1.20
+ENV
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "APP_URL" "http://192.168.1.20"
+    assert_env "$tmp/.env" "FRONTEND_URL" "http://192.168.1.20"
+    assert_env "$tmp/.env" "TRAEFIK_ENTRYPOINT" "web"
+    assert_env "$tmp/.env" "TRAEFIK_TLS_ENABLED" "false"
+    assert_env "$tmp/.env" "TRAEFIK_CERTRESOLVER" ""
+    assert_env "$tmp/.env" "SKADIA_APP_BIND" "127.0.0.1"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,proxy"
+    [ ! -f "$tmp/traefik/dynamic/redirect.yml" ] || fail "lan-http kept the HTTPS redirect"
+    assert_contains "Ports 80, 8080 are free." "$tmp/out"
+    assert_contains "Plain HTTP" "$tmp/out"
+}
+
+test_compose_server_external_proxy_mode_disables_bundled_proxy() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=external-proxy
+DOMAIN=skadia.example.invalid
+SKADIA_APP_BIND=0.0.0.0
+TRUSTED_PROXY_CIDRS=10.0.0.5
+COMPOSE_PROFILES=full-local-data,proxy
+ENV
+
+    run_setup "$tmp"
+
+    assert_env "$tmp/.env" "APP_URL" "https://skadia.example.invalid"
+    assert_env "$tmp/.env" "SKADIA_APP_BIND" "0.0.0.0"
+    assert_env "$tmp/.env" "TRUSTED_PROXY_CIDRS" "10.0.0.5"
+    assert_env "$tmp/.env" "TRAEFIK_TLS_ENABLED" "false"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+    assert_contains "Ports 8080 are free." "$tmp/out"
+}
+
+test_compose_server_rejects_unknown_tls_mode() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_DEPLOYMENT_MODE=compose-server
+SKADIA_SERVER_TLS_MODE=selfsigned
+DOMAIN=skadia.example.invalid
+ENV
+
+    if run_setup "$tmp"; then
+        fail "setup accepted an unknown SKADIA_SERVER_TLS_MODE"
+    fi
+    assert_contains "SKADIA_SERVER_TLS_MODE must be letsencrypt, lan-http, or external-proxy" "$tmp/out"
+}
+
+test_compose_override_requires_opt_in_and_is_added_to_compose_file() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'services: {}\n' > "$tmp/docker-compose.override.yml"
+
+    if run_setup "$tmp"; then
+        fail "setup accepted an override file without opt-in"
+    fi
+    assert_contains "docker-compose.override.yml is present but not enabled." "$tmp/out"
+
+    SKADIA_ALLOW_COMPOSE_OVERRIDE=true run_setup "$tmp"
+    assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml:docker-compose.override.yml"
+    assert_env "$tmp/.env" "COMPOSE_PATH_SEPARATOR" ":"
+
+    # Later runs keep the deliberate opt-in without the environment flag.
+    run_setup "$tmp"
+    assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml:docker-compose.override.yml"
+
+    # Removing the override file falls back to the base file.
+    rm -f "$tmp/docker-compose.override.yml"
+    run_setup "$tmp"
+    assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml"
+}
+
+test_secure_env_set_does_not_duplicate_commented_keys() {
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf '# COMPOSE_PROFILES=full-local-data,ml,llm\nCOMPOSE_PROFILES=full-local-data\n' > "$tmp/active.env"
+    printf '# FOO=first-example\n# FOO=second-example\n' > "$tmp/commented.env"
+    chmod 0600 "$tmp/active.env" "$tmp/commented.env"
+    (
+        # shellcheck source=scripts/lib/secure_env.sh
+        source "$ROOT/scripts/lib/secure_env.sh"
+        secure_env_set "$tmp/active.env" "COMPOSE_PROFILES" "full-local-data,s3" true
+        secure_env_set "$tmp/commented.env" "FOO" "bar" true
+    )
+
+    [ "$(grep -c '^COMPOSE_PROFILES=' "$tmp/active.env")" = "1" ] || fail "active key duplicated"
+    assert_env "$tmp/active.env" "COMPOSE_PROFILES" "full-local-data,s3"
+    assert_contains "# COMPOSE_PROFILES=full-local-data,ml,llm" "$tmp/active.env"
+    [ "$(grep -c '^FOO=' "$tmp/commented.env")" = "1" ] || fail "commented key activated more than once"
+    assert_contains "# FOO=second-example" "$tmp/commented.env"
+}
+
+test_secure_env_set_collapses_duplicates_and_keeps_crlf() {
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'A=1\r\nKEY=old\r\nB=2\r\nKEY=older\r\n' > "$tmp/crlf.env"
+    chmod 0600 "$tmp/crlf.env"
+    (
+        # shellcheck source=scripts/lib/secure_env.sh
+        source "$ROOT/scripts/lib/secure_env.sh"
+        secure_env_set "$tmp/crlf.env" "KEY" "new" true
+    )
+
+    [ "$(grep -c '^KEY=' "$tmp/crlf.env")" = "1" ] || fail "duplicate active keys were kept"
+    [ "$(grep -c $'\r$' "$tmp/crlf.env")" = "3" ] || fail "CRLF line endings were not kept"
+    grep -q $'^KEY=new\r$' "$tmp/crlf.env" || fail "KEY was not replaced"
+}
+
+new_compose_fixture() {
+    local tmp
+    tmp="$(mktemp -d)"
+    mkdir -p "$tmp/scripts/lib" "$tmp/bin"
+    cp "$ROOT/scripts/compose.sh" "$tmp/scripts/compose.sh"
+    cp "$ROOT/scripts/lib/"*.sh "$tmp/scripts/lib/"
+    chmod +x "$tmp/scripts/compose.sh"
+    for runtime in podman docker; do
+        cat > "$tmp/bin/$runtime" <<SH
+#!/usr/bin/env bash
+printf '$runtime MSYS_NO_PATHCONV=%s %s\n' "\${MSYS_NO_PATHCONV:-}" "\$*" >> "\$SKADIA_TEST_COMMAND_LOG"
+exit 0
+SH
+        chmod +x "$tmp/bin/$runtime"
+    done
+    printf '%s\n' "$tmp"
+}
+
+test_compose_wrapper_uses_configured_runtime_and_path_guard() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" exec -T postgres true
+
+    assert_command_log_contains "podman MSYS_NO_PATHCONV=1 compose exec -T postgres true" "$tmp/commands.log"
+    assert_command_log_not_contains "docker MSYS_NO_PATHCONV" "$tmp/commands.log"
+}
+
+test_compose_wrapper_auto_runtime_matches_setup_order() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=auto\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" ps
+
+    assert_command_log_contains "docker MSYS_NO_PATHCONV= compose ps" "$tmp/commands.log"
+}
+
+test_compose_wrapper_parses_subcommand() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    # Words such as "up" inside exec arguments are not a start command.
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" exec api sh -c 'echo up'
+    assert_command_log_contains "compose exec api sh -c echo up" "$tmp/commands.log"
+
+    # Global options before the subcommand are skipped; restart also needs .env.
+    for args in "--profile s3 up -d" "-f docker-compose.yml restart api"; do
+        # shellcheck disable=SC2086
+        if SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" $args > "$tmp/out" 2>&1; then
+            fail "compose.sh ran '$args' without .env"
+        fi
+        assert_contains "Run ./scripts/setup.sh first" "$tmp/out"
+    done
+
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\nSKADIA_SETUP_STATE=incomplete\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+    SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d > "$tmp/out" 2>&1
+    assert_contains "setup has not finished" "$tmp/out"
+}
+
+test_compose_wrapper_reports_missing_runtime() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    rm -f "$tmp/bin/docker"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/podman"
+    chmod +x "$tmp/bin/podman"
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\n' > "$tmp/.env"
+    chmod 0600 "$tmp/.env"
+
+    if SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:/usr/bin:/bin" "$tmp/scripts/compose.sh" ps > "$tmp/out" 2>&1; then
+        fail "compose.sh succeeded without a compose plugin"
+    fi
+    assert_contains "'podman compose' is not available" "$tmp/out"
+}
+
+test_compose_wrapper_refuses_to_start_without_env() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    if SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" "$tmp/scripts/compose.sh" up -d --build > "$tmp/out" 2>&1; then
+        fail "compose.sh started services without .env"
+    fi
+    assert_contains "Run ./scripts/setup.sh first" "$tmp/out"
+    [ ! -f "$tmp/.env" ] || fail "compose.sh created a partial .env"
+}
+
+test_compose_wrapper_refreshes_build_metadata_with_private_env() {
+    local tmp
+    tmp="$(new_compose_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    printf 'SKADIA_CONTAINER_RUNTIME=podman\n# SKADIA_BUILD_TIME=unknown\n' > "$tmp/.env"
+    chmod 0644 "$tmp/.env"
+
+    (cd "$tmp" && SKADIA_TEST_COMMAND_LOG="$tmp/commands.log" PATH="$tmp/bin:$PATH" ./scripts/compose.sh up -d --build)
+
+    assert_env_matches "$tmp/.env" "SKADIA_BUILD_TIME" '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+    [ "$(grep -c 'SKADIA_BUILD_TIME=' "$tmp/.env")" = "1" ] || fail "SKADIA_BUILD_TIME duplicated"
+    assert_file_mode "$tmp/.env" "600"
+}
+
+install_fake_init_garage() {
+    local tmp="$1"
+    cat > "$tmp/scripts/init-garage.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'init-garage runtime=%s args=%s\n' "${SKADIA_CONTAINER_RUNTIME:-}" "$*" >> "$SKADIA_TEST_COMMAND_LOG"
+SH
+    chmod +x "$tmp/scripts/init-garage.sh"
+    mkdir -p "$tmp/garage"
+    cat > "$tmp/garage/garage.toml.template" <<'TOML'
+rpc_secret = "${GARAGE_RPC_SECRET}"
+admin_token = "${GARAGE_ADMIN_TOKEN}"
+TOML
+}
+
+test_quiet_local_garage_runs_init_only_with_flag() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    cat > "$tmp/.env" <<'ENV'
+SKADIA_STORAGE_MODE=s3-local-garage
+ENV
+
+    run_setup "$tmp"
+    assert_command_log_not_contains "init-garage" "$tmp/commands.log"
+    assert_contains "2. Initialize Garage: ./scripts/init-garage.sh --start" "$tmp/out"
+
+    run_setup_args "$tmp" --quiet --init-garage
+    assert_command_log_contains "init-garage runtime=podman args=--start" "$tmp/commands.log"
+    assert_contains "Garage initialized." "$tmp/out"
+    assert_not_contains "Initialize Garage:" "$tmp/out"
+}
+
+test_interactive_local_garage_offers_init() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    install_fake_init_garage "$tmp"
+    write_completed_local_env "$tmp/.env"
+    sed -i 's/^SKADIA_STORAGE_MODE=local$/SKADIA_STORAGE_MODE=s3-local-garage/; s/^STORAGE_BACKEND=local$/STORAGE_BACKEND=s3/' "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+    # SMTP skip, admin skip, Garage init now (Enter = yes).
+    run_setup_interactive_input "$tmp" $'2\n2\n\n'
+
+    assert_command_log_contains "init-garage runtime=podman args=--start" "$tmp/commands.log"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data,s3"
+}
+
+test_external_s3_interactive_prompts_for_settings() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    write_completed_local_env "$tmp/.env"
+    printf 'REGISTRATION_MODE=invite\n' >> "$tmp/.env"
+
+    # Reconfigure: mode, DB type, profile, ML n, LLM n, storage 3 (external),
+    # endpoint, region, bucket, exports, imports, path style, access key, secret,
+    # SMTP skip, registration, admin skip.
+    run_setup_interactive_input "$tmp" $'\n\n\nn\nn\n3\nhttps://s3.example.invalid\neu-test-1\n\n\n\n\naccess-id\nsecret-value\n2\n\n2\n' --reconfigure
+
+    assert_env "$tmp/.env" "SKADIA_STORAGE_MODE" "s3-external"
+    assert_env "$tmp/.env" "S3_ENDPOINT" "https://s3.example.invalid"
+    assert_env "$tmp/.env" "S3_REGION" "eu-test-1"
+    assert_env "$tmp/.env" "S3_BUCKET" "skadia-originals"
+    assert_env "$tmp/.env" "S3_BUCKET_EXPORTS" "skadia-exports"
+    assert_env "$tmp/.env" "S3_FORCE_PATH_STYLE" "true"
+    assert_env "$tmp/.env" "S3_ACCESS_KEY" "access-id"
+    assert_env "$tmp/.env" "S3_SECRET_KEY" "secret-value"
+    assert_env "$tmp/.env" "COMPOSE_PROFILES" "full-local-data"
+    assert_not_contains "External S3 requires" "$tmp/out"
+}
+
+test_ml_prompt_no_longer_claims_s3_requirement() {
+    assert_not_contains "photo embeddings require S3" "$ROOT/scripts/setup.sh"
+    assert_contains '"CMD", "ollama", "list"' "$ROOT/docker-compose.yml"
+    assert_contains "/health/liveliness" "$ROOT/docker-compose.yml"
+    assert_not_contains '"curl", "-sf", "http://localhost:11434/api/tags"' "$ROOT/docker-compose.yml"
+    assert_not_contains '"curl", "-sf", "http://localhost:4000/health"' "$ROOT/docker-compose.yml"
+    assert_contains 'BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}' "$ROOT/docker-compose.yml"
+    assert_not_contains "kubernetes-deployment.md" "$ROOT/scripts/setup.sh"
+    assert_not_contains "howto-storage-backend-migration.md" "$ROOT/scripts/setup.sh"
+}
+
 test_kubernetes_target_exits_before_compose_state_mutation
 test_env_file_is_created_private
 test_secure_temp_helper_contract_exists
@@ -1867,7 +2449,7 @@ test_core_strips_setup_managed_optional_profiles
 test_full_backfills_legacy_profile_states
 test_external_s3_full_backfills_full_local_data_without_garage_profile
 test_core_rejects_existing_s3_storage_in_quiet_mode
-test_compose_server_defaults_to_external_s3_when_storage_unset
+test_compose_server_defaults_to_local_storage_when_storage_unset
 test_local_garage_generates_real_s3_credentials_and_profile
 test_external_s3_does_not_enable_local_garage_profile
 test_external_s3_quiet_requires_required_settings
@@ -1913,5 +2495,34 @@ test_interactive_port_collision_offers_fallback_and_updates_urls
 test_quiet_port_collision_warns_without_changing_port
 test_rerun_preserves_custom_app_port_in_compose_local_urls
 test_windows_netstat_port_check_is_locale_independent
+test_aborted_first_run_reasks_install_decisions
+test_quiet_fresh_setup_marks_complete_without_optional_services
+test_interactive_admin_requires_email_and_valid_credentials
+test_existing_bootstrap_user_without_email_warns
+test_existing_install_explains_earlier_bootstrap_login
+test_invalid_bootstrap_password_is_reported
+test_env_value_and_admin_validation_helpers
+test_compose_server_upgrade_infers_lan_http
+test_quiet_tls_mode_from_environment
+test_external_proxy_prompts_on_fresh_example_env
+test_quiet_garage_init_failure_exits_nonzero
+test_open_registration_without_smtp_offers_approval_mode
+test_quiet_open_registration_without_smtp_warns
+test_compose_server_lan_http_mode_uses_plain_http_proxy
+test_compose_server_external_proxy_mode_disables_bundled_proxy
+test_compose_server_rejects_unknown_tls_mode
+test_compose_override_requires_opt_in_and_is_added_to_compose_file
+test_secure_env_set_does_not_duplicate_commented_keys
+test_secure_env_set_collapses_duplicates_and_keeps_crlf
+test_compose_wrapper_uses_configured_runtime_and_path_guard
+test_compose_wrapper_auto_runtime_matches_setup_order
+test_compose_wrapper_parses_subcommand
+test_compose_wrapper_reports_missing_runtime
+test_compose_wrapper_refuses_to_start_without_env
+test_compose_wrapper_refreshes_build_metadata_with_private_env
+test_quiet_local_garage_runs_init_only_with_flag
+test_interactive_local_garage_offers_init
+test_external_s3_interactive_prompts_for_settings
+test_ml_prompt_no_longer_claims_s3_requirement
 
 echo "setup internal tests passed"

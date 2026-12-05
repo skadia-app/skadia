@@ -5,15 +5,21 @@
 # Usage: ./scripts/dem-download-all-regions.sh
 #
 # Downloads GeoTIFFs from AWS Open Data, converts to SRTMHGT format (.hgt).
-# HGT files are placed in ./data/dem/glo30/ for direct use by the tile builder.
+# HGT files are placed in <DEM directory>/glo30/ for direct use by the tile builder
+# (DEM_HOST_PATH, or ${SKADIA_DATA_ROOT:-./data}/dem, from the environment or .env).
 # Skips already-existing HGT files.
 #
 # Requirements: curl, gdal_translate
 
 set -euo pipefail
 
-HGT_DIR="./data/dem/glo30"
-TIF_DIR="./data/dem/glo30_tiles"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/dem_paths.sh
+source "$PROJECT_ROOT/scripts/lib/dem_paths.sh"
+DEM_DIR="$(skadia_dem_host_dir "$PROJECT_ROOT")"
+
+HGT_DIR="$DEM_DIR/glo30"
+TIF_DIR="$DEM_DIR/glo30_tiles"
 mkdir -p "$HGT_DIR" "$TIF_DIR"
 
 BASE_URL="https://copernicus-dem-30m.s3.eu-central-1.amazonaws.com"

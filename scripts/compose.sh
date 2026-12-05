@@ -4,37 +4,20 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT_DIR"
 
+# shellcheck source=scripts/lib/secure_env.sh
+source "$ROOT_DIR/scripts/lib/secure_env.sh"
+# shellcheck source=scripts/lib/runtime.sh
+source "$ROOT_DIR/scripts/lib/runtime.sh"
+
 ENV_FILE="${SKADIA_ENV_FILE:-.env}"
 
 env_get_file() {
-    local key="$1"
-    [ -f "$ENV_FILE" ] || return 1
-    awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); print; found=1 } END { exit found ? 0 : 1 }' "$ENV_FILE"
+    [ -f "$ENV_FILE" ] || return 0
+    secure_env_get "$ENV_FILE" "$1"
 }
 
 env_set_file() {
-    local key="$1"
-    local value="$2"
-    local tmp
-    tmp="$(mktemp "${TMPDIR:-/tmp}/skadia-env.XXXXXX")"
-    chmod 600 "$tmp"
-    if [ -f "$ENV_FILE" ]; then
-        awk -v key="$key" -v value="$value" '
-            BEGIN { done=0 }
-            $0 ~ "^" key "=" {
-                print key "=" value
-                done=1
-                next
-            }
-            { print }
-            END {
-                if (!done) print key "=" value
-            }
-        ' "$ENV_FILE" > "$tmp"
-    else
-        printf '%s=%s\n' "$key" "$value" > "$tmp"
-    fi
-    mv "$tmp" "$ENV_FILE"
+    secure_env_set "$ENV_FILE" "$1" "$2" "false"
 }
 
 refresh_build_metadata() {
@@ -48,10 +31,30 @@ refresh_build_metadata() {
     env_set_file SKADIA_BUILD_TIME "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 
+# compose_subcommand ARGS... — prints the first compose subcommand, skipping
+# global options and their values (for example "-f file --profile s3 up").
+compose_subcommand() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -f|--file|-p|--project-name|--profile|--env-file|--project-directory|--ansi|--progress|--parallel)
+                [ "$#" -ge 2 ] || return 0
+                shift 2
+                ;;
+            -*) shift ;;
+            *)
+                printf '%s\n' "$1"
+                return 0
+                ;;
+        esac
+    done
+}
+
+SUBCOMMAND="$(compose_subcommand "$@")"
+
 needs_build_metadata_refresh() {
-    case " $* " in
-        *" build "*) return 0 ;;
-        *" up "*) ;;
+    case "$SUBCOMMAND" in
+        build) return 0 ;;
+        up) ;;
         *) return 1 ;;
     esac
     for arg in "$@"; do
@@ -62,23 +65,47 @@ needs_build_metadata_refresh() {
     return 1
 }
 
-runtime="${SKADIA_CONTAINER_RUNTIME:-}"
-if [ -z "$runtime" ] || [ "$runtime" = "auto" ]; then
-    runtime="$(env_get_file SKADIA_CONTAINER_RUNTIME 2>/dev/null || true)"
-fi
-if [ -z "$runtime" ] || [ "$runtime" = "auto" ]; then
-    if command -v podman >/dev/null 2>&1; then
-        runtime="podman"
-    elif command -v docker >/dev/null 2>&1; then
-        runtime="docker"
-    else
-        echo "Neither podman nor docker was found in PATH." >&2
-        exit 127
+starts_or_builds_services() {
+    case "$SUBCOMMAND" in
+        up|build|run|create|start|restart|watch) return 0 ;;
+    esac
+    return 1
+}
+
+if starts_or_builds_services; then
+    if [ ! -f "$ENV_FILE" ]; then
+        echo "ERROR: $ENV_FILE not found. Run ./scripts/setup.sh first." >&2
+        exit 1
     fi
+    if [ "$(env_get_file SKADIA_SETUP_STATE)" = "incomplete" ]; then
+        echo "WARNING: setup has not finished for $ENV_FILE. Run ./scripts/setup.sh to complete it." >&2
+    fi
+fi
+
+requested="${SKADIA_CONTAINER_RUNTIME:-}"
+if [ -z "$requested" ] || [ "$requested" = "auto" ]; then
+    requested="$(env_get_file SKADIA_CONTAINER_RUNTIME)"
+fi
+if ! runtime="$(skadia_resolve_runtime "${requested:-auto}" "$(env_get_file DOCKER_SOCKET)")"; then
+    echo "ERROR: SKADIA_CONTAINER_RUNTIME must be auto, docker, or podman; got '$requested'." >&2
+    exit 1
+fi
+if [ -z "$runtime" ]; then
+    echo "ERROR: $(skadia_runtime_unavailable_message "${requested:-auto}")" >&2
+    exit 127
 fi
 
 if needs_build_metadata_refresh "$@"; then
     refresh_build_metadata
 fi
 
+# exec and run pass container-side paths (for example /garage) that Git Bash /
+# MSYS2 would rewrite into Windows paths. Other subcommands keep the normal
+# conversion so host paths such as -f /c/... still resolve.
+case "$SUBCOMMAND" in
+    exec|run)
+        export MSYS_NO_PATHCONV=1
+        export MSYS2_ARG_CONV_EXCL='*'
+        ;;
+esac
 exec "$runtime" compose "$@"
