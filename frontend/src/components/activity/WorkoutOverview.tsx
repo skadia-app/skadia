@@ -4,14 +4,22 @@ import { fmtDuration } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 const INTENSITY_COLORS: Record<number, string> = {
-  0: 'bg-orange-400', 1: 'bg-green-400', 2: 'bg-green-300', 3: 'bg-blue-400',
+  0: 'bg-orange-400',
+  1: 'bg-green-400',
+  2: 'bg-green-300',
+  3: 'bg-blue-400',
 }
 
 const INTENSITY_LABEL_KEYS: Record<number, string> = {
-  0: 'interval', 1: 'warmup', 2: 'cooldown', 3: 'rest',
+  0: 'interval',
+  1: 'warmup',
+  2: 'cooldown',
+  3: 'rest',
 }
 
-interface Props { workout: Workout }
+interface Props {
+  workout: Workout
+}
 
 function isRepeatStep(durationType?: number): boolean {
   return durationType != null && durationType >= 14 && durationType <= 19
@@ -37,14 +45,15 @@ export function WorkoutOverview({ workout }: Props) {
   if (totalWeight === 0) return null
 
   const repeatTargets = new Set(
-    workout.steps.filter(s => isRepeatStep(s.duration_type)).map(s => s.duration_value ?? -1)
+    workout.steps.filter(s => isRepeatStep(s.duration_type)).map(s => s.duration_value ?? -1),
   )
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
         <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
-          {t('activityDetail.workout.title')}{workout.name ? `: ${workout.name}` : ''}
+          {t('activityDetail.workout.title')}
+          {workout.name ? `: ${workout.name}` : ''}
         </h3>
       </div>
       <div className="px-4 py-3">
@@ -56,11 +65,12 @@ export function WorkoutOverview({ workout }: Props) {
             const color = INTENSITY_COLORS[step.intensity ?? 0] ?? 'bg-neutral-400'
             const intensityKey = INTENSITY_LABEL_KEYS[step.intensity ?? 0]
             const label = step.step_name ?? (intensityKey ? t(`activityDetail.workout.intensity.${intensityKey}`) : '')
-            const dur = isTimeBasedStep(step.duration_type) && step.duration_value != null
-              ? fmtDuration(step.duration_value / 1000, 'short')
-              : step.duration_type === 1 && step.duration_value != null
-                ? formatDistance(step.duration_value)
-                : ''
+            const dur =
+              isTimeBasedStep(step.duration_type) && step.duration_value != null
+                ? fmtDuration(step.duration_value / 1000, 'short')
+                : step.duration_type === 1 && step.duration_value != null
+                  ? formatDistance(step.duration_value)
+                  : ''
             const isLoopStart = repeatTargets.has(step.message_index)
 
             return (
@@ -73,7 +83,10 @@ export function WorkoutOverview({ workout }: Props) {
                 {pct > 8 && <span className="font-medium truncate px-1">{label}</span>}
                 {pct > 12 && dur && <span className="opacity-80">{dur}</span>}
                 {isLoopStart && (
-                  <div className="absolute -bottom-0.5 left-0 right-0 h-1 bg-white/50 rounded-full" title={t('activityDetail.workout.repeatFromHere')} />
+                  <div
+                    className="absolute -bottom-0.5 left-0 right-0 h-1 bg-white/50 rounded-full"
+                    title={t('activityDetail.workout.repeatFromHere')}
+                  />
                 )}
               </div>
             )

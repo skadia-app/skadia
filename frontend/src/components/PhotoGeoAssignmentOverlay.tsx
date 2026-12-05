@@ -79,12 +79,12 @@ export default function PhotoGeoAssignmentOverlay({
   // Sync styleKey to DB reality: if the persisted key is no longer in base
   // (admin disabled it), fall back to base[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find((l) => l.key === styleKey)) {
+    if (base.length > 0 && !base.find(l => l.key === styleKey)) {
       setStyleKey(base[0].key)
     }
   }, [base, styleKey])
 
-  const selectedLayer = base.find((l) => l.key === styleKey) ?? base[0]
+  const selectedLayer = base.find(l => l.key === styleKey) ?? base[0]
   const [pending, setPending] = useState<ActivityPhoto[]>(unpositionedPhotos)
   const [assigned, setAssigned] = useState<PositionedPhoto[]>(positionedPhotos)
 
@@ -119,7 +119,7 @@ export default function PhotoGeoAssignmentOverlay({
         }
       } else {
         // Reposition: update state + move existing marker
-        setAssigned(prev => prev.map(a => a.id === photo.id ? { ...a, lat, lng } : a))
+        setAssigned(prev => prev.map(a => (a.id === photo.id ? { ...a, lat, lng } : a)))
         markersRef.current.get(photo.id)?.setLngLat([lng, lat])
       }
       queryClient.invalidateQueries({ queryKey: ['activity-photos', activityId] })
@@ -345,9 +345,7 @@ export default function PhotoGeoAssignmentOverlay({
     if (!photoId) return
 
     // Accept both unpositioned (from pending) and already-positioned (reposition)
-    const photo =
-      pending.find(p => p.id === photoId) ??
-      assigned.find(a => a.id === photoId)
+    const photo = pending.find(p => p.id === photoId) ?? assigned.find(a => a.id === photoId)
     if (!photo) return
     const isReposition = assigned.some(a => a.id === photoId)
 
@@ -374,9 +372,7 @@ export default function PhotoGeoAssignmentOverlay({
       {/* Header bar */}
       <div className="flex items-center justify-between px-4 py-2 bg-neutral-900 border-b border-neutral-800 shrink-0">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-medium text-neutral-100">
-            {t('photoGeoAssignment.title')}
-          </span>
+          <span className="text-sm font-medium text-neutral-100">{t('photoGeoAssignment.title')}</span>
           {pending.length > 0 && (
             <span className="text-xs text-neutral-400">
               {t('photoGeoAssignment.pendingCount', { count: pending.length })}
@@ -427,7 +423,7 @@ export default function PhotoGeoAssignmentOverlay({
           >
             {/* Map style toggle */}
             <div className="absolute top-2 left-2 z-10 flex rounded-lg overflow-hidden shadow-lg">
-              {base.map((l) => (
+              {base.map(l => (
                 <button
                   key={l.key}
                   onClick={() => setStyleKey(l.key)}
@@ -455,7 +451,6 @@ export default function PhotoGeoAssignmentOverlay({
 
         {/* Sidebar */}
         <div className="w-56 shrink-0 flex flex-col border-l border-neutral-800 bg-neutral-900 overflow-y-auto">
-
           {/* "Ohne Position" section */}
           <div className="px-3 pt-3 pb-2 text-xs font-medium text-neutral-400 uppercase tracking-wider shrink-0">
             {t('photoGeoAssignment.unpositioned')}
@@ -464,7 +459,11 @@ export default function PhotoGeoAssignmentOverlay({
           {pending.length === 0 ? (
             <div className="flex items-center gap-2 px-3 py-2">
               <svg className="w-4 h-4 text-green-500 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                <path
+                  fillRule="evenodd"
+                  d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                  clipRule="evenodd"
+                />
               </svg>
               <span className="text-xs text-neutral-400">{t('photoGeoAssignment.allPositioned')}</span>
             </div>
@@ -531,9 +530,11 @@ function SidebarTile({ photo, positioned, saving, onDragStart, onDragEnd }: Side
           ? 'border-green-700/50 hover:border-green-500/70 opacity-80 hover:opacity-100'
           : 'border-neutral-700 hover:border-accent-DEFAULT'
       }`}
-      title={positioned
-        ? t('photoGeoAssignment.dragToMoveTitle', { filename: photo.original_filename })
-        : t('photoGeoAssignment.dragToAssignTitle', { filename: photo.original_filename })}
+      title={
+        positioned
+          ? t('photoGeoAssignment.dragToMoveTitle', { filename: photo.original_filename })
+          : t('photoGeoAssignment.dragToAssignTitle', { filename: photo.original_filename })
+      }
     >
       <AuthenticatedImage
         src={photo.thumb_url}
@@ -554,7 +555,11 @@ function SidebarTile({ photo, positioned, saving, onDragStart, onDragEnd }: Side
       {positioned && (
         <div className="absolute top-1 left-1 w-5 h-5 rounded-full bg-green-600/80 flex items-center justify-center pointer-events-none">
           <svg className="w-3 h-3 text-white" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z" clipRule="evenodd" />
+            <path
+              fillRule="evenodd"
+              d="M5.05 4.05a7 7 0 119.9 9.9L10 18.9l-4.95-4.95a7 7 0 010-9.9zM10 11a2 2 0 100-4 2 2 0 000 4z"
+              clipRule="evenodd"
+            />
           </svg>
         </div>
       )}
@@ -563,7 +568,11 @@ function SidebarTile({ photo, positioned, saving, onDragStart, onDragEnd }: Side
       {!positioned && (
         <div className="absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity bg-black/30">
           <svg className="w-6 h-6 text-white drop-shadow" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M10 3a1 1 0 00-1 1v1.586l-.293-.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l2-2a1 1 0 00-1.414-1.414L11 5.586V4a1 1 0 00-1-1zM5.293 11.293a1 1 0 011.414 0L10 14.586l3.293-3.293a1 1 0 011.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
+            <path
+              fillRule="evenodd"
+              d="M10 3a1 1 0 00-1 1v1.586l-.293-.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l2-2a1 1 0 00-1.414-1.414L11 5.586V4a1 1 0 00-1-1zM5.293 11.293a1 1 0 011.414 0L10 14.586l3.293-3.293a1 1 0 011.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z"
+              clipRule="evenodd"
+            />
           </svg>
         </div>
       )}

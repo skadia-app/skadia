@@ -21,7 +21,9 @@ export function segmentProjectionEntriesForType(segType: SegType): SegmentProjec
 }
 
 export function segmentTypeLabel(segType: SegType, language?: SupportedLanguage): string {
-  const segmentType = GENERATED_SEGMENT_PROJECTION.segmentTypes.find((candidate: SegmentProjectionSegmentType) => candidate.key === segType)
+  const segmentType = GENERATED_SEGMENT_PROJECTION.segmentTypes.find(
+    (candidate: SegmentProjectionSegmentType) => candidate.key === segType,
+  )
   return segmentType ? localizeString(segmentType.labels, language) : segType
 }
 

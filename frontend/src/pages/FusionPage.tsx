@@ -3,11 +3,7 @@ import { useSearchParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
-import {
-  fetchRecordingGroup,
-  fetchRecordingGroupMembers,
-  setGroupPrimary,
-} from '@/api/recordingGroups'
+import { fetchRecordingGroup, fetchRecordingGroupMembers, setGroupPrimary } from '@/api/recordingGroups'
 import { executeFusionMerge } from '@/api/fusion'
 import { fmtDateCompact } from '@/lib/format'
 import { sportLabel } from '@/lib/sportTaxonomy'
@@ -157,22 +153,70 @@ export default function FusionPage() {
   const s4Id = selectedSources[4]
   const s5Id = selectedSources[5]
 
-  const q0 = useQuery({ queryKey: ['activity-streams', s0Id], queryFn: () => fetchActivityStreams(s0Id!), enabled: !!s0Id })
-  const q1 = useQuery({ queryKey: ['activity-streams', s1Id], queryFn: () => fetchActivityStreams(s1Id!), enabled: !!s1Id })
-  const q2 = useQuery({ queryKey: ['activity-streams', s2Id], queryFn: () => fetchActivityStreams(s2Id!), enabled: !!s2Id })
-  const q3 = useQuery({ queryKey: ['activity-streams', s3Id], queryFn: () => fetchActivityStreams(s3Id!), enabled: !!s3Id })
-  const q4 = useQuery({ queryKey: ['activity-streams', s4Id], queryFn: () => fetchActivityStreams(s4Id!), enabled: !!s4Id })
-  const q5 = useQuery({ queryKey: ['activity-streams', s5Id], queryFn: () => fetchActivityStreams(s5Id!), enabled: !!s5Id })
+  const q0 = useQuery({
+    queryKey: ['activity-streams', s0Id],
+    queryFn: () => fetchActivityStreams(s0Id!),
+    enabled: !!s0Id,
+  })
+  const q1 = useQuery({
+    queryKey: ['activity-streams', s1Id],
+    queryFn: () => fetchActivityStreams(s1Id!),
+    enabled: !!s1Id,
+  })
+  const q2 = useQuery({
+    queryKey: ['activity-streams', s2Id],
+    queryFn: () => fetchActivityStreams(s2Id!),
+    enabled: !!s2Id,
+  })
+  const q3 = useQuery({
+    queryKey: ['activity-streams', s3Id],
+    queryFn: () => fetchActivityStreams(s3Id!),
+    enabled: !!s3Id,
+  })
+  const q4 = useQuery({
+    queryKey: ['activity-streams', s4Id],
+    queryFn: () => fetchActivityStreams(s4Id!),
+    enabled: !!s4Id,
+  })
+  const q5 = useQuery({
+    queryKey: ['activity-streams', s5Id],
+    queryFn: () => fetchActivityStreams(s5Id!),
+    enabled: !!s5Id,
+  })
 
   const streamQueries = [q0, q1, q2, q3, q4, q5]
 
   // Fetch activity metadata for capability detection (used when no group members available)
-  const a0 = useQuery({ queryKey: ['activity', s0Id], queryFn: () => fetchActivity(s0Id!), enabled: !!s0Id && groupMembers.length === 0 })
-  const a1 = useQuery({ queryKey: ['activity', s1Id], queryFn: () => fetchActivity(s1Id!), enabled: !!s1Id && groupMembers.length === 0 })
-  const a2 = useQuery({ queryKey: ['activity', s2Id], queryFn: () => fetchActivity(s2Id!), enabled: !!s2Id && groupMembers.length === 0 })
-  const a3 = useQuery({ queryKey: ['activity', s3Id], queryFn: () => fetchActivity(s3Id!), enabled: !!s3Id && groupMembers.length === 0 })
-  const a4 = useQuery({ queryKey: ['activity', s4Id], queryFn: () => fetchActivity(s4Id!), enabled: !!s4Id && groupMembers.length === 0 })
-  const a5 = useQuery({ queryKey: ['activity', s5Id], queryFn: () => fetchActivity(s5Id!), enabled: !!s5Id && groupMembers.length === 0 })
+  const a0 = useQuery({
+    queryKey: ['activity', s0Id],
+    queryFn: () => fetchActivity(s0Id!),
+    enabled: !!s0Id && groupMembers.length === 0,
+  })
+  const a1 = useQuery({
+    queryKey: ['activity', s1Id],
+    queryFn: () => fetchActivity(s1Id!),
+    enabled: !!s1Id && groupMembers.length === 0,
+  })
+  const a2 = useQuery({
+    queryKey: ['activity', s2Id],
+    queryFn: () => fetchActivity(s2Id!),
+    enabled: !!s2Id && groupMembers.length === 0,
+  })
+  const a3 = useQuery({
+    queryKey: ['activity', s3Id],
+    queryFn: () => fetchActivity(s3Id!),
+    enabled: !!s3Id && groupMembers.length === 0,
+  })
+  const a4 = useQuery({
+    queryKey: ['activity', s4Id],
+    queryFn: () => fetchActivity(s4Id!),
+    enabled: !!s4Id && groupMembers.length === 0,
+  })
+  const a5 = useQuery({
+    queryKey: ['activity', s5Id],
+    queryFn: () => fetchActivity(s5Id!),
+    enabled: !!s5Id && groupMembers.length === 0,
+  })
   const activityQueries = [a0, a1, a2, a3, a4, a5]
 
   // ── Build SourceInfo + FusionActivityInfo in a single pass ───────────────────
@@ -201,8 +245,13 @@ export default function FusionPage() {
 
       // Single pass over stream points to detect all capability flags
       const pts = streams ?? []
-      let hasGpsStream = false, hasHr = false, hasPower = false
-      let hasAlt = false, hasCad = false, hasTemp = false, hasRunDyn = false
+      let hasGpsStream = false,
+        hasHr = false,
+        hasPower = false
+      let hasAlt = false,
+        hasCad = false,
+        hasTemp = false,
+        hasRunDyn = false
       for (const p of pts) {
         if (!hasGpsStream && p.lat != null) hasGpsStream = true
         if (!hasHr && p.heart_rate != null) hasHr = true
@@ -231,14 +280,26 @@ export default function FusionPage() {
     }
 
     return { sources: srcs, fusionActivities: fusions }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  // Intentional: streamQueries/activityQueries are inline arrays rebuilt every render —
-  // including them would invalidate the memo on every render. The individual .data
-  // refs below are the correct semantic deps; ESLint can't see through the array
-  // index access and incorrectly flags the intermediary arrays as missing.
-  }, [selectedSources, groupMembers,
-    q0.data, q1.data, q2.data, q3.data, q4.data, q5.data,
-    a0.data, a1.data, a2.data, a3.data, a4.data, a5.data,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentional: streamQueries/activityQueries are inline arrays rebuilt every render —
+    // including them would invalidate the memo on every render. The individual .data
+    // refs below are the correct semantic deps; ESLint can't see through the array
+    // index access and incorrectly flags the intermediary arrays as missing.
+  }, [
+    selectedSources,
+    groupMembers,
+    q0.data,
+    q1.data,
+    q2.data,
+    q3.data,
+    q4.data,
+    q5.data,
+    a0.data,
+    a1.data,
+    a2.data,
+    a3.data,
+    a4.data,
+    a5.data,
   ])
 
   // ── Auto-select fields based on richest source ────────────────────────────────
@@ -248,7 +309,9 @@ export default function FusionPage() {
     if (Object.keys(fieldMap).length > 0) return
     const richer = fusionActivities.reduce((best, a) => {
       const score = [a.has_hr, a.has_power, a.has_altitude, a.has_cadence, a.has_temperature].filter(Boolean).length
-      const bestScore = [best.has_hr, best.has_power, best.has_altitude, best.has_cadence, best.has_temperature].filter(Boolean).length
+      const bestScore = [best.has_hr, best.has_power, best.has_altitude, best.has_cadence, best.has_temperature].filter(
+        Boolean,
+      ).length
       return score > bestScore ? a : best
     }, fusionActivities[0])
     if (!richer) return
@@ -293,12 +356,14 @@ export default function FusionPage() {
   function poolItemLabel(id: string): string {
     const member = groupMembers.find(m => m.activity_id === id)
     if (member) {
-      const dl = deviceLabel(member.recording_device_name ?? member.source_device, member.source, member.original_file_format) ?? ''
-      const dist = member.distance_m != null
-        ? formatDistance(member.distance_m)
-        : '—'
+      const dl =
+        deviceLabel(member.recording_device_name ?? member.source_device, member.source, member.original_file_format) ??
+        ''
+      const dist = member.distance_m != null ? formatDistance(member.distance_m) : '—'
       const date = fmtDateCompact(member.started_at, null)
-      return [displayActivityTitle(member, t('workshopOperations.common.untitled')), date, dist, dl].filter(Boolean).join(' — ')
+      return [displayActivityTitle(member, t('workshopOperations.common.untitled')), date, dist, dl]
+        .filter(Boolean)
+        .join(' — ')
     }
     return id.slice(0, 8) + '…'
   }
@@ -342,9 +407,7 @@ export default function FusionPage() {
         // threshold the linear formula is bounded to 8–15 s so short messages
         // don't linger unnecessarily. (R4-9)
         const isLongOrMany = result.warnings.length >= 3 || warningMessage.length > 200
-        const warningDuration = isLongOrMany
-          ? 0
-          : Math.max(8000, Math.min(15000, warningMessage.length * 80))
+        const warningDuration = isLongOrMany ? 0 : Math.max(8000, Math.min(15000, warningMessage.length * 80))
         addToast({
           type: 'warning',
           title: t('workshopOperations.fusion.toasts.warningTitle', { count: result.warnings.length }),
@@ -357,7 +420,11 @@ export default function FusionPage() {
         setFusedActivityId(result.id)
         setShowGroupPrimaryDialog(true)
       } else {
-        addToast({ type: 'success', title: t('workshopOperations.fusion.toasts.completedTitle'), message: t('workshopOperations.fusion.toasts.completedMessage') })
+        addToast({
+          type: 'success',
+          title: t('workshopOperations.fusion.toasts.completedTitle'),
+          message: t('workshopOperations.fusion.toasts.completedMessage'),
+        })
         navigate(`/activities/${result.id}`)
       }
     } catch (err) {
@@ -378,12 +445,25 @@ export default function FusionPage() {
     if (setAsPrimary && groupId && fusedActivityId) {
       try {
         await setGroupPrimary(groupId, fusedActivityId)
-        addToast({ type: 'success', title: t('workshopOperations.fusion.toasts.primarySetTitle'), message: t('workshopOperations.fusion.toasts.primarySetMessage') })
+        addToast({
+          type: 'success',
+          title: t('workshopOperations.fusion.toasts.primarySetTitle'),
+          message: t('workshopOperations.fusion.toasts.primarySetMessage'),
+        })
       } catch (err) {
-        addToast({ type: 'error', title: t('workshopOperations.fusion.toasts.primarySetFailedTitle'), message: err instanceof Error ? err.message : t('common.unknownError'), duration: 0 })
+        addToast({
+          type: 'error',
+          title: t('workshopOperations.fusion.toasts.primarySetFailedTitle'),
+          message: err instanceof Error ? err.message : t('common.unknownError'),
+          duration: 0,
+        })
       }
     } else {
-      addToast({ type: 'success', title: t('workshopOperations.fusion.toasts.completedTitle'), message: t('workshopOperations.fusion.toasts.completedMessage') })
+      addToast({
+        type: 'success',
+        title: t('workshopOperations.fusion.toasts.completedTitle'),
+        message: t('workshopOperations.fusion.toasts.completedMessage'),
+      })
     }
     if (fusedActivityId) navigate(`/activities/${fusedActivityId}`)
   }
@@ -398,13 +478,8 @@ export default function FusionPage() {
   if (!groupId && !idsParam) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12 text-center">
-        <p className="text-neutral-500">
-          {t('workshopOperations.fusion.noSources')}
-        </p>
-        <Link
-          to="/activities"
-          className="mt-4 inline-block text-sm text-accent-DEFAULT hover:underline"
-        >
+        <p className="text-neutral-500">{t('workshopOperations.fusion.noSources')}</p>
+        <Link to="/activities" className="mt-4 inline-block text-sm text-accent-DEFAULT hover:underline">
           {t('workshopOperations.fusion.toActivityList')}
         </Link>
       </div>
@@ -422,7 +497,9 @@ export default function FusionPage() {
                 to={`/activities/group/${groupId}`}
                 className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
               >
-                {t('workshopOperations.fusion.backToGroup', { group: group && groupLabel(group, language) ? ` "${groupLabel(group, language)}"` : '' })}
+                {t('workshopOperations.fusion.backToGroup', {
+                  group: group && groupLabel(group, language) ? ` "${groupLabel(group, language)}"` : '',
+                })}
               </Link>
             ) : (
               <Link
@@ -436,12 +513,8 @@ export default function FusionPage() {
           <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100">
             {t('workshopOperations.fusion.title')}
           </h1>
-          <p className="text-sm text-neutral-500 mt-1">
-            {t('workshopOperations.fusion.description')}
-          </p>
-          <p className="text-xs text-neutral-400 mt-0.5">
-            {t('workshopOperations.fusion.keepOriginals')}
-          </p>
+          <p className="text-sm text-neutral-500 mt-1">{t('workshopOperations.fusion.description')}</p>
+          <p className="text-xs text-neutral-400 mt-0.5">{t('workshopOperations.fusion.keepOriginals')}</p>
         </div>
       </div>
 
@@ -456,7 +529,10 @@ export default function FusionPage() {
         ) : (
           <div className="space-y-0">
             {selectedSources.map((id, index) => (
-              <div key={`${id}-${index}`} className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800">
+              <div
+                key={`${id}-${index}`}
+                className="flex items-center gap-3 py-2 border-b border-neutral-100 dark:border-neutral-800"
+              >
                 {/* Color dot */}
                 <span
                   className="inline-block w-3 h-3 rounded-full flex-shrink-0"
@@ -534,9 +610,7 @@ export default function FusionPage() {
           <FusionFieldTable
             activities={fusionActivities}
             fieldMap={fieldMap}
-            onFieldChange={(field, sourceId) =>
-              setFieldMap(prev => ({ ...prev, [field]: sourceId }))
-            }
+            onFieldChange={(field, sourceId) => setFieldMap(prev => ({ ...prev, [field]: sourceId }))}
             titleSource={titleSource}
             onTitleChange={setTitleSource}
             tagsSelection={tagsSelection}

@@ -4,8 +4,16 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import {
-  fetchLLMConfig, saveLLMRole, fetchOllamaModels, testLLMConnection, runLLMEval, waiveLLMEval,
-  type LLMSystemConfig, type LLMTestResult, type LLMAPIKeyState, type LLMSaveResult,
+  fetchLLMConfig,
+  saveLLMRole,
+  fetchOllamaModels,
+  testLLMConnection,
+  runLLMEval,
+  waiveLLMEval,
+  type LLMSystemConfig,
+  type LLMTestResult,
+  type LLMAPIKeyState,
+  type LLMSaveResult,
 } from '@/api/llmSettings'
 import { fetchEnrichmentSettings, updateEnrichmentSettings } from '@/api/enrichment'
 import type { EnrichmentSettings } from '@/api/types'
@@ -65,9 +73,11 @@ function evalStatusLabel(status: LLMSystemConfig['eval_status'] | string | undef
 }
 
 function isSuccessfulEvalMessage(message: string, t: TFunction): boolean {
-  return message === t('llmSettings.eval.allActivePassed') ||
+  return (
+    message === t('llmSettings.eval.allActivePassed') ||
     message === t('llmSettings.eval.allPassed') ||
     message === t('llmSettings.eval.passed')
+  )
 }
 
 function isManagedRole(config: LLMSystemConfig): boolean {
@@ -76,11 +86,13 @@ function isManagedRole(config: LLMSystemConfig): boolean {
 
 function sameConnection(a?: LLMSystemConfig, b?: LLMSystemConfig): boolean {
   if (!a || !b) return false
-  return a.backend_type === b.backend_type &&
+  return (
+    a.backend_type === b.backend_type &&
     (a.api_base || '') === (b.api_base || '') &&
     (a.model_name || '') === (b.model_name || '') &&
     (a.context_window ?? null) === (b.context_window ?? null) &&
     a.has_api_key === b.has_api_key
+  )
 }
 
 function mutationErrorMessage(err: unknown, t: TFunction): string {
@@ -143,7 +155,7 @@ function OcrPromptsSection() {
 
   const mut = useMutation({
     mutationFn: (patch: Partial<EnrichmentSettings>) => updateEnrichmentSettings(patch),
-    onSuccess: (updated) => queryClient.setQueryData(['enrichment-settings'], updated),
+    onSuccess: updated => queryClient.setQueryData(['enrichment-settings'], updated),
   })
 
   if (!settings) return null
@@ -157,9 +169,7 @@ function OcrPromptsSection() {
     <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
       <div>
         <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('llmSettings.ocr.title')}</h2>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('llmSettings.ocr.description')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('llmSettings.ocr.description')}</p>
       </div>
       {fields.map(({ key, label }) => (
         <div key={key} className="space-y-2">
@@ -173,7 +183,11 @@ function OcrPromptsSection() {
               if (val !== (settings[key] ?? null)) {
                 mut.mutate({ [key]: val })
               }
-              setLocalPrompts(prev => { const next = { ...prev }; delete next[key]; return next })
+              setLocalPrompts(prev => {
+                const next = { ...prev }
+                delete next[key]
+                return next
+              })
             }}
             rows={6}
             className="w-full text-sm font-mono bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg p-3 resize-y text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
@@ -214,8 +228,8 @@ export default function LLMSettingsPage() {
     return a.role.localeCompare(b.role)
   })
   const primaryRole = roles.find(config => config.role === 'tool_agent') ?? roles[0]
-  const hasActiveSeparateConfig = roles.some(config =>
-    config.role !== primaryRole?.role && config.enabled && !sameConnection(config, primaryRole),
+  const hasActiveSeparateConfig = roles.some(
+    config => config.role !== primaryRole?.role && config.enabled && !sameConnection(config, primaryRole),
   )
   const separateRoles = separateRolesOverride ?? hasActiveSeparateConfig
   const sharedRoleNames = roles.map(config => config.role)
@@ -224,15 +238,15 @@ export default function LLMSettingsPage() {
     <div className="space-y-6">
       <div>
         <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('llmSettings.title')}</h2>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('llmSettings.description')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('llmSettings.description')}</p>
       </div>
 
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h3 className="font-medium text-neutral-900 dark:text-neutral-100">{t('llmSettings.sharedToggle.title')}</h3>
+            <h3 className="font-medium text-neutral-900 dark:text-neutral-100">
+              {t('llmSettings.sharedToggle.title')}
+            </h3>
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
               {t('llmSettings.sharedToggle.description')}
             </p>
@@ -257,12 +271,12 @@ export default function LLMSettingsPage() {
           roles.map(config => {
             const role = config.role
             return (
-            <LLMRoleCard
-              key={role}
-              role={role}
-              config={config}
-              onSave={() => qc.invalidateQueries({ queryKey: ['llm-config'] })}
-            />
+              <LLMRoleCard
+                key={role}
+                role={role}
+                config={config}
+                onSave={() => qc.invalidateQueries({ queryKey: ['llm-config'] })}
+              />
             )
           })
         )}
@@ -272,7 +286,12 @@ export default function LLMSettingsPage() {
   )
 }
 
-function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
+function LLMSharedConfigCard({
+  roles,
+  primaryConfig,
+  roleNames,
+  onSave,
+}: {
   roles: LLMSystemConfig[]
   primaryConfig: LLMSystemConfig
   roleNames: string[]
@@ -320,7 +339,8 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
   const isOllama = backend === 'ollama'
   const canShowKeyControls = needsAPIKey || roles.some(role => role.has_api_key)
   const activeRoleNames = roleNames.filter(roleName => enabledByRole[roleName])
-  const isDirty = backend !== (primaryConfig.backend_type || 'disabled') ||
+  const isDirty =
+    backend !== (primaryConfig.backend_type || 'disabled') ||
     (apiBase || '') !== (primaryConfig.api_base || '') ||
     (modelName || '') !== (primaryConfig.model_name || '') ||
     contextWindow !== contextWindowToInput(primaryConfig.context_window) ||
@@ -343,15 +363,19 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const results = await Promise.all(roleNames.map(roleName => saveLLMRole(roleName, {
-        backend_type: backend,
-        api_base: apiBase || undefined,
-        model_name: modelName || undefined,
-        context_window: parseContextWindowInput(contextWindow),
-        api_key: apiKeyState === 'set' ? apiKey : undefined,
-        api_key_state: apiKeyState,
-        enabled: !!enabledByRole[roleName],
-      })))
+      const results = await Promise.all(
+        roleNames.map(roleName =>
+          saveLLMRole(roleName, {
+            backend_type: backend,
+            api_base: apiBase || undefined,
+            model_name: modelName || undefined,
+            context_window: parseContextWindowInput(contextWindow),
+            api_key: apiKeyState === 'set' ? apiKey : undefined,
+            api_key_state: apiKeyState,
+            enabled: !!enabledByRole[roleName],
+          }),
+        ),
+      )
       return results.find(result => result?.warning) ?? results[0]
     },
     onMutate: () => {
@@ -417,11 +441,19 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
     setIsEvaluating(true)
     setEvalResult(null)
     try {
-      const results = await Promise.all(activeRoleNames.map(async roleName => ({ roleName, result: await runLLMEval(roleName) })))
+      const results = await Promise.all(
+        activeRoleNames.map(async roleName => ({ roleName, result: await runLLMEval(roleName) })),
+      )
       const failed = results.filter(item => item.result.status !== 'passed')
-      setEvalResult(failed.length === 0
-        ? t('llmSettings.eval.allActivePassed')
-        : t('llmSettings.eval.failedSummary', { summary: failed.map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`).join(', ') }))
+      setEvalResult(
+        failed.length === 0
+          ? t('llmSettings.eval.allActivePassed')
+          : t('llmSettings.eval.failedSummary', {
+              summary: failed
+                .map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`)
+                .join(', '),
+            }),
+      )
       onSave()
     } catch (err) {
       setEvalResult(t('llmSettings.eval.failed', { error: mutationErrorMessage(err, t) }))
@@ -471,27 +503,32 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-4">
       <div>
         <h3 className="font-medium text-neutral-900 dark:text-neutral-100">{t('llmSettings.shared.title')}</h3>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-          {t('llmSettings.shared.description')}
-        </p>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{t('llmSettings.shared.description')}</p>
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
         {roles.map(role => (
-          <div key={role.role} className="rounded-lg border border-neutral-100 dark:border-neutral-800 px-3 py-2 space-y-2">
+          <div
+            key={role.role}
+            className="rounded-lg border border-neutral-100 dark:border-neutral-800 px-3 py-2 space-y-2"
+          >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{getRoleLabel(role.role, t)}</div>
+                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                  {getRoleLabel(role.role, t)}
+                </div>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">{getRoleDescription(role.role, t)}</p>
-                <span className={`mt-1 inline-block rounded px-2 py-0.5 text-xs ${
-                  role.eval_status === 'passed'
-                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                    : role.eval_status === 'waived'
-                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-                      : role.eval_status === 'failed'
-                        ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
-                        : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
-                }`}>
+                <span
+                  className={`mt-1 inline-block rounded px-2 py-0.5 text-xs ${
+                    role.eval_status === 'passed'
+                      ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                      : role.eval_status === 'waived'
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                        : role.eval_status === 'failed'
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                          : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                  }`}
+                >
                   {t('llmSettings.statusWithValue', { status: evalStatusLabel(role.eval_status, t) })}
                 </span>
               </div>
@@ -523,7 +560,9 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
                 <button
                   type="button"
                   onClick={() => saveWaiver(role.role)}
-                  disabled={!!waiverDisabledReason || waivingRole === role.role || !(waiverReasons[role.role] ?? '').trim()}
+                  disabled={
+                    !!waiverDisabledReason || waivingRole === role.role || !(waiverReasons[role.role] ?? '').trim()
+                  }
                   title={waiverDisabledReason ?? undefined}
                   className="cursor-pointer px-2 py-1 rounded-lg text-xs border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                 >
@@ -531,9 +570,12 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
                 </button>
               </div>
             )}
-            {enabledByRole[role.role] && role.eval_status !== 'passed' && role.eval_status !== 'waived' && waiverDisabledReason && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">{waiverDisabledReason}</p>
-            )}
+            {enabledByRole[role.role] &&
+              role.eval_status !== 'passed' &&
+              role.eval_status !== 'waived' &&
+              waiverDisabledReason && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">{waiverDisabledReason}</p>
+              )}
           </div>
         ))}
       </div>
@@ -541,14 +583,18 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
       {activeRoleNames.length > 0 && (
         <div className="space-y-3">
           <div>
-            <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">{t('llmSettings.fields.backend')}</label>
+            <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+              {t('llmSettings.fields.backend')}
+            </label>
             <select
               value={backend}
               onChange={e => handleBackendChange(e.target.value)}
               className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
             >
               {BACKEND_OPTIONS.filter(o => o.value !== 'disabled').map(o => (
-                <option key={o.value} value={o.value}>{t(o.labelKey)}</option>
+                <option key={o.value} value={o.value}>
+                  {t(o.labelKey)}
+                </option>
               ))}
             </select>
           </div>
@@ -576,7 +622,9 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
 
           {needsURL && (
             <div>
-              <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">{t('llmSettings.fields.model')}</label>
+              <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+                {t('llmSettings.fields.model')}
+              </label>
               {isOllama && ollamaModels.length > 0 ? (
                 <select
                   value={modelName}
@@ -584,7 +632,11 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
                   className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
                 >
                   <option value="">{t('llmSettings.fields.selectModel')}</option>
-                  {ollamaModels.map(m => <option key={m} value={m}>{m}</option>)}
+                  {ollamaModels.map(m => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
                 </select>
               ) : (
                 <div className="flex gap-2 mt-1">
@@ -617,7 +669,12 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
 
           {needsURL && (
             <div>
-              <label htmlFor={contextWindowInputID} className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">{t('llmSettings.fields.contextWindow')}</label>
+              <label
+                htmlFor={contextWindowInputID}
+                className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide"
+              >
+                {t('llmSettings.fields.contextWindow')}
+              </label>
               <input
                 id={contextWindowInputID}
                 type="number"
@@ -643,8 +700,13 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
           {canShowKeyControls && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {t('llmSettings.fields.apiKey')} {roles.some(role => role.has_api_key) && apiKeyState === 'unchanged' && <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>}
-                {apiKeyState === 'clear' && <span className="text-amber-500">{t('llmSettings.apiKey.willDelete')}</span>}
+                {t('llmSettings.fields.apiKey')}{' '}
+                {roles.some(role => role.has_api_key) && apiKeyState === 'unchanged' && (
+                  <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>
+                )}
+                {apiKeyState === 'clear' && (
+                  <span className="text-amber-500">{t('llmSettings.apiKey.willDelete')}</span>
+                )}
               </label>
               <div className="mt-1 flex gap-2">
                 <input
@@ -658,7 +720,9 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
                     setLocalSaveError(null)
                     setSaveWarning(null)
                   }}
-                  placeholder={roles.some(role => role.has_api_key) ? t('llmSettings.apiKey.sharedPlaceholder') : 'sk-...'}
+                  placeholder={
+                    roles.some(role => role.has_api_key) ? t('llmSettings.apiKey.sharedPlaceholder') : 'sk-...'
+                  }
                   className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none"
                 />
                 {roles.some(role => role.has_api_key) && (
@@ -703,7 +767,9 @@ function LLMSharedConfigCard({ roles, primaryConfig, roleNames, onSave }: {
               <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">! {llmTestWarning(testResult, t)}</p>
             )}
             {evalResult && (
-              <span className={`text-xs ${isSuccessfulEvalMessage(evalResult, t) ? 'text-green-500' : 'text-rose-500'}`}>
+              <span
+                className={`text-xs ${isSuccessfulEvalMessage(evalResult, t) ? 'text-green-500' : 'text-rose-500'}`}
+              >
                 {evalResult}
               </span>
             )}
@@ -789,10 +855,15 @@ function LLMRoleCard({
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const update = { backend_type: backend, api_base: apiBase || undefined,
-        model_name: modelName || undefined, context_window: parseContextWindowInput(contextWindow),
+      const update = {
+        backend_type: backend,
+        api_base: apiBase || undefined,
+        model_name: modelName || undefined,
+        context_window: parseContextWindowInput(contextWindow),
         api_key: apiKeyState === 'set' ? apiKey : undefined,
-        api_key_state: apiKeyState, enabled }
+        api_key_state: apiKeyState,
+        enabled,
+      }
       const results = await Promise.all(rolesToSave.map(roleName => saveLLMRole(roleName, update)))
       return results.find(result => result?.warning) ?? results[0]
     },
@@ -862,12 +933,20 @@ function LLMRoleCard({
     setIsEvaluating(true)
     setEvalResult(null)
     try {
-      const results = await Promise.all(rolesToSave.map(async roleName => ({ roleName, result: await runLLMEval(roleName) })))
+      const results = await Promise.all(
+        rolesToSave.map(async roleName => ({ roleName, result: await runLLMEval(roleName) })),
+      )
       const failed = results.filter(item => item.result.status !== 'passed')
       if (failed.length === 0) {
         setEvalResult(isSharedCard ? t('llmSettings.eval.allPassed') : t('llmSettings.eval.passed'))
       } else {
-        setEvalResult(t('llmSettings.eval.failedSummary', { summary: failed.map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`).join(', ') }))
+        setEvalResult(
+          t('llmSettings.eval.failedSummary', {
+            summary: failed
+              .map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`)
+              .join(', '),
+          }),
+        )
       }
       onSave()
     } catch (err) {
@@ -900,9 +979,10 @@ function LLMRoleCard({
   const needsAPIKey = backend === 'openai'
   const canShowKeyControls = needsAPIKey || !!config?.has_api_key
   const isOllama = backend === 'ollama'
-  const providerBaseChanged = !!config?.has_api_key &&
-    (backend !== config.backend_type || (apiBase || '') !== (config.api_base || ''))
-  const isDirty = backend !== (config?.backend_type || 'disabled') ||
+  const providerBaseChanged =
+    !!config?.has_api_key && (backend !== config.backend_type || (apiBase || '') !== (config.api_base || ''))
+  const isDirty =
+    backend !== (config?.backend_type || 'disabled') ||
     (apiBase || '') !== (config?.api_base || '') ||
     (modelName || '') !== (config?.model_name || '') ||
     contextWindow !== contextWindowToInput(config?.context_window) ||
@@ -919,7 +999,8 @@ function LLMRoleCard({
     if (!modelName.trim()) return t('llmSettings.validation.modelRequired')
     const contextWindowError = validateContextWindowInput(contextWindow, t)
     if (contextWindowError) return contextWindowError
-    if (needsAPIKey && !config?.has_api_key && apiKeyState !== 'set') return t('llmSettings.validation.openAiKeyRequired')
+    if (needsAPIKey && !config?.has_api_key && apiKeyState !== 'set')
+      return t('llmSettings.validation.openAiKeyRequired')
     if (isSharedCard && needsAPIKey && apiKeyState !== 'set') {
       const roleWithoutKey = rolesToSave.find(roleName => !roleConfigsByName.get(roleName)?.has_api_key)
       if (roleWithoutKey) return t('llmSettings.validation.sharedOpenAiKeyRequired')
@@ -976,9 +1057,7 @@ function LLMRoleCard({
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-4">
       <div className="flex items-start justify-between">
         <div>
-          <h3 className="font-medium text-neutral-900 dark:text-neutral-100">
-            {roleLabel ?? getRoleLabel(role, t)}
-          </h3>
+          <h3 className="font-medium text-neutral-900 dark:text-neutral-100">{roleLabel ?? getRoleLabel(role, t)}</h3>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
             {roleDescription ?? getRoleDescription(role, t)}
           </p>
@@ -987,29 +1066,36 @@ function LLMRoleCard({
               {rolesToSave.map(roleName => {
                 const roleConfig = roleConfigsByName.get(roleName)
                 return (
-                  <span key={roleName} className="rounded bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300 px-2 py-0.5">
+                  <span
+                    key={roleName}
+                    className="rounded bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300 px-2 py-0.5"
+                  >
                     {getRoleLabel(roleName, t)}: {evalStatusLabel(roleConfig?.eval_status, t)}
                   </span>
                 )
               })}
             </div>
-          ) : config && (
-            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-              <span className={`rounded px-2 py-0.5 ${
-                config.eval_status === 'passed'
-                  ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                  : config.eval_status === 'waived'
-                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-                    : config.eval_status === 'failed'
-                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
-                      : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
-              }`}>
-                {t('llmSettings.statusWithValue', { status: evalStatusLabel(config.eval_status, t) })}
-              </span>
-              {config.eval_status === 'waived' && (
-                <span className="text-amber-600 dark:text-amber-400">{t('llmSettings.waiver.active')}</span>
-              )}
-            </div>
+          ) : (
+            config && (
+              <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                <span
+                  className={`rounded px-2 py-0.5 ${
+                    config.eval_status === 'passed'
+                      ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                      : config.eval_status === 'waived'
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                        : config.eval_status === 'failed'
+                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                          : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                  }`}
+                >
+                  {t('llmSettings.statusWithValue', { status: evalStatusLabel(config.eval_status, t) })}
+                </span>
+                {config.eval_status === 'waived' && (
+                  <span className="text-amber-600 dark:text-amber-400">{t('llmSettings.waiver.active')}</span>
+                )}
+              </div>
+            )
           )}
         </div>
         <Toggle
@@ -1034,7 +1120,9 @@ function LLMRoleCard({
                          text-neutral-900 dark:text-neutral-100 focus:outline-none"
             >
               {BACKEND_OPTIONS.filter(o => o.value !== 'disabled').map(o => (
-                <option key={o.value} value={o.value}>{t(o.labelKey)}</option>
+                <option key={o.value} value={o.value}>
+                  {t(o.labelKey)}
+                </option>
               ))}
             </select>
           </div>
@@ -1072,7 +1160,11 @@ function LLMRoleCard({
                              text-neutral-900 dark:text-neutral-100 focus:outline-none"
                 >
                   <option value="">{t('llmSettings.fields.selectModel')}</option>
-                  {ollamaModels.map(m => <option key={m} value={m}>{m}</option>)}
+                  {ollamaModels.map(m => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
                 </select>
               ) : (
                 <div className="flex gap-2 mt-1">
@@ -1104,7 +1196,10 @@ function LLMRoleCard({
           {/* Context window */}
           {needsURL && (
             <div>
-              <label htmlFor={contextWindowInputID} className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+              <label
+                htmlFor={contextWindowInputID}
+                className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide"
+              >
                 {t('llmSettings.fields.contextWindow')}
               </label>
               <input
@@ -1130,8 +1225,13 @@ function LLMRoleCard({
           {canShowKeyControls && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {t('llmSettings.fields.apiKey')} {config?.has_api_key && apiKeyState === 'unchanged' && <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>}
-                {apiKeyState === 'clear' && <span className="text-amber-500">{t('llmSettings.apiKey.willDelete')}</span>}
+                {t('llmSettings.fields.apiKey')}{' '}
+                {config?.has_api_key && apiKeyState === 'unchanged' && (
+                  <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>
+                )}
+                {apiKeyState === 'clear' && (
+                  <span className="text-amber-500">{t('llmSettings.apiKey.willDelete')}</span>
+                )}
               </label>
               <div className="mt-1 flex gap-2">
                 <input
@@ -1208,18 +1308,21 @@ function LLMRoleCard({
               <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">! {llmTestWarning(testResult, t)}</p>
             )}
             {evalResult && (
-              <span className={`text-xs ${isSuccessfulEvalMessage(evalResult, t) ? 'text-green-500' : 'text-rose-500'}`}>
+              <span
+                className={`text-xs ${isSuccessfulEvalMessage(evalResult, t) ? 'text-green-500' : 'text-rose-500'}`}
+              >
                 {evalResult}
               </span>
             )}
           </div>
-          {evalDisabledReason && (
-            <p className="text-xs text-amber-600 dark:text-amber-400">{evalDisabledReason}</p>
-          )}
+          {evalDisabledReason && <p className="text-xs text-amber-600 dark:text-amber-400">{evalDisabledReason}</p>}
 
           {!isSharedCard && config?.eval_status !== 'passed' && config?.eval_status !== 'waived' && (
             <div className="pt-2 space-y-2">
-              <label htmlFor={`waiver-${role}`} className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+              <label
+                htmlFor={`waiver-${role}`}
+                className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide"
+              >
                 {t('llmSettings.waiver.reasonLabel')}
               </label>
               <div className="flex gap-2">

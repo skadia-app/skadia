@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  suggestRoute,
-  type RouteSuggestionParams,
-  type RouteSuggestionResponse,
-} from '@/api/routes'
+import { suggestRoute, type RouteSuggestionParams, type RouteSuggestionResponse } from '@/api/routes'
 import { fetchAllProfiles, type RoutingProfileEntry } from '@/api/routingProfiles'
 import { useAccentColor } from '@/lib/accentColor'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
-import { modifiersMatch, predicatesMatch, type ActivityModifierState, type ModifierFilters } from '@/lib/sportPredicates'
+import {
+  modifiersMatch,
+  predicatesMatch,
+  type ActivityModifierState,
+  type ModifierFilters,
+} from '@/lib/sportPredicates'
 import { routeSportOptions } from '@/lib/sportTaxonomy'
 import { useToast } from '@/lib/toast'
 import { distanceFromDisplayValue, distanceInputUnit, distanceToDisplayValue } from '@/lib/units'
@@ -73,9 +74,7 @@ function PreferenceSlider({ label, value, onChange, accentColor }: PreferenceSli
         style={{ '--slider-accent': accentColor } as React.CSSProperties}
         aria-label={label}
       />
-      <span className="w-5 text-right text-xs font-mono text-neutral-700 dark:text-neutral-300 shrink-0">
-        {value}
-      </span>
+      <span className="w-5 text-right text-xs font-mono text-neutral-700 dark:text-neutral-300 shrink-0">{value}</span>
     </div>
   )
 }
@@ -102,12 +101,7 @@ export interface RouteSuggestionDialogProps {
   onResult: (response: RouteSuggestionResponse) => void
 }
 
-export default function RouteSuggestionDialog({
-  start,
-  startLabel,
-  onClose,
-  onResult,
-}: RouteSuggestionDialogProps) {
+export default function RouteSuggestionDialog({ start, startLabel, onClose, onResult }: RouteSuggestionDialogProps) {
   const { t, i18n } = useTranslation()
   const { accent } = useAccentColor()
   const { addToast } = useToast()
@@ -117,7 +111,8 @@ export default function RouteSuggestionDialog({
   const targetDistanceUnit = distanceInputUnit(unitOptions.units)
   const distanceDisplayDigits = unitOptions.units === 'imperial' ? 3 : 0
   const distanceStep = unitOptions.units === 'imperial' ? 0.001 : 1
-  const formatDistanceInputValue = (meters: number) => distanceToDisplayValue(meters, unitOptions.units).toFixed(distanceDisplayDigits)
+  const formatDistanceInputValue = (meters: number) =>
+    distanceToDisplayValue(meters, unitOptions.units).toFixed(distanceDisplayDigits)
   const minTargetDistance = formatDistanceInputValue(MIN_TARGET_DISTANCE_M)
   const maxTargetDistance = formatDistanceInputValue(MAX_TARGET_DISTANCE_M)
 
@@ -169,10 +164,7 @@ export default function RouteSuggestionDialog({
     is_virtual: false,
     is_commute: false,
   }
-  const requestModifiers: ModifierFilters | undefined =
-    isElectric
-      ? { is_electric: true }
-      : undefined
+  const requestModifiers: ModifierFilters | undefined = isElectric ? { is_electric: true } : undefined
 
   // Filter profiles by selected sport tuple.
   const allProfiles = profilesData?.profiles.filter(p => p.engine !== 'brouter') ?? []
@@ -182,13 +174,15 @@ export default function RouteSuggestionDialog({
       : p.sport_types.includes(sportType)
     return predicateMatch && modifiersMatch(p.modifier_filters, modifierState)
   })
-  const advisoryProfiles: RoutingProfileEntry[] = sportType === 'cycling' && !subType
-    ? allProfiles.filter(p =>
-        !strictProfiles.some(strict => strict.name === p.name) &&
-        requiredCyclingSubTypeForBroadSelection(p) !== null &&
-        modifiersMatch(p.modifier_filters, modifierState),
-      )
-    : []
+  const advisoryProfiles: RoutingProfileEntry[] =
+    sportType === 'cycling' && !subType
+      ? allProfiles.filter(
+          p =>
+            !strictProfiles.some(strict => strict.name === p.name) &&
+            requiredCyclingSubTypeForBroadSelection(p) !== null &&
+            modifiersMatch(p.modifier_filters, modifierState),
+        )
+      : []
   const filteredProfiles = [...strictProfiles, ...advisoryProfiles]
 
   // Auto-select first matching profile when sport changes (or when profiles load)
@@ -200,8 +194,11 @@ export default function RouteSuggestionDialog({
 
   // Determine base_profile for current selection (for SAC/MTB scale display)
   const selectedProfileEntry = filteredProfiles.find(p => p.name === effectiveProfile)
-  const selectedProfileRequiresCyclingSubType = selectedProfileEntry ? requiredCyclingSubTypeForBroadSelection(selectedProfileEntry) : null
-  const profileNeedsBroadCyclingDecision = sportType === 'cycling' && !subType && selectedProfileRequiresCyclingSubType !== null
+  const selectedProfileRequiresCyclingSubType = selectedProfileEntry
+    ? requiredCyclingSubTypeForBroadSelection(selectedProfileEntry)
+    : null
+  const profileNeedsBroadCyclingDecision =
+    sportType === 'cycling' && !subType && selectedProfileRequiresCyclingSubType !== null
   const broadCyclingDecisionIsMountain = selectedProfileRequiresCyclingSubType === 'mountain'
   const baseProfile = selectedProfileEntry?.base_profile ?? ''
   const showSacScale = HIKING_BASE_PROFILES.has(baseProfile)
@@ -259,12 +256,12 @@ export default function RouteSuggestionDialog({
       }
       return suggestRoute(params)
     },
-    onSuccess: (response) => {
+    onSuccess: response => {
       setLastCoverageAvailable(response.coverage_available)
       onResult(response)
       // onClose() removed — MapPage handles dialog visibility via onResult
     },
-    onError: (err) => {
+    onError: err => {
       addToast({
         type: 'error',
         title: t('routePlanner.suggestion.toastFailed'),
@@ -283,10 +280,7 @@ export default function RouteSuggestionDialog({
       {/* Header */}
       <div className="flex items-center justify-between px-5 pt-5 pb-3 border-b border-neutral-200 dark:border-neutral-800 shrink-0">
         <div>
-          <h2
-            id="route-suggestion-title"
-            className="text-base font-semibold text-neutral-900 dark:text-neutral-50"
-          >
+          <h2 id="route-suggestion-title" className="text-base font-semibold text-neutral-900 dark:text-neutral-50">
             {t('routePlanner.suggestion.title')}
           </h2>
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
@@ -308,7 +302,6 @@ export default function RouteSuggestionDialog({
 
       {/* Scrollable body */}
       <div className="overflow-y-auto flex-1 px-5 py-4 space-y-5">
-
         {/* Sport */}
         <div>
           <label
@@ -325,7 +318,9 @@ export default function RouteSuggestionDialog({
             style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
           >
             {routeSportOptionsForLanguage.map(opt => (
-              <option key={`${opt.sportType}::${opt.subType ?? ''}`} value={`${opt.sportType}::${opt.subType ?? ''}`}>{opt.label}</option>
+              <option key={`${opt.sportType}::${opt.subType ?? ''}`} value={`${opt.sportType}::${opt.subType ?? ''}`}>
+                {opt.label}
+              </option>
             ))}
           </select>
         </div>
@@ -333,8 +328,15 @@ export default function RouteSuggestionDialog({
         {sportType === 'cycling' && (
           <div className="grid grid-cols-2 gap-3">
             <label className="flex items-center justify-between gap-3 cursor-pointer group">
-              <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('routePlanner.suggestion.eBike')}</span>
-              <Toggle checked={isElectric} onChange={setIsElectric} size="sm" aria-label={t('routePlanner.suggestion.eBike')} />
+              <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                {t('routePlanner.suggestion.eBike')}
+              </span>
+              <Toggle
+                checked={isElectric}
+                onChange={setIsElectric}
+                size="sm"
+                aria-label={t('routePlanner.suggestion.eBike')}
+              />
             </label>
           </div>
         )}
@@ -363,19 +365,25 @@ export default function RouteSuggestionDialog({
               style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
             >
               <optgroup label="BadRouter">
-                {filteredProfiles.filter(p => p.engine !== 'brouter').map(p => (
-                  <option key={p.name} value={p.name}>
-                    {p.name}{p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
-                  </option>
-                ))}
+                {filteredProfiles
+                  .filter(p => p.engine !== 'brouter')
+                  .map(p => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                      {p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
+                    </option>
+                  ))}
               </optgroup>
               {filteredProfiles.some(p => p.engine === 'brouter') && (
                 <optgroup label="BRouter">
-                  {filteredProfiles.filter(p => p.engine === 'brouter').map(p => (
-                    <option key={p.name} value={p.name}>
-                      {p.name}{p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
-                    </option>
-                  ))}
+                  {filteredProfiles
+                    .filter(p => p.engine === 'brouter')
+                    .map(p => (
+                      <option key={p.name} value={p.name}>
+                        {p.name}
+                        {p.source === 'user' ? ` (${t('routePlanner.suggestion.customProfile')})` : ''}
+                      </option>
+                    ))}
                 </optgroup>
               )}
             </select>
@@ -385,10 +393,13 @@ export default function RouteSuggestionDialog({
         {profileNeedsBroadCyclingDecision && (
           <div className="rounded-lg border border-amber-300 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
             <p className="text-sm text-amber-900 dark:text-amber-200">
-              {t('routePlanner.suggestion.profileDecision.noSubtype')}<br />
+              {t('routePlanner.suggestion.profileDecision.noSubtype')}
+              <br />
               {broadCyclingDecisionIsMountain
                 ? t('routePlanner.suggestion.profileDecision.mtbRequiresMountain')
-                : t('routePlanner.suggestion.profileDecision.profileRequiresSubtype', { subType: selectedProfileRequiresCyclingSubType })}
+                : t('routePlanner.suggestion.profileDecision.profileRequiresSubtype', {
+                    subType: selectedProfileRequiresCyclingSubType,
+                  })}
             </p>
             <div className="grid gap-1.5">
               <button
@@ -399,7 +410,9 @@ export default function RouteSuggestionDialog({
                 }}
                 className="text-left rounded-md border border-amber-300 dark:border-amber-800 px-2 py-1.5 text-xs text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
               >
-                {t('routePlanner.suggestion.profileDecision.useSubtype', { subType: selectedProfileRequiresCyclingSubType })}
+                {t('routePlanner.suggestion.profileDecision.useSubtype', {
+                  subType: selectedProfileRequiresCyclingSubType,
+                })}
               </button>
               <button
                 type="button"
@@ -431,10 +444,7 @@ export default function RouteSuggestionDialog({
         {/* Distance */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
-            <label
-              htmlFor="rsd-distance-input"
-              className="text-sm font-medium text-neutral-700 dark:text-neutral-300"
-            >
+            <label htmlFor="rsd-distance-input" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               {t('routePlanner.suggestion.targetDistance')}
             </label>
             <div className="flex items-center gap-1.5">
@@ -464,8 +474,12 @@ export default function RouteSuggestionDialog({
             aria-label={t('routePlanner.suggestion.targetDistanceSlider')}
           />
           <div className="flex justify-between text-[10px] text-neutral-400 dark:text-neutral-600 mt-0.5">
-            <span>{minTargetDistance} {targetDistanceUnit}</span>
-            <span>{maxTargetDistance} {targetDistanceUnit}</span>
+            <span>
+              {minTargetDistance} {targetDistanceUnit}
+            </span>
+            <span>
+              {maxTargetDistance} {targetDistanceUnit}
+            </span>
           </div>
         </div>
 
@@ -480,7 +494,12 @@ export default function RouteSuggestionDialog({
                 {t('routePlanner.suggestion.preferUnknownDescription')}
               </span>
             </div>
-            <Toggle checked={preferUnknown} onChange={setPreferUnknown} size="sm" aria-label={t('routePlanner.suggestion.preferUnknown')} />
+            <Toggle
+              checked={preferUnknown}
+              onChange={setPreferUnknown}
+              size="sm"
+              aria-label={t('routePlanner.suggestion.preferUnknown')}
+            />
           </label>
         </div>
 
@@ -497,11 +516,36 @@ export default function RouteSuggestionDialog({
             )}
           </div>
           <div className="space-y-2.5">
-            <PreferenceSlider label={t('routePlanner.suggestion.landscapePrefs.forest')} value={forest} onChange={setForest} accentColor={accent.shade500} />
-            <PreferenceSlider label={t('routePlanner.suggestion.landscapePrefs.water')} value={water} onChange={setWater} accentColor={accent.shade500} />
-            <PreferenceSlider label={t('routePlanner.suggestion.landscapePrefs.protectedArea')} value={protectedArea} onChange={setProtectedArea} accentColor={accent.shade500} />
-            <PreferenceSlider label={t('routePlanner.suggestion.landscapePrefs.lowNoise')} value={lowNoise} onChange={setLowNoise} accentColor={accent.shade500} />
-            <PreferenceSlider label={t('routePlanner.suggestion.landscapePrefs.lowTraffic')} value={lowTraffic} onChange={setLowTraffic} accentColor={accent.shade500} />
+            <PreferenceSlider
+              label={t('routePlanner.suggestion.landscapePrefs.forest')}
+              value={forest}
+              onChange={setForest}
+              accentColor={accent.shade500}
+            />
+            <PreferenceSlider
+              label={t('routePlanner.suggestion.landscapePrefs.water')}
+              value={water}
+              onChange={setWater}
+              accentColor={accent.shade500}
+            />
+            <PreferenceSlider
+              label={t('routePlanner.suggestion.landscapePrefs.protectedArea')}
+              value={protectedArea}
+              onChange={setProtectedArea}
+              accentColor={accent.shade500}
+            />
+            <PreferenceSlider
+              label={t('routePlanner.suggestion.landscapePrefs.lowNoise')}
+              value={lowNoise}
+              onChange={setLowNoise}
+              accentColor={accent.shade500}
+            />
+            <PreferenceSlider
+              label={t('routePlanner.suggestion.landscapePrefs.lowTraffic')}
+              value={lowTraffic}
+              onChange={setLowTraffic}
+              accentColor={accent.shade500}
+            />
           </div>
         </div>
 
@@ -521,7 +565,9 @@ export default function RouteSuggestionDialog({
             style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
           >
             {SURFACE_OPTIONS.map(opt => (
-              <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+              <option key={opt.value} value={opt.value}>
+                {t(opt.labelKey)}
+              </option>
             ))}
           </select>
         </div>
@@ -543,7 +589,9 @@ export default function RouteSuggestionDialog({
               style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
             >
               {SAC_SCALE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                <option key={opt.value} value={opt.value}>
+                  {t(opt.labelKey)}
+                </option>
               ))}
             </select>
           </div>
@@ -566,12 +614,13 @@ export default function RouteSuggestionDialog({
               style={{ '--tw-ring-color': accent.shade400 } as React.CSSProperties}
             >
               {MTB_SCALE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>
+                <option key={opt.value} value={opt.value}>
+                  {t(opt.labelKey)}
+                </option>
               ))}
             </select>
           </div>
         )}
-
       </div>
 
       {/* Footer */}
@@ -584,7 +633,11 @@ export default function RouteSuggestionDialog({
         </button>
         <button
           onClick={() => mutation.mutate()}
-          disabled={mutation.isPending || filteredProfiles.length === 0 || (profileNeedsBroadCyclingDecision && !profileSportOverride)}
+          disabled={
+            mutation.isPending ||
+            filteredProfiles.length === 0 ||
+            (profileNeedsBroadCyclingDecision && !profileSportOverride)
+          }
           className="px-4 py-2 rounded-md text-sm font-medium text-white disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex items-center gap-2"
           style={{ backgroundColor: accent.shade500 }}
         >

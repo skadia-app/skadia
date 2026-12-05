@@ -11,8 +11,7 @@ export function FavoriteButton({ segmentId }: FavoriteButtonProps) {
 
   const { data } = useQuery({
     queryKey: ['segment-favorite', segmentId],
-    queryFn: () =>
-      apiClient<{ favorite: boolean }>(`/segments/${segmentId}/favorite`),
+    queryFn: () => apiClient<{ favorite: boolean }>(`/segments/${segmentId}/favorite`),
   })
 
   const isFavorite = data?.favorite ?? false
@@ -22,8 +21,7 @@ export function FavoriteButton({ segmentId }: FavoriteButtonProps) {
       apiClient<unknown>(`/segments/${segmentId}/favorite`, {
         method: fav ? 'DELETE' : 'POST',
       }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ['segment-favorite', segmentId] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['segment-favorite', segmentId] }),
   })
 
   return (
@@ -36,10 +34,7 @@ export function FavoriteButton({ segmentId }: FavoriteButtonProps) {
           : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'
       }`}
     >
-      <Heart
-        size={14}
-        fill={isFavorite ? 'currentColor' : 'none'}
-      />
+      <Heart size={14} fill={isFavorite ? 'currentColor' : 'none'} />
       {isFavorite ? 'Favorit' : 'Favorit'}
     </button>
   )

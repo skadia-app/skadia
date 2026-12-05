@@ -1,12 +1,11 @@
-import asyncpg
 import logging
+
+import asyncpg
 
 logger = logging.getLogger(__name__)
 
 
-async def compute_route_embedding(
-    pool: asyncpg.Pool, activity_id: str, user_id: str = ""
-) -> None:
+async def compute_route_embedding(pool: asyncpg.Pool, activity_id: str, user_id: str = "") -> None:
     """CPU-only BGE-M3 embedding for activity route.
 
     Currently disabled until GPU configuration is tested.

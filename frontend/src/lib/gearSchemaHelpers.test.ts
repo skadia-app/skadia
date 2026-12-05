@@ -38,12 +38,6 @@ describe('gearSchemaLabel', () => {
           es: 'Material del cuadro',
         },
       }),
-    ).toEqual([
-      'Rahmenmaterial',
-      'Frame material',
-      'Matériau du cadre',
-      'Materiale telaio',
-      'Material del cuadro',
-    ])
+    ).toEqual(['Rahmenmaterial', 'Frame material', 'Matériau du cadre', 'Materiale telaio', 'Material del cuadro'])
   })
 })

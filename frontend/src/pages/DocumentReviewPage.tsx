@@ -32,8 +32,7 @@ export default function DocumentReviewPage() {
   })
 
   const updateConfirmMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) =>
-      updateAndConfirmGear(id, data),
+    mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => updateAndConfirmGear(id, data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['pending-review-gear'] }),
   })
 
@@ -44,12 +43,8 @@ export default function DocumentReviewPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('documentReview.title')}
-        </h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('documentReview.description')}
-        </p>
+        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('documentReview.title')}</h1>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('documentReview.description')}</p>
       </div>
 
       {items.length === 0 ? (
@@ -65,7 +60,7 @@ export default function DocumentReviewPage() {
               item={item}
               onConfirm={() => confirmMutation.mutate(item.id)}
               onReject={() => rejectMutation.mutate(item.id)}
-              onUpdateConfirm={(data) => updateConfirmMutation.mutate({ id: item.id, data })}
+              onUpdateConfirm={data => updateConfirmMutation.mutate({ id: item.id, data })}
               isConfirming={confirmMutation.isPending || updateConfirmMutation.isPending}
               isRejecting={rejectMutation.isPending}
             />
@@ -76,7 +71,14 @@ export default function DocumentReviewPage() {
   )
 }
 
-function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirming, isRejecting }: {
+function PendingGearCard({
+  item,
+  onConfirm,
+  onReject,
+  onUpdateConfirm,
+  isConfirming,
+  isRejecting,
+}: {
   item: PendingReviewGear
   onConfirm: () => void
   onReject: () => void
@@ -107,19 +109,21 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1 space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium
-                             bg-amber-100 text-amber-800 dark:bg-amber-800/30 dark:text-amber-300">
+            <span
+              className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium
+                             bg-amber-100 text-amber-800 dark:bg-amber-800/30 dark:text-amber-300"
+            >
               {t('documentReview.aiSuggestion')}
             </span>
-            {!editing && (
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">{item.type}</span>
-            )}
+            {!editing && <span className="text-sm text-neutral-500 dark:text-neutral-400">{item.type}</span>}
           </div>
 
           {editing ? (
             <div className="grid grid-cols-2 gap-2 mt-2">
               <div className="col-span-2">
-                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">{t('documentReview.fields.name')}</label>
+                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">
+                  {t('documentReview.fields.name')}
+                </label>
                 <input
                   type="text"
                   value={editData.name}
@@ -130,7 +134,9 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
                 />
               </div>
               <div>
-                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">{t('documentReview.fields.type')}</label>
+                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">
+                  {t('documentReview.fields.type')}
+                </label>
                 <select
                   value={editData.type}
                   onChange={e => setEditData(d => ({ ...d, type: e.target.value }))}
@@ -139,12 +145,16 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
                              focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
                 >
                   {GEAR_TYPES.map(type => (
-                    <option key={type} value={type}>{t(`documentReview.gearTypes.${type}`)}</option>
+                    <option key={type} value={type}>
+                      {t(`documentReview.gearTypes.${type}`)}
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">{t('documentReview.fields.brand')}</label>
+                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">
+                  {t('documentReview.fields.brand')}
+                </label>
                 <input
                   type="text"
                   value={editData.brand}
@@ -155,7 +165,9 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
                 />
               </div>
               <div className="col-span-2">
-                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">{t('documentReview.fields.model')}</label>
+                <label className="text-xs text-neutral-500 dark:text-neutral-400 mb-0.5 block">
+                  {t('documentReview.fields.model')}
+                </label>
                 <input
                   type="text"
                   value={editData.model}
@@ -169,9 +181,7 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
           ) : (
             <>
               <p className="font-medium text-neutral-900 dark:text-neutral-100">{item.name}</p>
-              {item.brand && (
-                <p className="text-sm text-neutral-500 dark:text-neutral-400">{item.brand}</p>
-              )}
+              {item.brand && <p className="text-sm text-neutral-500 dark:text-neutral-400">{item.brand}</p>}
               {(item.model || item.purchase_price != null || item.weight_g != null || item.notes) && (
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm mt-2">
                   {item.model && (
@@ -190,7 +200,9 @@ function PendingGearCard({ item, onConfirm, onReject, onUpdateConfirm, isConfirm
                   )}
                   {item.weight_g != null && (
                     <>
-                      <span className="text-neutral-500 dark:text-neutral-400">{t('documentReview.fields.weight')}</span>
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        {t('documentReview.fields.weight')}
+                      </span>
                       <span className="text-neutral-800 dark:text-neutral-200">{item.weight_g} g</span>
                     </>
                   )}

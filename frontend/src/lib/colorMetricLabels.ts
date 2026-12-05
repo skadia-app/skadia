@@ -2,27 +2,27 @@
 import { i18n } from '@/i18n/i18n'
 
 const METRIC_LABEL_KEYS = {
-  sport:          'colorMetricLabels.metrics.sport',
-  hr:             'colorMetricLabels.metrics.hr',
-  speed:          'colorMetricLabels.metrics.speed',
-  pace:           'colorMetricLabels.metrics.pace',
-  altitude:       'colorMetricLabels.metrics.altitude',
-  cadence_foot:   'colorMetricLabels.metrics.cadenceFoot',
-  cadence_bike:   'colorMetricLabels.metrics.cadenceBike',
+  sport: 'colorMetricLabels.metrics.sport',
+  hr: 'colorMetricLabels.metrics.hr',
+  speed: 'colorMetricLabels.metrics.speed',
+  pace: 'colorMetricLabels.metrics.pace',
+  altitude: 'colorMetricLabels.metrics.altitude',
+  cadence_foot: 'colorMetricLabels.metrics.cadenceFoot',
+  cadence_bike: 'colorMetricLabels.metrics.cadenceBike',
   cadence_paddle: 'colorMetricLabels.metrics.cadencePaddle',
-  power:          'colorMetricLabels.metrics.power',
-  temperature:    'colorMetricLabels.metrics.temperature',
+  power: 'colorMetricLabels.metrics.power',
+  temperature: 'colorMetricLabels.metrics.temperature',
 } as const
 
 const MODE_LABEL_KEYS = {
-  zones:  'colorMetricLabels.modes.zones',
+  zones: 'colorMetricLabels.modes.zones',
   linear: 'colorMetricLabels.modes.linear',
 } as const
 
 const DROPDOWN_LABEL_KEYS = {
-  chooseColoring:     'colorMetricLabels.dropdown.chooseColoring',
-  triggerDefault:     'colorMetricLabels.dropdown.triggerDefault',
-  zonesBasedTooltip:  'colorMetricLabels.dropdown.zonesBasedTooltip',
+  chooseColoring: 'colorMetricLabels.dropdown.chooseColoring',
+  triggerDefault: 'colorMetricLabels.dropdown.triggerDefault',
+  zonesBasedTooltip: 'colorMetricLabels.dropdown.zonesBasedTooltip',
   zonesNotConfigured: 'colorMetricLabels.dropdown.zonesNotConfigured',
 } as const
 

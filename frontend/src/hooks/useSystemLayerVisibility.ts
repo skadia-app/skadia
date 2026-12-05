@@ -30,23 +30,26 @@ export function useSystemLayerVisibility(): {
 } {
   const { systemVisibility, isLoading } = useMapLayers()
 
-  const visibility = useCallback((key: string): SystemLayerState => {
-    const row = systemVisibility[key]
-    if (!row) {
-      return {
-        enabled: true,
-        defaultEnabledForNewUsers: false,
-        defaultOpacity: null,
-        label: null,
+  const visibility = useCallback(
+    (key: string): SystemLayerState => {
+      const row = systemVisibility[key]
+      if (!row) {
+        return {
+          enabled: true,
+          defaultEnabledForNewUsers: false,
+          defaultOpacity: null,
+          label: null,
+        }
       }
-    }
-    return {
-      enabled: row.enabled,
-      defaultEnabledForNewUsers: row.default_enabled_for_new_users,
-      defaultOpacity: row.default_opacity ?? null,
-      label: row.label_override ?? null,
-    }
-  }, [systemVisibility])
+      return {
+        enabled: row.enabled,
+        defaultEnabledForNewUsers: row.default_enabled_for_new_users,
+        defaultOpacity: row.default_opacity ?? null,
+        label: row.label_override ?? null,
+      }
+    },
+    [systemVisibility],
+  )
 
   return { isLoading, visibility }
 }

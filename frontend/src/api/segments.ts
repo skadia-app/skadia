@@ -269,7 +269,7 @@ export async function fetchSegments(params: FetchSegmentsOpts = {}): Promise<Seg
   if (params.course_kind) qs.set('course_kind', params.course_kind)
   if (params.course_kinds?.length) qs.set('course_kinds', params.course_kinds.join(','))
   if (params.include_control_map_features) qs.set('include_control_map_features', 'true')
-  
+
   const q = qs.toString()
   return apiClient<SegmentsResponse>(`/segments${q ? `?${q}` : ''}`)
 }
@@ -317,7 +317,10 @@ export async function fetchSegmentLeaderboard(
   return apiClient<LeaderboardEntry[]>(`/segments/${segmentId}/leaderboard${q ? `?${q}` : ''}`)
 }
 
-export async function fetchSegment(id: string, opts: { includeGeoJSON?: boolean; includeControls?: boolean; includeOverlaySummary?: boolean } = {}): Promise<Segment> {
+export async function fetchSegment(
+  id: string,
+  opts: { includeGeoJSON?: boolean; includeControls?: boolean; includeOverlaySummary?: boolean } = {},
+): Promise<Segment> {
   const qs = new URLSearchParams()
   if (opts.includeGeoJSON) qs.set('include_geojson', 'true')
   if (opts.includeControls) qs.set('include_controls', 'true')
@@ -378,7 +381,10 @@ export type PublishSegmentOptions = {
   sourceActivityPublishConfirmed?: boolean
 }
 
-export async function publishSegment(id: string, options: PublishSegmentOptions = {}): Promise<SegmentRecalculationRunResponse> {
+export async function publishSegment(
+  id: string,
+  options: PublishSegmentOptions = {},
+): Promise<SegmentRecalculationRunResponse> {
   const body: { operation_id: string; source_activity_publish_confirmed?: boolean } = {
     operation_id: crypto.randomUUID(),
   }
@@ -446,7 +452,10 @@ export async function exportSegment(id: string, format: 'gpx' | 'geojson'): Prom
   return apiDownload(`/segments/${id}/export?format=${format}`)
 }
 
-export async function exportSegments(ids: string[], format: 'gpx' | 'geojson'): Promise<{ blob: Blob; filename?: string }> {
+export async function exportSegments(
+  ids: string[],
+  format: 'gpx' | 'geojson',
+): Promise<{ blob: Blob; filename?: string }> {
   return apiDownload('/segments/export', { method: 'POST', body: { ids, format } })
 }
 
@@ -475,7 +484,7 @@ export async function fetchGlobalTopSegmentPRs(): Promise<GlobalTopSegmentEffort
 // ---- Enrichment (spec §4.7) --------------------------------------------------
 
 export interface SegmentEnrichmentRequest {
-  coordinates: Array<[number, number]>  // [lng, lat]
+  coordinates: Array<[number, number]> // [lng, lat]
   seg_type: 'standard' | 'trail' | 'lap' | 'wintersport' | 'wassersport' | 'lift'
   dominant_sport?: string
 }
@@ -487,22 +496,20 @@ export interface SurfaceSuggestion {
 }
 
 export interface ScaleSuggestion {
-  dominant: string                      // e.g. "T3" or "S2"
-  max: string                           // highest scale present
+  dominant: string // e.g. "T3" or "S2"
+  max: string // highest scale present
   distribution: Record<string, number>
 }
 
 export interface SegmentEnrichmentResponse {
-  surface:   SurfaceSuggestion | null
-  sac_scale: ScaleSuggestion   | null
-  mtb_scale: ScaleSuggestion   | null
-  coverage_pct: number                  // 0..1
+  surface: SurfaceSuggestion | null
+  sac_scale: ScaleSuggestion | null
+  mtb_scale: ScaleSuggestion | null
+  coverage_pct: number // 0..1
   reason?: 'wintersport' | 'wassersport' | 'low_coverage' | 'no_graph' | 'no_data'
 }
 
-export async function suggestSegmentEnrichment(
-  req: SegmentEnrichmentRequest,
-): Promise<SegmentEnrichmentResponse> {
+export async function suggestSegmentEnrichment(req: SegmentEnrichmentRequest): Promise<SegmentEnrichmentResponse> {
   return apiClient<SegmentEnrichmentResponse>('/segments/enrichment-suggest', {
     method: 'POST',
     body: req,

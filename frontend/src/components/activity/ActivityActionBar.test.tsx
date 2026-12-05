@@ -45,9 +45,11 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 vi.mock('@/components/activity/ActivityQuickEditModal', () => ({ default: () => null }))
-vi.mock('@/components/activity/ReprocessScopeModal', () => ({ default: ({ onConfirm }: { onConfirm: (scope: string[]) => void }) => (
-  <button onClick={() => onConfirm(['streams'])}>Scope modal</button>
-) }))
+vi.mock('@/components/activity/ReprocessScopeModal', () => ({
+  default: ({ onConfirm }: { onConfirm: (scope: string[]) => void }) => (
+    <button onClick={() => onConfirm(['streams'])}>Scope modal</button>
+  ),
+}))
 vi.mock('@/components/SportConflictModal', () => ({ default: () => <div>Sport conflict modal</div> }))
 
 function wrapper({ children }: { children: ReactNode }) {

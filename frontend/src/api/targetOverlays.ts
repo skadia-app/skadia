@@ -131,15 +131,31 @@ export type CreateTargetUserContentRequest = {
   payload?: Record<string, unknown>
 }
 
-export interface TargetOverlaySummaryResponse { summary: TargetOverlaySummary | null }
-export interface TargetObservationsResponse { observations: TargetActivityObservation[] }
-export interface TargetReportsResponse { reports: TargetReport[] }
-export interface TargetReportResponse { report: TargetReport }
-export interface TargetReportStatusResponse { status_event: TargetReportStatusEvent }
-export interface TargetUserContentResponse { content: TargetUserContent[] }
-export interface TargetUserContentSingleResponse { content: TargetUserContent }
+export interface TargetOverlaySummaryResponse {
+  summary: TargetOverlaySummary | null
+}
+export interface TargetObservationsResponse {
+  observations: TargetActivityObservation[]
+}
+export interface TargetReportsResponse {
+  reports: TargetReport[]
+}
+export interface TargetReportResponse {
+  report: TargetReport
+}
+export interface TargetReportStatusResponse {
+  status_event: TargetReportStatusEvent
+}
+export interface TargetUserContentResponse {
+  content: TargetUserContent[]
+}
+export interface TargetUserContentSingleResponse {
+  content: TargetUserContent
+}
 
-export function getTargetOverlaySummary(params: Pick<TargetOverlayQuery, 'subject_kind' | 'subject_id' | 'target_version_id'>): Promise<TargetOverlaySummaryResponse> {
+export function getTargetOverlaySummary(
+  params: Pick<TargetOverlayQuery, 'subject_kind' | 'subject_id' | 'target_version_id'>,
+): Promise<TargetOverlaySummaryResponse> {
   return apiClient<TargetOverlaySummaryResponse>(withQuery('/target-overlays/summary', targetOverlayQuery(params)))
 }
 
@@ -149,8 +165,12 @@ export function listTargetObservations(params: TargetOverlayQuery): Promise<Targ
   return apiClient<TargetObservationsResponse>(withQuery('/target-overlays/observations', targetOverlayQuery(params)))
 }
 
-export function listTargetReports(params: TargetOverlayQuery & { type?: TargetReportType }): Promise<TargetReportsResponse> {
-  return apiClient<TargetReportsResponse>(withQuery('/target-overlays/reports', targetOverlayQuery(params, { type: params.type })))
+export function listTargetReports(
+  params: TargetOverlayQuery & { type?: TargetReportType },
+): Promise<TargetReportsResponse> {
+  return apiClient<TargetReportsResponse>(
+    withQuery('/target-overlays/reports', targetOverlayQuery(params, { type: params.type })),
+  )
 }
 
 export function createTargetReport(request: CreateTargetReportRequest): Promise<TargetReportResponse> {
@@ -161,15 +181,27 @@ export function getTargetReport(id: string): Promise<TargetReportResponse> {
   return apiClient<TargetReportResponse>(`/target-overlays/reports/${id}`)
 }
 
-export function addTargetReportStatus(id: string, request: AddTargetReportStatusRequest): Promise<TargetReportStatusResponse> {
-  return apiClient<TargetReportStatusResponse>(`/target-overlays/reports/${id}/status`, { method: 'POST', body: request })
+export function addTargetReportStatus(
+  id: string,
+  request: AddTargetReportStatusRequest,
+): Promise<TargetReportStatusResponse> {
+  return apiClient<TargetReportStatusResponse>(`/target-overlays/reports/${id}/status`, {
+    method: 'POST',
+    body: request,
+  })
 }
 
-export function listTargetUserContent(params: TargetOverlayQuery & { kind?: TargetUserContentKind }): Promise<TargetUserContentResponse> {
-  return apiClient<TargetUserContentResponse>(withQuery('/target-overlays/content', targetOverlayQuery(params, { kind: params.kind })))
+export function listTargetUserContent(
+  params: TargetOverlayQuery & { kind?: TargetUserContentKind },
+): Promise<TargetUserContentResponse> {
+  return apiClient<TargetUserContentResponse>(
+    withQuery('/target-overlays/content', targetOverlayQuery(params, { kind: params.kind })),
+  )
 }
 
-export function createTargetUserContent(request: CreateTargetUserContentRequest): Promise<TargetUserContentSingleResponse> {
+export function createTargetUserContent(
+  request: CreateTargetUserContentRequest,
+): Promise<TargetUserContentSingleResponse> {
   return apiClient<TargetUserContentSingleResponse>('/target-overlays/content', { method: 'POST', body: request })
 }
 
@@ -177,7 +209,10 @@ export function deleteTargetUserContent(id: string): Promise<{ ok: boolean }> {
   return apiClient<{ ok: boolean }>(`/target-overlays/content/${id}`, { method: 'DELETE' })
 }
 
-function targetOverlayQuery(params: Partial<TargetOverlayQuery>, extra: Record<string, unknown> = {}): Record<string, string> {
+function targetOverlayQuery(
+  params: Partial<TargetOverlayQuery>,
+  extra: Record<string, unknown> = {},
+): Record<string, string> {
   return cleanQuery({
     subject_kind: params.subject_kind,
     subject_id: params.subject_id,

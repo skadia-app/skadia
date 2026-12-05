@@ -7,6 +7,7 @@ import { useUser } from '@/providers/UserProvider'
 import { logout } from '@/api/auth'
 import { clearToken } from '@/lib/auth'
 import { cn } from '@/lib/utils'
+import CountryFlag from '@/components/CountryFlag'
 import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 
 function getUserInitial(displayName?: string, username?: string): string {
@@ -74,25 +75,18 @@ export default function UserMenu() {
         className="relative flex items-center justify-center w-8 h-8 rounded-full bg-accent-DEFAULT text-white text-sm font-semibold select-none hover:opacity-90 cursor-pointer transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-2"
       >
         {initial}
-        <span
-          aria-hidden="true"
-          className="absolute -right-1 -bottom-1 text-xs leading-none bg-white dark:bg-neutral-900 rounded-full ring-1 ring-white dark:ring-neutral-900"
-        >
-          {LANGUAGE_OPTIONS.find(option => option.code === locale)?.flag}
-        </span>
+        <CountryFlag
+          code={LANGUAGE_OPTIONS.find(option => option.code === locale)?.flagCountryCode}
+          decorative
+          className="absolute -right-1 -bottom-1 text-xs bg-white dark:bg-neutral-900 rounded-full ring-1 ring-white dark:ring-neutral-900"
+        />
       </button>
 
       {open && (
         <div className="absolute right-0 top-full mt-2 w-64 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-50 overflow-hidden">
           <div className="px-4 py-3 border-b border-neutral-100 dark:border-neutral-800">
-            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-              {displayName}
-            </p>
-            {email && (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                {email}
-              </p>
-            )}
+            <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{displayName}</p>
+            {email && <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">{email}</p>}
           </div>
 
           <div className="px-3 py-3 border-b border-neutral-100 dark:border-neutral-800">
@@ -109,14 +103,18 @@ export default function UserMenu() {
                     aria-label={getLanguageAccessibleName(option)}
                     aria-pressed={selected}
                     disabled={savingLocale !== null}
-                    onClick={() => { void handleLocaleChange(option.code) }}
+                    onClick={() => {
+                      void handleLocaleChange(option.code)
+                    }}
                     className={cn(
                       'flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-sm text-left transition-colors',
                       'hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-60 disabled:cursor-wait',
-                      selected ? 'text-neutral-900 dark:text-neutral-100 bg-neutral-100 dark:bg-neutral-800' : 'text-neutral-700 dark:text-neutral-300',
+                      selected
+                        ? 'text-neutral-900 dark:text-neutral-100 bg-neutral-100 dark:bg-neutral-800'
+                        : 'text-neutral-700 dark:text-neutral-300',
                     )}
                   >
-                    <span aria-hidden="true" className="text-base leading-none">{option.flag}</span>
+                    <CountryFlag code={option.flagCountryCode} decorative className="text-base shrink-0" />
                     <span className="flex-1">{option.nativeLabel}</span>
                     {selected && <Check className="w-4 h-4 text-accent-DEFAULT" aria-hidden="true" />}
                   </button>
@@ -141,7 +139,9 @@ export default function UserMenu() {
             <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
 
             <button
-              onClick={() => { void handleLogout() }}
+              onClick={() => {
+                void handleLogout()
+              }}
               className={cn(
                 'flex items-center gap-2 w-full px-4 py-2 text-sm text-red-600 dark:text-red-400',
                 'hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer transition-colors',

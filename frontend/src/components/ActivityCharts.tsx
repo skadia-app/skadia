@@ -67,15 +67,42 @@ echarts.use([
 
 // ── SVG symbols for sunrise/sunset mark points ──────────────────────────────
 
-const SUNRISE_SVG = "image://data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cline x1='16' y1='4' x2='16' y2='9' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='6' y1='12' x2='9.5' y2='14' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='26' y1='12' x2='22.5' y2='14' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M8 22 A8 8 0 0 1 24 22' fill='%23f59e0b'/%3E%3Cline x1='4' y1='22' x2='28' y2='22' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
+const SUNRISE_SVG =
+  "image://data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cline x1='16' y1='4' x2='16' y2='9' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='6' y1='12' x2='9.5' y2='14' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='26' y1='12' x2='22.5' y2='14' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M8 22 A8 8 0 0 1 24 22' fill='%23f59e0b'/%3E%3Cline x1='4' y1='22' x2='28' y2='22' stroke='%23f59e0b' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
 
-const SUNSET_SVG = "image://data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cline x1='16' y1='28' x2='16' y2='23' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='6' y1='20' x2='9.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='26' y1='20' x2='22.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M8 10 A8 8 0 0 0 24 10' fill='%23e67e22'/%3E%3Cline x1='4' y1='10' x2='28' y2='10' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
+const SUNSET_SVG =
+  "image://data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cline x1='16' y1='28' x2='16' y2='23' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='6' y1='20' x2='9.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cline x1='26' y1='20' x2='22.5' y2='18' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M8 10 A8 8 0 0 0 24 10' fill='%23e67e22'/%3E%3Cline x1='4' y1='10' x2='28' y2='10' stroke='%23e67e22' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E"
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 type XMode = 'distance' | 'time'
 
-type ChartKey = 'altitude' | 'heartRate' | 'speed' | 'power' | 'cadence' | 'temperature' | 'coreTemperature' | 'runningDynamics' | 'stepLength' | 'runningSmoothness' | 'powerPhase' | 'torqueEff' | 'pedalSm' | 'motorPower' | 'batteryLevel' | 'travelRange' | 'depth' | 'cycleLength' | 'grit' | 'flow' | 'gear' | 'potentialStamina' | 'staminaCurrent' | 'pressure' | 'decoTimeSeries'
+type ChartKey =
+  | 'altitude'
+  | 'heartRate'
+  | 'speed'
+  | 'power'
+  | 'cadence'
+  | 'temperature'
+  | 'coreTemperature'
+  | 'runningDynamics'
+  | 'stepLength'
+  | 'runningSmoothness'
+  | 'powerPhase'
+  | 'torqueEff'
+  | 'pedalSm'
+  | 'motorPower'
+  | 'batteryLevel'
+  | 'travelRange'
+  | 'depth'
+  | 'cycleLength'
+  | 'grit'
+  | 'flow'
+  | 'gear'
+  | 'potentialStamina'
+  | 'staminaCurrent'
+  | 'pressure'
+  | 'decoTimeSeries'
 
 interface ChartMeta {
   id: string
@@ -105,18 +132,30 @@ function getTabCharts(tab: string, sportType: string): ChartKey[] | null {
       if (sg === 'bike') charts.push('gear')
       return charts
     }
-    case CHART_TAB.dynamik: return ['runningDynamics', 'stepLength', 'runningSmoothness']
-    case CHART_TAB.pedal: return ['powerPhase', 'torqueEff', 'pedalSm']
-    case CHART_TAB.electric: return ['motorPower', 'batteryLevel', 'travelRange']
-    case CHART_TAB.tauchgang: return ['depth']
-    case CHART_TAB.sensoren: return ['temperature', 'coreTemperature']
-    case CHART_TAB.mtb: return ['grit', 'flow']
-    case CHART_TAB.ausdauer: return ['potentialStamina', 'staminaCurrent']
-    case CHART_TAB.barometer: return ['pressure']
-    case CHART_TAB.deko: return ['depth', 'decoTimeSeries']
-    case CHART_TAB.glucose: return []
-    case CHART_TAB.developerFields: return []
-    default: return null
+    case CHART_TAB.dynamik:
+      return ['runningDynamics', 'stepLength', 'runningSmoothness']
+    case CHART_TAB.pedal:
+      return ['powerPhase', 'torqueEff', 'pedalSm']
+    case CHART_TAB.electric:
+      return ['motorPower', 'batteryLevel', 'travelRange']
+    case CHART_TAB.tauchgang:
+      return ['depth']
+    case CHART_TAB.sensoren:
+      return ['temperature', 'coreTemperature']
+    case CHART_TAB.mtb:
+      return ['grit', 'flow']
+    case CHART_TAB.ausdauer:
+      return ['potentialStamina', 'staminaCurrent']
+    case CHART_TAB.barometer:
+      return ['pressure']
+    case CHART_TAB.deko:
+      return ['depth', 'decoTimeSeries']
+    case CHART_TAB.glucose:
+      return []
+    case CHART_TAB.developerFields:
+      return []
+    default:
+      return null
   }
 }
 
@@ -218,9 +257,7 @@ function buildChartData(streams: StreamPoint[]): ChartData {
 
   for (const s of streams) {
     distanceKm.push(
-      s.distance_m != null
-        ? s.distance_m / 1000
-        : distanceKm.length > 0 ? distanceKm[distanceKm.length - 1] : 0,
+      s.distance_m != null ? s.distance_m / 1000 : distanceKm.length > 0 ? distanceKm[distanceKm.length - 1] : 0,
     )
     elapsedMin.push((new Date(s.time).getTime() - t0) / 60000)
     altitude.push(s.altitude_m ?? NaN)
@@ -244,7 +281,9 @@ function buildChartData(streams: StreamPoint[]): ChartData {
     travelRange.push(s.ebike_travel_range_km ?? NaN)
     depth.push(s.depth_m ?? NaN)
     // Clamp: values > 50m are FIT parser artifacts (real stroke distance is 0.5–15m)
-    cycleLength.push(s.cycle_length_m != null && s.cycle_length_m > 0 && s.cycle_length_m <= 50 ? s.cycle_length_m : NaN)
+    cycleLength.push(
+      s.cycle_length_m != null && s.cycle_length_m > 0 && s.cycle_length_m <= 50 ? s.cycle_length_m : NaN,
+    )
     grit.push(s.grit ?? NaN)
     flow.push(s.flow ?? NaN)
     potentialStamina.push(s.potential_stamina ?? NaN)
@@ -285,7 +324,50 @@ function buildChartData(streams: StreamPoint[]): ChartData {
   const maxDist = Math.ceil(rawMax * 10) / 10
   const maxElapsed = elapsedMin.length > 0 ? Math.ceil(elapsedMin[elapsedMin.length - 1]) : 0
 
-  return { distanceKm, elapsedMin, altitude, grade, heartRate, power, cadence, speed, speedMs, temperature, coreTemperature, groundContactTime, verticalOscillation, stepLength, torqueEffL, torqueEffR, pedalSmL, pedalSmR, motorPower, batteryLevel, travelRange, depth, cycleLength, grit, flow, potentialStamina, staminaCurrent, pressure, paceMinKm, garminGapMinKm, re3Gap, strydNgpMinKm, corosEffortPaceMinKm, strydPower, ndlMin, cnsPct, n2Pct, decoStopM, po2, runningSmoothness, maxDist, maxElapsed }
+  return {
+    distanceKm,
+    elapsedMin,
+    altitude,
+    grade,
+    heartRate,
+    power,
+    cadence,
+    speed,
+    speedMs,
+    temperature,
+    coreTemperature,
+    groundContactTime,
+    verticalOscillation,
+    stepLength,
+    torqueEffL,
+    torqueEffR,
+    pedalSmL,
+    pedalSmR,
+    motorPower,
+    batteryLevel,
+    travelRange,
+    depth,
+    cycleLength,
+    grit,
+    flow,
+    potentialStamina,
+    staminaCurrent,
+    pressure,
+    paceMinKm,
+    garminGapMinKm,
+    re3Gap,
+    strydNgpMinKm,
+    corosEffortPaceMinKm,
+    strydPower,
+    ndlMin,
+    cnsPct,
+    n2Pct,
+    decoStopM,
+    po2,
+    runningSmoothness,
+    maxDist,
+    maxElapsed,
+  }
 }
 
 function hasValidData(arr: number[]): boolean {
@@ -347,12 +429,10 @@ function formatDistancePosition(kilometers: number, unitOptions?: UnitFormatOpti
 }
 
 function convertFiniteValues(values: number[], convert: (value: number) => number): number[] {
-  return values.map(value => Number.isFinite(value) ? convert(value) : value)
+  return values.map(value => (Number.isFinite(value) ? convert(value) : value))
 }
 
-function buildTooltipPosLine(
-  xVal: number, xMode: XMode, data: ChartData, unitOptions?: UnitFormatOptions,
-): string {
+function buildTooltipPosLine(xVal: number, xMode: XMode, data: ChartData, unitOptions?: UnitFormatOptions): string {
   if (xMode === 'distance') {
     return formatDistancePosition(xVal, unitOptions)
   }
@@ -438,14 +518,17 @@ function computeSunMarkLines(
     let bestDiff = Math.abs(new Date(streams[0].time).getTime() - t)
     for (let i = 1; i < streams.length; i++) {
       const d = Math.abs(new Date(streams[i].time).getTime() - t)
-      if (d < bestDiff) { bestDiff = d; bestIdx = i }
+      if (d < bestDiff) {
+        bestDiff = d
+        bestIdx = i
+      }
     }
     const xVal = xMode === 'distance' ? data.distanceKm[bestIdx] : data.elapsedMin[bestIdx]
     marks.push({ xAxis: xVal, label, color, type: markType })
   }
 
-  if (sunriseAt) addMark(sunriseAt, '\u2600', '#f59e0b', 'sunrise')  // amber
-  if (sunsetAt) addMark(sunsetAt, '\u263E', '#e67e22', 'sunset')     // warm orange
+  if (sunriseAt) addMark(sunriseAt, '\u2600', '#f59e0b', 'sunrise') // amber
+  if (sunsetAt) addMark(sunsetAt, '\u263E', '#e67e22', 'sunset') // warm orange
 
   return marks
 }
@@ -486,7 +569,8 @@ function computeGearData(
     if (t < t0 || t > tEnd) continue
 
     // Binary search for closest stream index
-    let lo = 0, hi = streamTimes.length - 1
+    let lo = 0,
+      hi = streamTimes.length - 1
     while (lo < hi) {
       const mid = (lo + hi) >> 1
       if (streamTimes[mid] < t) lo = mid + 1
@@ -512,7 +596,22 @@ function computeGearData(
 
 // ── Main component ─────────────────────────────────────────────────────────────
 
-export default function ActivityCharts({ streams, onHover, onZoomChange, sunriseAt, sunsetAt, splitMarkers, defaultXMode, highlightRange, speedMode, onSpeedModeChange, sportType, activeTab, gearEvents, activityId }: Props) {
+export default function ActivityCharts({
+  streams,
+  onHover,
+  onZoomChange,
+  sunriseAt,
+  sunsetAt,
+  splitMarkers,
+  defaultXMode,
+  highlightRange,
+  speedMode,
+  onSpeedModeChange,
+  sportType,
+  activeTab,
+  gearEvents,
+  activityId,
+}: Props) {
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
   const { options: unitOptions } = useUnitFormatters()
@@ -550,14 +649,17 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
   // Track hover index internally for power phase gauge live update
   const [hoverIdx, setHoverIdx] = useState<number | null>(null)
   const hoverIdxRef = useRef<number | null>(null)
-  const wrappedOnHover = useCallback((idx: number | null) => {
-    hoverIdxRef.current = idx
-    // RAF throttle — gauge update at most once per frame
-    requestAnimationFrame(() => {
-      setHoverIdx(hoverIdxRef.current)
-    })
-    onHover(idx)
-  }, [onHover])
+  const wrappedOnHover = useCallback(
+    (idx: number | null) => {
+      hoverIdxRef.current = idx
+      // RAF throttle — gauge update at most once per frame
+      requestAnimationFrame(() => {
+        setHoverIdx(hoverIdxRef.current)
+      })
+      onHover(idx)
+    },
+    [onHover],
+  )
 
   // Power phase averages for gauge diagram (pedal analytics)
   // Uses circular mean (atan2) because start angles cluster around 350°/0° boundary —
@@ -568,9 +670,9 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
     const circAvg = (arr: (number | undefined | null)[]) => {
       const valid = arr.filter((v): v is number => v != null)
       if (valid.length === 0) return 0
-      const sinSum = valid.reduce((s, a) => s + Math.sin(a * Math.PI / 180), 0)
-      const cosSum = valid.reduce((s, a) => s + Math.cos(a * Math.PI / 180), 0)
-      let mean = Math.atan2(sinSum / valid.length, cosSum / valid.length) * 180 / Math.PI
+      const sinSum = valid.reduce((s, a) => s + Math.sin((a * Math.PI) / 180), 0)
+      const cosSum = valid.reduce((s, a) => s + Math.cos((a * Math.PI) / 180), 0)
+      let mean = (Math.atan2(sinSum / valid.length, cosSum / valid.length) * 180) / Math.PI
       if (mean < 0) mean += 360
       return mean
     }
@@ -596,10 +698,18 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
   // Persistent chart order & visibility (per segGroup)
   const storageKey = `skadia-charts-${segGroup}`
   const [chartOrder, setChartOrder] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(`${storageKey}-order`) ?? 'null') ?? [] } catch { return [] }
+    try {
+      return JSON.parse(localStorage.getItem(`${storageKey}-order`) ?? 'null') ?? []
+    } catch {
+      return []
+    }
   })
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => {
-    try { return new Set(JSON.parse(localStorage.getItem(`${storageKey}-hidden`) ?? '[]')) } catch { return new Set() }
+    try {
+      return new Set(JSON.parse(localStorage.getItem(`${storageKey}-hidden`) ?? '[]'))
+    } catch {
+      return new Set()
+    }
   })
 
   // Drag state
@@ -613,52 +723,64 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
 
   // Stable reference for gear points — prevents useECharts re-init on every render
   const gearPoints = useMemo(
-    () => gearEvents?.length ? computeGearData(streams, data, xMode, gearEvents) : [],
+    () => (gearEvents?.length ? computeGearData(streams, data, xMode, gearEvents) : []),
     [streams, data, xMode, gearEvents],
   )
 
   // Stable reference for deco extra series — prevents useECharts re-init on every hover
   // (inline object literal would be a new reference each render → setOption on every hover → lag + brush reset)
   const decoExtraSeries = useMemo(
-    () => hasValidData(data.decoStopM) ? [{
-      values: convertFiniteValues(data.decoStopM, value => elevationToDisplayValue(value, unitOptions.units)),
-      name: t('activityCharts.labels.decoDepth'),
-      color: '#ef4444',
-      lineStyle: { color: '#ef4444', width: 0 },
-      areaStyle: { color: 'rgba(239,68,68,0.25)' },
-      symbol: 'none',
-      z: 1,
-      connectNulls: true,
-      silent: true,
-    }] : undefined,
+    () =>
+      hasValidData(data.decoStopM)
+        ? [
+            {
+              values: convertFiniteValues(data.decoStopM, value => elevationToDisplayValue(value, unitOptions.units)),
+              name: t('activityCharts.labels.decoDepth'),
+              color: '#ef4444',
+              lineStyle: { color: '#ef4444', width: 0 },
+              areaStyle: { color: 'rgba(239,68,68,0.25)' },
+              symbol: 'none',
+              z: 1,
+              connectNulls: true,
+              silent: true,
+            },
+          ]
+        : undefined,
     [data.decoStopM, t, unitOptions.units],
   )
 
-  const toggleChart = useCallback((id: string) => {
-    setHiddenIds(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id); else next.add(id)
-      localStorage.setItem(`${storageKey}-hidden`, JSON.stringify([...next]))
-      return next
-    })
-  }, [storageKey])
+  const toggleChart = useCallback(
+    (id: string) => {
+      setHiddenIds(prev => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        localStorage.setItem(`${storageKey}-hidden`, JSON.stringify([...next]))
+        return next
+      })
+    },
+    [storageKey],
+  )
 
-  const handleChartDrop = useCallback((targetId: string) => {
-    const from = dragIdRef.current
-    setDropTargetId(null)
-    dragIdRef.current = null
-    if (!from || from === targetId) return
-    setChartOrder(prev => {
-      const next = [...prev]
-      const fi = next.indexOf(from)
-      const ti = next.indexOf(targetId)
-      if (fi === -1 || ti === -1) return prev
-      next.splice(fi, 1)
-      next.splice(ti, 0, from)
-      localStorage.setItem(`${storageKey}-order`, JSON.stringify(next))
-      return next
-    })
-  }, [storageKey])
+  const handleChartDrop = useCallback(
+    (targetId: string) => {
+      const from = dragIdRef.current
+      setDropTargetId(null)
+      dragIdRef.current = null
+      if (!from || from === targetId) return
+      setChartOrder(prev => {
+        const next = [...prev]
+        const fi = next.indexOf(from)
+        const ti = next.indexOf(targetId)
+        if (fi === -1 || ti === -1) return prev
+        next.splice(fi, 1)
+        next.splice(ti, 0, from)
+        localStorage.setItem(`${storageKey}-order`, JSON.stringify(next))
+        return next
+      })
+    },
+    [storageKey],
+  )
 
   const handleChartDragEnd = useCallback(() => {
     dragIdRef.current = null
@@ -706,99 +828,110 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
   }, [highlightRange])
 
   // ── Helper: convert percentage-based zoom range to km + stream indices for map
-  const pctToZoomRange = useCallback((startPct: number, endPct: number): ZoomRange => {
-    const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-    const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-    const startVal = (startPct / 100) * xMax
-    const endVal = (endPct / 100) * xMax
+  const pctToZoomRange = useCallback(
+    (startPct: number, endPct: number): ZoomRange => {
+      const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
+      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
+      const startVal = (startPct / 100) * xMax
+      const endVal = (endPct / 100) * xMax
 
-    const startIdx = findClosestIdx(xArr, startVal)
-    const endIdx = findClosestIdx(xArr, endVal)
+      const startIdx = findClosestIdx(xArr, startVal)
+      const endIdx = findClosestIdx(xArr, endVal)
 
-    let startKm: number, endKm: number
-    if (xMode === 'distance') {
-      startKm = startVal
-      endKm = endVal
-    } else {
-      startKm = data.distanceKm[startIdx] ?? 0
-      endKm = data.distanceKm[endIdx] ?? data.maxDist
-    }
-    return { startKm, endKm, startPct, endPct, startIdx, endIdx }
-  }, [xMode, data])
+      let startKm: number, endKm: number
+      if (xMode === 'distance') {
+        startKm = startVal
+        endKm = endVal
+      } else {
+        startKm = data.distanceKm[startIdx] ?? 0
+        endKm = data.distanceKm[endIdx] ?? data.maxDist
+      }
+      return { startKm, endKm, startPct, endPct, startIdx, endIdx }
+    },
+    [xMode, data],
+  )
 
   // Dedup guard — prevents cascading renders from echarts.connect propagation
   const lastSyncRef = useRef<{ s: number; e: number } | null>(null)
 
   // ── Sync zoom across charts (mouse wheel / pan) ──────────────────────────
-  const syncZoom = useCallback((start: number, end: number, sourceId: string) => {
-    if (isSyncingRef.current) return
-    // Dedup: skip if same values (echarts.connect fires events on all connected charts)
-    const rs = Math.round(start * 100)
-    const re = Math.round(end * 100)
-    if (lastSyncRef.current && lastSyncRef.current.s === rs && lastSyncRef.current.e === re) return
-    lastSyncRef.current = { s: rs, e: re }
+  const syncZoom = useCallback(
+    (start: number, end: number, sourceId: string) => {
+      if (isSyncingRef.current) return
+      // Dedup: skip if same values (echarts.connect fires events on all connected charts)
+      const rs = Math.round(start * 100)
+      const re = Math.round(end * 100)
+      if (lastSyncRef.current && lastSyncRef.current.s === rs && lastSyncRef.current.e === re) return
+      lastSyncRef.current = { s: rs, e: re }
 
-    isSyncingRef.current = true
-    chartInstancesRef.current.forEach((chart, id) => {
-      if (id !== sourceId) {
-        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start, end })
-      }
-    })
+      isSyncingRef.current = true
+      chartInstancesRef.current.forEach((chart, id) => {
+        if (id !== sourceId) {
+          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start, end })
+        }
+      })
 
-    const zoomed = start > 0.5 || end < 99.5
-    setIsZoomed(zoomed)
-    onZoomChange?.(zoomed ? pctToZoomRange(start, end) : null)
+      const zoomed = start > 0.5 || end < 99.5
+      setIsZoomed(zoomed)
+      onZoomChange?.(zoomed ? pctToZoomRange(start, end) : null)
 
-    isSyncingRef.current = false
-  }, [onZoomChange, pctToZoomRange])
+      isSyncingRef.current = false
+    },
+    [onZoomChange, pctToZoomRange],
+  )
 
   // ── Brush zoom: receives DATA VALUES, converts to percentage start/end ────
   // Percentage-based dispatch is reliable with filterMode:'none' on value axes.
   // After zooming, brush mode is deactivated so drag-to-pan works.
-  const handleBrushZoomFn = useCallback((startVal: number, endVal: number) => {
-    const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-    if (xMax <= 0) return
+  const handleBrushZoomFn = useCallback(
+    (startVal: number, endVal: number) => {
+      const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
+      if (xMax <= 0) return
 
-    const startPct = Math.max(0, (startVal / xMax) * 100)
-    const endPct = Math.min(100, (endVal / xMax) * 100)
-    if (endPct - startPct < 0.5) return // ignore tiny selections
+      const startPct = Math.max(0, (startVal / xMax) * 100)
+      const endPct = Math.min(100, (endVal / xMax) * 100)
+      if (endPct - startPct < 0.5) return // ignore tiny selections
 
-    // Set dedup guard BEFORE dispatching so echarts.connect echoes are skipped
-    lastSyncRef.current = { s: Math.round(startPct * 100), e: Math.round(endPct * 100) }
+      // Set dedup guard BEFORE dispatching so echarts.connect echoes are skipped
+      lastSyncRef.current = { s: Math.round(startPct * 100), e: Math.round(endPct * 100) }
 
-    isSyncingRef.current = true
-    chartInstancesRef.current.forEach(chart => {
-      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: startPct, end: endPct })
-      chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
-      chart.dispatchAction({
-        type: 'takeGlobalCursor',
-        key: 'brush',
-        brushOption: { brushType: false },
+      isSyncingRef.current = true
+      chartInstancesRef.current.forEach(chart => {
+        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: startPct, end: endPct })
+        chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
+        chart.dispatchAction({
+          type: 'takeGlobalCursor',
+          key: 'brush',
+          brushOption: { brushType: false },
+        })
       })
-    })
-    isSyncingRef.current = false
+      isSyncingRef.current = false
 
-    setIsZoomed(true)
+      setIsZoomed(true)
 
-    // Compute stream indices + km range for the map highlight
-    const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-    const startIdx = findClosestIdx(xArr, startVal)
-    const endIdx = findClosestIdx(xArr, endVal)
+      // Compute stream indices + km range for the map highlight
+      const xArr = xMode === 'distance' ? data.distanceKm : data.elapsedMin
+      const startIdx = findClosestIdx(xArr, startVal)
+      const endIdx = findClosestIdx(xArr, endVal)
 
-    let startKm: number, endKm: number
-    if (xMode === 'distance') {
-      startKm = startVal
-      endKm = endVal
-    } else {
-      startKm = data.distanceKm[startIdx] ?? 0
-      endKm = data.distanceKm[endIdx] ?? data.maxDist
-    }
-    onZoomChange?.({ startKm, endKm, startPct, endPct, startIdx, endIdx })
-  }, [xMode, data, onZoomChange])
+      let startKm: number, endKm: number
+      if (xMode === 'distance') {
+        startKm = startVal
+        endKm = endVal
+      } else {
+        startKm = data.distanceKm[startIdx] ?? 0
+        endKm = data.distanceKm[endIdx] ?? data.maxDist
+      }
+      onZoomChange?.({ startKm, endKm, startPct, endPct, startIdx, endIdx })
+    },
+    [xMode, data, onZoomChange],
+  )
 
   // Stable ref so ChartPanel closures always call the latest version
   const brushHandlerRef = useRef(handleBrushZoomFn)
-  useEffect(() => { brushHandlerRef.current = handleBrushZoomFn }, [handleBrushZoomFn])
+  useEffect(() => {
+    brushHandlerRef.current = handleBrushZoomFn
+  }, [handleBrushZoomFn])
   const stableBrushZoom = useCallback((s: number, e: number) => brushHandlerRef.current(s, e), [])
 
   const pendingChartOrderRef = useRef<string[] | null>(null)
@@ -827,29 +960,33 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
     onZoomChange?.(null)
   }, [onZoomChange])
 
-  const switchXMode = useCallback((mode: XMode) => {
-    if (isZoomed) {
-      lastSyncRef.current = null
-      isSyncingRef.current = true
-      chartInstancesRef.current.forEach(chart => {
-        chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 })
-        chart.dispatchAction({
-          type: 'takeGlobalCursor',
-          key: 'brush',
-          brushOption: { brushType: 'lineX', brushMode: 'single' },
+  const switchXMode = useCallback(
+    (mode: XMode) => {
+      if (isZoomed) {
+        lastSyncRef.current = null
+        isSyncingRef.current = true
+        chartInstancesRef.current.forEach(chart => {
+          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: 0, end: 100 })
+          chart.dispatchAction({
+            type: 'takeGlobalCursor',
+            key: 'brush',
+            brushOption: { brushType: 'lineX', brushMode: 'single' },
+          })
         })
-      })
-      isSyncingRef.current = false
-      setIsZoomed(false)
-      onZoomChange?.(null)
-    }
-    setXMode(mode)
-  }, [isZoomed, onZoomChange])
+        isSyncingRef.current = false
+        setIsZoomed(false)
+        onZoomChange?.(null)
+      }
+      setXMode(mode)
+    },
+    [isZoomed, onZoomChange],
+  )
 
   if (streams.length === 0) return null
 
   const common = {
-    data, onHover: wrappedOnHover,
+    data,
+    onHover: wrappedOnHover,
     onBrushZoom: stableBrushZoom,
     onSyncZoom: syncZoom,
     onRegister: registerChart,
@@ -875,175 +1012,409 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
     panelMetas.push(meta)
   }
 
-  const speedLabelText = (speedMode ?? defaultSpeedMode(sportType ?? '')) === 'pace' ? t('activityCharts.labels.pace') : t('activityCharts.labels.speed')
+  const speedLabelText =
+    (speedMode ?? defaultSpeedMode(sportType ?? '')) === 'pace'
+      ? t('activityCharts.labels.pace')
+      : t('activityCharts.labels.speed')
   const speedColor = segGroup === 'foot' ? '#3b82f6' : '#f97316'
 
   if (hasValidData(data.altitude) && sportType !== 'diving')
-    addPanel({ id: 'altitude', label: fieldLabel('altitude', sportType ?? '', language), color: '#22c55e', tabKey: 'altitude' },
-      <ChartPanel chartId="altitude" {...common}
-        field="altitude" label={fieldLabel('altitude', sportType ?? '', language)} unit={fieldUnit('altitude', sportType ?? '', unitOptions)} color="#22c55e" area
+    addPanel(
+      {
+        id: 'altitude',
+        label: fieldLabel('altitude', sportType ?? '', language),
+        color: '#22c55e',
+        tabKey: 'altitude',
+      },
+      <ChartPanel
+        chartId="altitude"
+        {...common}
+        field="altitude"
+        label={fieldLabel('altitude', sportType ?? '', language)}
+        unit={fieldUnit('altitude', sportType ?? '', unitOptions)}
+        color="#22c55e"
+        area
         overrideValues={altitudeValues}
-        markLines="minmax" altitudeSmartY showGradeColor
-        sunMarkLines={sunMarkLines} />)
+        markLines="minmax"
+        altitudeSmartY
+        showGradeColor
+        sunMarkLines={sunMarkLines}
+      />,
+    )
   if (segGroup === 'foot' && hasValidData(data.speed))
-    addPanel({ id: 'speed', label: speedLabelText, color: speedColor, tabKey: 'speed' },
-      <SpeedPaceChartPanel chartId="speed" {...common}
+    addPanel(
+      { id: 'speed', label: speedLabelText, color: speedColor, tabKey: 'speed' },
+      <SpeedPaceChartPanel
+        chartId="speed"
+        {...common}
         speedMode={speedMode ?? defaultSpeedMode(sportType ?? '')}
         onSpeedModeChange={onSpeedModeChange ?? (() => {})}
-        sportType={sportType ?? ''} />)
+        sportType={sportType ?? ''}
+      />,
+    )
 
   if (hasValidData(data.heartRate))
-    addPanel({ id: 'hr', label: fieldLabel('heartRate', sportType ?? '', language), color: '#ef4444', tabKey: 'heartRate' },
-      <ChartPanel chartId="hr" {...common}
-        field="heartRate" label={fieldLabel('heartRate', sportType ?? '', language)} unit="bpm" color="#ef4444"
-        markLines="max" />)
+    addPanel(
+      { id: 'hr', label: fieldLabel('heartRate', sportType ?? '', language), color: '#ef4444', tabKey: 'heartRate' },
+      <ChartPanel
+        chartId="hr"
+        {...common}
+        field="heartRate"
+        label={fieldLabel('heartRate', sportType ?? '', language)}
+        unit="bpm"
+        color="#ef4444"
+        markLines="max"
+      />,
+    )
 
   if (hasValidData(data.power))
-    addPanel({ id: 'power', label: fieldLabel('power', sportType ?? '', language), color: '#a855f7', tabKey: 'power' },
-      <ChartPanel chartId="power" {...common}
-        field="power" label={fieldLabel('power', sportType ?? '', language)} unit="W" color="#a855f7"
-        extraSeries={hasValidData(data.strydPower) ? [{ values: data.strydPower, name: 'Stryd', color: '#7c3aed' }] : undefined} />)
+    addPanel(
+      { id: 'power', label: fieldLabel('power', sportType ?? '', language), color: '#a855f7', tabKey: 'power' },
+      <ChartPanel
+        chartId="power"
+        {...common}
+        field="power"
+        label={fieldLabel('power', sportType ?? '', language)}
+        unit="W"
+        color="#a855f7"
+        extraSeries={
+          hasValidData(data.strydPower) ? [{ values: data.strydPower, name: 'Stryd', color: '#7c3aed' }] : undefined
+        }
+      />,
+    )
 
   if (hasValidData(data.cadence))
-    addPanel({ id: 'cadence', label: sportType ? fieldLabel('cadence', sportType, language) : t('activityCharts.labels.cadence'), color: '#f97316', tabKey: 'cadence' },
-      <ChartPanel chartId="cadence" {...common}
-        field="cadence" label={sportType ? fieldLabel('cadence', sportType, language) : t('activityCharts.labels.cadence')} unit={sportType ? fieldUnit('cadence', sportType) : 'rpm'} color="#f97316" />)
+    addPanel(
+      {
+        id: 'cadence',
+        label: sportType ? fieldLabel('cadence', sportType, language) : t('activityCharts.labels.cadence'),
+        color: '#f97316',
+        tabKey: 'cadence',
+      },
+      <ChartPanel
+        chartId="cadence"
+        {...common}
+        field="cadence"
+        label={sportType ? fieldLabel('cadence', sportType, language) : t('activityCharts.labels.cadence')}
+        unit={sportType ? fieldUnit('cadence', sportType) : 'rpm'}
+        color="#f97316"
+      />,
+    )
 
   if (segGroup !== 'foot' && hasValidData(data.speed))
-    addPanel({ id: 'speed', label: speedLabelText, color: speedColor, tabKey: 'speed' },
-      <SpeedPaceChartPanel chartId="speed" {...common}
+    addPanel(
+      { id: 'speed', label: speedLabelText, color: speedColor, tabKey: 'speed' },
+      <SpeedPaceChartPanel
+        chartId="speed"
+        {...common}
         speedMode={speedMode ?? defaultSpeedMode(sportType ?? '')}
         onSpeedModeChange={onSpeedModeChange ?? (() => {})}
-        sportType={sportType ?? ''} />)
+        sportType={sportType ?? ''}
+      />,
+    )
 
   if (hasValidData(data.temperature))
-    addPanel({ id: 'temperature', label: fieldLabel('temperature', sportType ?? '', language), color: '#06b6d4', tabKey: 'temperature' },
-      <ChartPanel chartId="temperature" {...common}
-        field="temperature" label={fieldLabel('temperature', sportType ?? '', language)} unit={temperatureDisplayUnit(unitOptions.units)} color="#06b6d4"
+    addPanel(
+      {
+        id: 'temperature',
+        label: fieldLabel('temperature', sportType ?? '', language),
+        color: '#06b6d4',
+        tabKey: 'temperature',
+      },
+      <ChartPanel
+        chartId="temperature"
+        {...common}
+        field="temperature"
+        label={fieldLabel('temperature', sportType ?? '', language)}
+        unit={temperatureDisplayUnit(unitOptions.units)}
+        color="#06b6d4"
         overrideValues={temperatureValues}
-        markLines="minmax" />)
+        markLines="minmax"
+      />,
+    )
 
   if (hasValidData(data.coreTemperature))
-    addPanel({ id: 'core-temp', label: fieldLabel('coreTemperature', sportType ?? '', language), color: '#f43f5e', tabKey: 'coreTemperature' },
-      <ChartPanel chartId="core-temp" {...common}
-        field="coreTemperature" label={fieldLabel('coreTemperature', sportType ?? '', language)} unit={temperatureDisplayUnit(unitOptions.units)} color="#f43f5e"
-        overrideValues={coreTemperatureValues} />)
+    addPanel(
+      {
+        id: 'core-temp',
+        label: fieldLabel('coreTemperature', sportType ?? '', language),
+        color: '#f43f5e',
+        tabKey: 'coreTemperature',
+      },
+      <ChartPanel
+        chartId="core-temp"
+        {...common}
+        field="coreTemperature"
+        label={fieldLabel('coreTemperature', sportType ?? '', language)}
+        unit={temperatureDisplayUnit(unitOptions.units)}
+        color="#f43f5e"
+        overrideValues={coreTemperatureValues}
+      />,
+    )
 
   if (hasValidData(data.groundContactTime) || hasValidData(data.verticalOscillation))
-    addPanel({ id: 'running-dynamics', label: t('activityCharts.labels.runningDynamics'), color: '#10b981', tabKey: 'runningDynamics' },
-      <RunningDynamicsChartPanel chartId="running-dynamics" {...common} />)
+    addPanel(
+      {
+        id: 'running-dynamics',
+        label: t('activityCharts.labels.runningDynamics'),
+        color: '#10b981',
+        tabKey: 'runningDynamics',
+      },
+      <RunningDynamicsChartPanel chartId="running-dynamics" {...common} />,
+    )
 
   if (hasValidData(data.stepLength))
-    addPanel({ id: 'step-length', label: fieldLabel('stepLength', sportType ?? '', language), color: '#0891b2', tabKey: 'stepLength' },
-      <ChartPanel chartId="step-length" {...common}
-        field="stepLength" label={fieldLabel('stepLength', sportType ?? '', language)} unit={elevationInputUnit(unitOptions.units)} color="#0891b2"
-        overrideValues={stepLengthValues} />)
+    addPanel(
+      {
+        id: 'step-length',
+        label: fieldLabel('stepLength', sportType ?? '', language),
+        color: '#0891b2',
+        tabKey: 'stepLength',
+      },
+      <ChartPanel
+        chartId="step-length"
+        {...common}
+        field="stepLength"
+        label={fieldLabel('stepLength', sportType ?? '', language)}
+        unit={elevationInputUnit(unitOptions.units)}
+        color="#0891b2"
+        overrideValues={stepLengthValues}
+      />,
+    )
 
   if (hasValidData(data.runningSmoothness))
-    addPanel({ id: 'running-smoothness', label: t('activityCharts.labels.runningSmoothness'), color: '#8b5cf6', tabKey: 'runningSmoothness' },
-      <RunningSmoothnessChartPanel chartId="running-smoothness" {...common} />)
+    addPanel(
+      {
+        id: 'running-smoothness',
+        label: t('activityCharts.labels.runningSmoothness'),
+        color: '#8b5cf6',
+        tabKey: 'runningSmoothness',
+      },
+      <RunningSmoothnessChartPanel chartId="running-smoothness" {...common} />,
+    )
 
   if (powerPhaseAvg)
-    addPanel({ id: 'power-phase', label: t('activityCharts.labels.powerPhase'), color: '#ec4899', tabKey: 'powerPhase' },
-      <PowerPhaseGaugePanel phaseData={powerPhaseAvg} streams={streams} hoverIdx={hoverIdx} />)
+    addPanel(
+      { id: 'power-phase', label: t('activityCharts.labels.powerPhase'), color: '#ec4899', tabKey: 'powerPhase' },
+      <PowerPhaseGaugePanel phaseData={powerPhaseAvg} streams={streams} hoverIdx={hoverIdx} />,
+    )
 
   if (hasValidData(data.torqueEffL) || hasValidData(data.torqueEffR))
-    addPanel({ id: 'torque-eff', label: t('activityCharts.labels.torqueEffectiveness'), color: '#ec4899', tabKey: 'torqueEff' },
-      <PedalDualChartPanel chartId="torque-eff" {...common}
-        leftValues={data.torqueEffL} rightValues={data.torqueEffR}
-        leftLabel={fieldLabel('torqueEffectivenessL', sportType ?? '', language)} rightLabel={fieldLabel('torqueEffectivenessR', sportType ?? '', language)}
-        leftColor="#EC4899" rightColor="#A855F7"
+    addPanel(
+      {
+        id: 'torque-eff',
+        label: t('activityCharts.labels.torqueEffectiveness'),
+        color: '#ec4899',
+        tabKey: 'torqueEff',
+      },
+      <PedalDualChartPanel
+        chartId="torque-eff"
+        {...common}
+        leftValues={data.torqueEffL}
+        rightValues={data.torqueEffR}
+        leftLabel={fieldLabel('torqueEffectivenessL', sportType ?? '', language)}
+        rightLabel={fieldLabel('torqueEffectivenessR', sportType ?? '', language)}
+        leftColor="#EC4899"
+        rightColor="#A855F7"
         tooltipTitle={t('activityCharts.labels.torqueEffectiveness')}
-        leftTooltipSuffix={t('activityCharts.sides.left')} rightTooltipSuffix={t('activityCharts.sides.right')} />)
+        leftTooltipSuffix={t('activityCharts.sides.left')}
+        rightTooltipSuffix={t('activityCharts.sides.right')}
+      />,
+    )
 
   if (hasValidData(data.pedalSmL) || hasValidData(data.pedalSmR))
-    addPanel({ id: 'pedal-sm', label: t('activityCharts.labels.pedalSmoothness'), color: '#a855f7', tabKey: 'pedalSm' },
-      <PedalDualChartPanel chartId="pedal-sm" {...common}
-        leftValues={data.pedalSmL} rightValues={data.pedalSmR}
-        leftLabel={fieldLabel('pedalSmoothnessL', sportType ?? '', language)} rightLabel={fieldLabel('pedalSmoothnessR', sportType ?? '', language)}
-        leftColor="#A855F7" rightColor="#8B5CF6"
+    addPanel(
+      { id: 'pedal-sm', label: t('activityCharts.labels.pedalSmoothness'), color: '#a855f7', tabKey: 'pedalSm' },
+      <PedalDualChartPanel
+        chartId="pedal-sm"
+        {...common}
+        leftValues={data.pedalSmL}
+        rightValues={data.pedalSmR}
+        leftLabel={fieldLabel('pedalSmoothnessL', sportType ?? '', language)}
+        rightLabel={fieldLabel('pedalSmoothnessR', sportType ?? '', language)}
+        leftColor="#A855F7"
+        rightColor="#8B5CF6"
         tooltipTitle={t('activityCharts.labels.pedalSmoothness')}
-        leftTooltipSuffix={t('activityCharts.sides.left')} rightTooltipSuffix={t('activityCharts.sides.right')} />)
+        leftTooltipSuffix={t('activityCharts.sides.left')}
+        rightTooltipSuffix={t('activityCharts.sides.right')}
+      />,
+    )
 
   if (hasValidData(data.motorPower))
-    addPanel({ id: 'motor-power', label: fieldLabel('motorPower', sportType ?? '', language), color: '#9333ea', tabKey: 'motorPower' },
-      <ChartPanel chartId="motor-power" {...common}
-        field="power" label={fieldLabel('motorPower', sportType ?? '', language)} unit="W" color="#9333EA"
-        overrideValues={data.motorPower} />)
+    addPanel(
+      {
+        id: 'motor-power',
+        label: fieldLabel('motorPower', sportType ?? '', language),
+        color: '#9333ea',
+        tabKey: 'motorPower',
+      },
+      <ChartPanel
+        chartId="motor-power"
+        {...common}
+        field="power"
+        label={fieldLabel('motorPower', sportType ?? '', language)}
+        unit="W"
+        color="#9333EA"
+        overrideValues={data.motorPower}
+      />,
+    )
 
   if (hasValidData(data.batteryLevel))
-    addPanel({ id: 'battery', label: fieldLabel('batteryLevel', sportType ?? '', language), color: '#22c55e', tabKey: 'batteryLevel' },
-      <ChartPanel chartId="battery" {...common}
-        field="power" label={fieldLabel('batteryLevel', sportType ?? '', language)} unit="%" color="#22C55E"
-        overrideValues={data.batteryLevel} yAxisFixed={[0, 100]} />)
+    addPanel(
+      {
+        id: 'battery',
+        label: fieldLabel('batteryLevel', sportType ?? '', language),
+        color: '#22c55e',
+        tabKey: 'batteryLevel',
+      },
+      <ChartPanel
+        chartId="battery"
+        {...common}
+        field="power"
+        label={fieldLabel('batteryLevel', sportType ?? '', language)}
+        unit="%"
+        color="#22C55E"
+        overrideValues={data.batteryLevel}
+        yAxisFixed={[0, 100]}
+      />,
+    )
 
   if (hasValidData(data.travelRange))
-    addPanel({ id: 'travel-range', label: fieldLabel('travelRange', sportType ?? '', language), color: '#6b7280', tabKey: 'travelRange' },
-      <ChartPanel chartId="travel-range" {...common}
-        field="travelRange" label={fieldLabel('travelRange', sportType ?? '', language)} unit={fieldUnit('travelRange', sportType ?? '', unitOptions)} color="#6B7280"
-        overrideValues={travelRangeValues} />)
+    addPanel(
+      {
+        id: 'travel-range',
+        label: fieldLabel('travelRange', sportType ?? '', language),
+        color: '#6b7280',
+        tabKey: 'travelRange',
+      },
+      <ChartPanel
+        chartId="travel-range"
+        {...common}
+        field="travelRange"
+        label={fieldLabel('travelRange', sportType ?? '', language)}
+        unit={fieldUnit('travelRange', sportType ?? '', unitOptions)}
+        color="#6B7280"
+        overrideValues={travelRangeValues}
+      />,
+    )
 
   if (hasValidData(data.depth))
-    addPanel({ id: 'depth', label: fieldLabel('depth', sportType ?? '', language), color: '#3b82f6', tabKey: 'depth' },
-      <ChartPanel chartId="depth" {...common}
-        field="depth" label={fieldLabel('depth', sportType ?? '', language)} unit={fieldUnit('depth', sportType ?? '', unitOptions)} color="#3B82F6" area
-        overrideValues={depthValues} invertY
-        extraSeries={decoExtraSeries} />)
+    addPanel(
+      { id: 'depth', label: fieldLabel('depth', sportType ?? '', language), color: '#3b82f6', tabKey: 'depth' },
+      <ChartPanel
+        chartId="depth"
+        {...common}
+        field="depth"
+        label={fieldLabel('depth', sportType ?? '', language)}
+        unit={fieldUnit('depth', sportType ?? '', unitOptions)}
+        color="#3B82F6"
+        area
+        overrideValues={depthValues}
+        invertY
+        extraSeries={decoExtraSeries}
+      />,
+    )
 
   if ((segGroup === 'swim' || segGroup === 'paddle') && hasValidData(data.cycleLength)) {
-    const cycleLengthLabel = segGroup === 'swim' ? t('activityCharts.labels.distancePerStroke') : t('activityCharts.labels.distancePerPaddleStroke')
-    addPanel({ id: 'cycle-length', label: cycleLengthLabel, color: '#0ea5e9', tabKey: 'cycleLength' },
-      <ScatterChartPanel chartId="cycle-length" {...common}
-        values={cycleLengthValues} label={cycleLengthLabel} unit={elevationInputUnit(unitOptions.units)} color="#0EA5E9" />)
+    const cycleLengthLabel =
+      segGroup === 'swim'
+        ? t('activityCharts.labels.distancePerStroke')
+        : t('activityCharts.labels.distancePerPaddleStroke')
+    addPanel(
+      { id: 'cycle-length', label: cycleLengthLabel, color: '#0ea5e9', tabKey: 'cycleLength' },
+      <ScatterChartPanel
+        chartId="cycle-length"
+        {...common}
+        values={cycleLengthValues}
+        label={cycleLengthLabel}
+        unit={elevationInputUnit(unitOptions.units)}
+        color="#0EA5E9"
+      />,
+    )
   }
 
   if (gearPoints.length > 0)
-    addPanel({ id: 'gear', label: t('activityCharts.labels.gearShifting'), color: '#94a3b8', tabKey: 'gear' },
-      <GearChartPanel chartId="gear" {...common} gearPoints={gearPoints} />)
+    addPanel(
+      { id: 'gear', label: t('activityCharts.labels.gearShifting'), color: '#94a3b8', tabKey: 'gear' },
+      <GearChartPanel chartId="gear" {...common} gearPoints={gearPoints} />,
+    )
 
   if (segGroup === 'bike' && hasValidData(data.grit))
-    addPanel({ id: 'grit', label: 'MTB Grit', color: '#d97706', tabKey: 'grit' },
-      <ChartPanel chartId="grit" {...common}
-        field="grit" label="MTB Grit" unit="" color="#D97706" />)
+    addPanel(
+      { id: 'grit', label: 'MTB Grit', color: '#d97706', tabKey: 'grit' },
+      <ChartPanel chartId="grit" {...common} field="grit" label="MTB Grit" unit="" color="#D97706" />,
+    )
 
   if (segGroup === 'bike' && hasValidData(data.flow))
-    addPanel({ id: 'flow', label: 'MTB Flow', color: '#10b981', tabKey: 'flow' },
-      <ChartPanel chartId="flow" {...common}
-        field="flow" label="MTB Flow" unit="" color="#10B981" />)
+    addPanel(
+      { id: 'flow', label: 'MTB Flow', color: '#10b981', tabKey: 'flow' },
+      <ChartPanel chartId="flow" {...common} field="flow" label="MTB Flow" unit="" color="#10B981" />,
+    )
 
   if (hasValidData(data.potentialStamina) || hasValidData(data.staminaCurrent))
-    addPanel({ id: 'potentialStamina', label: 'Garmin Stamina', color: '#8b5cf6', tabKey: 'potentialStamina' },
-      <PedalDualChartPanel chartId="potentialStamina" {...common}
+    addPanel(
+      { id: 'potentialStamina', label: 'Garmin Stamina', color: '#8b5cf6', tabKey: 'potentialStamina' },
+      <PedalDualChartPanel
+        chartId="potentialStamina"
+        {...common}
         leftValues={data.potentialStamina}
         rightValues={data.staminaCurrent}
-        leftLabel={fieldLabel('potentialStamina', sportType ?? '', language)} rightLabel={fieldLabel('staminaCurrent', sportType ?? '', language)}
-        leftColor="#8B5CF6" rightColor="#EC4899"
-        leftTooltipSuffix={t('activityCharts.sides.potential')} rightTooltipSuffix={t('activityCharts.sides.current')}
-        tooltipTitle="Garmin Stamina" />)
+        leftLabel={fieldLabel('potentialStamina', sportType ?? '', language)}
+        rightLabel={fieldLabel('staminaCurrent', sportType ?? '', language)}
+        leftColor="#8B5CF6"
+        rightColor="#EC4899"
+        leftTooltipSuffix={t('activityCharts.sides.potential')}
+        rightTooltipSuffix={t('activityCharts.sides.current')}
+        tooltipTitle="Garmin Stamina"
+      />,
+    )
 
   if (hasValidData(data.pressure) && !hasValidData(data.depth))
-    addPanel({ id: 'pressure', label: fieldLabel('pressure', sportType ?? '', language), color: '#78716c', tabKey: 'pressure' },
-      <ChartPanel chartId="pressure" {...common}
-        field="pressure" label={fieldLabel('pressure', sportType ?? '', language)} unit="hPa" color="#78716c" />)
+    addPanel(
+      {
+        id: 'pressure',
+        label: fieldLabel('pressure', sportType ?? '', language),
+        color: '#78716c',
+        tabKey: 'pressure',
+      },
+      <ChartPanel
+        chartId="pressure"
+        {...common}
+        field="pressure"
+        label={fieldLabel('pressure', sportType ?? '', language)}
+        unit="hPa"
+        color="#78716c"
+      />,
+    )
 
   if (hasValidData(data.ndlMin) || hasValidData(data.cnsPct) || hasValidData(data.n2Pct))
-    addPanel({ id: 'deco-ts', label: t('activityCharts.labels.decoData'), color: '#3b82f6', tabKey: 'decoTimeSeries' },
-      <DecoChartPanel chartId="deco-ts" {...common} />)
+    addPanel(
+      { id: 'deco-ts', label: t('activityCharts.labels.decoData'), color: '#3b82f6', tabKey: 'decoTimeSeries' },
+      <DecoChartPanel chartId="deco-ts" {...common} />,
+    )
 
   if (hasValidData(data.po2))
-    addPanel({ id: 'po2', label: 'pO₂', color: '#f59e0b', tabKey: 'decoTimeSeries' },
-      <ChartPanel chartId="po2" {...common}
-        label="pO₂" unit="bar" color="#f59e0b"
-        overrideValues={data.po2} />)
+    addPanel(
+      { id: 'po2', label: 'pO₂', color: '#f59e0b', tabKey: 'decoTimeSeries' },
+      <ChartPanel chartId="po2" {...common} label="pO₂" unit="bar" color="#f59e0b" overrideValues={data.po2} />,
+    )
 
   // Developer fields — added via addPanel so chip, drag-reorder, and visibility toggle
   // work identically to all other charts. Must happen BEFORE availableIds is computed.
   const hasDekoData = streams.some(s => s.ndl_time_s != null || s.cns_load_pct != null)
   const hasDevFields = streams.some(s => s.developer_fields && Object.keys(s.developer_fields).length > 0)
-  const showDekoPanel = (activeTab === CHART_TAB.deko || activeTab === CHART_TAB.alles) && activityId != null && hasDekoData
-  const showDeveloperFieldsPanel = (activeTab === CHART_TAB.developerFields || activeTab === CHART_TAB.alles) && activityId != null && hasDevFields
+  const showDekoPanel =
+    (activeTab === CHART_TAB.deko || activeTab === CHART_TAB.alles) && activityId != null && hasDekoData
+  const showDeveloperFieldsPanel =
+    (activeTab === CHART_TAB.developerFields || activeTab === CHART_TAB.alles) && activityId != null && hasDevFields
   if (showDeveloperFieldsPanel && activityId != null) {
-    addPanel({ id: 'developer-fields', label: t('activityCharts.labels.developerFields'), color: DEV_FIELD_COLOR, tabKey: null },
+    addPanel(
+      {
+        id: 'developer-fields',
+        label: t('activityCharts.labels.developerFields'),
+        color: DEV_FIELD_COLOR,
+        tabKey: null,
+      },
       <DeveloperFieldChart
         activityId={activityId}
         streams={streams}
@@ -1056,7 +1427,8 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
         onRegister={registerChart}
         onUnregister={unregisterChart}
         brushZoomLockRef={brushZoomLockRef}
-      />)
+      />,
+    )
   }
 
   // Sync chartOrder with available ids:
@@ -1078,75 +1450,98 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
   return (
     <div className="space-y-3">
       {/* ── Sticky header: title row + chip bar ── */}
-      <div className="sticky z-30 bg-white dark:bg-neutral-950 pb-1 -mx-4 px-4 sm:-mx-6 sm:px-6"
-           style={{ top: 'calc(3.5rem + var(--chart-tabs-height, 0px))' }}>
-      {/* ── Title row ── */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('activityCharts.title')}</h2>
-        <div className="flex items-center gap-2">
-          {isZoomed && (
-            <button onClick={handleResetZoom}
-              className="cursor-pointer text-sm px-3 py-1 rounded-md bg-accent-100 text-orange-700 hover:bg-orange-200
-                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors">
-              {t('activityCharts.resetZoom')}
-            </button>
-          )}
-          <div className="flex rounded-lg border border-neutral-200 dark:border-neutral-700 overflow-hidden text-sm">
-            <button onClick={() => switchXMode('distance')}
-              className={`cursor-pointer px-3 py-1 transition-colors ${xMode === 'distance'
-                ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
-                : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}>
-              {distanceInputUnit(unitOptions.units)}
-            </button>
-            <button onClick={() => switchXMode('time')}
-              className={`cursor-pointer px-3 py-1 transition-colors border-l border-neutral-200 dark:border-neutral-700 ${xMode === 'time'
-                ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
-                : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}>
-              {t('activityCharts.timeAxis')}
-            </button>
+      <div
+        className="sticky z-30 bg-white dark:bg-neutral-950 pb-1 -mx-4 px-4 sm:-mx-6 sm:px-6"
+        style={{ top: 'calc(3.5rem + var(--chart-tabs-height, 0px))' }}
+      >
+        {/* ── Title row ── */}
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('activityCharts.title')}</h2>
+          <div className="flex items-center gap-2">
+            {isZoomed && (
+              <button
+                onClick={handleResetZoom}
+                className="cursor-pointer text-sm px-3 py-1 rounded-md bg-accent-100 text-orange-700 hover:bg-orange-200
+                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors"
+              >
+                {t('activityCharts.resetZoom')}
+              </button>
+            )}
+            <div className="flex rounded-lg border border-neutral-200 dark:border-neutral-700 overflow-hidden text-sm">
+              <button
+                onClick={() => switchXMode('distance')}
+                className={`cursor-pointer px-3 py-1 transition-colors ${
+                  xMode === 'distance'
+                    ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
+              >
+                {distanceInputUnit(unitOptions.units)}
+              </button>
+              <button
+                onClick={() => switchXMode('time')}
+                className={`cursor-pointer px-3 py-1 transition-colors border-l border-neutral-200 dark:border-neutral-700 ${
+                  xMode === 'time'
+                    ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
+              >
+                {t('activityCharts.timeAxis')}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* ── Chart legend chip bar ── */}
-      {panelMetas.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 py-1">
-          {effectiveOrder.map(id => {
-            const meta = metaById.get(id)
-            if (!meta) return null
-            const isHidden = hiddenIds.has(id)
-            const isDragOver = dropTargetId === id
-            return (
-              <button
-                key={id}
-                draggable
-                onDragStart={e => { e.stopPropagation(); dragIdRef.current = id }}
-                onDragOver={e => { e.preventDefault(); setDropTargetId(id) }}
-                onDrop={() => handleChartDrop(id)}
-                onDragLeave={() => setDropTargetId(null)}
-                onDragEnd={handleChartDragEnd}
-                onClick={() => toggleChart(id)}
-                title={isHidden ? t('activityCharts.showChart', { label: meta.label }) : t('activityCharts.hideChart', { label: meta.label })}
-                className={[
-                  'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium',
-                  'border transition-all cursor-grab active:cursor-grabbing select-none',
-                  isHidden
-                    ? 'opacity-35 border-neutral-200 dark:border-neutral-700 text-neutral-400 dark:text-neutral-600'
-                    : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-500',
-                  isDragOver ? 'ring-2 ring-orange-400 ring-offset-1' : '',
-                ].join(' ')}
-              >
-                <span
-                  className="w-2 h-2 rounded-full shrink-0 transition-opacity"
-                  style={{ backgroundColor: meta.color, opacity: isHidden ? 0.4 : 1 }}
-                />
-                <span className={isHidden ? 'line-through' : ''}>{meta.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-      </div>{/* end sticky header */}
+        {/* ── Chart legend chip bar ── */}
+        {panelMetas.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 py-1">
+            {effectiveOrder.map(id => {
+              const meta = metaById.get(id)
+              if (!meta) return null
+              const isHidden = hiddenIds.has(id)
+              const isDragOver = dropTargetId === id
+              return (
+                <button
+                  key={id}
+                  draggable
+                  onDragStart={e => {
+                    e.stopPropagation()
+                    dragIdRef.current = id
+                  }}
+                  onDragOver={e => {
+                    e.preventDefault()
+                    setDropTargetId(id)
+                  }}
+                  onDrop={() => handleChartDrop(id)}
+                  onDragLeave={() => setDropTargetId(null)}
+                  onDragEnd={handleChartDragEnd}
+                  onClick={() => toggleChart(id)}
+                  title={
+                    isHidden
+                      ? t('activityCharts.showChart', { label: meta.label })
+                      : t('activityCharts.hideChart', { label: meta.label })
+                  }
+                  className={[
+                    'flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium',
+                    'border transition-all cursor-grab active:cursor-grabbing select-none',
+                    isHidden
+                      ? 'opacity-35 border-neutral-200 dark:border-neutral-700 text-neutral-400 dark:text-neutral-600'
+                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-500',
+                    isDragOver ? 'ring-2 ring-orange-400 ring-offset-1' : '',
+                  ].join(' ')}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0 transition-opacity"
+                    style={{ backgroundColor: meta.color, opacity: isHidden ? 0.4 : 1 }}
+                  />
+                  <span className={isHidden ? 'line-through' : ''}>{meta.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+      {/* end sticky header */}
 
       {/* ── Charts in user-controlled order ── */}
       {effectiveOrder.map(id => {
@@ -1160,7 +1555,10 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
             key={`${id}-${xMode}`}
             style={{ display: visible ? undefined : 'none' }}
             className={`relative group/chart ${isDragOver ? 'outline outline-2 outline-orange-400 outline-offset-2 rounded-xl' : ''}`}
-            onDragOver={e => { e.preventDefault(); setDropTargetId(id) }}
+            onDragOver={e => {
+              e.preventDefault()
+              setDropTargetId(id)
+            }}
             onDrop={() => handleChartDrop(id)}
             onDragLeave={e => {
               // Only clear if leaving the chart wrapper entirely (not entering a child)
@@ -1170,7 +1568,10 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
             {/* Drag handle — visible on hover, left side */}
             <div
               draggable
-              onDragStart={e => { e.stopPropagation(); dragIdRef.current = id }}
+              onDragStart={e => {
+                e.stopPropagation()
+                dragIdRef.current = id
+              }}
               onDragEnd={handleChartDragEnd}
               className="absolute left-0 top-0 bottom-0 w-5 z-10 cursor-grab active:cursor-grabbing
                          flex items-center justify-center rounded-l-xl
@@ -1178,15 +1579,21 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
                          hover:bg-neutral-100/80 dark:hover:bg-neutral-800/80"
               title={t('activityCharts.move')}
             >
-              <svg width="10" height="16" viewBox="0 0 10 16" fill="none" className="text-neutral-400 dark:text-neutral-500">
-                <circle cx="2.5" cy="2" r="1.5" fill="currentColor"/>
-                <circle cx="7.5" cy="2" r="1.5" fill="currentColor"/>
-                <circle cx="2.5" cy="6" r="1.5" fill="currentColor"/>
-                <circle cx="7.5" cy="6" r="1.5" fill="currentColor"/>
-                <circle cx="2.5" cy="10" r="1.5" fill="currentColor"/>
-                <circle cx="7.5" cy="10" r="1.5" fill="currentColor"/>
-                <circle cx="2.5" cy="14" r="1.5" fill="currentColor"/>
-                <circle cx="7.5" cy="14" r="1.5" fill="currentColor"/>
+              <svg
+                width="10"
+                height="16"
+                viewBox="0 0 10 16"
+                fill="none"
+                className="text-neutral-400 dark:text-neutral-500"
+              >
+                <circle cx="2.5" cy="2" r="1.5" fill="currentColor" />
+                <circle cx="7.5" cy="2" r="1.5" fill="currentColor" />
+                <circle cx="2.5" cy="6" r="1.5" fill="currentColor" />
+                <circle cx="7.5" cy="6" r="1.5" fill="currentColor" />
+                <circle cx="2.5" cy="10" r="1.5" fill="currentColor" />
+                <circle cx="7.5" cy="10" r="1.5" fill="currentColor" />
+                <circle cx="2.5" cy="14" r="1.5" fill="currentColor" />
+                <circle cx="7.5" cy="14" r="1.5" fill="currentColor" />
               </svg>
             </div>
             {node}
@@ -1194,17 +1601,15 @@ export default function ActivityCharts({ streams, onHover, onZoomChange, sunrise
         )
       })}
 
-      {(activeTab === CHART_TAB.deko || activeTab === CHART_TAB.alles) && activityId && streams.some(s => s.ndl_time_s != null || s.cns_load_pct != null) && (
-        <DiveDecoPanel activityId={activityId} streams={streams} />
-      )}
+      {(activeTab === CHART_TAB.deko || activeTab === CHART_TAB.alles) &&
+        activityId &&
+        streams.some(s => s.ndl_time_s != null || s.cns_load_pct != null) && (
+          <DiveDecoPanel activityId={activityId} streams={streams} />
+        )}
 
-      {(activeTab === CHART_TAB.glucose || activeTab === CHART_TAB.alles) && (
-        <GlucoseChartPanel streams={streams} />
-      )}
+      {(activeTab === CHART_TAB.glucose || activeTab === CHART_TAB.alles) && <GlucoseChartPanel streams={streams} />}
 
-      <p className="text-xs text-neutral-400 dark:text-neutral-600">
-        {t('activityCharts.interactionHint')}
-      </p>
+      <p className="text-xs text-neutral-400 dark:text-neutral-600">{t('activityCharts.interactionHint')}</p>
     </div>
   )
 }
@@ -1269,7 +1674,8 @@ export function normalizeDataZoomPercentRange(params: unknown, xMax: number): [n
 }
 
 function setupChartInteractions(opts: ChartInteractionOpts): () => void {
-  const { chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData } = opts
+  const { chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData } =
+    opts
 
   onRegister(chartId, chart)
 
@@ -1290,17 +1696,32 @@ function setupChartInteractions(opts: ChartInteractionOpts): () => void {
     if (event.offsetX == null || event.offsetY == null) return
     const inGrid = chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])
     if (!inGrid) {
-      if (lastHoverIdx !== null) { lastHoverIdx = null; onHover(null) }
+      if (lastHoverIdx !== null) {
+        lastHoverIdx = null
+        onHover(null)
+      }
       return
     }
     const xVal = chart.convertFromPixel({ xAxisIndex: 0 }, event.offsetX) as number | null
-    if (xVal == null) { if (lastHoverIdx !== null) { lastHoverIdx = null; onHover(null) } return }
+    if (xVal == null) {
+      if (lastHoverIdx !== null) {
+        lastHoverIdx = null
+        onHover(null)
+      }
+      return
+    }
     const idx = findClosestIdx(xData, xVal)
-    if (idx !== lastHoverIdx) { lastHoverIdx = idx; onHover(idx) }
+    if (idx !== lastHoverIdx) {
+      lastHoverIdx = idx
+      onHover(idx)
+    }
   }
 
   const zrMouseOut = () => {
-    if (lastHoverIdx !== null) { lastHoverIdx = null; onHover(null) }
+    if (lastHoverIdx !== null) {
+      lastHoverIdx = null
+      onHover(null)
+    }
   }
 
   zr.on('mousemove', zrMouseMove)
@@ -1313,11 +1734,17 @@ function setupChartInteractions(opts: ChartInteractionOpts): () => void {
     const typed = params as { dataIndex?: number }
     if (typed.dataIndex != null) {
       const idx = typed.dataIndex
-      if (idx !== lastHoverIdx) { lastHoverIdx = idx; onHover(idx) }
+      if (idx !== lastHoverIdx) {
+        lastHoverIdx = idx
+        onHover(idx)
+      }
     }
   })
   chart.on('hideTip', () => {
-    if (lastHoverIdx !== null) { lastHoverIdx = null; onHover(null) }
+    if (lastHoverIdx !== null) {
+      lastHoverIdx = null
+      onHover(null)
+    }
   })
 
   let pendingBrushAreas: ChartBrushArea[] | null = null
@@ -1359,10 +1786,15 @@ function setupChartInteractions(opts: ChartInteractionOpts): () => void {
     }
     const [startData, endData] = dataRange
 
-    if (endData <= startData) { brushZoomLockRef.current = false; return }
+    if (endData <= startData) {
+      brushZoomLockRef.current = false
+      return
+    }
     onBrushZoom(Math.max(0, startData), Math.min(xMax, endData))
 
-    requestAnimationFrame(() => { brushZoomLockRef.current = false })
+    requestAnimationFrame(() => {
+      brushZoomLockRef.current = false
+    })
   })
 
   // Mouse-wheel / pan → sync all other charts + update map.
@@ -1381,15 +1813,42 @@ function setupChartInteractions(opts: ChartInteractionOpts): () => void {
 // ── Developer Field Chart ─────────────────────────────────────────────────────
 
 const DEV_FIELD_MEANINGFUL_UNITS = new Set([
-  'Watts', 'kN/m', 'Milliseconds', 'Centimeters', 'bw/s', 'C', 'deg C', '°C', '°', 'm/s', 'N', 'rpm', '',
+  'Watts',
+  'kN/m',
+  'Milliseconds',
+  'Centimeters',
+  'bw/s',
+  'C',
+  'deg C',
+  '°C',
+  '°',
+  'm/s',
+  'N',
+  'rpm',
+  '',
 ])
 const DEV_FIELD_SKIP_KEYS = new Set(['Sat', 'hdop', 'idx', 'ehdop', 'evdop', 'vdop', 'Effort Pace'])
 const DEV_FIELD_COLORS: Record<string, string> = {
-  'Form Power': '#f59e0b', 'Air Power': '#0ea5e9', 'Leg Spring Stiffness': '#10b981',
-  'Power': '#a855f7', 'Ground Time': '#f97316', 'Vertical Oscillation': '#06b6d4',
-  'Cadence': '#3b82f6', 'ngp': '#8b5cf6',
+  'Form Power': '#f59e0b',
+  'Air Power': '#0ea5e9',
+  'Leg Spring Stiffness': '#10b981',
+  Power: '#a855f7',
+  'Ground Time': '#f97316',
+  'Vertical Oscillation': '#06b6d4',
+  Cadence: '#3b82f6',
+  ngp: '#8b5cf6',
 }
-const DEV_FIELD_PALETTE = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc']
+const DEV_FIELD_PALETTE = [
+  '#5470c6',
+  '#91cc75',
+  '#fac858',
+  '#ee6666',
+  '#73c0de',
+  '#3ba272',
+  '#fc8452',
+  '#9a60b4',
+  '#ea7ccc',
+]
 
 function groupDevFieldsByUnit(fields: DeveloperFieldInfo[]): Map<string, DeveloperFieldInfo[]> {
   const map = new Map<string, DeveloperFieldInfo[]>()
@@ -1418,8 +1877,16 @@ interface DeveloperFieldChartProps {
 }
 
 function DeveloperFieldChart({
-  activityId, streams, data, xMode,
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef,
+  activityId,
+  streams,
+  data,
+  xMode,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
   unitOptions,
 }: DeveloperFieldChartProps) {
   const { t } = useTranslation()
@@ -1433,7 +1900,11 @@ function DeveloperFieldChart({
     if (!devFieldInfos) return []
     return devFieldInfos.filter(f => {
       const displayName = getDevFieldLabel(f.field_key, f.field_name)
-      return DEV_FIELD_MEANINGFUL_UNITS.has(f.units) && !DEV_FIELD_SKIP_KEYS.has(f.field_key) && !DEV_FIELD_SKIP_KEYS.has(displayName)
+      return (
+        DEV_FIELD_MEANINGFUL_UNITS.has(f.units) &&
+        !DEV_FIELD_SKIP_KEYS.has(f.field_key) &&
+        !DEV_FIELD_SKIP_KEYS.has(displayName)
+      )
     })
   }, [devFieldInfos])
 
@@ -1442,11 +1913,14 @@ function DeveloperFieldChart({
   const fieldValues = useMemo(() => {
     const map = new Map<string, (number | null)[]>()
     for (const field of fields) {
-      map.set(field.field_key, streams.map(s => {
-        const v = s.developer_fields?.[field.field_key]
-        if (v == null || typeof v !== 'number' || isNaN(v) || !isFinite(v)) return null
-        return v
-      }))
+      map.set(
+        field.field_key,
+        streams.map(s => {
+          const v = s.developer_fields?.[field.field_key]
+          if (v == null || typeof v !== 'number' || isNaN(v) || !isFinite(v)) return null
+          return v
+        }),
+      )
     }
     return map
   }, [streams, fields])
@@ -1462,15 +1936,15 @@ function DeveloperFieldChart({
       let axisIdx = 0
       for (const [unit, groupFields] of unitGroups) {
         for (const f of groupFields) fieldYAxisIndex.set(f.field_key, axisIdx)
-        const resolvedUnit = groupFields.length > 0
-          ? getDevFieldUnit(groupFields[0].field_key, unit)
-          : unit
+        const resolvedUnit = groupFields.length > 0 ? getDevFieldUnit(groupFields[0].field_key, unit) : unit
         yAxes.push({
-          type: 'value', name: resolvedUnit || '',
+          type: 'value',
+          name: resolvedUnit || '',
           nameTextStyle: { fontSize: 10, color: '#666' },
           axisLabel: { fontSize: 11, color: '#666', margin: 8 },
           splitLine: axisIdx === 0 ? { lineStyle: { color: '#eee', type: 'dashed' } } : { show: false },
-          axisLine: { show: false }, axisTick: { show: false },
+          axisLine: { show: false },
+          axisTick: { show: false },
           position: axisIdx % 2 === 0 ? 'left' : 'right',
           offset: axisIdx > 1 ? Math.floor(axisIdx / 2) * 50 : 0,
         })
@@ -1500,35 +1974,49 @@ function DeveloperFieldChart({
         const vals = fieldValues.get(field.field_key) ?? []
         const color = fieldColors.get(field.field_key) ?? DEV_FIELD_COLOR
         series.push({
-          type: 'line', name: displayName,
+          type: 'line',
+          name: displayName,
           data: xData.map((x, i) => [x, vals[i] ?? null]),
           showSymbol: false,
           sampling: 'lttb',
-          lineStyle: { width: 1.5, color }, itemStyle: { color },
+          lineStyle: { width: 1.5, color },
+          itemStyle: { color },
           connectNulls: false,
           yAxisIndex: fieldYAxisIndex.get(field.field_key) ?? 0,
         })
       }
 
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       return {
         animation: false,
         grid: { left: 52, right: unitGroups.size > 1 ? 76 : 52, top: 8, bottom: 56 },
-        toolbox: { feature: {
-          brush: { type: ['lineX'] },
-          saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.developerFields') },
-        }},
+        toolbox: {
+          feature: {
+            brush: { type: ['lineX'] },
+            saveAsImage: {
+              title: t('activityCharts.saveAsImage'),
+              pixelRatio: 2,
+              name: t('activityCharts.labels.developerFields'),
+            },
+          },
+        },
         brush: {
           toolbox: ['lineX'],
           xAxisIndex: 0,
           brushStyle: { borderWidth: 1, color: 'rgba(249,115,22,0.12)', borderColor: '#f97316' },
         },
         tooltip: {
-          trigger: 'axis', transitionDuration: 0, confine: true,
-          backgroundColor: '#1f2937', borderColor: '#374151', borderWidth: 1, padding: [8, 10],
+          trigger: 'axis',
+          transitionDuration: 0,
+          confine: true,
+          backgroundColor: '#1f2937',
+          borderColor: '#374151',
+          borderWidth: 1,
+          padding: [8, 10],
           textStyle: { fontSize: 12, color: '#f9fafb' },
           axisPointer: { type: 'line', lineStyle: { color: '#f97316', width: 1, type: 'dashed' }, animation: false },
           formatter: (params: unknown) => {
@@ -1550,9 +2038,16 @@ function DeveloperFieldChart({
             return html + '</div>'
           },
         },
-        legend: { type: 'scroll', bottom: 4, textStyle: { fontSize: 11, color: '#666' }, pageTextStyle: { color: '#666' } },
+        legend: {
+          type: 'scroll',
+          bottom: 4,
+          textStyle: { fontSize: 11, color: '#666' },
+          pageTextStyle: { color: '#666' },
+        },
         xAxis: {
-          type: 'value', min: 0, max: xMax,
+          type: 'value',
+          min: 0,
+          max: xMax,
           axisLabel: { fontSize: 11, color: '#666', formatter: xFormatter },
           splitLine: { show: false },
           axisLine: { lineStyle: { color: '#ddd' } },
@@ -1560,28 +2055,56 @@ function DeveloperFieldChart({
         },
         yAxis: yAxes,
         series,
-        dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false }],
+        dataZoom: [
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+        ],
       }
     },
     [fields, fieldValues, data, xMode, unitOptions],
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId: 'developer-fields', onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
-    }
+      return setupChartInteractions({
+        chart,
+        chartId: 'developer-fields',
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
+    },
   )
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800/60">
         <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: DEV_FIELD_COLOR }} />
-        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityCharts.labels.developerFields')}</span>
+        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          {t('activityCharts.labels.developerFields')}
+        </span>
       </div>
-      {isLoading
-        ? <div className="h-[240px] flex items-center justify-center text-sm text-neutral-400 dark:text-neutral-600">{t('common.loading')}</div>
-        : fields.length === 0
-        ? <div className="h-[240px] flex items-center justify-center text-sm text-neutral-400 dark:text-neutral-600">{t('activityCharts.noDeveloperFields')}</div>
-        : <div ref={containerRef} className="h-[240px] w-full" />}
+      {isLoading ? (
+        <div className="h-[240px] flex items-center justify-center text-sm text-neutral-400 dark:text-neutral-600">
+          {t('common.loading')}
+        </div>
+      ) : fields.length === 0 ? (
+        <div className="h-[240px] flex items-center justify-center text-sm text-neutral-400 dark:text-neutral-600">
+          {t('activityCharts.noDeveloperFields')}
+        </div>
+      ) : (
+        <div ref={containerRef} className="h-[240px] w-full" />
+      )}
     </div>
   )
 }
@@ -1603,8 +2126,17 @@ interface DecoChartPanelProps {
 }
 
 function DecoChartPanel({
-  chartId, data, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: DecoChartPanelProps) {
   const { t } = useTranslation()
   const hasNdl = hasValidData(data.ndlMin)
@@ -1617,11 +2149,12 @@ function DecoChartPanel({
     () => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
 
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
@@ -1629,33 +2162,55 @@ function DecoChartPanel({
       const xy = (values: number[]) => values.map((v, i) => [xData[i], v])
 
       const series: Record<string, unknown>[] = []
-      if (hasNdl) series.push({
-        name: 'NDL', type: 'line', data: xy(data.ndlMin), symbol: 'none',
-        sampling: 'lttb',
-        lineStyle: { color: '#22c55e', width: 2 }, itemStyle: { color: '#22c55e' },
-        yAxisIndex: 0, markLine: mlData.length > 0 ? { data: mlData, silent: true } : undefined,
-      })
-      if (hasCns) series.push({
-        name: 'CNS%', type: 'line', data: xy(data.cnsPct), symbol: 'none',
-        sampling: 'lttb',
-        lineStyle: { color: '#ef4444', width: 2 }, itemStyle: { color: '#ef4444' },
-        yAxisIndex: 1,
-      })
-      if (hasN2) series.push({
-        name: 'N₂%', type: 'line', data: xy(data.n2Pct), symbol: 'none',
-        sampling: 'lttb',
-        lineStyle: { color: '#3b82f6', width: 2 }, itemStyle: { color: '#3b82f6' },
-        yAxisIndex: 2,
-      })
+      if (hasNdl)
+        series.push({
+          name: 'NDL',
+          type: 'line',
+          data: xy(data.ndlMin),
+          symbol: 'none',
+          sampling: 'lttb',
+          lineStyle: { color: '#22c55e', width: 2 },
+          itemStyle: { color: '#22c55e' },
+          yAxisIndex: 0,
+          markLine: mlData.length > 0 ? { data: mlData, silent: true } : undefined,
+        })
+      if (hasCns)
+        series.push({
+          name: 'CNS%',
+          type: 'line',
+          data: xy(data.cnsPct),
+          symbol: 'none',
+          sampling: 'lttb',
+          lineStyle: { color: '#ef4444', width: 2 },
+          itemStyle: { color: '#ef4444' },
+          yAxisIndex: 1,
+        })
+      if (hasN2)
+        series.push({
+          name: 'N₂%',
+          type: 'line',
+          data: xy(data.n2Pct),
+          symbol: 'none',
+          sampling: 'lttb',
+          lineStyle: { color: '#3b82f6', width: 2 },
+          itemStyle: { color: '#3b82f6' },
+          yAxisIndex: 2,
+        })
       const decoStopValues = unitOptions
         ? convertFiniteValues(data.decoStopM, value => elevationToDisplayValue(value, unitOptions.units))
         : data.decoStopM
-      if (hasDecoStop) series.push({
-        name: t('activityCharts.labels.decoStop'), type: 'line', data: xy(decoStopValues), symbol: 'none',
-        step: 'end', sampling: 'lttb',
-        lineStyle: { color: '#f97316', width: 2, type: 'dashed' }, itemStyle: { color: '#f97316' },
-        yAxisIndex: 3,
-      })
+      if (hasDecoStop)
+        series.push({
+          name: t('activityCharts.labels.decoStop'),
+          type: 'line',
+          data: xy(decoStopValues),
+          symbol: 'none',
+          step: 'end',
+          sampling: 'lttb',
+          lineStyle: { color: '#f97316', width: 2, type: 'dashed' },
+          itemStyle: { color: '#f97316' },
+          yAxisIndex: 3,
+        })
 
       return {
         animation: false,
@@ -1665,13 +2220,18 @@ function DecoChartPanel({
           toolbox: [],
           brushType: 'lineX',
           brushStyle: { borderWidth: 1, color: 'rgba(249,115,22,0.12)', borderColor: '#f97316' },
-          throttleType: 'debounce', throttleDelay: 100,
+          throttleType: 'debounce',
+          throttleDelay: 100,
         },
 
         toolbox: {
           feature: {
             brush: { show: false },
-            saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.decoTimeSeries') },
+            saveAsImage: {
+              title: t('activityCharts.saveAsImage'),
+              pixelRatio: 2,
+              name: t('activityCharts.labels.decoTimeSeries'),
+            },
           },
         },
 
@@ -1696,12 +2256,20 @@ function DecoChartPanel({
             const idx = p.dataIndex
             const posLine = buildTooltipPosLine(xData[idx], xMode, data, unitOptions)
             const decoStopLabel = t('activityCharts.labels.decoStop')
-            const units: Record<string, string> = { NDL: ' min', 'CNS%': ' %', 'N₂%': ' %', [decoStopLabel]: ` ${decoStopUnit}` }
+            const units: Record<string, string> = {
+              NDL: ' min',
+              'CNS%': ' %',
+              'N₂%': ' %',
+              [decoStopLabel]: ` ${decoStopUnit}`,
+            }
             const rows: Array<{ name: string; value: number; color: string }> = []
-            if (hasNdl && !isNaN(data.ndlMin[idx])) rows.push({ name: 'NDL', value: data.ndlMin[idx], color: '#22c55e' })
-            if (hasCns && !isNaN(data.cnsPct[idx])) rows.push({ name: 'CNS%', value: data.cnsPct[idx], color: '#ef4444' })
+            if (hasNdl && !isNaN(data.ndlMin[idx]))
+              rows.push({ name: 'NDL', value: data.ndlMin[idx], color: '#22c55e' })
+            if (hasCns && !isNaN(data.cnsPct[idx]))
+              rows.push({ name: 'CNS%', value: data.cnsPct[idx], color: '#ef4444' })
             if (hasN2 && !isNaN(data.n2Pct[idx])) rows.push({ name: 'N₂%', value: data.n2Pct[idx], color: '#3b82f6' })
-            if (hasDecoStop && !isNaN(decoStopValues[idx])) rows.push({ name: decoStopLabel, value: decoStopValues[idx], color: '#f97316' })
+            if (hasDecoStop && !isNaN(decoStopValues[idx]))
+              rows.push({ name: decoStopLabel, value: decoStopValues[idx], color: '#f97316' })
             let html = `<div style="line-height:1.75;min-width:150px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             for (const r of rows) {
@@ -1715,39 +2283,81 @@ function DecoChartPanel({
 
         xAxis: {
           type: 'value',
-          min: 0, max: xMax,
+          min: 0,
+          max: xMax,
           axisLabel: { fontSize: 10, color: '#aaa', formatter: xFormatter },
           axisTick: { show: false },
           splitLine: { show: false },
         },
 
         yAxis: [
-          { type: 'value', name: 'min', nameTextStyle: { fontSize: 10, color: '#9ca3af' },
+          {
+            type: 'value',
+            name: 'min',
+            nameTextStyle: { fontSize: 10, color: '#9ca3af' },
             axisLabel: { fontSize: 10, color: '#9ca3af' },
             splitLine: { lineStyle: { color: '#f5f5f5', type: 'dashed' } },
-            min: 0, max: 60 },
-          { type: 'value', name: '%', nameTextStyle: { fontSize: 10, color: '#9ca3af' },
+            min: 0,
+            max: 60,
+          },
+          {
+            type: 'value',
+            name: '%',
+            nameTextStyle: { fontSize: 10, color: '#9ca3af' },
             axisLabel: { fontSize: 10, color: '#9ca3af' },
-            splitLine: { show: false }, min: 0, max: 100, position: 'right' },
-          { type: 'value', axisLabel: { show: false }, nameTextStyle: { show: false },
-            splitLine: { show: false }, min: 0, position: 'right' },
-          { type: 'value', name: decoStopUnit, nameTextStyle: { fontSize: 10, color: '#9ca3af' },
+            splitLine: { show: false },
+            min: 0,
+            max: 100,
+            position: 'right',
+          },
+          {
+            type: 'value',
+            axisLabel: { show: false },
+            nameTextStyle: { show: false },
+            splitLine: { show: false },
+            min: 0,
+            position: 'right',
+          },
+          {
+            type: 'value',
+            name: decoStopUnit,
+            nameTextStyle: { fontSize: 10, color: '#9ca3af' },
             axisLabel: { fontSize: 10, color: '#f97316' },
-            splitLine: { show: false }, position: 'right', offset: 40 },
+            splitLine: { show: false },
+            position: 'right',
+            offset: 40,
+          },
         ],
 
         dataZoom: [
-          { type: 'inside', xAxisIndex: 0, filterMode: 'none',
-            zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false },
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
         ],
         series,
       }
     },
     [data, xMode, splitMarkers, unitOptions, hasNdl, hasCns, hasN2, hasDecoStop],
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -1756,7 +2366,10 @@ function DecoChartPanel({
       <div className="flex items-center gap-4 px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800/60 flex-wrap">
         {hasNdl && (
           <div className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#22c55e' }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: '#22c55e' }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
               NDL <span className="font-normal text-neutral-400 dark:text-neutral-600">(min)</span>
             </span>
@@ -1764,7 +2377,10 @@ function DecoChartPanel({
         )}
         {hasCns && (
           <div className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#ef4444' }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: '#ef4444' }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
               CNS <span className="font-normal text-neutral-400 dark:text-neutral-600">(%)</span>
             </span>
@@ -1772,17 +2388,25 @@ function DecoChartPanel({
         )}
         {hasN2 && (
           <div className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#3b82f6' }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: '#3b82f6' }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-              {t('activityCharts.labels.n2Loading')} <span className="font-normal text-neutral-400 dark:text-neutral-600">(%)</span>
+              {t('activityCharts.labels.n2Loading')}{' '}
+              <span className="font-normal text-neutral-400 dark:text-neutral-600">(%)</span>
             </span>
           </div>
         )}
         {hasDecoStop && (
           <div className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#f97316' }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: '#f97316' }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-              {t('activityCharts.labels.decoStop')} <span className="font-normal text-neutral-400 dark:text-neutral-600">({decoStopUnit})</span>
+              {t('activityCharts.labels.decoStop')}{' '}
+              <span className="font-normal text-neutral-400 dark:text-neutral-600">({decoStopUnit})</span>
             </span>
           </div>
         )}
@@ -1795,10 +2419,14 @@ function DecoChartPanel({
 // ── Power Phase Gauge (Pedal Analytics) ──────────────────────────────────────
 
 interface PowerPhaseAvg {
-  leftStart: number; leftEnd: number
-  leftPeakStart: number; leftPeakEnd: number
-  rightStart: number; rightEnd: number
-  rightPeakStart: number; rightPeakEnd: number
+  leftStart: number
+  leftEnd: number
+  leftPeakStart: number
+  leftPeakEnd: number
+  rightStart: number
+  rightEnd: number
+  rightPeakStart: number
+  rightPeakEnd: number
   leftBalance: number | null
 }
 
@@ -1810,9 +2438,12 @@ type GaugeOption = Record<string, unknown>
  * invokes this twice and passes `isPeakOverlay:true` for the inner one.
  */
 function buildGaugeOption(
-  startDeg: number, endDeg: number,
-  fullColor: string, ringColor: string,
-  label: string, balance: string | null,
+  startDeg: number,
+  endDeg: number,
+  fullColor: string,
+  ringColor: string,
+  label: string,
+  balance: string | null,
   isPeakOverlay: boolean = false,
 ): GaugeOption {
   return {
@@ -1827,37 +2458,46 @@ function buildGaugeOption(
     pointer: { show: false },
     progress: { show: false },
     axisTick: { show: false },
-    splitLine: isPeakOverlay ? { show: false } : {
-      show: true,
-      length: 8,
-      distance: 2,
-      lineStyle: { width: 2, color: '#737373' },
-    },
-    axisLabel: isPeakOverlay ? { show: false } : {
-      show: true,
-      distance: 35,
-      fontSize: 10,
-      color: '#a3a3a3',
-      formatter: (value: number) => {
-        if (value === 0) return 'TDC'
-        if (value === 180) return 'BDC'
-        return ''
-      },
-    },
-    title: isPeakOverlay ? { show: false } : {
-      show: true,
-      offsetCenter: [0, balance ? '-15%' : '0%'],
-      fontSize: 13,
-      fontWeight: 'bold',
-      color: '#737373',
-    },
-    detail: (balance && !isPeakOverlay) ? {
-      show: true,
-      offsetCenter: [0, '10%'],
-      fontSize: 12,
-      color: '#a3a3a3',
-      formatter: balance,
-    } : { show: false },
+    splitLine: isPeakOverlay
+      ? { show: false }
+      : {
+          show: true,
+          length: 8,
+          distance: 2,
+          lineStyle: { width: 2, color: '#737373' },
+        },
+    axisLabel: isPeakOverlay
+      ? { show: false }
+      : {
+          show: true,
+          distance: 35,
+          fontSize: 10,
+          color: '#a3a3a3',
+          formatter: (value: number) => {
+            if (value === 0) return 'TDC'
+            if (value === 180) return 'BDC'
+            return ''
+          },
+        },
+    title: isPeakOverlay
+      ? { show: false }
+      : {
+          show: true,
+          offsetCenter: [0, balance ? '-15%' : '0%'],
+          fontSize: 13,
+          fontWeight: 'bold',
+          color: '#737373',
+        },
+    detail:
+      balance && !isPeakOverlay
+        ? {
+            show: true,
+            offsetCenter: [0, '10%'],
+            fontSize: 12,
+            color: '#a3a3a3',
+            formatter: balance,
+          }
+        : { show: false },
     data: [{ name: label, value: 0 }],
     axisLine: {
       lineStyle: {
@@ -1871,7 +2511,7 @@ function buildGaugeOption(
 function buildGaugeColors(startDeg: number, endDeg: number, color: string, ring: string): [number, string][] {
   // Handle wrap-around (e.g. 346° → 201°)
   const s = startDeg / 360
-  const e = endDeg > startDeg ? endDeg / 360 : 1  // if wraps, fill to end
+  const e = endDeg > startDeg ? endDeg / 360 : 1 // if wraps, fill to end
   const colors: [number, string][] = []
 
   if (endDeg > startDeg) {
@@ -1888,7 +2528,11 @@ function buildGaugeColors(startDeg: number, endDeg: number, color: string, ring:
   return colors
 }
 
-function PowerPhaseGaugePanel({ phaseData, streams, hoverIdx }: {
+function PowerPhaseGaugePanel({
+  phaseData,
+  streams,
+  hoverIdx,
+}: {
   phaseData: PowerPhaseAvg
   streams: StreamPoint[]
   hoverIdx: number | null
@@ -1920,29 +2564,52 @@ function PowerPhaseGaugePanel({ phaseData, streams, hoverIdx }: {
     const balR = d.leftBalance != null ? `${(100 - d.leftBalance).toFixed(0)}%` : null
     const isLive = hoverIdx != null
 
-    const leftFull = buildGaugeOption(d.leftStart, d.leftEnd, '#34d399', ringColor, t('activityCharts.sides.leftShort'), balL)
+    const leftFull = buildGaugeOption(
+      d.leftStart,
+      d.leftEnd,
+      '#34d399',
+      ringColor,
+      t('activityCharts.sides.leftShort'),
+      balL,
+    )
     const leftPeak = buildGaugeOption(d.leftPeakStart, d.leftPeakEnd, '#10b981', 'transparent', '', null, true)
-    const rightFull = buildGaugeOption(d.rightStart, d.rightEnd, '#60a5fa', ringColor, t('activityCharts.sides.rightShort'), balR)
+    const rightFull = buildGaugeOption(
+      d.rightStart,
+      d.rightEnd,
+      '#60a5fa',
+      ringColor,
+      t('activityCharts.sides.rightShort'),
+      balR,
+    )
     const rightPeak = buildGaugeOption(d.rightPeakStart, d.rightPeakEnd, '#3b82f6', 'transparent', '', null, true)
 
     // Two gauges side by side — center in upper 75% to leave room for labels below
     const cy = '44%'
     const r = '70%'
-    leftFull.center = ['25%', cy]; leftFull.radius = r
-    leftPeak.center = ['25%', cy]; leftPeak.radius = r
-    rightFull.center = ['75%', cy]; rightFull.radius = r
-    rightPeak.center = ['75%', cy]; rightPeak.radius = r
+    leftFull.center = ['25%', cy]
+    leftFull.radius = r
+    leftPeak.center = ['25%', cy]
+    leftPeak.radius = r
+    rightFull.center = ['75%', cy]
+    rightFull.radius = r
+    rightPeak.center = ['75%', cy]
+    rightPeak.radius = r
 
     return {
       animation: false,
       title: {
         text: isLive ? t('activityCharts.powerPhasesLive') : t('activityCharts.powerPhasesAverage'),
-        left: 4, top: 4,
+        left: 4,
+        top: 4,
         textStyle: { fontSize: 11, fontWeight: 500, color: isLive ? '#10b981' : '#888' },
       },
       toolbox: {
         feature: {
-          saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.powerPhase') },
+          saveAsImage: {
+            title: t('activityCharts.saveAsImage'),
+            pixelRatio: 2,
+            name: t('activityCharts.labels.powerPhase'),
+          },
         },
       },
       series: [leftFull, leftPeak, rightFull, rightPeak],
@@ -1959,13 +2626,17 @@ function PowerPhaseGaugePanel({ phaseData, streams, hoverIdx }: {
       {/* Degree labels below */}
       <div className="flex justify-around text-center -mt-1 mb-1">
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
-          <div>{ppLabel} {d.leftStart.toFixed(0)}°–{d.leftEnd.toFixed(0)}°</div>
+          <div>
+            {ppLabel} {d.leftStart.toFixed(0)}°–{d.leftEnd.toFixed(0)}°
+          </div>
           <div className="text-[10px] text-neutral-400 dark:text-neutral-500">
             {peakLabel} {d.leftPeakStart.toFixed(0)}°–{d.leftPeakEnd.toFixed(0)}°
           </div>
         </div>
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
-          <div>{ppLabel} {d.rightStart.toFixed(0)}°–{d.rightEnd.toFixed(0)}°</div>
+          <div>
+            {ppLabel} {d.rightStart.toFixed(0)}°–{d.rightEnd.toFixed(0)}°
+          </div>
           <div className="text-[10px] text-neutral-400 dark:text-neutral-500">
             {peakLabel} {d.rightPeakStart.toFixed(0)}°–{d.rightPeakEnd.toFixed(0)}°
           </div>
@@ -2015,22 +2686,38 @@ interface PedalDualChartPanelProps {
 }
 
 function PedalDualChartPanel({
-  chartId, data, leftValues, rightValues, leftLabel, rightLabel,
-  leftColor, rightColor, tooltipTitle,
-  leftTooltipSuffix, rightTooltipSuffix,
+  chartId,
+  data,
+  leftValues,
+  rightValues,
+  leftLabel,
+  rightLabel,
+  leftColor,
+  rightColor,
+  tooltipTitle,
+  leftTooltipSuffix,
+  rightTooltipSuffix,
   headerUnit = '%',
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: PedalDualChartPanelProps) {
   const { t } = useTranslation()
   const containerRef = useECharts(
     () => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
@@ -2088,9 +2775,11 @@ function PedalDualChartPanel({
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             html += `<div style="font-size:11px;color:#888;margin-bottom:2px">${tooltipTitle}</div>`
             const lv = leftValues[idx]
-            if (!isNaN(lv)) html += `<div style="font-size:13px;color:${leftColor}"><strong>${lv.toFixed(1)}\u202f${headerUnit}</strong> ${leftTooltipSuffix}</div>`
+            if (!isNaN(lv))
+              html += `<div style="font-size:13px;color:${leftColor}"><strong>${lv.toFixed(1)}\u202f${headerUnit}</strong> ${leftTooltipSuffix}</div>`
             const rv = rightValues[idx]
-            if (!isNaN(rv)) html += `<div style="font-size:13px;color:${rightColor}"><strong>${rv.toFixed(1)}\u202f${headerUnit}</strong> ${rightTooltipSuffix}</div>`
+            if (!isNaN(rv))
+              html += `<div style="font-size:13px;color:${rightColor}"><strong>${rv.toFixed(1)}\u202f${headerUnit}</strong> ${rightTooltipSuffix}</div>`
             return html + '</div>'
           },
         },
@@ -2126,13 +2815,15 @@ function PedalDualChartPanel({
             lineStyle: { width: 1.5, color: leftColor },
             itemStyle: { color: leftColor },
             connectNulls: false,
-            ...(mlData.length > 0 ? {
-              markLine: {
-                silent: true,
-                symbol: ['none', 'none'],
-                data: mlData,
-              },
-            } : {}),
+            ...(mlData.length > 0
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: ['none', 'none'],
+                    data: mlData,
+                  },
+                }
+              : {}),
           },
           {
             type: 'line',
@@ -2157,11 +2848,35 @@ function PedalDualChartPanel({
         ],
       } as echarts.EChartsCoreOption
     },
-    [data, xMode, splitMarkers, unitOptions, leftValues, rightValues, leftColor, rightColor, tooltipTitle, leftTooltipSuffix, rightTooltipSuffix, headerUnit],
-    (chart) => {
+    [
+      data,
+      xMode,
+      splitMarkers,
+      unitOptions,
+      leftValues,
+      rightValues,
+      leftColor,
+      rightColor,
+      tooltipTitle,
+      leftTooltipSuffix,
+      rightTooltipSuffix,
+      headerUnit,
+    ],
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -2169,15 +2884,27 @@ function PedalDualChartPanel({
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="flex items-center gap-4 px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800/60">
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: leftColor }} />
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: leftColor }}
+          />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-            {leftLabel}{headerUnit ? <span className="font-normal text-neutral-400 dark:text-neutral-600"> ({headerUnit})</span> : null}
+            {leftLabel}
+            {headerUnit ? (
+              <span className="font-normal text-neutral-400 dark:text-neutral-600"> ({headerUnit})</span>
+            ) : null}
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: rightColor }} />
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: rightColor }}
+          />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-            {rightLabel}{headerUnit ? <span className="font-normal text-neutral-400 dark:text-neutral-600"> ({headerUnit})</span> : null}
+            {rightLabel}
+            {headerUnit ? (
+              <span className="font-normal text-neutral-400 dark:text-neutral-600"> ({headerUnit})</span>
+            ) : null}
           </span>
         </div>
       </div>
@@ -2191,11 +2918,18 @@ function PedalDualChartPanel({
 /** 30-second simple moving average — smooths noisy per-second pace data. */
 function sma(arr: number[], window = 30): number[] {
   const result = new Array(arr.length).fill(NaN)
-  let sum = 0, count = 0
+  let sum = 0,
+    count = 0
   for (let i = 0; i < arr.length; i++) {
-    if (!isNaN(arr[i])) { sum += arr[i]; count++ }
+    if (!isNaN(arr[i])) {
+      sum += arr[i]
+      count++
+    }
     if (i >= window) {
-      if (!isNaN(arr[i - window])) { sum -= arr[i - window]; count-- }
+      if (!isNaN(arr[i - window])) {
+        sum -= arr[i - window]
+        count--
+      }
     }
     if (count > 0) result[i] = sum / count
   }
@@ -2206,8 +2940,10 @@ function sma(arr: number[], window = 30): number[] {
 function formatMinutePace(minutes: number, unit: string): string {
   if (isNaN(minutes) || !isFinite(minutes) || minutes <= 0) return '—'
   const min = Math.floor(minutes)
-  let sec = Math.round((minutes - min) * 60)
-  if (sec >= 60) { return `${min + 1}:00\u202f${unit}` }
+  const sec = Math.round((minutes - min) * 60)
+  if (sec >= 60) {
+    return `${min + 1}:00\u202f${unit}`
+  }
   return `${min}:${sec.toString().padStart(2, '0')}\u202f${unit}`
 }
 
@@ -2234,9 +2970,20 @@ interface SpeedPaceChartPanelProps {
 }
 
 function SpeedPaceChartPanel({
-  chartId, data, speedMode, onSpeedModeChange, sportType,
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  speedMode,
+  onSpeedModeChange,
+  sportType,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: SpeedPaceChartPanelProps) {
   const { t } = useTranslation()
   const segGroup = getSegmentGroup(sportType)
@@ -2262,28 +3009,28 @@ function SpeedPaceChartPanel({
     return sma(raw)
   }, [data, speedMode, isRowingSport, isSwimSport])
 
-  const garminSmoothed = useMemo(() =>
-    hasGarminGap ? sma(data.garminGapMinKm) : null
-  , [data, hasGarminGap])
+  const garminSmoothed = useMemo(() => (hasGarminGap ? sma(data.garminGapMinKm) : null), [data, hasGarminGap])
 
-  const re3Smoothed = useMemo(() =>
-    hasRe3Gap ? sma(data.re3Gap) : null
-  , [data, hasRe3Gap])
+  const re3Smoothed = useMemo(() => (hasRe3Gap ? sma(data.re3Gap) : null), [data, hasRe3Gap])
 
-  const strydNgpSmoothed = useMemo(() =>
-    hasStrydNgp ? sma(data.strydNgpMinKm) : null
-  , [data, hasStrydNgp])
+  const strydNgpSmoothed = useMemo(() => (hasStrydNgp ? sma(data.strydNgpMinKm) : null), [data, hasStrydNgp])
 
-  const corosEffortSmoothed = useMemo(() =>
-    hasCorosEffort ? sma(data.corosEffortPaceMinKm) : null
-  , [data, hasCorosEffort])
+  const corosEffortSmoothed = useMemo(
+    () => (hasCorosEffort ? sma(data.corosEffortPaceMinKm) : null),
+    [data, hasCorosEffort],
+  )
 
   const displaySpeedUnit = unitOptions ? speedDisplayUnit(unitOptions.units) : 'km/h'
-  const paceUnit = isRowingSport ? 'min/500m' : isSwimSport ? 'min/100m' : unitOptions ? paceDisplayUnit(unitOptions.units) : 'min/km'
+  const paceUnit = isRowingSport
+    ? 'min/500m'
+    : isSwimSport
+      ? 'min/100m'
+      : unitOptions
+        ? paceDisplayUnit(unitOptions.units)
+        : 'min/km'
   const displayPaceMinutes = useCallback(
-    (minPerKm: number) => (unitOptions && !isRowingSport && !isSwimSport)
-      ? paceToDisplayValue(minPerKm * 60, unitOptions.units)
-      : minPerKm,
+    (minPerKm: number) =>
+      unitOptions && !isRowingSport && !isSwimSport ? paceToDisplayValue(minPerKm * 60, unitOptions.units) : minPerKm,
     [isRowingSport, isSwimSport, unitOptions],
   )
   // fieldLabel('speed', ...) returns sport-specific labels; speed mode always
@@ -2295,10 +3042,11 @@ function SpeedPaceChartPanel({
     () => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
@@ -2353,11 +3101,15 @@ function SpeedPaceChartPanel({
               if (p?.dataIndex == null) return ''
               const idx = p.dataIndex
               const speedMs = data.speedMs[idx]
-              const v = Number.isFinite(speedMs) && unitOptions ? speedToDisplayValue(speedMs, unitOptions.units) : data.speed[idx]
+              const v =
+                Number.isFinite(speedMs) && unitOptions
+                  ? speedToDisplayValue(speedMs, unitOptions.units)
+                  : data.speed[idx]
               const posLine = buildTooltipPosLine(xData[idx], xMode, data, unitOptions)
               let html = `<div style="line-height:1.75;min-width:130px">`
               html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
-              if (!isNaN(v)) html += `<div style="font-size:13px;color:#3b82f6"><strong>${v.toFixed(1)}\u202f${displaySpeedUnit}</strong></div>`
+              if (!isNaN(v))
+                html += `<div style="font-size:13px;color:#3b82f6"><strong>${v.toFixed(1)}\u202f${displaySpeedUnit}</strong></div>`
               return html + '</div>'
             },
           },
@@ -2380,36 +3132,42 @@ function SpeedPaceChartPanel({
             axisTick: { show: false },
           },
 
-          series: [{
-            type: 'line',
-            data: xData.map((x, i) => [
-              x,
-              Number.isFinite(data.speedMs[i]) && unitOptions
-                ? speedToDisplayValue(data.speedMs[i], unitOptions.units)
-                : data.speed[i],
-            ]),
-            showSymbol: false,
-            sampling: 'lttb',
-            lineStyle: { width: 1.5, color: '#3b82f6' },
-            itemStyle: { color: '#3b82f6' },
-            connectNulls: false,
-            ...(mlData.length > 0 ? {
-              markLine: {
-                silent: true,
-                symbol: ['none', 'none'],
-                data: mlData,
-              },
-            } : {}),
-          }],
+          series: [
+            {
+              type: 'line',
+              data: xData.map((x, i) => [
+                x,
+                Number.isFinite(data.speedMs[i]) && unitOptions
+                  ? speedToDisplayValue(data.speedMs[i], unitOptions.units)
+                  : data.speed[i],
+              ]),
+              showSymbol: false,
+              sampling: 'lttb',
+              lineStyle: { width: 1.5, color: '#3b82f6' },
+              itemStyle: { color: '#3b82f6' },
+              connectNulls: false,
+              ...(mlData.length > 0
+                ? {
+                    markLine: {
+                      silent: true,
+                      symbol: ['none', 'none'],
+                      data: mlData,
+                    },
+                  }
+                : {}),
+            },
+          ],
 
-          dataZoom: [{
-            type: 'inside',
-            xAxisIndex: 0,
-            filterMode: 'none',
-            zoomOnMouseWheel: true,
-            moveOnMouseMove: true,
-            moveOnMouseWheel: false,
-          }],
+          dataZoom: [
+            {
+              type: 'inside',
+              xAxisIndex: 0,
+              filterMode: 'none',
+              zoomOnMouseWheel: true,
+              moveOnMouseMove: true,
+              moveOnMouseWheel: false,
+            },
+          ],
         } as echarts.EChartsCoreOption
       }
 
@@ -2434,7 +3192,11 @@ function SpeedPaceChartPanel({
           }
         }
       }
-      clampAcc(ps); clampAcc(gs); clampAcc(rs); clampAcc(ns); clampAcc(cs)
+      clampAcc(ps)
+      clampAcc(gs)
+      clampAcc(rs)
+      clampAcc(ns)
+      clampAcc(cs)
       const hasAnyPm = pmMin !== Infinity
       const yMin = hasAnyPm ? Math.max(0, Math.floor(pmMin * 10) / 10 - 0.5) : 0
       const yMax = hasAnyPm ? Math.ceil(pmMax * 10) / 10 + 0.5 : 15
@@ -2451,56 +3213,74 @@ function SpeedPaceChartPanel({
           lineStyle: { width: 1.5, color: COLOR_PACE },
           itemStyle: { color: COLOR_PACE },
           connectNulls: false,
-          ...(mlData.length > 0 ? {
-            markLine: {
-              silent: true,
-              symbol: ['none', 'none'],
-              data: mlData,
-            },
-          } : {}),
+          ...(mlData.length > 0
+            ? {
+                markLine: {
+                  silent: true,
+                  symbol: ['none', 'none'],
+                  data: mlData,
+                },
+              }
+            : {}),
         },
-        ...(gs ? [{
-          type: 'line' as const,
-          name: 'Garmin GAP',
-          data: xy(gs),
-          showSymbol: false,
-          sampling: 'lttb',
-          lineStyle: { width: 1.5, color: COLOR_GARMIN_GAP },
-          itemStyle: { color: COLOR_GARMIN_GAP },
-          connectNulls: false,
-        }] : []),
-        ...(rs ? [{
-          type: 'line' as const,
-          name: 'RE3 GAP',
-          data: xy(rs),
-          showSymbol: false,
-          sampling: 'lttb',
-          lineStyle: { width: 1.5, color: COLOR_RE3_GAP },
-          itemStyle: { color: COLOR_RE3_GAP },
-          connectNulls: false,
-        }] : []),
-        ...(ns ? [{
-          type: 'line' as const,
-          name: 'Stryd NGP',
-          data: xy(ns),
-          showSymbol: false,
-          sampling: 'lttb',
-          lineStyle: { width: 1.5, color: '#a855f7' },
-          itemStyle: { color: '#a855f7' },
-          symbol: 'none',
-          z: 1,
-          connectNulls: false,
-        }] : []),
-        ...(cs ? [{
-          type: 'line' as const,
-          name: 'Coros Effort Pace',
-          data: xy(cs),
-          showSymbol: false,
-          sampling: 'lttb',
-          lineStyle: { width: 1.5, color: COLOR_COROS_EFFORT },
-          itemStyle: { color: COLOR_COROS_EFFORT },
-          connectNulls: false,
-        }] : []),
+        ...(gs
+          ? [
+              {
+                type: 'line' as const,
+                name: 'Garmin GAP',
+                data: xy(gs),
+                showSymbol: false,
+                sampling: 'lttb',
+                lineStyle: { width: 1.5, color: COLOR_GARMIN_GAP },
+                itemStyle: { color: COLOR_GARMIN_GAP },
+                connectNulls: false,
+              },
+            ]
+          : []),
+        ...(rs
+          ? [
+              {
+                type: 'line' as const,
+                name: 'RE3 GAP',
+                data: xy(rs),
+                showSymbol: false,
+                sampling: 'lttb',
+                lineStyle: { width: 1.5, color: COLOR_RE3_GAP },
+                itemStyle: { color: COLOR_RE3_GAP },
+                connectNulls: false,
+              },
+            ]
+          : []),
+        ...(ns
+          ? [
+              {
+                type: 'line' as const,
+                name: 'Stryd NGP',
+                data: xy(ns),
+                showSymbol: false,
+                sampling: 'lttb',
+                lineStyle: { width: 1.5, color: '#a855f7' },
+                itemStyle: { color: '#a855f7' },
+                symbol: 'none',
+                z: 1,
+                connectNulls: false,
+              },
+            ]
+          : []),
+        ...(cs
+          ? [
+              {
+                type: 'line' as const,
+                name: 'Coros Effort Pace',
+                data: xy(cs),
+                showSymbol: false,
+                sampling: 'lttb',
+                lineStyle: { width: 1.5, color: COLOR_COROS_EFFORT },
+                itemStyle: { color: COLOR_COROS_EFFORT },
+                connectNulls: false,
+              },
+            ]
+          : []),
       ]
 
       return {
@@ -2551,7 +3331,7 @@ function SpeedPaceChartPanel({
             const arr = Array.isArray(params) ? params : [params]
             const p = arr[0] as { dataIndex?: number }
             if (p?.dataIndex == null) return ''
-              const idx = p.dataIndex
+            const idx = p.dataIndex
             const posLine = buildTooltipPosLine(xData[idx], xMode, data, unitOptions)
             let html = `<div style="line-height:1.75;min-width:180px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
@@ -2560,24 +3340,31 @@ function SpeedPaceChartPanel({
               // Primary pace: sport-specific unit
               let min = Math.floor(pv)
               let sec = Math.round((pv - min) * 60)
-              if (sec >= 60) { min += 1; sec = 0 }
+              if (sec >= 60) {
+                min += 1
+                sec = 0
+              }
               html += `<div style="font-size:13px;color:${COLOR_PACE}"><strong>${min}:${sec.toString().padStart(2, '0')}\u202f${paceUnit}</strong> ${paceLabel}</div>`
             }
             if (gs) {
               const gv = gs[idx]
-              if (!isNaN(gv)) html += `<div style="font-size:13px;color:${COLOR_GARMIN_GAP}"><strong>${formatMinutePace(displayPaceMinutes(gv), paceUnit)}</strong> Garmin GAP</div>`
+              if (!isNaN(gv))
+                html += `<div style="font-size:13px;color:${COLOR_GARMIN_GAP}"><strong>${formatMinutePace(displayPaceMinutes(gv), paceUnit)}</strong> Garmin GAP</div>`
             }
             if (rs) {
               const rv = rs[idx]
-              if (!isNaN(rv)) html += `<div style="font-size:13px;color:${COLOR_RE3_GAP}"><strong>${formatMinutePace(displayPaceMinutes(rv), paceUnit)}</strong> RE3 GAP</div>`
+              if (!isNaN(rv))
+                html += `<div style="font-size:13px;color:${COLOR_RE3_GAP}"><strong>${formatMinutePace(displayPaceMinutes(rv), paceUnit)}</strong> RE3 GAP</div>`
             }
             if (ns) {
               const nv = ns[idx]
-              if (!isNaN(nv)) html += `<div style="font-size:13px;color:#a855f7"><strong>${formatMinutePace(displayPaceMinutes(nv), paceUnit)}</strong> Stryd NGP</div>`
+              if (!isNaN(nv))
+                html += `<div style="font-size:13px;color:#a855f7"><strong>${formatMinutePace(displayPaceMinutes(nv), paceUnit)}</strong> Stryd NGP</div>`
             }
             if (cs) {
               const cv = cs[idx]
-              if (!isNaN(cv)) html += `<div style="font-size:13px;color:${COLOR_COROS_EFFORT}"><strong>${formatMinutePace(displayPaceMinutes(cv), paceUnit)}</strong> Coros Effort Pace</div>`
+              if (!isNaN(cv))
+                html += `<div style="font-size:13px;color:${COLOR_COROS_EFFORT}"><strong>${formatMinutePace(displayPaceMinutes(cv), paceUnit)}</strong> Coros Effort Pace</div>`
             }
             return html + '</div>'
           },
@@ -2615,21 +3402,47 @@ function SpeedPaceChartPanel({
 
         series,
 
-        dataZoom: [{
-          type: 'inside',
-          xAxisIndex: 0,
-          filterMode: 'none',
-          zoomOnMouseWheel: true,
-          moveOnMouseMove: true,
-          moveOnMouseWheel: false,
-        }],
+        dataZoom: [
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+        ],
       } as echarts.EChartsCoreOption
     },
-    [data, speedMode, sportType, xMode, splitMarkers, paceSmoothed, garminSmoothed, re3Smoothed, strydNgpSmoothed, corosEffortSmoothed, paceLabel, speedLabel], // eslint-disable-line react-hooks/exhaustive-deps
-    (chart) => {
+    [
+      data,
+      speedMode,
+      sportType,
+      xMode,
+      splitMarkers,
+      paceSmoothed,
+      garminSmoothed,
+      re3Smoothed,
+      strydNgpSmoothed,
+      corosEffortSmoothed,
+      paceLabel,
+      speedLabel,
+    ], // eslint-disable-line react-hooks/exhaustive-deps
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -2639,43 +3452,66 @@ function SpeedPaceChartPanel({
         {speedMode === 'pace' ? (
           <>
             <div className="flex items-center gap-1.5">
-              <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: COLOR_PACE }} />
+              <span
+                className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+                style={{ backgroundColor: COLOR_PACE }}
+              />
               <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{paceLabel}</span>
             </div>
             {hasGarminGap && (
               <div className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: COLOR_GARMIN_GAP }} />
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: COLOR_GARMIN_GAP }}
+                />
                 <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Garmin GAP</span>
               </div>
             )}
             {hasRe3Gap && (
               <div className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: COLOR_RE3_GAP }} />
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: COLOR_RE3_GAP }}
+                />
                 <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">RE3 GAP</span>
               </div>
             )}
             {hasStrydNgp && (
               <div className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#a855f7' }} />
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: '#a855f7' }}
+                />
                 <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Stryd NGP</span>
               </div>
             )}
             {hasCorosEffort && (
               <div className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: COLOR_COROS_EFFORT }} />
+                <span
+                  className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: COLOR_COROS_EFFORT }}
+                />
                 <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Coros Effort Pace</span>
               </div>
             )}
           </>
         ) : (
           <div className="flex items-center gap-1.5">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#3b82f6' }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: '#3b82f6' }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-              {speedLabel} <span className="font-normal text-neutral-400 dark:text-neutral-600">({displaySpeedUnit})</span>
+              {speedLabel}{' '}
+              <span className="font-normal text-neutral-400 dark:text-neutral-600">({displaySpeedUnit})</span>
             </span>
           </div>
         )}
-        <div role="radiogroup" aria-label={t('activityCharts.speedFormat')} className="ml-auto inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs overflow-hidden">
+        <div
+          role="radiogroup"
+          aria-label={t('activityCharts.speedFormat')}
+          className="ml-auto inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs overflow-hidden"
+        >
           <button
             role="radio"
             aria-checked={speedMode === 'pace'}
@@ -2724,8 +3560,17 @@ interface RunningDynamicsChartPanelProps {
 }
 
 function RunningDynamicsChartPanel({
-  chartId, data, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: RunningDynamicsChartPanelProps) {
   const { t, i18n } = useTranslation()
   const language = currentLanguage(i18n.language)
@@ -2737,10 +3582,11 @@ function RunningDynamicsChartPanel({
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
       const gctValues = data.groundContactTime
       const voValues = data.verticalOscillation
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
@@ -2770,7 +3616,11 @@ function RunningDynamicsChartPanel({
         toolbox: {
           feature: {
             brush: { show: false },
-            saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.runningDynamics') },
+            saveAsImage: {
+              title: t('activityCharts.saveAsImage'),
+              pixelRatio: 2,
+              name: t('activityCharts.labels.runningDynamics'),
+            },
           },
         },
 
@@ -2797,9 +3647,11 @@ function RunningDynamicsChartPanel({
             let html = `<div style="line-height:1.75;min-width:150px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             const gct = gctValues[idx]
-            if (!isNaN(gct)) html += `<div style="font-size:13px;color:#10B981"><strong>${Math.round(gct)}\u202fms</strong> ${gctLabel}</div>`
+            if (!isNaN(gct))
+              html += `<div style="font-size:13px;color:#10B981"><strong>${Math.round(gct)}\u202fms</strong> ${gctLabel}</div>`
             const vo = voValues[idx]
-            if (!isNaN(vo)) html += `<div style="font-size:13px;color:#06B6D4"><strong>${vo.toFixed(1)}\u202fcm</strong> ${verticalOscillationLabel}</div>`
+            if (!isNaN(vo))
+              html += `<div style="font-size:13px;color:#06B6D4"><strong>${vo.toFixed(1)}\u202fcm</strong> ${verticalOscillationLabel}</div>`
             return html + '</div>'
           },
         },
@@ -2845,13 +3697,15 @@ function RunningDynamicsChartPanel({
             lineStyle: { width: 1.5, color: '#10B981' },
             itemStyle: { color: '#10B981' },
             connectNulls: false,
-            ...(mlData.length > 0 ? {
-              markLine: {
-                silent: true,
-                symbol: ['none', 'none'],
-                data: mlData,
-              },
-            } : {}),
+            ...(mlData.length > 0
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: ['none', 'none'],
+                    data: mlData,
+                  },
+                }
+              : {}),
           },
           {
             type: 'line',
@@ -2878,10 +3732,21 @@ function RunningDynamicsChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, xMode, splitMarkers, unitOptions, gctLabel, verticalOscillationLabel, t],
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -2889,13 +3754,19 @@ function RunningDynamicsChartPanel({
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="flex items-center gap-4 px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800/60">
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#10B981' }} />
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: '#10B981' }}
+          />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
             {gctLabel} <span className="font-normal text-neutral-400 dark:text-neutral-600">(ms)</span>
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#06B6D4' }} />
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: '#06B6D4' }}
+          />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
             {verticalOscillationLabel} <span className="font-normal text-neutral-400 dark:text-neutral-600">(cm)</span>
           </span>
@@ -2923,8 +3794,17 @@ interface RunningSmoothnessChartPanelProps {
 }
 
 function RunningSmoothnessChartPanel({
-  chartId, data, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: RunningSmoothnessChartPanelProps) {
   const { t } = useTranslation()
   const containerRef = useECharts(
@@ -2932,10 +3812,11 @@ function RunningSmoothnessChartPanel({
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
       const values = data.runningSmoothness
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
@@ -2965,7 +3846,11 @@ function RunningSmoothnessChartPanel({
         toolbox: {
           feature: {
             brush: { show: false },
-            saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.runningSmoothness') },
+            saveAsImage: {
+              title: t('activityCharts.saveAsImage'),
+              pixelRatio: 2,
+              name: t('activityCharts.labels.runningSmoothness'),
+            },
           },
         },
 
@@ -2992,7 +3877,8 @@ function RunningSmoothnessChartPanel({
             let html = `<div style="line-height:1.75;min-width:150px">`
             html += `<div style="color:#888;font-size:11px;margin-bottom:1px">${posLine}</div>`
             const v = values[idx]
-            if (!isNaN(v)) html += `<div style="font-size:13px;color:#8B5CF6"><strong>${Math.round(v)}\u202f%</strong> ${t('activityCharts.labels.runningSmoothness')}</div>`
+            if (!isNaN(v))
+              html += `<div style="font-size:13px;color:#8B5CF6"><strong>${Math.round(v)}\u202f%</strong> ${t('activityCharts.labels.runningSmoothness')}</div>`
             return html + '</div>'
           },
         },
@@ -3029,13 +3915,15 @@ function RunningSmoothnessChartPanel({
             itemStyle: { color: '#8B5CF6' },
             areaStyle: { color: 'rgba(139,92,246,0.08)' },
             connectNulls: false,
-            ...(mlData.length > 0 ? {
-              markLine: {
-                silent: true,
-                symbol: ['none', 'none'],
-                data: mlData,
-              },
-            } : {}),
+            ...(mlData.length > 0
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: ['none', 'none'],
+                    data: mlData,
+                  },
+                }
+              : {}),
           },
         ],
 
@@ -3052,10 +3940,21 @@ function RunningSmoothnessChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, xMode, splitMarkers, unitOptions, t],
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -3063,9 +3962,13 @@ function RunningSmoothnessChartPanel({
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="flex items-center gap-4 px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800/60">
         <div className="flex items-center gap-2">
-          <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#8B5CF6' }} />
+          <span
+            className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+            style={{ backgroundColor: '#8B5CF6' }}
+          />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-            {t('activityCharts.labels.runningSmoothness')} <span className="font-normal text-neutral-400 dark:text-neutral-600">(%)</span>
+            {t('activityCharts.labels.runningSmoothness')}{' '}
+            <span className="font-normal text-neutral-400 dark:text-neutral-600">(%)</span>
           </span>
         </div>
       </div>
@@ -3095,25 +3998,36 @@ interface ScatterChartPanelProps {
 }
 
 function ScatterChartPanel({
-  chartId, data, values, label, unit, color,
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  values,
+  label,
+  unit,
+  color,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: ScatterChartPanelProps) {
   const { t } = useTranslation()
   const containerRef = useECharts(
     () => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       // Average of non-NaN values for markLine
       const validValues = values.filter(v => !isNaN(v) && isFinite(v))
-      const avg = validValues.length > 0
-        ? validValues.reduce((a, b) => a + b, 0) / validValues.length
-        : null
+      const avg = validValues.length > 0 ? validValues.reduce((a, b) => a + b, 0) / validValues.length : null
 
       const mlData: Record<string, unknown>[] = []
       if (avg != null) {
@@ -3205,43 +4119,60 @@ function ScatterChartPanel({
           axisTick: { show: false },
         },
 
-        series: [{
-          type: 'scatter',
-          // We deliberately avoid `large:true` — it switches ECharts into a simplified
-          // renderer that disables per-point hover/tooltip, and hover is the whole
-          // point of this chart. Instead we use `progressive` chunked rendering,
-          // which keeps every point interactive but draws them in ~2k-point batches
-          // to avoid blocking the main thread on dense sporadic series (e.g. stroke
-          // distance on long swims or stride length on ultras).
-          data: xData.map((x, i) => [x, values[i]]),
-          symbolSize: 3,
-          progressive: 2000,
-          progressiveThreshold: 5000,
-          itemStyle: { color, opacity: 0.7 },
-          ...(mlData.length > 0 ? {
-            markLine: {
-              silent: true,
-              symbol: ['none', 'none'],
-              data: mlData,
-            },
-          } : {}),
-        }],
+        series: [
+          {
+            type: 'scatter',
+            // We deliberately avoid `large:true` — it switches ECharts into a simplified
+            // renderer that disables per-point hover/tooltip, and hover is the whole
+            // point of this chart. Instead we use `progressive` chunked rendering,
+            // which keeps every point interactive but draws them in ~2k-point batches
+            // to avoid blocking the main thread on dense sporadic series (e.g. stroke
+            // distance on long swims or stride length on ultras).
+            data: xData.map((x, i) => [x, values[i]]),
+            symbolSize: 3,
+            progressive: 2000,
+            progressiveThreshold: 5000,
+            itemStyle: { color, opacity: 0.7 },
+            ...(mlData.length > 0
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: ['none', 'none'],
+                    data: mlData,
+                  },
+                }
+              : {}),
+          },
+        ],
 
-        dataZoom: [{
-          type: 'inside',
-          xAxisIndex: 0,
-          filterMode: 'none',
-          zoomOnMouseWheel: true,
-          moveOnMouseMove: true,
-          moveOnMouseWheel: false,
-        }],
+        dataZoom: [
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+        ],
       } as echarts.EChartsCoreOption
     },
     [data, values, xMode, splitMarkers, color, label, unit],
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -3308,10 +4239,31 @@ interface ChartPanelProps {
 }
 
 function ChartPanel({
-  chartId, data, field, unit, label, color, area,
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, markLines = 'none', altitudeSmartY, showGradeColor, xMode,
-  unitOptions, sunMarkLines, splitMarkers, overrideValues, invertY, tooltipValueFn, yAxisFixed, extraSeries,
+  chartId,
+  data,
+  field,
+  unit,
+  label,
+  color,
+  area,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  markLines = 'none',
+  altitudeSmartY,
+  showGradeColor,
+  xMode,
+  unitOptions,
+  sunMarkLines,
+  splitMarkers,
+  overrideValues,
+  invertY,
+  tooltipValueFn,
+  yAxisFixed,
+  extraSeries,
 }: ChartPanelProps) {
   const { t } = useTranslation()
   // Resolve the underlying value array (either override or looked up by field key).
@@ -3330,13 +4282,22 @@ function ChartPanel({
       const yAxisExtra: Record<string, unknown> = {}
       if (altitudeSmartY) {
         const range = calcAltitudeYRange(values)
-        if (range) { yAxisExtra.min = range.min; yAxisExtra.max = range.max }
+        if (range) {
+          yAxisExtra.min = range.min
+          yAxisExtra.max = range.max
+        }
       }
-      if (yAxisFixed) { yAxisExtra.min = yAxisFixed[0]; yAxisExtra.max = yAxisFixed[1] }
-      if (invertY) { yAxisExtra.inverse = true }
+      if (yAxisFixed) {
+        yAxisExtra.min = yAxisFixed[0]
+        yAxisExtra.max = yAxisFixed[1]
+      }
+      if (invertY) {
+        yAxisExtra.inverse = true
+      }
 
       // Extra top padding for title + sunrise/sunset icons or split marker labels above the chart
-      const gridTop = ((sunMarkLines && sunMarkLines.length > 0) || (splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
+      const gridTop =
+        ((sunMarkLines && sunMarkLines.length > 0) || (splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
 
       // ── Mark lines ──────────────────────────────────────────────────────────
       const mlData: Record<string, unknown>[] = []
@@ -3395,9 +4356,10 @@ function ChartPanel({
         return html + '</div>'
       }
 
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       return {
         animation: false,
@@ -3479,8 +4441,8 @@ function ChartPanel({
               const grade = data.grade
               const gradeData = xData.map((x, i) => [x, values[i], grade[i]])
               const lineData = xData.map((x, i) => [x, values[i]])
-              const yMaxForMarkPoints = (yAxisExtra.max as number | undefined)
-                ?? Math.ceil(finiteMinMax(values)?.max ?? 0)
+              const yMaxForMarkPoints =
+                (yAxisExtra.max as number | undefined) ?? Math.ceil(finiteMinMax(values)?.max ?? 0)
               return [
                 // Series 0: colored area driven by grade (dimension 2) via visualMap
                 {
@@ -3503,42 +4465,46 @@ function ChartPanel({
                   itemStyle: { color },
                   areaStyle: undefined,
                   connectNulls: false,
-                  ...(mlData.length > 0 ? {
-                    markLine: {
-                      silent: true,
-                      symbol: ['none', 'none'],
-                      label: {
-                        show: true,
-                        backgroundColor: 'rgba(255,255,255,0.88)',
-                        padding: [2, 5],
-                        borderRadius: 3,
-                        formatter: (p: { value: number; name: string }) =>
-                          `${p.name}: ${p.value.toFixed(decimals)}\u2009${unit}`,
-                        color: '#444',
-                        fontSize: 11,
-                      },
-                      lineStyle: { type: 'dashed', color: '#ccc', width: 1 },
-                      data: mlData,
-                    },
-                  } : {}),
-                  ...(sunMarkLines && sunMarkLines.length > 0 ? {
-                    markPoint: {
-                      data: sunMarkLines.map(sm => ({
-                        coord: [sm.xAxis, yMaxForMarkPoints],
-                        symbol: sm.type === 'sunrise' ? SUNRISE_SVG : SUNSET_SVG,
-                        symbolSize: 24,
-                        symbolOffset: [0, -14],
-                        label: { show: false },
-                      })),
-                      animation: false,
-                    },
-                  } : {}),
+                  ...(mlData.length > 0
+                    ? {
+                        markLine: {
+                          silent: true,
+                          symbol: ['none', 'none'],
+                          label: {
+                            show: true,
+                            backgroundColor: 'rgba(255,255,255,0.88)',
+                            padding: [2, 5],
+                            borderRadius: 3,
+                            formatter: (p: { value: number; name: string }) =>
+                              `${p.name}: ${p.value.toFixed(decimals)}\u2009${unit}`,
+                            color: '#444',
+                            fontSize: 11,
+                          },
+                          lineStyle: { type: 'dashed', color: '#ccc', width: 1 },
+                          data: mlData,
+                        },
+                      }
+                    : {}),
+                  ...(sunMarkLines && sunMarkLines.length > 0
+                    ? {
+                        markPoint: {
+                          data: sunMarkLines.map(sm => ({
+                            coord: [sm.xAxis, yMaxForMarkPoints],
+                            symbol: sm.type === 'sunrise' ? SUNRISE_SVG : SUNSET_SVG,
+                            symbolSize: 24,
+                            symbolOffset: [0, -14],
+                            label: { show: false },
+                          })),
+                          animation: false,
+                        },
+                      }
+                    : {}),
                 },
               ]
             })()
           : (() => {
-              const yMaxForMarkPoints = (yAxisExtra.max as number | undefined)
-                ?? Math.ceil(finiteMinMax(values)?.max ?? 0)
+              const yMaxForMarkPoints =
+                (yAxisExtra.max as number | undefined) ?? Math.ceil(finiteMinMax(values)?.max ?? 0)
               return [
                 {
                   type: 'line',
@@ -3549,36 +4515,40 @@ function ChartPanel({
                   itemStyle: { color },
                   areaStyle: area ? { color: `${color}20` } : undefined,
                   connectNulls: false,
-                  ...(mlData.length > 0 ? {
-                    markLine: {
-                      silent: true,
-                      symbol: ['none', 'none'],
-                      label: {
-                        show: true,
-                        backgroundColor: 'rgba(255,255,255,0.88)',
-                        padding: [2, 5],
-                        borderRadius: 3,
-                        formatter: (p: { value: number; name: string }) =>
-                          `${p.name}: ${p.value.toFixed(decimals)}\u2009${unit}`,
-                        color: '#444',
-                        fontSize: 11,
-                      },
-                      lineStyle: { type: 'dashed', color: '#ccc', width: 1 },
-                      data: mlData,
-                    },
-                  } : {}),
-                  ...(sunMarkLines && sunMarkLines.length > 0 ? {
-                    markPoint: {
-                      data: sunMarkLines.map(sm => ({
-                        coord: [sm.xAxis, yMaxForMarkPoints],
-                        symbol: sm.type === 'sunrise' ? SUNRISE_SVG : SUNSET_SVG,
-                        symbolSize: 24,
-                        symbolOffset: [0, -14],
-                        label: { show: false },
-                      })),
-                      animation: false,
-                    },
-                  } : {}),
+                  ...(mlData.length > 0
+                    ? {
+                        markLine: {
+                          silent: true,
+                          symbol: ['none', 'none'],
+                          label: {
+                            show: true,
+                            backgroundColor: 'rgba(255,255,255,0.88)',
+                            padding: [2, 5],
+                            borderRadius: 3,
+                            formatter: (p: { value: number; name: string }) =>
+                              `${p.name}: ${p.value.toFixed(decimals)}\u2009${unit}`,
+                            color: '#444',
+                            fontSize: 11,
+                          },
+                          lineStyle: { type: 'dashed', color: '#ccc', width: 1 },
+                          data: mlData,
+                        },
+                      }
+                    : {}),
+                  ...(sunMarkLines && sunMarkLines.length > 0
+                    ? {
+                        markPoint: {
+                          data: sunMarkLines.map(sm => ({
+                            coord: [sm.xAxis, yMaxForMarkPoints],
+                            symbol: sm.type === 'sunrise' ? SUNRISE_SVG : SUNSET_SVG,
+                            symbolSize: 24,
+                            symbolOffset: [0, -14],
+                            label: { show: false },
+                          })),
+                          animation: false,
+                        },
+                      }
+                    : {}),
                 },
                 ...(extraSeries ?? []).map(es => ({
                   type: 'line' as const,
@@ -3599,23 +4569,27 @@ function ChartPanel({
               ]
             })(),
 
-        ...(showGradeColor ? {
-          visualMap: [{
-            show: false,
-            dimension: 2,  // grade_pct
-            seriesIndex: 0,  // the colored area series
-            pieces: [
-              { gt: -100, lte: -12, color: 'rgba(124,58,237,0.50)' },   // Very steep downhill → Purple
-              { gt: -12,  lte: -5,  color: 'rgba(59,130,246,0.40)' },   // Steep downhill → Blue
-              { gt: -5,   lte: -2,  color: 'rgba(96,165,250,0.30)' },   // Moderate downhill → Light blue
-              { gt: -2,   lte: 2,   color: 'rgba(34,197,94,0.25)' },    // Flat → Green
-              { gt: 2,    lte: 5,   color: 'rgba(251,191,36,0.35)' },   // Moderate uphill → Yellow
-              { gt: 5,    lte: 12,  color: 'rgba(249,115,22,0.45)' },   // Steep uphill → Orange
-              { gt: 12,   lte: 20,  color: 'rgba(220,38,38,0.55)' },    // Very steep → Red
-              { gt: 20,             color: 'rgba(153,27,27,0.65)' },    // Extreme → Dark red
-            ],
-          }],
-        } : {}),
+        ...(showGradeColor
+          ? {
+              visualMap: [
+                {
+                  show: false,
+                  dimension: 2, // grade_pct
+                  seriesIndex: 0, // the colored area series
+                  pieces: [
+                    { gt: -100, lte: -12, color: 'rgba(124,58,237,0.50)' }, // Very steep downhill → Purple
+                    { gt: -12, lte: -5, color: 'rgba(59,130,246,0.40)' }, // Steep downhill → Blue
+                    { gt: -5, lte: -2, color: 'rgba(96,165,250,0.30)' }, // Moderate downhill → Light blue
+                    { gt: -2, lte: 2, color: 'rgba(34,197,94,0.25)' }, // Flat → Green
+                    { gt: 2, lte: 5, color: 'rgba(251,191,36,0.35)' }, // Moderate uphill → Yellow
+                    { gt: 5, lte: 12, color: 'rgba(249,115,22,0.45)' }, // Steep uphill → Orange
+                    { gt: 12, lte: 20, color: 'rgba(220,38,38,0.55)' }, // Very steep → Red
+                    { gt: 20, color: 'rgba(153,27,27,0.65)' }, // Extreme → Dark red
+                  ],
+                },
+              ],
+            }
+          : {}),
 
         dataZoom: [
           {
@@ -3630,10 +4604,21 @@ function ChartPanel({
       } as echarts.EChartsCoreOption
     },
     [data, field, xMode, splitMarkers, showGradeColor, values, invertY, yAxisFixed, extraSeries, sunMarkLines, t], // eslint-disable-line react-hooks/exhaustive-deps
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
       const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -3643,13 +4628,15 @@ function ChartPanel({
         <div className="flex items-center gap-2">
           <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
-            {label}{' '}
-            <span className="font-normal text-neutral-400 dark:text-neutral-600">({unit})</span>
+            {label} <span className="font-normal text-neutral-400 dark:text-neutral-600">({unit})</span>
           </span>
         </div>
         {extraSeries?.map(es => (
           <div key={es.name} className="flex items-center gap-2">
-            <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: es.color }} />
+            <span
+              className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0"
+              style={{ backgroundColor: es.color }}
+            />
             <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">{es.name}</span>
           </div>
         ))}
@@ -3677,9 +4664,18 @@ interface GearChartPanelProps {
 }
 
 function GearChartPanel({
-  chartId, data, gearPoints,
-  onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister,
-  brushZoomLockRef, xMode, unitOptions, splitMarkers,
+  chartId,
+  data,
+  gearPoints,
+  onHover,
+  onBrushZoom,
+  onSyncZoom,
+  onRegister,
+  onUnregister,
+  brushZoomLockRef,
+  xMode,
+  unitOptions,
+  splitMarkers,
 }: GearChartPanelProps) {
   const { t } = useTranslation()
   const xMax = xMode === 'distance' ? data.maxDist : data.maxElapsed
@@ -3703,15 +4699,19 @@ function GearChartPanel({
     () => {
       if (stepData.length === 0) return null as unknown as echarts.EChartsCoreOption
 
-      const gridTop = ((splitMarkers && splitMarkers.length > 0) ? 34 : 8) + 18
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => formatDistanceAxisValue(v, unitOptions)
-        : (v: number) => formatElapsed(v, xMax)
+      const gridTop = (splitMarkers && splitMarkers.length > 0 ? 34 : 8) + 18
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => formatDistanceAxisValue(v, unitOptions)
+          : (v: number) => formatElapsed(v, xMax)
 
       const mlData = buildSplitMarkLines(splitMarkers, xMode)
 
       // Y range from actual ratios
-      const ratios = stepData.slice(0, -1).map(d => d[1]).filter(v => !isNaN(v) && isFinite(v))
+      const ratios = stepData
+        .slice(0, -1)
+        .map(d => d[1])
+        .filter(v => !isNaN(v) && isFinite(v))
       const yMin = Math.max(0, Math.floor(Math.min(...ratios) * 10) / 10 - 0.1)
       const yMax = Math.ceil(Math.max(...ratios) * 10) / 10 + 0.1
 
@@ -3741,7 +4741,11 @@ function GearChartPanel({
         toolbox: {
           feature: {
             brush: { show: false },
-            saveAsImage: { title: t('activityCharts.saveAsImage'), pixelRatio: 2, name: t('activityCharts.labels.gearShifting') },
+            saveAsImage: {
+              title: t('activityCharts.saveAsImage'),
+              pixelRatio: 2,
+              name: t('activityCharts.labels.gearShifting'),
+            },
           },
         },
 
@@ -3817,39 +4821,56 @@ function GearChartPanel({
           axisTick: { show: false },
         },
 
-        series: [{
-          // Step-chart: typically only a few dozen gear-change events — no sampling needed.
-          type: 'line',
-          data: stepData,
-          step: 'start',
-          showSymbol: false,
-          lineStyle: { width: 2, color: '#6366f1' },
-          itemStyle: { color: '#6366f1' },
-          areaStyle: { color: 'rgba(99,102,241,0.12)' },
-          connectNulls: false,
-          ...(mlData.length > 0 ? {
-            markLine: {
-              silent: true,
-              symbol: ['none', 'none'],
-              data: mlData,
-            },
-          } : {}),
-        }],
+        series: [
+          {
+            // Step-chart: typically only a few dozen gear-change events — no sampling needed.
+            type: 'line',
+            data: stepData,
+            step: 'start',
+            showSymbol: false,
+            lineStyle: { width: 2, color: '#6366f1' },
+            itemStyle: { color: '#6366f1' },
+            areaStyle: { color: 'rgba(99,102,241,0.12)' },
+            connectNulls: false,
+            ...(mlData.length > 0
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: ['none', 'none'],
+                    data: mlData,
+                  },
+                }
+              : {}),
+          },
+        ],
 
-        dataZoom: [{
-          type: 'inside',
-          xAxisIndex: 0,
-          filterMode: 'none',
-          zoomOnMouseWheel: true,
-          moveOnMouseMove: true,
-          moveOnMouseWheel: false,
-        }],
+        dataZoom: [
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+        ],
       } as echarts.EChartsCoreOption
     },
     [data, stepData, gearPoints, xMode, splitMarkers, unitOptions, xMax, t], // eslint-disable-line react-hooks/exhaustive-deps
-    (chart) => {
+    chart => {
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
-      return setupChartInteractions({ chart, chartId, onHover, onBrushZoom, onSyncZoom, onRegister, onUnregister, brushZoomLockRef, xMax, xData })
+      return setupChartInteractions({
+        chart,
+        chartId,
+        onHover,
+        onBrushZoom,
+        onSyncZoom,
+        onRegister,
+        onUnregister,
+        brushZoomLockRef,
+        xMax,
+        xData,
+      })
     },
   )
 
@@ -3861,7 +4882,9 @@ function GearChartPanel({
         <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#6366f1' }} />
         <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
           {t('activityCharts.labels.gearShifting')}{' '}
-          <span className="font-normal text-neutral-400 dark:text-neutral-600">({t('activityCharts.gearRatioLong')})</span>
+          <span className="font-normal text-neutral-400 dark:text-neutral-600">
+            ({t('activityCharts.gearRatioLong')})
+          </span>
         </span>
       </div>
       <div ref={containerRef} className="h-[180px] w-full" />

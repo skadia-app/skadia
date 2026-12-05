@@ -75,12 +75,7 @@ function renderModal(activityValue: Activity) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ActivityQuickEditModal
-          activity={activityValue}
-          open
-          onClose={vi.fn()}
-          onSaved={vi.fn()}
-        />
+        <ActivityQuickEditModal activity={activityValue} open onClose={vi.fn()} onSaved={vi.fn()} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -186,9 +181,12 @@ describe('ActivityQuickEditModal', () => {
   it('preserves typed draft fields when the full activity refresh resolves mid-edit', async () => {
     const user = userEvent.setup()
     let resolveActivity: (value: Activity) => void = () => {}
-    vi.mocked(fetchActivity).mockImplementation(() => new Promise<Activity>((resolve) => {
-      resolveActivity = resolve
-    }))
+    vi.mocked(fetchActivity).mockImplementation(
+      () =>
+        new Promise<Activity>(resolve => {
+          resolveActivity = resolve
+        }),
+    )
 
     renderModal(activity({ title: 'List row' }))
     resolveActivity(activity({ title: 'Full row' }))
@@ -207,9 +205,7 @@ describe('ActivityQuickEditModal', () => {
     const user = userEvent.setup()
     const initial = activity({ title: 'Initial', tags: ['Custom'] })
     const refreshed = activity({ title: 'Server after partial save', tags: [] })
-    vi.mocked(fetchActivity)
-      .mockResolvedValueOnce(initial)
-      .mockResolvedValueOnce(refreshed)
+    vi.mocked(fetchActivity).mockResolvedValueOnce(initial).mockResolvedValueOnce(refreshed)
     vi.mocked(fetchTags).mockResolvedValue([tag({ id: 'tag-1', name: 'Custom' })])
     vi.mocked(unassignActivitiesFromTag).mockResolvedValue(undefined)
     vi.mocked(updateActivity).mockRejectedValue(new Error('refresh failed'))
@@ -222,7 +218,11 @@ describe('ActivityQuickEditModal', () => {
     await user.click(screen.getByRole('button', { name: 'Custom entfernen' }))
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(await screen.findByText('Teilweise gespeichert. Bitte prüfe die Aktivität und speichere fehlende Änderungen erneut.')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        'Teilweise gespeichert. Bitte prüfe die Aktivität und speichere fehlende Änderungen erneut.',
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByDisplayValue('Server after partial save')).toBeInTheDocument()
     expect(screen.queryByDisplayValue('Unsaved draft')).not.toBeInTheDocument()
   })
@@ -268,9 +268,12 @@ describe('ActivityQuickEditModal', () => {
     await user.click(screen.getByLabelText('Leistung ausblenden'))
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(updateActivity).toHaveBeenCalledWith('act-1', expect.objectContaining({
-      hide_map: true,
-      data_visibility: expect.objectContaining({ power: false }),
-    }))
+    expect(updateActivity).toHaveBeenCalledWith(
+      'act-1',
+      expect.objectContaining({
+        hide_map: true,
+        data_visibility: expect.objectContaining({ power: false }),
+      }),
+    )
   })
 })

@@ -1,4 +1,5 @@
 """LLM-gestützte Erklärungen für Analytics-Ergebnisse."""
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -73,9 +74,7 @@ TEMPLATES: dict[str, str] = {
 def normalize_locale(locale: str | None) -> str:
     if not locale:
         return DEFAULT_LOCALE
-    normalized = (
-        locale.strip().lower().split("-", maxsplit=1)[0].split("_", maxsplit=1)[0]
-    )
+    normalized = locale.strip().lower().split("-", maxsplit=1)[0].split("_", maxsplit=1)[0]
     if normalized in SUPPORTED_LOCALES:
         return normalized
     return DEFAULT_LOCALE
@@ -89,25 +88,18 @@ def build_prompt(
 ) -> str | None:
     template = TEMPLATES.get(insight_type)
     if template is None:
-        logger.warning(
-            "generate_explanation: unknown insight_type %r", insight_type
-        )
+        logger.warning("generate_explanation: unknown insight_type %r", insight_type)
         return None
 
     try:
         prompt = template.format(**data)
     except KeyError as e:
-        logger.warning(
-            "generate_explanation: missing template key for %r: %s", insight_type, e
-        )
+        logger.warning("generate_explanation: missing template key for %r: %s", insight_type, e)
         return None
 
     language = LANGUAGE_INSTRUCTIONS[normalize_locale(locale)]
     protected = ", ".join(dict.fromkeys((*PROTECTED_TERMS, *(protected_terms or ()))))
-    return (
-        f"{prompt} {language} Preserve these terms exactly when used: "
-        f"{protected}."
-    )
+    return f"{prompt} {language} Preserve these terms exactly when used: {protected}."
 
 
 async def generate_explanation(

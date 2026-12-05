@@ -10,10 +10,7 @@ import * as maplibregl from '@/lib/maplibre'
 // Performance: fully GPU-backed, no canvas, no re-render on pan/zoom.
 
 const TERRA_RING_COUNT = 5
-const TERRA_INCOGNITA_LAYER_IDS = Array.from(
-  { length: TERRA_RING_COUNT },
-  (_, i) => `terra-fog-ring-${i}`,
-)
+const TERRA_INCOGNITA_LAYER_IDS = Array.from({ length: TERRA_RING_COUNT }, (_, i) => `terra-fog-ring-${i}`)
 
 // Per-layer opacity for additive alpha compositing.
 // Computed so each zone's total opacity matches a soft gradient:
@@ -22,14 +19,14 @@ const TERRA_INCOGNITA_LAYER_IDS = Array.from(
 //   Zone ring[2]→ring[3]:              ~0.50  (configured radius ≈ 50%)
 //   Zone ring[3]→ring[4]:              ~0.72
 //   Zone outside ring[4] (all 5):      ~0.88  (full fog)
-const RING_LAYER_OPACITIES = [0.10, 0.17, 0.33, 0.44, 0.57]
+const RING_LAYER_OPACITIES = [0.1, 0.17, 0.33, 0.44, 0.57]
 
 const FOG_COLOR = '#d0daea'
 
 // Halo layer configuration: [ringIdx, lineWidth, lineBlur, targetOpacity]
 // Three outer ring boundaries get blurred white lines for the cloudy edge effect.
 const HALO_CONFIG: [number, number, number, number][] = [
-  [2, 16, 10, 0.30], // configured radius (innermost halo)
+  [2, 16, 10, 0.3], // configured radius (innermost halo)
   [3, 28, 18, 0.22], // middle boundary
   [4, 44, 28, 0.16], // outermost boundary (most diffuse transition)
 ]
@@ -64,13 +61,20 @@ export function removeTerraIncognitaLayers(map: maplibregl.Map) {
  */
 export function buildDonutFeature(ringGeometry: GeoJSON.Geometry): GeoJSON.FeatureCollection {
   const worldRing: GeoJSON.Position[] = [
-    [-180, -85.051], [180, -85.051], [180, 85.051], [-180, 85.051], [-180, -85.051],
+    [-180, -85.051],
+    [180, -85.051],
+    [180, 85.051],
+    [-180, 85.051],
+    [-180, -85.051],
   ]
   const reverseRing = (r: GeoJSON.Position[]): GeoJSON.Position[] => [...r].reverse()
   const holes: GeoJSON.Position[][] = []
 
-  if (ringGeometry.type === 'Polygon' && ringGeometry.coordinates.length > 0
-      && ringGeometry.coordinates[0].length > 0) {
+  if (
+    ringGeometry.type === 'Polygon' &&
+    ringGeometry.coordinates.length > 0 &&
+    ringGeometry.coordinates[0].length > 0
+  ) {
     holes.push(reverseRing(ringGeometry.coordinates[0]))
   } else if (ringGeometry.type === 'MultiPolygon') {
     for (const poly of ringGeometry.coordinates) {
@@ -85,11 +89,13 @@ export function buildDonutFeature(ringGeometry: GeoJSON.Geometry): GeoJSON.Featu
 
   return {
     type: 'FeatureCollection',
-    features: [{
-      type: 'Feature',
-      geometry: { type: 'Polygon', coordinates: [worldRing, ...holes] },
-      properties: {},
-    }],
+    features: [
+      {
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [worldRing, ...holes] },
+        properties: {},
+      },
+    ],
   }
 }
 
@@ -157,7 +163,7 @@ export function addTerraIncognitaLayers(map: maplibregl.Map, rings: GeoJSON.Geom
 
   // Fade-in animation (easeInOutQuad, 1.8s) — fill + halo together
   const DURATION = 1800
-  const ease = (t: number) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+  const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
   const startTs = performance.now()
   function animate(ts: number) {
     const p = Math.min((ts - startTs) / DURATION, 1)

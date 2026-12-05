@@ -80,7 +80,11 @@ export interface PlannedRoute {
 }
 
 export type RoutePublicationVisibility = 'private' | 'shared' | 'public'
-export type RoutePublishPolicy = 'new_course' | 'new_version_same_course' | 'continue_equivalence_group' | 'new_equivalence_group'
+export type RoutePublishPolicy =
+  | 'new_course'
+  | 'new_version_same_course'
+  | 'continue_equivalence_group'
+  | 'new_equivalence_group'
 export type RouteEquivalenceDecision = 'version_specific' | 'new_group' | 'continue_group'
 
 export interface CreateRouteSnapshotResponse {
@@ -220,7 +224,7 @@ export interface RouteElevationPoint {
 // null elevation is preserved as-is — do NOT substitute 0 or any sentinel
 // (buildProfile handles nulls by skipping those points).
 export function legacyToRouteProfile(points: ElevationPoint[], totalDistM: number): RouteElevationPoint[] {
-  return points.map((pt) => ({
+  return points.map(pt => ({
     dist_m: pt.fraction * totalDistM,
     ele_m: pt.elevation,
   }))
@@ -385,7 +389,9 @@ export async function listRoutes(params?: ListRoutesParams): Promise<ListRoutesR
   return apiClient(`/routes${qs}`)
 }
 
-export async function listRoutePublications(params?: ListRoutePublicationsParams): Promise<ListRoutePublicationsResponse> {
+export async function listRoutePublications(
+  params?: ListRoutePublicationsParams,
+): Promise<ListRoutePublicationsResponse> {
   const qsObj = new URLSearchParams()
   if (params) {
     for (const [key, value] of Object.entries(params)) {
@@ -430,7 +436,10 @@ export async function createRouteSnapshot(
   })
 }
 
-export async function publishRouteCourse(routeId: string, request: PublishRouteCourseRequest): Promise<PublishRouteCourseResponse> {
+export async function publishRouteCourse(
+  routeId: string,
+  request: PublishRouteCourseRequest,
+): Promise<PublishRouteCourseResponse> {
   return apiClient<PublishRouteCourseResponse>(`/routes/${routeId}/publish-course`, {
     method: 'POST',
     body: request,

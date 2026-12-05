@@ -6,7 +6,13 @@ import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { GearApplicableModifierKeys } from '@/lib/generatedGearApplicableModifiers'
 import { getActiveSchema, lookupGearType } from '@/lib/gearSchema'
 import type { Attribute, RecommendedAttribute } from '@/lib/gearSchema'
-import { gearSchemaLabel, gearTypeOptionsForScope, gearTypeAttributes, gearTypeScope, optionSetOptions } from '@/lib/gearSchemaHelpers'
+import {
+  gearSchemaLabel,
+  gearTypeOptionsForScope,
+  gearTypeAttributes,
+  gearTypeScope,
+  optionSetOptions,
+} from '@/lib/gearSchemaHelpers'
 import type { GearCategoryScope, GearTypeOption } from '@/lib/gearSchemaTypes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
@@ -60,13 +66,11 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
   const schema = getActiveSchema()
   const baseSportOptions = useMemo(() => {
     const tupleOptions = selectableSportTupleOptions(language)
-    const parentsWithSubtypes = new Set(
-      tupleOptions.filter((option) => option.subType).map((option) => option.value),
-    )
+    const parentsWithSubtypes = new Set(tupleOptions.filter(option => option.subType).map(option => option.value))
 
     return tupleOptions
-      .filter((option) => option.subType || !GEAR_DEFAULT_HIDDEN_DUPLICATE_SPORTS.has(option.value))
-      .map((option) => ({
+      .filter(option => option.subType || !GEAR_DEFAULT_HIDDEN_DUPLICATE_SPORTS.has(option.value))
+      .map(option => ({
         value: sportTupleKey(option.value, option.subType),
         label: option.subType
           ? sportDetailLabel(option.value, option.subType, language)
@@ -83,8 +87,8 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
   const [brand, setBrand] = useState(gear?.brand ?? '')
   const [model, setModel] = useState(gear?.model ?? '')
   const [purchasedAt, setPurchasedAt] = useState(gear?.purchased_at?.split('T')[0] ?? '')
-  const [defaultPredicateRows, setDefaultPredicateRows] = useState<GearPredicateRow[]>(
-    () => predicateRowsFromGear(gear),
+  const [defaultPredicateRows, setDefaultPredicateRows] = useState<GearPredicateRow[]>(() =>
+    predicateRowsFromGear(gear),
   )
   const [attributes, setAttributes] = useState<Record<string, string>>(() => {
     const raw = gear?.attributes ?? {}
@@ -130,10 +134,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     () => optionsIncludingCurrentRows(baseSportOptions, defaultPredicateRows, language),
     [baseSportOptions, defaultPredicateRows, language],
   )
-  const duplicateDefaultRowIds = useMemo(
-    () => duplicatePredicateRowIds(defaultPredicateRows),
-    [defaultPredicateRows],
-  )
+  const duplicateDefaultRowIds = useMemo(() => duplicatePredicateRowIds(defaultPredicateRows), [defaultPredicateRows])
   const hasDuplicateDefaultPredicates = duplicateDefaultRowIds.size > 0
 
   function setAttribute(key: string, value: string) {
@@ -146,9 +147,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   function handleComponentSave(data: Partial<GearComponent>, existingId?: string) {
     if (existingId) {
-      setComponents(prev =>
-        prev.map(c => (c.id === existingId ? { ...c, ...data } : c)),
-      )
+      setComponents(prev => prev.map(c => (c.id === existingId ? { ...c, ...data } : c)))
     } else {
       // Generate a local placeholder id until backend assigns a real one.
       const localId = `local-${Date.now()}`
@@ -169,10 +168,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         status: data.status ?? 'active',
         attributes: data.attributes ?? null,
       }
-      setComponents(prev => [
-        ...prev,
-        component,
-      ])
+      setComponents(prev => [...prev, component])
     }
   }
 
@@ -207,17 +203,15 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
 
   function addDefaultPredicate() {
     const sportKey = sportOptions[0]?.value ?? 'generic'
-    setDefaultPredicateRows((prev) => [...prev, newPredicateRow(prev.length, sportKey)])
+    setDefaultPredicateRows(prev => [...prev, newPredicateRow(prev.length, sportKey)])
   }
 
   function updateDefaultPredicate(index: number, patch: Partial<GearPredicateRow>) {
-    setDefaultPredicateRows((prev) => prev.map((row, rowIndex) => (
-      rowIndex === index ? { ...row, ...patch } : row
-    )))
+    setDefaultPredicateRows(prev => prev.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
   }
 
   function removeDefaultPredicate(index: number) {
-    setDefaultPredicateRows((prev) => prev.filter((_, rowIndex) => rowIndex !== index))
+    setDefaultPredicateRows(prev => prev.filter((_, rowIndex) => rowIndex !== index))
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -227,23 +221,19 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
     if (!name.trim() || !payloadType) return
     if (hasDuplicateDefaultPredicates) return
     const defaultSportPredicates = predicatesFromRows(defaultPredicateRows)
-    const payloadSubType = type
-      ? (showCustomSubType ? subType.trim() || null : null)
-      : customType || null
+    const payloadSubType = type ? (showCustomSubType ? subType.trim() || null : null) : customType || null
 
     const allowedAttributeKeys = new Set(selectedAttributes.map(attr => attr.key))
     const isMullet = attributes[MULLET_WHEEL_PAIR.unified] === 'mullet'
     const payloadAttributes = Object.fromEntries(
-      Object.entries(attributes)
-        .filter(([key, value]) => {
-          if (!allowedAttributeKeys.has(key) || value === '') return false
-          if ((key === MULLET_WHEEL_PAIR.front || key === MULLET_WHEEL_PAIR.rear) && !isMullet) return false
-          return true
-        }),
+      Object.entries(attributes).filter(([key, value]) => {
+        if (!allowedAttributeKeys.has(key) || value === '') return false
+        if ((key === MULLET_WHEEL_PAIR.front || key === MULLET_WHEEL_PAIR.rear) && !isMullet) return false
+        return true
+      }),
     )
     const payloadModifiers = Object.fromEntries(
-      Object.entries(scope === 'bike' ? modifiers : {})
-        .filter(([, value]) => value === true),
+      Object.entries(scope === 'bike' ? modifiers : {}).filter(([, value]) => value === true),
     )
 
     onSave({
@@ -274,7 +264,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
           id="gear-name"
           type="text"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={e => setName(e.target.value)}
           required
           className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
           placeholder={t(`gearPages.form.placeholders.name.${scope}`)}
@@ -295,23 +285,24 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       {/* Custom sub-type for schema-unknown types */}
       {showCustomSubType && (
         <div>
-          <label htmlFor="gear-sub-type" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+          <label
+            htmlFor="gear-sub-type"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
+          >
             {t('gearPages.form.subType')}
           </label>
           <input
             id="gear-sub-type"
             type="text"
             value={subType}
-            onChange={(e) => setSubType(e.target.value)}
+            onChange={e => setSubType(e.target.value)}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
             placeholder={t(`gearPages.form.placeholders.subType.${scope}`)}
           />
         </div>
       )}
 
-      {scope === 'bike' && (
-        <GearModifierToggles values={modifiers} onChange={setModifier} />
-      )}
+      {scope === 'bike' && <GearModifierToggles values={modifiers} onChange={setModifier} />}
 
       {/* Brand & Model */}
       <div className="grid grid-cols-2 gap-4">
@@ -323,7 +314,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
             id="gear-brand"
             type="text"
             value={brand}
-            onChange={(e) => setBrand(e.target.value)}
+            onChange={e => setBrand(e.target.value)}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
           />
         </div>
@@ -335,7 +326,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
             id="gear-model"
             type="text"
             value={model}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={e => setModel(e.target.value)}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
           />
         </div>
@@ -344,19 +335,25 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
       {/* Purchased at & Weight */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label htmlFor="gear-purchased-at" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+          <label
+            htmlFor="gear-purchased-at"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
+          >
             {t('gearPages.form.purchaseDate')}
           </label>
           <input
             id="gear-purchased-at"
             type="date"
             value={purchasedAt}
-            onChange={(e) => setPurchasedAt(e.target.value)}
+            onChange={e => setPurchasedAt(e.target.value)}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
           />
         </div>
         <div>
-          <label htmlFor="gear-weight" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+          <label
+            htmlFor="gear-weight"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1"
+          >
             {t('gearPages.form.weightG')}
           </label>
           <input
@@ -364,7 +361,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
             type="number"
             min={0}
             value={weightG}
-            onChange={(e) => setWeightG(e.target.value)}
+            onChange={e => setWeightG(e.target.value)}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
             placeholder={t(`gearPages.form.placeholders.weight.${scope}`)}
           />
@@ -417,24 +414,31 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
                     <select
                       aria-label={t('gearPages.form.defaultSportAria', { index: index + 1 })}
                       value={row.sportKey}
-                      onChange={(e) => updateDefaultPredicate(index, { sportKey: e.target.value })}
+                      onChange={e => updateDefaultPredicate(index, { sportKey: e.target.value })}
                       aria-invalid={duplicated}
                       className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
                     >
-                      {sportOptions.map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
+                      {sportOptions.map(option => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
                       ))}
                     </select>
                   </label>
-                  {GEAR_DEFAULT_MODIFIER_KEYS.map((key) => (
+                  {GEAR_DEFAULT_MODIFIER_KEYS.map(key => (
                     <ModifierSelect
                       key={key}
                       label={modifierLabel(key)}
-                      ariaLabel={t('gearPages.form.defaultModifierAria', { index: index + 1, label: modifierLabel(key) })}
-                      value={row.modifiers[key] ?? 'any'}
-                      onChange={(value) => updateDefaultPredicate(index, {
-                        modifiers: { ...row.modifiers, [key]: value },
+                      ariaLabel={t('gearPages.form.defaultModifierAria', {
+                        index: index + 1,
+                        label: modifierLabel(key),
                       })}
+                      value={row.modifiers[key] ?? 'any'}
+                      onChange={value =>
+                        updateDefaultPredicate(index, {
+                          modifiers: { ...row.modifiers, [key]: value },
+                        })
+                      }
                     />
                   ))}
                   <button
@@ -447,9 +451,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
                   </button>
                 </div>
                 {duplicated && (
-                  <p className="text-xs text-rose-600 dark:text-rose-400">
-                    {t('gearPages.form.duplicateDefault')}
-                  </p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{t('gearPages.form.duplicateDefault')}</p>
                 )}
               </div>
             )
@@ -472,7 +474,7 @@ export default function GearForm({ gear, categoryScope, onSave, onCancel, isSavi
         <textarea
           id="gear-notes"
           value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={e => setNotes(e.target.value)}
           rows={3}
           className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent resize-none"
         />
@@ -513,12 +515,15 @@ function GearModifierToggles({
         {t('gearPages.form.features')}
       </legend>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
-        {GEAR_DEFAULT_MODIFIER_KEYS.map((key) => (
-          <label key={key} className="inline-flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300 cursor-pointer">
+        {GEAR_DEFAULT_MODIFIER_KEYS.map(key => (
+          <label
+            key={key}
+            className="inline-flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300 cursor-pointer"
+          >
             <input
               type="checkbox"
               checked={values[key] === true}
-              onChange={(e) => onChange(key, e.target.checked)}
+              onChange={e => onChange(key, e.target.checked)}
               className="h-4 w-4 rounded border-neutral-300 text-accent-DEFAULT focus:ring-2 focus:ring-accent-DEFAULT"
             />
             <span>{modifierLabel(key)}</span>
@@ -563,10 +568,7 @@ function GearAttributeFields({
 }: GearAttributeFieldsProps) {
   const { t } = useTranslation()
   // Build eval context for visibility: self = current gear attributes
-  const evalCtx: EvalContext = useMemo(
-    () => ({ self: values, gear: values }),
-    [values],
-  )
+  const evalCtx: EvalContext = useMemo(() => ({ self: values, gear: values }), [values])
 
   // Build a recommended map: attr.key → recommended values[]
   const recommendedMap = useMemo(() => {
@@ -648,8 +650,8 @@ function GearAttributeFields({
       if (renderedKombiGroups.has(attr.kombiGroup)) continue
       renderedKombiGroups.add(attr.kombiGroup)
 
-      const groupAttrs = (kombiGroups.get(attr.kombiGroup) ?? []).filter(
-        a => isAttributeVisible(a, evalCtx, { mode: 'same_item' }),
+      const groupAttrs = (kombiGroups.get(attr.kombiGroup) ?? []).filter(a =>
+        isAttributeVisible(a, evalCtx, { mode: 'same_item' }),
       )
 
       // The generator enforces exactly 2; log a warning when that invariant is
@@ -702,7 +704,8 @@ function GearAttributeFields({
           </div>
           {kombiReadout && (
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('gearPages.form.installationLength')}: <span className="font-medium text-neutral-700 dark:text-neutral-300">{kombiReadout}</span>
+              {t('gearPages.form.installationLength')}:{' '}
+              <span className="font-medium text-neutral-700 dark:text-neutral-300">{kombiReadout}</span>
             </p>
           )}
         </div>,
@@ -725,11 +728,7 @@ function GearAttributeFields({
 
   if (rows.length === 0) return null
 
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      {rows}
-    </div>
-  )
+  return <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{rows}</div>
 }
 
 // ── Single gear attribute input ───────────────────────────────────────────────
@@ -743,14 +742,7 @@ interface GearAttributeInputProps {
   onChange: (key: string, value: string) => void
 }
 
-function GearAttributeInput({
-  schema,
-  language,
-  attr,
-  values,
-  recommendedValues,
-  onChange,
-}: GearAttributeInputProps) {
+function GearAttributeInput({ schema, language, attr, values, recommendedValues, onChange }: GearAttributeInputProps) {
   const { t } = useTranslation()
   const currentValue = values[attr.key] ?? ''
   const inputId = `gear-attr-${attr.key}`
@@ -759,10 +751,7 @@ function GearAttributeInput({
   const hasOptions = opts.length > 0
 
   // Recommended option keys for quick lookup
-  const recommendedSet = useMemo(
-    () => new Set((recommendedValues ?? []).map(v => String(v))),
-    [recommendedValues],
-  )
+  const recommendedSet = useMemo(() => new Set((recommendedValues ?? []).map(v => String(v))), [recommendedValues])
 
   // Split opts into recommended-first, then rest. The shared searchable input
   // accepts custom values directly; no native-select sentinel is needed.
@@ -796,7 +785,7 @@ function GearAttributeInput({
             id={inputId}
             value={currentValue}
             options={inputOptions}
-            onChange={(v) => onChange(attr.key, v)}
+            onChange={v => onChange(attr.key, v)}
             allowFreeText
           />
         </div>
@@ -812,7 +801,7 @@ function GearAttributeInput({
         id={inputId}
         type={attr.valueType === 'number' ? 'number' : 'text'}
         value={currentValue}
-        onChange={(e) => onChange(attr.key, e.target.value)}
+        onChange={e => onChange(attr.key, e.target.value)}
         className="mt-1 w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
       />
     </label>
@@ -874,7 +863,7 @@ function SearchableOptionSelect({
   return (
     <div
       className="relative"
-      onBlur={(e) => {
+      onBlur={e => {
         const nextFocus = e.relatedTarget as Node | null
         if (!nextFocus || !e.currentTarget.contains(nextFocus)) setOpen(false)
       }}
@@ -892,13 +881,13 @@ function SearchableOptionSelect({
         value={query}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
-        onKeyDown={(e) => {
+        onKeyDown={e => {
           if (e.key === 'Escape') {
             setOpen(false)
             e.currentTarget.blur()
           }
         }}
-        onChange={(e) => {
+        onChange={e => {
           const nextQuery = e.target.value
           setQuery(nextQuery)
           setOpen(true)
@@ -918,24 +907,24 @@ function SearchableOptionSelect({
           {filtered.length > 0 || showCustomOption ? (
             <>
               {filtered.map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={opt.value === value}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => choose(opt)}
-                className="block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-              >
-                {opt.label}
-              </button>
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={opt.value === value}
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => choose(opt)}
+                  className="block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                >
+                  {opt.label}
+                </button>
               ))}
               {showCustomOption && (
                 <button
                   type="button"
                   role="option"
                   aria-selected={false}
-                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseDown={e => e.preventDefault()}
                   onClick={chooseCustom}
                   className="block w-full px-3 py-2 text-left text-sm text-accent-700 dark:text-accent-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
@@ -972,7 +961,7 @@ function ModifierSelect({
       <select
         aria-label={ariaLabel}
         value={value}
-        onChange={(e) => onChange(e.target.value as ModifierChoice)}
+        onChange={e => onChange(e.target.value as ModifierChoice)}
         className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
       >
         <option value="any">{t('gearPages.form.modifierAny')}</option>
@@ -998,7 +987,9 @@ function modifierValuesFromGear(gear: Gear | null | undefined): GearModifierValu
     if (value === true || value === 'true') out[key] = true
   }
 
-  const legacyModifier = String((gear?.attributes as Record<string, unknown> | null | undefined)?.[GEAR_MODIFIER_ATTRIBUTE_KEY] ?? '')
+  const legacyModifier = String(
+    (gear?.attributes as Record<string, unknown> | null | undefined)?.[GEAR_MODIFIER_ATTRIBUTE_KEY] ?? '',
+  )
   if (legacyModifier === 'ebike' || legacyModifier === 'ebike.speed') out.is_electric = true
   if (legacyModifier === 'virtual') out.is_virtual = true
   return out
@@ -1010,7 +1001,7 @@ function predicateRowFromPredicate(predicate: GearDefaultSportPredicate, index: 
     id: `default-${index}`,
     sportKey: sportTupleKey(predicate.sport_type, predicate.sub_type ?? undefined),
     modifiers: Object.fromEntries(
-      GEAR_DEFAULT_MODIFIER_KEYS.map((key) => [key, modifierChoice(modifiers[key as keyof GearDefaultModifiers])]),
+      GEAR_DEFAULT_MODIFIER_KEYS.map(key => [key, modifierChoice(modifiers[key as keyof GearDefaultModifiers])]),
     ),
   }
 }
@@ -1019,7 +1010,7 @@ function newPredicateRow(index: number, sportKey: string): GearPredicateRow {
   return {
     id: `default-${Date.now()}-${index}`,
     sportKey,
-    modifiers: Object.fromEntries(GEAR_DEFAULT_MODIFIER_KEYS.map((key) => [key, 'any'])),
+    modifiers: Object.fromEntries(GEAR_DEFAULT_MODIFIER_KEYS.map(key => [key, 'any'])),
   }
 }
 
@@ -1091,23 +1082,17 @@ function modifiersFromRow(row: GearPredicateRow): GearDefaultModifiers | null {
   return Object.keys(modifiers).length > 0 ? modifiers : null
 }
 
-function assignModifier(
-  modifiers: GearDefaultModifiers,
-  key: keyof GearDefaultModifiers,
-  value: ModifierChoice,
-) {
+function assignModifier(modifiers: GearDefaultModifiers, key: keyof GearDefaultModifiers, value: ModifierChoice) {
   if (value === 'true') modifiers[key] = true
   if (value === 'false') modifiers[key] = false
 }
 
 function stablePredicateKey(predicate: GearDefaultSportPredicate): string {
   const modifiers = predicate.modifiers ?? {}
-  const keyParts = GEAR_DEFAULT_MODIFIER_KEYS.map((key) => modifierKeyPart(key, modifiers[key as keyof GearDefaultModifiers]))
-  return [
-    predicate.sport_type,
-    predicate.sub_type ?? '',
-    ...keyParts,
-  ].join(':')
+  const keyParts = GEAR_DEFAULT_MODIFIER_KEYS.map(key =>
+    modifierKeyPart(key, modifiers[key as keyof GearDefaultModifiers]),
+  )
+  return [predicate.sport_type, predicate.sub_type ?? '', ...keyParts].join(':')
 }
 
 function modifierKeyPart(key: string, value: boolean | undefined): string {
@@ -1120,7 +1105,7 @@ function optionsIncludingCurrentRows(
   language?: SupportedLanguage,
 ): GearPredicateOption[] {
   const options = [...baseOptions]
-  const seen = new Set(options.map((option) => option.value))
+  const seen = new Set(options.map(option => option.value))
   for (const row of rows) {
     if (seen.has(row.sportKey)) continue
     const tuple = splitSportTupleKey(row.sportKey)

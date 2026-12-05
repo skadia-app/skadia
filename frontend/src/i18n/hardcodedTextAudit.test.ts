@@ -22,9 +22,7 @@ const difficultyAndSummitFilesWithoutVisibleConstantLabels = [
   'src/components/summit/summitConstants.ts',
 ]
 
-const routeSuggestionFilesWithoutVisibleFallbacks = [
-  'src/lib/strings/suggest-routes.ts',
-]
+const routeSuggestionFilesWithoutVisibleFallbacks = ['src/lib/strings/suggest-routes.ts']
 
 const editorPoiLabelFilesWithoutRawDefaultFallbacks = [
   'src/components/segment-editor/ClimbTypePills.tsx',
@@ -32,9 +30,7 @@ const editorPoiLabelFilesWithoutRawDefaultFallbacks = [
   'src/components/route-planner/POISearchInput.tsx',
 ]
 
-const activityChartFilesWithoutPowerPhaseFallbacks = [
-  'src/components/ActivityCharts.tsx',
-]
+const activityChartFilesWithoutPowerPhaseFallbacks = ['src/components/ActivityCharts.tsx']
 
 const rawBackendLabelFallbackWatchlist = [
   'src/components/GearDocumentSection.tsx',
@@ -47,18 +43,9 @@ const rawBackendLabelFallbackWatchlist = [
   'src/pages/TargetObjectDetailPage.tsx',
 ]
 
-const gearDocumentAndDetailFiles = [
-  'src/components/GearDocumentSection.tsx',
-  'src/pages/GearDetailPage.tsx',
-]
+const gearDocumentAndDetailFiles = ['src/components/GearDocumentSection.tsx', 'src/pages/GearDetailPage.tsx']
 
-const forbiddenHealthRangeFallbacks = [
-  'Benutzerdefiniert',
-  'Letzte 7 Tage',
-  '30 Tage',
-  '90 Tage',
-  '1 Jahr',
-]
+const forbiddenHealthRangeFallbacks = ['Benutzerdefiniert', 'Letzte 7 Tage', '30 Tage', '90 Tage', '1 Jahr']
 
 function readFrontendFile(path: string): string {
   return readFileSync(resolve(process.cwd(), path), 'utf8')
@@ -110,11 +97,7 @@ describe('auditSourceText', () => {
       `toast.success('Gespeichert'); new Notification('Import abgeschlossen'); window.alert('Fehler beim Speichern')`,
     )
 
-    expect(issues.map(issue => issue.text)).toEqual([
-      'Gespeichert',
-      'Import abgeschlossen',
-      'Fehler beim Speichern',
-    ])
+    expect(issues.map(issue => issue.text)).toEqual(['Gespeichert', 'Import abgeschlossen', 'Fehler beim Speichern'])
     expect(issues.every(issue => issue.location === 'call-argument')).toBe(true)
   })
 
@@ -174,9 +157,7 @@ describe('auditSourceText', () => {
   it('keeps health range filter components free of German fallback label literals', () => {
     const issues = healthRangeFilterFilesWithoutGermanFallbacks.flatMap(file => {
       const source = readFrontendFile(file)
-      return forbiddenHealthRangeFallbacks
-        .filter(text => source.includes(text))
-        .map(text => ({ file, text }))
+      return forbiddenHealthRangeFallbacks.filter(text => source.includes(text)).map(text => ({ file, text }))
     })
 
     expect(issues).toEqual([])

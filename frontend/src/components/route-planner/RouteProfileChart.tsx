@@ -36,8 +36,8 @@ echarts.use([
 
 interface ProfilePoint {
   distanceKm: number
-  elevation: number | null  // null = DEM coverage gap (Spec §6 Class A); ECharts renders as gap
-  grade: number             // gradient in percent; 0 for null/gap points
+  elevation: number | null // null = DEM coverage gap (Spec §6 Class A); ECharts renders as gap
+  grade: number // gradient in percent; 0 for null/gap points
   isOffroad: boolean
 }
 
@@ -89,14 +89,10 @@ interface Props {
  *
  * @internal Exported for unit-testing only.
  */
-export function buildProfile(
-  raw: RouteElevationPoint[],
-  segments: RouteSegment[],
-): ProfilePoint[] {
-  const safeRaw = raw.filter((pt): pt is RouteElevationPoint =>
-    pt != null &&
-    Number.isFinite(pt.dist_m) &&
-    (pt.ele_m === null || Number.isFinite(pt.ele_m)),
+export function buildProfile(raw: RouteElevationPoint[], segments: RouteSegment[]): ProfilePoint[] {
+  const safeRaw = raw.filter(
+    (pt): pt is RouteElevationPoint =>
+      pt != null && Number.isFinite(pt.dist_m) && (pt.ele_m === null || Number.isFinite(pt.ele_m)),
   )
   if (safeRaw.length < 2) return []
 
@@ -119,15 +115,11 @@ export function buildProfile(
 
   // Build a lookup of non-null points for grade computation — grade is only
   // meaningful between points with actual elevation data.
-  const nonNullPts = safeRaw.filter((pt): pt is RouteElevationPoint & { ele_m: number } =>
-    pt.ele_m !== null,
-  )
+  const nonNullPts = safeRaw.filter((pt): pt is RouteElevationPoint & { ele_m: number } => pt.ele_m !== null)
 
   // O(1) lookup: dist_m → index into nonNullPts. Built once here so the
   // raw.map below does not call findIndex for every point (was O(N²)).
-  const nonNullIdxByDist = new Map<number, number>(
-    nonNullPts.map((pt, i) => [pt.dist_m, i]),
-  )
+  const nonNullIdxByDist = new Map<number, number>(nonNullPts.map((pt, i) => [pt.dist_m, i]))
 
   const points: ProfilePoint[] = safeRaw.map(pt => {
     const distanceKm = pt.dist_m / 1000
@@ -170,12 +162,12 @@ export function buildProfile(
  */
 function gradeColor(grade: number): string {
   const clamped = Math.max(-15, Math.min(15, grade))
-  if (clamped >= 8)  return 'rgba(220,38,38,0.90)'   // red-600
-  if (clamped >= 4)  return 'rgba(249,115,22,0.85)'  // orange-500
-  if (clamped >= 0)  return 'rgba(34,197,94,0.80)'   // green-500
-  if (clamped >= -4) return 'rgba(96,165,250,0.80)'  // blue-400
-  if (clamped >= -8) return 'rgba(59,130,246,0.85)'  // blue-500
-  return 'rgba(37,99,235,0.90)'                       // blue-700
+  if (clamped >= 8) return 'rgba(220,38,38,0.90)' // red-600
+  if (clamped >= 4) return 'rgba(249,115,22,0.85)' // orange-500
+  if (clamped >= 0) return 'rgba(34,197,94,0.80)' // green-500
+  if (clamped >= -4) return 'rgba(96,165,250,0.80)' // blue-400
+  if (clamped >= -8) return 'rgba(59,130,246,0.85)' // blue-500
+  return 'rgba(37,99,235,0.90)' // blue-700
 }
 
 function formatGrade(grade: number): string {
@@ -215,9 +207,7 @@ export function normalizeRouteProfileInput(
   totalDistanceM: number,
 ): RouteElevationPoint[] {
   if (!Array.isArray(raw) || raw.length === 0) return []
-  const finiteTotalM = Number.isFinite(totalDistanceM) && totalDistanceM > 0
-    ? totalDistanceM
-    : 0
+  const finiteTotalM = Number.isFinite(totalDistanceM) && totalDistanceM > 0 ? totalDistanceM : 0
 
   const out: RouteElevationPoint[] = []
   for (const point of raw as unknown[]) {
@@ -233,8 +223,7 @@ export function normalizeRouteProfileInput(
     }
     if (distM === null) continue
 
-    const elevation = finiteElevation(record.ele_m)
-      ?? finiteElevation(record.elevation)
+    const elevation = finiteElevation(record.ele_m) ?? finiteElevation(record.elevation)
     if (elevation === undefined) continue
 
     out.push({ dist_m: distM, ele_m: elevation })
@@ -273,10 +262,7 @@ function buildSubSegmentRanges(segments: RouteSegment[]): DistRangeWaySurface[] 
   return out
 }
 
-function lookupWaySurface(
-  ranges: DistRangeWaySurface[],
-  distM: number,
-): { highway: string; surface: string } | null {
+function lookupWaySurface(ranges: DistRangeWaySurface[], distM: number): { highway: string; surface: string } | null {
   for (const r of ranges) {
     if (distM >= r.startDistM && distM <= r.endDistM) {
       return { highway: r.highway, surface: r.surface }
@@ -313,14 +299,11 @@ function RouteProfileChart({
 
   // Build processed data — empty array when profile is null (renders placeholder)
   const livePoints = useMemo(
-    () => normalizedProfile.length > 0 ? buildProfile(normalizedProfile, segments) : [],
+    () => (normalizedProfile.length > 0 ? buildProfile(normalizedProfile, segments) : []),
     [normalizedProfile, segments],
   )
 
-  const subSegmentRanges = useMemo(
-    () => buildSubSegmentRanges(segments),
-    [segments],
-  )
+  const subSegmentRanges = useMemo(() => buildSubSegmentRanges(segments), [segments])
 
   // Snapshot of the last "good" frame (≥2 points, not during a recompute).
   // Held during:
@@ -340,12 +323,9 @@ function RouteProfileChart({
   const useSnapshot = (!haveLive || isCalculating) && snap.current.points.length >= 2
   const points = useSnapshot ? snap.current.points : livePoints
   const rawEffectiveTotalM = useSnapshot ? snap.current.totalDistanceM : totalDistanceM
-  const profileTotalM = points.length > 0
-    ? points[points.length - 1].distanceKm * 1000
-    : 0
-  const effectiveTotalM = Number.isFinite(rawEffectiveTotalM) && rawEffectiveTotalM > 0
-    ? rawEffectiveTotalM
-    : profileTotalM
+  const profileTotalM = points.length > 0 ? points[points.length - 1].distanceKm * 1000 : 0
+  const effectiveTotalM =
+    Number.isFinite(rawEffectiveTotalM) && rawEffectiveTotalM > 0 ? rawEffectiveTotalM : profileTotalM
 
   // Y-axis range with padding — skip null (gap) points
   const yRange = useMemo(() => {
@@ -457,24 +437,37 @@ function RouteProfileChart({
           seriesIndex: 0,
           outOfRange: { color: 'rgba(34,197,94,0.80)' },
         },
-        toolbox: onBrushZoom ? {
-          show: false,
-          feature: { brush: { type: ['lineX'] } },
-        } : undefined,
-        brush: onBrushZoom ? {
-          toolbox: [],
-          brushType: 'lineX',
-          brushMode: 'single',
-          xAxisIndex: 0,
-          brushStyle: { borderWidth: 1, color: 'rgba(249,115,22,0.12)', borderColor: '#f97316' },
-        } : undefined,
-        dataZoom: onBrushZoom ? [
-          // inside-dataZoom receives both the brush-end dispatchAction and the
-          // user's mouse-wheel zoom. moveOnMouseMove stays false so the brush
-          // cursor (left-drag) is not stolen by a pan-grab. moveOnMouseWheel
-          // also stays false — the wheel should zoom, not pan.
-          { type: 'inside', xAxisIndex: 0, filterMode: 'none', zoomOnMouseWheel: true, moveOnMouseMove: false, moveOnMouseWheel: false },
-        ] : undefined,
+        toolbox: onBrushZoom
+          ? {
+              show: false,
+              feature: { brush: { type: ['lineX'] } },
+            }
+          : undefined,
+        brush: onBrushZoom
+          ? {
+              toolbox: [],
+              brushType: 'lineX',
+              brushMode: 'single',
+              xAxisIndex: 0,
+              brushStyle: { borderWidth: 1, color: 'rgba(249,115,22,0.12)', borderColor: '#f97316' },
+            }
+          : undefined,
+        dataZoom: onBrushZoom
+          ? [
+              // inside-dataZoom receives both the brush-end dispatchAction and the
+              // user's mouse-wheel zoom. moveOnMouseMove stays false so the brush
+              // cursor (left-drag) is not stolen by a pan-grab. moveOnMouseWheel
+              // also stays false — the wheel should zoom, not pan.
+              {
+                type: 'inside',
+                xAxisIndex: 0,
+                filterMode: 'none',
+                zoomOnMouseWheel: true,
+                moveOnMouseMove: false,
+                moveOnMouseWheel: false,
+              },
+            ]
+          : undefined,
         series: [
           {
             type: 'line',
@@ -495,7 +488,7 @@ function RouteProfileChart({
       } as EChartsCoreOption
     },
     [points, yRange, effectiveTotalM, onHoverFraction, onBrushZoom, t, formatDistanceCompact, formatElevation],
-    (chart) => {
+    chart => {
       chartInstanceRef.current = chart
       const cleanups: Array<() => void> = []
 
@@ -545,7 +538,7 @@ function RouteProfileChart({
           let startKm: number
           let endKm: number
           if (area.coordRange) {
-            [startKm, endKm] = area.coordRange
+            ;[startKm, endKm] = area.coordRange
           } else if (area.range) {
             const start = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
             const end = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
@@ -561,7 +554,12 @@ function RouteProfileChart({
           const hiKm = Math.min(xMaxKm, Math.max(startKm, endKm))
           if (xMaxKm <= 0 || hiKm - loKm < 0.005) return
 
-          chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: (loKm / xMaxKm) * 100, end: (hiKm / xMaxKm) * 100 })
+          chart.dispatchAction({
+            type: 'dataZoom',
+            dataZoomIndex: 0,
+            start: (loKm / xMaxKm) * 100,
+            end: (hiKm / xMaxKm) * 100,
+          })
           chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
           // Re-arm brush so the user can immediately draw the next selection.
           chart.dispatchAction({
@@ -635,10 +633,7 @@ function RouteProfileChart({
   // Scale aggregation (LF-#6: one parsedCoords memo shared by SAC + MTB).
   // parsedCoords comes from routeStats.coordinates, merged and deduplicated
   // across all segments. Null data becomes an empty array and renders no badges.
-  const parsedCoords = useMemo<number[][]>(
-    () => routeStats?.coordinates ?? [],
-    [routeStats?.coordinates],
-  )
+  const parsedCoords = useMemo<number[][]>(() => routeStats?.coordinates ?? [], [routeStats?.coordinates])
 
   const sacAggregate = useMemo(
     () => aggregateScaleLevels(routeStats?.sac_ranges ?? undefined, parsedCoords, 'sac'),
@@ -701,9 +696,7 @@ function RouteProfileChart({
   return (
     <div className="space-y-1">
       {/* Chart */}
-      <div
-        className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden"
-      >
+      <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden">
         <div ref={containerRef} style={{ height, width: '100%' }} />
       </div>
 
@@ -725,10 +718,14 @@ function RouteProfileChart({
                 {/* Threshold mirrors StatsRow.tsx (Math.round(pct) >= 1 on 0..100 scale).
                     forest_pct/protected_pct here are 0..1, hence the *100 before rounding. */}
                 {routeStats.forest_pct != null && Math.round(routeStats.forest_pct * 100) >= 1 && (
-                  <span title={t('routePlanner.profileChart.forestTitle')}>🌲 {Math.round(routeStats.forest_pct * 100)} %</span>
+                  <span title={t('routePlanner.profileChart.forestTitle')}>
+                    🌲 {Math.round(routeStats.forest_pct * 100)} %
+                  </span>
                 )}
                 {routeStats.protected_pct != null && Math.round(routeStats.protected_pct * 100) >= 1 && (
-                  <span title={t('routePlanner.profileChart.protectedTitle')}>🛡️ {Math.round(routeStats.protected_pct * 100)} %</span>
+                  <span title={t('routePlanner.profileChart.protectedTitle')}>
+                    🛡️ {Math.round(routeStats.protected_pct * 100)} %
+                  </span>
                 )}
                 {routeStats.summits_passed && routeStats.summits_passed.length > 0 && (
                   <SummitBadge
@@ -745,7 +742,7 @@ function RouteProfileChart({
                     maxLevel={sacAggregate.maxLevel}
                     isPinned={scalePin === 'sac'}
                     onTogglePin={() => onTogglePin('sac')}
-                    onHover={(active) => onScaleHover?.(active ? 'sac' : null)}
+                    onHover={active => onScaleHover?.(active ? 'sac' : null)}
                   />
                 )}
                 {mtbAggregate.breakdown.length > 0 && mtbAggregate.maxLevel && (
@@ -755,7 +752,7 @@ function RouteProfileChart({
                     maxLevel={mtbAggregate.maxLevel}
                     isPinned={scalePin === 'mtb'}
                     onTogglePin={() => onTogglePin('mtb')}
-                    onHover={(active) => onScaleHover?.(active ? 'mtb' : null)}
+                    onHover={active => onScaleHover?.(active ? 'mtb' : null)}
                   />
                 )}
                 {vfAggregate.breakdown.length > 0 && vfAggregate.maxLevel && (
@@ -765,7 +762,7 @@ function RouteProfileChart({
                     maxLevel={vfAggregate.maxLevel}
                     isPinned={scalePin === 'vf'}
                     onTogglePin={() => onTogglePin('vf')}
-                    onHover={(active) => onScaleHover?.(active ? 'vf' : null)}
+                    onHover={active => onScaleHover?.(active ? 'vf' : null)}
                   />
                 )}
                 {/*
@@ -801,10 +798,7 @@ function RouteProfileChart({
           )}
           {legendItems.map(item => (
             <div key={item.label} className="flex items-center gap-1">
-              <span
-                className="inline-block w-3 h-2 rounded-sm"
-                style={{ background: item.color }}
-              />
+              <span className="inline-block w-3 h-2 rounded-sm" style={{ background: item.color }} />
               <span className="text-[10px] text-neutral-400">{item.label}</span>
             </div>
           ))}

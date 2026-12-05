@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  getVisibleCategories,
-  expandCategoryToSportTypes,
-  whitelistForSegmentType,
-} from '../sportCategoryHelpers'
+import { getVisibleCategories, expandCategoryToSportTypes, whitelistForSegmentType } from '../sportCategoryHelpers'
 
 describe('segment sport category helpers', () => {
   it('leaves standard segments on the full non-winter/non-water choice surface', () => {
@@ -62,15 +58,17 @@ describe('segment sport category helpers', () => {
   it('expands generated water buckets to their projected sport keys', () => {
     const whitelist = whitelistForSegmentType('wassersport')
 
-    expect(expandCategoryToSportTypes('water_board', whitelist)).toEqual(expect.arrayContaining([
-      'surfing',
-      'kitesurfing',
-      'windsurfing',
-      'wakeboarding',
-      'wakesurfing',
-      'water_skiing',
-      'water_tubing',
-    ]))
+    expect(expandCategoryToSportTypes('water_board', whitelist)).toEqual(
+      expect.arrayContaining([
+        'surfing',
+        'kitesurfing',
+        'windsurfing',
+        'wakeboarding',
+        'wakesurfing',
+        'water_skiing',
+        'water_tubing',
+      ]),
+    )
     expect(expandCategoryToSportTypes('water_board', whitelist)).not.toContain('sailing')
     expect(expandCategoryToSportTypes('water_boat', whitelist)).toEqual(['boating', 'sailing'])
     expect(expandCategoryToSportTypes('water_dive', whitelist)).toEqual(['snorkeling'])

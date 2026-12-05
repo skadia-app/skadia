@@ -42,7 +42,7 @@ export interface PMCDay {
 
 export interface YearProgressionYearData {
   year: number
-  monthly: number[]    // 12 values, index 0 = Jan
+  monthly: number[] // 12 values, index 0 = Jan
   cumulative: number[] // 12 cumulative values
   total: number
 }
@@ -50,9 +50,8 @@ export interface YearProgressionYearData {
 export interface YearProgressionResponse {
   metric: string
   years: YearProgressionYearData[]
-  best_year: number  // year number of the best year
+  best_year: number // year number of the best year
 }
-
 
 export interface ZoneDistribution {
   zone: number
@@ -156,10 +155,13 @@ export interface TrainingVolumeSeriesPoint {
 }
 
 export async function fetchTrainingVolumeSeries(params: string): Promise<TrainingVolumeSeriesPoint[]> {
-  const result = await apiClient<{ periods?: Array<{ period: string; by_sport: Record<string, number> }> } | TrainingVolumeSeriesPoint[]>(`/analytics/training-volume?${params}`)
+  const result = await apiClient<
+    { periods?: Array<{ period: string; by_sport: Record<string, number> }> } | TrainingVolumeSeriesPoint[]
+  >(`/analytics/training-volume?${params}`)
   if (Array.isArray(result)) return result
   const flat: TrainingVolumeSeriesPoint[] = []
-  for (const period of ((result as { periods?: Array<{ period: string; by_sport: Record<string, number> }> })?.periods ?? [])) {
+  for (const period of (result as { periods?: Array<{ period: string; by_sport: Record<string, number> }> })?.periods ??
+    []) {
     for (const [sport_type, value] of Object.entries(period.by_sport ?? {})) {
       flat.push({ period: period.period, sport_type, value: value as number })
     }
@@ -176,10 +178,13 @@ export interface ZoneDistributionSeriesPoint {
 }
 
 export async function fetchZoneDistributionSeries(params: string): Promise<ZoneDistributionSeriesPoint[]> {
-  const result = await apiClient<{ periods?: Array<{ period: string; zones: Record<string, number> }> } | ZoneDistributionSeriesPoint[]>(`/analytics/zone-distribution?${params}`)
+  const result = await apiClient<
+    { periods?: Array<{ period: string; zones: Record<string, number> }> } | ZoneDistributionSeriesPoint[]
+  >(`/analytics/zone-distribution?${params}`)
   if (Array.isArray(result)) return result
   const flat: ZoneDistributionSeriesPoint[] = []
-  for (const period of ((result as { periods?: Array<{ period: string; zones: Record<string, number> }> })?.periods ?? [])) {
+  for (const period of (result as { periods?: Array<{ period: string; zones: Record<string, number> }> })?.periods ??
+    []) {
     for (const [zoneKey, seconds] of Object.entries(period.zones ?? {})) {
       const zone_index = parseInt(zoneKey.replace('zone_', ''), 10)
       if (!isNaN(zone_index)) {
@@ -247,7 +252,15 @@ export type ReadinessConfidence = 'high' | 'medium' | 'low'
 
 // Sources that appear on individual ReadinessFactor rows.
 // 'skadia' = factor computed by the Skadia ML pipeline (not a device source).
-export type ReadinessSource = 'garmin' | 'garmin_fit' | 'skadia' | 'manual_override' | 'strava' | 'komoot' | 'manual' | 'mobile'
+export type ReadinessSource =
+  | 'garmin'
+  | 'garmin_fit'
+  | 'skadia'
+  | 'manual_override'
+  | 'strava'
+  | 'komoot'
+  | 'manual'
+  | 'mobile'
 
 // Path preference stored in user_readiness_preferences.preferred_source.
 // Distinct domain from ReadinessSource: 'manufacturer' means "prefer device data
@@ -377,7 +390,9 @@ export interface PMCSplitResponse extends Omit<PMCExtended, 'days'> {
   series: PMCSplitSeries
 }
 
-export async function fetchAnalyticsPMCSplit(params: { from: string; to: string } & Record<string, string>): Promise<PMCSplitResponse> {
+export async function fetchAnalyticsPMCSplit(
+  params: { from: string; to: string } & Record<string, string>,
+): Promise<PMCSplitResponse> {
   const p = new URLSearchParams({ ...params, split_by_sport: 'true' })
   return apiClient(`/analytics/pmc?${p.toString()}`)
 }
@@ -387,7 +402,7 @@ export async function fetchYearProgression(params: string): Promise<YearProgress
 }
 
 export interface YearProgressionRollingDataPoint {
-  date: string   // YYYY-MM-DD
+  date: string // YYYY-MM-DD
   value: number
 }
 
@@ -408,13 +423,14 @@ export async function fetchYearProgressionRolling(params: string): Promise<YearP
   return apiClient(`/analytics/year-progression-rolling?${params}`)
 }
 
-
 export async function fetchZoneDistribution(params: string): Promise<ZoneDistribution[]> {
   return apiClient(`/analytics/zone-distribution?${params}`)
 }
 
 export async function fetchPersonalRecords(params: string): Promise<PersonalRecord[]> {
-  const result = await apiClient<{ records: PersonalRecord[] } | PersonalRecord[]>(`/analytics/personal-records?${params}`)
+  const result = await apiClient<{ records: PersonalRecord[] } | PersonalRecord[]>(
+    `/analytics/personal-records?${params}`,
+  )
   return Array.isArray(result) ? result : ((result as { records: PersonalRecord[] })?.records ?? [])
 }
 
@@ -450,7 +466,9 @@ export async function fetchDistributions(params: string): Promise<Distribution[]
 }
 
 export async function fetchYearlyOverview(params: string): Promise<YearlyOverviewRow[]> {
-  const result = await apiClient<{ rows?: YearlyOverviewRow[] } | YearlyOverviewRow[]>(`/analytics/yearly-overview?${params}`)
+  const result = await apiClient<{ rows?: YearlyOverviewRow[] } | YearlyOverviewRow[]>(
+    `/analytics/yearly-overview?${params}`,
+  )
   if (Array.isArray(result)) return result
   return (result as { rows?: YearlyOverviewRow[] })?.rows ?? []
 }

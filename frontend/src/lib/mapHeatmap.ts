@@ -25,7 +25,9 @@ export function loadHeatmapColor(): string {
       const parsed = JSON.parse(saved) as Record<string, unknown>
       if (typeof parsed.heatmapColor === 'string') return parsed.heatmapColor
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return DEFAULT_HEATMAP_COLOR
 }
 
@@ -35,7 +37,9 @@ export function saveHeatmapColor(hex: string): void {
     const saved = localStorage.getItem('skadia-sport-colors')
     const existing = saved ? (JSON.parse(saved) as Record<string, unknown>) : {}
     localStorage.setItem('skadia-sport-colors', JSON.stringify({ ...existing, heatmapColor: hex }))
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -46,7 +50,10 @@ export function deriveHeatmapGlowColors(hex: string): [string, string, string, s
   const r = parseInt(hex.slice(1, 3), 16)
   const g = parseInt(hex.slice(3, 5), 16)
   const b = parseInt(hex.slice(5, 7), 16)
-  const toHex = (n: number) => Math.round(Math.max(0, Math.min(255, n))).toString(16).padStart(2, '0')
+  const toHex = (n: number) =>
+    Math.round(Math.max(0, Math.min(255, n)))
+      .toString(16)
+      .padStart(2, '0')
   const rgb = (rr: number, gg: number, bb: number) => `#${toHex(rr)}${toHex(gg)}${toHex(bb)}`
   return [
     rgb(r * 0.15, g * 0.15, b * 0.15),
@@ -90,11 +97,11 @@ export function addHeatmapLayers(
   const [cOuter, cMid, cBase, cBright, cHot] = deriveHeatmapGlowColors(colorHex)
 
   const layers: Array<{ id: string; color: string; width: number; opacity: number; blur: number }> = [
-    { id: 'heatmap-glow-outer', color: cOuter, width: 16, opacity: 0.10 * opacityScale, blur: 8 },
-    { id: 'heatmap-glow-mid',   color: cMid,   width: 9,  opacity: 0.15 * opacityScale, blur: 4 },
-    { id: 'heatmap-base',       color: cBase,  width: 4,  opacity: 0.28 * opacityScale, blur: 0 },
-    { id: 'heatmap-bright',     color: cBright, width: 2, opacity: 0.20 * opacityScale, blur: 0 },
-    { id: 'heatmap-hot',        color: cHot,   width: 1,  opacity: 0.12 * opacityScale, blur: 0 },
+    { id: 'heatmap-glow-outer', color: cOuter, width: 16, opacity: 0.1 * opacityScale, blur: 8 },
+    { id: 'heatmap-glow-mid', color: cMid, width: 9, opacity: 0.15 * opacityScale, blur: 4 },
+    { id: 'heatmap-base', color: cBase, width: 4, opacity: 0.28 * opacityScale, blur: 0 },
+    { id: 'heatmap-bright', color: cBright, width: 2, opacity: 0.2 * opacityScale, blur: 0 },
+    { id: 'heatmap-hot', color: cHot, width: 1, opacity: 0.12 * opacityScale, blur: 0 },
   ]
 
   for (const l of layers) {

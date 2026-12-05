@@ -134,7 +134,15 @@ describe('TrackInspectorPopover', () => {
 
   it('renders TrackPreviewCard directly for single hit, omits photo when first_photo is null, and links to activity', () => {
     renderPopover({
-      items: [makeItem({ id: 'single-42', title: 'Solo Ride', display_title: 'Solo Ride', first_photo: null, photo_count: 0 })],
+      items: [
+        makeItem({
+          id: 'single-42',
+          title: 'Solo Ride',
+          display_title: 'Solo Ride',
+          first_photo: null,
+          photo_count: 0,
+        }),
+      ],
       total: 1,
       initialHitCount: 1,
     })
@@ -198,7 +206,9 @@ describe('TrackInspectorPopover', () => {
     // Hover opens adjacent preview & triggers onActiveActivityChange
     fireEvent.mouseEnter(rowA)
     expect(screen.getByTestId('track-preview-card')).toBeInTheDocument()
-    expect(within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Alpha Ride' })).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Alpha Ride' }),
+    ).toBeInTheDocument()
     expect(props.onActiveActivityChange).toHaveBeenLastCalledWith('a1')
 
     // Leaving into hover bridge cancels leave timer and keeps preview alive
@@ -225,7 +235,9 @@ describe('TrackInspectorPopover', () => {
       vi.advanceTimersByTime(200)
     })
     expect(screen.getByTestId('track-preview-card')).toBeInTheDocument()
-    expect(within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Beta Ride' })).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('track-preview-card')).getByRole('link', { name: 'Beta Ride' }),
+    ).toBeInTheDocument()
     expect(screen.getByLabelText('Auswahl fixiert')).toBeInTheDocument()
     expect(props.onActiveActivityChange).toHaveBeenLastCalledWith('b2')
   })

@@ -9,7 +9,7 @@ export interface PhotoFeedActivitySummary {
   distance_m?: number
   moving_time_s?: number
   elevation_gain_m?: number
-  track_geojson?: string   // GeoJSON LineString als String (JSON.parse nötig)
+  track_geojson?: string // GeoJSON LineString als String (JSON.parse nötig)
   lat?: number
   lng?: number
   timezone?: string | null

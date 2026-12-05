@@ -11,7 +11,9 @@ import ActivityContextCard from './ActivityContextCard'
 vi.mock('@/components/activity/TagsBadges', () => ({
   default: ({ tags }: { tags: string[] }) => (
     <div aria-label="Tags">
-      {tags.map(tag => <span key={tag}>{tag}</span>)}
+      {tags.map(tag => (
+        <span key={tag}>{tag}</span>
+      ))}
     </div>
   ),
 }))
@@ -107,17 +109,14 @@ const bestEffort: BestEffortRanked = {
 describe('ActivityContextCard', () => {
   it('keeps the compact context order and visible activity metadata', () => {
     const { container } = render(
-      <ActivityContextCard
-        activity={activity()}
-        bestEfforts={[bestEffort]}
-        nearMisses={[]}
-      />,
+      <ActivityContextCard activity={activity()} bestEfforts={[bestEffort]} nearMisses={[]} />,
       { wrapper },
     )
 
     expect(screen.getByText('Autogruppierung')).toBeInTheDocument()
     expect(screen.getByText('Monte Tamaro')).toBeInTheDocument()
-    expect(screen.getByText('🇨🇭 🇮🇹')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Schweiz' }).getAttribute('src')?.toLowerCase()).toContain('/ch.svg')
+    expect(screen.getByRole('img', { name: 'Italien' }).getAttribute('src')?.toLowerCase()).toContain('/it.svg')
     expect(screen.getByText('Gerät')).toBeInTheDocument()
     expect(screen.getByText('Garmin Instinct 2X')).toBeInTheDocument()
     expect(screen.getByText('Aufzeichnung')).toBeInTheDocument()

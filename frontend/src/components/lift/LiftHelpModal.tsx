@@ -22,9 +22,7 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
       <div className="flex flex-col gap-0 max-h-[80dvh] overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
-          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('lift.help.title')}
-          </h2>
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('lift.help.title')}</h2>
           <button
             onClick={onClose}
             aria-label={t('common.close')}
@@ -36,21 +34,16 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
 
         {/* Scrollable body */}
         <div className="overflow-y-auto flex-1 space-y-6 text-sm text-neutral-700 dark:text-neutral-300 pr-1">
-
           {/* Detection methods overview */}
           <section>
-            <p className="mb-3">
-              {t('lift.help.intro')}
-            </p>
+            <p className="mb-3">{t('lift.help.intro')}</p>
             <dl className="space-y-4">
               <div>
                 <dt className="font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
                   {t('lift.help.osm.title')}
                 </dt>
                 <dd className="text-neutral-600 dark:text-neutral-400 leading-relaxed space-y-2">
-                  <p>
-                    {t('lift.help.osm.body')}
-                  </p>
+                  <p>{t('lift.help.osm.body')}</p>
                   <p>
                     <strong>{t('lift.help.osm.rejectableLead')}</strong> {t('lift.help.osm.rejectableBody')}
                   </p>
@@ -84,9 +77,7 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
             <h3 className="font-semibold text-base text-neutral-900 dark:text-neutral-100 mb-3">
               {t('lift.help.classes.title')}
             </h3>
-            <p className="text-neutral-600 dark:text-neutral-400 mb-4">
-              {t('lift.help.classes.intro')}
-            </p>
+            <p className="text-neutral-600 dark:text-neutral-400 mb-4">{t('lift.help.classes.intro')}</p>
 
             <div className="space-y-4">
               {/* High */}
@@ -151,7 +142,7 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
                     className="text-xs leading-tight font-mono bg-neutral-100 dark:bg-neutral-800 rounded-lg px-4 py-3 overflow-x-auto text-neutral-700 dark:text-neutral-300"
                     aria-label={t('lift.help.classes.bidir.diagramLabel')}
                   >
-{t('lift.help.classes.bidir.diagram')}
+                    {t('lift.help.classes.bidir.diagram')}
                   </pre>
                   <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed mt-3">
                     {t('lift.help.classes.bidir.body3')}
@@ -167,32 +158,33 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
               {t('lift.help.pipeline.title')}
             </h3>
             <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed mb-3">
-              {t('lift.help.pipeline.introPrefix')}{' '}
-              <strong>{t('lift.help.pipeline.osmSnap')}</strong> {t('lift.help.pipeline.and')}{' '}
-              <strong>{t('lift.help.pipeline.heuristic')}</strong>.
+              {t('lift.help.pipeline.introPrefix')} <strong>{t('lift.help.pipeline.osmSnap')}</strong>{' '}
+              {t('lift.help.pipeline.and')} <strong>{t('lift.help.pipeline.heuristic')}</strong>.
             </p>
             <dl className="text-neutral-600 dark:text-neutral-400 leading-relaxed space-y-2 mb-3">
               <div>
-                <dt className="font-medium text-neutral-900 dark:text-neutral-100">{t('lift.help.pipeline.bothOn.title')}</dt>
+                <dt className="font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('lift.help.pipeline.bothOn.title')}
+                </dt>
                 <dd>{t('lift.help.pipeline.bothOn.body')}</dd>
               </div>
               <div>
-                <dt className="font-medium text-neutral-900 dark:text-neutral-100">{t('lift.help.pipeline.osmOnly.title')}</dt>
-                <dd>
-                  {t('lift.help.pipeline.osmOnly.body')}
-                </dd>
+                <dt className="font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('lift.help.pipeline.osmOnly.title')}
+                </dt>
+                <dd>{t('lift.help.pipeline.osmOnly.body')}</dd>
               </div>
               <div>
-                <dt className="font-medium text-neutral-900 dark:text-neutral-100">{t('lift.help.pipeline.heuristicOnly.title')}</dt>
-                <dd>
-                  {t('lift.help.pipeline.heuristicOnly.body')}
-                </dd>
+                <dt className="font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('lift.help.pipeline.heuristicOnly.title')}
+                </dt>
+                <dd>{t('lift.help.pipeline.heuristicOnly.body')}</dd>
               </div>
               <div>
-                <dt className="font-medium text-neutral-900 dark:text-neutral-100">{t('lift.help.pipeline.bothOff.title')}</dt>
-                <dd>
-                  {t('lift.help.pipeline.bothOff.body')}
-                </dd>
+                <dt className="font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('lift.help.pipeline.bothOff.title')}
+                </dt>
+                <dd>{t('lift.help.pipeline.bothOff.body')}</dd>
               </div>
             </dl>
             <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
@@ -206,7 +198,8 @@ export default function LiftHelpModal({ open, onClose }: LiftHelpModalProps) {
               {t('lift.help.pauseGaps.title')}
             </h3>
             <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              {t('lift.help.pauseGaps.bodyPrefix')} <em>{t('lift.help.pauseGaps.where')}</em> {t('lift.help.pauseGaps.bodySuffix')}
+              {t('lift.help.pauseGaps.bodyPrefix')} <em>{t('lift.help.pauseGaps.where')}</em>{' '}
+              {t('lift.help.pauseGaps.bodySuffix')}
             </p>
           </section>
         </div>

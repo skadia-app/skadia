@@ -80,13 +80,15 @@ describe('SummitCollectionPage deployment capabilities', () => {
 
     renderPage('/analytics/summits?summit_elev=elevation_2000')
 
-    expect(mocks.useSummitCollection).toHaveBeenLastCalledWith(expect.objectContaining({
-      elevClass: expect.objectContaining({
-        id: 'elevation_2000',
-        min: 2000,
-        max: 2999,
+    expect(mocks.useSummitCollection).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        elevClass: expect.objectContaining({
+          id: 'elevation_2000',
+          min: 2000,
+          max: 2999,
+        }),
       }),
-    }))
+    )
   })
 
   it('writes stable elevation ids when changing the summit elevation filter', async () => {
@@ -100,13 +102,15 @@ describe('SummitCollectionPage deployment capabilities', () => {
     renderPage('/analytics/summits')
     await user.click(screen.getByRole('button', { name: '2000er' }))
 
-    expect(mocks.useSummitCollection).toHaveBeenLastCalledWith(expect.objectContaining({
-      elevClass: expect.objectContaining({
-        id: 'elevation_2000',
-        min: 2000,
-        max: 2999,
+    expect(mocks.useSummitCollection).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        elevClass: expect.objectContaining({
+          id: 'elevation_2000',
+          min: 2000,
+          max: 2999,
+        }),
       }),
-    }))
+    )
   })
 
   it('formats summit elevations with the selected user units', () => {

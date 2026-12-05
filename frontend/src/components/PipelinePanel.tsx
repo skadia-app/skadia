@@ -16,8 +16,16 @@ interface PipelinePanelProps {
 }
 
 export default function PipelinePanel({
-  title, description, icon: Icon, buttonLabel,
-  status, onStart, isPending, disabled, disabledHint, children,
+  title,
+  description,
+  icon: Icon,
+  buttonLabel,
+  status,
+  onStart,
+  isPending,
+  disabled,
+  disabledHint,
+  children,
 }: PipelinePanelProps) {
   const { t } = useTranslation()
   const btnClass = 'bg-accent-DEFAULT hover:bg-accent-DEFAULT/90'
@@ -43,11 +51,7 @@ export default function PipelinePanel({
           </button>
         </div>
       </div>
-      {disabled && disabledHint ? (
-        <p className="text-xs text-neutral-500 italic">{disabledHint}</p>
-      ) : (
-        children
-      )}
+      {disabled && disabledHint ? <p className="text-xs text-neutral-500 italic">{disabledHint}</p> : children}
     </div>
   )
 }

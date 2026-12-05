@@ -9,7 +9,10 @@ import { ModalProvider } from '@/lib/modal'
 import { ToastProvider, useToast } from '@/lib/toast'
 import * as routesApi from '@/api/routes'
 
-const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({ locale: 'de', units: 'metric' }))
+const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
+  locale: 'de',
+  units: 'metric',
+}))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,

@@ -73,7 +73,7 @@ vi.mock('@/components/ui/SettingsSection', () => ({
 // Use importOriginal so FILE_TYPE_ORDER, TYPE_VARIABLES, EXAMPLE_VALUES etc.
 // are all included — we only need to override LIB_LABELS partially.
 
-vi.mock('@/lib/libraryLabels', async (importOriginal) => {
+vi.mock('@/lib/libraryLabels', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/libraryLabels')>()
   return {
     ...actual,
@@ -132,9 +132,7 @@ describe('FileSchemaSettings — editable state from context', () => {
 
     // The input inside the expanded panel should be disabled
     const inputs = document.querySelectorAll('input[type="text"]')
-    const disabledInputs = Array.from(inputs).filter(
-      (el) => (el as HTMLInputElement).disabled,
-    )
+    const disabledInputs = Array.from(inputs).filter(el => (el as HTMLInputElement).disabled)
     expect(disabledInputs.length).toBeGreaterThan(0)
 
     // The admin-managed hint should be rendered
@@ -161,9 +159,7 @@ describe('FileSchemaSettings — editable state from context', () => {
     fireEvent.click(activityHeader)
 
     const inputs = document.querySelectorAll('input[type="text"]')
-    const disabledInputs = Array.from(inputs).filter(
-      (el) => (el as HTMLInputElement).disabled,
-    )
+    const disabledInputs = Array.from(inputs).filter(el => (el as HTMLInputElement).disabled)
     expect(disabledInputs.length).toBe(0)
 
     // No hint text rendered

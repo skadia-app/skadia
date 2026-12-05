@@ -19,7 +19,11 @@ vi.mock('echarts/core', () => ({
     off: vi.fn(),
     dispatchAction: vi.fn(),
   })),
-  graphic: { LinearGradient: class { constructor() {} } },
+  graphic: {
+    LinearGradient: class {
+      constructor() {}
+    },
+  },
 }))
 vi.mock('echarts/charts', () => ({ LineChart: {}, BarChart: {} }))
 vi.mock('echarts/components', () => ({
@@ -189,5 +193,17 @@ describe('PMCChartExtended — pure-aggregate filter isolation', () => {
     expect(await screen.findByText('Unbekannt')).toBeInTheDocument()
     expect(screen.queryByText('Mystery_group')).not.toBeInTheDocument()
     expect(screen.queryByText('mystery_group')).not.toBeInTheDocument()
+  })
+
+  it('renders the empty state when the PMC API returns null days and projection', async () => {
+    mockFetchAnalyticsPMC.mockResolvedValue({
+      ...makePMCResponse(),
+      days: null,
+      projection: null,
+    })
+
+    renderWithProviders()
+
+    expect(await screen.findByText('Keine Daten für diesen Zeitraum')).toBeInTheDocument()
   })
 })

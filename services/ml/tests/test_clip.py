@@ -4,14 +4,18 @@ Covers both transformers v4 (raw Tensor return) and transformers v5
 (BaseModelOutputWithPooling with ``pooler_output``) for ``embed_image``,
 ``embed_text``, and ``embed_video_bytes``.
 """
+
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import importlib
 import io
 import math
 import subprocess
 import sys
+import threading
+import time
 import types
 
 import numpy as np
@@ -72,6 +76,7 @@ def clip_env(monkeypatch):
     """
     try:
         import torch as real_torch
+
         has_real_torch = True
     except ImportError:
         has_real_torch = False
@@ -228,6 +233,76 @@ async def test_embed_video_bytes_falls_back_on_malformed_ffprobe_json(clip_env, 
     assert ffmpeg_offsets == ["0.0"]
     assert math.isclose(vec[0], 0.6, rel_tol=1e-5)
     assert math.isclose(vec[1], 0.8, rel_tol=1e-5)
+
+
+@pytest.mark.asyncio
+async def test_embeddings_run_off_the_event_loop_thread(clip_env, monkeypatch):
+    clip, make_tensor = clip_env
+    pooled = make_tensor([[3.0, 4.0]])
+    loop_thread = threading.get_ident()
+    feature_threads: list[int] = []
+    ffmpeg_threads: list[int] = []
+
+    class _FakeModel:
+        def get_image_features(self, **kwargs):
+            feature_threads.append(threading.get_ident())
+            return types.SimpleNamespace(pooler_output=pooled)
+
+        def get_text_features(self, **kwargs):
+            feature_threads.append(threading.get_ident())
+            return types.SimpleNamespace(pooler_output=pooled)
+
+    async def _fake_get_clip():
+        return _FakeModel(), lambda **kwargs: {"stub": "stub"}
+
+    def _fake_subprocess_run(cmd, **kwargs):
+        ffmpeg_threads.append(threading.get_ident())
+        if cmd[0] == "ffprobe":
+            return subprocess.CompletedProcess(cmd, 0, stdout=b'{"format": {"duration": "12.0"}}', stderr=b"")
+        out_path = cmd[cmd.index("-q:v") + 2]
+        Image.new("RGB", (8, 8), color=(30, 60, 90)).save(out_path, format="JPEG")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(clip, "get_clip", _fake_get_clip)
+    monkeypatch.setattr(clip.subprocess, "run", _fake_subprocess_run)
+
+    await clip.embed_image(_make_png_bytes())
+    await clip.embed_text("mountain trail")
+    await clip.embed_video_bytes(b"fake-mp4-bytes", num_frames=1)
+
+    assert len(feature_threads) == 3
+    assert len(ffmpeg_threads) == 2
+    assert loop_thread not in feature_threads
+    assert loop_thread not in ffmpeg_threads
+
+
+@pytest.mark.asyncio
+async def test_concurrent_embeddings_run_one_at_a_time(clip_env, monkeypatch):
+    clip, make_tensor = clip_env
+    pooled = make_tensor([[3.0, 4.0]])
+    active = 0
+    max_active = 0
+    counter_lock = threading.Lock()
+
+    class _SlowModel:
+        def get_image_features(self, **kwargs):
+            nonlocal active, max_active
+            with counter_lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.05)
+            with counter_lock:
+                active -= 1
+            return types.SimpleNamespace(pooler_output=pooled)
+
+    async def _fake_get_clip():
+        return _SlowModel(), lambda **kwargs: {"pixel_values": "stub"}
+
+    monkeypatch.setattr(clip, "get_clip", _fake_get_clip)
+
+    await asyncio.gather(*(clip.embed_image(_make_png_bytes()) for _ in range(3)))
+
+    assert max_active == 1
 
 
 def test_jxl_plugin_side_effect_import_sets_flag(clip_env, monkeypatch):

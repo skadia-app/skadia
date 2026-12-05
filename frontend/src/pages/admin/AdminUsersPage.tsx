@@ -23,12 +23,7 @@ import {
   type APIKeyEntry,
 } from '@/api/auth'
 import { getAdminSettings } from '@/api/adminSettings'
-import {
-  getAdminUserLibraryDir,
-  adminSetUserLibraryDir,
-  adminRenameUser,
-  API_STATUS,
-} from '@/api/shadowfs'
+import { getAdminUserLibraryDir, adminSetUserLibraryDir, adminRenameUser, API_STATUS } from '@/api/shadowfs'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { fmtDateTime, parseUserAgent } from '@/lib/format'
@@ -136,7 +131,7 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
         username,
         password: password || undefined,
       }),
-    onSuccess: (data) => {
+    onSuccess: data => {
       if (data.status === 'email_exists') {
         addToast({ type: 'error', title: getAuthErrorMessage('email_exists'), duration: 0 })
         return
@@ -169,7 +164,9 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
 
         <div className="space-y-3">
           <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('adminUsers.create.email')} *</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('adminUsers.create.email')} *
+            </label>
             <input
               type="email"
               required
@@ -181,7 +178,9 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
           </div>
 
           <div className="flex flex-col gap-1">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('adminUsers.create.username')} *</label>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('adminUsers.create.username')} *
+            </label>
             <input
               type="text"
               required
@@ -201,7 +200,11 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
               value={password}
               onChange={e => setPassword(e.target.value)}
               className={AUTH_INPUT_CLASS}
-              placeholder={smtpConfigured ? t('adminUsers.create.passwordInvitePlaceholder') : t('adminUsers.create.passwordRequiredPlaceholder')}
+              placeholder={
+                smtpConfigured
+                  ? t('adminUsers.create.passwordInvitePlaceholder')
+                  : t('adminUsers.create.passwordRequiredPlaceholder')
+              }
               required={!smtpConfigured}
               minLength={password ? 10 : undefined}
             />
@@ -236,13 +239,7 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
 
 // ── Reset Password Dialog ───────────────────────────────────────────────────
 
-function ResetPasswordDialog({
-  user,
-  onClose,
-}: {
-  user: AdminUser
-  onClose: () => void
-}) {
+function ResetPasswordDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<'set' | 'email'>('set')
   const [newPassword, setNewPassword] = useState('')
@@ -285,12 +282,7 @@ function ResetPasswordDialog({
 
         <div className="space-y-2">
           <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="radio"
-              checked={mode === 'set'}
-              onChange={() => setMode('set')}
-              className="h-4 w-4"
-            />
+            <input type="radio" checked={mode === 'set'} onChange={() => setMode('set')} className="h-4 w-4" />
             <span className="text-sm">{t('adminUsers.resetPassword.setPassword')}</span>
           </label>
           {mode === 'set' && (
@@ -305,12 +297,7 @@ function ResetPasswordDialog({
             />
           )}
           <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="radio"
-              checked={mode === 'email'}
-              onChange={() => setMode('email')}
-              className="h-4 w-4"
-            />
+            <input type="radio" checked={mode === 'email'} onChange={() => setMode('email')} className="h-4 w-4" />
             <span className="text-sm">{t('adminUsers.resetPassword.sendEmail')}</span>
           </label>
         </div>
@@ -340,13 +327,7 @@ function ResetPasswordDialog({
 
 // ── Sessions Dialog ─────────────────────────────────────────────────────────
 
-function SessionsDialog({
-  user,
-  onClose,
-}: {
-  user: AdminUser
-  onClose: () => void
-}) {
+function SessionsDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -375,9 +356,7 @@ function SessionsDialog({
     <ModalShell onClose={onClose} maxWidth="max-w-xl">
       <div className="space-y-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            {t('adminUsers.sessions.title', { username: user.username })}
-          </h2>
+          <h2 className="text-lg font-semibold">{t('adminUsers.sessions.title', { username: user.username })}</h2>
           {activeSessions.length > 0 && (
             <button
               onClick={() => revokeMutation.mutate()}
@@ -400,16 +379,10 @@ function SessionsDialog({
           </div>
         )}
 
-        {isError && (
-          <p className="py-4 text-center text-sm text-red-500">
-            {t('adminUsers.sessions.loadError')}
-          </p>
-        )}
+        {isError && <p className="py-4 text-center text-sm text-red-500">{t('adminUsers.sessions.loadError')}</p>}
 
         {!isLoading && !isError && sessions.length === 0 && (
-          <p className="py-4 text-center text-sm text-neutral-500">
-            {t('adminUsers.sessions.empty')}
-          </p>
+          <p className="py-4 text-center text-sm text-neutral-500">{t('adminUsers.sessions.empty')}</p>
         )}
 
         {!isLoading && !isError && sessions.length > 0 && (
@@ -417,10 +390,14 @@ function SessionsDialog({
             <table className="w-full text-sm">
               <thead className="bg-neutral-50 dark:bg-neutral-900">
                 <tr>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('adminUsers.sessions.browser')}</th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('adminUsers.sessions.browser')}
+                  </th>
                   <th className="px-3 py-2 text-left font-medium text-neutral-500">IP</th>
                   <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('adminUsers.table.created')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('adminUsers.sessions.expires')}</th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('adminUsers.sessions.expires')}
+                  </th>
                   <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('adminUsers.table.status')}</th>
                 </tr>
               </thead>
@@ -479,13 +456,7 @@ function SessionsDialog({
 
 // ── Admin User API Keys Dialog ──────────────────────────────────────────────
 
-function UserApiKeysDialog({
-  user,
-  onClose,
-}: {
-  user: AdminUser
-  onClose: () => void
-}) {
+function UserApiKeysDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -519,7 +490,7 @@ function UserApiKeysDialog({
 
   const revokeAllMutation = useMutation({
     mutationFn: () => adminRevokeAllUserAPIKeys(user.id),
-    onSuccess: (res) => {
+    onSuccess: res => {
       setConfirmRevokeAll(false)
       addToast({
         type: 'success',
@@ -536,9 +507,7 @@ function UserApiKeysDialog({
     <ModalShell onClose={onClose} maxWidth="max-w-3xl">
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">
-            {t('admin.users.apiKeys.dialogTitle', { username: user.username })}
-          </h2>
+          <h2 className="text-lg font-semibold">{t('admin.users.apiKeys.dialogTitle', { username: user.username })}</h2>
           {activeCount > 0 && (
             <button
               type="button"
@@ -562,16 +531,10 @@ function UserApiKeysDialog({
           </div>
         )}
 
-        {isError && (
-          <p className="py-4 text-center text-sm text-red-500">
-            {t('admin.users.apiKeys.loadError')}
-          </p>
-        )}
+        {isError && <p className="py-4 text-center text-sm text-red-500">{t('admin.users.apiKeys.loadError')}</p>}
 
         {!isLoading && !isError && keys.length === 0 && (
-          <p className="py-4 text-center text-sm text-neutral-500">
-            {t('admin.users.apiKeys.empty')}
-          </p>
+          <p className="py-4 text-center text-sm text-neutral-500">{t('admin.users.apiKeys.empty')}</p>
         )}
 
         {!isLoading && !isError && keys.length > 0 && (
@@ -579,21 +542,33 @@ function UserApiKeysDialog({
             <table className="w-full text-sm">
               <thead className="bg-neutral-50 dark:bg-neutral-900">
                 <tr>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.name')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.prefix')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.scopes')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.lastUsed')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.expires')}</th>
-                  <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.status')}</th>
-                  <th className="px-3 py-2 text-right font-medium text-neutral-500">{t('account.apiKeys.table.actions')}</th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.name')}
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.prefix')}
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.scopes')}
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.lastUsed')}
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.expires')}
+                  </th>
+                  <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                    {t('account.apiKeys.table.status')}
+                  </th>
+                  <th className="px-3 py-2 text-right font-medium text-neutral-500">
+                    {t('account.apiKeys.table.actions')}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
                 {keys.map(entry => (
                   <tr key={entry.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/50">
-                    <td className="px-3 py-2 font-medium text-neutral-800 dark:text-neutral-200">
-                      {entry.name}
-                    </td>
+                    <td className="px-3 py-2 font-medium text-neutral-800 dark:text-neutral-200">{entry.name}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                       {`${entry.key_prefix}…`}
                     </td>
@@ -674,9 +649,7 @@ function UserApiKeysDialog({
               >
                 {t('common.back')}
               </button>
-              <span>
-                {t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}
-              </span>
+              <span>{t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}</span>
               <button
                 type="button"
                 onClick={() => setOffset(offset + KEYS_PAGE_SIZE)}
@@ -817,7 +790,10 @@ function DeleteUserDialog({
             />
             <div className="flex justify-end gap-2 pt-1">
               <button
-                onClick={() => { setStep(1); setConfirmInput('') }}
+                onClick={() => {
+                  setStep(1)
+                  setConfirmInput('')
+                }}
                 disabled={mutation.isPending}
                 className="cursor-pointer rounded-lg border border-neutral-300 px-4 py-2 text-sm text-neutral-600 hover:bg-neutral-100 dark:border-neutral-600 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -845,13 +821,7 @@ const FILE_TYPES_FOR_RENAME = ['activity', 'media', 'document', 'health', 'route
 
 // ── UserLibraryDirDialog ────────────────────────────────────────────────────
 
-function UserLibraryDirDialog({
-  user,
-  onClose,
-}: {
-  user: AdminUser
-  onClose: () => void
-}) {
+function UserLibraryDirDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const queryClient = useQueryClient()
@@ -866,7 +836,7 @@ function UserLibraryDirDialog({
 
   const setDirMutation = useMutation({
     mutationFn: (name: string | null) => adminSetUserLibraryDir(user.id, name),
-    onSuccess: (res) => {
+    onSuccess: res => {
       if (res.status === API_STATUS.libraryDirNameTaken) {
         addToast({ type: 'warning', title: t('libraryLabels.labels.toastLibraryDirTaken'), duration: 0 })
         return
@@ -918,9 +888,7 @@ function UserLibraryDirDialog({
           </div>
         )}
 
-        {isError && (
-          <p className="py-2 text-sm text-red-500">{t('libraryLabels.labels.loadLibraryDirErrorTitle')}</p>
-        )}
+        {isError && <p className="py-2 text-sm text-red-500">{t('libraryLabels.labels.loadLibraryDirErrorTitle')}</p>}
 
         {!isLoading && !isError && data && (
           <>
@@ -943,9 +911,7 @@ function UserLibraryDirDialog({
                   disabled={setDirMutation.isPending}
                   className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-accent-DEFAULT px-3 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {setDirMutation.isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : null}
+                  {setDirMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                   {t('common.save')}
                 </button>
               </div>
@@ -1015,7 +981,20 @@ function UserActionsMenu({
   user: AdminUser
   currentUserId: string
   hotfolderGlobalMode: string
-  onAction: (action: 'activate' | 'deactivate' | 'reset-password' | 'sessions' | 'revoke-sessions' | 'api-keys' | 'revoke-api-keys' | 'set-admin' | 'delete' | 'toggle-hotfolder' | 'library-dir') => void
+  onAction: (
+    action:
+      | 'activate'
+      | 'deactivate'
+      | 'reset-password'
+      | 'sessions'
+      | 'revoke-sessions'
+      | 'api-keys'
+      | 'revoke-api-keys'
+      | 'set-admin'
+      | 'delete'
+      | 'toggle-hotfolder'
+      | 'library-dir',
+  ) => void
 }) {
   const { t } = useTranslation()
   const isDeleted = user.deleted_at != null
@@ -1143,6 +1122,26 @@ function UserActionsMenu({
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
+// Mutation behind a confirm dialog in the user list: toast, refresh the list
+// and close the dialog either way.
+function useConfirmMutation(fn: (id: string) => Promise<unknown>, successTitle: string, onSettled: () => void) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      addToast({ type: 'success', title: successTitle })
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      onSettled()
+    },
+    onError: (err: Error) => {
+      addToast({ type: 'error', title: getAdminErrorMessage(err.message, t), duration: 0 })
+      onSettled()
+    },
+  })
+}
+
 export default function AdminUsersPage() {
   const { t } = useTranslation()
   const [searchInput, setSearchInput] = useState('')
@@ -1190,7 +1189,8 @@ export default function AdminUsersPage() {
     queryFn: getAdminSettings,
     staleTime: 60_000,
   })
-  const hotfolderGlobalMode = (adminSettings?.hotfolder as Record<string, { value: string }> | undefined)?.mode?.value ?? 'disabled'
+  const hotfolderGlobalMode =
+    (adminSettings?.hotfolder as Record<string, { value: string }> | undefined)?.mode?.value ?? 'disabled'
 
   const users: AdminUser[] = data?.users ?? []
   const total: number = data?.total ?? 0
@@ -1210,28 +1210,17 @@ export default function AdminUsersPage() {
 
   // ── Mutations ──
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function useConfirmMutation(fn: (id: string) => Promise<any>, title: string) {
-    return useMutation({
-      mutationFn: fn,
-      onSuccess: () => {
-        addToast({ type: 'success', title })
-        queryClient.invalidateQueries({ queryKey: ['admin-users'] })
-        setConfirmAction(null)
-      },
-      onError: (err: Error) => {
-        addToast({ type: 'error', title: getAdminErrorMessage(err.message, t), duration: 0 })
-        setConfirmAction(null)
-      },
-    })
-  }
-
-  const activateMutation = useConfirmMutation(adminActivateUser, t('adminUsers.toasts.activated'))
-  const deactivateMutation = useConfirmMutation(adminDeactivateUser, t('adminUsers.toasts.deactivated'))
-  const revokeSessionsMutation = useConfirmMutation(adminRevokeUserSessions, t('adminUsers.sessions.toasts.revoked'))
+  const closeConfirm = () => setConfirmAction(null)
+  const activateMutation = useConfirmMutation(adminActivateUser, t('adminUsers.toasts.activated'), closeConfirm)
+  const deactivateMutation = useConfirmMutation(adminDeactivateUser, t('adminUsers.toasts.deactivated'), closeConfirm)
+  const revokeSessionsMutation = useConfirmMutation(
+    adminRevokeUserSessions,
+    t('adminUsers.sessions.toasts.revoked'),
+    closeConfirm,
+  )
   const revokeApiKeysMutation = useMutation({
     mutationFn: (id: string) => adminRevokeAllUserAPIKeys(id),
-    onSuccess: (res) => {
+    onSuccess: res => {
       addToast({
         type: 'success',
         title: t('admin.users.apiKeys.toasts.revokedAll', { count: res.revoked_count }),
@@ -1279,7 +1268,18 @@ export default function AdminUsersPage() {
 
   function handleUserAction(
     user: AdminUser,
-    action: 'activate' | 'deactivate' | 'reset-password' | 'sessions' | 'revoke-sessions' | 'api-keys' | 'revoke-api-keys' | 'set-admin' | 'delete' | 'toggle-hotfolder' | 'library-dir',
+    action:
+      | 'activate'
+      | 'deactivate'
+      | 'reset-password'
+      | 'sessions'
+      | 'revoke-sessions'
+      | 'api-keys'
+      | 'revoke-api-keys'
+      | 'set-admin'
+      | 'delete'
+      | 'toggle-hotfolder'
+      | 'library-dir',
   ) {
     switch (action) {
       case 'activate':
@@ -1374,19 +1374,27 @@ export default function AdminUsersPage() {
       label: t('admin.users.apiKeys.revokeAll'),
     },
     'set-admin': {
-      title: confirmAction?.user.is_admin ? t('adminUsers.actions.demoteFromAdmin') : t('adminUsers.actions.promoteToAdmin'),
+      title: confirmAction?.user.is_admin
+        ? t('adminUsers.actions.demoteFromAdmin')
+        : t('adminUsers.actions.promoteToAdmin'),
       message: confirmAction?.user.is_admin
         ? t('adminUsers.confirm.setAdmin.demoteMessage', { username: confirmAction?.user.username })
         : t('adminUsers.confirm.setAdmin.promoteMessage', { username: confirmAction?.user.username }),
-      label: confirmAction?.user.is_admin ? t('adminUsers.confirm.setAdmin.demoteLabel') : t('adminUsers.actions.promoteToAdmin'),
+      label: confirmAction?.user.is_admin
+        ? t('adminUsers.confirm.setAdmin.demoteLabel')
+        : t('adminUsers.actions.promoteToAdmin'),
       cls: confirmAction?.user.is_admin ? undefined : 'bg-violet-600 hover:bg-violet-700',
     },
     'toggle-hotfolder': {
-      title: confirmAction?.user.hotfolder_enabled ? t('adminUsers.actions.disableHotfolder') : t('adminUsers.actions.enableHotfolder'),
+      title: confirmAction?.user.hotfolder_enabled
+        ? t('adminUsers.actions.disableHotfolder')
+        : t('adminUsers.actions.enableHotfolder'),
       message: confirmAction?.user.hotfolder_enabled
         ? t('adminUsers.confirm.hotfolder.disableMessage', { username: confirmAction?.user.username })
         : t('adminUsers.confirm.hotfolder.enableMessage', { username: confirmAction?.user.username }),
-      label: confirmAction?.user.hotfolder_enabled ? t('adminUsers.actions.deactivate') : t('adminUsers.actions.activate'),
+      label: confirmAction?.user.hotfolder_enabled
+        ? t('adminUsers.actions.deactivate')
+        : t('adminUsers.actions.activate'),
       cls: confirmAction?.user.hotfolder_enabled ? undefined : 'bg-orange-600 hover:bg-orange-700',
     },
   }
@@ -1487,7 +1495,9 @@ export default function AdminUsersPage() {
                   {/* Username + Admin badge */}
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <span className={`font-medium text-neutral-800 dark:text-neutral-200 ${isDeleted ? 'line-through' : ''}`}>
+                      <span
+                        className={`font-medium text-neutral-800 dark:text-neutral-200 ${isDeleted ? 'line-through' : ''}`}
+                      >
                         {user.username}
                       </span>
                       {user.is_admin && (
@@ -1580,9 +1590,7 @@ export default function AdminUsersPage() {
           >
             {t('common.back')}
           </button>
-          <span>
-            {t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}
-          </span>
+          <span>{t('adminUsers.pagination.page', { current: currentPage, total: totalPages })}</span>
           <button
             onClick={() => setOffset(offset + PAGE_SIZE)}
             disabled={offset + PAGE_SIZE >= total}
@@ -1602,26 +1610,11 @@ export default function AdminUsersPage() {
         />
       )}
 
-      {resetPasswordUser && (
-        <ResetPasswordDialog
-          user={resetPasswordUser}
-          onClose={() => setResetPasswordUser(null)}
-        />
-      )}
+      {resetPasswordUser && <ResetPasswordDialog user={resetPasswordUser} onClose={() => setResetPasswordUser(null)} />}
 
-      {sessionsUser && (
-        <SessionsDialog
-          user={sessionsUser}
-          onClose={() => setSessionsUser(null)}
-        />
-      )}
+      {sessionsUser && <SessionsDialog user={sessionsUser} onClose={() => setSessionsUser(null)} />}
 
-      {apiKeysUser && (
-        <UserApiKeysDialog
-          user={apiKeysUser}
-          onClose={() => setApiKeysUser(null)}
-        />
-      )}
+      {apiKeysUser && <UserApiKeysDialog user={apiKeysUser} onClose={() => setApiKeysUser(null)} />}
 
       {deleteUser && (
         <DeleteUserDialog
@@ -1631,12 +1624,7 @@ export default function AdminUsersPage() {
         />
       )}
 
-      {libraryDirUser && (
-        <UserLibraryDirDialog
-          user={libraryDirUser}
-          onClose={() => setLibraryDirUser(null)}
-        />
-      )}
+      {libraryDirUser && <UserLibraryDirDialog user={libraryDirUser} onClose={() => setLibraryDirUser(null)} />}
 
       {confirmAction && CONFIRM_CONFIG[confirmAction.type] && (
         <ConfirmModal

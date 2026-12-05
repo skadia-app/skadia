@@ -30,8 +30,18 @@ export function localizeNotification(notification: NotificationItem): { title: s
   const params = data?.params ?? data?.message_params ?? {}
 
   if (key === 'notifications.jobs.completed' || key === 'notifications.jobs.failed') {
-    const jobType = typeof params.jobType === 'string' ? params.jobType : typeof params.job_type === 'string' ? params.job_type : 'unknown'
-    const entityName = typeof params.entityName === 'string' ? params.entityName : typeof params.entity_name === 'string' ? params.entity_name : undefined
+    const jobType =
+      typeof params.jobType === 'string'
+        ? params.jobType
+        : typeof params.job_type === 'string'
+          ? params.job_type
+          : 'unknown'
+    const entityName =
+      typeof params.entityName === 'string'
+        ? params.entityName
+        : typeof params.entity_name === 'string'
+          ? params.entity_name
+          : undefined
     const status = key.endsWith('.failed') ? 'failed' : 'completed'
     return {
       title: getJobNotificationTitle({ job_type: jobType, entity_name: entityName, status }),
@@ -173,10 +183,7 @@ export default function NotificationCenter() {
             <span className="text-sm font-medium">{t('notifications.panelTitle')}</span>
             <div className="flex items-center gap-2">
               {unreadCount > 0 && (
-                <button
-                  onClick={markAllRead}
-                  className="cursor-pointer text-xs text-accent-DEFAULT hover:underline"
-                >
+                <button onClick={markAllRead} className="cursor-pointer text-xs text-accent-DEFAULT hover:underline">
                   {t('notifications.markAllRead')}
                 </button>
               )}
@@ -210,10 +217,15 @@ export default function NotificationCenter() {
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium truncate">{localized.title}</p>
                         {localized.body && (
-                          <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">{localized.body}</p>
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
+                            {localized.body}
+                          </p>
                         )}
                         <p className="text-xs text-neutral-400 mt-0.5">
-                          {new Date(n.created_at).toLocaleString(localeForLanguage(language), { dateStyle: 'short', timeStyle: 'short' })}
+                          {new Date(n.created_at).toLocaleString(localeForLanguage(language), {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
                         </p>
                       </div>
                       <button

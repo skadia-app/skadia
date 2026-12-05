@@ -45,7 +45,7 @@ export const CAPABILITY_KEYS = [
   'ai_agent',
 ] as const
 
-export type CapabilityKey = typeof CAPABILITY_KEYS[number]
+export type CapabilityKey = (typeof CAPABILITY_KEYS)[number]
 
 const CAPABILITY_KEY_SET = new Set<string>(CAPABILITY_KEYS)
 

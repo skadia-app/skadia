@@ -188,7 +188,8 @@ jobs:
         # actions/setup-node v7.1.0 - pinned by SHA.
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
-          node-version: "26"
+          # Same major as local development (frontend/.nvmrc) and the images.
+          node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -196,11 +197,26 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Lint frontend
+        id: lint
+        working-directory: frontend
+        run: npm run lint -- --reporter=github
+
+      - name: Check frontend formatting
+        id: format
+        if: ${{ success() || steps.lint.outcome == 'failure' }}
+        working-directory: frontend
+        run: npm run format:check -- --reporter=github
+
       - name: Run frontend tests
+        # Still runs when only the lint or format check failed, so one CI
+        # round reports all problems together; the job fails either way.
+        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend
         run: npm test -- --run
 
       - name: Build frontend
+        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend
         run: npm run build
 
@@ -215,11 +231,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read the Python version of the ML image
+        id: python
+        # The tests run on the Python version of the ML image, so an update
+        # of its base image is tested on the version it switches to.
+        run: |
+          version="$(sed -nE 's/^FROM python:([0-9]+[.][0-9]+([.][0-9]+)?)([^0-9.].*)?$/\1/p' services/ml/Dockerfile | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error file=services/ml/Dockerfile::No python:X.Y base image found."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         # actions/setup-python v7.1.0 - pinned by SHA.
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.python.outputs.version }}
           cache: pip
           cache-dependency-path: |
             services/ml/requirements.txt
@@ -235,7 +263,20 @@ jobs:
           grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin|granite-tsfm|chronos-forecasting)' requirements.txt > /tmp/requirements-ci-light.txt
           pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
 
+      - name: Lint and format-check ML service
+        id: lint
+        working-directory: services/ml
+        # Both checks run even when the first one fails.
+        run: |
+          status=0
+          ruff check --output-format=github . || status=1
+          ruff format --check . || status=1
+          exit "$status"
+
       - name: Run ML unit and numerical regression tests
+        # Still runs when only the lint step failed, so one CI round reports
+        # lint and test problems together; the job fails either way.
+        if: ${{ success() || steps.lint.outcome == 'failure' }}
         working-directory: services/ml
         run: |
           pytest -q

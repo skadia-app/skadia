@@ -16,7 +16,7 @@ export default function AuthGuard() {
       return
     }
 
-    tryRestoreSession().then((ok) => {
+    tryRestoreSession().then(ok => {
       setAuthed(ok)
       setChecking(false)
     })

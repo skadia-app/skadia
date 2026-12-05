@@ -28,9 +28,7 @@ interface LocalSettings {
   heuristic: boolean
 }
 
-type DetectionUpdate =
-  | { kind: 'put'; settings: LocalSettings }
-  | { kind: 'reset' }
+type DetectionUpdate = { kind: 'put'; settings: LocalSettings } | { kind: 'reset' }
 
 interface RecomputeResult {
   status: number
@@ -67,7 +65,7 @@ function startsBackgroundRecompute(data: LiftDetectionConfigResponse, settings: 
 function apiErrorMessage(err: unknown, fallbackUnknown: string): string {
   if (err instanceof ApiError) {
     const detail = err.json?.detail ?? err.json?.message
-    return typeof detail === 'string' ? detail : (err.body || `Error ${err.status}`)
+    return typeof detail === 'string' ? detail : err.body || `Error ${err.status}`
   }
   return err instanceof Error ? err.message : fallbackUnknown
 }
@@ -110,12 +108,16 @@ function ToggleRow({ label, checked, disabled, onChange, testId }: ToggleRowProp
 
 async function hasRunningLiftRecompute(activityId: string): Promise<boolean> {
   const data = await fetchActiveJobs()
-  return data.jobs.some(
-    j => j.job_type === 'lift_recompute' && j.entity_id === activityId && j.status === 'running',
-  )
+  return data.jobs.some(j => j.job_type === 'lift_recompute' && j.entity_id === activityId && j.status === 'running')
 }
 
-export default function LiftDetectionHeader({ activityId, jobRunning, onJobStarted, compact = false, osmSnapAvailable = true }: LiftDetectionHeaderProps) {
+export default function LiftDetectionHeader({
+  activityId,
+  jobRunning,
+  onJobStarted,
+  compact = false,
+  osmSnapAvailable = true,
+}: LiftDetectionHeaderProps) {
   const { addToast } = useToast()
   const { t } = useTranslation()
   const qc = useQueryClient()
@@ -138,9 +140,10 @@ export default function LiftDetectionHeader({ activityId, jobRunning, onJobStart
       if (await hasRunningLiftRecompute(activityId)) {
         return { status: 409, startsJob: true, alreadyRunning: true }
       }
-      const settings = update.kind === 'reset'
-        ? resetTargetSettings(data, osmSnapAvailable)
-        : clampSettingsForCapabilities(update.settings, osmSnapAvailable)
+      const settings =
+        update.kind === 'reset'
+          ? resetTargetSettings(data, osmSnapAvailable)
+          : clampSettingsForCapabilities(update.settings, osmSnapAvailable)
       const startsJob = startsBackgroundRecompute(data, settings)
       if (update.kind === 'reset' && !startsJob) {
         return { status: 204, startsJob: false }
@@ -170,7 +173,7 @@ export default function LiftDetectionHeader({ activityId, jobRunning, onJobStart
         if (startsJob) onJobStarted()
       }
     },
-    onError: (err) => {
+    onError: err => {
       if (err instanceof ApiError && err.status === 409) {
         addToast({ type: 'info', title: t('lift.detectionHeader.toasts.jobAlreadyRunning') })
         onJobStarted()
@@ -182,7 +185,9 @@ export default function LiftDetectionHeader({ activityId, jobRunning, onJobStart
 
   if (isLoading || !data || !local) {
     return (
-      <div className={`${compact ? '' : 'border-b border-neutral-200 dark:border-neutral-800 px-4 py-2'} flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400 shrink-0`}>
+      <div
+        className={`${compact ? '' : 'border-b border-neutral-200 dark:border-neutral-800 px-4 py-2'} flex items-center gap-2 text-sm text-neutral-500 dark:text-neutral-400 shrink-0`}
+      >
         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
         {t('lift.detectionHeader.loading')}
       </div>
@@ -248,7 +253,9 @@ export default function LiftDetectionHeader({ activityId, jobRunning, onJobStart
             disabled={allDisabled || resetUnavailable}
             className="inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 text-xs font-medium px-2 py-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
             data-testid="override-badge"
-            title={resetUnavailable ? t('lift.detectionHeader.resetUnavailable') : t('lift.detectionHeader.resetOverride')}
+            title={
+              resetUnavailable ? t('lift.detectionHeader.resetUnavailable') : t('lift.detectionHeader.resetOverride')
+            }
           >
             {t('lift.detectionHeader.overrideSet')}
           </button>
@@ -288,11 +295,8 @@ export default function LiftDetectionHeader({ activityId, jobRunning, onJobStart
         </p>
       )}
       {!masterOff && resetUnavailable && (
-        <p className="text-xs text-amber-700 dark:text-amber-400">
-          {t('lift.detectionHeader.resetUnavailable')}
-        </p>
+        <p className="text-xs text-amber-700 dark:text-amber-400">{t('lift.detectionHeader.resetUnavailable')}</p>
       )}
-
     </div>
   )
 }

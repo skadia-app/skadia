@@ -23,7 +23,7 @@ describe('ScaleBadge', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveTextContent('bis T3')
   })
@@ -38,7 +38,7 @@ describe('ScaleBadge', () => {
         isPinned={false}
         onTogglePin={onTogglePin}
         onHover={() => {}}
-      />
+      />,
     )
     fireEvent.click(screen.getByRole('button'))
     expect(onTogglePin).toHaveBeenCalledTimes(1)
@@ -53,7 +53,7 @@ describe('ScaleBadge', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'false')
     rerender(
@@ -64,7 +64,7 @@ describe('ScaleBadge', () => {
         isPinned={true}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'true')
   })
@@ -78,7 +78,7 @@ describe('ScaleBadge', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveClass('scale-badge')
   })
@@ -99,7 +99,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveTextContent('bis K3')
   })
@@ -113,7 +113,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveAttribute('type', 'button')
   })
@@ -127,7 +127,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'false')
     rerender(
@@ -138,7 +138,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={true}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'true')
   })
@@ -152,7 +152,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     const btn = screen.getByRole('button')
     expect(btn).toHaveAttribute('aria-label')
@@ -174,7 +174,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={onTogglePin}
         onHover={() => {}}
-      />
+      />,
     )
     fireEvent.click(screen.getByRole('button'))
     expect(onTogglePin).toHaveBeenCalledTimes(1)
@@ -193,7 +193,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={onTogglePin}
         onHover={() => {}}
-      />
+      />,
     )
     fireEvent.keyDown(screen.getByRole('button'), { key: ' ' })
     expect(onTogglePin).not.toHaveBeenCalled()
@@ -209,7 +209,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={onHover}
-      />
+      />,
     )
     const btn = screen.getByRole('button')
     fireEvent.focus(btn)
@@ -227,7 +227,7 @@ describe('ScaleBadge — kind=vf (LF-#7 a11y-Parität)', () => {
         isPinned={false}
         onTogglePin={() => {}}
         onHover={() => {}}
-      />
+      />,
     )
     expect(screen.getByRole('button')).toHaveClass('scale-badge')
   })

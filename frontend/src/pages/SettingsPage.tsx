@@ -19,7 +19,12 @@ import { backfillEnrichment, fetchGeocodingGap, startGeocodingBackfill } from '@
 import { ApiError } from '@/api/client'
 import { fetchActiveJobs } from '@/api/jobs'
 import type { EnrichmentSettings } from '@/api/types'
-import { recomputePhotoPreviews, recomputePhotoThumbnails, recomputePhotoEmbeddings, backfillPhash } from '@/api/activityPhotos'
+import {
+  recomputePhotoPreviews,
+  recomputePhotoThumbnails,
+  recomputePhotoEmbeddings,
+  backfillPhash,
+} from '@/api/activityPhotos'
 import { useToast } from '@/lib/toast'
 import FileSchemaSettings from '@/components/FileSchemaSettings'
 import LLMSettingsPage from './LLMSettingsPage'
@@ -116,7 +121,11 @@ export function AutomatischeAnalysenSection() {
   })
 
   const [localThresholds, setLocalThresholds] = useState<Partial<Record<string, number>>>({})
-  const [backfillResult, setBackfillResult] = useState<{ processed: number; errors: number; error_details?: string } | null>(null)
+  const [backfillResult, setBackfillResult] = useState<{
+    processed: number
+    errors: number
+    error_details?: string
+  } | null>(null)
   const [backfillRunning, setBackfillRunning] = useState(false)
   const geoPOIAvailable = featureAvailable(capabilities, 'geo_poi_enrichment')
   const thresholdDefinitions: Array<{
@@ -126,7 +135,13 @@ export function AutomatischeAnalysenSection() {
     unit: string
     step: number
   }> = [
-    { key: 'climb_min_gradient_pct', label: t('settingsPage.analysis.climbMinGradient'), unitKind: 'fixed', unit: '%', step: 0.5 },
+    {
+      key: 'climb_min_gradient_pct',
+      label: t('settingsPage.analysis.climbMinGradient'),
+      unitKind: 'fixed',
+      unit: '%',
+      step: 0.5,
+    },
     {
       key: 'climb_min_elevation_m',
       label: t('settingsPage.analysis.climbMinElevation'),
@@ -181,20 +196,22 @@ export function AutomatischeAnalysenSection() {
       description={t('settingsPage.analysis.description')}
       className="space-y-6"
     >
-      {isError && (
-        <p className="text-sm text-red-500 dark:text-red-400">
-          {t('settingsPage.analysis.loadFailed')}
-        </p>
-      )}
+      {isError && <p className="text-sm text-red-500 dark:text-red-400">{t('settingsPage.analysis.loadFailed')}</p>}
 
       <div className="space-y-2">
-        {ANALYSIS_MODULES.filter(m => !m.parentName && (!m.requiresCapability || featureAvailable(capabilities, m.requiresCapability))).map((module) => {
-          const enabled = settings ? (settings[module.field] !== false) : true
+        {ANALYSIS_MODULES.filter(
+          m => !m.parentName && (!m.requiresCapability || featureAvailable(capabilities, m.requiresCapability)),
+        ).map(module => {
+          const enabled = settings ? settings[module.field] !== false : true
           const mlUnavailable = module.requiresML && capabilities !== undefined && !capabilities.ml_service
           const moduleLabel = t(`settingsPage.analysis.modules.${module.name}.label`)
           const moduleDescription = t(`settingsPage.analysis.modules.${module.name}.description`)
           // Sub-modules (parentName === module.name) rendered indented below parent
-          const children = ANALYSIS_MODULES.filter(m => m.parentName === module.name && (!m.requiresCapability || featureAvailable(capabilities, m.requiresCapability)))
+          const children = ANALYSIS_MODULES.filter(
+            m =>
+              m.parentName === module.name &&
+              (!m.requiresCapability || featureAvailable(capabilities, m.requiresCapability)),
+          )
           return (
             <div key={module.field as string}>
               <div className="flex items-start justify-between gap-4 py-1">
@@ -207,7 +224,9 @@ export function AutomatischeAnalysenSection() {
                   )}
                   <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">— {moduleDescription}</span>
                   {mlUnavailable && (
-                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">{t('settingsPage.analysis.mlUnavailable')}</p>
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">
+                      {t('settingsPage.analysis.mlUnavailable')}
+                    </p>
                   )}
                 </div>
                 <Toggle
@@ -230,9 +249,9 @@ export function AutomatischeAnalysenSection() {
               </div>
               {children.length > 0 && (
                 <div className="ml-4 pl-4 border-l border-neutral-200 dark:border-neutral-700 space-y-1 mt-1 mb-1">
-                  {children.map((child) => {
+                  {children.map(child => {
                     const parentDisabled = !enabled || mlUnavailable
-                    const childEnabled = settings ? (settings[child.field] !== false) : true
+                    const childEnabled = settings ? settings[child.field] !== false : true
                     const childLabel = t(`settingsPage.analysis.modules.${child.name}.label`)
                     const childDescription = t(`settingsPage.analysis.modules.${child.name}.description`)
                     return (
@@ -241,8 +260,12 @@ export function AutomatischeAnalysenSection() {
                         className={`flex items-start justify-between gap-4 py-1 transition-opacity ${parentDisabled ? 'opacity-60' : ''}`}
                       >
                         <div className="min-w-0 flex-1">
-                          <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{childLabel}</span>
-                          <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">— {childDescription}</span>
+                          <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                            {childLabel}
+                          </span>
+                          <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">
+                            — {childDescription}
+                          </span>
                         </div>
                         <Toggle
                           checked={childEnabled && !parentDisabled}
@@ -281,8 +304,12 @@ export function AutomatischeAnalysenSection() {
       {settings && geoPOIAvailable && (
         <div className="flex flex-col gap-2 py-2">
           <div className="flex items-center justify-between">
-            <label htmlFor="summit-radius" className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settingsPage.analysis.summitRadius')}</label>
-            <span className="tabular-nums text-sm text-neutral-600 dark:text-neutral-400">{unitFormatters.formatDistanceCompact(settings.summit_detection_radius_m)}</span>
+            <label htmlFor="summit-radius" className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+              {t('settingsPage.analysis.summitRadius')}
+            </label>
+            <span className="tabular-nums text-sm text-neutral-600 dark:text-neutral-400">
+              {unitFormatters.formatDistanceCompact(settings.summit_detection_radius_m)}
+            </span>
           </div>
           <input
             id="summit-radius"
@@ -292,7 +319,10 @@ export function AutomatischeAnalysenSection() {
             step={5}
             defaultValue={settings.summit_detection_radius_m}
             onMouseUp={e => mut.mutate({ summit_detection_radius_m: Number((e.target as HTMLInputElement).value) })}
-            onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') mut.mutate({ summit_detection_radius_m: Number((e.target as HTMLInputElement).value) }) }}
+            onKeyUp={e => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+                mut.mutate({ summit_detection_radius_m: Number((e.target as HTMLInputElement).value) })
+            }}
             className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             disabled={isLoading || mut.isPending}
           />
@@ -304,7 +334,9 @@ export function AutomatischeAnalysenSection() {
 
       {/* Thresholds */}
       <div className="pt-4 border-t border-neutral-100 dark:border-neutral-800/60 space-y-4">
-        <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('settingsPage.analysis.thresholds')}</h3>
+        <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {t('settingsPage.analysis.thresholds')}
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {thresholdDefinitions.map(({ key, label, unitKind, unit, step }) => (
             <div key={key} className="space-y-1">
@@ -323,7 +355,11 @@ export function AutomatischeAnalysenSection() {
                     if (val != null && val !== settings?.[key]) {
                       mut.mutate({ [key]: val })
                     }
-                    setLocalThresholds(prev => { const next = { ...prev }; delete next[key]; return next })
+                    setLocalThresholds(prev => {
+                      const next = { ...prev }
+                      delete next[key]
+                      return next
+                    })
                   }}
                   className="w-full text-sm bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
                 />
@@ -337,13 +373,18 @@ export function AutomatischeAnalysenSection() {
       {/* Weather note */}
       <p className="text-xs text-neutral-400 dark:text-neutral-500">
         {t('settingsPage.analysis.weatherHintPrefix')}{' '}
-        <Link to="/settings?tab=general" className="text-accent-DEFAULT hover:underline">{t('settingsPage.analysis.weatherHintLink')}</Link>.
+        <Link to="/settings?tab=general" className="text-accent-DEFAULT hover:underline">
+          {t('settingsPage.analysis.weatherHintLink')}
+        </Link>
+        .
       </p>
 
       {/* Backfill actions — admin only */}
       {isAdmin && (
         <div className="pt-4 border-t border-neutral-100 dark:border-neutral-800/60 space-y-3">
-          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('settingsPage.analysis.recompute')}</h3>
+          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {t('settingsPage.analysis.recompute')}
+          </h3>
           <div className="flex flex-wrap gap-3">
             <button
               onClick={handleBackfillEnrichment}
@@ -355,8 +396,13 @@ export function AutomatischeAnalysenSection() {
           </div>
           {backfillResult && (
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('settingsPage.analysis.result', { processed: backfillResult.processed, errors: backfillResult.errors })}
-              {backfillResult.error_details && <span className="block text-red-500 dark:text-red-400 mt-0.5">{backfillResult.error_details}</span>}
+              {t('settingsPage.analysis.result', {
+                processed: backfillResult.processed,
+                errors: backfillResult.errors,
+              })}
+              {backfillResult.error_details && (
+                <span className="block text-red-500 dark:text-red-400 mt-0.5">{backfillResult.error_details}</span>
+              )}
             </p>
           )}
         </div>
@@ -403,7 +449,11 @@ export function PhotoPreviewSection() {
     const anyFailed = previewResult.status === 'rejected' || thumbResult.status === 'rejected'
     const anyStarted = previewResult.status === 'fulfilled' || thumbResult.status === 'fulfilled'
     if (anyStarted) {
-      addToast({ type: 'info', title: t('settingsPage.photo.previewGenerationStarted'), message: t('settingsPage.import.progressInHeader') })
+      addToast({
+        type: 'info',
+        title: t('settingsPage.photo.previewGenerationStarted'),
+        message: t('settingsPage.import.progressInHeader'),
+      })
     }
     if (anyFailed) {
       addToast({ type: 'error', title: t('settingsPage.photo.previewGenerationPartialFailure'), duration: 0 })
@@ -428,16 +478,17 @@ export function PhotoPreviewSection() {
   const currentFrames = framesLocal ?? savedFrames
 
   return (
-    <SettingsSection
-      title={t('settingsPage.photo.title')}
-      description={t('settingsPage.photo.description')}
-    >
-
+    <SettingsSection title={t('settingsPage.photo.title')} description={t('settingsPage.photo.description')}>
       <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 overflow-hidden">
         {PREVIEW_SIZE_OPTIONS.map(({ value, labelKey }, idx) => (
           <button
             key={value}
-            onClick={() => mutation.mutate({ photo_preview_size: value }, { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.photo.settingSaved') }) })}
+            onClick={() =>
+              mutation.mutate(
+                { photo_preview_size: value },
+                { onSuccess: () => addToast({ type: 'success', title: t('settingsPage.photo.settingSaved') }) },
+              )
+            }
             disabled={isLoading || mutation.isPending}
             className={`px-4 py-1.5 text-sm font-medium whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
               idx > 0 ? 'border-l border-neutral-200 dark:border-neutral-700' : ''
@@ -466,9 +517,7 @@ export function PhotoPreviewSection() {
             <div className="relative h-6 flex items-center mb-1">
               <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-px bg-neutral-300 dark:bg-neutral-600" />
               {Array.from({ length: currentFrames }, (_, i) => {
-                const pct = currentFrames >= 4
-                  ? (i / (currentFrames - 1)) * 100
-                  : ((i + 1) / (currentFrames + 1)) * 100
+                const pct = currentFrames >= 4 ? (i / (currentFrames - 1)) * 100 : ((i + 1) / (currentFrames + 1)) * 100
                 return (
                   <div
                     key={i}
@@ -508,9 +557,19 @@ export function PhotoPreviewSection() {
       {isAdmin && (
         <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800/60 space-y-3">
           {[
-            { label: t('settingsPage.photo.recomputePreviews'), onClick: handleRecompute, desc: t('settingsPage.photo.recomputePreviewsDescription') },
+            {
+              label: t('settingsPage.photo.recomputePreviews'),
+              onClick: handleRecompute,
+              desc: t('settingsPage.photo.recomputePreviewsDescription'),
+            },
             ...(photoEmbeddingsAvailable
-              ? [{ label: t('settingsPage.photo.recomputeEmbeddings'), onClick: handleRecomputeEmbeddings, desc: t('settingsPage.photo.recomputeEmbeddingsDescription') }]
+              ? [
+                  {
+                    label: t('settingsPage.photo.recomputeEmbeddings'),
+                    onClick: handleRecomputeEmbeddings,
+                    desc: t('settingsPage.photo.recomputeEmbeddingsDescription'),
+                  },
+                ]
               : []),
           ].map(({ label, onClick, desc }) => (
             <div key={label} className="flex items-center gap-3">
@@ -530,22 +589,17 @@ export function PhotoPreviewSection() {
   )
 }
 
-
 // -----------------------------------------------------------------------
 // Geocoding Fallback Section (external reverse-geocoding)
 // -----------------------------------------------------------------------
 
-const GEOCODE_PROVIDER_OPTIONS = [
-  { value: 'off' },
-  { value: 'nominatim' },
-  { value: 'photon' },
-] as const
+const GEOCODE_PROVIDER_OPTIONS = [{ value: 'off' }, { value: 'nominatim' }, { value: 'photon' }] as const
 
-type GeocodeProvider = typeof GEOCODE_PROVIDER_OPTIONS[number]['value']
+type GeocodeProvider = (typeof GEOCODE_PROVIDER_OPTIONS)[number]['value']
 
 const GEOCODE_PLACEHOLDERS: Record<Exclude<GeocodeProvider, 'off'>, string> = {
   nominatim: 'https://nominatim.openstreetmap.org',
-  photon:    'https://photon.komoot.io',
+  photon: 'https://photon.komoot.io',
 }
 
 function GeocodingFallbackSection() {
@@ -617,15 +671,8 @@ function GeocodingFallbackSection() {
   const showDetails = provider !== 'off'
 
   return (
-    <SettingsSection
-      title={t('settingsPage.geocoding.title')}
-      description={t('settingsPage.geocoding.description')}
-    >
-      {isError && (
-        <p className="text-sm text-red-500 dark:text-red-400">
-          {t('settingsPage.geocoding.loadFailed')}
-        </p>
-      )}
+    <SettingsSection title={t('settingsPage.geocoding.title')} description={t('settingsPage.geocoding.description')}>
+      {isError && <p className="text-sm text-red-500 dark:text-red-400">{t('settingsPage.geocoding.loadFailed')}</p>}
 
       <div>
         <label
@@ -642,7 +689,9 @@ function GeocodingFallbackSection() {
           className="w-64 px-3 py-1.5 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {GEOCODE_PROVIDER_OPTIONS.map(opt => (
-            <option key={opt.value} value={opt.value}>{t(`settingsPage.geocoding.providers.${opt.value}`)}</option>
+            <option key={opt.value} value={opt.value}>
+              {t(`settingsPage.geocoding.providers.${opt.value}`)}
+            </option>
           ))}
         </select>
       </div>
@@ -682,9 +731,7 @@ function GeocodingFallbackSection() {
               }}
               className="block w-full max-w-md text-sm bg-neutral-50 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-1.5 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
             />
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">
-              {t('settingsPage.geocoding.urlHelp')}
-            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1">{t('settingsPage.geocoding.urlHelp')}</p>
           </div>
 
           {/* Timeout */}
@@ -727,8 +774,7 @@ function GeocodingFallbackSection() {
           <div className="text-xs text-neutral-500 dark:text-neutral-400 space-y-1">
             <p>{t(`settingsPage.geocoding.notes.${provider}`)}</p>
             <p>
-              {t('settingsPage.geocoding.attribution')}{' '}
-              {t(`settingsPage.geocoding.services.${provider}`)}
+              {t('settingsPage.geocoding.attribution')} {t(`settingsPage.geocoding.services.${provider}`)}
             </p>
           </div>
         </div>
@@ -794,9 +840,7 @@ function GeocodingBackfillBlock() {
     enabled: activeJobId !== null,
   })
 
-  const trackedJob = activeJobId
-    ? jobsQuery.data?.jobs.find(j => j.id === activeJobId)
-    : undefined
+  const trackedJob = activeJobId ? jobsQuery.data?.jobs.find(j => j.id === activeJobId) : undefined
 
   // When the tracked job completes, clear state + invalidate caches that
   // now show stale city data. Toast type differentiates three outcomes:
@@ -859,21 +903,18 @@ function GeocodingBackfillBlock() {
       // bar by 100-300ms on every click, which feels sluggish in the common case.
       // The seed is harmless: identical shape, same job_id, so the server's view
       // overwrites it cleanly without UI churn.
-      queryClient.setQueryData<{ jobs: unknown[]; pending_enrichments: number } | undefined>(
-        ['active-jobs'],
-        (prev) => {
-          const seed = {
-            id: job_id,
-            job_type: 'geocoding_backfill',
-            status: 'running' as const,
-            progress_current: 0,
-            progress_total: total,
-            started_at: new Date().toISOString(),
-          }
-          if (!prev) return { jobs: [seed], pending_enrichments: 0 }
-          return { ...prev, jobs: [...(prev.jobs as unknown[]), seed] }
-        },
-      )
+      queryClient.setQueryData<{ jobs: unknown[]; pending_enrichments: number } | undefined>(['active-jobs'], prev => {
+        const seed = {
+          id: job_id,
+          job_type: 'geocoding_backfill',
+          status: 'running' as const,
+          progress_current: 0,
+          progress_total: total,
+          started_at: new Date().toISOString(),
+        }
+        if (!prev) return { jobs: [seed], pending_enrichments: 0 }
+        return { ...prev, jobs: [...(prev.jobs as unknown[]), seed] }
+      })
     } catch (err) {
       // Structured error_code discriminates user-recoverable conditions from
       // genuine failures. The backend guarantees well-known codes via
@@ -935,9 +976,7 @@ function GeocodingBackfillBlock() {
       </div>
 
       <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-sm tabular-nums text-neutral-700 dark:text-neutral-300">
-          {gapLabel}
-        </span>
+        <span className="text-sm tabular-nums text-neutral-700 dark:text-neutral-300">{gapLabel}</span>
         <button
           type="button"
           onClick={handleStart}
@@ -978,27 +1017,28 @@ export default function SettingsPage() {
   const rawTab = searchParams.get('tab')
   const activeTab: SettingsTab = VALID_TABS.has(rawTab as SettingsTab) ? (rawTab as SettingsTab) : 'general'
 
-  const setActiveTab = useCallback((tab: SettingsTab) => {
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      if (tab === 'general') next.delete('tab')
-      else next.set('tab', tab)
-      return next
-    }, { replace: true })
-  }, [setSearchParams])
+  const setActiveTab = useCallback(
+    (tab: SettingsTab) => {
+      setSearchParams(
+        prev => {
+          const next = new URLSearchParams(prev)
+          if (tab === 'general') next.delete('tab')
+          else next.set('tab', tab)
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ['shadow-fs-settings'],
     queryFn: getShadowFSSettings,
   })
-  const fullMapAdminConfigured = [
-    'dem_correction',
-    'offline_map',
-    'osm_import',
-    'coverage',
-    'routing_tiles',
-  ].some(key => featureConfigured(capabilities, key))
-
+  const fullMapAdminConfigured = ['dem_correction', 'offline_map', 'osm_import', 'coverage', 'routing_tiles'].some(
+    key => featureConfigured(capabilities, key),
+  )
 
   const toggleMutation = useMutation({
     mutationFn: (enabled: boolean) => updateShadowFSSettings({ hotfolder_enabled: enabled }),
@@ -1011,9 +1051,7 @@ export default function SettingsPage() {
 
   const handleTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!tabListRef.current) return
-    const tabs = Array.from(
-      tabListRef.current.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-    )
+    const tabs = Array.from(tabListRef.current.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
     const currentIndex = tabs.findIndex(t => t === document.activeElement)
     let nextIndex: number
 
@@ -1050,31 +1088,33 @@ export default function SettingsPage() {
         onKeyDown={handleTabKeyDown}
       >
         {[
-          { id: 'general' as const,  label: t('settingsPage.tabs.general'), show: true },
-          { id: 'import' as const,   label: t('settingsPage.tabs.import'), show: true },
-          { id: 'karte' as const,    label: t('settingsPage.tabs.map'), show: true },
-          { id: 'konto' as const,    label: t('settingsPage.tabs.account'), show: true },
+          { id: 'general' as const, label: t('settingsPage.tabs.general'), show: true },
+          { id: 'import' as const, label: t('settingsPage.tabs.import'), show: true },
+          { id: 'karte' as const, label: t('settingsPage.tabs.map'), show: true },
+          { id: 'konto' as const, label: t('settingsPage.tabs.account'), show: true },
           { id: 'analysen' as const, label: t('settingsPage.tabs.analysis'), show: true },
-          { id: 'ai' as const,       label: t('settingsPage.tabs.ai'), show: true },
-          { id: 'admin' as const,    label: t('settingsPage.tabs.admin'), show: isAdmin },
-        ].filter(tab => tab.show).map(tab => (
-          <button
-            key={tab.id}
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            aria-controls={`settings-panel-${tab.id}`}
-            id={`settings-tab-${tab.id}`}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-1.5 rounded-md text-sm font-medium cursor-pointer transition-colors ${
-              activeTab === tab.id
-                ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
-                : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+          { id: 'ai' as const, label: t('settingsPage.tabs.ai'), show: true },
+          { id: 'admin' as const, label: t('settingsPage.tabs.admin'), show: isAdmin },
+        ]
+          .filter(tab => tab.show)
+          .map(tab => (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls={`settings-panel-${tab.id}`}
+              id={`settings-tab-${tab.id}`}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-4 py-1.5 rounded-md text-sm font-medium cursor-pointer transition-colors ${
+                activeTab === tab.id
+                  ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
+                  : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
       </div>
 
       {activeTab === 'konto' && (
@@ -1106,148 +1146,152 @@ export default function SettingsPage() {
       )}
 
       {activeTab === 'general' && (
-      <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className="space-y-8">
-      <div className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 px-4 py-3 text-sm text-neutral-600 dark:text-neutral-400">
-        {t('settingsPage.general.workshopHintPrefix')}{' '}
-        <Link to="/workshop" className="text-accent-DEFAULT hover:text-accent-600 font-medium">{t('settingsPage.general.workshopLink')}</Link>.
-      </div>
+        <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" className="space-y-8">
+          <div className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 border border-neutral-200 dark:border-neutral-700 px-4 py-3 text-sm text-neutral-600 dark:text-neutral-400">
+            {t('settingsPage.general.workshopHintPrefix')}{' '}
+            <Link to="/workshop" className="text-accent-DEFAULT hover:text-accent-600 font-medium">
+              {t('settingsPage.general.workshopLink')}
+            </Link>
+            .
+          </div>
 
-      {/* Erscheinungsbild */}
-      <SettingsSection title={t('settingsPage.general.appearanceTitle')} description={t('settingsPage.general.appearanceDescription')}>
-        <div className="flex flex-wrap items-center gap-3">
-          <ColorPicker
-            value={accent.shade500}
-            onChange={hex => setAccent(deriveAccentEntry(hex))}
-          />
-          {accent.shade500.toLowerCase() !== DEFAULT_ACCENT_COLOR.toLowerCase() && (
-            <button
-              onClick={() => setAccent(ACCENT_PALETTE[0])}
-              className="rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+          {/* Erscheinungsbild */}
+          <SettingsSection
+            title={t('settingsPage.general.appearanceTitle')}
+            description={t('settingsPage.general.appearanceDescription')}
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <ColorPicker value={accent.shade500} onChange={hex => setAccent(deriveAccentEntry(hex))} />
+              {accent.shade500.toLowerCase() !== DEFAULT_ACCENT_COLOR.toLowerCase() && (
+                <button
+                  onClick={() => setAccent(ACCENT_PALETTE[0])}
+                  className="rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-sm text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+                >
+                  {t('settingsPage.general.resetAccent')}
+                </button>
+              )}
+            </div>
+          </SettingsSection>
+
+          <PhotoPreviewSection />
+
+          {/* Wetterdaten */}
+          <WeatherSettings />
+
+          {/* Sportarten */}
+          <SportSettingsSection />
+
+          {/* Automation */}
+          <SettingsSection
+            title={t('settingsPage.general.automationTitle')}
+            description={t('settingsPage.general.automationDescription')}
+          >
+            <Link
+              to="/settings/rules"
+              className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
             >
-              {t('settingsPage.general.resetAccent')}
-            </button>
-          )}
+              {t('settingsPage.general.automationRules')}
+            </Link>
+          </SettingsSection>
+
+          {/* Privacy */}
+          <SettingsSection
+            title={t('settingsPage.general.privacyTitle')}
+            description={t('settingsPage.general.privacyDescription')}
+          >
+            <Link
+              to="/settings/privacy"
+              className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
+            >
+              {t('settingsPage.general.managePrivateZones')}
+            </Link>
+          </SettingsSection>
         </div>
-      </SettingsSection>
-
-      <PhotoPreviewSection />
-
-      {/* Wetterdaten */}
-      <WeatherSettings />
-
-      {/* Sportarten */}
-      <SportSettingsSection />
-
-      {/* Automation */}
-      <SettingsSection title={t('settingsPage.general.automationTitle')} description={t('settingsPage.general.automationDescription')}>
-        <Link
-          to="/settings/rules"
-          className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
-        >
-          {t('settingsPage.general.automationRules')}
-        </Link>
-      </SettingsSection>
-
-      {/* Privacy */}
-      <SettingsSection title={t('settingsPage.general.privacyTitle')} description={t('settingsPage.general.privacyDescription')}>
-        <Link
-          to="/settings/privacy"
-          className="inline-block px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
-        >
-          {t('settingsPage.general.managePrivateZones')}
-        </Link>
-      </SettingsSection>
-
-      </div>
       )}
 
       {activeTab === 'import' && (
-      <div role="tabpanel" id="settings-panel-import" aria-labelledby="settings-tab-import" className="space-y-8">
+        <div role="tabpanel" id="settings-panel-import" aria-labelledby="settings-tab-import" className="space-y-8">
+          {/* Hotfolder */}
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+                  {t('settingsPage.import.hotfolderTitle')}
+                </h2>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+                  {t('settingsPage.import.hotfolderDescription')}
+                </p>
+              </div>
 
-      {/* Hotfolder */}
-      <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
-        <div className="flex items-start justify-between">
-          <div>
-            <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('settingsPage.import.hotfolderTitle')}</h2>
-            <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-              {t('settingsPage.import.hotfolderDescription')}
-            </p>
-          </div>
+              <Toggle
+                checked={!!settings?.hotfolder_enabled}
+                onChange={() => toggleMutation.mutate(!settings?.hotfolder_enabled)}
+                disabled={isLoading || toggleMutation.isPending}
+                aria-label={t('settingsPage.import.hotfolderToggle')}
+              />
+            </div>
 
-          <Toggle
-            checked={!!settings?.hotfolder_enabled}
-            onChange={() => toggleMutation.mutate(!settings?.hotfolder_enabled)}
-            disabled={isLoading || toggleMutation.isPending}
-            aria-label={t('settingsPage.import.hotfolderToggle')}
-          />
+            {isLoading ? (
+              <p className="text-sm text-neutral-400">{t('settingsPage.loading')}</p>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.pathLabel')}</span>
+                  <span className="font-mono text-neutral-800 dark:text-neutral-200 bg-neutral-50 dark:bg-neutral-800 px-2 py-1 rounded">
+                    {settings?.hotfolder_path || t('settingsPage.import.notConfigured')}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.statusLabel')}</span>
+                  {settings?.hotfolder_enabled ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                      <span className="text-emerald-600 dark:text-emerald-400">{t('settingsPage.import.active')}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-neutral-400" />
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        {t('settingsPage.import.inactive')}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* File storage */}
+          <FileSchemaSettings />
+
+          {/* Import settings */}
+          <ImportSettingsSection />
         </div>
-
-        {isLoading ? (
-          <p className="text-sm text-neutral-400">{t('settingsPage.loading')}</p>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.pathLabel')}</span>
-              <span className="font-mono text-neutral-800 dark:text-neutral-200 bg-neutral-50 dark:bg-neutral-800 px-2 py-1 rounded">
-                {settings?.hotfolder_path || t('settingsPage.import.notConfigured')}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.statusLabel')}</span>
-              {settings?.hotfolder_enabled ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span className="text-emerald-600 dark:text-emerald-400">{t('settingsPage.import.active')}</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-neutral-400" />
-                  <span className="text-neutral-500 dark:text-neutral-400">{t('settingsPage.import.inactive')}</span>
-                </span>
-              )}
-            </div>
-          </>
-        )}
-
-      </section>
-
-      {/* File storage */}
-      <FileSchemaSettings />
-
-      {/* Import settings */}
-      <ImportSettingsSection />
-
-      </div>
       )}
 
       {activeTab === 'karte' && (
-      <div role="tabpanel" id="settings-panel-karte" aria-labelledby="settings-tab-karte" className="space-y-8">
+        <div role="tabpanel" id="settings-panel-karte" aria-labelledby="settings-tab-karte" className="space-y-8">
+          {/* Map settings */}
+          <HeatmapSettingsSection />
 
-      {/* Map settings */}
-      <HeatmapSettingsSection />
+          {/* Reverse-geocoding fallback (external service) */}
+          <GeocodingFallbackSection />
 
-      {/* Reverse-geocoding fallback (external service) */}
-      <GeocodingFallbackSection />
+          {/* Custom map layers (all users) */}
+          <UserCustomLayersSection />
 
-      {/* Custom map layers (all users) */}
-      <UserCustomLayersSection />
-
-      {/* Admin hint: DEM, offline maps, OSM now live under Admin -> Maps & Tiles */}
-      {isAdmin && fullMapAdminConfigured && (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('settingsPage.map.adminHintPrefix')}{' '}
-          <Link
-            to="/settings?tab=admin&section=maps"
-            className="text-accent-DEFAULT hover:underline"
-          >
-            {t('settingsPage.map.adminHintLink')}
-          </Link>
-          .
-        </p>
-      )}
-
-      </div>
+          {/* Admin hint: DEM, offline maps, OSM now live under Admin -> Maps & Tiles */}
+          {isAdmin && fullMapAdminConfigured && (
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              {t('settingsPage.map.adminHintPrefix')}{' '}
+              <Link to="/settings?tab=admin&section=maps" className="text-accent-DEFAULT hover:underline">
+                {t('settingsPage.map.adminHintLink')}
+              </Link>
+              .
+            </p>
+          )}
+        </div>
       )}
     </div>
   )
@@ -1271,41 +1315,49 @@ function SportSettingsSection() {
 
   const existingSportTypes = useMemo<Set<string>>(() => {
     if (!statsData) return new Set()
-    return new Set(statsData.map((s) => s.sport_type))
+    return new Set(statsData.map(s => s.sport_type))
   }, [statsData])
 
   const categoryGroups = useMemo(() => {
-    return CATEGORIES.map((cat) => {
-      let sports = SPORT_DEFS.filter((s) => s.categoryKey === cat.key)
+    return CATEGORIES.map(cat => {
+      let sports = SPORT_DEFS.filter(s => s.categoryKey === cat.key)
       if (hideUnused && statsData) {
-        sports = sports.filter((s) => existingSportTypes.has(s.sportType))
+        sports = sports.filter(s => existingSportTypes.has(s.sportType))
       }
       return { cat, sports }
-    }).filter((g) => g.sports.length > 0)
+    }).filter(g => g.sports.length > 0)
   }, [hideUnused, statsData, existingSportTypes])
 
   const hasCustomColors = Object.keys(customColors).length > 0
 
   // Set preview color for a sport
   function previewSport(sportType: string, hex: string) {
-    setPendingColors((prev) => ({ ...prev, [sportType]: hex }))
+    setPendingColors(prev => ({ ...prev, [sportType]: hex }))
   }
 
   // Confirm preview and persist it
   function confirmSport(sportType: string, hex: string) {
     setSportColor(sportType, hex)
-    setPendingColors((prev) => { const n = { ...prev }; delete n[sportType]; return n })
+    setPendingColors(prev => {
+      const n = { ...prev }
+      delete n[sportType]
+      return n
+    })
   }
 
   // Discard preview and reset picker to the original value
   function cancelSport(sportType: string) {
-    setPendingColors((prev) => { const n = { ...prev }; delete n[sportType]; return n })
+    setPendingColors(prev => {
+      const n = { ...prev }
+      delete n[sportType]
+      return n
+    })
   }
 
   // Preview category color: all sports in the category at once
   function previewCategory(catKey: string, hex: string) {
-    const sports = SPORT_DEFS.filter((s) => s.categoryKey === catKey)
-    setPendingColors((prev) => {
+    const sports = SPORT_DEFS.filter(s => s.categoryKey === catKey)
+    setPendingColors(prev => {
       const n = { ...prev }
       for (const s of sports) n[s.sportType] = hex
       return n
@@ -1313,9 +1365,9 @@ function SportSettingsSection() {
   }
 
   function confirmCategory(catKey: string, hex: string) {
-    const sports = SPORT_DEFS.filter((s) => s.categoryKey === catKey)
+    const sports = SPORT_DEFS.filter(s => s.categoryKey === catKey)
     for (const s of sports) setSportColor(s.sportType, hex)
-    setPendingColors((prev) => {
+    setPendingColors(prev => {
       const n = { ...prev }
       for (const s of sports) delete n[s.sportType]
       return n
@@ -1323,8 +1375,8 @@ function SportSettingsSection() {
   }
 
   function cancelCategory(catKey: string) {
-    const sports = SPORT_DEFS.filter((s) => s.categoryKey === catKey)
-    setPendingColors((prev) => {
+    const sports = SPORT_DEFS.filter(s => s.categoryKey === catKey)
+    setPendingColors(prev => {
       const n = { ...prev }
       for (const s of sports) delete n[s.sportType]
       return n
@@ -1336,17 +1388,21 @@ function SportSettingsSection() {
       {/* Header — always visible, toggles the color list */}
       <button
         type="button"
-        onClick={() => setColorsOpen((o) => !o)}
+        onClick={() => setColorsOpen(o => !o)}
         className="w-full flex items-center justify-between px-6 py-4 text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer transition-colors"
       >
         <div>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('settingsPage.sports.title')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {t('settingsPage.sports.title')}
+          </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
             {t('settingsPage.sports.description')}
           </p>
         </div>
         {/* Chevron */}
-        <ChevronDown className={`w-5 h-5 text-neutral-400 flex-shrink-0 transition-transform duration-200 ${colorsOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown
+          className={`w-5 h-5 text-neutral-400 flex-shrink-0 transition-transform duration-200 ${colorsOpen ? 'rotate-180' : ''}`}
+        />
       </button>
 
       {/* Expanded content */}
@@ -1357,7 +1413,7 @@ function SportSettingsSection() {
             <input
               type="checkbox"
               checked={hideUnused}
-              onChange={(e) => setHideUnused(e.target.checked)}
+              onChange={e => setHideUnused(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-neutral-300 dark:border-neutral-600 accent-accent-DEFAULT cursor-pointer flex-shrink-0"
             />
             <div>
@@ -1380,9 +1436,10 @@ function SportSettingsSection() {
             {categoryGroups.map(({ cat, sports }) => {
               // Representative category color for the category picker:
               // first sport in the category (possibly with a pending preview)
-              const catPreviewColor = sports.length > 0
-                ? (pendingColors[sports[0].sportType] ?? getSportColor(sports[0].sportType))
-                : cat.color
+              const catPreviewColor =
+                sports.length > 0
+                  ? (pendingColors[sports[0].sportType] ?? getSportColor(sports[0].sportType))
+                  : cat.color
 
               return (
                 <div key={cat.key}>
@@ -1390,8 +1447,8 @@ function SportSettingsSection() {
                   <div className="flex items-center gap-2 mb-2">
                     <ColorPicker
                       value={catPreviewColor}
-                      onChange={(hex) => previewCategory(cat.key, hex)}
-                      onConfirm={(hex) => confirmCategory(cat.key, hex)}
+                      onChange={hex => previewCategory(cat.key, hex)}
+                      onConfirm={hex => confirmCategory(cat.key, hex)}
                       onCancel={() => cancelCategory(cat.key)}
                     />
                     <span className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
@@ -1404,7 +1461,7 @@ function SportSettingsSection() {
 
                   {/* Einzelne Sportarten */}
                   <div className="space-y-1.5 pl-2 border-l-2 border-neutral-100 dark:border-neutral-800">
-                    {sports.map((s) => {
+                    {sports.map(s => {
                       const displayColor = pendingColors[s.sportType] ?? getSportColor(s.sportType)
                       const isCustom = !!customColors[s.sportType]
                       const hasPending = s.sportType in pendingColors
@@ -1413,15 +1470,19 @@ function SportSettingsSection() {
                         <div key={s.sportType} className="flex items-center gap-3">
                           <ColorPicker
                             value={displayColor}
-                            onChange={(hex) => previewSport(s.sportType, hex)}
-                            onConfirm={(hex) => confirmSport(s.sportType, hex)}
+                            onChange={hex => previewSport(s.sportType, hex)}
+                            onConfirm={hex => confirmSport(s.sportType, hex)}
                             onCancel={() => cancelSport(s.sportType)}
                           />
-                          <span className={`flex-1 text-sm ${hasPending ? 'text-[color:var(--color-accent-DEFAULT,#F97316)]' : 'text-neutral-800 dark:text-neutral-200'}`}>
+                          <span
+                            className={`flex-1 text-sm ${hasPending ? 'text-[color:var(--color-accent-DEFAULT,#F97316)]' : 'text-neutral-800 dark:text-neutral-200'}`}
+                          >
                             {localizeString(s.labels)}
-                            {hasPending && <span className="text-xs ml-1 opacity-70">{t('settingsPage.sports.previewSuffix')}</span>}
+                            {hasPending && (
+                              <span className="text-xs ml-1 opacity-70">{t('settingsPage.sports.previewSuffix')}</span>
+                            )}
                           </span>
-                          {(isCustom && !hasPending) && (
+                          {isCustom && !hasPending && (
                             <button
                               onClick={() => resetSportColor(s.sportType)}
                               className="text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors cursor-pointer"
@@ -1452,7 +1513,6 @@ function SportSettingsSection() {
   )
 }
 
-
 function HeatmapSettingsSection() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
@@ -1469,7 +1529,9 @@ function HeatmapSettingsSection() {
         const p = JSON.parse(s) as { defaultBaseStyle?: string }
         if (p.defaultBaseStyle) return p.defaultBaseStyle
       }
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     return 'osm'
   })
 
@@ -1489,7 +1551,9 @@ function HeatmapSettingsSection() {
     try {
       const stored = JSON.parse(localStorage.getItem('skadia-map-defaults') || '{}') as Record<string, unknown>
       localStorage.setItem('skadia-map-defaults', JSON.stringify({ ...stored, defaultBaseStyle: fallback }))
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }, [baseLayers, defaultBaseStyle])
 
   const { data: heatmapSettings } = useQuery({
@@ -1541,7 +1605,6 @@ function HeatmapSettingsSection() {
 
   return (
     <SettingsSection title={t('settingsPage.map.title')} description={t('settingsPage.map.description')}>
-
       {/* Default map style */}
       <div>
         <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 block mb-1">
@@ -1558,88 +1621,102 @@ function HeatmapSettingsSection() {
             try {
               const stored = JSON.parse(localStorage.getItem('skadia-map-defaults') || '{}') as Record<string, unknown>
               localStorage.setItem('skadia-map-defaults', JSON.stringify({ ...stored, defaultBaseStyle: val }))
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           }}
           className="w-48 px-3 py-1.5 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
         >
           {baseLayers.map(l => (
-            <option key={l.key} value={l.key}>{l.name}</option>
-          ))}
-          {disabledLayers.filter(d => d.layer.role === 'base').map(({ layer, missingCapability }) => (
-            <option key={layer.key} value={layer.key} disabled>
-              {t('settingsPage.map.missingCapability', { name: layer.name, capability: missingCapability })}
+            <option key={l.key} value={l.key}>
+              {l.name}
             </option>
           ))}
+          {disabledLayers
+            .filter(d => d.layer.role === 'base')
+            .map(({ layer, missingCapability }) => (
+              <option key={layer.key} value={layer.key} disabled>
+                {t('settingsPage.map.missingCapability', { name: layer.name, capability: missingCapability })}
+              </option>
+            ))}
         </select>
       </div>
 
       {/* ── Heatmap & Terra Incognita ── */}
       <div className="border-t border-neutral-200 dark:border-neutral-700 pt-5 space-y-5">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('settingsPage.map.heatmapTerra')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+          {t('settingsPage.map.heatmapTerra')}
+        </h3>
 
         <div>
           <div className="flex items-center justify-between mb-2">
-          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {t('settingsPage.map.terraRadius')}
-          </label>
-          <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentRadius)}</span>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('settingsPage.map.terraRadius')}
+            </label>
+            <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentRadius)}</span>
+          </div>
+          <input
+            type="range"
+            min={100}
+            max={10000}
+            step={50}
+            value={currentRadius}
+            onChange={e => setLocalRadius(Number(e.target.value))}
+            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
+          />
+          <div className="flex justify-between text-xs text-neutral-400 mt-1">
+            <span>
+              {fmtDistance(100)} ({t('settingsPage.map.radiusMinHint')})
+            </span>
+            <span>
+              {fmtDistance(10000)} ({t('settingsPage.map.radiusMaxHint')})
+            </span>
+          </div>
+          <p className="text-xs text-neutral-400 mt-2">{t('settingsPage.map.radiusDescription')}</p>
+          {radiusDirty && (
+            <button
+              onClick={() => radiusMut.mutate(currentRadius)}
+              disabled={radiusMut.isPending}
+              className="mt-3 px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              {radiusMut.isPending ? t('settingsPage.saving') : t('settingsPage.map.saveRadius')}
+            </button>
+          )}
         </div>
-        <input
-          type="range"
-          min={100}
-          max={10000}
-          step={50}
-          value={currentRadius}
-          onChange={(e) => setLocalRadius(Number(e.target.value))}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{fmtDistance(100)} ({t('settingsPage.map.radiusMinHint')})</span>
-          <span>{fmtDistance(10000)} ({t('settingsPage.map.radiusMaxHint')})</span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-2">
-          {t('settingsPage.map.radiusDescription')}
-        </p>
-        {radiusDirty && (
-          <button
-            onClick={() => radiusMut.mutate(currentRadius)}
-            disabled={radiusMut.isPending}
-            className="mt-3 px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            {radiusMut.isPending ? t('settingsPage.saving') : t('settingsPage.map.saveRadius')}
-          </button>
-        )}
-      </div>
 
         <div className="mt-4">
           <div className="flex items-center justify-between mb-2">
-          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {t('settingsPage.map.samplingInterval')}
-          </label>
-          <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentInterval)}</span>
-        </div>
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={5}
-          value={currentInterval}
-          onChange={(e) => setLocalInterval(Number(e.target.value))}
-          className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
-        />
-        <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{fmtDistance(10)} ({t('settingsPage.map.intervalMinHint')})</span>
-          <span>{fmtDistance(100)} ({t('settingsPage.map.intervalMaxHint')})</span>
-        </div>
-        <p className="text-xs text-neutral-400 mt-2">
-          {t('settingsPage.map.intervalDescription')}
-        </p>
+            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {t('settingsPage.map.samplingInterval')}
+            </label>
+            <span className="text-sm text-neutral-500 tabular-nums">{fmtDistance(currentInterval)}</span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={100}
+            step={5}
+            value={currentInterval}
+            onChange={e => setLocalInterval(Number(e.target.value))}
+            className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
+          />
+          <div className="flex justify-between text-xs text-neutral-400 mt-1">
+            <span>
+              {fmtDistance(10)} ({t('settingsPage.map.intervalMinHint')})
+            </span>
+            <span>
+              {fmtDistance(100)} ({t('settingsPage.map.intervalMaxHint')})
+            </span>
+          </div>
+          <p className="text-xs text-neutral-400 mt-2">{t('settingsPage.map.intervalDescription')}</p>
         </div>
       </div>
 
       {/* ── Teleportation gaps ── */}
       <div className="border-t border-neutral-200 dark:border-neutral-700 pt-5">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-3">{t('settingsPage.map.teleportGaps')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-3">
+          {t('settingsPage.map.teleportGaps')}
+        </h3>
         <div className="flex items-center justify-between mb-1">
           <p className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
             {t('settingsPage.map.hideTeleportGaps')}
@@ -1654,16 +1731,14 @@ function HeatmapSettingsSection() {
             aria-label={t('settingsPage.map.hideTeleportGaps')}
           />
         </div>
-        <p className="text-xs text-neutral-400 mb-4">
-          {t('settingsPage.map.teleportDescription')}
-        </p>
+        <p className="text-xs text-neutral-400 mb-4">{t('settingsPage.map.teleportDescription')}</p>
 
         <div className="space-y-2 mb-4">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
               checked={currentFilterMap}
-              onChange={(e) => setLocalFilterMap(e.target.checked)}
+              onChange={e => setLocalFilterMap(e.target.checked)}
               className="h-4 w-4 rounded accent-accent-DEFAULT cursor-pointer"
             />
             <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('settingsPage.map.mapTracks')}</span>
@@ -1672,10 +1747,12 @@ function HeatmapSettingsSection() {
             <input
               type="checkbox"
               checked={currentFilterActivity}
-              onChange={(e) => setLocalFilterActivity(e.target.checked)}
+              onChange={e => setLocalFilterActivity(e.target.checked)}
               className="h-4 w-4 rounded accent-accent-DEFAULT cursor-pointer"
             />
-            <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('settingsPage.map.activityDetailView')}</span>
+            <span className="text-sm text-neutral-700 dark:text-neutral-300">
+              {t('settingsPage.map.activityDetailView')}
+            </span>
           </label>
         </div>
 
@@ -1692,7 +1769,7 @@ function HeatmapSettingsSection() {
             max={10000}
             step={100}
             value={currentThreshold}
-            onChange={(e) => setLocalThreshold(Number(e.target.value))}
+            onChange={e => setLocalThreshold(Number(e.target.value))}
             className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT cursor-pointer"
           />
           <div className="flex justify-between text-xs text-neutral-400 mt-1">
@@ -1704,12 +1781,14 @@ function HeatmapSettingsSection() {
 
       {isDirty && (
         <button
-          onClick={() => updateHeatmapMut.mutate({
-            sampling_interval_m: currentInterval,
-            teleport_threshold_m: currentThreshold,
-            teleport_filter_map: currentFilterMap,
-            teleport_filter_activity: currentFilterActivity,
-          })}
+          onClick={() =>
+            updateHeatmapMut.mutate({
+              sampling_interval_m: currentInterval,
+              teleport_threshold_m: currentThreshold,
+              teleport_filter_map: currentFilterMap,
+              teleport_filter_activity: currentFilterActivity,
+            })
+          }
           disabled={updateHeatmapMut.isPending}
           className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
@@ -1719,7 +1798,8 @@ function HeatmapSettingsSection() {
 
       {updateHeatmapMut.isError && (
         <p className="text-sm text-rose-500">
-          {t('settingsPage.errorPrefix')} {updateHeatmapMut.error instanceof Error ? updateHeatmapMut.error.message : t('settingsPage.unknownError')}
+          {t('settingsPage.errorPrefix')}{' '}
+          {updateHeatmapMut.error instanceof Error ? updateHeatmapMut.error.message : t('settingsPage.unknownError')}
         </p>
       )}
     </SettingsSection>
@@ -1748,11 +1828,19 @@ function ImportSettingsSection() {
     try {
       const result = await backfillPhash()
       if (result.status === 'already_running') {
-        addToast({ type: 'info', title: t('settingsPage.import.phashAlreadyRunning'), message: t('settingsPage.import.progressInHeader') })
+        addToast({
+          type: 'info',
+          title: t('settingsPage.import.phashAlreadyRunning'),
+          message: t('settingsPage.import.progressInHeader'),
+        })
       } else if ((result.queued ?? 0) === 0) {
         addToast({ type: 'success', title: t('settingsPage.import.allPhotosHavePhash') })
       } else {
-        addToast({ type: 'info', title: t('settingsPage.import.phashBackfillStarted'), message: t('settingsPage.import.phashBackfillQueued', { count: result.queued }) })
+        addToast({
+          type: 'info',
+          title: t('settingsPage.import.phashBackfillStarted'),
+          message: t('settingsPage.import.phashBackfillQueued', { count: result.queued }),
+        })
       }
     } catch {
       addToast({ type: 'error', title: t('settingsPage.import.phashBackfillFailed'), duration: 0 })
@@ -1763,7 +1851,11 @@ function ImportSettingsSection() {
 
   const { settings: enrichSettings, mutation: enrichMut } = useEnrichmentSettings()
 
-  const s: ImportSettings = settings ?? { conflict_strategy: 'enrich_missing', gps_duplicate_threshold: 75, fusion_time_window_min: 30 }
+  const s: ImportSettings = settings ?? {
+    conflict_strategy: 'enrich_missing',
+    gps_duplicate_threshold: 75,
+    fusion_time_window_min: 30,
+  }
   const hausdorff = enrichSettings?.route_duplicate_hausdorff_m ?? 100
   const lengthDiff = enrichSettings?.route_duplicate_length_diff_km ?? 0.5
   const phashBits = enrichSettings?.phash_threshold_bits ?? 3
@@ -1786,7 +1878,6 @@ function ImportSettingsSection() {
 
   return (
     <SettingsSection title={t('settingsPage.import.title')} className="space-y-5">
-
       {/* Konflikt-Strategie */}
       <div>
         <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -1798,12 +1889,12 @@ function ImportSettingsSection() {
           className="block w-full max-w-xs border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 text-sm bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100"
         >
           {settingsConflictStrategyOptions(t).map(option => (
-            <option key={option.value} value={option.value}>{option.label}</option>
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
           ))}
         </select>
-        <p className="text-xs text-neutral-400 mt-1">
-          {t('settingsPage.import.defaultDuplicateDescription')}
-        </p>
+        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.defaultDuplicateDescription')}</p>
       </div>
 
       {/* GPS-Duplikat-Schwellwert */}
@@ -1820,16 +1911,17 @@ function ImportSettingsSection() {
           value={localGpsDup}
           onChange={e => setLocalGpsDup(Number(e.target.value))}
           onPointerUp={() => mut.mutate({ ...s, gps_duplicate_threshold: localGpsDup })}
-          onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') mut.mutate({ ...s, gps_duplicate_threshold: localGpsDup }) }}
+          onKeyUp={e => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+              mut.mutate({ ...s, gps_duplicate_threshold: localGpsDup })
+          }}
           className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
         />
         <div className="flex justify-between text-xs text-neutral-400 mt-1">
           <span>{t('settingsPage.import.gpsThresholdMin')}</span>
           <span>{t('settingsPage.import.gpsThresholdMax')}</span>
         </div>
-        <p className="text-xs text-neutral-400 mt-1">
-          {t('settingsPage.import.gpsDuplicateDescription')}
-        </p>
+        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.gpsDuplicateDescription')}</p>
       </div>
 
       {/* Zeitfenster Fusionserkennung */}
@@ -1846,16 +1938,17 @@ function ImportSettingsSection() {
           value={localFusionMin}
           onChange={e => setLocalFusionMin(Number(e.target.value))}
           onPointerUp={() => mut.mutate({ ...s, fusion_time_window_min: localFusionMin })}
-          onKeyUp={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') mut.mutate({ ...s, fusion_time_window_min: localFusionMin }) }}
+          onKeyUp={e => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+              mut.mutate({ ...s, fusion_time_window_min: localFusionMin })
+          }}
           className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
         />
         <div className="flex justify-between text-xs text-neutral-400">
           <span>{t('settingsPage.import.fusionWindowMin')}</span>
           <span>{t('settingsPage.import.fusionWindowMax')}</span>
         </div>
-        <p className="text-xs text-neutral-400 mt-1">
-          {t('settingsPage.import.fusionTimeDescription')}
-        </p>
+        <p className="text-xs text-neutral-400 mt-1">{t('settingsPage.import.fusionTimeDescription')}</p>
       </div>
 
       {/* Routen-Duplikaterkennung */}
@@ -1863,9 +1956,7 @@ function ImportSettingsSection() {
         <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
           {t('settingsPage.import.routeDuplicateTitle')}
         </h3>
-        <p className="text-xs text-neutral-400">
-          {t('settingsPage.import.routeDuplicateDescription')}
-        </p>
+        <p className="text-xs text-neutral-400">{t('settingsPage.import.routeDuplicateDescription')}</p>
       </div>
 
       <div>
@@ -1885,17 +1976,19 @@ function ImportSettingsSection() {
           className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
         />
         <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{fmtDistance(10)} ({t('settingsPage.import.hausdorffMinHint')})</span>
-          <span>{fmtDistance(200)} ({t('settingsPage.import.hausdorffMaxHint')})</span>
+          <span>
+            {fmtDistance(10)} ({t('settingsPage.import.hausdorffMinHint')})
+          </span>
+          <span>
+            {fmtDistance(200)} ({t('settingsPage.import.hausdorffMaxHint')})
+          </span>
         </div>
       </div>
 
       <div>
         <div className="flex justify-between text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
           <span>{t('settingsPage.import.maxLengthDifference')}</span>
-          <span className="tabular-nums font-mono">
-            {fmtDistance(localLengthDiff * 1000)}
-          </span>
+          <span className="tabular-nums font-mono">{fmtDistance(localLengthDiff * 1000)}</span>
         </div>
         <input
           type="range"
@@ -1909,8 +2002,12 @@ function ImportSettingsSection() {
           className="w-full h-1.5 rounded-full appearance-none bg-neutral-200 dark:bg-neutral-700 accent-accent-DEFAULT"
         />
         <div className="flex justify-between text-xs text-neutral-400 mt-1">
-          <span>{fmtDistance(100)} ({t('settingsPage.import.lengthDiffMinHint')})</span>
-          <span>{fmtDistance(2000)} ({t('settingsPage.import.lengthDiffMaxHint')})</span>
+          <span>
+            {fmtDistance(100)} ({t('settingsPage.import.lengthDiffMinHint')})
+          </span>
+          <span>
+            {fmtDistance(2000)} ({t('settingsPage.import.lengthDiffMaxHint')})
+          </span>
         </div>
       </div>
 
@@ -1919,9 +2016,7 @@ function ImportSettingsSection() {
         <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
           {t('settingsPage.import.photoDuplicateTitle')}
         </h3>
-        <p className="text-xs text-neutral-400">
-          {t('settingsPage.import.photoDuplicateDescription')}
-        </p>
+        <p className="text-xs text-neutral-400">{t('settingsPage.import.photoDuplicateDescription')}</p>
       </div>
 
       <div>
@@ -1958,7 +2053,9 @@ function ImportSettingsSection() {
             >
               {phashBackfillPending ? t('settingsPage.import.starting') : t('settingsPage.import.recomputePhash')}
             </button>
-            <p className="text-xs text-neutral-400 dark:text-neutral-500">{t('settingsPage.import.phashBackfillDescription')}</p>
+            <p className="text-xs text-neutral-400 dark:text-neutral-500">
+              {t('settingsPage.import.phashBackfillDescription')}
+            </p>
           </div>
         </div>
       )}

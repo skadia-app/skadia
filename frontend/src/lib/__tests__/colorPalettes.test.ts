@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { interpolateHex, MISSING_COLOR, VIRIDIS_9, DIVERGING_TEMP_STOPS, HR_ZONE_BASE, POWER_ZONE_BASE, SPEED_ZONE_BASE } from '../colorPalettes'
+import {
+  interpolateHex,
+  MISSING_COLOR,
+  VIRIDIS_9,
+  DIVERGING_TEMP_STOPS,
+  HR_ZONE_BASE,
+  POWER_ZONE_BASE,
+  SPEED_ZONE_BASE,
+} from '../colorPalettes'
 
 describe('interpolateHex', () => {
   it('returns start at t=0', () => {

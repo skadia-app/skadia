@@ -20,9 +20,7 @@ vi.mock('@/components/sport/SportFilter', () => ({
       >
         Radfahren auswählen
       </button>
-      <span data-testid="sport-filter-value">
-        {value.sportTypes ? value.sportTypes.join(',') : 'all'}
-      </span>
+      <span data-testid="sport-filter-value">{value.sportTypes ? value.sportTypes.join(',') : 'all'}</span>
     </div>
   ),
 }))
@@ -36,10 +34,7 @@ vi.mock('../RangePresetBar', () => ({
     onChange: (range: { from: string; to: string }, preset: string) => void
   }) => (
     <div data-testid="range-preset-bar">
-      <button
-        data-testid="preset-1y"
-        onClick={() => onChange({ from: '2024-01-01', to: '2024-12-31' }, '1y')}
-      >
+      <button data-testid="preset-1y" onClick={() => onChange({ from: '2024-01-01', to: '2024-12-31' }, '1y')}>
         1 Jahr
       </button>
       <span data-testid="active-preset">{value}</span>
@@ -149,10 +144,7 @@ describe('expandSportSelection', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = expandSportSelection(['Rennrad'])
     expect(result).toEqual([])
-    expect(warnSpy).toHaveBeenCalledWith(
-      '[expandSportSelection] dropping unrecognised sport token:',
-      'Rennrad',
-    )
+    expect(warnSpy).toHaveBeenCalledWith('[expandSportSelection] dropping unrecognised sport token:', 'Rennrad')
     warnSpy.mockRestore()
   })
 

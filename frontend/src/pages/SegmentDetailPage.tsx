@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Lock, Map, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
 import { fetchSegment, recomputeSegment, publishSegment, deleteSegment, exportSegment } from '@/api/segments'
@@ -83,9 +83,8 @@ export default function SegmentDetailPage() {
   })
 
   const publishMut = useMutation({
-    mutationFn: (options?: { sourceActivityPublishConfirmed?: boolean }) => (
-      options ? publishSegment(id!, options) : publishSegment(id!)
-    ),
+    mutationFn: (options?: { sourceActivityPublishConfirmed?: boolean }) =>
+      options ? publishSegment(id!, options) : publishSegment(id!),
     onSuccess: () => {
       addToast({
         type: 'success',
@@ -95,7 +94,7 @@ export default function SegmentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['segment', id] })
       queryClient.invalidateQueries({ queryKey: ['segments'] })
     },
-    onError: (error) => {
+    onError: error => {
       if (isPublishPrivacyConfirmationError(error)) {
         openModal({
           title: t('segmentDetail.modals.privacyTitle'),
@@ -164,22 +163,24 @@ export default function SegmentDetailPage() {
     enabled: !!id,
   })
 
-  if (isLoading) return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentDetail.loading')}</div>
+  if (isLoading)
+    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('segmentDetail.loading')}</div>
   if (!segment) return <div className="p-6 text-neutral-400">{t('segmentDetail.notFound')}</div>
   const segmentPermissions = new Set(segment.effective_permissions ?? [])
   const canManageSegment = me?.user_id === segment.created_by || me?.is_admin
 
   // Build a minimal activity filter from the date range for SegmentActivityList
   const dateFilter: ActivityFilterState | undefined =
-    dateFrom || dateTo
-      ? { ...EMPTY_FILTERS, dateFrom: dateFrom ?? '', dateTo: dateTo ?? '' }
-      : undefined
+    dateFrom || dateTo ? { ...EMPTY_FILTERS, dateFrom: dateFrom ?? '', dateTo: dateTo ?? '' } : undefined
 
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <Link to="/segments" className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300">
+        <Link
+          to="/segments"
+          className="flex items-center gap-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+        >
           <ArrowLeft size={16} /> {t('navigation.segments')}
         </Link>
         <div className="flex items-center gap-2">
@@ -187,19 +188,24 @@ export default function SegmentDetailPage() {
           <DateRangePicker
             dateFrom={dateFrom ?? ''}
             dateTo={dateTo ?? ''}
-            onChange={(from, to) => { setDateFrom(from || undefined); setDateTo(to || undefined) }}
+            onChange={(from, to) => {
+              setDateFrom(from || undefined)
+              setDateTo(to || undefined)
+            }}
           />
           {segment.segment_type !== 'lift' && canManageSegment && (
-          <button
-            onClick={() => setShowEdit(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-          >
-            <Pencil size={14} /> {t('segmentDetail.actions.edit')}
-          </button>
+            <button
+              onClick={() => setShowEdit(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+            >
+              <Pencil size={14} /> {t('segmentDetail.actions.edit')}
+            </button>
           )}
           {segmentRecomputeAvailable && (
             <button
-              onClick={() => { if (!isRecomputing) recomputeMut.mutate() }}
+              onClick={() => {
+                if (!isRecomputing) recomputeMut.mutate()
+              }}
               disabled={isRecomputing}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 isRecomputing
@@ -208,7 +214,8 @@ export default function SegmentDetailPage() {
               }`}
               title={t('segmentDetail.actions.recomputeTitle')}
             >
-              <RefreshCw size={14} className={isRecomputing ? 'animate-spin' : ''} /> {isRecomputing ? t('segmentDetail.actions.recomputing') : t('segmentDetail.actions.recompute')}
+              <RefreshCw size={14} className={isRecomputing ? 'animate-spin' : ''} />{' '}
+              {isRecomputing ? t('segmentDetail.actions.recomputing') : t('segmentDetail.actions.recompute')}
             </button>
           )}
           <button
@@ -227,42 +234,54 @@ export default function SegmentDetailPage() {
             onClick={() => navigate('/map', { state: { activateSegmentsOverlay: true } })}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
           >
-            <Map size={14} /> {t('segmentDetail.actions.openMap')}
+            <MapIcon size={14} /> {t('segmentDetail.actions.openMap')}
           </button>
           {/* Publish: shown for creator of private segment OR admin */}
-          {segmentPublishAvailable && segment.visibility === 'private' && (segment.created_by === me?.user_id || me?.is_admin) && (
-            <button
-              onClick={() => {
-                const isForeignAdmin = me?.is_admin && segment.created_by !== me?.user_id
-                openModal({
-                  title: t('segmentDetail.modals.publishTitle'),
-                  message: isForeignAdmin
-                    ? t('segmentDetail.modals.publishAdminMessage')
-                    : t('segmentDetail.modals.publishMessage'),
-                  buttons: [
-                    { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-                    { label: t('segmentDetail.actions.publish'), variant: 'destructive', onClick: () => publishMut.mutate(undefined) },
-                  ],
-                })
-              }}
-              disabled={publishMut.isPending}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
-            >
-              {t('segmentDetail.actions.publish')}
-            </button>
-          )}
+          {segmentPublishAvailable &&
+            segment.visibility === 'private' &&
+            (segment.created_by === me?.user_id || me?.is_admin) && (
+              <button
+                onClick={() => {
+                  const isForeignAdmin = me?.is_admin && segment.created_by !== me?.user_id
+                  openModal({
+                    title: t('segmentDetail.modals.publishTitle'),
+                    message: isForeignAdmin
+                      ? t('segmentDetail.modals.publishAdminMessage')
+                      : t('segmentDetail.modals.publishMessage'),
+                    buttons: [
+                      { label: t('common.cancel'), variant: 'default', onClick: () => {} },
+                      {
+                        label: t('segmentDetail.actions.publish'),
+                        variant: 'destructive',
+                        onClick: () => publishMut.mutate(undefined),
+                      },
+                    ],
+                  })
+                }}
+                disabled={publishMut.isPending}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-400 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                {t('segmentDetail.actions.publish')}
+              </button>
+            )}
 
           {/* Delete: visible for creator or admin, not for OSM lift segments */}
           {segment.segment_type !== 'lift' && canManageSegment && (
             <button
-              onClick={() => openModal({
-                title: t('segmentDetail.modals.deleteTitle'),
-                message: t('segmentDetail.modals.deleteMessage'),
-                buttons: [
-                  { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-                  { label: t('segmentDetail.actions.delete'), variant: 'destructive', onClick: () => deleteMut.mutate() },
-                ],
-              })}
+              onClick={() =>
+                openModal({
+                  title: t('segmentDetail.modals.deleteTitle'),
+                  message: t('segmentDetail.modals.deleteMessage'),
+                  buttons: [
+                    { label: t('common.cancel'), variant: 'default', onClick: () => {} },
+                    {
+                      label: t('segmentDetail.actions.delete'),
+                      variant: 'destructive',
+                      onClick: () => deleteMut.mutate(),
+                    },
+                  ],
+                })
+              }
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 cursor-pointer transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -293,10 +312,12 @@ export default function SegmentDetailPage() {
             <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800">
               {t('segmentDetail.metadata.checkpointCourse')}
             </span>
-          ) : segment.segment_type !== 'standard' && (
-            <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800">
-              {t(segmentTypeLabelKey(segment.segment_type))}
-            </span>
+          ) : (
+            segment.segment_type !== 'standard' && (
+              <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800">
+                {t(segmentTypeLabelKey(segment.segment_type))}
+              </span>
+            )
           )}
           {segment.distance_m != null && <span>{formatDistance(segment.distance_m)}</span>}
           {segment.elevation_gain_m != null && segment.elevation_gain_m > 0 && (
@@ -308,9 +329,7 @@ export default function SegmentDetailPage() {
         </div>
         {/* Effort count stats */}
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-          <span>
-            {t('segmentDetail.stats.efforts', { count: segment.effort_count })}
-          </span>
+          <span>{t('segmentDetail.stats.efforts', { count: segment.effort_count })}</span>
           {segment.ridden_count > 0 && (
             <span>· {t('segmentDetail.stats.ownEfforts', { count: segment.ridden_count })}</span>
           )}
@@ -350,13 +369,15 @@ export default function SegmentDetailPage() {
             </span>
             {segment.controls && segment.controls.length > 0 && (
               <span className="px-2 py-0.5 rounded-full bg-neutral-100 dark:bg-neutral-800">
-                {segment.controls.map((control, index) => (
-                  control.role === 'start'
-                    ? t('segmentDetail.controls.start')
-                    : control.role === 'finish'
-                      ? t('segmentDetail.controls.finish')
-                      : String(index + 1)
-                )).join(' -> ')}
+                {segment.controls
+                  .map((control, index) =>
+                    control.role === 'start'
+                      ? t('segmentDetail.controls.start')
+                      : control.role === 'finish'
+                        ? t('segmentDetail.controls.finish')
+                        : String(index + 1),
+                  )
+                  .join(' -> ')}
               </span>
             )}
           </div>
@@ -379,7 +400,9 @@ export default function SegmentDetailPage() {
         subjectKind="course"
         subjectId={segment.id}
         canWrite={Boolean(me)}
-        canManageReports={Boolean(me?.is_admin || me?.user_id === segment.created_by || segmentPermissions.has('manage_reports'))}
+        canManageReports={Boolean(
+          me?.is_admin || me?.user_id === segment.created_by || segmentPermissions.has('manage_reports'),
+        )}
       />
 
       {/* Edit Modal */}

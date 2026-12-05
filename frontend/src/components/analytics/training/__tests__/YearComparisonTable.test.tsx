@@ -68,11 +68,15 @@ describe('lockedMonthIndex', () => {
 
 describe('YearComparisonTable — Δ calculations', () => {
   const yearData = [
-    makeYear(2024, [100000, 200000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),  // total 300000 m
+    makeYear(2024, [100000, 200000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), // total 300000 m
     makeYear(2023, [50000, 100000, 50000, 0, 0, 0, 0, 0, 0, 0, 0, 0]), // total 200000 m
-    makeYear(2022, [80000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),          // total 80000 m
+    makeYear(2022, [80000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), // total 80000 m
   ]
-  const colorIndex = new Map([[2024, 0], [2023, 1], [2022, 2]])
+  const colorIndex = new Map([
+    [2024, 0],
+    [2023, 1],
+    [2022, 2],
+  ])
 
   it('renders rows for each year', () => {
     render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex })} />)
@@ -82,7 +86,9 @@ describe('YearComparisonTable — Δ calculations', () => {
   })
 
   it('shows Ø for current year in Δ-with-current-year column', () => {
-    render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />)
+    render(
+      <YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />,
+    )
     expect(screen.getAllByText('Ø').length).toBeGreaterThanOrEqual(1)
   })
 
@@ -96,13 +102,17 @@ describe('YearComparisonTable — Δ calculations', () => {
   })
 
   it('Δ prev year: 2023 row shows difference against 2022', () => {
-    render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />)
+    render(
+      <YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />,
+    )
     // 2023 total = 200000 m = 200 km; 2022 total = 80000 m = 80 km; Δ = +120 km
     expect(screen.getByText('+120,0 km')).toBeInTheDocument()
   })
 
   it('Δ with 2024: 2023 row shows difference against 2024', () => {
-    render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />)
+    render(
+      <YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />,
+    )
     // 2023 = 200 km, 2024 = 300 km → 2023 Δ against 2024 = 200-300 = -100 km
     expect(screen.getByText('−100,0 km')).toBeInTheDocument()
   })
@@ -111,7 +121,9 @@ describe('YearComparisonTable — Δ calculations', () => {
     userPrefs.locale = 'en'
     userPrefs.units = 'imperial'
 
-    render(<YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />)
+    render(
+      <YearComparisonTable {...defaultProps({ years: yearData, yearColorIndex: colorIndex, currentYear: 2024 })} />,
+    )
 
     expect(screen.getByText('186.4 mi')).toBeInTheDocument()
     expect(screen.getByText('+74.6 mi')).toBeInTheDocument()
@@ -122,15 +134,19 @@ describe('YearComparisonTable — Δ calculations', () => {
     userPrefs.locale = 'en'
     userPrefs.units = 'imperial'
 
-    render(<YearComparisonTable {...defaultProps({
-      years: [
-        makeYear(2024, [100]),
-        makeYear(2023, [50]),
-      ],
-      yearColorIndex: new Map([[2024, 0], [2023, 1]]),
-      metric: 'elevation_gain_m',
-      currentYear: 2024,
-    })} />)
+    render(
+      <YearComparisonTable
+        {...defaultProps({
+          years: [makeYear(2024, [100]), makeYear(2023, [50])],
+          yearColorIndex: new Map([
+            [2024, 0],
+            [2023, 1],
+          ]),
+          metric: 'elevation_gain_m',
+          currentYear: 2024,
+        })}
+      />,
+    )
 
     expect(screen.getByText('328 ft')).toBeInTheDocument()
     expect(screen.getByText('−164 ft')).toBeInTheDocument()
@@ -143,9 +159,7 @@ describe('YearComparisonTable — Δ calculations', () => {
 
 describe('YearComparisonTable — empty-year handling', () => {
   it('shows 0.0 km for empty year, not a dash', () => {
-    const years = [
-      makeYear(2024, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    ]
+    const years = [makeYear(2024, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])]
     const colorIndex = new Map([[2024, 0]])
     render(<YearComparisonTable {...defaultProps({ years, yearColorIndex: colorIndex, currentYear: 2024 })} />)
     expect(screen.getByText('0,0 km')).toBeInTheDocument()
@@ -161,11 +175,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
     // Lock to a date in May → last completed month = April
     const lockedDate = new Date(2024, 4, 2) // May 2nd
 
-    render(
-      <YearComparisonTable
-        {...defaultProps({ lockedDate })}
-      />
-    )
+    render(<YearComparisonTable {...defaultProps({ lockedDate })} />)
     // Header should say "1. Januar → 30. April"
     expect(screen.getByText(/1\. Januar.*30\. April/)).toBeInTheDocument()
   })
@@ -178,9 +188,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
   })
 
   it('shows 0 m for all years when locked to January (no completed month)', () => {
-    const years = [
-      makeYear(2024, [100000, 200000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    ]
+    const years = [makeYear(2024, [100000, 200000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])]
     const colorIndex = new Map([[2024, 0]])
     render(
       <YearComparisonTable
@@ -191,7 +199,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
           currentYear: 2024,
           metric: 'elevation_gain_m',
         })}
-      />
+      />,
     )
     // 0 m (no completed month, value should be 0)
     expect(screen.getByText('0 m')).toBeInTheDocument()
@@ -206,9 +214,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
     const { rerender } = render(<YearComparisonTable {...defaultProps({ lockedDate: null })} />)
     expect(screen.queryByLabelText('Datumslock zurücksetzen')).toBeNull()
 
-    rerender(
-      <YearComparisonTable {...defaultProps({ lockedDate: new Date(2024, 4, 2) })} />
-    )
+    rerender(<YearComparisonTable {...defaultProps({ lockedDate: new Date(2024, 4, 2) })} />)
     expect(screen.getByLabelText('Datumslock zurücksetzen')).toBeInTheDocument()
   })
 
@@ -220,7 +226,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
           lockedDate: new Date(2024, 4, 2),
           onLockedDateChange,
         })}
-      />
+      />,
     )
     await userEvent.click(screen.getByLabelText('Datumslock zurücksetzen'))
     expect(onLockedDateChange).toHaveBeenCalledWith(null)
@@ -230,7 +236,8 @@ describe('YearComparisonTable — locked-date behaviour', () => {
     // Lock to May 2nd → upToMonth = April = index 3
     // cumulative through April = 400000 m
     const years = [
-      makeYear(2024,
+      makeYear(
+        2024,
         [100000, 100000, 100000, 100000, 100000, 0, 0, 0, 0, 0, 0, 0],
         [100000, 200000, 300000, 400000, 500000, 500000, 500000, 500000, 500000, 500000, 500000, 500000],
       ),
@@ -245,7 +252,7 @@ describe('YearComparisonTable — locked-date behaviour', () => {
           lockedDate: new Date(2024, 4, 2), // May 2nd → April end
           currentYear: 2024,
         })}
-      />
+      />,
     )
     // cumulative[3] = 400000 m = 400 km
     expect(screen.getByText('400,0 km')).toBeInTheDocument()

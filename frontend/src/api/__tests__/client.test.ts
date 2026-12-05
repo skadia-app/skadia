@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { apiClient, apiDownload, clearETagCache, getCachedETag, storeETagForPath, triggerNativeDownload } from '@/api/client'
+import {
+  apiClient,
+  apiDownload,
+  clearETagCache,
+  getCachedETag,
+  storeETagForPath,
+  triggerNativeDownload,
+} from '@/api/client'
 import { clearToken, setToken } from '@/lib/auth'
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -19,12 +26,10 @@ interface FetchCall {
 }
 
 function makeFetchSpy(responder: (call: FetchCall) => Response) {
-  return vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      return Promise.resolve(responder({ url, init }))
-    })
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    return Promise.resolve(responder({ url, init }))
+  })
 }
 
 beforeEach(() => {
@@ -53,11 +58,12 @@ describe('apiClient ETag cache', () => {
   })
 
   it('strips the query string when keying the cache', async () => {
-    makeFetchSpy(() =>
-      new Response(JSON.stringify([]), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', ETag: '"3"' },
-      }),
+    makeFetchSpy(
+      () =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"3"' },
+        }),
     )
 
     // ?sort=foo and ?sort=bar must NOT each get their own cache slot — the
@@ -204,15 +210,15 @@ describe('apiClient ETag cache', () => {
     await apiClient('/routes/r1') // GET → cache '"1"'
 
     // First PATCH → 412, cache stays at '"1"'
-    await expect(
-      apiClient('/routes/r1', { method: 'PATCH', body: { name: 'x' } }),
-    ).rejects.toMatchObject({ status: 412 })
+    await expect(apiClient('/routes/r1', { method: 'PATCH', body: { name: 'x' } })).rejects.toMatchObject({
+      status: 412,
+    })
     expect(getCachedETag('/routes/r1')).toBe('"1"')
 
     // Second PATCH (user hits Save again without reloading) → still sends '"1"' → 412 again
-    await expect(
-      apiClient('/routes/r1', { method: 'PATCH', body: { name: 'x' } }),
-    ).rejects.toMatchObject({ status: 412 })
+    await expect(apiClient('/routes/r1', { method: 'PATCH', body: { name: 'x' } })).rejects.toMatchObject({
+      status: 412,
+    })
     expect(patchCount).toBe(2)
     expect(lastIfMatch).toBe('"1"') // stale ETag, not '"5"'
   })
@@ -265,11 +271,12 @@ describe('apiClient ETag cache', () => {
   })
 
   it('clearETagCache() drops every entry', async () => {
-    makeFetchSpy(() =>
-      new Response('{}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', ETag: '"2"' },
-      }),
+    makeFetchSpy(
+      () =>
+        new Response('{}', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"2"' },
+        }),
     )
 
     await apiClient('/routes/r1')
@@ -311,16 +318,16 @@ describe('apiDownload', () => {
     setToken('download-token')
     const fetchSpy = makeFetchSpy(() => new Response('leaked', { status: 200 }))
 
-    await expect(apiDownload('https://example.invalid/api/v1/auth/data-export/job-1/download'))
-      .rejects.toMatchObject({ status: 400 })
+    await expect(apiDownload('https://example.invalid/api/v1/auth/data-export/job-1/download')).rejects.toMatchObject({
+      status: 400,
+    })
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 })
 
 describe('triggerNativeDownload', () => {
   it('rejects raw secret parameters in GDPR download URLs', () => {
-    expect(() => triggerNativeDownload('/api/v1/downloads/gdpr/data-export/job-1/parts/export.zip?token=raw'))
-      .toThrow()
+    expect(() => triggerNativeDownload('/api/v1/downloads/gdpr/data-export/job-1/parts/export.zip?token=raw')).toThrow()
   })
 
   it('allows non-secret session_id parameters', () => {
