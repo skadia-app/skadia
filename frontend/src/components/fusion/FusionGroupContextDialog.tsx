@@ -55,7 +55,8 @@ export default function FusionGroupContextDialog({
   const groupIdBNormalized = groupIdB || null
 
   // Determine case
-  const isCrossGroup = groupIdANormalized !== null && groupIdBNormalized !== null && groupIdANormalized !== groupIdBNormalized
+  const isCrossGroup =
+    groupIdANormalized !== null && groupIdBNormalized !== null && groupIdANormalized !== groupIdBNormalized
 
   // For single-group case: which group is it, and which activity is external?
   const groupId = isCrossGroup ? null : (groupIdANormalized ?? groupIdBNormalized)
@@ -135,15 +136,13 @@ export default function FusionGroupContextDialog({
               <p>
                 <span className="font-medium text-neutral-800 dark:text-neutral-200">
                   {titleA || t('common.untitled')}
-                </span>
-                {' '}
+                </span>{' '}
                 {t('fusionGroupContext.ownGroupArrow')}
               </p>
               <p>
                 <span className="font-medium text-neutral-800 dark:text-neutral-200">
                   {titleB || t('common.untitled')}
-                </span>
-                {' '}
+                </span>{' '}
                 {t('fusionGroupContext.ownGroupArrow')}
               </p>
             </div>

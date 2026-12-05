@@ -44,13 +44,7 @@ interface Props {
 
 // ─── TagMultiSelect ───────────────────────────────────────────────────────────
 
-function TagMultiSelect({
-  selected,
-  onChange,
-}: {
-  selected: string[]
-  onChange: (ids: string[]) => void
-}) {
+function TagMultiSelect({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
@@ -62,26 +56,24 @@ function TagMultiSelect({
   })
 
   const selectedSet = new Set(selected)
-  const filtered = allTags.filter((t) =>
-    !t.is_system && t.name.toLowerCase().includes(search.toLowerCase().trim()),
-  )
+  const filtered = allTags.filter(t => !t.is_system && t.name.toLowerCase().includes(search.toLowerCase().trim()))
 
   function toggle(id: string) {
     if (selectedSet.has(id)) {
-      onChange(selected.filter((s) => s !== id))
+      onChange(selected.filter(s => s !== id))
     } else {
       onChange([...selected, id])
     }
   }
 
-  const selectedTags = allTags.filter((t) => selectedSet.has(t.id))
+  const selectedTags = allTags.filter(t => selectedSet.has(t.id))
 
   return (
     <div>
       {/* Selected chips */}
       {selectedTags.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mb-2">
-          {selectedTags.map((tag) => (
+          {selectedTags.map(tag => (
             <span
               key={tag.id}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium"
@@ -107,7 +99,10 @@ function TagMultiSelect({
           ref={inputRef}
           type="text"
           value={search}
-          onChange={(e) => { setSearch(e.target.value); setOpen(true) }}
+          onChange={e => {
+            setSearch(e.target.value)
+            setOpen(true)
+          }}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
           placeholder={t('routePlanner.metadata.searchTagPlaceholder')}
@@ -116,7 +111,7 @@ function TagMultiSelect({
         {search && (
           <button
             type="button"
-            onMouseDown={(e) => e.preventDefault()}
+            onMouseDown={e => e.preventDefault()}
             onClick={() => setSearch('')}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
           >
@@ -128,26 +123,24 @@ function TagMultiSelect({
       {/* Dropdown */}
       {open && filtered.length > 0 && (
         <div className="mt-1 max-h-36 overflow-y-auto space-y-0.5">
-          {filtered.map((tag) => (
+          {filtered.map(tag => (
             <button
               key={tag.id}
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => { toggle(tag.id); setSearch('') }}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => {
+                toggle(tag.id)
+                setSearch('')
+              }}
               className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-sm rounded-md transition-colors text-left cursor-pointer ${
                 selectedSet.has(tag.id)
                   ? 'bg-accent-100 dark:bg-accent-DEFAULT/15 text-accent-700 dark:text-accent-300'
                   : 'hover:bg-neutral-50 dark:hover:bg-neutral-800 text-neutral-800 dark:text-neutral-200'
               }`}
             >
-              <span
-                className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                style={{ backgroundColor: tag.color }}
-              />
+              <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
               <span>{tag.name}</span>
-              {selectedSet.has(tag.id) && (
-                <span className="ml-auto text-accent-DEFAULT text-xs">&#10003;</span>
-              )}
+              {selectedSet.has(tag.id) && <span className="ml-auto text-accent-DEFAULT text-xs">&#10003;</span>}
             </button>
           ))}
         </div>
@@ -180,9 +173,7 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
   const [difficulty, setDifficulty] = useState(initialValues?.difficulty ?? '')
   const [tagIds, setTagIds] = useState<string[]>(initialValues?.tag_ids ?? [])
   const [autoTag, setAutoTag] = useState(initialValues?.auto_tag ?? true)
-  const [profileOverride, setProfileOverride] = useState(
-    initialValues?.profile_override ?? currentProfile,
-  )
+  const [profileOverride, setProfileOverride] = useState(initialValues?.profile_override ?? currentProfile)
 
   function notify(patch: Partial<RouteMetadataValues>) {
     onChange({
@@ -217,7 +208,10 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
         <input
           type="text"
           value={name}
-          onChange={(e) => { setName(e.target.value); notify({ name: e.target.value }) }}
+          onChange={e => {
+            setName(e.target.value)
+            notify({ name: e.target.value })
+          }}
           required
           autoFocus
           placeholder={t('routePlanner.metadata.namePlaceholder')}
@@ -235,7 +229,10 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
         <label className={labelClass}>{t('routePlanner.metadata.description')}</label>
         <textarea
           value={description}
-          onChange={(e) => { setDescription(e.target.value); notify({ description: e.target.value }) }}
+          onChange={e => {
+            setDescription(e.target.value)
+            notify({ description: e.target.value })
+          }}
           rows={3}
           placeholder={t('routePlanner.metadata.descriptionPlaceholder')}
           className={`${inputClass} resize-none`}
@@ -248,7 +245,7 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
           <label className={labelClass}>{t('routePlanner.metadata.sport')}</label>
           <select
             value={`${sportType}:${subType}`}
-            onChange={(e) => {
+            onChange={e => {
               const [nextSportType, nextSubType = ''] = e.target.value.split(':')
               setSportType(nextSportType)
               setSubType(nextSubType)
@@ -257,7 +254,9 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
             className={inputClass}
           >
             {sportOptions.map(({ sportType, subType, label }) => (
-              <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>{label}</option>
+              <option key={`${sportType}:${subType ?? ''}`} value={`${sportType}:${subType ?? ''}`}>
+                {label}
+              </option>
             ))}
           </select>
         </div>
@@ -267,7 +266,10 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
           <input
             type="text"
             value={difficulty}
-            onChange={(e) => { setDifficulty(e.target.value); notify({ difficulty: e.target.value }) }}
+            onChange={e => {
+              setDifficulty(e.target.value)
+              notify({ difficulty: e.target.value })
+            }}
             placeholder={t('routePlanner.metadata.difficultyPlaceholder')}
             className={inputClass}
           />
@@ -275,12 +277,14 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
       </div>
 
       <label className="flex items-center justify-between gap-3 cursor-pointer select-none rounded-md border border-neutral-200 dark:border-neutral-800 px-3 py-2">
-        <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('routePlanner.metadata.eDrive')}</span>
+        <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {t('routePlanner.metadata.eDrive')}
+        </span>
         <div className="relative flex-shrink-0">
           <input
             type="checkbox"
             checked={isElectric}
-            onChange={(e) => {
+            onChange={e => {
               setIsElectric(e.target.checked)
               notify({ is_electric: e.target.checked })
             }}
@@ -296,7 +300,10 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
         <label className={labelClass}>{t('routePlanner.metadata.tags')}</label>
         <TagMultiSelect
           selected={tagIds}
-          onChange={(ids) => { setTagIds(ids); notify({ tag_ids: ids }) }}
+          onChange={ids => {
+            setTagIds(ids)
+            notify({ tag_ids: ids })
+          }}
         />
       </div>
 
@@ -306,7 +313,10 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
           <input
             type="checkbox"
             checked={autoTag}
-            onChange={(e) => { setAutoTag(e.target.checked); notify({ auto_tag: e.target.checked }) }}
+            onChange={e => {
+              setAutoTag(e.target.checked)
+              notify({ auto_tag: e.target.checked })
+            }}
             className="sr-only peer"
           />
           <div className="w-9 h-5 rounded-full bg-neutral-300 dark:bg-neutral-700 peer-checked:bg-accent-DEFAULT transition-colors" />
@@ -327,11 +337,16 @@ export default function RouteMetadataForm({ initialValues, currentProfile, onCha
         <label className={labelClass}>{t('routePlanner.metadata.routingProfile')}</label>
         <select
           value={profileOverride}
-          onChange={(e) => { setProfileOverride(e.target.value); notify({ profile_override: e.target.value }) }}
+          onChange={e => {
+            setProfileOverride(e.target.value)
+            notify({ profile_override: e.target.value })
+          }}
           className={inputClass}
         >
           {BROUTER_PROFILES.map(({ value, labelKey }) => (
-            <option key={value} value={value}>{t(labelKey)}</option>
+            <option key={value} value={value}>
+              {t(labelKey)}
+            </option>
           ))}
         </select>
         {profileOverride !== currentProfile && (

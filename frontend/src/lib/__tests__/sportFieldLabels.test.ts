@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { cyclesLabel, fieldLabel, fieldUnit, formatFieldValue, formatSpeedValue, swimStrokeLabel } from '../sportFieldLabels'
+import {
+  cyclesLabel,
+  fieldLabel,
+  fieldUnit,
+  formatFieldValue,
+  formatSpeedValue,
+  swimStrokeLabel,
+} from '../sportFieldLabels'
 
 describe('sportFieldLabels i18n', () => {
   it('localizes representative sport-specific field labels without changing units or keys', () => {

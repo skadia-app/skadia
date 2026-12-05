@@ -60,7 +60,7 @@ export async function fetchPersonalRecords(params: PersonalRecordsParams = {}): 
   if (params.year != null && params.year !== '') searchParams.set('year', String(params.year))
   const qs = searchParams.toString()
   const result = await apiClient<BestEffortRanked[] | { personal_records?: BestEffortRanked[] }>(
-    `/personal-records${qs ? `?${qs}` : ''}`
+    `/personal-records${qs ? `?${qs}` : ''}`,
   )
   return Array.isArray(result) ? result : ((result as { personal_records?: BestEffortRanked[] }).personal_records ?? [])
 }
@@ -108,10 +108,7 @@ export interface PRHistoryEntry {
  * Fetch PR progression history for a specific category and sport group.
  * Backend: GET /api/v1/personal-records/history?category={cat}&sport_group={group}
  */
-export async function fetchPRHistory(
-  category: string,
-  sportGroup: string,
-): Promise<PRHistoryEntry[]> {
+export async function fetchPRHistory(category: string, sportGroup: string): Promise<PRHistoryEntry[]> {
   const qs = new URLSearchParams({ category, sport_group: sportGroup })
   return apiClient<PRHistoryEntry[]>(`/personal-records/history?${qs}`)
 }

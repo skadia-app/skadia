@@ -12,8 +12,8 @@ export type ClimbType = 'standard' | 'bergauf' | 'bergab'
 
 export const CLIMB_TYPE_LABELS: Record<ClimbType, string> = {
   standard: 'Eben/Gemischt',
-  bergauf:  'Bergauf',
-  bergab:   'Bergab',
+  bergauf: 'Bergauf',
+  bergab: 'Bergab',
 }
 
 export const BIDIRECTIONAL_DEFAULT: Record<SegType, boolean> = {
@@ -66,7 +66,7 @@ export const SURFACE_DROPDOWN_OPTIONS: readonly string[] = [
   'Fels',
   'Schnee',
   'Sportbelag',
-  'Wechselnd',          // editor-only, auto-set on mixed=true from enrichment
+  'Wechselnd', // editor-only, auto-set on mixed=true from enrichment
 ]
 
 export const SAC_SCALE_OPTIONS: ReadonlyArray<{ value: string }> = [

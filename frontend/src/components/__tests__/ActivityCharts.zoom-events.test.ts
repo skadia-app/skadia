@@ -4,9 +4,7 @@ import { normalizeDataZoomPercentRange, resolveBrushAreaDataRange } from '../Act
 describe('ActivityCharts zoom event helpers', () => {
   it('prefers brush pixel range so brushEnd can use pending brush areas', () => {
     const chart = {
-      convertFromPixel: vi.fn()
-        .mockReturnValueOnce(1.25)
-        .mockReturnValueOnce(4.5),
+      convertFromPixel: vi.fn().mockReturnValueOnce(1.25).mockReturnValueOnce(4.5),
     }
 
     expect(resolveBrushAreaDataRange(chart, { range: [10, 50], coordRange: [9, 99] })).toEqual([1.25, 4.5])

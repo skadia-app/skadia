@@ -39,12 +39,12 @@ type TimeRange = '1m' | '3m' | '6m' | '1y' | 'ly' | 'all'
 const TIME_RANGES: TimeRange[] = ['1m', '3m', '6m', '1y', 'ly', 'all']
 
 const SPORT_GROUP_COLORS: Record<string, string> = {
-  cycling: '#3b82f6',    // blue-500
-  running: '#10b981',    // emerald-500
-  swimming: '#06b6d4',   // cyan-500
-  strength: '#a855f7',   // purple-500
-  hiking: '#22c55e',     // green-500  // see NOTE above
-  other: '#f59e0b',      // amber-500
+  cycling: '#3b82f6', // blue-500
+  running: '#10b981', // emerald-500
+  swimming: '#06b6d4', // cyan-500
+  strength: '#a855f7', // purple-500
+  hiking: '#22c55e', // green-500  // see NOTE above
+  other: '#f59e0b', // amber-500
 }
 const KNOWN_SPORT_GROUPS = new Set(Object.keys(SPORT_GROUP_COLORS))
 
@@ -70,11 +70,20 @@ function getDateRange(range: TimeRange): { from: string; to: string } {
   const to = new Date()
   const from = new Date()
   switch (range) {
-    case '1m': from.setMonth(from.getMonth() - 1); break
-    case '3m': from.setMonth(from.getMonth() - 3); break
-    case '6m': from.setMonth(from.getMonth() - 6); break
-    case '1y': from.setFullYear(from.getFullYear() - 1); break
-    case 'all': return { from: '0001-01-01', to: toLocalISO(to) }
+    case '1m':
+      from.setMonth(from.getMonth() - 1)
+      break
+    case '3m':
+      from.setMonth(from.getMonth() - 3)
+      break
+    case '6m':
+      from.setMonth(from.getMonth() - 6)
+      break
+    case '1y':
+      from.setFullYear(from.getFullYear() - 1)
+      break
+    case 'all':
+      return { from: '0001-01-01', to: toLocalISO(to) }
   }
   return {
     from: toLocalISO(from),
@@ -84,21 +93,31 @@ function getDateRange(range: TimeRange): { from: string; to: string } {
 
 function acwrStatusColor(status: string): string {
   switch (status) {
-    case 'optimal':   return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-    case 'reduced':   return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-    case 'overreach': return 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
-    case 'danger':    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-    default:          return 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+    case 'optimal':
+      return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+    case 'reduced':
+      return 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+    case 'overreach':
+      return 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
+    case 'danger':
+      return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+    default:
+      return 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
   }
 }
 
 function acwrStatusLabel(status: string, t: ReturnType<typeof useTranslation>['t']): string {
   switch (status) {
-    case 'optimal':   return t('analyticsPmc.acwrStatus.optimal')
-    case 'reduced':   return t('analyticsPmc.acwrStatus.reduced')
-    case 'overreach': return t('analyticsPmc.acwrStatus.overreach')
-    case 'danger':    return t('analyticsPmc.acwrStatus.danger')
-    default:          return '—'
+    case 'optimal':
+      return t('analyticsPmc.acwrStatus.optimal')
+    case 'reduced':
+      return t('analyticsPmc.acwrStatus.reduced')
+    case 'overreach':
+      return t('analyticsPmc.acwrStatus.overreach')
+    case 'danger':
+      return t('analyticsPmc.acwrStatus.danger')
+    default:
+      return '—'
   }
 }
 
@@ -134,8 +153,14 @@ export default function PMCChartExtended() {
   const { t, i18n } = useTranslation()
   const locale = i18n.language || 'de'
   const formatZeroDecimals = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
-  const formatOneDecimal = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), [locale])
-  const formatTwoDecimals = useMemo(() => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), [locale])
+  const formatOneDecimal = useMemo(
+    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+    [locale],
+  )
+  const formatTwoDecimals = useMemo(
+    () => new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    [locale],
+  )
   const [range, setRange] = useState<TimeRange>('6m')
   const changepoints = useChangepoints('ctl', 180)
   const [localFrom, setLocalFrom] = useState<string>('')
@@ -207,7 +232,11 @@ export default function PMCChartExtended() {
   // Standard fetch — only loaded when NO sport groups are active.
   // When sport groups are active the split response already contains __combined__
   // (with days) and all top-level analytics fields (acwr, ramp_rate, etc.).
-  const { data: combinedData, isLoading: combinedLoading, isError: combinedError } = useQuery({
+  const {
+    data: combinedData,
+    isLoading: combinedLoading,
+    isError: combinedError,
+  } = useQuery({
     queryKey: ['analytics', 'pmc-extended', baseQueryParams],
     queryFn: () => fetchAnalyticsPMC(baseQueryParams),
     enabled: !hasSportGroupsActive,
@@ -222,7 +251,10 @@ export default function PMCChartExtended() {
     queryKey: ['analytics', 'pmc-split', baseQueryParams],
     queryFn: () =>
       fetchAnalyticsPMCSplit(
-        Object.fromEntries(new URLSearchParams(baseQueryParams)) as { from: string; to: string } & Record<string, string>,
+        Object.fromEntries(new URLSearchParams(baseQueryParams)) as { from: string; to: string } & Record<
+          string,
+          string
+        >,
       ),
     enabled: hasSportGroupsActive,
     staleTime: 5 * 60 * 1000,
@@ -358,7 +390,8 @@ export default function PMCChartExtended() {
             itemStyle: { color: COMBINED_CTL_COLOR },
             z: 2,
             connectNulls: false,
-            markLine: changepoints.length > 0 ? { silent: true, data: changepointsToMarkLines(changepoints) } : undefined,
+            markLine:
+              changepoints.length > 0 ? { silent: true, data: changepointsToMarkLines(changepoints) } : undefined,
           }
 
       return {
@@ -405,7 +438,12 @@ export default function PMCChartExtended() {
           borderColor: '#374151',
           textStyle: { color: '#f3f4f6', fontSize: 12 },
           formatter: (params: unknown) => {
-            const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
+            const items = params as Array<{
+              seriesName: string
+              value: number | null
+              axisValueLabel: string
+              color: string
+            }>
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
             for (const p of items) {
@@ -451,7 +489,16 @@ export default function PMCChartExtended() {
             data: tsbFull.map(v => ({
               value: v,
               itemStyle: {
-                color: v == null ? 'transparent' : v >= 15 ? 'rgba(59,130,246,0.35)' : v >= -10 ? 'rgba(34,197,94,0.35)' : v >= -30 ? 'rgba(234,179,8,0.35)' : 'rgba(239,68,68,0.35)',
+                color:
+                  v == null
+                    ? 'transparent'
+                    : v >= 15
+                      ? 'rgba(59,130,246,0.35)'
+                      : v >= -10
+                        ? 'rgba(34,197,94,0.35)'
+                        : v >= -30
+                          ? 'rgba(234,179,8,0.35)'
+                          : 'rgba(239,68,68,0.35)',
               },
             })),
             barWidth: '80%',
@@ -510,8 +557,23 @@ export default function PMCChartExtended() {
         ],
       }
     },
-    [effectiveCombinedData, splitData, selectedSportGroups, hasSportGroupsActive, changepoints, ctlCombinedLabel, ctlFitnessLabel, atlFatigueLabel, tsbFormLabel, ctlProjectionLabel, atlProjectionLabel, tsbProjectionLabel, formatOneDecimal, t],
-    (chart) => {
+    [
+      effectiveCombinedData,
+      splitData,
+      selectedSportGroups,
+      hasSportGroupsActive,
+      changepoints,
+      ctlCombinedLabel,
+      ctlFitnessLabel,
+      atlFatigueLabel,
+      tsbFormLabel,
+      ctlProjectionLabel,
+      atlProjectionLabel,
+      tsbProjectionLabel,
+      formatOneDecimal,
+      t,
+    ],
+    chart => {
       chartInstanceRef.current = chart
 
       chart.dispatchAction({
@@ -536,25 +598,35 @@ export default function PMCChartExtended() {
           batch?: Array<{ areas?: BrushArea[] }>
         }
         const areas = p.areas ?? p.batch?.[0]?.areas
-        if (!areas || areas.length === 0) { brushZoomLock = false; return }
+        if (!areas || areas.length === 0) {
+          brushZoomLock = false
+          return
+        }
 
         const area = areas[0]
         let startIdx: number
         let endIdx: number
 
         if (area.coordRange) {
-          [startIdx, endIdx] = area.coordRange
+          ;[startIdx, endIdx] = area.coordRange
         } else if (area.range) {
           const s = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
           const e = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
-          if (s == null || e == null) { brushZoomLock = false; return }
+          if (s == null || e == null) {
+            brushZoomLock = false
+            return
+          }
           startIdx = Math.round(s as number)
           endIdx = Math.round(e as number)
         } else {
-          brushZoomLock = false; return
+          brushZoomLock = false
+          return
         }
 
-        if (endIdx <= startIdx) { brushZoomLock = false; return }
+        if (endIdx <= startIdx) {
+          brushZoomLock = false
+          return
+        }
         startIdx = Math.max(0, startIdx)
         endIdx = Math.min(allDates.length - 1, endIdx)
 
@@ -573,27 +645,34 @@ export default function PMCChartExtended() {
         })
 
         setIsZoomed(true)
-        requestAnimationFrame(() => { brushZoomLock = false })
+        requestAnimationFrame(() => {
+          brushZoomLock = false
+        })
       })
 
-      return () => { chartInstanceRef.current = null }
+      return () => {
+        chartInstanceRef.current = null
+      }
     },
   )
 
-  const latest = effectiveCombinedData?.days && effectiveCombinedData.days.length > 0 ? effectiveCombinedData.days[effectiveCombinedData.days.length - 1] : null
+  const latest =
+    effectiveCombinedData?.days && effectiveCombinedData.days.length > 0
+      ? effectiveCombinedData.days[effectiveCombinedData.days.length - 1]
+      : null
 
   return (
     <div className="space-y-3">
       {/* Header row */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('analyticsPmc.title')}
-        </h2>
+        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">{t('analyticsPmc.title')}</h2>
         <div className="flex items-center gap-2 flex-wrap">
           {isZoomed && (
-            <button onClick={handleResetZoom}
+            <button
+              onClick={handleResetZoom}
               className="cursor-pointer text-sm px-3 py-1 rounded-md bg-accent-100 text-orange-700 hover:bg-orange-200
-                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors">
+                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors"
+            >
               {t('analyticsPmc.zoomReset')}
             </button>
           )}
@@ -667,7 +746,9 @@ export default function PMCChartExtended() {
                 />
                 {label}
                 {isSparse && (
-                  <span className="ml-0.5 text-neutral-400 dark:text-neutral-500">{t('analyticsPmc.sparseDataShort')}</span>
+                  <span className="ml-0.5 text-neutral-400 dark:text-neutral-500">
+                    {t('analyticsPmc.sparseDataShort')}
+                  </span>
                 )}
               </button>
             )
@@ -688,68 +769,88 @@ export default function PMCChartExtended() {
       )}
 
       {/* Metrics row */}
-      {(latest || effectiveCombinedData) && (() => {
-        const lastDate = effectiveCombinedData?.days[effectiveCombinedData.days.length - 1]?.date
-        const todayISO = new Date().toISOString().slice(0, 10)
-        const isHistorical = lastDate && lastDate !== todayISO
-        const dateSuffix = isHistorical ? ` (${new Date(lastDate).toLocaleDateString(locale)})` : ''
-        return (
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* CTL / ATL / TSB badges */}
-            {latest && (
-              <>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
-                  <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
-                  CTL {formatOneDecimal.format(latest.ctl)}{dateSuffix}
-                </span>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300">
-                  <span className="w-2 h-2 rounded-full bg-accent-DEFAULT inline-block" />
-                  ATL {formatOneDecimal.format(latest.atl)}{dateSuffix}
-                </span>
-                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${latest.tsb >= 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
-                  <span className={`w-2 h-2 rounded-full inline-block ${latest.tsb >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                  TSB {latest.tsb >= 0 ? '+' : ''}{formatOneDecimal.format(latest.tsb)}{dateSuffix}
-                </span>
-              </>
-            )}
-            {/* ACWR / RampRate / Monotony / Strain */}
-            {effectiveCombinedData && (
-              <>
-                {effectiveCombinedData.acwr_status && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${acwrStatusColor(effectiveCombinedData.acwr_status)}`}
-                    title={[
-                      acwrStatusLabel(effectiveCombinedData.acwr_status, t),
-                      t('analyticsPmc.acwrRollingHint'),
-                      effectiveCombinedData.acwr_status === 'reduced' ? t('analyticsPmc.acwrReducedHint') : null,
-                    ].filter(Boolean).join(' - ')}
-                  >
-                    ACWR {formatTwoDecimals.format(effectiveCombinedData.acwr)}{dateSuffix}
+      {(latest || effectiveCombinedData) &&
+        (() => {
+          const lastDate = effectiveCombinedData?.days[effectiveCombinedData.days.length - 1]?.date
+          const todayISO = new Date().toISOString().slice(0, 10)
+          const isHistorical = lastDate && lastDate !== todayISO
+          const dateSuffix = isHistorical ? ` (${new Date(lastDate).toLocaleDateString(locale)})` : ''
+          return (
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* CTL / ATL / TSB badges */}
+              {latest && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300">
+                    <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />
+                    CTL {formatOneDecimal.format(latest.ctl)}
+                    {dateSuffix}
                   </span>
-                )}
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                  {t('analyticsPmc.ramp')} {effectiveCombinedData.ramp_rate >= 0 ? '+' : ''}{formatOneDecimal.format(effectiveCombinedData.ramp_rate)}/{t('analyticsPmc.weekShort')}{dateSuffix}
-                </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                  {t('analyticsPmc.monotony')} {formatTwoDecimals.format(effectiveCombinedData.monotony)}{dateSuffix}
-                </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                  {t('analyticsPmc.strain')} {formatZeroDecimals.format(effectiveCombinedData.strain)}{dateSuffix}
-                </span>
-              </>
-            )}
-          </div>
-        )
-      })()}
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300">
+                    <span className="w-2 h-2 rounded-full bg-accent-DEFAULT inline-block" />
+                    ATL {formatOneDecimal.format(latest.atl)}
+                    {dateSuffix}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${latest.tsb >= 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full inline-block ${latest.tsb >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                    />
+                    TSB {latest.tsb >= 0 ? '+' : ''}
+                    {formatOneDecimal.format(latest.tsb)}
+                    {dateSuffix}
+                  </span>
+                </>
+              )}
+              {/* ACWR / RampRate / Monotony / Strain */}
+              {effectiveCombinedData && (
+                <>
+                  {effectiveCombinedData.acwr_status && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${acwrStatusColor(effectiveCombinedData.acwr_status)}`}
+                      title={[
+                        acwrStatusLabel(effectiveCombinedData.acwr_status, t),
+                        t('analyticsPmc.acwrRollingHint'),
+                        effectiveCombinedData.acwr_status === 'reduced' ? t('analyticsPmc.acwrReducedHint') : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' - ')}
+                    >
+                      ACWR {formatTwoDecimals.format(effectiveCombinedData.acwr)}
+                      {dateSuffix}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    {t('analyticsPmc.ramp')} {effectiveCombinedData.ramp_rate >= 0 ? '+' : ''}
+                    {formatOneDecimal.format(effectiveCombinedData.ramp_rate)}/{t('analyticsPmc.weekShort')}
+                    {dateSuffix}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    {t('analyticsPmc.monotony')} {formatTwoDecimals.format(effectiveCombinedData.monotony)}
+                    {dateSuffix}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                    {t('analyticsPmc.strain')} {formatZeroDecimals.format(effectiveCombinedData.strain)}
+                    {dateSuffix}
+                  </span>
+                </>
+              )}
+            </div>
+          )
+        })()}
 
       {/* Fallback warning banner */}
       {effectiveCombinedData?.using_default_thresholds && (
         <div className="mb-4 px-4 py-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-200 text-sm">
           {t('analyticsPmc.defaultThresholds')}
           {effectiveCombinedData.default_threshold_fields?.length ? (
-            <> {t('analyticsPmc.forFields')} <strong>{effectiveCombinedData.default_threshold_fields.map(f => f.toUpperCase()).join(', ')}</strong></>
-          ) : null}.{' '}
-          {t('analyticsPmc.thresholdsHint')}
+            <>
+              {' '}
+              {t('analyticsPmc.forFields')}{' '}
+              <strong>{effectiveCombinedData.default_threshold_fields.map(f => f.toUpperCase()).join(', ')}</strong>
+            </>
+          ) : null}
+          . {t('analyticsPmc.thresholdsHint')}
         </div>
       )}
 
@@ -769,16 +870,21 @@ export default function PMCChartExtended() {
           {!isLoading && !isError && (!effectiveCombinedData || (effectiveCombinedData.days?.length ?? 0) === 0) && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-neutral-400">
               <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={1.5}
+                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+                />
               </svg>
               <span className="text-sm">{t('analyticsPmc.noDataForRange')}</span>
             </div>
           )}
           <div
             ref={containerRef}
-            className={cn("w-full h-full", {
-              invisible: isLoading || isError || !effectiveCombinedData || (effectiveCombinedData.days?.length ?? 0) === 0,
+            className={cn('w-full h-full', {
+              invisible:
+                isLoading || isError || !effectiveCombinedData || (effectiveCombinedData.days?.length ?? 0) === 0,
             })}
           />
         </div>

@@ -48,7 +48,7 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
   }, [streams])
 
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       if (!hasGlucose) return { series: [] }
 
       const data = xValues.map((x, i) => [x, glucoseValues[i]])
@@ -72,8 +72,13 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
             if (val == null) return ''
             let zone = zoneNormal
             let zoneColor = '#22c55e'
-            if (val >= 200) { zone = zoneHigh; zoneColor = '#ef4444' }
-            else if (val >= 160) { zone = zoneElevated; zoneColor = '#f59e0b' }
+            if (val >= 200) {
+              zone = zoneHigh
+              zoneColor = '#ef4444'
+            } else if (val >= 160) {
+              zone = zoneElevated
+              zoneColor = '#f59e0b'
+            }
             return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${fmtDuration(elapsed)}</div>
               <div><strong style="color:#f9fafb">${val.toFixed(1)} mg/dL</strong> <span style="color:${zoneColor};font-size:10px">${zone}</span></div>`
           },
@@ -121,20 +126,11 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
               silent: true,
               data: [
                 // Green zone: < 160 (normal during exercise)
-                [
-                  { yAxis: 0, itemStyle: { color: 'rgba(34,197,94,0.08)' } },
-                  { yAxis: 160 },
-                ],
+                [{ yAxis: 0, itemStyle: { color: 'rgba(34,197,94,0.08)' } }, { yAxis: 160 }],
                 // Yellow zone: 160 – 200 (elevated during exercise)
-                [
-                  { yAxis: 160, itemStyle: { color: 'rgba(245,158,11,0.09)' } },
-                  { yAxis: 200 },
-                ],
+                [{ yAxis: 160, itemStyle: { color: 'rgba(245,158,11,0.09)' } }, { yAxis: 200 }],
                 // Red zone: >= 200 (high even during exercise)
-                [
-                  { yAxis: 200, itemStyle: { color: 'rgba(239,68,68,0.08)' } },
-                  { yAxis: 999 },
-                ],
+                [{ yAxis: 200, itemStyle: { color: 'rgba(239,68,68,0.08)' } }, { yAxis: 999 }],
               ],
             },
             markLine: {
@@ -144,12 +140,24 @@ export function GlucoseChartPanel({ streams }: GlucoseChartPanelProps) {
                 {
                   yAxis: 100,
                   lineStyle: { color: '#9ca3af', type: 'dashed', width: 1, opacity: 0.4 },
-                  label: { show: true, position: 'insideEndTop', formatter: t('activityDetail.glucose.fastingLabel', { value: 100 }), fontSize: 9, color: '#9ca3af' },
+                  label: {
+                    show: true,
+                    position: 'insideEndTop',
+                    formatter: t('activityDetail.glucose.fastingLabel', { value: 100 }),
+                    fontSize: 9,
+                    color: '#9ca3af',
+                  },
                 },
                 {
                   yAxis: 125,
                   lineStyle: { color: '#9ca3af', type: 'dashed', width: 1, opacity: 0.4 },
-                  label: { show: true, position: 'insideEndTop', formatter: t('activityDetail.glucose.fastingLabel', { value: 125 }), fontSize: 9, color: '#9ca3af' },
+                  label: {
+                    show: true,
+                    position: 'insideEndTop',
+                    formatter: t('activityDetail.glucose.fastingLabel', { value: 125 }),
+                    fontSize: 9,
+                    color: '#9ca3af',
+                  },
                 },
               ],
             },

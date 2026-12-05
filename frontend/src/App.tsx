@@ -85,7 +85,7 @@ function ImportRedirect() {
       method: 'POST',
       body: { url },
     })
-      .then((result) => {
+      .then(result => {
         if (result?.activity?.id) {
           navigate(`/activities/${result.activity.id}`)
         } else {
@@ -203,13 +203,19 @@ export default function App() {
                             <Route path="hardware/detail/:id" element={<DeviceDetailPage />} />
                             <Route path="settings" element={<SettingsPage />} />
                             <Route path="settings/privacy" element={<PrivacySettingsPage />} />
-                            <Route path="settings/enrichment" element={<Navigate to="/settings?tab=analysen" replace />} />
+                            <Route
+                              path="settings/enrichment"
+                              element={<Navigate to="/settings?tab=analysen" replace />}
+                            />
                             <Route path="workshop/rules" element={<AutomationRulesPage />} />
                             <Route path="workshop/document-review" element={<DocumentReviewPage />} />
                             <Route path="workshop/summits" element={<Navigate to="/analytics/summits" replace />} />
                             <Route path="map/summits" element={<SummitCollectionPage defaultView="map" />} />
                             <Route path="workshop/fusion" element={<FusionQueuePage />} />
-                            <Route path="workshop/import-queue" element={<Navigate to="/imports?view=review" replace />} />
+                            <Route
+                              path="workshop/import-queue"
+                              element={<Navigate to="/imports?view=review" replace />}
+                            />
                             <Route path="settings/rules" element={<Navigate to="/workshop/rules" replace />} />
                             <Route path="settings/tags" element={<TagsPage />} />
                             <Route path="settings/import" element={<SettingsImportRedirect />} />

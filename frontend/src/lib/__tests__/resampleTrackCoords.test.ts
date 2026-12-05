@@ -97,13 +97,16 @@ describe('resampleStreamCoords', () => {
       [13.0, 47.5],
     ]
     const coarse = resampleStreamCoords(pts, 100)
-    const fine   = resampleStreamCoords(pts, 10)
+    const fine = resampleStreamCoords(pts, 10)
     expect(coarse.length).toBeLessThan(fine.length)
   })
 
   it('all output points lie on the input segment (collinear check)', () => {
     // A perfectly N–S segment at a fixed lng
-    const pts: [number, number][] = [[13.0, 47.0], [13.0, 48.0]]
+    const pts: [number, number][] = [
+      [13.0, 47.0],
+      [13.0, 48.0],
+    ]
     const result = resampleStreamCoords(pts, 10)
     for (const [lng] of result) {
       expect(lng).toBeCloseTo(13.0, 8) // lng must not drift
@@ -111,7 +114,10 @@ describe('resampleStreamCoords', () => {
   })
 
   it('output latitudes are monotonically increasing for a northward track', () => {
-    const pts: [number, number][] = [[13.0, 47.0], [13.0, 48.0]]
+    const pts: [number, number][] = [
+      [13.0, 47.0],
+      [13.0, 48.0],
+    ]
     const result = resampleStreamCoords(pts, 10)
     for (let i = 1; i < result.length; i++) {
       expect(result[i][1]).toBeGreaterThanOrEqual(result[i - 1][1])

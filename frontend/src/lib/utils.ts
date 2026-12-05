@@ -57,7 +57,10 @@ export function findClosestIdx(arr: number[], target: number): number {
   let bestDiff = Math.abs(arr[0] - target)
   for (let i = 1; i < arr.length; i++) {
     const d = Math.abs(arr[i] - target)
-    if (d < bestDiff) { bestDiff = d; bestIdx = i }
+    if (d < bestDiff) {
+      bestDiff = d
+      bestIdx = i
+    }
   }
   return bestIdx
 }

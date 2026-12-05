@@ -16,7 +16,13 @@ interface GeoSearchResponse {
   results: GeoSearchResult[]
 }
 
-export default function GeoSearch({ mapRef, embedded }: { mapRef: React.RefObject<maplibregl.Map | null>, embedded?: boolean }) {
+export default function GeoSearch({
+  mapRef,
+  embedded,
+}: {
+  mapRef: React.RefObject<maplibregl.Map | null>
+  embedded?: boolean
+}) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<GeoSearchResult[]>([])
@@ -58,7 +64,7 @@ export default function GeoSearch({ mapRef, embedded }: { mapRef: React.RefObjec
         signal: abortRef.current.signal,
       })
       if (!resp.ok) throw new Error(`Geosearch: ${resp.status}`)
-      const data = await resp.json() as GeoSearchResponse
+      const data = (await resp.json()) as GeoSearchResponse
       const next = data.results ?? []
       setResults(next)
       setIsOpen(next.length > 0)
@@ -101,10 +107,10 @@ export default function GeoSearch({ mapRef, embedded }: { mapRef: React.RefObjec
     if (!isOpen || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIndex((prev) => (prev < results.length - 1 ? prev + 1 : 0))
+      setActiveIndex(prev => (prev < results.length - 1 ? prev + 1 : 0))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActiveIndex((prev) => (prev > 0 ? prev - 1 : results.length - 1))
+      setActiveIndex(prev => (prev > 0 ? prev - 1 : results.length - 1))
     } else if (e.key === 'Enter' && activeIndex >= 0) {
       e.preventDefault()
       handleSelect(results[activeIndex])
@@ -119,14 +125,19 @@ export default function GeoSearch({ mapRef, embedded }: { mapRef: React.RefObjec
   }
 
   return (
-    <div ref={containerRef} className={embedded ? 'relative w-80' : 'absolute top-3 left-1/2 -translate-x-1/2 z-10 w-80'}>
+    <div
+      ref={containerRef}
+      className={embedded ? 'relative w-80' : 'absolute top-3 left-1/2 -translate-x-1/2 z-10 w-80'}
+    >
       <div className="relative">
         <input
           type="text"
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          onFocus={() => { if (results.length > 0) setIsOpen(true) }}
+          onFocus={() => {
+            if (results.length > 0) setIsOpen(true)
+          }}
           placeholder={t('mapEditor.geoSearch.placeholder')}
           className="w-full px-3 py-2 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />

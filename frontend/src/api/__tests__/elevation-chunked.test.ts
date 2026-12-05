@@ -69,10 +69,11 @@ describe('getElevationProfile (opts-signature backward-compat)', () => {
   let fetchMock: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
-    fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ profile: [] }), {
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ profile: [] }), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
     )
     vi.stubGlobal('fetch', fetchMock)
     // Restore the real getElevationProfile so fetch stubbing takes effect.
@@ -85,10 +86,15 @@ describe('getElevationProfile (opts-signature backward-compat)', () => {
 
   // Re-import the real implementation for these tests.
   test('legacy call sends num_points, no at_vertices', async () => {
-    const { getElevationProfile: realGetElevationProfile } = await vi.importActual<
-      typeof import('@/api/routes')
-    >('@/api/routes')
-    const line: GeoJSON.LineString = { type: 'LineString', coordinates: [[11, 47], [11.5, 47.5]] }
+    const { getElevationProfile: realGetElevationProfile } =
+      await vi.importActual<typeof import('@/api/routes')>('@/api/routes')
+    const line: GeoJSON.LineString = {
+      type: 'LineString',
+      coordinates: [
+        [11, 47],
+        [11.5, 47.5],
+      ],
+    }
     await realGetElevationProfile(line, { numPoints: 200 })
     expect(fetchMock).toHaveBeenCalledOnce()
     const callBody = JSON.parse(fetchMock.mock.calls[0][1].body as string)
@@ -97,10 +103,15 @@ describe('getElevationProfile (opts-signature backward-compat)', () => {
   })
 
   test('atVertices: true sends at_vertices=true, omits num_points', async () => {
-    const { getElevationProfile: realGetElevationProfile } = await vi.importActual<
-      typeof import('@/api/routes')
-    >('@/api/routes')
-    const line: GeoJSON.LineString = { type: 'LineString', coordinates: [[11, 47], [11.5, 47.5]] }
+    const { getElevationProfile: realGetElevationProfile } =
+      await vi.importActual<typeof import('@/api/routes')>('@/api/routes')
+    const line: GeoJSON.LineString = {
+      type: 'LineString',
+      coordinates: [
+        [11, 47],
+        [11.5, 47.5],
+      ],
+    }
     await realGetElevationProfile(line, { atVertices: true })
     expect(fetchMock).toHaveBeenCalledOnce()
     const callBody = JSON.parse(fetchMock.mock.calls[0][1].body as string)
@@ -109,10 +120,15 @@ describe('getElevationProfile (opts-signature backward-compat)', () => {
   })
 
   test('default call (no opts) sends num_points 200, no at_vertices', async () => {
-    const { getElevationProfile: realGetElevationProfile } = await vi.importActual<
-      typeof import('@/api/routes')
-    >('@/api/routes')
-    const line: GeoJSON.LineString = { type: 'LineString', coordinates: [[11, 47], [11.5, 47.5]] }
+    const { getElevationProfile: realGetElevationProfile } =
+      await vi.importActual<typeof import('@/api/routes')>('@/api/routes')
+    const line: GeoJSON.LineString = {
+      type: 'LineString',
+      coordinates: [
+        [11, 47],
+        [11.5, 47.5],
+      ],
+    }
     await realGetElevationProfile(line)
     const callBody = JSON.parse(fetchMock.mock.calls[0][1].body as string)
     expect(callBody).toMatchObject({ num_points: 200 })
@@ -161,16 +177,21 @@ describe('concatProfilesWithDedup', () => {
     // Two chunks sharing one overlap vertex.
     // chunk[0]: coords [0,0] → [1,0] → [2,0] (step = 1 degree lng, haversineM ~ 111000 m each)
     // chunk[1]: coords [2,0] → [3,0] → [4,0] (overlap at [2,0])
-    const coords0: GeoJSON.Position[] = [[0, 0], [1, 0], [2, 0]]
-    const coords1: GeoJSON.Position[] = [[2, 0], [3, 0], [4, 0]]
+    const coords0: GeoJSON.Position[] = [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]
+    const coords1: GeoJSON.Position[] = [
+      [2, 0],
+      [3, 0],
+      [4, 0],
+    ]
     const chunks: GeoJSON.LineString[] = [
       { type: 'LineString', coordinates: coords0 },
       { type: 'LineString', coordinates: coords1 },
     ]
-    const profiles: ElevationPoint[][] = [
-      makeProfile(coords0, [100, 110, 120]),
-      makeProfile(coords1, [120, 130, 140]),
-    ]
+    const profiles: ElevationPoint[][] = [makeProfile(coords0, [100, 110, 120]), makeProfile(coords1, [120, 130, 140])]
     const out = concatProfilesWithDedup(profiles, chunks)
 
     // Expected: 5 points (3 + 3 - 1 overlap dropped)
@@ -190,7 +211,10 @@ describe('concatProfilesWithDedup', () => {
   })
 
   test('preserves null ele_m values', () => {
-    const coords: GeoJSON.Position[] = [[0, 0], [1, 0]]
+    const coords: GeoJSON.Position[] = [
+      [0, 0],
+      [1, 0],
+    ]
     const chunks: GeoJSON.LineString[] = [{ type: 'LineString', coordinates: coords }]
     const profiles: ElevationPoint[][] = [makeProfile(coords, [null, null])]
     const out = concatProfilesWithDedup(profiles, chunks)
@@ -198,10 +222,19 @@ describe('concatProfilesWithDedup', () => {
   })
 
   test('empty chunk is skipped without breaking accumulator', () => {
-    const coords: GeoJSON.Position[] = [[0, 0], [1, 0]]
+    const coords: GeoJSON.Position[] = [
+      [0, 0],
+      [1, 0],
+    ]
     const chunks: GeoJSON.LineString[] = [
       { type: 'LineString', coordinates: coords },
-      { type: 'LineString', coordinates: [[1, 0], [2, 0]] },
+      {
+        type: 'LineString',
+        coordinates: [
+          [1, 0],
+          [2, 0],
+        ],
+      },
     ]
     const profiles: ElevationPoint[][] = [makeProfile(coords, [100, 110]), []]
     // Empty second profile should not throw and output only 2 points
@@ -340,12 +373,20 @@ describe('getElevationAtVerticesChunked', () => {
 
 describe('computeCumulativeDistancesFromCoords', () => {
   test('index 0 is always 0', () => {
-    const coords: GeoJSON.Position[] = [[0, 0], [1, 0], [2, 0]]
+    const coords: GeoJSON.Position[] = [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]
     expect(computeCumulativeDistancesFromCoords(coords)[0]).toBe(0)
   })
 
   test('monotonically increasing for distinct points', () => {
-    const coords: GeoJSON.Position[] = [[0, 0], [1, 0], [2, 0]]
+    const coords: GeoJSON.Position[] = [
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]
     const d = computeCumulativeDistancesFromCoords(coords)
     expect(d[1]).toBeGreaterThan(0)
     expect(d[2]).toBeGreaterThan(d[1])

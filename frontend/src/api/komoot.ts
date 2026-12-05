@@ -47,7 +47,11 @@ export interface KomootJob {
 // API functions
 // ---------------------------------------------------------------------------
 
-export async function komootLogin(email: string, password: string, saveCredentials: boolean): Promise<KomootLoginResponse> {
+export async function komootLogin(
+  email: string,
+  password: string,
+  saveCredentials: boolean,
+): Promise<KomootLoginResponse> {
   return apiClient<KomootLoginResponse>('/import/komoot/login', {
     method: 'POST',
     body: { email, password, save_credentials: saveCredentials },

@@ -71,7 +71,7 @@ export function GlobalSportSettingsProvider({ children }: { children: ReactNode 
   )
 
   const setSportColor = useCallback((sportType: string, color: string) => {
-    setCustomColors((prev) => {
+    setCustomColors(prev => {
       const next = { ...prev, [sportType]: color }
       saveColors(next)
       return next
@@ -79,7 +79,7 @@ export function GlobalSportSettingsProvider({ children }: { children: ReactNode 
   }, [])
 
   const resetSportColor = useCallback((sportType: string) => {
-    setCustomColors((prev) => {
+    setCustomColors(prev => {
       const next = { ...prev }
       delete next[sportType]
       saveColors(next)

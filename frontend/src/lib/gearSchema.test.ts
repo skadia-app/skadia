@@ -7,9 +7,7 @@ describe('gearSchema barrel exports', () => {
     const attr = lookupAttribute('bike.frame_material')
     expect(attr).toBeDefined()
     expect(attr?.key).toBe('bike.frame_material')
-    expect(attr?.labelDe).toBe(
-      generatedSchema.attributes.find(a => a.key === 'bike.frame_material')?.labelDe,
-    )
+    expect(attr?.labelDe).toBe(generatedSchema.attributes.find(a => a.key === 'bike.frame_material')?.labelDe)
   })
 
   it('TestLookupAttributeWheelSizeReturnsEntry', () => {

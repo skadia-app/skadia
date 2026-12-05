@@ -7,19 +7,27 @@ interface Props {
   lengths: SwimLength[]
 }
 
-
 function strokeColor(stroke?: string): string {
   switch (stroke) {
-    case 'freestyle': return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
-    case 'backstroke': return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
-    case 'breaststroke': return 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400'
-    case 'butterfly': return 'bg-accent-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
-    default: return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+    case 'freestyle':
+      return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
+    case 'backstroke':
+      return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
+    case 'breaststroke':
+      return 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-400'
+    case 'butterfly':
+      return 'bg-accent-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
+    default:
+      return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
   }
 }
 
 function lengthTypeLabel(type: string, t: (key: string) => string): string {
-  return type === 'active' ? t('activities.laps.lengthTypes.active') : type === 'idle' ? t('activities.laps.lengthTypes.idle') : type
+  return type === 'active'
+    ? t('activities.laps.lengthTypes.active')
+    : type === 'idle'
+      ? t('activities.laps.lengthTypes.idle')
+      : type
 }
 
 const thClass = 'px-2 py-1.5 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap'
@@ -31,7 +39,9 @@ export default function SwimLengthTable({ lengths }: Props) {
 
   return (
     <div>
-      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">{t('activities.laps.swimLengthsTitle')}</h2>
+      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+        {t('activities.laps.swimLengthsTitle')}
+      </h2>
       <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
         <table className="w-full text-sm">
           <thead>
@@ -48,9 +58,10 @@ export default function SwimLengthTable({ lengths }: Props) {
           </thead>
           <tbody>
             {lengths.map((len, i) => {
-              const swolf = (len.elapsed_time_s != null && len.total_strokes != null)
-                ? Math.round(len.elapsed_time_s + len.total_strokes)
-                : null
+              const swolf =
+                len.elapsed_time_s != null && len.total_strokes != null
+                  ? Math.round(len.elapsed_time_s + len.total_strokes)
+                  : null
 
               return (
                 <tr
@@ -59,7 +70,9 @@ export default function SwimLengthTable({ lengths }: Props) {
                 >
                   <td className={tdClass}>{len.length_index + 1}</td>
                   <td className={tdClass}>
-                    <span className={`text-xs px-1.5 py-0.5 rounded ${len.length_type === 'idle' ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400' : 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400'}`}>
+                    <span
+                      className={`text-xs px-1.5 py-0.5 rounded ${len.length_type === 'idle' ? 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400' : 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400'}`}
+                    >
                       {lengthTypeLabel(len.length_type, t)}
                     </span>
                   </td>
@@ -68,12 +81,18 @@ export default function SwimLengthTable({ lengths }: Props) {
                       <span className={`text-xs px-1.5 py-0.5 rounded ${strokeColor(len.swim_stroke)}`}>
                         {swimStrokeLabel(len.swim_stroke)}
                       </span>
-                    ) : '--'}
+                    ) : (
+                      '--'
+                    )}
                   </td>
                   <td className={tdClass}>{fmtDuration(len.elapsed_time_s ?? len.timer_time_s)}</td>
                   <td className={tdClass}>{len.total_strokes ?? '--'}</td>
                   <td className={tdClass}>{swolf ?? '--'}</td>
-                  {showCadence && <td className={tdClass}>{len.avg_swimming_cadence != null ? Math.round(len.avg_swimming_cadence) : '--'}</td>}
+                  {showCadence && (
+                    <td className={tdClass}>
+                      {len.avg_swimming_cadence != null ? Math.round(len.avg_swimming_cadence) : '--'}
+                    </td>
+                  )}
                   <td className={tdClass}>{len.total_calories != null ? Math.round(len.total_calories) : '--'}</td>
                 </tr>
               )

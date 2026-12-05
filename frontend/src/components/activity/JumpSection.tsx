@@ -24,10 +24,11 @@ export function JumpSection({ jumpCount, jumps }: Props) {
     }).format(value)} ${unit}`
   }
 
-  const formatSeconds = (seconds: number) => `${new Intl.NumberFormat(options.locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(seconds)} s`
+  const formatSeconds = (seconds: number) =>
+    `${new Intl.NumberFormat(options.locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(seconds)} s`
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
@@ -54,11 +55,20 @@ export function JumpSection({ jumpCount, jumps }: Props) {
             </thead>
             <tbody>
               {jumps.map((j, i) => (
-                <tr key={j.timestamp} className="text-neutral-700 dark:text-neutral-300 border-b border-neutral-50 dark:border-neutral-800/50">
+                <tr
+                  key={j.timestamp}
+                  className="text-neutral-700 dark:text-neutral-300 border-b border-neutral-50 dark:border-neutral-800/50"
+                >
                   <td className="px-4 py-2 tabular-nums">{i + 1}</td>
-                  <td className="px-4 py-2 text-right tabular-nums">{j.height_m != null ? formatJumpHeight(j.height_m) : '—'}</td>
-                  <td className="px-4 py-2 text-right tabular-nums">{j.hang_time_s != null ? formatSeconds(j.hang_time_s) : '—'}</td>
-                  <td className="px-4 py-2 text-right tabular-nums">{j.speed_ms != null ? formatSpeed(j.speed_ms) : '—'}</td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {j.height_m != null ? formatJumpHeight(j.height_m) : '—'}
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {j.hang_time_s != null ? formatSeconds(j.hang_time_s) : '—'}
+                  </td>
+                  <td className="px-4 py-2 text-right tabular-nums">
+                    {j.speed_ms != null ? formatSpeed(j.speed_ms) : '—'}
+                  </td>
                   <td className="px-4 py-2 text-right tabular-nums">{j.score ?? '—'}</td>
                 </tr>
               ))}

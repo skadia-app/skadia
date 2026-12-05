@@ -25,17 +25,31 @@ import {
 
 export type FieldKey =
   // Existing chart fields
-  | 'altitude' | 'heartRate' | 'power' | 'cadence' | 'speed' | 'temperature'
+  | 'altitude'
+  | 'heartRate'
+  | 'power'
+  | 'cadence'
+  | 'speed'
+  | 'temperature'
   // New charts
-  | 'groundContactTime' | 'verticalOscillation' | 'stepLength'
-  | 'torqueEffectivenessL' | 'torqueEffectivenessR'
-  | 'pedalSmoothnessL' | 'pedalSmoothnessR'
-  | 'motorPower' | 'batteryLevel' | 'travelRange'
-  | 'coreTemperature' | 'depth'
+  | 'groundContactTime'
+  | 'verticalOscillation'
+  | 'stepLength'
+  | 'torqueEffectivenessL'
+  | 'torqueEffectivenessR'
+  | 'pedalSmoothnessL'
+  | 'pedalSmoothnessR'
+  | 'motorPower'
+  | 'batteryLevel'
+  | 'travelRange'
+  | 'coreTemperature'
+  | 'depth'
   // MTB
-  | 'grit' | 'flow'
+  | 'grit'
+  | 'flow'
   // Garmin Stamina
-  | 'potentialStamina' | 'staminaCurrent'
+  | 'potentialStamina'
+  | 'staminaCurrent'
   // Environmental
   | 'pressure'
 
@@ -125,63 +139,140 @@ interface FieldDef {
 type SegmentGroup = 'bike' | 'foot' | 'swim' | 'ski' | 'paddle' | 'generic'
 
 const CADENCE_LABELS: Record<SegmentGroup, FieldDef> = {
-  bike:    label('Trittfrequenz', 'Cadence', 'Cadence', 'Cadenza', 'Cadencia', 'U/min'),
-  foot:    label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm'),
-  swim:    label('Zugzahl', 'Stroke rate', 'Fréquence de nage', 'Frequenza bracciate', 'Frecuencia de brazadas', '/min'),
-  paddle:  label('Schlagrate', 'Stroke rate', 'Fréquence de coups', 'Frequenza colpi', 'Frecuencia de paladas', '/min'),
-  ski:     label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm'),
+  bike: label('Trittfrequenz', 'Cadence', 'Cadence', 'Cadenza', 'Cadencia', 'U/min'),
+  foot: label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm'),
+  swim: label('Zugzahl', 'Stroke rate', 'Fréquence de nage', 'Frequenza bracciate', 'Frecuencia de brazadas', '/min'),
+  paddle: label('Schlagrate', 'Stroke rate', 'Fréquence de coups', 'Frequenza colpi', 'Frecuencia de paladas', '/min'),
+  ski: label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm'),
   generic: label('Kadenz', 'Cadence', 'Cadence', 'Cadenza', 'Cadencia', 'rpm'),
 }
 
 const SPEED_LABELS: Record<SegmentGroup, FieldDef> = {
-  bike:    label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
-  foot:    label('Pace', 'Pace', 'Allure', 'Passo', 'Ritmo', 'min/km'),
-  swim:    label('Pace', 'Pace', 'Allure', 'Passo', 'Ritmo', 'min/100m'),
-  paddle:  label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
-  ski:     label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
+  bike: label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
+  foot: label('Pace', 'Pace', 'Allure', 'Passo', 'Ritmo', 'min/km'),
+  swim: label('Pace', 'Pace', 'Allure', 'Passo', 'Ritmo', 'min/100m'),
+  paddle: label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
+  ski: label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
   generic: label('Geschwindigkeit', 'Speed', 'Vitesse', 'Velocità', 'Velocidad', 'km/h'),
 }
 
 const POWER_LABELS: Record<SegmentGroup, FieldDef> = {
-  bike:    label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
-  foot:    label('Laufleistung', 'Running power', 'Puissance de course', 'Potenza di corsa', 'Potencia de carrera', 'W'),
-  swim:    label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
-  paddle:  label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
-  ski:     label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
+  bike: label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
+  foot: label('Laufleistung', 'Running power', 'Puissance de course', 'Potenza di corsa', 'Potencia de carrera', 'W'),
+  swim: label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
+  paddle: label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
+  ski: label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
   generic: label('Leistung', 'Power', 'Puissance', 'Potenza', 'Potencia', 'W'),
 }
 
 const CYCLES_LABELS: Record<SegmentGroup, FieldDef | null> = {
-  bike:    label('Pedalumdrehungen', 'Pedal revolutions', 'Tours de pédale', 'Rotazioni pedale', 'Revoluciones de pedal', ''),
-  foot:    label('Schritte', 'Steps', 'Pas', 'Passi', 'Pasos', ''),
-  swim:    label('Züge', 'Strokes', 'Mouvements', 'Bracciate', 'Brazadas', ''),
-  paddle:  label('Schläge', 'Strokes', 'Coups', 'Colpi', 'Paladas', ''),
-  ski:     label('Schritte', 'Steps', 'Pas', 'Passi', 'Pasos', ''),
+  bike: label(
+    'Pedalumdrehungen',
+    'Pedal revolutions',
+    'Tours de pédale',
+    'Rotazioni pedale',
+    'Revoluciones de pedal',
+    '',
+  ),
+  foot: label('Schritte', 'Steps', 'Pas', 'Passi', 'Pasos', ''),
+  swim: label('Züge', 'Strokes', 'Mouvements', 'Bracciate', 'Brazadas', ''),
+  paddle: label('Schläge', 'Strokes', 'Coups', 'Colpi', 'Paladas', ''),
+  ski: label('Schritte', 'Steps', 'Pas', 'Passi', 'Pasos', ''),
   generic: null,
 }
 
 // Fixed labels (not segment-group dependent)
 const FIXED_LABELS: Partial<Record<FieldKey, FieldDef>> = {
-  altitude:             label('Höhe', 'Elevation', 'Altitude', 'Altitudine', 'Altitud', 'm'),
-  heartRate:            label('Herzfrequenz', 'Heart rate', 'Fréquence cardiaque', 'Frequenza cardiaca', 'Frecuencia cardiaca', 'bpm'),
-  temperature:          label('Temperatur', 'Temperature', 'Température', 'Temperatura', 'Temperatura', '°C'),
-  groundContactTime:    label('Bodenkontaktzeit', 'Ground contact time', 'Temps de contact au sol', 'Tempo di contatto a terra', 'Tiempo de contacto con el suelo', 'ms'),
-  verticalOscillation:  label('Vertikale Bewegung', 'Vertical oscillation', 'Oscillation verticale', 'Oscillazione verticale', 'Oscilación vertical', 'cm'),
-  stepLength:           label('Schrittlänge', 'Step length', 'Longueur de pas', 'Lunghezza passo', 'Longitud de paso', 'm'),
-  torqueEffectivenessL: label('Drehmoment-Eff. Links', 'Left torque effectiveness', 'Efficacité du couple gauche', 'Efficienza coppia sinistra', 'Efectividad de par izquierda', '%'),
-  torqueEffectivenessR: label('Drehmoment-Eff. Rechts', 'Right torque effectiveness', 'Efficacité du couple droite', 'Efficienza coppia destra', 'Efectividad de par derecha', '%'),
-  pedalSmoothnessL:     label('Tritt-Gleichm. Links', 'Left pedal smoothness', 'Fluidité pédalage gauche', 'Fluidità pedalata sinistra', 'Suavidad de pedaleo izquierda', '%'),
-  pedalSmoothnessR:     label('Tritt-Gleichm. Rechts', 'Right pedal smoothness', 'Fluidité pédalage droite', 'Fluidità pedalata destra', 'Suavidad de pedaleo derecha', '%'),
-  motorPower:           label('Motorleistung', 'Motor power', 'Puissance moteur', 'Potenza motore', 'Potencia del motor', 'W'),
-  batteryLevel:         label('Akku-Level', 'Battery level', 'Niveau de batterie', 'Livello batteria', 'Nivel de batería', '%'),
-  travelRange:          label('Reichweite', 'Range', 'Autonomie', 'Autonomia', 'Autonomía', 'km'),
-  coreTemperature:      label('Kerntemperatur', 'Core temperature', 'Température corporelle', 'Temperatura interna', 'Temperatura central', '°C'),
-  depth:                label('Tiefe', 'Depth', 'Profondeur', 'Profondità', 'Profundidad', 'm'),
-  grit:                 label('MTB Grit', 'MTB Grit', 'MTB Grit', 'MTB Grit', 'MTB Grit', ''),
-  flow:                 label('MTB Flow', 'MTB Flow', 'MTB Flow', 'MTB Flow', 'MTB Flow', ''),
-  potentialStamina:     label('Stamina (Potential)', 'Stamina (potential)', 'Stamina (potentiel)', 'Stamina (potenziale)', 'Stamina (potencial)', '%'),
-  staminaCurrent:       label('Stamina (Aktuell)', 'Stamina (current)', 'Stamina (actuelle)', 'Stamina (attuale)', 'Stamina (actual)', '%'),
-  pressure:             label('Barometer', 'Barometer', 'Baromètre', 'Barometro', 'Barómetro', 'hPa'),
+  altitude: label('Höhe', 'Elevation', 'Altitude', 'Altitudine', 'Altitud', 'm'),
+  heartRate: label(
+    'Herzfrequenz',
+    'Heart rate',
+    'Fréquence cardiaque',
+    'Frequenza cardiaca',
+    'Frecuencia cardiaca',
+    'bpm',
+  ),
+  temperature: label('Temperatur', 'Temperature', 'Température', 'Temperatura', 'Temperatura', '°C'),
+  groundContactTime: label(
+    'Bodenkontaktzeit',
+    'Ground contact time',
+    'Temps de contact au sol',
+    'Tempo di contatto a terra',
+    'Tiempo de contacto con el suelo',
+    'ms',
+  ),
+  verticalOscillation: label(
+    'Vertikale Bewegung',
+    'Vertical oscillation',
+    'Oscillation verticale',
+    'Oscillazione verticale',
+    'Oscilación vertical',
+    'cm',
+  ),
+  stepLength: label('Schrittlänge', 'Step length', 'Longueur de pas', 'Lunghezza passo', 'Longitud de paso', 'm'),
+  torqueEffectivenessL: label(
+    'Drehmoment-Eff. Links',
+    'Left torque effectiveness',
+    'Efficacité du couple gauche',
+    'Efficienza coppia sinistra',
+    'Efectividad de par izquierda',
+    '%',
+  ),
+  torqueEffectivenessR: label(
+    'Drehmoment-Eff. Rechts',
+    'Right torque effectiveness',
+    'Efficacité du couple droite',
+    'Efficienza coppia destra',
+    'Efectividad de par derecha',
+    '%',
+  ),
+  pedalSmoothnessL: label(
+    'Tritt-Gleichm. Links',
+    'Left pedal smoothness',
+    'Fluidité pédalage gauche',
+    'Fluidità pedalata sinistra',
+    'Suavidad de pedaleo izquierda',
+    '%',
+  ),
+  pedalSmoothnessR: label(
+    'Tritt-Gleichm. Rechts',
+    'Right pedal smoothness',
+    'Fluidité pédalage droite',
+    'Fluidità pedalata destra',
+    'Suavidad de pedaleo derecha',
+    '%',
+  ),
+  motorPower: label('Motorleistung', 'Motor power', 'Puissance moteur', 'Potenza motore', 'Potencia del motor', 'W'),
+  batteryLevel: label('Akku-Level', 'Battery level', 'Niveau de batterie', 'Livello batteria', 'Nivel de batería', '%'),
+  travelRange: label('Reichweite', 'Range', 'Autonomie', 'Autonomia', 'Autonomía', 'km'),
+  coreTemperature: label(
+    'Kerntemperatur',
+    'Core temperature',
+    'Température corporelle',
+    'Temperatura interna',
+    'Temperatura central',
+    '°C',
+  ),
+  depth: label('Tiefe', 'Depth', 'Profondeur', 'Profondità', 'Profundidad', 'm'),
+  grit: label('MTB Grit', 'MTB Grit', 'MTB Grit', 'MTB Grit', 'MTB Grit', ''),
+  flow: label('MTB Flow', 'MTB Flow', 'MTB Flow', 'MTB Flow', 'MTB Flow', ''),
+  potentialStamina: label(
+    'Stamina (Potential)',
+    'Stamina (potential)',
+    'Stamina (potentiel)',
+    'Stamina (potenziale)',
+    'Stamina (potencial)',
+    '%',
+  ),
+  staminaCurrent: label(
+    'Stamina (Aktuell)',
+    'Stamina (current)',
+    'Stamina (actuelle)',
+    'Stamina (attuale)',
+    'Stamina (actual)',
+    '%',
+  ),
+  pressure: label('Barometer', 'Barometer', 'Baromètre', 'Barometro', 'Barómetro', 'hPa'),
 }
 
 // ── Special Cases ────────────────────────────────────────────────────────────────
@@ -195,12 +286,14 @@ function localizedLabel(def: FieldDef, language?: SupportedLanguage): string {
 }
 
 function getSpeedLabel(sportType: string): FieldDef {
-  if (sportType === 'rowing') return label('500-m-Pace', '500 m pace', 'Allure 500 m', 'Passo 500 m', 'Ritmo 500 m', 'min/500m')
+  if (sportType === 'rowing')
+    return label('500-m-Pace', '500 m pace', 'Allure 500 m', 'Passo 500 m', 'Ritmo 500 m', 'min/500m')
   return SPEED_LABELS[getSegmentGroup(sportType)]
 }
 
 function getCadenceLabel(sportType: string): FieldDef {
-  if (sportType === 'inline_skating') return label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm')
+  if (sportType === 'inline_skating')
+    return label('Schrittfrequenz', 'Step rate', 'Fréquence de pas', 'Frequenza passi', 'Frecuencia de pasos', 'spm')
   return CADENCE_LABELS[getSegmentGroup(sportType)]
 }
 
@@ -212,10 +305,14 @@ export function fieldLabel(field: FieldKey, sportType: string, language?: Suppor
   if (fixed) return localizedLabel(fixed, language)
 
   switch (field) {
-    case 'cadence': return localizedLabel(getCadenceLabel(sportType), language)
-    case 'speed':   return localizedLabel(getSpeedLabel(sportType), language)
-    case 'power':   return localizedLabel(POWER_LABELS[getSegmentGroup(sportType)], language)
-    default:        return field
+    case 'cadence':
+      return localizedLabel(getCadenceLabel(sportType), language)
+    case 'speed':
+      return localizedLabel(getSpeedLabel(sportType), language)
+    case 'power':
+      return localizedLabel(POWER_LABELS[getSegmentGroup(sportType)], language)
+    default:
+      return field
   }
 }
 
@@ -250,10 +347,14 @@ export function fieldUnit(field: FieldKey, sportType: string, unitOptions?: Unit
   if (fixed) return fixedFieldUnit(field, fixed.unit, unitOptions)
 
   switch (field) {
-    case 'cadence': return getCadenceLabel(sportType).unit
-    case 'speed':   return speedUnit(sportType, unitOptions)
-    case 'power':   return POWER_LABELS[getSegmentGroup(sportType)].unit
-    default:        return ''
+    case 'cadence':
+      return getCadenceLabel(sportType).unit
+    case 'speed':
+      return speedUnit(sportType, unitOptions)
+    case 'power':
+      return POWER_LABELS[getSegmentGroup(sportType)].unit
+    default:
+      return ''
   }
 }
 
@@ -267,30 +368,47 @@ export function formatFieldValue(
   if (value == null || isNaN(value)) return '—'
 
   switch (field) {
-    case 'speed': return formatSpeedValue(value, sportType, undefined, unitOptions)
-    case 'cadence': return `${Math.round(value)} ${fieldUnit('cadence', sportType)}`
-    case 'power': return `${Math.round(value)} W`
-    case 'heartRate': return `${Math.round(value)} bpm`
-    case 'altitude': return unitOptions ? formatUnitElevation(value, unitOptions) : `${Math.round(value)} m`
+    case 'speed':
+      return formatSpeedValue(value, sportType, undefined, unitOptions)
+    case 'cadence':
+      return `${Math.round(value)} ${fieldUnit('cadence', sportType)}`
+    case 'power':
+      return `${Math.round(value)} W`
+    case 'heartRate':
+      return `${Math.round(value)} bpm`
+    case 'altitude':
+      return unitOptions ? formatUnitElevation(value, unitOptions) : `${Math.round(value)} m`
     case 'temperature':
-    case 'coreTemperature': return unitOptions ? formatUnitTemperature(value, unitOptions) : `${value.toFixed(1)} °C`
-    case 'groundContactTime': return `${Math.round(value)} ms`
-    case 'verticalOscillation': return `${(value / 10).toFixed(1)} cm`
-    case 'stepLength': return unitOptions ? formatUnitShortLength(value / 1000, unitOptions) : `${(value / 1000).toFixed(2)} m`
+    case 'coreTemperature':
+      return unitOptions ? formatUnitTemperature(value, unitOptions) : `${value.toFixed(1)} °C`
+    case 'groundContactTime':
+      return `${Math.round(value)} ms`
+    case 'verticalOscillation':
+      return `${(value / 10).toFixed(1)} cm`
+    case 'stepLength':
+      return unitOptions ? formatUnitShortLength(value / 1000, unitOptions) : `${(value / 1000).toFixed(2)} m`
     case 'torqueEffectivenessL':
     case 'torqueEffectivenessR':
     case 'pedalSmoothnessL':
     case 'pedalSmoothnessR':
-    case 'batteryLevel': return `${value.toFixed(1)} %`
-    case 'motorPower': return `${Math.round(value)} W`
-    case 'travelRange': return unitOptions ? formatUnitDistance(value * 1000, unitOptions) : `${value.toFixed(1)} km`
-    case 'depth': return unitOptions ? formatUnitShortLength(value, unitOptions) : `${value.toFixed(1)} m`
+    case 'batteryLevel':
+      return `${value.toFixed(1)} %`
+    case 'motorPower':
+      return `${Math.round(value)} W`
+    case 'travelRange':
+      return unitOptions ? formatUnitDistance(value * 1000, unitOptions) : `${value.toFixed(1)} km`
+    case 'depth':
+      return unitOptions ? formatUnitShortLength(value, unitOptions) : `${value.toFixed(1)} m`
     case 'grit':
-    case 'flow': return value.toFixed(2)
+    case 'flow':
+      return value.toFixed(2)
     case 'potentialStamina':
-    case 'staminaCurrent': return `${Math.round(value)}`
-    case 'pressure': return `${value.toFixed(1)} hPa`
-    default: return String(value)
+    case 'staminaCurrent':
+      return `${Math.round(value)}`
+    case 'pressure':
+      return `${value.toFixed(1)} hPa`
+    default:
+      return String(value)
   }
 }
 
@@ -310,8 +428,20 @@ const SWIM_STROKE_LABELS: Record<string, LocalizedString> = {
   drill: { de: 'Technik', en: 'Drill', fr: 'Exercice technique', it: 'Tecnica', es: 'Técnica' },
   mixed: { de: 'Gemischt', en: 'Mixed', fr: 'Mixte', it: 'Misto', es: 'Mixto' },
   im: { de: 'Lagen', en: 'Individual medley', fr: '4 nages', it: 'Misti', es: 'Estilos' },
-  im_by_round: { de: 'Lagen (Runde)', en: 'Medley (round)', fr: '4 nages (tour)', it: 'Misti (giro)', es: 'Estilos (vuelta)' },
-  rimo: { de: 'Lagen (umgekehrt)', en: 'Reverse medley', fr: '4 nages inversé', it: 'Misti inversi', es: 'Estilos inversos' },
+  im_by_round: {
+    de: 'Lagen (Runde)',
+    en: 'Medley (round)',
+    fr: '4 nages (tour)',
+    it: 'Misti (giro)',
+    es: 'Estilos (vuelta)',
+  },
+  rimo: {
+    de: 'Lagen (umgekehrt)',
+    en: 'Reverse medley',
+    fr: '4 nages inversé',
+    it: 'Misti inversi',
+    es: 'Estilos inversos',
+  },
 }
 
 /** Localized label for a swim stroke. Fallback: raw key. */

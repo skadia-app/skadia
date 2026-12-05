@@ -26,20 +26,13 @@ export function SurfaceDropdown({ segType, value, onChange, disabled }: SurfaceD
       value: opt,
       label: t(`segmentsList.surfaces.${opt}`),
     })),
-    ...(!hasKnownSurface && value != null
-      ? [{ value, label: t('segmentsList.surfaces.unknown') }]
-      : []),
+    ...(!hasKnownSurface && value != null ? [{ value, label: t('segmentsList.surfaces.unknown') }] : []),
   ]
 
   return (
     <div className="space-y-1.5">
       <label className="text-xs font-medium text-neutral-500 tracking-wide">{t('segmentEditor.sidebar.surface')}</label>
-      <ColoredSelect
-        value={value}
-        onChange={onChange}
-        options={surfaceOptions}
-        disabled={disabled}
-      />
+      <ColoredSelect value={value} onChange={onChange} options={surfaceOptions} disabled={disabled} />
     </div>
   )
 }

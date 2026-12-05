@@ -89,7 +89,9 @@ describe('AdminMapTilesSubTab capability gates', () => {
     expect(screen.queryByText('DEMSettings')).not.toBeInTheDocument()
     expect(screen.queryByText('OfflineMapSettings')).not.toBeInTheDocument()
 
-    await waitFor(() => expect(osmRegionManager).toHaveBeenCalledWith(expect.objectContaining({ fullGeodataAvailable: false })))
+    await waitFor(() =>
+      expect(osmRegionManager).toHaveBeenCalledWith(expect.objectContaining({ fullGeodataAvailable: false })),
+    )
     expect(fetchOSMStatus).not.toHaveBeenCalled()
     expect(fetchOSMRegionStatus).not.toHaveBeenCalled()
     expect(getOSMSchedule).not.toHaveBeenCalled()

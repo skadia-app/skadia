@@ -51,8 +51,18 @@ const mockFetchYearProgression = vi.fn().mockResolvedValue({
   metric: 'distance_m',
   best_year: 2024,
   years: [
-    { year: 2024, monthly: [100, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], cumulative: [100, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300], total: 300 },
-    { year: 2023, monthly: [50, 100, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0], cumulative: [50, 150, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300], total: 300 },
+    {
+      year: 2024,
+      monthly: [100, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      cumulative: [100, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300],
+      total: 300,
+    },
+    {
+      year: 2023,
+      monthly: [50, 100, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      cumulative: [50, 150, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300],
+      total: 300,
+    },
   ],
 })
 
@@ -104,8 +114,18 @@ describe('YearProgressionFullscreenModal', () => {
       metric: 'distance_m',
       best_year: 2024,
       years: [
-        { year: 2024, monthly: [100, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], cumulative: [100, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300], total: 300 },
-        { year: 2023, monthly: [50, 100, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0], cumulative: [50, 150, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300], total: 300 },
+        {
+          year: 2024,
+          monthly: [100, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          cumulative: [100, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300],
+          total: 300,
+        },
+        {
+          year: 2023,
+          monthly: [50, 100, 150, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          cumulative: [50, 150, 300, 300, 300, 300, 300, 300, 300, 300, 300, 300],
+          total: 300,
+        },
       ],
     })
     mockFetchYearProgressionRolling.mockResolvedValue({
@@ -117,16 +137,12 @@ describe('YearProgressionFullscreenModal', () => {
     })
   })
   it('renders nothing when open=false', () => {
-    const { container } = wrapper(
-      <YearProgressionFullscreenModal open={false} onClose={vi.fn()} />
-    )
+    const { container } = wrapper(<YearProgressionFullscreenModal open={false} onClose={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
   })
 
   it('renders modal with heading when open=true', () => {
-    wrapper(
-      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} />
-    )
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} />)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText('Jahresvergleich')).toBeInTheDocument()
   })
@@ -136,47 +152,33 @@ describe('YearProgressionFullscreenModal', () => {
     // Here we verify that the modal mounts the dialog role element and can be
     // programmatically closed: when open flips to false, the dialog unmounts.
     const onClose = vi.fn()
-    const { rerender } = wrapper(
-      <YearProgressionFullscreenModal open={true} onClose={onClose} />
-    )
+    const { rerender } = wrapper(<YearProgressionFullscreenModal open={true} onClose={onClose} />)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <YearProgressionFullscreenModal open={false} onClose={onClose} />
-      </QueryClientProvider>
+      </QueryClientProvider>,
     )
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('propagates initialMetric — Höhenmeter pill is active when initialMetric=elevation_gain_m', () => {
-    wrapper(
-      <YearProgressionFullscreenModal
-        open={true}
-        onClose={vi.fn()}
-        initialMetric="elevation_gain_m"
-      />
-    )
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} initialMetric="elevation_gain_m" />)
     // The active metric pill should have the "dark background" active class.
     const pill = screen.getByRole('button', { name: 'Höhenmeter' })
     expect(pill).toHaveClass('bg-neutral-900')
   })
 
   it('defaults to Distanz metric when no initialMetric provided', () => {
-    wrapper(
-      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} />
-    )
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} />)
     const pill = screen.getByRole('button', { name: 'Distanz' })
     expect(pill).toHaveClass('bg-neutral-900')
   })
 
   it('state resets on remount (F007): closing and reopening uses initialMetric again', async () => {
     const { rerender } = wrapper(
-      <YearProgressionFullscreenModal
-        open={true}
-        onClose={vi.fn()}
-        initialMetric="distance_m"
-      />
+      <YearProgressionFullscreenModal open={true} onClose={vi.fn()} initialMetric="distance_m" />,
     )
 
     // Switch metric by clicking Höhenmeter pill
@@ -187,14 +189,14 @@ describe('YearProgressionFullscreenModal', () => {
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <YearProgressionFullscreenModal open={false} onClose={vi.fn()} initialMetric="distance_m" />
-      </QueryClientProvider>
+      </QueryClientProvider>,
     )
 
     // Reopen — should reset to initialMetric = distance_m
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <YearProgressionFullscreenModal open={true} onClose={vi.fn()} initialMetric="distance_m" />
-      </QueryClientProvider>
+      </QueryClientProvider>,
     )
     expect(screen.getByRole('button', { name: 'Distanz' })).toHaveClass('bg-neutral-900')
   })
@@ -267,13 +269,7 @@ describe('YearProgressionFullscreenModal', () => {
     // We test that switching mode does not clear the metric.
     // The lockedDate reset is observable via YearComparisonTable which goes away
     // in rolling mode — structural verification only here.
-    wrapper(
-      <YearProgressionFullscreenModal
-        open={true}
-        onClose={vi.fn()}
-        initialMetric="elevation_gain_m"
-      />,
-    )
+    wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} initialMetric="elevation_gain_m" />)
 
     // Initial metric: Höhenmeter.
     expect(screen.getByRole('button', { name: 'Höhenmeter' })).toHaveAttribute('aria-pressed', 'true')
@@ -295,9 +291,7 @@ describe('YearProgressionFullscreenModal', () => {
       period_days: 30,
       granularity: 'day',
       best_year: 2024,
-      years: [
-        { year: 2024, points: [] },
-      ],
+      years: [{ year: 2024, points: [] }],
     })
 
     wrapper(<YearProgressionFullscreenModal open={true} onClose={vi.fn()} />)

@@ -48,11 +48,7 @@ function liftLayerRank(c: LiftCandidate): number {
 }
 
 // Extracts [lng, lat] pairs from the stream that fall within a lift's time range.
-function streamSegmentForLift(
-  streams: StreamPoint[],
-  startedAt: string,
-  endedAt: string,
-): [number, number][] {
+function streamSegmentForLift(streams: StreamPoint[], startedAt: string, endedAt: string): [number, number][] {
   const t0 = new Date(startedAt).getTime()
   const t1 = new Date(endedAt).getTime()
   return streams
@@ -71,10 +67,7 @@ function streamSegmentForLift(
  *
  * Points without lat/lng are skipped. A break resets the current segment.
  */
-export function splitTrackAtGaps(
-  streams: StreamPoint[],
-  gapThresholdS: number,
-): [number, number][][] {
+export function splitTrackAtGaps(streams: StreamPoint[], gapThresholdS: number): [number, number][][] {
   const segments: [number, number][][] = []
   let current: [number, number][] = []
   let prevTime: number | null = null
@@ -108,10 +101,7 @@ export function splitTrackAtGaps(
  *      glyphs). Pick the first remaining layer (respects existing sort_order).
  *   3. Fallback → return layers[0] (or undefined if the array is empty).
  */
-export function pickDefaultBase(
-  layers: MapLayer[],
-  theme: 'light' | 'dark',
-): MapLayer | undefined {
+export function pickDefaultBase(layers: MapLayer[], theme: 'light' | 'dark'): MapLayer | undefined {
   if (layers.length === 0) return undefined
   if (theme === 'dark') {
     const dark = layers.find(l => l.key === 'dark')
@@ -130,10 +120,10 @@ export function pickDefaultBase(
  * Exported so LiftReviewModal can share the same lookup without duplication.
  */
 export const CONFIDENCE_LABEL = {
-  osm:      'OSM match',
-  high:     'Heuristic (speed + gradient)',
-  medium:   'Heuristic (vertical rate)',
-  bidir:    'Heuristic (bidirectional)',
+  osm: 'OSM match',
+  high: 'Heuristic (speed + gradient)',
+  medium: 'Heuristic (vertical rate)',
+  bidir: 'Heuristic (bidirectional)',
   rejected: 'Rejected',
 } as const
 
@@ -143,16 +133,12 @@ export const CONFIDENCE_LABEL = {
  * without duplicating them.
  */
 export const CONFIDENCE_DESCRIPTIONS: Record<keyof typeof CONFIDENCE_LABEL, string> = {
-  osm:
-    'Geometry match against an OSM lift entry. Counts immediately without review.',
-  high:
-    'Heuristic detector: stable speed plus enough gradient, a clear lift signal from sensor data.',
-  medium:
-    'Heuristic detector without a usable speed signal, recognized by vertical meters per second.',
+  osm: 'Geometry match against an OSM lift entry. Counts immediately without review.',
+  high: 'Heuristic detector: stable speed plus enough gradient, a clear lift signal from sensor data.',
+  medium: 'Heuristic detector without a usable speed signal, recognized by vertical meters per second.',
   bidir:
     'Lift with a U-shaped elevation profile. Bidirectional refers to cable elevation movement, not the user direction.',
-  rejected:
-    'Hidden by soft reject. It is not counted in lifetime stats; restore makes it visible again.',
+  rejected: 'Hidden by soft reject. It is not counted in lifetime stats; restore makes it visible again.',
 }
 
 /**
@@ -197,13 +183,20 @@ function createEndpointMarkerEl(color: string): HTMLDivElement {
     'cursor: pointer',
     'transition: transform 120ms ease-out',
   ].join('; ')
-  el.addEventListener('mouseenter', () => { el.style.transform = 'scale(1.4)' })
-  el.addEventListener('mouseleave', () => { el.style.transform = '' })
+  el.addEventListener('mouseenter', () => {
+    el.style.transform = 'scale(1.4)'
+  })
+  el.addEventListener('mouseleave', () => {
+    el.style.transform = ''
+  })
   return el
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c])
+  return s.replace(
+    /[&<>"']/g,
+    c => (({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }) as Record<string, string>)[c],
+  )
 }
 
 function formatTimeHMS(iso: string, locale: string): string {
@@ -241,18 +234,13 @@ function buildLiftPopupHTML(
 ): string {
   const detection = text.confidenceLabel
   const status = text.status
-  const heading = origin === 'start'
-    ? `${idLabel} · ${text.start}`
-    : origin === 'end'
-    ? `${idLabel} · ${text.end}`
-    : idLabel
+  const heading =
+    origin === 'start' ? `${idLabel} · ${text.start}` : origin === 'end' ? `${idLabel} · ${text.end}` : idLabel
   const nameAndType = [label.name, label.type].filter(Boolean).join(' · ')
   return [
     '<div style="font-size:12px; line-height:1.5; min-width:180px;">',
     `  <div style="font-weight:600; color:#171717;">${escapeHtml(heading)}</div>`,
-    nameAndType
-      ? `  <div style="color:#525252; margin-bottom:4px;">${escapeHtml(nameAndType)}</div>`
-      : '',
+    nameAndType ? `  <div style="color:#525252; margin-bottom:4px;">${escapeHtml(nameAndType)}</div>` : '',
     `  <div style="color:#525252;">${escapeHtml(detection)} · ${escapeHtml(status)}</div>`,
     `  <div style="margin-top:4px; color:#171717;">${escapeHtml(text.distance)} · ${escapeHtml(text.ascent)}${escapeHtml(text.descentPart)}</div>`,
     `  <div style="color:#525252; margin-top:2px;">${escapeHtml(formatTimeHMS(c.started_at, text.locale))} → ${escapeHtml(formatTimeHMS(c.ended_at, text.locale))} · ${c.duration_s}s</div>`,
@@ -306,20 +294,22 @@ export default function LiftInspectorMap({
     const popupText = popupTextRef.current
     popupRef.current = new maplibregl.Popup({ offset: 12, closeButton: true, closeOnClick: false, maxWidth: '260px' })
       .setLngLat(lngLat)
-      .setHTML(buildLiftPopupHTML(c, idLabel, liftDisplayLabel(c), origin, {
-        confidenceLabel: popupText.t(`lift.review.confidence.${getConfidenceKey(c)}.label`),
-        status: c.rejected_by_user
-          ? popupText.t('lift.inspector.status.rejected')
-          : c.confirmed
-            ? popupText.t('lift.review.status.confirmed')
-            : popupText.t('lift.review.status.open'),
-        start: popupText.t('lift.inspector.popup.start'),
-        end: popupText.t('lift.inspector.popup.end'),
-        locale: popupText.locale,
-        distance: popupText.formatDistanceCompact(c.distance_m),
-        ascent: `+${popupText.formatElevation(c.ascent_m)}`,
-        descentPart: (c.descent_m ?? 0) > 0 ? ` · −${popupText.formatElevation(c.descent_m)}` : '',
-      }))
+      .setHTML(
+        buildLiftPopupHTML(c, idLabel, liftDisplayLabel(c), origin, {
+          confidenceLabel: popupText.t(`lift.review.confidence.${getConfidenceKey(c)}.label`),
+          status: c.rejected_by_user
+            ? popupText.t('lift.inspector.status.rejected')
+            : c.confirmed
+              ? popupText.t('lift.review.status.confirmed')
+              : popupText.t('lift.review.status.open'),
+          start: popupText.t('lift.inspector.popup.start'),
+          end: popupText.t('lift.inspector.popup.end'),
+          locale: popupText.locale,
+          distance: popupText.formatDistanceCompact(c.distance_m),
+          ascent: `+${popupText.formatElevation(c.ascent_m)}`,
+          descentPart: (c.descent_m ?? 0) > 0 ? ` · −${popupText.formatElevation(c.descent_m)}` : '',
+        }),
+      )
       .addTo(m)
   }
   // Refs for track coords — updated each render so addTrackLayer closures always
@@ -354,8 +344,8 @@ export default function LiftInspectorMap({
       if (prev && base.some(l => l.id === prev.id)) return prev
       return pickDefaultBase(base, theme)
     })
-  // Re-run when the layer list or theme changes. Only replaces if the layer vanished.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Re-run when the layer list or theme changes. Only replaces if the layer vanished.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, theme])
 
   const baseLayer = selectedBaseLayer ?? base[0]
@@ -365,9 +355,7 @@ export default function LiftInspectorMap({
   capsRef.current = caps
 
   const gpsStreams = useMemo(
-    () => streams.filter(
-      (s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null,
-    ),
+    () => streams.filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null),
     [streams],
   )
   const hasStream = gpsStreams.length >= 2
@@ -375,10 +363,7 @@ export default function LiftInspectorMap({
   // Fix 5a — Continuous LineString of all valid GPS coords.
   // The track is drawn as one unbroken line; gap bridges are rendered as a
   // separate dashed-amber overlay layer so discontinuities are still visible.
-  const continuousTrackCoords = useMemo(
-    () => gpsStreams.map(s => [s.lng, s.lat] as [number, number]),
-    [gpsStreams],
-  )
+  const continuousTrackCoords = useMemo(() => gpsStreams.map(s => [s.lng, s.lat] as [number, number]), [gpsStreams])
   const trackBoundsKey = useMemo(() => {
     if (continuousTrackCoords.length < 2) return ''
     const first = continuousTrackCoords[0]
@@ -389,10 +374,7 @@ export default function LiftInspectorMap({
   // Fix 5b — Keep splitTrackAtGaps for gap-bridge computation.
   // The bridge for each adjacent segment pair is the two-point line
   // [lastOf(seg_i), firstOf(seg_{i+1})].
-  const trackSegments = useMemo(
-    () => splitTrackAtGaps(streams, PAUSE_GAP_THRESHOLD_S),
-    [streams],
-  )
+  const trackSegments = useMemo(() => splitTrackAtGaps(streams, PAUSE_GAP_THRESHOLD_S), [streams])
 
   const gapBridges = useMemo((): [number, number][][] => {
     if (trackSegments.length < 2) return []
@@ -428,16 +410,14 @@ export default function LiftInspectorMap({
   )
 
   const candidateSignature = useMemo(
-    () => candidates.map(c => [
-      c.id,
-      c.source,
-      c.confirmed,
-      c.rejected_by_user,
-      c.started_at,
-      c.ended_at,
-      c.ascent_m,
-      c.descent_m,
-    ].join(':')).join('|'),
+    () =>
+      candidates
+        .map(c =>
+          [c.id, c.source, c.confirmed, c.rejected_by_user, c.started_at, c.ended_at, c.ascent_m, c.descent_m].join(
+            ':',
+          ),
+        )
+        .join('|'),
     [candidates],
   )
 
@@ -529,7 +509,7 @@ export default function LiftInspectorMap({
       // Increment styleVersion so heatmap / candidates effects re-run after the
       // style switch even when their other deps haven't changed.
       setStyleVersion(v => v + 1)
-      setMapReady(r => !r ? true : r)
+      setMapReady(r => (!r ? true : r))
     }
 
     // Container with no measured size renders nothing — no retry counter, no
@@ -559,7 +539,11 @@ export default function LiftInspectorMap({
     initMapRef.current = initMap
 
     const ro = new ResizeObserver(() => {
-      if (!map) { initMap() } else { map.resize() }
+      if (!map) {
+        initMap()
+      } else {
+        map.resize()
+      }
     })
     ro.observe(el)
     initMap()
@@ -666,7 +650,9 @@ export default function LiftInspectorMap({
         // Candidate's time range is not covered by the stream with enough GPS
         // points to draw a line — log in dev to aid debugging, skip silently otherwise.
         if (import.meta.env.DEV) {
-          console.warn(`[LiftInspectorMap] candidate ${c.id} has only ${coords.length} GPS point(s) in stream — skipping map layer`)
+          console.warn(
+            `[LiftInspectorMap] candidate ${c.id} has only ${coords.length} GPS point(s) in stream — skipping map layer`,
+          )
         }
         continue
       }
@@ -719,14 +705,18 @@ export default function LiftInspectorMap({
           const idLabel = idx >= 0 ? `L${String(idx + 1).padStart(2, '0')}` : c.id.slice(0, 8)
           openLiftPopup(m, e.lngLat.toArray() as [number, number], cur, idLabel, 'line')
         })
-        m.on('mouseenter', layerId, () => { m.getCanvas().style.cursor = 'pointer' })
-        m.on('mouseleave', layerId, () => { m.getCanvas().style.cursor = '' })
+        m.on('mouseenter', layerId, () => {
+          m.getCanvas().style.cursor = 'pointer'
+        })
+        m.on('mouseleave', layerId, () => {
+          m.getCanvas().style.cursor = ''
+        })
         mountedCandidateIdsRef.current.add(c.id)
       }
     }
-  // mapReady + styleVersion are included so this re-runs once the map finishes
-  // loading on first render and after every style switch.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // mapReady + styleVersion are included so this re-runs once the map finishes
+    // loading on first render and after every style switch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates, orderedCandidates, candidateCoords, mapReady, styleVersion])
 
   useEffect(() => {
@@ -747,9 +737,7 @@ export default function LiftInspectorMap({
     if (!m || !mapReady) return
     const sourceId = 'lift-highlight'
     const layerId = HIGHLIGHT_LAYER_ID
-    const selected = highlightedCandidateId
-      ? candidates.find(c => c.id === highlightedCandidateId)
-      : null
+    const selected = highlightedCandidateId ? candidates.find(c => c.id === highlightedCandidateId) : null
     const coords = selected ? (candidateCoords.get(selected.id) ?? []) : []
     const data = {
       type: 'Feature' as const,
@@ -812,14 +800,10 @@ export default function LiftInspectorMap({
       const el = document.createElement('div')
       el.style.pointerEvents = 'none'
       el.innerHTML = `<svg width="14" height="14" viewBox="0 0 20 20" style="transform: rotate(${bearingDeg}deg);"><path d="M10 2 L16 16 L10 13 L4 16 Z" fill="#525252" stroke="#fff" stroke-width="1.2"/></svg>`
-      markers.push(
-        new maplibregl.Marker({ element: el, rotationAlignment: 'map' })
-          .setLngLat([lng1, lat1])
-          .addTo(m),
-      )
+      markers.push(new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat([lng1, lat1]).addTo(m))
     }
     return () => markers.forEach(mk => mk.remove())
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [continuousTrackCoords, mapReady, styleVersion])
 
   // ── Effect 6: endpoint markers — cyan (start) + magenta (end) per candidate ─
@@ -880,9 +864,9 @@ export default function LiftInspectorMap({
     // Cleanup on unmount only — let entries persist between renders so
     // markers don't flicker on every state update.
     return undefined
-  // candidatesRef is intentionally read inside handlers; deps cover the
-  // structural change set (new/removed candidates and their coords).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // candidatesRef is intentionally read inside handlers; deps cover the
+    // structural change set (new/removed candidates and their coords).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [candidates, candidateCoords, mapReady])
 
   // Cleanup markers + popup on full unmount.
@@ -898,14 +882,14 @@ export default function LiftInspectorMap({
     }
   }, [])
 
-    // The outer wrapper is the positioning context for legend / picker / heatmap
-    // overlays (z-10+). min-h-[480px] is a safety net: if the flex-height
-    // cascade collapses to 0 (modal layout edge cases, missing min-h-0 somewhere
-    // up the tree), the wrapper still gives the map container a non-zero size.
-    // The map container itself is a plain w-full h-full child — NOT absolute,
-    // because MapLibre overrides `position: absolute` on its container with
-    // `position: relative` during init, which would null out inset-0 stretching.
-    return (
+  // The outer wrapper is the positioning context for legend / picker / heatmap
+  // overlays (z-10+). min-h-[480px] is a safety net: if the flex-height
+  // cascade collapses to 0 (modal layout edge cases, missing min-h-0 somewhere
+  // up the tree), the wrapper still gives the map container a non-zero size.
+  // The map container itself is a plain w-full h-full child — NOT absolute,
+  // because MapLibre overrides `position: absolute` on its container with
+  // `position: relative` during init, which would null out inset-0 stretching.
+  return (
     <div className="relative w-full h-full min-h-[480px]" data-testid="lift-inspector-map-wrapper">
       <div
         ref={mapContainerRef}
@@ -970,7 +954,9 @@ export default function LiftInspectorMap({
         aria-label={t('lift.inspector.legend.aria')}
       >
         <div className="flex items-center justify-between gap-2 mb-0.5">
-          <span className="text-neutral-500 dark:text-neutral-400 font-medium text-[11px] uppercase tracking-wide">{t('lift.inspector.legend.title')}</span>
+          <span className="text-neutral-500 dark:text-neutral-400 font-medium text-[11px] uppercase tracking-wide">
+            {t('lift.inspector.legend.title')}
+          </span>
           {onOpenHelp && (
             <button
               onClick={onOpenHelp}
@@ -996,11 +982,16 @@ export default function LiftInspectorMap({
                 borderRadius: 2,
                 backgroundColor: entry.dot,
                 ...(entry.dashed
-                  ? { backgroundImage: `repeating-linear-gradient(to right, ${entry.dot} 0, ${entry.dot} 4px, transparent 4px, transparent 7px)`, backgroundColor: 'transparent' }
+                  ? {
+                      backgroundImage: `repeating-linear-gradient(to right, ${entry.dot} 0, ${entry.dot} 4px, transparent 4px, transparent 7px)`,
+                      backgroundColor: 'transparent',
+                    }
                   : {}),
               }}
             />
-            <span className="text-neutral-700 dark:text-neutral-300">{t(`lift.review.confidence.${entry.key}.label`)}</span>
+            <span className="text-neutral-700 dark:text-neutral-300">
+              {t(`lift.review.confidence.${entry.key}.label`)}
+            </span>
           </div>
         ))}
       </div>

@@ -18,7 +18,9 @@ describe('activity metric table i18n', () => {
     expect(source('src/components/activity/ZoneDistributionChart.tsx')).not.toContain('>HR</button>')
     expect(source('src/components/activity/ZoneDistributionChart.tsx')).not.toContain('>Power</button>')
     expect(source('src/components/activity/ZoneDistributionChart.tsx')).toContain("t('colorMetricLabels.metrics.hr')")
-    expect(source('src/components/activity/ZoneDistributionChart.tsx')).toContain("t('colorMetricLabels.metrics.power')")
+    expect(source('src/components/activity/ZoneDistributionChart.tsx')).toContain(
+      "t('colorMetricLabels.metrics.power')",
+    )
   })
 
   it('uses the existing calories catalog key for calories table headers', () => {

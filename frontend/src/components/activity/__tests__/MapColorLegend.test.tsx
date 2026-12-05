@@ -22,12 +22,14 @@ describe('MapColorLegend unit preferences', () => {
   })
 
   it('formats linear speed, pace, altitude, and temperature scales with imperial display units', () => {
-    render(<>
-      <MapColorLegend scale={linearScale('speed', 'km/h', 18, 36)} />
-      <MapColorLegend scale={linearScale('pace', 'min/km', 3, 6)} />
-      <MapColorLegend scale={linearScale('altitude', 'm', 100, 200)} />
-      <MapColorLegend scale={linearScale('temperature', '°C', 0, 20)} />
-    </>)
+    render(
+      <>
+        <MapColorLegend scale={linearScale('speed', 'km/h', 18, 36)} />
+        <MapColorLegend scale={linearScale('pace', 'min/km', 3, 6)} />
+        <MapColorLegend scale={linearScale('altitude', 'm', 100, 200)} />
+        <MapColorLegend scale={linearScale('temperature', '°C', 0, 20)} />
+      </>,
+    )
 
     expect(screen.getByText('11.2 mph')).toBeInTheDocument()
     expect(screen.getByText('22.4 mph')).toBeInTheDocument()
@@ -40,11 +42,13 @@ describe('MapColorLegend unit preferences', () => {
   })
 
   it('formats speed zones with imperial display units while keeping HR and power units fixed', () => {
-    render(<>
-      <MapColorLegend scale={zonesScale('speed', 'km/h', [18, 36, 9999])} />
-      <MapColorLegend scale={zonesScale('hr', 'bpm', [140, 160, 9999])} />
-      <MapColorLegend scale={zonesScale('power', 'W', [200, 300, 9999])} />
-    </>)
+    render(
+      <>
+        <MapColorLegend scale={zonesScale('speed', 'km/h', [18, 36, 9999])} />
+        <MapColorLegend scale={zonesScale('hr', 'bpm', [140, 160, 9999])} />
+        <MapColorLegend scale={zonesScale('power', 'W', [200, 300, 9999])} />
+      </>,
+    )
 
     expect(screen.getByText(/≤ 11\.2 mph/)).toHaveTextContent('Z1: ≤ 11.2 mph')
     expect(screen.getByText(/≤ 22\.4 mph/)).toHaveTextContent('Z2: ≤ 22.4 mph')

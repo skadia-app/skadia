@@ -41,8 +41,8 @@ describe('useSystemLayerKeys', () => {
   it('groups descriptors correctly by category', async () => {
     const { result } = renderHook(() => useSystemLayerKeys(), { wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
-    const coverage = result.current.keys.filter((k) => k.category === 'coverage')
-    const vector = result.current.keys.filter((k) => k.category === 'vector')
+    const coverage = result.current.keys.filter(k => k.category === 'coverage')
+    const vector = result.current.keys.filter(k => k.category === 'vector')
     expect(coverage).toHaveLength(2)
     expect(vector).toHaveLength(1)
   })

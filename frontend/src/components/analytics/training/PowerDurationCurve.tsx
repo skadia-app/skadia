@@ -17,7 +17,16 @@ import type { PowerCurvePoint } from '@/api/types'
 import { useECharts } from '@/hooks/useECharts'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, BrushComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  ToolboxComponent,
+  DataZoomComponent,
+  BrushComponent,
+  CanvasRenderer,
+])
 
 const currentYear = new Date().getFullYear()
 
@@ -98,7 +107,8 @@ export default function PowerDurationCurve() {
         grid: { left: 52, right: 20, top: 36, bottom: 40 },
         brush: lineXBrush,
         toolbox: {
-          right: 8, top: 2,
+          right: 8,
+          top: 2,
           feature: {
             brush: lineXBrushToolboxFeature(t),
             restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
@@ -139,7 +149,10 @@ export default function PowerDurationCurve() {
         xAxis: {
           type: 'log',
           min: 1,
-          max: Math.max(3600, ...[query0, query1, query2].flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? [])),
+          max: Math.max(
+            3600,
+            ...[query0, query1, query2].flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? []),
+          ),
           name: t('analyticsTrainingStats.metrics.duration'),
           nameTextStyle: { fontSize: 10, color: '#6b7280' },
           nameLocation: 'end',
@@ -162,8 +175,11 @@ export default function PowerDurationCurve() {
       }
     },
     [query0.data, query1.data, query2.data, hasData, t], // eslint-disable-line react-hooks/exhaustive-deps
-    (chart) => {
-      const maxDuration = Math.max(3600, ...queries.flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? []))
+    chart => {
+      const maxDuration = Math.max(
+        3600,
+        ...queries.flatMap(q => q.data?.points?.map((p: PowerCurvePoint) => p.duration_s) ?? []),
+      )
       return bindLineXBrushZoom(chart, { dataZoomIndexes: [0], minValue: 1, maxValue: maxDuration, roundValues: false })
     },
   )

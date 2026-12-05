@@ -101,14 +101,7 @@ describe('computeInitialPopoverPosition', () => {
   })
 
   it('clamps cleanly even when container is smaller than panel', () => {
-    expect(
-      computeInitialPopoverPosition(
-        { x: 100, y: 100 },
-        { width: 280, height: 240 },
-        panel,
-        insets,
-      ),
-    ).toEqual({
+    expect(computeInitialPopoverPosition({ x: 100, y: 100 }, { width: 280, height: 240 }, panel, insets)).toEqual({
       x: 16,
       y: 64,
     })

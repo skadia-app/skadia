@@ -24,11 +24,25 @@ vi.mock('@/lib/toast', () => ({
 
 vi.mock('react-pdf', () => ({
   pdfjs: { version: 'test', GlobalWorkerOptions: {} },
-  Document: ({ children, onLoadSuccess }: { children: React.ReactNode; onLoadSuccess?: (data: { numPages: number }) => void }) => {
+  Document: ({
+    children,
+    onLoadSuccess,
+  }: {
+    children: React.ReactNode
+    onLoadSuccess?: (data: { numPages: number }) => void
+  }) => {
     onLoadSuccess?.({ numPages: 2 })
     return <div data-testid="pdf-document">{children}</div>
   },
-  Page: ({ width, renderTextLayer, renderAnnotationLayer }: { width: number; renderTextLayer: boolean; renderAnnotationLayer: boolean }) => (
+  Page: ({
+    width,
+    renderTextLayer,
+    renderAnnotationLayer,
+  }: {
+    width: number
+    renderTextLayer: boolean
+    renderAnnotationLayer: boolean
+  }) => (
     <div
       data-testid="pdf-page"
       data-width={String(width)}

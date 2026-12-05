@@ -12,7 +12,7 @@ export function SubFilterPills({ filters, activeKey, onChange }: SubFilterPillsP
 
   return (
     <div className="flex items-center gap-1.5">
-      {filters.map((f) => {
+      {filters.map(f => {
         const isAll = f.key === 'all'
         const isActive = (isAll && activeKey === null) || f.key === activeKey
         return (

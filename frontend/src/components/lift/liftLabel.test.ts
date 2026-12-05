@@ -80,10 +80,18 @@ describe('liftDisplayLabel', () => {
   it('whitelist covers exactly the 11 passenger-relevant aerialway values', () => {
     expect(Object.keys(AERIALWAY_LABELS).sort()).toEqual(
       [
-        'cable_car', 'chair_lift', 'drag_lift', 'gondola',
-        'j-bar', 'magic_carpet', 'mixed_lift', 'platter',
-        'rope_tow', 't-bar', 'zip_line',
-      ].sort()
+        'cable_car',
+        'chair_lift',
+        'drag_lift',
+        'gondola',
+        'j-bar',
+        'magic_carpet',
+        'mixed_lift',
+        'platter',
+        'rope_tow',
+        't-bar',
+        'zip_line',
+      ].sort(),
     )
   })
 })

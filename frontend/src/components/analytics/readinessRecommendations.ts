@@ -21,9 +21,7 @@ const LEVEL_FALLBACK: Record<Level, string> = {
   optimal: 'optimal',
 }
 
-const LEVELS: ReadonlySet<Level> = new Set<Level>([
-  'critical', 'low', 'moderate', 'good', 'optimal',
-])
+const LEVELS: ReadonlySet<Level> = new Set<Level>(['critical', 'low', 'moderate', 'good', 'optimal'])
 
 const CONFIDENCES: ReadonlySet<string> = new Set(['high', 'medium', 'low'])
 

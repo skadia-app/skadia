@@ -1,23 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
-  KeyRound,
-  Plus,
-  Trash2,
-} from 'lucide-react'
-import {
-  createMyAPIKey,
-  getMyAPIKeys,
-  revokeMyAPIKey,
-  type APIKeyEntry,
-  type CreateAPIKeyPayload,
-} from '@/api/auth'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
+import { createMyAPIKey, getMyAPIKeys, revokeMyAPIKey, type APIKeyEntry, type CreateAPIKeyPayload } from '@/api/auth'
 import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
 import { fmtDateTime } from '@/lib/format'
@@ -64,7 +49,8 @@ function formatDateInputLocal(daysFromNow: number): string {
 }
 
 function buildCurlExample(key: string): string {
-  const baseUrl = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://skadia.example.com'
+  const baseUrl =
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'https://skadia.example.com'
   return [
     `curl -X POST "${baseUrl}/api/v1/activities/upload" \\`,
     `  -H "Authorization: Bearer ${key}" \\`,
@@ -102,8 +88,7 @@ export default function ApiKeysSection() {
   const keys = data?.api_keys ?? []
   const maxActiveKeys = data?.max_active_keys ?? 25
   const activeCount = data?.active_count ?? 0
-  const isAdmin =
-    user?.is_admin === true && (data ? data.available_scopes.includes('admin:ops') : true)
+  const isAdmin = user?.is_admin === true && (data ? data.available_scopes.includes('admin:ops') : true)
 
   // Create modal state
   const [createOpen, setCreateOpen] = useState(false)
@@ -126,14 +111,11 @@ export default function ApiKeysSection() {
 
   const hasAdminFull = selectedScopes.includes('admin:full')
   const minCustomDate = useMemo(() => formatDateInputLocal(1), [])
-  const maxCustomDate = useMemo(
-    () => formatDateInputLocal(hasAdminFull ? 90 : 3650),
-    [hasAdminFull],
-  )
+  const maxCustomDate = useMemo(() => formatDateInputLocal(hasAdminFull ? 90 : 3650), [hasAdminFull])
 
   const createMutation = useMutation({
     mutationFn: (payload: CreateAPIKeyPayload) => createMyAPIKey(payload),
-    onSuccess: (res) => {
+    onSuccess: res => {
       queryClient.invalidateQueries({ queryKey: ['my-api-keys'] })
       setCreateOpen(false)
       setRevealedKey(res.key)
@@ -143,7 +125,7 @@ export default function ApiKeysSection() {
       setRevealAcknowledged(false)
       addToast({ type: 'success', title: t('account.apiKeys.toasts.created') })
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAPIKeyErrorMessage(err), duration: 0 })
     },
   })
@@ -155,7 +137,7 @@ export default function ApiKeysSection() {
       setRevokeTarget(null)
       addToast({ type: 'success', title: t('account.apiKeys.toasts.revoked') })
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAPIKeyErrorMessage(err), duration: 0 })
     },
   })
@@ -256,10 +238,7 @@ export default function ApiKeysSection() {
   const curlExample = revealedKey ? buildCurlExample(revealedKey) : ''
 
   return (
-    <SettingsSection
-      title={t('account.apiKeys.title')}
-      description={t('account.apiKeys.description')}
-    >
+    <SettingsSection title={t('account.apiKeys.title')} description={t('account.apiKeys.description')}>
       {!apiKeysEnabled && (
         <div
           role="status"
@@ -284,20 +263,14 @@ export default function ApiKeysSection() {
         </button>
       </div>
 
-      {isLoading && (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('common.loading')}</p>
-      )}
+      {isLoading && <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('common.loading')}</p>}
 
-      {isError && (
-        <p className="text-sm text-red-600 dark:text-red-400">{t('account.apiKeys.loadError')}</p>
-      )}
+      {isError && <p className="text-sm text-red-600 dark:text-red-400">{t('account.apiKeys.loadError')}</p>}
 
       {!isLoading && !isError && keys.length === 0 && (
         <div className="rounded-lg border border-dashed border-neutral-300 dark:border-neutral-700 p-6 text-center">
           <KeyRound className="mx-auto h-6 w-6 text-neutral-400 mb-2" aria-hidden="true" />
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('account.apiKeys.empty')}
-          </p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('account.apiKeys.empty')}</p>
         </div>
       )}
 
@@ -307,21 +280,33 @@ export default function ApiKeysSection() {
             <thead className="bg-neutral-50 dark:bg-neutral-900">
               <tr>
                 <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.name')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.prefix')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.scopes')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.status')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.created')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.lastUsed')}</th>
-                <th className="px-3 py-2 text-left font-medium text-neutral-500">{t('account.apiKeys.table.expires')}</th>
-                <th className="px-3 py-2 text-right font-medium text-neutral-500">{t('account.apiKeys.table.actions')}</th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.prefix')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.scopes')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.status')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.created')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.lastUsed')}
+                </th>
+                <th className="px-3 py-2 text-left font-medium text-neutral-500">
+                  {t('account.apiKeys.table.expires')}
+                </th>
+                <th className="px-3 py-2 text-right font-medium text-neutral-500">
+                  {t('account.apiKeys.table.actions')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
               {keys.map(entry => (
                 <tr key={entry.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
-                  <td className="px-3 py-2 font-medium text-neutral-800 dark:text-neutral-200">
-                    {entry.name}
-                  </td>
+                  <td className="px-3 py-2 font-medium text-neutral-800 dark:text-neutral-200">{entry.name}</td>
                   <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-neutral-600 dark:text-neutral-400">
                     {`${entry.key_prefix}…`}
                   </td>
@@ -392,10 +377,7 @@ export default function ApiKeysSection() {
 
             {/* Name */}
             <div className="space-y-1">
-              <label
-                htmlFor="api-key-name"
-                className="text-sm font-medium text-neutral-700 dark:text-neutral-300"
-              >
+              <label htmlFor="api-key-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                 {t('account.apiKeys.create.nameLabel')}
               </label>
               <input
@@ -493,9 +475,7 @@ export default function ApiKeysSection() {
                         className="mt-0.5 accent-red-600"
                       />
                       <span>
-                        <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">
-                          {scope}
-                        </span>
+                        <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{scope}</span>
                         <span className="block text-neutral-600 dark:text-neutral-400">
                           {t(`account.apiKeys.scopes.${scopeKey}`)}
                         </span>
@@ -507,7 +487,10 @@ export default function ApiKeysSection() {
                 {hasAdminFull && (
                   <div className="mt-2 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-700 dark:bg-red-950/40 dark:text-red-200 space-y-2">
                     <div className="flex items-start gap-2">
-                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" aria-hidden="true" />
+                      <AlertTriangle
+                        className="h-4 w-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400"
+                        aria-hidden="true"
+                      />
                       <p>{t('account.apiKeys.adminFullWarning')}</p>
                     </div>
                     <label className="flex items-start gap-2 cursor-pointer font-medium">
@@ -526,10 +509,7 @@ export default function ApiKeysSection() {
 
             {/* Expiry Selector */}
             <div className="space-y-2">
-              <label
-                htmlFor="api-key-expiry"
-                className="text-sm font-medium text-neutral-700 dark:text-neutral-300"
-              >
+              <label htmlFor="api-key-expiry" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                 {t('account.apiKeys.create.expiryLabel')}
               </label>
               <select
@@ -540,13 +520,9 @@ export default function ApiKeysSection() {
               >
                 <option value="30">{t('account.apiKeys.expiry.days30')}</option>
                 <option value="90">{t('account.apiKeys.expiry.days90')}</option>
-                {!hasAdminFull && (
-                  <option value="365">{t('account.apiKeys.expiry.days365')}</option>
-                )}
+                {!hasAdminFull && <option value="365">{t('account.apiKeys.expiry.days365')}</option>}
                 <option value="custom">{t('account.apiKeys.expiry.custom')}</option>
-                {!hasAdminFull && (
-                  <option value="never">{t('account.apiKeys.expiry.never')}</option>
-                )}
+                {!hasAdminFull && <option value="never">{t('account.apiKeys.expiry.never')}</option>}
               </select>
 
               {expiryOption === 'custom' && (
@@ -582,9 +558,7 @@ export default function ApiKeysSection() {
                 disabled={!canSubmitCreate}
                 className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {createMutation.isPending
-                  ? t('account.apiKeys.create.creating')
-                  : t('account.apiKeys.create.submit')}
+                {createMutation.isPending ? t('account.apiKeys.create.creating') : t('account.apiKeys.create.submit')}
               </button>
             </div>
           </form>
@@ -593,10 +567,7 @@ export default function ApiKeysSection() {
 
       {/* One-Time Reveal Modal */}
       {revealedKey && (
-        <ModalShell
-          onClose={revealAcknowledged ? handleCloseReveal : () => {}}
-          maxWidth="max-w-xl"
-        >
+        <ModalShell onClose={revealAcknowledged ? handleCloseReveal : () => {}} maxWidth="max-w-xl">
           <div className="space-y-4">
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
               {t('account.apiKeys.reveal.title', { name: revealedName })}
@@ -614,10 +585,16 @@ export default function ApiKeysSection() {
               </code>
               <button
                 type="button"
-                onClick={() => { void handleCopyKey() }}
+                onClick={() => {
+                  void handleCopyKey()
+                }}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-300 dark:border-neutral-600 px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-green-600" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-green-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 {copied ? t('account.apiKeys.reveal.copied') : t('account.apiKeys.reveal.copy')}
               </button>
             </div>
@@ -629,7 +606,11 @@ export default function ApiKeysSection() {
                 onClick={() => setCurlExpanded(v => !v)}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/40 cursor-pointer"
               >
-                {curlExpanded ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+                {curlExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 {t('account.apiKeys.reveal.curlExampleToggle')}
               </button>
               {curlExpanded && (

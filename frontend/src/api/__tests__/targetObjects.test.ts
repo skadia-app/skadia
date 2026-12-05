@@ -115,7 +115,9 @@ describe('target object api', () => {
   })
 
   it('creates collections and members through /target-collections', async () => {
-    apiClientMock.mockResolvedValueOnce({ collection: { id: 'collection-1' } }).mockResolvedValueOnce({ member: { id: 'member-1' } })
+    apiClientMock
+      .mockResolvedValueOnce({ collection: { id: 'collection-1' } })
+      .mockResolvedValueOnce({ member: { id: 'member-1' } })
 
     await createTargetCollection({ name: 'Sammlung', collection_kind: 'private_map', visibility: 'private' })
     await addTargetCollectionMember('collection-1', { member_kind: 'place', member_id: 'place-1', role: 'poi' })
@@ -162,8 +164,18 @@ describe('target object api', () => {
   it('creates governance scopes and roles through /governance-scopes', async () => {
     apiClientMock.mockResolvedValueOnce({ scope: { id: 'scope-1' } }).mockResolvedValueOnce({ role: { id: 'role-1' } })
 
-    await createGovernanceScope({ kind: 'collection_scope', anchor_collection_id: 'collection-1', owner_scope: 'user', visibility: 'private' })
-    await addGovernanceRole('scope-1', { actor_type: 'user', actor_user_id: 'user-1', role: 'maintainer', permissions: ['manage_members'] })
+    await createGovernanceScope({
+      kind: 'collection_scope',
+      anchor_collection_id: 'collection-1',
+      owner_scope: 'user',
+      visibility: 'private',
+    })
+    await addGovernanceRole('scope-1', {
+      actor_type: 'user',
+      actor_user_id: 'user-1',
+      role: 'maintainer',
+      permissions: ['manage_members'],
+    })
 
     expect(apiClientMock).toHaveBeenNthCalledWith(1, '/governance-scopes', expect.objectContaining({ method: 'POST' }))
     expect(apiClientMock).toHaveBeenNthCalledWith(2, '/governance-scopes/scope-1/roles', {

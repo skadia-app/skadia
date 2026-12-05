@@ -118,18 +118,21 @@ export async function createTag(data: {
   return normaliseTag(tag)
 }
 
-export async function updateTag(id: string, data: {
-  name?: string
-  color?: string
-  text_color?: string
-  description?: string
-  is_auto?: boolean
-  condition_groups?: TagConditionGroup[]
-  conditions?: TagCondition[]
-  conditions_logic?: 'and' | 'or'
-  lat?: number | null
-  lng?: number | null
-}): Promise<Tag> {
+export async function updateTag(
+  id: string,
+  data: {
+    name?: string
+    color?: string
+    text_color?: string
+    description?: string
+    is_auto?: boolean
+    condition_groups?: TagConditionGroup[]
+    conditions?: TagCondition[]
+    conditions_logic?: 'and' | 'or'
+    lat?: number | null
+    lng?: number | null
+  },
+): Promise<Tag> {
   // Derive flat conditions from first group for backwards compatibility.
   const payload: Record<string, unknown> = { ...data }
   if (data.condition_groups && data.condition_groups.length > 0 && !data.conditions) {
@@ -173,7 +176,11 @@ function tagAssignmentPath(path: string, options?: TagActivityAssignmentOptions)
   return `${path}?defer_activity_file_refresh=true`
 }
 
-export async function assignActivitiesToTag(tagId: string, activityIds: string[], options?: TagActivityAssignmentOptions): Promise<void> {
+export async function assignActivitiesToTag(
+  tagId: string,
+  activityIds: string[],
+  options?: TagActivityAssignmentOptions,
+): Promise<void> {
   await apiClient<void>(tagAssignmentPath(`/tags/${tagId}/assign-activities`, options), {
     method: 'POST',
     body: { activity_ids: activityIds },
@@ -214,7 +221,10 @@ export async function clearTagCoverImage(tagId: string): Promise<Tag> {
   return normaliseTag(tag)
 }
 
-export async function mergeTags(targetId: string, sourceId: string): Promise<Tag | { status: string; reason?: string }> {
+export async function mergeTags(
+  targetId: string,
+  sourceId: string,
+): Promise<Tag | { status: string; reason?: string }> {
   const result = await apiClient<Tag | { status: string; reason?: string }>(`/tags/${targetId}/merge`, {
     method: 'POST',
     body: { source_tag_id: sourceId },
@@ -226,7 +236,11 @@ export async function mergeTags(targetId: string, sourceId: string): Promise<Tag
   return normaliseTag(result as Tag)
 }
 
-export async function unassignActivitiesFromTag(tagId: string, activityIds: string[], options?: TagActivityAssignmentOptions): Promise<void> {
+export async function unassignActivitiesFromTag(
+  tagId: string,
+  activityIds: string[],
+  options?: TagActivityAssignmentOptions,
+): Promise<void> {
   await apiClient<void>(tagAssignmentPath(`/tags/${tagId}/activities`, options), {
     method: 'DELETE',
     body: { activity_ids: activityIds },
@@ -247,7 +261,10 @@ export async function fetchTagZone(tagId: string): Promise<TagZone | null> {
   }
 }
 
-export async function upsertTagZone(tagId: string, zone: Omit<TagZone, 'id' | 'tag_id' | 'created_at' | 'updated_at'>): Promise<TagZone> {
+export async function upsertTagZone(
+  tagId: string,
+  zone: Omit<TagZone, 'id' | 'tag_id' | 'created_at' | 'updated_at'>,
+): Promise<TagZone> {
   return apiClient<TagZone>(`/tag-zones/${tagId}`, {
     method: 'PUT',
     body: zone,

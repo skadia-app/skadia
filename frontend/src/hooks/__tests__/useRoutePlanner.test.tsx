@@ -111,7 +111,13 @@ function makeProfileSeg(
     from_waypoint: fromId,
     to_waypoint: toId,
     mode: 'routed',
-    geometry: { type: 'LineString', coordinates: [[11, 47], [11.1, 47.1]] },
+    geometry: {
+      type: 'LineString',
+      coordinates: [
+        [11, 47],
+        [11.1, 47.1],
+      ],
+    },
     control_points: [],
     smooth: true,
     distance_m: distM,
@@ -138,7 +144,7 @@ describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
         { dist_m: 100, ele_m: 110 },
       ]),
       makeProfileSeg('w2', 'w3', 100, [
-        { dist_m: 0, ele_m: 110 },   // junction — deduped
+        { dist_m: 0, ele_m: 110 }, // junction — deduped
         { dist_m: 100, ele_m: 120 },
       ]),
     ]
@@ -147,7 +153,7 @@ describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
     expect(out).not.toBeNull()
     // Output: 3 points (seg1[0], seg1[1], seg2[1])
     expect(out).toEqual([
-      { dist_m: 0,   ele_m: 100 },
+      { dist_m: 0, ele_m: 100 },
       { dist_m: 100, ele_m: 110 },
       { dist_m: 200, ele_m: 120 },
     ])
@@ -165,7 +171,7 @@ describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
         { dist_m: 0, ele_m: 100 },
         { dist_m: 100, ele_m: 110 },
       ]),
-      makeProfileSeg('w2', 'w3', 200, []),   // M5: DEM gap — empty profile
+      makeProfileSeg('w2', 'w3', 200, []), // M5: DEM gap — empty profile
       makeProfileSeg('w3', 'w4', 100, [
         { dist_m: 0, ele_m: 130 },
         { dist_m: 100, ele_m: 140 },
@@ -215,12 +221,7 @@ describe('buildCombinedProfileFromSegments (Phase D.1)', () => {
 // ── mergeSegmentStatsForState unit tests ──────────────────────────────────────
 
 /** Helper: build a minimal RouteSegment with geometry */
-function makeSegment(
-  fromId: string,
-  toId: string,
-  distanceM: number,
-  coords: number[][],
-): RouteSegment {
+function makeSegment(fromId: string, toId: string, distanceM: number, coords: number[][]): RouteSegment {
   return {
     from_waypoint: fromId,
     to_waypoint: toId,
@@ -251,7 +252,12 @@ function makeStats(overrides: Partial<RouteStats> = {}): RouteStats {
 
 describe('mergeSegmentStatsForState', () => {
   it('single segment: merge liefert Stats unverändert', () => {
-    const seg = makeSegment('a', 'b', 1000, Array.from({ length: 10 }, (_, i) => [10 + i * 0.001, 47]))
+    const seg = makeSegment(
+      'a',
+      'b',
+      1000,
+      Array.from({ length: 10 }, (_, i) => [10 + i * 0.001, 47]),
+    )
     const stats = makeStats({
       sac_ranges: { T3: [{ from: 2, to: 5 }] },
       forest_pct: 0.5,
@@ -280,10 +286,7 @@ describe('mergeSegmentStatsForState', () => {
       coordinates: coords2,
     })
 
-    const result = mergeSegmentStatsForState(
-      [seg1, seg2],
-      { 'a:b': stats1, 'b:c': stats2 },
-    )
+    const result = mergeSegmentStatsForState([seg1, seg2], { 'a:b': stats1, 'b:c': stats2 })
 
     expect(result).not.toBeNull()
     // Merged coords: 10 (seg1) + 8-1 (seg2 without first) = 17
@@ -308,14 +311,19 @@ describe('mergeSegmentStatsForState', () => {
     const seg1 = makeSegment('a', 'b', 500, coords1)
     const seg2 = makeSegment('b', 'c', 500, coords2)
 
-    const summit = { osm_id: 42, name: 'Testgipfel', ele_m: 1200, category: 'summit' as const, lat: 47.0, lng: 10.003, dist_m: 5 }
+    const summit = {
+      osm_id: 42,
+      name: 'Testgipfel',
+      ele_m: 1200,
+      category: 'summit' as const,
+      lat: 47.0,
+      lng: 10.003,
+      dist_m: 5,
+    }
     const stats1 = makeStats({ summits_passed: [summit], coordinates: coords1 })
     const stats2 = makeStats({ summits_passed: [summit], coordinates: coords2 })
 
-    const result = mergeSegmentStatsForState(
-      [seg1, seg2],
-      { 'a:b': stats1, 'b:c': stats2 },
-    )
+    const result = mergeSegmentStatsForState([seg1, seg2], { 'a:b': stats1, 'b:c': stats2 })
 
     expect(result!.summits_passed).toHaveLength(1)
     expect(result!.summits_passed![0].osm_id).toBe(42)
@@ -366,10 +374,7 @@ describe('mergeSegmentStatsForState', () => {
       coordinates: coords2,
     })
 
-    const result = mergeSegmentStatsForState(
-      [seg1, seg2],
-      { 'a:b': stats1, 'b:c': stats2 },
-    )
+    const result = mergeSegmentStatsForState([seg1, seg2], { 'a:b': stats1, 'b:c': stats2 })
 
     expect(result).not.toBeNull()
     // Merged coords: 5 (seg1) + 4 (seg2 without first) = 9
@@ -448,22 +453,26 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     act(() => {
-      result.current.loadSuggestion(makeFakeSuggestion({
-        forest_pct: 0.42,
-        protected_pct: 0.10,
-        sac_ranges: { T3: [{ from: 0, to: 3 }] },
-        summits_passed: [
-          { osm_id: 99, name: 'Gipfel', ele_m: 1800, category: 'summit', lat: 49.0, lng: 12.0, dist_m: 10 },
-        ],
-      }))
+      result.current.loadSuggestion(
+        makeFakeSuggestion({
+          forest_pct: 0.42,
+          protected_pct: 0.1,
+          sac_ranges: { T3: [{ from: 0, to: 3 }] },
+          summits_passed: [
+            { osm_id: 99, name: 'Gipfel', ele_m: 1800, category: 'summit', lat: 49.0, lng: 12.0, dist_m: 10 },
+          ],
+        }),
+      )
     })
 
     expect(result.current.routeStats).not.toBeNull()
     expect(result.current.routeStats!.forest_pct).toBe(0.42)
-    expect(result.current.routeStats!.protected_pct).toBe(0.10)
+    expect(result.current.routeStats!.protected_pct).toBe(0.1)
     expect(result.current.routeStats!.sac_ranges).toEqual({ T3: [{ from: 0, to: 3 }] })
     expect(result.current.routeStats!.summits_passed).toHaveLength(1)
   })
@@ -473,36 +482,42 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     act(() => {
-      result.current.loadSuggestion(makeFakeSuggestion({
-        geojson: {
-          type: 'FeatureCollection',
-          features: [{
-            type: 'Feature',
-            geometry: {
-              type: 'LineString',
-              coordinates: [
-                [12.0, 49.0, 500],
-                [12.01, 49.01, 510],
-                [12.02, 49.02, 505],
-              ],
-            },
-            properties: {
-              segments: [
-                {
-                  from_idx: 0,
-                  to_idx: 2,
-                  highway: 'path',
-                  surface: 'gravel',
-                  sac_scale: 'T2',
+      result.current.loadSuggestion(
+        makeFakeSuggestion({
+          geojson: {
+            type: 'FeatureCollection',
+            features: [
+              {
+                type: 'Feature',
+                geometry: {
+                  type: 'LineString',
+                  coordinates: [
+                    [12.0, 49.0, 500],
+                    [12.01, 49.01, 510],
+                    [12.02, 49.02, 505],
+                  ],
                 },
-              ],
-            },
-          }],
-        },
-      }))
+                properties: {
+                  segments: [
+                    {
+                      from_idx: 0,
+                      to_idx: 2,
+                      highway: 'path',
+                      surface: 'gravel',
+                      sac_scale: 'T2',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        }),
+      )
     })
 
     expect(result.current.segments).toHaveLength(1)
@@ -522,7 +537,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     // Set routeStats via loadSuggestion
     act(() => {
@@ -544,7 +561,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     act(() => {
       result.current.loadSuggestion(makeFakeSuggestion({ forest_pct: 0.3 }))
@@ -562,7 +581,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     act(() => {
       result.current.loadSuggestion(makeFakeSuggestion({ forest_pct: 0.3 }))
@@ -580,7 +601,9 @@ describe('useRoutePlanner routeStats V6-Retrofit', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     await act(async () => {
       await result.current.setRoutingEngine('brouter')
@@ -634,31 +657,35 @@ describe('useRoutePlanner routeStats Quelle 1 — addWaypoint via computeInterna
     ]
     computeInternalRouteMock.mockResolvedValue({
       type: 'FeatureCollection',
-      features: [{
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: mockCoords,
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: mockCoords,
+          },
+          properties: {
+            distance_m: 3000,
+            ascent_m: 80,
+            descent_m: 20,
+            forest_pct: 0.65,
+            protected_pct: 0.15,
+            sac_ranges: { T2: [{ from: 0, to: 2 }] },
+            summits_passed: null,
+            mtb_ranges: null,
+            vf_ranges: null,
+            vf_unknown_ranges: null,
+          },
         },
-        properties: {
-          distance_m: 3000,
-          ascent_m: 80,
-          descent_m: 20,
-          forest_pct: 0.65,
-          protected_pct: 0.15,
-          sac_ranges: { T2: [{ from: 0, to: 2 }] },
-          summits_passed: null,
-          mtb_ranges: null,
-          vf_ranges: null,
-          vf_unknown_ranges: null,
-        },
-      }],
+      ],
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
     // Wait for profileConfig to be hydrated (Quelle-1 path requires it)
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     // Add two waypoints — second addWaypoint triggers _calculateSegment
     await act(async () => {
@@ -756,8 +783,7 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     vi.mocked(getProfileDefaults).mockReturnValue(null)
     vi.mocked(cacheServerDefaults).mockReset()
 
-    const { getProfileDefaults: fetchProfileDefaults, getElevationProfile } =
-      await import('@/api/routes')
+    const { getProfileDefaults: fetchProfileDefaults, getElevationProfile } = await import('@/api/routes')
     vi.mocked(fetchProfileDefaults).mockResolvedValue({
       profile: 'hiking',
       uphill_cost: 7,
@@ -788,18 +814,29 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
         { dist_m: 50, ele_m: 110 },
       ],
       enrichment: { enrichment_version: 1, forest_pct: 0.5 },
-      segments: [{
-        from_waypoint: 'wp1',
-        to_waypoint: 'wp2',
-        mode: 'routed' as const,
-        geometry: { type: 'LineString', coordinates: [[11.0, 47.0, 500], [11.1, 47.1, 520]] },
-        control_points: [],
-        smooth: true,
-        distance_m: 12000,
-        elevation_gain: 200,
-        elevation_loss: 50,
-        elevation_profile: [{ dist_m: 0, ele_m: 500 }, { dist_m: 12000, ele_m: 520 }],
-      }],
+      segments: [
+        {
+          from_waypoint: 'wp1',
+          to_waypoint: 'wp2',
+          mode: 'routed' as const,
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11.0, 47.0, 500],
+              [11.1, 47.1, 520],
+            ],
+          },
+          control_points: [],
+          smooth: true,
+          distance_m: 12000,
+          elevation_gain: 200,
+          elevation_loss: 50,
+          elevation_profile: [
+            { dist_m: 0, ele_m: 500 },
+            { dist_m: 12000, ele_m: 520 },
+          ],
+        },
+      ],
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
@@ -880,7 +917,10 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     let resolveGetElev!: (v: { profile: ElevationPoint[] }) => void
     const { getElevationProfile } = await import('@/api/routes')
     vi.mocked(getElevationProfile).mockImplementation(
-      () => new Promise(resolve => { resolveGetElev = resolve }),
+      () =>
+        new Promise(resolve => {
+          resolveGetElev = resolve
+        }),
     )
 
     // Mock computeInternalRoute to return a new geometry (new segments array
@@ -892,22 +932,24 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     ]
     computeInternalRouteMock.mockResolvedValue({
       type: 'FeatureCollection',
-      features: [{
-        type: 'Feature',
-        geometry: { type: 'LineString', coordinates: newCoords },
-        properties: {
-          distance_m: 8000,
-          ascent_m: 100,
-          descent_m: 30,
-          forest_pct: null,
-          protected_pct: null,
-          sac_ranges: null,
-          mtb_ranges: null,
-          vf_ranges: null,
-          vf_unknown_ranges: null,
-          summits_passed: null,
+      features: [
+        {
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: newCoords },
+          properties: {
+            distance_m: 8000,
+            ascent_m: 100,
+            descent_m: 30,
+            forest_pct: null,
+            protected_pct: null,
+            sac_ranges: null,
+            mtb_ranges: null,
+            vf_ranges: null,
+            vf_unknown_ranges: null,
+            summits_passed: null,
+          },
         },
-      }],
+      ],
     })
 
     const route = makeTestRoute({ elevation_profile: null })
@@ -942,7 +984,12 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
 
     // Now resolve the stale lazy-fill with a clearly distinguishable value (ele=999)
     act(() => {
-      resolveGetElev({ profile: [{ fraction: 0, elevation: 999 }, { fraction: 1, elevation: 999 }] })
+      resolveGetElev({
+        profile: [
+          { fraction: 0, elevation: 999 },
+          { fraction: 1, elevation: 999 },
+        ],
+      })
     })
 
     // Wait for lazy-fill to settle
@@ -976,21 +1023,26 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     // Segment WITHOUT 3D coords (no inline-Z) and no DEM coverage
     const route = makeTestRoute({
       elevation_profile: null,
-      segments: [{
-        from_waypoint: 'wp1',
-        to_waypoint: 'wp2',
-        mode: 'routed' as const,
-        geometry: {
-          type: 'LineString',
-          // 2D coords only (no Z) — Stage 1 returns []
-          coordinates: [[11.0, 47.0], [11.1, 47.1]],
+      segments: [
+        {
+          from_waypoint: 'wp1',
+          to_waypoint: 'wp2',
+          mode: 'routed' as const,
+          geometry: {
+            type: 'LineString',
+            // 2D coords only (no Z) — Stage 1 returns []
+            coordinates: [
+              [11.0, 47.0],
+              [11.1, 47.1],
+            ],
+          },
+          control_points: [],
+          smooth: true,
+          distance_m: 12000,
+          elevation_gain: 0,
+          elevation_loss: 0,
         },
-        control_points: [],
-        smooth: true,
-        distance_m: 12000,
-        elevation_gain: 0,
-        elevation_loss: 0,
-      }],
+      ],
     })
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
@@ -1020,20 +1072,25 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     // Stage 3 (DEM) throws → error path: toast shown.
     const route = makeTestRoute({
       elevation_profile: null,
-      segments: [{
-        from_waypoint: 'wp1',
-        to_waypoint: 'wp2',
-        mode: 'routed' as const,
-        geometry: {
-          type: 'LineString',
-          coordinates: [[11.0, 47.0], [11.1, 47.1]],
+      segments: [
+        {
+          from_waypoint: 'wp1',
+          to_waypoint: 'wp2',
+          mode: 'routed' as const,
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11.0, 47.0],
+              [11.1, 47.1],
+            ],
+          },
+          control_points: [],
+          smooth: true,
+          distance_m: 12000,
+          elevation_gain: 0,
+          elevation_loss: 0,
         },
-        control_points: [],
-        smooth: true,
-        distance_m: 12000,
-        elevation_gain: 0,
-        elevation_loss: 0,
-      }],
+      ],
     })
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
@@ -1061,13 +1118,17 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     addToastMock.mockClear()
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     // First pre-T0 load — coord-Z fills the profile silently
     act(() => {
       result.current.loadRoute(makeTestRoute({ id: 'r1', elevation_profile: null }))
     })
-    await waitFor(() => { expect(result.current.lazyFillInProgress).toBe(false) })
+    await waitFor(() => {
+      expect(result.current.lazyFillInProgress).toBe(false)
+    })
     // Migration is silent — no toast for successful coord-Z fill
     expect(addToastMock).not.toHaveBeenCalled()
 
@@ -1075,7 +1136,9 @@ describe('useRoutePlanner lazy-fill (DEM-only, Spec Rev 2.3 §7.5)', () => {
     act(() => {
       result.current.loadRoute(makeTestRoute({ id: 'r2', elevation_profile: null }))
     })
-    await waitFor(() => { expect(result.current.lazyFillInProgress).toBe(false) })
+    await waitFor(() => {
+      expect(result.current.lazyFillInProgress).toBe(false)
+    })
     expect(addToastMock).not.toHaveBeenCalled()
   })
 
@@ -1169,7 +1232,9 @@ describe('useRoutePlanner lazy-fill token-counter (Spec §7.5, Critic #7)', () =
       callCount += 1
       if (callCount === 1) {
         // R1's call: hang until resolved manually
-        return new Promise(resolve => { resolveR1 = resolve })
+        return new Promise(resolve => {
+          resolveR1 = resolve
+        })
       }
       // R2's call: resolve immediately with no DEM data → null elevationProfile
       return Promise.resolve({ profile: [] })
@@ -1204,7 +1269,12 @@ describe('useRoutePlanner lazy-fill token-counter (Spec §7.5, Critic #7)', () =
 
     // Now resolve R1's in-flight getElevationProfile with stale ele=999
     act(() => {
-      resolveR1({ profile: [{ fraction: 0, elevation: 999 }, { fraction: 1, elevation: 999 }] })
+      resolveR1({
+        profile: [
+          { fraction: 0, elevation: 999 },
+          { fraction: 1, elevation: 999 },
+        ],
+      })
     })
 
     // Allow the setState callback to run
@@ -1391,16 +1461,27 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       mode: 'offroad',
       geometry: {
         type: 'LineString',
-        coordinates: [[11, 47], [11.05, 47.05], [11.1, 47.1]],
+        coordinates: [
+          [11, 47],
+          [11.05, 47.05],
+          [11.1, 47.1],
+        ],
       },
-      control_points: [[47, 11], [47.05, 11.05], [47.1, 11.1]],
+      control_points: [
+        [47, 11],
+        [47.05, 11.05],
+        [47.1, 11.1],
+      ],
       smooth: true,
       distance_m: 5000,
       elevation_gain: 50,
       elevation_loss: 10,
       // Pre-populate elevation_profile so needsMigration() returns false for these
       // test routes — tests here target fillOffroadAndApply, not lazy-fill migration.
-      elevation_profile: [{ dist_m: 0, ele_m: 500 }, { dist_m: 5000, ele_m: 510 }],
+      elevation_profile: [
+        { dist_m: 0, ele_m: 500 },
+        { dist_m: 5000, ele_m: 510 },
+      ],
     }
   }
 
@@ -1465,7 +1546,9 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     await waitFor(() => expect(result.current.profile.status).toBe('ready'))
 
     const route = makeOffroadRoute('wp1', 'wp2')
-    act(() => { result.current.loadRoute(route) })
+    act(() => {
+      result.current.loadRoute(route)
+    })
 
     // Trigger: update a control point on the offroad segment
     await act(async () => {
@@ -1474,15 +1557,11 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
 
     // Wait for the DEM fill to complete
     await waitFor(() => {
-      const seg = result.current.segments.find(
-        s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2',
-      )
+      const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
       return seg?.elevation_profile != null && seg.elevation_profile.length > 0
     })
 
-    const seg = result.current.segments.find(
-      s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2',
-    )
+    const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
     expect(seg?.elevation_profile).not.toBeNull()
     expect(seg?.elevation_profile).toHaveLength(3)
     expect(seg?.elevation_profile![0].ele_m).toBe(500)
@@ -1504,8 +1583,13 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     let callCount = 0
     getElevationAtVerticesChunkedMock.mockImplementation(() => {
       callCount += 1
-      if (callCount === 1) return new Promise(res => { resolveA = res })
-      return new Promise(res => { resolveB = res })
+      if (callCount === 1)
+        return new Promise(res => {
+          resolveA = res
+        })
+      return new Promise(res => {
+        resolveB = res
+      })
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
@@ -1538,7 +1622,9 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
       route_schema_version: 1,
     }
 
-    await act(async () => { result.current.loadRoute(twoSegRoute) })
+    await act(async () => {
+      result.current.loadRoute(twoSegRoute)
+    })
 
     // Fill for segment A (w1→w2) — in-flight call 1 (hanging).
     await act(async () => {
@@ -1565,8 +1651,14 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     // With per-segment tokens: both should apply because their token counters are
     // independent (fillTokens.get('w1:w2')=1 and fillTokens.get('w2:w3')=1 are separate).
     await act(async () => {
-      resolveA([{ dist_m: 0, ele_m: 100 }, { dist_m: 5000, ele_m: 110 }])
-      resolveB([{ dist_m: 0, ele_m: 200 }, { dist_m: 5000, ele_m: 210 }])
+      resolveA([
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 5000, ele_m: 110 },
+      ])
+      resolveB([
+        { dist_m: 0, ele_m: 200 },
+        { dist_m: 5000, ele_m: 210 },
+      ])
     })
 
     // Both fills must have applied independently (per-segment tokens)
@@ -1587,16 +1679,24 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
     let callCount = 0
     getElevationAtVerticesChunkedMock.mockImplementation(() => {
       callCount += 1
-      if (callCount === 1) return new Promise(res => { resolveCall1 = res })
+      if (callCount === 1)
+        return new Promise(res => {
+          resolveCall1 = res
+        })
       // Call 2 resolves immediately with ele=777
-      return Promise.resolve([{ dist_m: 0, ele_m: 777 }, { dist_m: 5000, ele_m: 780 }])
+      return Promise.resolve([
+        { dist_m: 0, ele_m: 777 },
+        { dist_m: 5000, ele_m: 780 },
+      ])
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => expect(result.current.profile.status).toBe('ready'))
 
     const route = makeOffroadRoute('wp1', 'wp2')
-    act(() => { result.current.loadRoute(route) })
+    act(() => {
+      result.current.loadRoute(route)
+    })
 
     // First edit: triggers call 1 (in-flight, stale)
     act(() => {
@@ -1610,24 +1710,25 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
 
     // Wait for call 2 to land (ele=777)
     await waitFor(() => {
-      const seg = result.current.segments.find(
-        s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2',
-      )
+      const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
       return seg?.elevation_profile != null && seg.elevation_profile[0].ele_m === 777
     })
 
     // Now resolve the stale call 1 with ele=999
     act(() => {
-      resolveCall1([{ dist_m: 0, ele_m: 999 }, { dist_m: 5000, ele_m: 999 }])
+      resolveCall1([
+        { dist_m: 0, ele_m: 999 },
+        { dist_m: 5000, ele_m: 999 },
+      ])
     })
 
     // Allow microtasks to flush
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
 
     // The stale 999 result must have been discarded (token counter mismatch).
-    const seg = result.current.segments.find(
-      s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2',
-    )
+    const seg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
     expect(seg?.elevation_profile![0].ele_m).toBe(777)
     expect(seg?.elevation_profile![0].ele_m).not.toBe(999)
   })
@@ -1639,14 +1740,19 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
 
     let resolveElev!: (v: Array<{ dist_m: number; ele_m: number }>) => void
     getElevationAtVerticesChunkedMock.mockImplementation(
-      () => new Promise(res => { resolveElev = res }),
+      () =>
+        new Promise(res => {
+          resolveElev = res
+        }),
     )
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
     await waitFor(() => expect(result.current.profile.status).toBe('ready'))
 
     const route = makeOffroadRoute('wp1', 'wp2')
-    act(() => { result.current.loadRoute(route) })
+    act(() => {
+      result.current.loadRoute(route)
+    })
 
     // Trigger in-flight DEM fetch
     act(() => {
@@ -1660,25 +1766,28 @@ describe('fillOffroadProfile + per-segment fill tokens (Phase D.2)', () => {
 
     // Replace segments with a fresh loadRoute that uses different waypoint IDs
     const freshRoute = makeOffroadRoute('x1', 'x2')
-    act(() => { result.current.loadRoute(freshRoute) })
+    act(() => {
+      result.current.loadRoute(freshRoute)
+    })
 
     // Now resolve the stale DEM fetch
     act(() => {
-      resolveElev([{ dist_m: 0, ele_m: 888 }, { dist_m: 5000, ele_m: 890 }])
+      resolveElev([
+        { dist_m: 0, ele_m: 888 },
+        { dist_m: 5000, ele_m: 890 },
+      ])
     })
 
     // Allow microtasks to flush
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
 
     // The new route's segment (x1→x2) must not have been touched by the stale result.
-    const seg = result.current.segments.find(
-      s => s.from_waypoint === 'x1' && s.to_waypoint === 'x2',
-    )
+    const seg = result.current.segments.find(s => s.from_waypoint === 'x1' && s.to_waypoint === 'x2')
     // elevation_profile may be null or already filled by its own DEM call.
     // The key assertion: the old segment (wp1→wp2) must not exist.
-    const oldSeg = result.current.segments.find(
-      s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2',
-    )
+    const oldSeg = result.current.segments.find(s => s.from_waypoint === 'wp1' && s.to_waypoint === 'wp2')
     expect(oldSeg).toBeUndefined()
     // The new segment was not written with the stale ele_m=888
     if (seg?.elevation_profile != null && seg.elevation_profile.length > 0) {
@@ -1745,7 +1854,7 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
         expect.objectContaining({
           type: 'error',
           title: expect.stringContaining('Profil-Defaults'),
-        })
+        }),
       )
     })
     expect(result.current.profile.status).toBe('loading')
@@ -1753,7 +1862,9 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
   it('addWaypoint before mount-fetch resolves does not crash (profile still loading)', async () => {
     let resolveMount: (v: any) => void
-    const mountPromise = new Promise<any>(r => { resolveMount = r })
+    const mountPromise = new Promise<any>(r => {
+      resolveMount = r
+    })
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     vi.mocked(fetchProfileDefaults).mockImplementationOnce(() => mountPromise)
 
@@ -1786,19 +1897,21 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     const fakeSuggestion = makeFakeSuggestion({
       geojson: {
         type: 'FeatureCollection',
-        features: [{
-          type: 'Feature',
-          geometry: {
-            type: 'LineString',
-            coordinates: [
-              [12.0, 49.0, 500],
-              [12.01, 49.01, 510],
-              [12.02, 49.0, 505],
-              [12.0, 49.0, 500],
-            ],
+        features: [
+          {
+            type: 'Feature',
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [12.0, 49.0, 500],
+                [12.01, 49.01, 510],
+                [12.02, 49.0, 505],
+                [12.0, 49.0, 500],
+              ],
+            },
+            properties: {},
           },
-          properties: {},
-        }],
+        ],
       },
     })
 
@@ -1841,17 +1954,19 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
         { id: 'start', latlng: [49.0, 12.0], type: 'start' },
         { id: 'end', latlng: [49.0, 12.0], type: 'end' },
       ],
-      segments: [{
-        from_waypoint: 'start',
-        to_waypoint: 'end',
-        mode: 'routed',
-        geometry: { type: 'LineString', coordinates: coords },
-        control_points: [],
-        smooth: false,
-        distance_m: 1234,
-        elevation_gain: 56,
-        elevation_loss: 34,
-      }],
+      segments: [
+        {
+          from_waypoint: 'start',
+          to_waypoint: 'end',
+          mode: 'routed',
+          geometry: { type: 'LineString', coordinates: coords },
+          control_points: [],
+          smooth: false,
+          distance_m: 1234,
+          elevation_gain: 56,
+          elevation_loss: 34,
+        },
+      ],
       total_distance_m: 1234,
       total_elevation_gain: 56,
       total_elevation_loss: 34,
@@ -1873,30 +1988,32 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
     computeInternalRouteMock.mockResolvedValueOnce({
       type: 'FeatureCollection',
-      features: [{
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [12.0, 49.0, 500],
-            [12.02, 49.01, 530],
-            [12.04, 49.0, 510],
-          ],
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [12.0, 49.0, 500],
+              [12.02, 49.01, 530],
+              [12.04, 49.0, 510],
+            ],
+          },
+          properties: {
+            distance_m: 4321,
+            ascent_m: 123,
+            descent_m: 45,
+            forest_pct: 0.4,
+            protected_pct: 0.1,
+            sac_ranges: { T2: [{ from: 0, to: 2 }] },
+            segments: [{ from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' }],
+            elevation_profile: [
+              { dist_m: 0, ele_m: 500 },
+              { dist_m: 4321, ele_m: 510 },
+            ],
+          },
         },
-        properties: {
-          distance_m: 4321,
-          ascent_m: 123,
-          descent_m: 45,
-          forest_pct: 0.4,
-          protected_pct: 0.1,
-          sac_ranges: { T2: [{ from: 0, to: 2 }] },
-          segments: [{ from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' }],
-          elevation_profile: [
-            { dist_m: 0, ele_m: 500 },
-            { dist_m: 4321, ele_m: 510 },
-          ],
-        },
-      }],
+      ],
     })
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
@@ -1949,7 +2066,9 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
       expect.objectContaining({ profile: 'hiking' }),
       [[49.01, 12.02]],
     )
-    expect(result.current.segments[0].sub_segments).toEqual([{ from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' }])
+    expect(result.current.segments[0].sub_segments).toEqual([
+      { from_idx: 0, to_idx: 2, highway: 'track', surface: 'gravel' },
+    ])
     expect(result.current.routeStats?.sac_ranges).toEqual({ T2: [{ from: 0, to: 2 }] })
     expect(result.current.lazyFillPendingSave).toBe(true)
   })
@@ -1960,7 +2079,10 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
     let resolveRoute!: (value: GeoJSON.FeatureCollection) => void
     computeInternalRouteMock.mockImplementationOnce(
-      () => new Promise(resolve => { resolveRoute = resolve }),
+      () =>
+        new Promise(resolve => {
+          resolveRoute = resolve
+        }),
     )
 
     const route = makeTestRoute()
@@ -1990,11 +2112,19 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     await act(async () => {
       resolveRoute({
         type: 'FeatureCollection',
-        features: [{
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: [[11, 47, 500], [11.2, 47.2, 520]] },
-          properties: { distance_m: 5000, ascent_m: 100, descent_m: 20 },
-        }],
+        features: [
+          {
+            type: 'Feature',
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [11, 47, 500],
+                [11.2, 47.2, 520],
+              ],
+            },
+            properties: { distance_m: 5000, ascent_m: 100, descent_m: 20 },
+          },
+        ],
       })
     })
 
@@ -2007,7 +2137,9 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
   it('mount-fetch does not overwrite profileConfig set by loadRoute', async () => {
     let resolveMountFetch!: (v: any) => void
-    const mountFetchPromise = new Promise<any>(r => { resolveMountFetch = r })
+    const mountFetchPromise = new Promise<any>(r => {
+      resolveMountFetch = r
+    })
 
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     vi.mocked(fetchProfileDefaults).mockReturnValueOnce(mountFetchPromise)
@@ -2059,12 +2191,18 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
-    act(() => { result.current.togglePin('sac') })
+    act(() => {
+      result.current.togglePin('sac')
+    })
     expect(result.current.scalePin).toBe('sac')
 
-    act(() => { result.current.loadSuggestion(makeFakeSuggestion()) })
+    act(() => {
+      result.current.loadSuggestion(makeFakeSuggestion())
+    })
     expect(result.current.scalePin).toBeNull()
   })
 
@@ -2073,9 +2211,13 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     vi.mocked(getProfileDefaults).mockReturnValue({ profile: 'hiking', uphill_cost: 7 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
-    act(() => { result.current.togglePin('mtb') })
+    act(() => {
+      result.current.togglePin('mtb')
+    })
     expect(result.current.scalePin).toBe('mtb')
 
     await act(async () => {
@@ -2092,9 +2234,13 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     vi.mocked(getProfileDefaults).mockReturnValue(hikingProfile)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
-    act(() => { result.current.togglePin('vf') })
+    act(() => {
+      result.current.togglePin('vf')
+    })
     expect(result.current.scalePin).toBe('vf')
 
     act(() => {
@@ -2124,7 +2270,9 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
 
-    act(() => { result.current.togglePin('sac') })
+    act(() => {
+      result.current.togglePin('sac')
+    })
     expect(result.current.scalePin).toBe('sac')
 
     act(() => {
@@ -2147,15 +2295,15 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
   it('loadRoute leitet heutige Defaults fuer Legacy-Profil outdoor aus der Sportart ab', async () => {
     const { getProfileDefaults, cacheServerDefaults } = await import('@/lib/routingProfiles')
-    vi.mocked(getProfileDefaults).mockImplementation((profile: string) => (
-      { profile, uphill_cost: 7 } as any
-    ))
+    vi.mocked(getProfileDefaults).mockImplementation((profile: string) => ({ profile, uphill_cost: 7 }) as any)
 
     const { getProfileDefaults: fetchProfileDefaults } = await import('@/api/routes')
     vi.mocked(fetchProfileDefaults).mockResolvedValue({ profile: 'mtb', uphill_cost: 5 } as any)
 
     const { result } = renderHook(() => useRoutePlanner(), { wrapper })
-    await waitFor(() => { expect(result.current.profile.status).toBe('ready') })
+    await waitFor(() => {
+      expect(result.current.profile.status).toBe('ready')
+    })
 
     vi.mocked(fetchProfileDefaults).mockClear()
     vi.mocked(cacheServerDefaults).mockClear()
@@ -2184,9 +2332,11 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
     })
     expect(fetchProfileDefaults).not.toHaveBeenCalledWith('outdoor')
     expect(cacheServerDefaults).toHaveBeenCalledWith('mtb', expect.objectContaining({ profile: 'mtb' }))
-    expect(addToastMock).not.toHaveBeenCalledWith(expect.objectContaining({
-      title: 'Profil-Defaults konnten nicht geladen werden',
-    }))
+    expect(addToastMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Profil-Defaults konnten nicht geladen werden',
+      }),
+    )
   })
 
   it('forceMigrateAndSave saves a loaded pre-T0 route with schema version 1', async () => {
@@ -2208,19 +2358,33 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
         { id: 'a', latlng: [47, 11] as [number, number], type: 'start' as const },
         { id: 'b', latlng: [47.1, 11.1] as [number, number], type: 'end' as const },
       ],
-      segments: [{
-        from_waypoint: 'a',
-        to_waypoint: 'b',
-        mode: 'routed' as const,
-        geometry: { type: 'LineString' as const, coordinates: [[11, 47], [11.1, 47.1]] },
-        control_points: [],
-        smooth: true,
-        distance_m: 100,
-        elevation_gain: 10,
-        elevation_loss: 0,
-        elevation_profile: [{ dist_m: 0, ele_m: 100 }, { dist_m: 100, ele_m: 110 }],
-      }],
-      elevation_profile: [{ dist_m: 0, ele_m: 100 }, { dist_m: 100, ele_m: 110 }],
+      segments: [
+        {
+          from_waypoint: 'a',
+          to_waypoint: 'b',
+          mode: 'routed' as const,
+          geometry: {
+            type: 'LineString' as const,
+            coordinates: [
+              [11, 47],
+              [11.1, 47.1],
+            ],
+          },
+          control_points: [],
+          smooth: true,
+          distance_m: 100,
+          elevation_gain: 10,
+          elevation_loss: 0,
+          elevation_profile: [
+            { dist_m: 0, ele_m: 100 },
+            { dist_m: 100, ele_m: 110 },
+          ],
+        },
+      ],
+      elevation_profile: [
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 100, ele_m: 110 },
+      ],
       time_override: false,
       auto_tag: false,
       route_schema_version: 0,
@@ -2239,9 +2403,12 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
       await result.current.forceMigrateAndSave()
     })
 
-    expect(updateRoute).toHaveBeenCalledWith('route-pre-t0', expect.objectContaining({
-      route_schema_version: 1,
-    }))
+    expect(updateRoute).toHaveBeenCalledWith(
+      'route-pre-t0',
+      expect.objectContaining({
+        route_schema_version: 1,
+      }),
+    )
     await waitFor(() => {
       expect(result.current.routeSchemaVersion).toBe(1)
     })
@@ -2249,32 +2416,35 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
 
   it('skips profile-defaults hydration, suppresses error toast, and keeps BRouter planning/saving operational when badrouter is unavailable', async () => {
     const routesMod = await import('@/api/routes')
-    const {
-      getCapabilities,
-      getProfileDefaults: fetchProfileDefaults,
-    } = routesMod
+    const { getCapabilities, getProfileDefaults: fetchProfileDefaults } = routesMod
     vi.mocked(fetchProfileDefaults).mockClear()
-    const computeRouteSpy = vi.spyOn(routesMod, 'computeRoute')
-      .mockResolvedValue({
-        type: 'FeatureCollection',
-        features: [{
+    const computeRouteSpy = vi.spyOn(routesMod, 'computeRoute').mockResolvedValue({
+      type: 'FeatureCollection',
+      features: [
+        {
           type: 'Feature',
-          geometry: { type: 'LineString', coordinates: [[11.0, 47.0], [11.1, 47.1]] },
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [11.0, 47.0],
+              [11.1, 47.1],
+            ],
+          },
           properties: { distance_m: 1200, elevation_gain: 50, elevation_loss: 20 },
-        }],
-      } as any)
-    const createRouteSpy = vi.spyOn(routesMod, 'createRoute')
-      .mockResolvedValue({
-        id: 'brouter-saved-1',
-        name: 'BRouter Route',
-        profile: 'hiking',
-        sport_type: 'hiking',
-        waypoints: [],
-        segments: [],
-        routing_engine: 'brouter',
-        created_at: '',
-        updated_at: '',
-      } as any)
+        },
+      ],
+    } as any)
+    const createRouteSpy = vi.spyOn(routesMod, 'createRoute').mockResolvedValue({
+      id: 'brouter-saved-1',
+      name: 'BRouter Route',
+      profile: 'hiking',
+      sport_type: 'hiking',
+      waypoints: [],
+      segments: [],
+      routing_engine: 'brouter',
+      created_at: '',
+      updated_at: '',
+    } as any)
     vi.mocked(getCapabilities).mockResolvedValueOnce({
       routing: true,
       brouter: true,
@@ -2319,10 +2489,12 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
           await readyProfile.saveRouteAsync({ name: 'BRouter Route' })
         })
       }
-      expect(createRouteSpy).toHaveBeenCalledWith(expect.objectContaining({
-        name: 'BRouter Route',
-        routing_engine: 'brouter',
-      }))
+      expect(createRouteSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'BRouter Route',
+          routing_engine: 'brouter',
+        }),
+      )
 
       // Also verify loadRoute and loadRouteDraft preserve loaded profile name and skip BadRouter fetch.
       act(() => {
@@ -2415,17 +2587,25 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
           { id: 'w1', latlng: [47.0, 11.0], type: 'start' },
           { id: 'w2', latlng: [47.1, 11.1], type: 'end' },
         ],
-        segments: [{
-          from_waypoint: 'w1',
-          to_waypoint: 'w2',
-          mode: 'routed',
-          geometry: { type: 'LineString', coordinates: [[11.0, 47.0], [11.1, 47.1]] },
-          control_points: [],
-          smooth: true,
-          distance_m: 1500,
-          elevation_gain: 80,
-          elevation_loss: 20,
-        }],
+        segments: [
+          {
+            from_waypoint: 'w1',
+            to_waypoint: 'w2',
+            mode: 'routed',
+            geometry: {
+              type: 'LineString',
+              coordinates: [
+                [11.0, 47.0],
+                [11.1, 47.1],
+              ],
+            },
+            control_points: [],
+            smooth: true,
+            distance_m: 1500,
+            elevation_gain: 80,
+            elevation_loss: 20,
+          },
+        ],
         total_distance_m: 1500,
         total_elevation_gain: 80,
         total_elevation_loss: 20,
@@ -2462,9 +2642,7 @@ describe('useRoutePlanner (P6 null-initial-state)', () => {
       code: 'feature_unavailable',
       detail: 'feature badrouter is unavailable: missing_artifacts',
     })
-    vi.mocked(fetchProfileDefaults)
-      .mockRejectedValueOnce(unavailableErr)
-      .mockRejectedValueOnce(unavailableErr)
+    vi.mocked(fetchProfileDefaults).mockRejectedValueOnce(unavailableErr).mockRejectedValueOnce(unavailableErr)
 
     try {
       const { result } = renderHook(() => useRoutePlanner(), { wrapper })

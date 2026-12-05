@@ -4,15 +4,7 @@ import { fieldUnit } from '@/lib/sportFieldLabels'
 import { formatHeartRate, formatPower } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
-type MergeValueKind =
-  | 'heartRate'
-  | 'power'
-  | 'cadence'
-  | 'temperature'
-  | 'distance'
-  | 'elevation'
-  | 'speed'
-  | 'text'
+type MergeValueKind = 'heartRate' | 'power' | 'cadence' | 'temperature' | 'distance' | 'elevation' | 'speed' | 'text'
 
 interface MergeField {
   key: string
@@ -56,8 +48,9 @@ export function MergeComparisonTable({ target, source, selectedFields, onToggleF
       case 'power':
         return formatPower(val, unitFormatters.options)
       case 'cadence': {
-        const cadence = new Intl.NumberFormat(unitFormatters.options.locale, { maximumFractionDigits: 0 })
-          .format(Math.round(val))
+        const cadence = new Intl.NumberFormat(unitFormatters.options.locale, { maximumFractionDigits: 0 }).format(
+          Math.round(val),
+        )
         return `${cadence} ${fieldUnit('cadence', activity.sport_type, unitFormatters.options)}`
       }
       case 'temperature':
@@ -77,9 +70,15 @@ export function MergeComparisonTable({ target, source, selectedFields, onToggleF
     <table className="w-full text-sm">
       <thead>
         <tr className="border-b border-neutral-200 dark:border-neutral-700">
-          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">{t('workshopOperations.mergeComparison.field')}</th>
-          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">{t('workshopOperations.mergeComparison.target')}</th>
-          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">{t('workshopOperations.mergeComparison.source')}</th>
+          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">
+            {t('workshopOperations.mergeComparison.field')}
+          </th>
+          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">
+            {t('workshopOperations.mergeComparison.target')}
+          </th>
+          <th className="text-left py-2 font-medium text-neutral-600 dark:text-neutral-400">
+            {t('workshopOperations.mergeComparison.source')}
+          </th>
           <th className="w-8"></th>
         </tr>
       </thead>
@@ -87,15 +86,29 @@ export function MergeComparisonTable({ target, source, selectedFields, onToggleF
         {MERGE_FIELDS.map(field => {
           const targetVal = target[field.targetField]
           const sourceVal = source[field.targetField]
-          const hasSourceData = sourceVal !== null && sourceVal !== undefined && sourceVal !== '' && !(Array.isArray(sourceVal) && sourceVal.length === 0)
-          const hasTargetData = targetVal !== null && targetVal !== undefined && targetVal !== '' && !(Array.isArray(targetVal) && targetVal.length === 0)
+          const hasSourceData =
+            sourceVal !== null &&
+            sourceVal !== undefined &&
+            sourceVal !== '' &&
+            !(Array.isArray(sourceVal) && sourceVal.length === 0)
+          const hasTargetData =
+            targetVal !== null &&
+            targetVal !== undefined &&
+            targetVal !== '' &&
+            !(Array.isArray(targetVal) && targetVal.length === 0)
           const hasBenefit = !hasTargetData && hasSourceData
 
           return (
             <tr key={field.key} className="border-b border-neutral-100 dark:border-neutral-800">
-              <td className="py-1.5 text-neutral-700 dark:text-neutral-300">{t(`workshopOperations.mergeComparison.fields.${field.labelKey}`)}</td>
-              <td className="py-1.5 text-neutral-500 dark:text-neutral-400">{formatVal(target, targetVal, field.valueKind)}</td>
-              <td className={`py-1.5 ${hasBenefit ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-neutral-500 dark:text-neutral-400'}`}>
+              <td className="py-1.5 text-neutral-700 dark:text-neutral-300">
+                {t(`workshopOperations.mergeComparison.fields.${field.labelKey}`)}
+              </td>
+              <td className="py-1.5 text-neutral-500 dark:text-neutral-400">
+                {formatVal(target, targetVal, field.valueKind)}
+              </td>
+              <td
+                className={`py-1.5 ${hasBenefit ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-neutral-500 dark:text-neutral-400'}`}
+              >
                 {formatVal(source, sourceVal, field.valueKind)}
                 {hasBenefit && <span className="ml-1">←</span>}
               </td>

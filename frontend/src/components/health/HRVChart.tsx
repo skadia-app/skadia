@@ -21,13 +21,10 @@ function compute7DayAvg(values: (number | null)[], index: number): number | null
 
 export default function HRVChart({ data }: Props) {
   const { t } = useTranslation()
-  const sorted = useMemo(() =>
-    [...data].sort((a, b) => a.measured_at_utc.localeCompare(b.measured_at_utc)),
-    [data]
-  )
+  const sorted = useMemo(() => [...data].sort((a, b) => a.measured_at_utc.localeCompare(b.measured_at_utc)), [data])
 
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const dates = sorted.map(d => d.measured_at_utc.split('T')[0])
       const rmssd = sorted.map(d => d.rmssd_ms)
       const avg7 = rmssd.map((_, i) => {
@@ -49,7 +46,12 @@ export default function HRVChart({ data }: Props) {
           trigger: 'axis',
           axisPointer: { type: 'cross' },
           formatter: (params: unknown) => {
-            const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
+            const items = params as Array<{
+              seriesName: string
+              value: number | null
+              axisValueLabel: string
+              color: string
+            }>
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${items[0].axisValueLabel}</strong></div>`
             for (const p of items) {

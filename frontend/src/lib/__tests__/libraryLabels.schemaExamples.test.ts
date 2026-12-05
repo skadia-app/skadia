@@ -9,7 +9,7 @@ describe('schema preview examples', () => {
   })
 
   it('offers file format for activity schemas because backend emits it', () => {
-    expect(TYPE_VARIABLES.activity.map((v) => v.key)).toContain('{format}')
+    expect(TYPE_VARIABLES.activity.map(v => v.key)).toContain('{format}')
     expect(EXAMPLE_VALUES['{format}']).toBe('fit')
   })
 })

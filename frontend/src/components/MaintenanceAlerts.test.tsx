@@ -11,32 +11,34 @@ import { i18n } from '@/i18n/i18n'
 const userPrefs = vi.hoisted(() => ({ locale: 'en', units: 'imperial' as 'metric' | 'imperial' }))
 
 vi.mock('@/api/gear', () => ({
-  fetchMaintenanceAlerts: vi.fn(() => Promise.resolve([
-    {
-      interval_id: 'i1',
-      gear_id: 'g1',
-      gear_name: 'Propain Tyee',
-      component_id: 'c1',
-      component_name: 'Vorderreifen',
-      interval_name: 'Tauschen',
-      interval_type: 'distance_m',
-      is_overdue: false,
-      current_value: 450000,
-      threshold_value: 500000,
-    },
-    {
-      interval_id: 'i2',
-      gear_id: 'g1',
-      gear_name: 'Propain Tyee',
-      component_id: 'c2',
-      component_name: 'Hinterreifen',
-      interval_name: 'Prüfen',
-      interval_type: 'moving_time_s',
-      is_overdue: true,
-      current_value: 43200,
-      threshold_value: 36000,
-    },
-  ])),
+  fetchMaintenanceAlerts: vi.fn(() =>
+    Promise.resolve([
+      {
+        interval_id: 'i1',
+        gear_id: 'g1',
+        gear_name: 'Propain Tyee',
+        component_id: 'c1',
+        component_name: 'Vorderreifen',
+        interval_name: 'Tauschen',
+        interval_type: 'distance_m',
+        is_overdue: false,
+        current_value: 450000,
+        threshold_value: 500000,
+      },
+      {
+        interval_id: 'i2',
+        gear_id: 'g1',
+        gear_name: 'Propain Tyee',
+        component_id: 'c2',
+        component_name: 'Hinterreifen',
+        interval_name: 'Prüfen',
+        interval_type: 'moving_time_s',
+        is_overdue: true,
+        current_value: 43200,
+        threshold_value: 36000,
+      },
+    ]),
+  ),
 }))
 
 vi.mock('@/providers/UserProvider', () => ({
@@ -74,13 +76,28 @@ describe('MaintenanceAlerts', () => {
 
   it('shows overdue amounts in the selected units and keeps a one-second threshold visible', async () => {
     await i18n.changeLanguage('en')
-    const alert = { interval_id: 'i3', gear_id: 'g1', gear_name: 'Test bike', component_id: 'c3',
-      component_name: 'Test chain', interval_name: 'Check chain', interval_type: 'elapsed_time_s',
-      is_overdue: true, current_value: 61, threshold_value: 1 }
+    const alert = {
+      interval_id: 'i3',
+      gear_id: 'g1',
+      gear_name: 'Test bike',
+      component_id: 'c3',
+      component_name: 'Test chain',
+      interval_name: 'Check chain',
+      interval_type: 'elapsed_time_s',
+      is_overdue: true,
+      current_value: 61,
+      threshold_value: 1,
+    }
     vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
       alert,
-      { ...alert, interval_id: 'i4', component_name: 'Test tire', interval_type: 'distance_m',
-        current_value: 3218.688, threshold_value: 1609.344 },
+      {
+        ...alert,
+        interval_id: 'i4',
+        component_name: 'Test tire',
+        interval_type: 'distance_m',
+        current_value: 3218.688,
+        threshold_value: 1609.344,
+      },
       { ...alert, interval_id: 'i5', component_name: 'Test brake', current_value: 1 },
     ])
     renderAlerts()
@@ -95,9 +112,18 @@ describe('MaintenanceAlerts', () => {
   it('promotes sub-hour times to the next unit when rounding reaches it', async () => {
     await i18n.changeLanguage('en')
     vi.mocked(fetchMaintenanceAlerts).mockResolvedValueOnce([
-      { interval_id: 'i6', gear_id: 'g1', gear_name: 'Test bike', component_id: 'c6',
-        component_name: 'Test cassette', interval_name: 'Check cassette', interval_type: 'moving_time_s',
-        is_overdue: true, current_value: 3599, threshold_value: 59.96 },
+      {
+        interval_id: 'i6',
+        gear_id: 'g1',
+        gear_name: 'Test bike',
+        component_id: 'c6',
+        component_name: 'Test cassette',
+        interval_name: 'Check cassette',
+        interval_type: 'moving_time_s',
+        is_overdue: true,
+        current_value: 3599,
+        threshold_value: 59.96,
+      },
     ])
     renderAlerts()
 

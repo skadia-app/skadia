@@ -90,14 +90,16 @@ describe('ActivityGearSection', () => {
     })
     fetchActivity.mockResolvedValue({
       id: 'activity-1',
-      gear_assignments: [{
-        id: 'assignment-1',
-        gear_id: 'gear-1',
-        gear_name: 'Propain Tyee 2020',
-        gear_type: 'bike.mtb.enduro',
-        role_key: 'primary',
-        role_label: 'Hauptausrüstung',
-      }],
+      gear_assignments: [
+        {
+          id: 'assignment-1',
+          gear_id: 'gear-1',
+          gear_name: 'Propain Tyee 2020',
+          gear_type: 'bike.mtb.enduro',
+          role_key: 'primary',
+          role_label: 'Hauptausrüstung',
+        },
+      ],
     } as unknown as Activity)
     const { queryClient, user } = renderSection()
 
@@ -105,6 +107,8 @@ describe('ActivityGearSection', () => {
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Ausrüstung wählen' }), 'gear-1')
 
     await waitFor(() => expect(fetchActivity).toHaveBeenCalledWith('activity-1'))
-    expect(queryClient.getQueryData<Activity>(['activity', 'activity-1'])?.gear_assignments?.[0]?.gear_name).toBe('Propain Tyee 2020')
+    expect(queryClient.getQueryData<Activity>(['activity', 'activity-1'])?.gear_assignments?.[0]?.gear_name).toBe(
+      'Propain Tyee 2020',
+    )
   })
 })

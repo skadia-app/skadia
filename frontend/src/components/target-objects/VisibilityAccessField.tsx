@@ -34,16 +34,17 @@ export default function VisibilityAccessField({ visibility, accessScopeId, onCha
   })
   const createScopeMutation = useMutation({
     mutationFn: () => {
-      const grant: CreateObjectAccessGrantRequest = principalKind === 'user'
-        ? { principal_kind: 'user', principal_user_id: principalRef.trim() }
-        : { principal_kind: 'link_token' }
+      const grant: CreateObjectAccessGrantRequest =
+        principalKind === 'user'
+          ? { principal_kind: 'user', principal_user_id: principalRef.trim() }
+          : { principal_kind: 'link_token' }
       return createObjectAccessScope({
         scope_kind: 'manual',
         label: newScopeLabel.trim() || undefined,
         grants: [grant],
       })
     },
-    onSuccess: (result) => {
+    onSuccess: result => {
       queryClient.invalidateQueries({ queryKey: ['object-access-scopes'] })
       onChange({ visibility: 'shared', access_scope_id: result.scope.id })
       setCreatedLinkTokens(result.link_tokens ?? [])
@@ -54,46 +55,54 @@ export default function VisibilityAccessField({ visibility, accessScopeId, onCha
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)]">
-      <label className="block">
-        <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">{t('targetObjects.access.visibility')}</span>
-        <select
-          value={visibility}
-          onChange={(event) => {
-            const next = event.target.value as TargetVisibility
-            onChange({ visibility: next, access_scope_id: next === 'shared' ? accessScopeId ?? null : null })
-          }}
-          className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
-        >
-          {VISIBILITY_OPTIONS.map(option => (
-            <option key={option} value={option}>{targetVisibilityLabel(option, t)}</option>
-          ))}
-        </select>
-      </label>
-
-      {visibility === 'shared' && (
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">{t('targetObjects.access.accessScope')}</span>
+          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">
+            {t('targetObjects.access.visibility')}
+          </span>
           <select
-            value={accessScopeId ?? ''}
-            onChange={event => onChange({ visibility: 'shared', access_scope_id: event.target.value || null })}
+            value={visibility}
+            onChange={event => {
+              const next = event.target.value as TargetVisibility
+              onChange({ visibility: next, access_scope_id: next === 'shared' ? (accessScopeId ?? null) : null })
+            }}
             className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
           >
-            <option value="">{t('targetObjects.access.chooseScope')}</option>
-            {(data?.scopes ?? []).map(scope => (
-              <option key={scope.id} value={scope.id}>
-                {scope.label?.trim() || t('targetObjects.access.scopeFallback', { id: scope.id.slice(0, 8) })}
+            {VISIBILITY_OPTIONS.map(option => (
+              <option key={option} value={option}>
+                {targetVisibilityLabel(option, t)}
               </option>
             ))}
           </select>
         </label>
-      )}
+
+        {visibility === 'shared' && (
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">
+              {t('targetObjects.access.accessScope')}
+            </span>
+            <select
+              value={accessScopeId ?? ''}
+              onChange={event => onChange({ visibility: 'shared', access_scope_id: event.target.value || null })}
+              className="w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
+            >
+              <option value="">{t('targetObjects.access.chooseScope')}</option>
+              {(data?.scopes ?? []).map(scope => (
+                <option key={scope.id} value={scope.id}>
+                  {scope.label?.trim() || t('targetObjects.access.scopeFallback', { id: scope.id.slice(0, 8) })}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {visibility === 'shared' && (
         <div className="space-y-3 rounded-md border border-neutral-200 p-3 dark:border-neutral-800">
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,150px)_minmax(0,1fr)_auto]">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('targetObjects.access.newScope')}</span>
+              <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">
+                {t('targetObjects.access.newScope')}
+              </span>
               <input
                 value={newScopeLabel}
                 onChange={event => setNewScopeLabel(event.target.value)}
@@ -102,7 +111,9 @@ export default function VisibilityAccessField({ visibility, accessScopeId, onCha
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('targetObjects.access.principalKind')}</span>
+              <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">
+                {t('targetObjects.access.principalKind')}
+              </span>
               <select
                 value={principalKind}
                 onChange={event => {
@@ -118,7 +129,9 @@ export default function VisibilityAccessField({ visibility, accessScopeId, onCha
             </label>
             {principalKind === 'user' ? (
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('targetObjects.access.recipient')}</span>
+                <span className="mb-1 block text-xs font-medium text-neutral-600 dark:text-neutral-300">
+                  {t('targetObjects.access.recipient')}
+                </span>
                 <input
                   value={principalRef}
                   onChange={event => setPrincipalRef(event.target.value)}

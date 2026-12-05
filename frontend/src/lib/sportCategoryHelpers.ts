@@ -23,26 +23,63 @@ const GENERATED_WATER_UI_CATEGORIES: UISportCategory[] =
       label: group.label,
       labels: group.labels,
       taxonomyKeys: ['water'],
-      selectionKeys: Array.from(new Set(group.leaves.map(leaf => {
-        const subType = 'subType' in leaf ? leaf.subType : undefined
-        return subType ? `${leaf.sportType}:${subType}` : leaf.sportType
-      }))),
+      selectionKeys: Array.from(
+        new Set(
+          group.leaves.map(leaf => {
+            const subType = 'subType' in leaf ? leaf.subType : undefined
+            return subType ? `${leaf.sportType}:${subType}` : leaf.sportType
+          }),
+        ),
+      ),
     })) ?? []
 
 export const UI_SPORT_CATEGORIES: UISportCategory[] = [
-  { key: 'run',          label: 'Laufen & Wandern', labels: { de: 'Laufen & Wandern', en: 'Running & hiking', fr: 'Course et randonnée', it: 'Corsa e trekking', es: 'Carrera y senderismo' }, taxonomyKeys: ['run'] },
-  { key: 'bike',         label: 'Rad',              labels: { de: 'Rad', en: 'Bike', fr: 'Vélo', it: 'Bici', es: 'Bici' }, taxonomyKeys: ['bike'] },
-  { key: 'winter',       label: 'Wintersport',      labels: { de: 'Wintersport', en: 'Winter sports', fr: 'Sports d’hiver', it: 'Sport invernali', es: 'Deportes de invierno' }, taxonomyKeys: ['winter'] },
+  {
+    key: 'run',
+    label: 'Laufen & Wandern',
+    labels: {
+      de: 'Laufen & Wandern',
+      en: 'Running & hiking',
+      fr: 'Course et randonnée',
+      it: 'Corsa e trekking',
+      es: 'Carrera y senderismo',
+    },
+    taxonomyKeys: ['run'],
+  },
+  {
+    key: 'bike',
+    label: 'Rad',
+    labels: { de: 'Rad', en: 'Bike', fr: 'Vélo', it: 'Bici', es: 'Bici' },
+    taxonomyKeys: ['bike'],
+  },
+  {
+    key: 'winter',
+    label: 'Wintersport',
+    labels: {
+      de: 'Wintersport',
+      en: 'Winter sports',
+      fr: 'Sports d’hiver',
+      it: 'Sport invernali',
+      es: 'Deportes de invierno',
+    },
+    taxonomyKeys: ['winter'],
+  },
   ...GENERATED_WATER_UI_CATEGORIES,
-  { key: 'sonstige',     label: 'Sonstige',         labels: { de: 'Sonstige', en: 'Other', fr: 'Autre', it: 'Altro', es: 'Otros' }, taxonomyKeys: ['fitness', 'game', 'climb', 'outdoor', 'multi', 'other'] },
+  {
+    key: 'sonstige',
+    label: 'Sonstige',
+    labels: { de: 'Sonstige', en: 'Other', fr: 'Autre', it: 'Altro', es: 'Otros' },
+    taxonomyKeys: ['fitness', 'game', 'climb', 'outdoor', 'multi', 'other'],
+  },
 ]
 
 export function getVisibleCategories(segType: SegType, language?: SupportedLanguage) {
-  const categories = segType === 'wintersport'
-    ? UI_SPORT_CATEGORIES.filter(c => c.key === 'winter')
-    : segType === 'wassersport'
-      ? UI_SPORT_CATEGORIES.filter(c => c.key.startsWith('water_'))
-      : UI_SPORT_CATEGORIES.filter(c => !c.key.startsWith('water_') && c.key !== 'winter')
+  const categories =
+    segType === 'wintersport'
+      ? UI_SPORT_CATEGORIES.filter(c => c.key === 'winter')
+      : segType === 'wassersport'
+        ? UI_SPORT_CATEGORIES.filter(c => c.key.startsWith('water_'))
+        : UI_SPORT_CATEGORIES.filter(c => !c.key.startsWith('water_') && c.key !== 'winter')
   return categories.map(category => ({
     ...category,
     label: localizeString(category.labels, language) || category.label,
@@ -65,7 +102,11 @@ export function isCategoryFullyActive(uiKey: string, active: string[] | null, wh
   return types.length > 0 && types.every(t => active.includes(t))
 }
 
-export function isCategoryPartiallyActive(uiKey: string, active: string[] | null, whitelist?: readonly string[]): boolean {
+export function isCategoryPartiallyActive(
+  uiKey: string,
+  active: string[] | null,
+  whitelist?: readonly string[],
+): boolean {
   if (active === null) return false
   const types = expandCategoryToSportTypes(uiKey, whitelist)
   return types.some(t => active.includes(t)) && !types.every(t => active.includes(t))

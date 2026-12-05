@@ -95,7 +95,10 @@ export function fmtTimeFromDate(date: Date, timezone?: string | null, locale: st
  */
 export function fmtActivityDate(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
   const opts: Intl.DateTimeFormatOptions = {
-    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric',
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
   }
   const tz = normTz(timezone)
   if (tz) opts.timeZone = tz
@@ -108,7 +111,10 @@ export function fmtActivityDate(iso: string, timezone?: string | null, locale: s
  */
 export function fmtActivityDateShort(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
   const opts: Intl.DateTimeFormatOptions = {
-    weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
   }
   const tz = normTz(timezone)
   if (tz) opts.timeZone = tz
@@ -121,8 +127,11 @@ export function fmtActivityDateShort(iso: string, timezone?: string | null, loca
  */
 export function fmtDateTime(iso: string, timezone?: string | null, locale: string = activeLocale()): string {
   const opts: Intl.DateTimeFormatOptions = {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
   }
   const tz = normTz(timezone)
   if (tz) opts.timeZone = tz

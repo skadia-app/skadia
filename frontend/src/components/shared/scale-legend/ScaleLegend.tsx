@@ -10,12 +10,12 @@ type ScaleKind = 'sac' | 'mtb' | 'vf'
 
 interface Props {
   kind: ScaleKind | null
-  hasUnknownVf?: boolean   // true when vf_unknown_ranges exist on the route/activity
+  hasUnknownVf?: boolean // true when vf_unknown_ranges exist on the route/activity
 }
 
 const SAC_LEVELS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as const
 const MTB_LEVELS = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'] as const
-const VF_LEVELS  = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'] as const
+const VF_LEVELS = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'] as const
 
 export default function ScaleLegend({ kind, hasUnknownVf }: Props) {
   const { t } = useTranslation()
@@ -24,9 +24,11 @@ export default function ScaleLegend({ kind, hasUnknownVf }: Props) {
   const title = t(`scaleLegend.titles.${kind}`)
 
   const entries =
-    kind === 'sac' ? SAC_LEVELS.map(l => ({ level: l, color: SAC_COLORS[l] })) :
-    kind === 'mtb' ? MTB_LEVELS.map(l => ({ level: l, color: MTB_COLORS[l] })) :
-                     VF_LEVELS.map(l => ({ level: l, color: VF_COLORS[l] }))
+    kind === 'sac'
+      ? SAC_LEVELS.map(l => ({ level: l, color: SAC_COLORS[l] }))
+      : kind === 'mtb'
+        ? MTB_LEVELS.map(l => ({ level: l, color: MTB_COLORS[l] }))
+        : VF_LEVELS.map(l => ({ level: l, color: VF_COLORS[l] }))
 
   return (
     <div
@@ -54,7 +56,9 @@ export default function ScaleLegend({ kind, hasUnknownVf }: Props) {
               aria-hidden="true"
             />
             <span className="font-medium">K?</span>
-            <span className="ml-auto text-[10px] text-neutral-500 dark:text-neutral-400">{t('scaleLegend.unscaled')}</span>
+            <span className="ml-auto text-[10px] text-neutral-500 dark:text-neutral-400">
+              {t('scaleLegend.unscaled')}
+            </span>
           </li>
         )}
       </ul>

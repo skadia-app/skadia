@@ -83,16 +83,12 @@ describe('LiftSection', () => {
       return Promise.resolve({ json: () => Promise.resolve({}) })
     })
 
-    render(
-      <LiftSection
-        activity={makeActivity()}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity()} onToggleExclude={async () => {}} />, { wrapper })
 
     // Wait for candidates to load
-    const items = await screen.findAllByText((_content, element) => element?.textContent?.includes('+200 m / −180 m') ?? false)
+    const items = await screen.findAllByText(
+      (_content, element) => element?.textContent?.includes('+200 m / −180 m') ?? false,
+    )
     expect(items.length).toBeGreaterThan(0)
   })
 
@@ -109,13 +105,7 @@ describe('LiftSection', () => {
       return Promise.resolve({ json: () => Promise.resolve({}) })
     })
 
-    render(
-      <LiftSection
-        activity={makeActivity({ lift_count: 2 })}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity({ lift_count: 2 })} onToggleExclude={async () => {}} />, { wrapper })
 
     // Both heuristic candidates should appear (confirmed + unconfirmed)
     const bestätigt = await screen.findAllByText(/bestätigt/)
@@ -145,13 +135,7 @@ describe('LiftSection', () => {
       return Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
     })
 
-    render(
-      <LiftSection
-        activity={makeActivity({ lift_count: 1 })}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
 
     const btn = await screen.findByText(/Rückgängig/)
     fireEvent.click(btn)
@@ -159,13 +143,11 @@ describe('LiftSection', () => {
     // Wait for the mutation to fire — apiFetch is async
     await waitFor(() => {
       const calls = mockApiFetch.mock.calls
-      const unconfirmCall = calls.find(
-        (args: unknown[]) => {
-          const url = args[0] as string | undefined
-          const opts = args[1] as RequestInit | undefined
-          return !!url && url.includes('/lift-candidates/h-confirmed/unconfirm') && opts?.method === 'PATCH'
-        },
-      )
+      const unconfirmCall = calls.find((args: unknown[]) => {
+        const url = args[0] as string | undefined
+        const opts = args[1] as RequestInit | undefined
+        return !!url && url.includes('/lift-candidates/h-confirmed/unconfirm') && opts?.method === 'PATCH'
+      })
       expect(unconfirmCall).toBeTruthy()
     })
   })
@@ -185,23 +167,18 @@ describe('LiftSection', () => {
 
     render(
       <QueryClientProvider client={qc}>
-        <LiftSection
-          activity={makeActivity({ lift_count: 1 })}
-          onToggleExclude={async () => {}}
-        />
+        <LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />
       </QueryClientProvider>,
     )
 
     fireEvent.click(await screen.findByText(/✓ Bestätigen/))
 
     await waitFor(() => {
-      const confirmCall = mockApiFetch.mock.calls.find(
-        (args: unknown[]) => {
-          const url = args[0] as string | undefined
-          const opts = args[1] as RequestInit | undefined
-          return !!url && url.includes('/lift-candidates/h-open/confirm') && opts?.method === 'POST'
-        },
-      )
+      const confirmCall = mockApiFetch.mock.calls.find((args: unknown[]) => {
+        const url = args[0] as string | undefined
+        const opts = args[1] as RequestInit | undefined
+        return !!url && url.includes('/lift-candidates/h-open/confirm') && opts?.method === 'POST'
+      })
       expect(confirmCall).toBeTruthy()
     })
     await waitFor(() => {
@@ -213,13 +190,7 @@ describe('LiftSection', () => {
   it('shows singular Liftfahrt for liftCount === 1', async () => {
     mockApiFetch.mockResolvedValue({ json: () => Promise.resolve([]) })
 
-    render(
-      <LiftSection
-        activity={makeActivity({ lift_count: 1 })}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
 
     const headline = await screen.findByText(/1 Liftfahrt/)
     expect(headline).toBeTruthy()
@@ -230,13 +201,7 @@ describe('LiftSection', () => {
   it('shows plural Liftfahrten for liftCount === 2', async () => {
     mockApiFetch.mockResolvedValue({ json: () => Promise.resolve([]) })
 
-    render(
-      <LiftSection
-        activity={makeActivity({ lift_count: 2 })}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity({ lift_count: 2 })} onToggleExclude={async () => {}} />, { wrapper })
 
     const headline = await screen.findByText(/2 Liftfahrten/)
     expect(headline).toBeTruthy()
@@ -245,13 +210,7 @@ describe('LiftSection', () => {
   it('treats null candidate responses as an empty list', async () => {
     mockApiFetch.mockResolvedValue({ json: () => Promise.resolve(null) })
 
-    render(
-      <LiftSection
-        activity={makeActivity({ lift_count: 1 })}
-        onToggleExclude={async () => {}}
-      />,
-      { wrapper },
-    )
+    render(<LiftSection activity={makeActivity({ lift_count: 1 })} onToggleExclude={async () => {}} />, { wrapper })
 
     expect(await screen.findByText(/1 Liftfahrt/)).toBeTruthy()
     expect(screen.queryByText(/unbestätigt/)).toBeNull()
@@ -282,9 +241,7 @@ describe('LiftSection', () => {
   })
 
   it('keeps review entry visible after acknowledgement when unreviewed candidates remain', async () => {
-    const candidates = makeCandidates([
-      { id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false },
-    ])
+    const candidates = makeCandidates([{ id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false }])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
         return Promise.resolve({ json: () => Promise.resolve(candidates) })
@@ -304,9 +261,7 @@ describe('LiftSection', () => {
   })
 
   it('shows singular "1 Liftfahrt unbestätigt" when unreviewedCount === 1', async () => {
-    const candidates = makeCandidates([
-      { id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false },
-    ])
+    const candidates = makeCandidates([{ id: 'h-0', source: 'heuristic', confirmed: false, rejected_by_user: false }])
     mockApiFetch.mockImplementation((url: string) => {
       if (url.includes('/lifts/candidates')) {
         return Promise.resolve({ json: () => Promise.resolve(candidates) })

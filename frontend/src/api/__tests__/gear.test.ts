@@ -12,9 +12,7 @@ describe('updateComponent — preset_gear_type_key null→"" translation', () =>
 
   beforeEach(() => {
     // Intercept apiClient; return a resolved value so the function completes.
-    apiClientSpy = vi
-      .spyOn(clientModule, 'apiClient')
-      .mockResolvedValue(undefined as any)
+    apiClientSpy = vi.spyOn(clientModule, 'apiClient').mockResolvedValue(undefined as any)
   })
 
   afterEach(() => {
