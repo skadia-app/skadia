@@ -3,14 +3,20 @@
 # Downloads Copernicus GLO-30 DEM tiles for DACH region
 #
 # Usage: ./scripts/dem-download-glo30.sh [output_dir]
-# Default output: ./data/dem/glo30_tiles/
+# Default output: <DEM directory>/glo30_tiles/ — DEM_HOST_PATH, or
+# ${SKADIA_DATA_ROOT:-./data}/dem (from the environment or .env), as mounted into the api container
 #
 # Primary source: AWS Open Data (stable URLs)
-# After download, import with: ./scripts/dem-import.sh glo30 ./data/dem/glo30_tiles/ 30
+# After download, import with: ./scripts/dem-import.sh glo30 <output_dir> 30
 
 set -euo pipefail
 
-OUT_DIR="${1:-./data/dem/glo30_tiles}"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/dem_paths.sh
+source "$PROJECT_ROOT/scripts/lib/dem_paths.sh"
+DEM_DIR="$(skadia_dem_host_dir "$PROJECT_ROOT")"
+
+OUT_DIR="${1:-$DEM_DIR/glo30_tiles}"
 mkdir -p "$OUT_DIR"
 
 # AWS Open Data mirror (more stable than Copernicus direct)
