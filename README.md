@@ -267,7 +267,7 @@ git pull
 
 ### Local Development
 
-Host prerequisites: **Node.js 22.12+** (frontend; **Node.js 26 LTS** in CI and Docker) and **Go 1.27+** (backend tests).
+Host prerequisites: **Node.js 26 LTS** (frontend; `frontend/.nvmrc`, the same major as CI and Docker; 22.12+ still works) and **Go 1.27+** (backend tests).
 
 ```bash
 # Frontend dev server (http://localhost:5173)
