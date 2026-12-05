@@ -24,14 +24,41 @@ interface PlaceRegionEditorProps {
   showVisibility?: boolean
 }
 
-const PLACE_KIND_OPTIONS: TargetPlaceKind[] = ['custom', 'private_place', 'poi', 'entrance', 'parking', 'summit', 'pass', 'water', 'settlement', 'amenity']
+const PLACE_KIND_OPTIONS: TargetPlaceKind[] = [
+  'custom',
+  'private_place',
+  'poi',
+  'entrance',
+  'parking',
+  'summit',
+  'pass',
+  'water',
+  'settlement',
+  'amenity',
+]
 
-const REGION_KIND_OPTIONS: TargetRegionKind[] = ['custom', 'private_area', 'public_pool', 'venue_area', 'privacy_zone_mirror', 'admin_area', 'protected_area']
+const REGION_KIND_OPTIONS: TargetRegionKind[] = [
+  'custom',
+  'private_area',
+  'public_pool',
+  'venue_area',
+  'privacy_zone_mirror',
+  'admin_area',
+  'protected_area',
+]
 
 const DEFAULT_POINT = '{ "type": "Point", "coordinates": [10.0, 47.0] }'
-const DEFAULT_POLYGON = '{ "type": "Polygon", "coordinates": [[[10.0,47.0],[10.01,47.0],[10.01,47.01],[10.0,47.01],[10.0,47.0]]] }'
+const DEFAULT_POLYGON =
+  '{ "type": "Polygon", "coordinates": [[[10.0,47.0],[10.01,47.0],[10.01,47.01],[10.0,47.01],[10.0,47.0]]] }'
 
-export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy = false, submitLabel, showVisibility = true }: PlaceRegionEditorProps) {
+export default function PlaceRegionEditor({
+  mode,
+  onSubmit,
+  initialValue,
+  busy = false,
+  submitLabel,
+  showVisibility = true,
+}: PlaceRegionEditorProps) {
   const { t } = useTranslation()
   const [name, setName] = useState(initialValue?.name ?? '')
   const [kind, setKind] = useState<TargetPlaceKind | TargetRegionKind>(initialValue?.kind ?? 'custom')
@@ -43,12 +70,12 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
   const [accessScopeId, setAccessScopeId] = useState<string | null>(initialValue?.access_scope_id ?? null)
   const [error, setError] = useState<string | null>(null)
 
-  const kindOptions = useMemo(() => mode === 'place' ? PLACE_KIND_OPTIONS : REGION_KIND_OPTIONS, [mode])
+  const kindOptions = useMemo(() => (mode === 'place' ? PLACE_KIND_OPTIONS : REGION_KIND_OPTIONS), [mode])
 
   return (
     <form
       className="space-y-4 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800"
-      onSubmit={(event) => {
+      onSubmit={event => {
         event.preventDefault()
         setError(null)
         let geometry: TargetGeometry
@@ -68,7 +95,9 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">{t('targetObjects.editor.name')}</span>
+          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">
+            {t('targetObjects.editor.name')}
+          </span>
           <input
             value={name}
             onChange={event => setName(event.target.value)}
@@ -77,7 +106,9 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
           />
         </label>
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">{t('targetObjects.editor.type')}</span>
+          <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">
+            {t('targetObjects.editor.type')}
+          </span>
           <select
             value={kind}
             onChange={event => setKind(event.target.value as TargetPlaceKind | TargetRegionKind)}
@@ -85,9 +116,7 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
           >
             {kindOptions.map(option => (
               <option key={option} value={option}>
-                {mode === 'place'
-                  ? placeKindLabel(option, t)
-                  : regionKindLabel(option, t)}
+                {mode === 'place' ? placeKindLabel(option, t) : regionKindLabel(option, t)}
               </option>
             ))}
           </select>
@@ -98,7 +127,7 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
         <VisibilityAccessField
           visibility={visibility}
           accessScopeId={accessScopeId}
-          onChange={(next) => {
+          onChange={next => {
             setVisibility(next.visibility)
             setAccessScopeId(next.access_scope_id ?? null)
           }}
@@ -106,7 +135,9 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
       )}
 
       <label className="block">
-        <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">{t('targetObjects.editor.geometry')}</span>
+        <span className="mb-1 block text-sm font-medium text-neutral-700 dark:text-neutral-200">
+          {t('targetObjects.editor.geometry')}
+        </span>
         <textarea
           value={geometryText}
           onChange={event => setGeometryText(event.target.value)}
@@ -122,7 +153,10 @@ export default function PlaceRegionEditor({ mode, onSubmit, initialValue, busy =
         disabled={busy || (showVisibility && visibility === 'shared' && !accessScopeId)}
         className="rounded-md bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {busy ? t('targetObjects.editor.saving') : (submitLabel ?? (mode === 'place' ? t('targetObjects.editor.savePlace') : t('targetObjects.editor.saveRegion')))}
+        {busy
+          ? t('targetObjects.editor.saving')
+          : (submitLabel ??
+            (mode === 'place' ? t('targetObjects.editor.savePlace') : t('targetObjects.editor.saveRegion')))}
       </button>
     </form>
   )

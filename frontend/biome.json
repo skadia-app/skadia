@@ -4,7 +4,22 @@
   "files": {
     "includes": ["src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}", "vite.config.ts"]
   },
-  "formatter": { "enabled": false },
+  "formatter": {
+    "enabled": true,
+    "includes": ["**", "!src/lib/generated*.ts"],
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 120
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "jsxQuoteStyle": "double",
+      "semicolons": "asNeeded",
+      "trailingCommas": "all",
+      "arrowParentheses": "asNeeded"
+    }
+  },
   "assist": { "enabled": false },
   "overrides": [
     {

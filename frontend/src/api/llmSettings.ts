@@ -45,15 +45,18 @@ export async function fetchLLMConfig(): Promise<LLMSystemConfig[]> {
   return apiClient<LLMSystemConfig[]>('/admin/llm-config')
 }
 
-export async function saveLLMRole(role: string, update: {
-  backend_type: string
-  api_base?: string
-  model_name?: string
-  context_window?: number | null
-  api_key?: string
-  api_key_state: LLMAPIKeyState
-  enabled: boolean
-}): Promise<LLMSaveResult> {
+export async function saveLLMRole(
+  role: string,
+  update: {
+    backend_type: string
+    api_base?: string
+    model_name?: string
+    context_window?: number | null
+    api_key?: string
+    api_key_state: LLMAPIKeyState
+    enabled: boolean
+  },
+): Promise<LLMSaveResult> {
   return apiClient<LLMSaveResult>(`/admin/llm-config/${role}`, {
     method: 'PUT',
     body: update,
@@ -62,7 +65,9 @@ export async function saveLLMRole(role: string, update: {
 
 export async function fetchOllamaModels(apiBase: string): Promise<OllamaModel[]> {
   try {
-    return await apiClient<OllamaModel[]>(`/admin/llm-config/models?backend=ollama&api_base=${encodeURIComponent(apiBase)}`)
+    return await apiClient<OllamaModel[]>(
+      `/admin/llm-config/models?backend=ollama&api_base=${encodeURIComponent(apiBase)}`,
+    )
   } catch {
     return []
   }

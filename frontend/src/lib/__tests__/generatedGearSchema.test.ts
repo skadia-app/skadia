@@ -11,23 +11,14 @@ describe('generatedGearSchema drift guard', () => {
     // Call geargen --check via go run; it exits non-zero and prints a message
     // if either generated file differs from what the YAML would produce.
     try {
-      execFileSync(
-        'go',
-        [
-          'run',
-          './cmd/geargen',
-          '--repo-root',
-          repoRoot,
-          '--check',
-        ],
-        {
-          cwd: resolve(repoRoot, 'services', 'api'),
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        },
-      )
+      execFileSync('go', ['run', './cmd/geargen', '--repo-root', repoRoot, '--check'], {
+        cwd: resolve(repoRoot, 'services', 'api'),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
     } catch (err: unknown) {
-      const msg = (err as { stderr?: string; stdout?: string }).stderr ?? (err as { message?: string }).message ?? String(err)
+      const msg =
+        (err as { stderr?: string; stdout?: string }).stderr ?? (err as { message?: string }).message ?? String(err)
       throw new Error(
         `frontend/src/lib/generatedGearSchema.ts is out of sync with config/gear-schema.yaml.\n` +
           `Run ./scripts/generate-gear-schema.sh and commit the result.\n\n` +

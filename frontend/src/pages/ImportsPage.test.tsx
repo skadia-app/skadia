@@ -293,13 +293,15 @@ describe('ImportsPage', () => {
 
     renderImportsPage('/imports?view=review')
 
-    await user.click(await screen.findByRole('button', { name: /Bildvorschau von photo-without-date\.jpg vergrößern/i }))
+    await user.click(
+      await screen.findByRole('button', { name: /Bildvorschau von photo-without-date\.jpg vergrößern/i }),
+    )
 
     expect(screen.getByRole('dialog', { name: 'Bildvorschau' })).toBeInTheDocument()
     expect(
-      screen.getAllByRole('img', { name: 'photo-without-date.jpg' }).some(img =>
-        img.getAttribute('src') === '/api/v1/import-queue/queue-1/preview',
-      ),
+      screen
+        .getAllByRole('img', { name: 'photo-without-date.jpg' })
+        .some(img => img.getAttribute('src') === '/api/v1/import-queue/queue-1/preview'),
     ).toBe(true)
   })
 

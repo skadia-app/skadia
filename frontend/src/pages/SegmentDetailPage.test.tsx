@@ -135,13 +135,21 @@ describe('SegmentDetailPage publish privacy gate', () => {
 
   it('confirms a privacy-zone publish conflict and retries with source_activity_publish_confirmed', async () => {
     mocks.publishSegment
-      .mockRejectedValueOnce(new ApiError(409, JSON.stringify({
-        title: 'Privacy Confirmation Required',
-        detail: 'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-      }), {
-        title: 'Privacy Confirmation Required',
-        detail: 'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-      }))
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          JSON.stringify({
+            title: 'Privacy Confirmation Required',
+            detail:
+              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+          }),
+          {
+            title: 'Privacy Confirmation Required',
+            detail:
+              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+          },
+        ),
+      )
       .mockResolvedValueOnce({ status: 'queued', run_id: 'run-1' })
 
     renderPage()
@@ -160,7 +168,9 @@ describe('SegmentDetailPage publish privacy gate', () => {
     })
     expect(confirmationModal.message).toContain('aktive Privacy-Zone')
 
-    confirmationModal.buttons.find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')?.onClick()
+    confirmationModal.buttons
+      .find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')
+      ?.onClick()
 
     await waitFor(() => {
       expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { sourceActivityPublishConfirmed: true })
@@ -168,10 +178,12 @@ describe('SegmentDetailPage publish privacy gate', () => {
   })
 
   it('exposes supported edit and delete actions for checkpoint courses', async () => {
-    mocks.fetchSegment.mockResolvedValue(segmentFixture({
-      course_kind: 'checkpoint_sequence',
-      control_summary: { control_count: 2, required_control_count: 2, primitive_kinds: ['point'] },
-    }))
+    mocks.fetchSegment.mockResolvedValue(
+      segmentFixture({
+        course_kind: 'checkpoint_sequence',
+        control_summary: { control_count: 2, required_control_count: 2, primitive_kinds: ['point'] },
+      }),
+    )
 
     renderPage()
 
@@ -181,11 +193,13 @@ describe('SegmentDetailPage publish privacy gate', () => {
   })
 
   it('uses generic labels for unknown segment taxonomy and climb values', async () => {
-    mocks.fetchSegment.mockResolvedValue(segmentFixture({
-      sport_group: 'mystery_group',
-      segment_type: 'mystery_type',
-      climb_type: 'mystery_climb',
-    }))
+    mocks.fetchSegment.mockResolvedValue(
+      segmentFixture({
+        sport_group: 'mystery_group',
+        segment_type: 'mystery_type',
+        climb_type: 'mystery_climb',
+      }),
+    )
 
     renderPage()
 
@@ -201,10 +215,12 @@ describe('SegmentDetailPage publish privacy gate', () => {
   it('formats segment distance and elevation with the selected user units', async () => {
     mockUserPrefs.locale = 'en'
     mockUserPrefs.units = 'imperial'
-    mocks.fetchSegment.mockResolvedValue(segmentFixture({
-      distance_m: 1609.344,
-      elevation_gain_m: 100,
-    }))
+    mocks.fetchSegment.mockResolvedValue(
+      segmentFixture({
+        distance_m: 1609.344,
+        elevation_gain_m: 100,
+      }),
+    )
 
     renderPage()
 

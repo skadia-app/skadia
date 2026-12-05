@@ -17,11 +17,7 @@ function formatInteger(value: number, locale: string): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(value))
 }
 
-function formatDurationMin(
-  totalMin: number,
-  locale: string,
-  t: ReturnType<typeof useTranslation>['t'],
-): string {
+function formatDurationMin(totalMin: number, locale: string, t: ReturnType<typeof useTranslation>['t']): string {
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
   const h = Math.floor(totalMin / 60)
   const m = totalMin % 60
@@ -131,7 +127,12 @@ function SleepCard({ hc }: SleepCardProps) {
                 {deepSleepLabel} {deepDuration}
               </span>
             )}
-            {remMin > 0 && <span className="flex items-center gap-1"><span className="inline-block w-2 h-2 rounded-sm bg-violet-500 dark:bg-violet-400" />{remSleepLabel} {remDuration}</span>}
+            {remMin > 0 && (
+              <span className="flex items-center gap-1">
+                <span className="inline-block w-2 h-2 rounded-sm bg-violet-500 dark:bg-violet-400" />
+                {remSleepLabel} {remDuration}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -160,7 +161,8 @@ function HrvCard({ hc }: HrvCardProps) {
     <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1">
       <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">HRV</div>
       <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-        {formatInteger(hc.hrv_rmssd ?? 0, locale)} <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">ms</span>
+        {formatInteger(hc.hrv_rmssd ?? 0, locale)}{' '}
+        <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">ms</span>
       </div>
       {hc.hrv_measured_at && (
         <div className="text-[11px] text-neutral-400 dark:text-neutral-500">
@@ -184,7 +186,8 @@ function RestingHrCard({ hc }: RestingHrCardProps) {
         {t('analyticsHealthInsights.factorNames.restingHr')}
       </div>
       <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-        {formatInteger(hc.resting_hr ?? 0, locale)} <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">bpm</span>
+        {formatInteger(hc.resting_hr ?? 0, locale)}{' '}
+        <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">bpm</span>
       </div>
     </div>
   )

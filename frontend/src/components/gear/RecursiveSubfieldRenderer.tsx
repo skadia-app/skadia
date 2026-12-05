@@ -44,7 +44,7 @@ export default function RecursiveSubfieldRenderer({
 
   return (
     <>
-      {subfields.map((sf) => {
+      {subfields.map(sf => {
         const inputId = `${prefix}.${sf.key}`
 
         // Evaluate visible_when / applies_to_gear_when at every recursion level.
@@ -89,13 +89,12 @@ export default function RecursiveSubfieldRenderer({
               </fieldset>
             ) : (
               <div className="flex flex-col gap-1">
-                <label
-                  htmlFor={inputId}
-                  className="text-xs font-medium text-neutral-600 dark:text-neutral-400"
-                >
+                <label htmlFor={inputId} className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
                   {gearSchemaLabel(sf, language)}
                   {sf.required && (
-                    <span className="ml-1 text-rose-500" aria-hidden="true">*</span>
+                    <span className="ml-1 text-rose-500" aria-hidden="true">
+                      *
+                    </span>
                   )}
                 </label>
                 {renderLeafInput(sf, inputId, values[sf.key], onChange, resolveOptions)}
@@ -122,13 +121,13 @@ function renderLeafInput(
     case 'enum': {
       const opts = resolveOptions(sf.optionSetKey)
       return (
-          <SearchableEnumInput
-            id={inputId}
-            value={typeof currentValue === 'string' ? currentValue : ''}
-            options={opts}
-            onChange={(v) => onChange(sf.key, v)}
-            allowFreeText
-          />
+        <SearchableEnumInput
+          id={inputId}
+          value={typeof currentValue === 'string' ? currentValue : ''}
+          options={opts}
+          onChange={v => onChange(sf.key, v)}
+          allowFreeText
+        />
       )
     }
     case 'search_enum': {
@@ -138,7 +137,7 @@ function renderLeafInput(
           id={inputId}
           value={typeof currentValue === 'string' ? currentValue : ''}
           options={opts}
-          onChange={(v) => onChange(sf.key, v)}
+          onChange={v => onChange(sf.key, v)}
           allowFreeText
         />
       )
@@ -150,30 +149,21 @@ function renderLeafInput(
           id={inputId}
           value={typeof currentValue === 'string' ? currentValue : ''}
           options={opts}
-          onChange={(v) => onChange(sf.key, v)}
+          onChange={v => onChange(sf.key, v)}
           allowFreeText
         />
       )
     }
     case 'multi_enum': {
       const opts = resolveOptions(sf.optionSetKey)
-      const arrVal = Array.isArray(currentValue)
-        ? (currentValue as string[])
-        : []
+      const arrVal = Array.isArray(currentValue) ? (currentValue as string[]) : []
       return (
-        <MultiEnumInput
-          id={inputId}
-          value={arrVal}
-          options={opts}
-          onChange={(v) => onChange(sf.key, v)}
-          allowFreeText
-        />
+        <MultiEnumInput id={inputId} value={arrVal} options={opts} onChange={v => onChange(sf.key, v)} allowFreeText />
       )
     }
     case 'unit_number': {
       const unitVal =
-        currentValue !== null && typeof currentValue === 'object' &&
-        'value' in (currentValue as object)
+        currentValue !== null && typeof currentValue === 'object' && 'value' in (currentValue as object)
           ? (currentValue as { value: number | null; unit: string })
           : null
       return (
@@ -181,7 +171,7 @@ function renderLeafInput(
           id={inputId}
           value={unitVal}
           allowedUnits={sf.allowedUnits ?? []}
-          onChange={(v) => onChange(sf.key, v)}
+          onChange={v => onChange(sf.key, v)}
         />
       )
     }
@@ -191,7 +181,7 @@ function renderLeafInput(
           id={inputId}
           type="number"
           value={currentValue === null || currentValue === undefined ? '' : String(currentValue)}
-          onChange={(e) => {
+          onChange={e => {
             const raw = e.target.value
             onChange(sf.key, raw === '' ? undefined : parseFloat(raw))
           }}
@@ -204,7 +194,7 @@ function renderLeafInput(
           id={inputId}
           type="checkbox"
           checked={currentValue === true}
-          onChange={(e) => onChange(sf.key, e.target.checked)}
+          onChange={e => onChange(sf.key, e.target.checked)}
           className="h-4 w-4 rounded border-neutral-300 text-accent-DEFAULT focus:ring-2 focus:ring-accent-DEFAULT"
         />
       )
@@ -219,7 +209,7 @@ function renderLeafInput(
           id={inputId}
           type="date"
           value={typeof currentValue === 'string' ? currentValue : ''}
-          onChange={(e) => onChange(sf.key, e.target.value || undefined)}
+          onChange={e => onChange(sf.key, e.target.value || undefined)}
           className={baseClass}
         />
       )
@@ -230,7 +220,7 @@ function renderLeafInput(
           id={inputId}
           type="text"
           value={currentValue === null || currentValue === undefined ? '' : String(currentValue)}
-          onChange={(e) => onChange(sf.key, e.target.value || undefined)}
+          onChange={e => onChange(sf.key, e.target.value || undefined)}
           className={baseClass}
         />
       )

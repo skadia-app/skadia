@@ -202,15 +202,21 @@ jobs:
         working-directory: frontend
         run: npm run lint -- --reporter=github
 
-      - name: Run frontend tests
-        # Still runs when only the lint step failed, so one CI round reports
-        # lint and test problems together; the job fails either way.
+      - name: Check frontend formatting
+        id: format
         if: ${{ success() || steps.lint.outcome == 'failure' }}
+        working-directory: frontend
+        run: npm run format:check -- --reporter=github
+
+      - name: Run frontend tests
+        # Still runs when only the lint or format check failed, so one CI
+        # round reports all problems together; the job fails either way.
+        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend
         run: npm test -- --run
 
       - name: Build frontend
-        if: ${{ success() || steps.lint.outcome == 'failure' }}
+        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend
         run: npm run build
 

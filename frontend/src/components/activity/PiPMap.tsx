@@ -34,7 +34,10 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
   const projection = useMemo(() => {
     if (coords.length < 2) return null
 
-    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
+    let minLat = Infinity,
+      maxLat = -Infinity,
+      minLng = Infinity,
+      maxLng = -Infinity
     for (const c of coords) {
       if (c.lat < minLat) minLat = c.lat
       if (c.lat > maxLat) maxLat = c.lat
@@ -50,7 +53,7 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
 
     const latRange = maxLat - minLat || 0.001
     const lngRange = maxLng - minLng || 0.001
-    const cosLat = Math.cos(((minLat + maxLat) / 2) * Math.PI / 180)
+    const cosLat = Math.cos((((minLat + maxLat) / 2) * Math.PI) / 180)
     const adjustedLngRange = lngRange * cosLat
 
     const scaleX = innerW / (adjustedLngRange || 0.001)
@@ -71,9 +74,10 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
 
   const { toX, toY, polyline, color, width, height } = projection
 
-  const hoverPt = hoverIndex != null && streams[hoverIndex]?.lat != null
-    ? { x: toX(streams[hoverIndex].lng!), y: toY(streams[hoverIndex].lat!) }
-    : null
+  const hoverPt =
+    hoverIndex != null && streams[hoverIndex]?.lat != null
+      ? { x: toX(streams[hoverIndex].lng!), y: toY(streams[hoverIndex].lat!) }
+      : null
 
   return (
     <div
@@ -84,7 +88,10 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
       aria-label={t('activityDetail.pipMap.previewAria')}
     >
       <button
-        onClick={e => { e.stopPropagation(); setDismissed(true) }}
+        onClick={e => {
+          e.stopPropagation()
+          setDismissed(true)
+        }}
         className="absolute top-1.5 right-1.5 z-10 w-5 h-5 rounded-full bg-neutral-800/60 text-white text-xs flex items-center justify-center hover:bg-neutral-800/80 cursor-pointer"
         aria-label={t('activityDetail.pipMap.closeAria')}
       >
@@ -99,9 +106,7 @@ export function PiPMap({ streams, sportType, hoverIndex, visible, onClickScrollT
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {hoverPt && (
-          <circle cx={hoverPt.x} cy={hoverPt.y} r="4" fill="#fff" stroke={color} strokeWidth="2" />
-        )}
+        {hoverPt && <circle cx={hoverPt.x} cy={hoverPt.y} r="4" fill="#fff" stroke={color} strokeWidth="2" />}
       </svg>
     </div>
   )

@@ -36,7 +36,7 @@ export interface ComponentDetailModalProps {
 // keys is returned (no narrowing).
 function gearTypeDescendants(gearTypes: GearType[], rootKey: string): Set<string> {
   if (!rootKey) {
-    return new Set(gearTypes.map((g) => g.key))
+    return new Set(gearTypes.map(g => g.key))
   }
   const result = new Set<string>([rootKey])
   // Iterative closure — handles arbitrary depth without recursion. Worst case
@@ -87,15 +87,11 @@ export default function ComponentDetailModal({
     save: t('gearZones.componentDetail.save'),
     cancel: t('gearZones.componentDetail.cancel'),
   }
-  const [componentTypeKey, setComponentTypeKey] = useState(
-    component?.type ?? slot?.componentType ?? '',
+  const [componentTypeKey, setComponentTypeKey] = useState(component?.type ?? slot?.componentType ?? '')
+  const [attributes, setAttributes] = useState<Record<string, unknown>>(() =>
+    typeof component?.attributes === 'object' && component.attributes ? component.attributes : {},
   )
-  const [attributes, setAttributes] = useState<Record<string, unknown>>(
-    () => (typeof component?.attributes === 'object' && component.attributes ? component.attributes : {}),
-  )
-  const [presetGearTypeKey, setPresetGearTypeKey] = useState<string>(
-    component?.preset_gear_type_key ?? '',
-  )
+  const [presetGearTypeKey, setPresetGearTypeKey] = useState<string>(component?.preset_gear_type_key ?? '')
 
   // Custom field add-row state
   const [customFieldName, setCustomFieldName] = useState('')
@@ -107,7 +103,7 @@ export default function ComponentDetailModal({
   const initialAttributesRef = useRef(
     typeof component?.attributes === 'object' && component.attributes
       ? component.attributes
-      : {} as Record<string, unknown>,
+      : ({} as Record<string, unknown>),
   )
   const initialPresetRef = useRef(component?.preset_gear_type_key ?? '')
 
@@ -126,7 +122,7 @@ export default function ComponentDetailModal({
   const confirmCloseIfDirty = useCallback(() => {
     if (isDirty() && !window.confirm(strings.unsavedChangesConfirm)) return
     onCancel()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onCancel, componentTypeKey, attributes, presetGearTypeKey, strings])
 
   const handleKeyDown = useCallback(
@@ -143,17 +139,15 @@ export default function ComponentDetailModal({
 
   // Find the resolved ComponentType from schema
   const componentTypes = schema.componentTypes ?? []
-  const resolvedType: ComponentType | undefined = componentTypes.find(
-    (ct) => ct.key === componentTypeKey,
-  )
+  const resolvedType: ComponentType | undefined = componentTypes.find(ct => ct.key === componentTypeKey)
 
   // Resolve the subfields/attributes for the selected component type
-  const attrByKey = new Map(schema.attributes.map((a) => [a.key, a]))
+  const attrByKey = new Map(schema.attributes.map(a => [a.key, a]))
   const schemaAttributeKeys = new Set(resolvedType?.attributeKeys ?? [])
   const allComponentAttributes: Attribute[] = (resolvedType?.attributeKeys ?? [])
-    .map((key) => attrByKey.get(key))
+    .map(key => attrByKey.get(key))
     .filter(Boolean)
-    .map((a) => a!)
+    .map(a => a!)
 
   // Build eval context for cross-item visibility
   const evalCtx: EvalContext = {
@@ -163,21 +157,19 @@ export default function ComponentDetailModal({
   }
 
   // Apply cross-item visibility filtering
-  const componentAttributes = allComponentAttributes.filter((attr) =>
+  const componentAttributes = allComponentAttributes.filter(attr =>
     isAttributeVisible(attr, evalCtx, { mode: 'cross_item' }),
   )
 
   // Custom fields: attribute keys in `attributes` that are NOT in the schema
-  const customFields = Object.entries(attributes).filter(
-    ([key]) => !schemaAttributeKeys.has(key),
-  )
+  const customFields = Object.entries(attributes).filter(([key]) => !schemaAttributeKeys.has(key))
 
   function resolveOptions(optionSetKey: string | undefined) {
     return optionSetOptions(schema, optionSetKey)
   }
 
   function handleAttrChange(key: string, value: unknown) {
-    setAttributes((prev) => ({ ...prev, [key]: value }))
+    setAttributes(prev => ({ ...prev, [key]: value }))
   }
 
   function handleCustomFieldSave() {
@@ -191,14 +183,14 @@ export default function ComponentDetailModal({
     else if (rawValue === 'false') parsed = false
     else if (rawValue !== '' && !Number.isNaN(Number(rawValue))) parsed = Number(rawValue)
 
-    setAttributes((prev) => ({ ...prev, [trimmedKey]: parsed }))
+    setAttributes(prev => ({ ...prev, [trimmedKey]: parsed }))
     setCustomFieldName('')
     setCustomFieldValue('')
     setShowCustomFieldForm(false)
   }
 
   function handleCustomFieldDelete(key: string) {
-    setAttributes((prev) => {
+    setAttributes(prev => {
       const next = { ...prev }
       delete next[key]
       return next
@@ -208,7 +200,7 @@ export default function ComponentDetailModal({
   // Eligible preset gear types: the source gear's type and its descendants.
   // The empty option ("Keine Voreinstellung") clears the lock.
   const presetEligibleKeys = gearTypeDescendants(schema.gearTypes ?? [], sourceGearTypeKey ?? '')
-  const presetOptions = (schema.gearTypes ?? []).filter((g) => presetEligibleKeys.has(g.key))
+  const presetOptions = (schema.gearTypes ?? []).filter(g => presetEligibleKeys.has(g.key))
 
   function handleSave() {
     onSave({
@@ -223,9 +215,7 @@ export default function ComponentDetailModal({
     })
   }
 
-  const title = slot
-    ? gearSchemaLabel(slot, language)
-    : (component?.name ?? strings.defaultComponentTitle)
+  const title = slot ? gearSchemaLabel(slot, language) : (component?.name ?? strings.defaultComponentTitle)
 
   return (
     <div
@@ -233,7 +223,7 @@ export default function ComponentDetailModal({
       aria-modal="true"
       aria-label={title}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={(e) => {
+      onClick={e => {
         // Close on backdrop click — with dirty-check
         if (e.target === e.currentTarget) confirmCloseIfDirty()
       }}
@@ -266,14 +256,14 @@ export default function ComponentDetailModal({
               <select
                 id="component-type-select"
                 value={componentTypeKey}
-                onChange={(e) => {
+                onChange={e => {
                   setComponentTypeKey(e.target.value)
                   setAttributes({})
                 }}
                 className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
               >
                 <option value="">{strings.selectType}</option>
-                {componentTypes.map((ct) => (
+                {componentTypes.map(ct => (
                   <option key={ct.key} value={ct.key}>
                     {gearSchemaLabel(ct, language)}
                   </option>
@@ -296,19 +286,17 @@ export default function ComponentDetailModal({
               <select
                 id="component-preset-gear-type-select"
                 value={presetGearTypeKey}
-                onChange={(e) => setPresetGearTypeKey(e.target.value)}
+                onChange={e => setPresetGearTypeKey(e.target.value)}
                 className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
               >
                 <option value="">{strings.presetGearTypeNone}</option>
-                {presetOptions.map((g) => (
+                {presetOptions.map(g => (
                   <option key={g.key} value={g.key}>
                     {gearSchemaLabel(g, language)}
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                {strings.presetGearTypeHelp}
-              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">{strings.presetGearTypeHelp}</p>
             </div>
           )}
 
@@ -323,9 +311,7 @@ export default function ComponentDetailModal({
               resolveOptions={resolveOptions}
             />
           ) : componentTypeKey ? (
-            <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              {strings.noAttributes}
-            </p>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">{strings.noAttributes}</p>
           ) : null}
 
           {/* Custom fields section */}
@@ -346,7 +332,7 @@ export default function ComponentDetailModal({
                         <input
                           type="text"
                           value={val === null || val === undefined ? '' : String(val)}
-                          onChange={(e) => handleAttrChange(key, e.target.value || undefined)}
+                          onChange={e => handleAttrChange(key, e.target.value || undefined)}
                           className="mt-0.5 w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
                         />
                       </div>
@@ -367,14 +353,14 @@ export default function ComponentDetailModal({
                   <input
                     type="text"
                     value={customFieldName}
-                    onChange={(e) => setCustomFieldName(e.target.value)}
+                    onChange={e => setCustomFieldName(e.target.value)}
                     placeholder={strings.customFieldName}
                     className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
                   />
                   <input
                     type="text"
                     value={customFieldValue}
-                    onChange={(e) => setCustomFieldValue(e.target.value)}
+                    onChange={e => setCustomFieldValue(e.target.value)}
                     placeholder={strings.customFieldValue}
                     className="w-full rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
                   />

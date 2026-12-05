@@ -23,15 +23,19 @@ function CheckboxItem({ label, description, checked, onChange, isInline, badge }
   }
 
   const handleLeave = () => {
-    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+    if (timer.current) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
     setVisible(false)
   }
 
   return (
     <label
-      className={isInline
-        ? 'relative flex items-center gap-1.5 cursor-pointer'
-        : 'relative flex items-center gap-3 cursor-pointer group select-none'
+      className={
+        isInline
+          ? 'relative flex items-center gap-1.5 cursor-pointer'
+          : 'relative flex items-center gap-3 cursor-pointer group select-none'
       }
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
@@ -42,16 +46,22 @@ function CheckboxItem({ label, description, checked, onChange, isInline, badge }
         onChange={onChange}
         className={isInline ? 'rounded' : 'accent-accent-DEFAULT'}
       />
-      <span className={isInline
-        ? 'text-sm text-neutral-700 dark:text-neutral-300'
-        : 'text-sm text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-100'
-      }>
-        {label}{badge}
+      <span
+        className={
+          isInline
+            ? 'text-sm text-neutral-700 dark:text-neutral-300'
+            : 'text-sm text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-100'
+        }
+      >
+        {label}
+        {badge}
       </span>
       {description && visible && (
-        <div className="absolute left-0 top-full mt-1 z-50 px-2.5 py-1.5 rounded-md
+        <div
+          className="absolute left-0 top-full mt-1 z-50 px-2.5 py-1.5 rounded-md
                         bg-neutral-800 dark:bg-neutral-700 text-white text-xs
-                        shadow-lg pointer-events-none w-max max-w-64 leading-snug">
+                        shadow-lg pointer-events-none w-max max-w-64 leading-snug"
+        >
           {description}
         </div>
       )}
@@ -113,10 +123,13 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
           isInline={isInline}
         />
       ))}
-      <p className={isInline
-        ? 'w-full pt-1 text-xs text-neutral-400 dark:text-neutral-500'
-        : 'pt-1 text-xs text-neutral-400 dark:text-neutral-500'
-      }>
+      <p
+        className={
+          isInline
+            ? 'w-full pt-1 text-xs text-neutral-400 dark:text-neutral-500'
+            : 'pt-1 text-xs text-neutral-400 dark:text-neutral-500'
+        }
+      >
         {t('reprocessScopes.geoAsync')}
       </p>
       {visibleGeoScopes.map(key => (
@@ -127,9 +140,11 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
           checked={selected.has(key)}
           onChange={() => onToggle(key)}
           isInline={isInline}
-          badge={scopeRequiresML(key) ? (
-            <span className="ml-1 text-xs font-medium text-purple-600 dark:text-purple-400">ML</span>
-          ) : undefined}
+          badge={
+            scopeRequiresML(key) ? (
+              <span className="ml-1 text-xs font-medium text-purple-600 dark:text-purple-400">ML</span>
+            ) : undefined
+          }
         />
       ))}
     </div>

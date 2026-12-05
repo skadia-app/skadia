@@ -70,11 +70,15 @@ describe('StatsGrid unit preferences', () => {
   })
 
   it('formats swimming length metrics with the selected user units', () => {
-    render(<StatsGrid activity={activity({
-      sport_type: 'swimming',
-      pool_length_m: 25,
-      avg_stroke_distance_m: 1.25,
-    })} />)
+    render(
+      <StatsGrid
+        activity={activity({
+          sport_type: 'swimming',
+          pool_length_m: 25,
+          avg_stroke_distance_m: 1.25,
+        })}
+      />,
+    )
 
     expect(screen.getByText('Pool length')).toBeInTheDocument()
     expect(screen.getByText('Avg distance/stroke')).toBeInTheDocument()

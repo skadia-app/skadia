@@ -30,9 +30,9 @@ export default function AdminSystemStatusTab() {
   }
   const featureRows = data.feature_matrix
     ? Object.values(data.feature_matrix)
-      .filter((component) => matchesFeatureSearch(component, featureSearch, t))
-      .filter((component) => matchesFeatureFilter(component, featureFilter))
-      .sort((a, b) => featureLabel(a.key, a.label, t).localeCompare(featureLabel(b.key, b.label, t), i18n.language))
+        .filter(component => matchesFeatureSearch(component, featureSearch, t))
+        .filter(component => matchesFeatureFilter(component, featureFilter))
+        .sort((a, b) => featureLabel(a.key, a.label, t).localeCompare(featureLabel(b.key, b.label, t), i18n.language))
     : []
 
   async function handleExport() {
@@ -56,59 +56,90 @@ export default function AdminSystemStatusTab() {
 
   return (
     <div className="space-y-6">
-      <SettingsSection title={t('settings.adminSystemStatus.title')} description={t('settings.adminSystemStatus.description')}>
+      <SettingsSection
+        title={t('settings.adminSystemStatus.title')}
+        description={t('settings.adminSystemStatus.description')}
+      >
         <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <span className="text-neutral-600 dark:text-neutral-400">{t('settings.adminSystemStatus.overallStatus')}</span>
+              <span className="text-neutral-600 dark:text-neutral-400">
+                {t('settings.adminSystemStatus.overallStatus')}
+              </span>
               <StatusBadge state={data.overall} t={t} />
             </div>
             <BuildTable build={build} t={t} />
           </div>
-          <button type="button" onClick={handleExport} disabled={exporting} className="rounded border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting}
+            className="rounded border border-neutral-300 px-3 py-1.5 text-sm hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60 dark:border-neutral-700 dark:hover:bg-neutral-900"
+          >
             {exporting ? t('settings.adminSystemStatus.exporting') : t('settings.adminSystemStatus.export')}
           </button>
         </div>
       </SettingsSection>
-      <SettingsSection title={t('settings.adminSystemStatus.sections.data.title')} description={t('settings.adminSystemStatus.sections.data.description')}>
-        <StatusGrid items={[
-          [t('settings.adminSystemStatus.components.db'), data.components.db],
-          [t('settings.adminSystemStatus.components.timescale_compression'), data.components.timescale_compression],
-          [t('settings.adminSystemStatus.components.storage'), data.components.storage],
-          [t('settings.adminSystemStatus.components.jobs'), data.components.jobs],
-          [t('settings.adminSystemStatus.components.gdpr_artifacts'), data.components.gdpr_artifacts],
-        ]} t={t} />
+      <SettingsSection
+        title={t('settings.adminSystemStatus.sections.data.title')}
+        description={t('settings.adminSystemStatus.sections.data.description')}
+      >
+        <StatusGrid
+          items={[
+            [t('settings.adminSystemStatus.components.db'), data.components.db],
+            [t('settings.adminSystemStatus.components.timescale_compression'), data.components.timescale_compression],
+            [t('settings.adminSystemStatus.components.storage'), data.components.storage],
+            [t('settings.adminSystemStatus.components.jobs'), data.components.jobs],
+            [t('settings.adminSystemStatus.components.gdpr_artifacts'), data.components.gdpr_artifacts],
+          ]}
+          t={t}
+        />
       </SettingsSection>
-      <SettingsSection title={t('settings.adminSystemStatus.sections.services.title')} description={t('settings.adminSystemStatus.sections.services.description')}>
-        <StatusGrid items={[
-          ['API', data.components.api],
-          [t('settings.adminSystemStatus.components.ml'), data.components.ml],
-          ['NATS / JetStream', data.components.nats],
-        ]} t={t} />
+      <SettingsSection
+        title={t('settings.adminSystemStatus.sections.services.title')}
+        description={t('settings.adminSystemStatus.sections.services.description')}
+      >
+        <StatusGrid
+          items={[
+            ['API', data.components.api],
+            [t('settings.adminSystemStatus.components.ml'), data.components.ml],
+            ['NATS / JetStream', data.components.nats],
+          ]}
+          t={t}
+        />
       </SettingsSection>
-      <SettingsSection title={t('settings.adminSystemStatus.sections.routing.title')} description={t('settings.adminSystemStatus.sections.routing.description')}>
-        <StatusGrid items={[
-          ['BRouter', data.components.brouter],
-          ['BadRouter-Routinggraph', data.components.badrouter],
-          [t('settings.adminSystemStatus.components.osm'), data.components.osm],
-          [t('settings.adminSystemStatus.components.dem'), data.components.dem],
-          [t('settings.adminSystemStatus.components.coverage'), data.components.coverage],
-          [t('settings.adminSystemStatus.components.tiles'), data.components.tiles],
-        ]} t={t} />
+      <SettingsSection
+        title={t('settings.adminSystemStatus.sections.routing.title')}
+        description={t('settings.adminSystemStatus.sections.routing.description')}
+      >
+        <StatusGrid
+          items={[
+            ['BRouter', data.components.brouter],
+            ['BadRouter-Routinggraph', data.components.badrouter],
+            [t('settings.adminSystemStatus.components.osm'), data.components.osm],
+            [t('settings.adminSystemStatus.components.dem'), data.components.dem],
+            [t('settings.adminSystemStatus.components.coverage'), data.components.coverage],
+            [t('settings.adminSystemStatus.components.tiles'), data.components.tiles],
+          ]}
+          t={t}
+        />
       </SettingsSection>
       {data.feature_matrix && (
-        <SettingsSection title={t('settings.adminSystemStatus.sections.features.title')} description={t('settings.adminSystemStatus.sections.features.description')}>
+        <SettingsSection
+          title={t('settings.adminSystemStatus.sections.features.title')}
+          description={t('settings.adminSystemStatus.sections.features.description')}
+        >
           <div className="mb-4 flex flex-col gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/40 lg:flex-row lg:items-center">
             <input
               type="search"
               value={featureSearch}
-              onChange={(event) => setFeatureSearch(event.target.value)}
+              onChange={event => setFeatureSearch(event.target.value)}
               placeholder={t('settings.adminSystemStatus.featureSearchPlaceholder')}
               className="min-h-10 flex-1 rounded-md border border-neutral-300 bg-white px-3 text-sm outline-none focus:border-accent-DEFAULT dark:border-neutral-700 dark:bg-neutral-950"
             />
             <select
               value={featureFilter}
-              onChange={(event) => setFeatureFilter(event.target.value as 'all' | 'attention' | 'disabled')}
+              onChange={event => setFeatureFilter(event.target.value as 'all' | 'attention' | 'disabled')}
               className="min-h-10 rounded-md border border-neutral-300 bg-white px-3 text-sm outline-none focus:border-accent-DEFAULT dark:border-neutral-700 dark:bg-neutral-950"
             >
               <option value="all">{t('settings.adminSystemStatus.filters.all')}</option>
@@ -117,8 +148,14 @@ export default function AdminSystemStatusTab() {
             </select>
           </div>
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {featureRows.map((component) => (
-              <StatusCard key={component.key} title={featureLabel(component.key, component.label, t)} component={component} compact t={t} />
+            {featureRows.map(component => (
+              <StatusCard
+                key={component.key}
+                title={featureLabel(component.key, component.label, t)}
+                component={component}
+                compact
+                t={t}
+              />
             ))}
           </div>
         </SettingsSection>
@@ -137,16 +174,30 @@ function StatusGrid({ items, t }: { items: Array<[string, ComponentStatus | unde
   )
 }
 
-function StatusCard({ title, component, compact = false, t }: { title: string; component?: ComponentStatus; compact?: boolean; t: TFunction }) {
+function StatusCard({
+  title,
+  component,
+  compact = false,
+  t,
+}: {
+  title: string
+  component?: ComponentStatus
+  compact?: boolean
+  t: TFunction
+}) {
   const state = component?.state ?? 'unknown'
   const reason = component?.reason_code
   const details = component?.details ? Object.entries(component.details).slice(0, compact ? 2 : 3) : []
   return (
-    <div className={`rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950/40 ${compact ? 'min-h-[7.25rem]' : 'min-h-[8.5rem]'}`}>
+    <div
+      className={`rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950/40 ${compact ? 'min-h-[7.25rem]' : 'min-h-[8.5rem]'}`}
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{title}</h3>
-          {reason && <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">{reasonLabel(reason, t)}</p>}
+          {reason && (
+            <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">{reasonLabel(reason, t)}</p>
+          )}
         </div>
         <StatusBadge state={state} t={t} />
       </div>
@@ -155,7 +206,9 @@ function StatusCard({ title, component, compact = false, t }: { title: string; c
           {details.map(([key, value]) => (
             <div key={key} className="flex min-w-0 justify-between gap-3">
               <dt className="truncate">{detailLabel(key, t)}</dt>
-              <dd className="truncate text-right font-mono text-neutral-700 dark:text-neutral-300">{detailValue(value, t)}</dd>
+              <dd className="truncate text-right font-mono text-neutral-700 dark:text-neutral-300">
+                {detailValue(value, t)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -167,7 +220,9 @@ function StatusCard({ title, component, compact = false, t }: { title: string; c
 function StatusBadge({ state, t }: { state: SystemStatusState; t: TFunction }) {
   const color = stateTone(state)
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${color.container}`}>
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${color.container}`}
+    >
       <span className={`h-1.5 w-1.5 rounded-full ${color.dot}`} />
       {stateLabel(state, t)}
     </span>
@@ -175,9 +230,7 @@ function StatusBadge({ state, t }: { state: SystemStatusState; t: TFunction }) {
 }
 
 function BuildTable({ build, t }: { build: Record<string, BuildInfo>; t: TFunction }) {
-  const rows = ['api', 'frontend', 'ml']
-    .map((key) => build[key])
-    .filter((row): row is BuildInfo => Boolean(row))
+  const rows = ['api', 'frontend', 'ml'].map(key => build[key]).filter((row): row is BuildInfo => Boolean(row))
   if (rows.length === 0) return null
   return (
     <div className="overflow-x-auto text-xs text-neutral-600 dark:text-neutral-400">
@@ -192,7 +245,7 @@ function BuildTable({ build, t }: { build: Record<string, BuildInfo>; t: TFuncti
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => (
+          {rows.map(row => (
             <tr key={row.service}>
               <td>{serviceLabel(row.service)}</td>
               <td className="font-mono">{shortValue(row.git_commit, t)}</td>
@@ -220,10 +273,9 @@ function featureLabel(key: string, _backendLabel: string | undefined, t: TFuncti
 function matchesFeatureSearch(component: ComponentStatus, query: string, t: TFunction): boolean {
   const normalized = query.trim().toLowerCase()
   if (!normalized) return true
-  return [
-    featureLabel(component.key, component.label, t),
-    reasonLabel(component.reason_code ?? '', t),
-  ].some((value) => value.toLowerCase().includes(normalized))
+  return [featureLabel(component.key, component.label, t), reasonLabel(component.reason_code ?? '', t)].some(value =>
+    value.toLowerCase().includes(normalized),
+  )
 }
 
 function matchesFeatureFilter(component: ComponentStatus, filter: 'all' | 'attention' | 'disabled'): boolean {

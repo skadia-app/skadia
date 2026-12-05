@@ -2,54 +2,107 @@ import { apiClient } from './client'
 
 export interface ActiveJob {
   id: string
-  job_type:
-    // Activity recompute
-    | 'segment_recompute' | 'segment_recalculation' | 'lift_recompute' | 'activity_recompute_all' | 'activity_recompute' | 'recompute_multisport'
+  job_type: // Activity recompute
+    | 'segment_recompute'
+    | 'segment_recalculation'
+    | 'lift_recompute'
+    | 'activity_recompute_all'
+    | 'activity_recompute'
+    | 'recompute_multisport'
     // OSM pipeline
-    | 'osm_import' | 'osm_enrichment' | 'osm_update' | 'osm_update_all'
+    | 'osm_import'
+    | 'osm_enrichment'
+    | 'osm_update'
+    | 'osm_update_all'
     // Routing & coverage
-    | 'routing_graph_build' | 'tile_build' | 'coverage_build'
+    | 'routing_graph_build'
+    | 'tile_build'
+    | 'coverage_build'
     // BRouter
-    | 'brouter_segment_build' | 'brouter_segment_download'
+    | 'brouter_segment_build'
+    | 'brouter_segment_download'
     // Photos
-    | 'photo_preview_recompute' | 'photo_thumb_recompute' | 'photo_clip_embed' | 'photo_embed_backfill' | 'phash_backfill'
+    | 'photo_preview_recompute'
+    | 'photo_thumb_recompute'
+    | 'photo_clip_embed'
+    | 'photo_embed_backfill'
+    | 'phash_backfill'
     // Syncs & imports
-    | 'garmin_import' | 'strava_import' | 'komoot_import'
+    | 'garmin_import'
+    | 'strava_import'
+    | 'komoot_import'
     // Corrections & resets
-    | 'elevation_reset' | 'elevation_correction' | 'distance_correction' | 'distance_reset' | 'dem_import' | 'dem_download'
+    | 'elevation_reset'
+    | 'elevation_correction'
+    | 'distance_correction'
+    | 'distance_reset'
+    | 'dem_import'
+    | 'dem_download'
     // Rules & enrichment
-    | 'apply_rules' | 'rule_apply' | 'activity_re_enrich' | 'weather_backfill' | 'geocoding_backfill'
+    | 'apply_rules'
+    | 'rule_apply'
+    | 'activity_re_enrich'
+    | 'weather_backfill'
+    | 'geocoding_backfill'
     // Storage & files
-    | 'shadowfs_reconcile' | 'shadowfs_rename' | 'thumbnail_backfill' | 'meta_backfill'
+    | 'shadowfs_reconcile'
+    | 'shadowfs_rename'
+    | 'thumbnail_backfill'
+    | 'meta_backfill'
     // Performance & training
-    | 'recalc_best_efforts' | 'recompute_all_tss' | 'fusion_queue_compute'
+    | 'recalc_best_efforts'
+    | 'recompute_all_tss'
+    | 'fusion_queue_compute'
     // Admin
-    | 'device_orphan_cleanup' | 'compression_toggle' | 'segment_publish'
+    | 'device_orphan_cleanup'
+    | 'compression_toggle'
+    | 'segment_publish'
     // GDPR
-    | 'gdpr_purge' | 'gdpr_export' | 'data_import'
+    | 'gdpr_purge'
+    | 'gdpr_export'
+    | 'data_import'
     // Data import sub-jobs
-    | 'data_import_enrichment' | 'heatmap_rebuild' | 'pmc_recalc' | 'best_efforts_recalc' | 'segment_matching'
+    | 'data_import_enrichment'
+    | 'heatmap_rebuild'
+    | 'pmc_recalc'
+    | 'best_efforts_recalc'
+    | 'segment_matching'
     | string
   entity_id?: string
   entity_name?: string
   status: 'running' | 'completed' | 'failed'
-  phase?:
-    // OSM pipeline phases (source: osm/pipeline.go, osm/osmium.go)
-    | 'download' | 'filter' | 'import' | 'merge' | 'index' | 'optimize' | 'analyze' | 'enrichment'
+  phase?: // OSM pipeline phases (source: osm/pipeline.go, osm/osmium.go)
+    | 'download'
+    | 'filter'
+    | 'import'
+    | 'merge'
+    | 'index'
+    | 'optimize'
+    | 'analyze'
+    | 'enrichment'
     // OSM enrichment sub-phase (source: database/jobs.go comment, ActiveJobsIndicator.tsx)
     | 'splitting'
     // OSM import orchestration phases (source: handler/osm_import.go)
-    | 'brouter_segments' | 'dem_download' | 'coverage' | 'tiles'
+    | 'brouter_segments'
+    | 'dem_download'
+    | 'coverage'
+    | 'tiles'
     // OSM admin/patch pipeline (source: handler/osm_admin.go)
     | 'patch'
     // DEM import phases (source: handler/elevation.go)
-    | 'overview' | 'vacuum'
+    | 'overview'
+    | 'vacuum'
     // TimescaleDB compression phases (source: handler/admin_settings.go)
-    | 'enabling compression' | 'removing compression policy' | 'decompressing chunks'
+    | 'enabling compression'
+    | 'removing compression policy'
+    | 'decompressing chunks'
     // Multisport recompute phases (source: handler/recompute.go)
     | 'Zusammenfassen'
     // GDPR data import phases (source: handler_data_import.go)
-    | 'data_import_files' | 'data_import_profile' | 'data_import_activities' | 'data_import_health'
+    | 'data_import_files'
+    | 'data_import_profile'
+    | 'data_import_activities'
+    | 'data_import_health'
     | `data_import_phase_${number}`
     // Dynamic: BRouter preprocessing steps e.g. brouter_OsmFastCutter (source: osm/brouter.go)
     | `brouter_${string}`

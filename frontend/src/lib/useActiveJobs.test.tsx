@@ -20,10 +20,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    invalidateQueriesForCompletedJob(queryClient, makeJob({
-      job_type: 'activity_recompute',
-      entity_id: 'activity-1',
-    }))
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({
+        job_type: 'activity_recompute',
+        entity_id: 'activity-1',
+      }),
+    )
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary', 'activity-1'] })
@@ -33,10 +36,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    invalidateQueriesForCompletedJob(queryClient, makeJob({
-      job_type: 'lift_recompute',
-      entity_id: 'activity-1',
-    }))
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({
+        job_type: 'lift_recompute',
+        entity_id: 'activity-1',
+      }),
+    )
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
@@ -47,10 +53,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    invalidateQueriesForCompletedJob(queryClient, makeJob({
-      job_type: 'activity_recompute_all',
-      entity_id: 'activity-1',
-    }))
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({
+        job_type: 'activity_recompute_all',
+        entity_id: 'activity-1',
+      }),
+    )
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity', 'activity-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['lift-candidates', 'activity-1'] })
@@ -60,10 +69,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    invalidateQueriesForCompletedJob(queryClient, makeJob({
-      job_type: 'recompute_multisport',
-      entity_id: 'parent-1',
-    }))
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({
+        job_type: 'recompute_multisport',
+        entity_id: 'parent-1',
+      }),
+    )
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-children', 'parent-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activity-track-summary'] })
@@ -80,6 +92,24 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
   })
 
+  it('invalidates the summit tile version when enrichment or imports change summit visits', async () => {
+    for (const jobType of [
+      'activity_recompute',
+      'activity_recompute_all',
+      'backfill_activity_enrichments',
+      'data_import_enrichment',
+      'data_import',
+      'garmin_import',
+    ]) {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType, entity_id: 'activity-1' }))
+
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
+    }
+  })
+
   it('invalidates the latest data export lookup after GDPR exports finish', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
@@ -93,10 +123,13 @@ describe('invalidateQueriesForCompletedJob', () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
 
-    invalidateQueriesForCompletedJob(queryClient, makeJob({
-      job_type: 'segment_recalculation',
-      entity_id: 'segment-1',
-    }))
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({
+        job_type: 'segment_recalculation',
+        entity_id: 'segment-1',
+      }),
+    )
 
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segment', 'segment-1'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['segment-performances', 'segment-1'] })

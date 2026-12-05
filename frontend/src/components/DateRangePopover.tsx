@@ -14,11 +14,7 @@ interface DateRangePopoverProps {
   tab: 'weeks' | 'year'
 }
 
-export default function DateRangePopover({
-  anchorDate,
-  onSelect,
-  tab,
-}: DateRangePopoverProps) {
+export default function DateRangePopover({ anchorDate, onSelect, tab }: DateRangePopoverProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
@@ -69,10 +65,12 @@ export default function DateRangePopover({
 
       {/* Popover */}
       {isOpen && (
-        <div className="absolute top-full left-0 mt-1 z-50
+        <div
+          className="absolute top-full left-0 mt-1 z-50
                         rounded-lg border border-neutral-200 dark:border-neutral-700
                         bg-white dark:bg-neutral-800 shadow-lg
-                        p-1 min-w-max">
+                        p-1 min-w-max"
+        >
           <button
             onClick={handleToday}
             className="cursor-pointer w-full px-3 py-1.5 text-xs text-left rounded transition-colors

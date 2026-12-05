@@ -36,9 +36,15 @@ function getDateRange(range: TimeRange): { from: string | undefined; to: string 
   const to = new Date()
   const from = new Date()
   switch (range) {
-    case '3m': from.setMonth(from.getMonth() - 3); break
-    case '6m': from.setMonth(from.getMonth() - 6); break
-    case '1y': from.setFullYear(from.getFullYear() - 1); break
+    case '3m':
+      from.setMonth(from.getMonth() - 3)
+      break
+    case '6m':
+      from.setMonth(from.getMonth() - 6)
+      break
+    case '1y':
+      from.setFullYear(from.getFullYear() - 1)
+      break
   }
   return { from: toLocalISO(from), to: toLocalISO(to) }
 }
@@ -69,7 +75,11 @@ export default function RunningFormTrend() {
     retry: 1,
   })
 
-  const { data: trend, isLoading: trendLoading, isError } = useQuery({
+  const {
+    data: trend,
+    isLoading: trendLoading,
+    isError,
+  } = useQuery({
     queryKey: ['running-form', 'trend', from, to],
     queryFn: () => fetchRunningFormTrend(from, to),
     staleTime: 5 * 60 * 1000,
@@ -84,7 +94,7 @@ export default function RunningFormTrend() {
   const hasData = !isLoading && !isError && !isEmpty
 
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const dates = points.map(p => p.date)
       const dutyFactorData = points.map(p => p.duty_factor ?? null)
       const verticalRatioData = points.map(p => p.vertical_ratio ?? null)
@@ -129,18 +139,21 @@ export default function RunningFormTrend() {
           lineStyle: { color: '#3b82f6', width: 2 },
           itemStyle: { color: '#3b82f6' },
           connectNulls: false,
-          markLine: dfBaseline != null ? {
-            silent: true,
-            symbol: 'none',
-            lineStyle: { color: '#9ca3af', type: 'dashed', width: 1 },
-            label: {
-              formatter: () => `${medianLabel}: ${fmt(dfBaseline, locale, 2)}`,
-              color: theme.textColor,
-              fontSize: 10,
-              position: 'insideEndTop',
-            },
-            data: [{ yAxis: dfBaseline }],
-          } : undefined,
+          markLine:
+            dfBaseline != null
+              ? {
+                  silent: true,
+                  symbol: 'none',
+                  lineStyle: { color: '#9ca3af', type: 'dashed', width: 1 },
+                  label: {
+                    formatter: () => `${medianLabel}: ${fmt(dfBaseline, locale, 2)}`,
+                    color: theme.textColor,
+                    fontSize: 10,
+                    position: 'insideEndTop',
+                  },
+                  data: [{ yAxis: dfBaseline }],
+                }
+              : undefined,
         },
       ]
 
@@ -155,18 +168,21 @@ export default function RunningFormTrend() {
           lineStyle: { color: '#10b981', width: 2 },
           itemStyle: { color: '#10b981' },
           connectNulls: false,
-          markLine: vrBaseline != null ? {
-            silent: true,
-            symbol: 'none',
-            lineStyle: { color: '#9ca3af', type: 'dashed', width: 1 },
-            label: {
-              formatter: () => `${medianLabel}: ${fmt(vrBaseline * 100, locale, 1)}%`,
-              color: theme.textColor,
-              fontSize: 10,
-              position: 'insideEndBottom',
-            },
-            data: [{ yAxis: vrBaseline }],
-          } : undefined,
+          markLine:
+            vrBaseline != null
+              ? {
+                  silent: true,
+                  symbol: 'none',
+                  lineStyle: { color: '#9ca3af', type: 'dashed', width: 1 },
+                  label: {
+                    formatter: () => `${medianLabel}: ${fmt(vrBaseline * 100, locale, 1)}%`,
+                    color: theme.textColor,
+                    fontSize: 10,
+                    position: 'insideEndBottom',
+                  },
+                  data: [{ yAxis: vrBaseline }],
+                }
+              : undefined,
         })
       }
 
@@ -217,13 +233,34 @@ export default function RunningFormTrend() {
           textStyle: { color: theme.textColor, fontSize: 11 },
           itemStyle: { borderWidth: 0 },
         },
-        dataZoom: points.length > 60 ? [
-          { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-          { type: 'slider', xAxisIndex: 0, height: 20, bottom: 8, fillerColor: 'rgba(59,130,246,0.12)', handleStyle: { color: '#3b82f6' }, textStyle: { color: theme.textColor } },
-        ] : [],
+        dataZoom:
+          points.length > 60
+            ? [
+                { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
+                {
+                  type: 'slider',
+                  xAxisIndex: 0,
+                  height: 20,
+                  bottom: 8,
+                  fillerColor: 'rgba(59,130,246,0.12)',
+                  handleStyle: { color: '#3b82f6' },
+                  textStyle: { color: theme.textColor },
+                },
+              ]
+            : [],
       }
     },
-    [points, baseline, hasVerticalRatio, dutyFactorLabel, verticalRatioLabel, gctAsymmetryLabel, medianLabel, locale, t],
+    [
+      points,
+      baseline,
+      hasVerticalRatio,
+      dutyFactorLabel,
+      verticalRatioLabel,
+      gctAsymmetryLabel,
+      medianLabel,
+      locale,
+      t,
+    ],
     { enabled: hasData },
   )
 
@@ -246,13 +283,34 @@ export default function RunningFormTrend() {
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
               {t('analyticsHealthInsights.runningForm.baselineCount', { count: baseline.activity_count })}
               {baseline.duty_factor_median != null && (
-                <> · {t('analyticsHealthInsights.runningForm.averageMetric', { label: dutyFactorLabel, value: fmt(baseline.duty_factor_median, locale, 3) })}</>
+                <>
+                  {' '}
+                  ·{' '}
+                  {t('analyticsHealthInsights.runningForm.averageMetric', {
+                    label: dutyFactorLabel,
+                    value: fmt(baseline.duty_factor_median, locale, 3),
+                  })}
+                </>
               )}
               {baseline.vertical_ratio_median != null && (
-                <> · {t('analyticsHealthInsights.runningForm.averageMetric', { label: verticalRatioLabel, value: `${fmt(baseline.vertical_ratio_median * 100, locale, 1)}%` })}</>
+                <>
+                  {' '}
+                  ·{' '}
+                  {t('analyticsHealthInsights.runningForm.averageMetric', {
+                    label: verticalRatioLabel,
+                    value: `${fmt(baseline.vertical_ratio_median * 100, locale, 1)}%`,
+                  })}
+                </>
               )}
               {baseline.gct_asymmetry_median != null && (
-                <> · {t('analyticsHealthInsights.runningForm.averageMetric', { label: gctAsymmetryLabel, value: `${fmt(baseline.gct_asymmetry_median, locale, 1)}%` })}</>
+                <>
+                  {' '}
+                  ·{' '}
+                  {t('analyticsHealthInsights.runningForm.averageMetric', {
+                    label: gctAsymmetryLabel,
+                    value: `${fmt(baseline.gct_asymmetry_median, locale, 1)}%`,
+                  })}
+                </>
               )}
             </p>
           )}
@@ -260,14 +318,16 @@ export default function RunningFormTrend() {
 
         {/* Time range buttons */}
         <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
-          {TIME_RANGES.map((r) => (
+          {TIME_RANGES.map(r => (
             <button
               key={r}
               title={t(`analyticsHealthInsights.runningForm.rangeTooltips.${r}`)}
               onClick={() => setRange(r)}
-              className={range === r
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                range === r
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t(`analyticsHealthInsights.runningForm.rangeLabels.${r}`)}
             </button>
@@ -290,17 +350,11 @@ export default function RunningFormTrend() {
         {!isLoading && !isError && isEmpty && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-neutral-400 dark:text-neutral-500 text-sm gap-1">
             <span>{t('analyticsHealthInsights.runningForm.noData')}</span>
-            <span className="text-xs text-center">
-              {t('analyticsHealthInsights.runningForm.noDataHint')}
-            </span>
+            <span className="text-xs text-center">{t('analyticsHealthInsights.runningForm.noDataHint')}</span>
           </div>
         )}
         {/* Container stays in DOM; chart only initialised when hasData to avoid removeChild crash on range toggle */}
-        <div
-          ref={containerRef}
-          className="w-full h-full"
-          style={{ visibility: hasData ? 'visible' : 'hidden' }}
-        />
+        <div ref={containerRef} className="w-full h-full" style={{ visibility: hasData ? 'visible' : 'hidden' }} />
       </div>
     </div>
   )

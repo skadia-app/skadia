@@ -648,7 +648,7 @@
       "aboveActivities": "Über Aktivitäten",
       "belowActivities": "Unter Aktivitäten",
       "summits": {
-        "onlyVisited": "Nur besuchte Gipfel",
+        "onlyVisited": "Nur besuchte Gipfel und Pässe",
         "openCollection": "Gipfel-Sammlung öffnen"
       },
       "coverage": {
@@ -664,7 +664,7 @@
         "urbanization": "Urbanisierung"
       },
       "system": {
-        "summits": "Gipfel",
+        "summits": "Gipfel und Pässe",
         "waters": "Gewässer",
         "forests": "Wälder",
         "visitedPois": "Besuchte Einkehr",

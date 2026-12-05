@@ -27,14 +27,20 @@ export default function AdminSettingsTab() {
   const rawSection = searchParams.get('section')
   const activeSubTab: SubTab = VALID_SUBS.has(rawSection as SubTab) ? (rawSection as SubTab) : 'users'
 
-  const setSubTab = useCallback((sub: SubTab) => {
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      if (sub === 'users') next.delete('section')
-      else next.set('section', sub)
-      return next
-    }, { replace: true })
-  }, [setSearchParams])
+  const setSubTab = useCallback(
+    (sub: SubTab) => {
+      setSearchParams(
+        prev => {
+          const next = new URLSearchParams(prev)
+          if (sub === 'users') next.delete('section')
+          else next.set('section', sub)
+          return next
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
 
   return (
     <div className="space-y-6">

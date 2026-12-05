@@ -88,17 +88,8 @@ export default function SportOnlyFilterBar({ value, onChange, rangePresets }: Pr
 
   return (
     <div className="space-y-3">
-      <RangePresetBar
-        presets={presets}
-        value={rangePreset}
-        onChange={handleRangeChange}
-      />
-      <SportFilter
-        preset="ACTIVITY_ALL"
-        value={sportFilterValue}
-        onChange={handleSportChange}
-        showModifiers={false}
-      />
+      <RangePresetBar presets={presets} value={rangePreset} onChange={handleRangeChange} />
+      <SportFilter preset="ACTIVITY_ALL" value={sportFilterValue} onChange={handleSportChange} showModifiers={false} />
     </div>
   )
 }

@@ -94,44 +94,52 @@ describe('GearWearTab', () => {
   it('TestRendersIntervalsByProgressAndRecentServiceEvents', async () => {
     vi.mocked(listServiceIntervals).mockImplementation(async (componentId: string) => {
       if (componentId === 'c1') {
-        return [{
-          id: 'i1',
-          component_id: 'c1',
-          name: 'Tauschen',
-          interval_type: 'distance_m',
-          metric_key: 'distance_m',
-          interval_value: 500_000,
-          is_recurring: true,
-        }]
+        return [
+          {
+            id: 'i1',
+            component_id: 'c1',
+            name: 'Tauschen',
+            interval_type: 'distance_m',
+            metric_key: 'distance_m',
+            interval_value: 500_000,
+            is_recurring: true,
+          },
+        ]
       }
-      return [{
-        id: 'i2',
-        component_id: 'c2',
-        name: 'Prüfen',
-        interval_type: 'moving_time_s',
-        metric_key: 'moving_time_s',
-        interval_value: 10_000,
-        is_recurring: true,
-      }]
+      return [
+        {
+          id: 'i2',
+          component_id: 'c2',
+          name: 'Prüfen',
+          interval_type: 'moving_time_s',
+          metric_key: 'moving_time_s',
+          interval_value: 10_000,
+          is_recurring: true,
+        },
+      ]
     })
-    vi.mocked(listServiceEvents).mockImplementation(async (componentId: string) => (
+    vi.mocked(listServiceEvents).mockImplementation(async (componentId: string) =>
       componentId === 'c1'
-        ? [{
-          id: 'e1',
-          component_id: 'c1',
-          performed_at: '2026-05-10T12:00:00Z',
-          description: 'Kette gewechselt',
-          created_at: '2026-05-10T12:00:00Z',
-        }]
-        : []
-    ))
+        ? [
+            {
+              id: 'e1',
+              component_id: 'c1',
+              performed_at: '2026-05-10T12:00:00Z',
+              description: 'Kette gewechselt',
+              created_at: '2026-05-10T12:00:00Z',
+            },
+          ]
+        : [],
+    )
 
-    renderWearTab(makeGear({
-      components: [
-        makeComponent({ id: 'c1', name: 'Kette', total_distance_m: 450_000 }),
-        makeComponent({ id: 'c2', name: 'Dämpfer', total_moving_time_s: 2_000 }),
-      ],
-    }))
+    renderWearTab(
+      makeGear({
+        components: [
+          makeComponent({ id: 'c1', name: 'Kette', total_distance_m: 450_000 }),
+          makeComponent({ id: 'c2', name: 'Dämpfer', total_moving_time_s: 2_000 }),
+        ],
+      }),
+    )
 
     expect(await screen.findByText('Kette - Tauschen')).toBeInTheDocument()
     expect(screen.getByText('279.6 mi / 310.7 mi')).toBeInTheDocument()

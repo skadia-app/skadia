@@ -21,19 +21,20 @@ import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor, type SegType } from 
 import { cn } from '@/lib/utils'
 import { haversineM } from '@/lib/geoUtils'
 import { detectLapCrossings } from './segment-editor/TrackMode'
-import {
-  addHeatmapLayers,
-  removeHeatmapLayers,
-  buildHeatmapTileUrl,
-  loadHeatmapColor,
-} from '@/lib/mapHeatmap'
+import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { buildLayerStyle } from '@/lib/mapStyles'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { apiClient } from '@/api/client'
 import { getToken } from '@/lib/auth'
-import { createCheckpointCourse, createSegment, suggestSegmentEnrichment, type CheckpointControl, type CheckpointControlGeometryShape } from '@/api/segments'
+import {
+  createCheckpointCourse,
+  createSegment,
+  suggestSegmentEnrichment,
+  type CheckpointControl,
+  type CheckpointControlGeometryShape,
+} from '@/api/segments'
 import { useToast } from '@/lib/toast'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
@@ -71,38 +72,39 @@ function addArrowLayer(m: maplibregl.Map) {
       },
     })
   }
-  img.onerror = () => { /* fallback: skip arrow layer */ }
+  img.onerror = () => {
+    /* fallback: skip arrow layer */
+  }
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(arrowSvg)
 }
 
 function checkpointPointRadiusGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
   const steps = 48
-  const latRad = coord[1] * Math.PI / 180
+  const latRad = (coord[1] * Math.PI) / 180
   const latDelta = radiusM / 111_320
   const lngDelta = radiusM / (111_320 * Math.max(Math.cos(latRad), 0.01))
   const ring: [number, number][] = []
   for (let i = 0; i <= steps; i++) {
     const angle = (i / steps) * Math.PI * 2
-    ring.push([
-      coord[0] + Math.cos(angle) * lngDelta,
-      coord[1] + Math.sin(angle) * latDelta,
-    ])
+    ring.push([coord[0] + Math.cos(angle) * lngDelta, coord[1] + Math.sin(angle) * latDelta])
   }
   return { type: 'Polygon', coordinates: [ring] }
 }
 
 function checkpointSquareGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
   const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos(coord[1] * Math.PI / 180), 0.01))
+  const lngDelta = radiusM / (111_320 * Math.max(Math.cos((coord[1] * Math.PI) / 180), 0.01))
   return {
     type: 'Polygon',
-    coordinates: [[
-      [coord[0] - lngDelta, coord[1] - latDelta],
-      [coord[0] + lngDelta, coord[1] - latDelta],
-      [coord[0] + lngDelta, coord[1] + latDelta],
-      [coord[0] - lngDelta, coord[1] + latDelta],
-      [coord[0] - lngDelta, coord[1] - latDelta],
-    ]],
+    coordinates: [
+      [
+        [coord[0] - lngDelta, coord[1] - latDelta],
+        [coord[0] + lngDelta, coord[1] - latDelta],
+        [coord[0] + lngDelta, coord[1] + latDelta],
+        [coord[0] - lngDelta, coord[1] + latDelta],
+        [coord[0] - lngDelta, coord[1] - latDelta],
+      ],
+    ],
   }
 }
 
@@ -194,9 +196,7 @@ export function buildCheckpointControlPreviewData(
       return
     }
     if (!coord) return
-    const radius = control.geometry_shape === 'circle'
-      ? control.area_radius_m
-      : control.hit_radius_m
+    const radius = control.geometry_shape === 'circle' ? control.area_radius_m : control.hit_radius_m
     if (!radius) return
     features.push({
       type: 'Feature',
@@ -238,7 +238,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   // ── All sport types for the sidebar selector ──────────────────────────────
   const allSportTypes = useMemo(
-    () => SPORT_DEFS.map(s => ({ key: s.sportType, label: sportLabel(s.sportType, undefined, { language }), category: s.categoryKey })),
+    () =>
+      SPORT_DEFS.map(s => ({
+        key: s.sportType,
+        label: sportLabel(s.sportType, undefined, { language }),
+        category: s.categoryKey,
+      })),
     [language],
   )
 
@@ -291,13 +296,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const trackPointsRef = useRef(trackPoints)
-  useEffect(() => { trackPointsRef.current = trackPoints }, [trackPoints])
+  useEffect(() => {
+    trackPointsRef.current = trackPoints
+  }, [trackPoints])
 
   const { base } = useMapLayers()
-  const supportedBase = useMemo(
-    () => base.filter((l) => l.source_kind !== 'protomaps_offline'),
-    [base],
-  )
+  const supportedBase = useMemo(() => base.filter(l => l.source_kind !== 'protomaps_offline'), [base])
   const { data: caps } = useCapabilities()
   const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
   const [mapStyle, setMapStyle] = useState<string>('osm')
@@ -305,12 +309,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // Sync styleKey to DB reality: if the persisted key is no longer in supportedBase
   // (admin disabled it or it is protomaps_offline), fall back to supportedBase[0].
   useEffect(() => {
-    if (supportedBase.length > 0 && !supportedBase.find((l) => l.key === mapStyle)) {
+    if (supportedBase.length > 0 && !supportedBase.find(l => l.key === mapStyle)) {
       setMapStyle(supportedBase[0].key)
     }
   }, [supportedBase, mapStyle])
 
-  const selectedBaseLayer = supportedBase.find((l) => l.key === mapStyle) ?? supportedBase[0]
+  const selectedBaseLayer = supportedBase.find(l => l.key === mapStyle) ?? supportedBase[0]
   const [heatmapOn, setHeatmapOn] = useState(false)
 
   // ── styleVersion: bumped by persistent style.load handler (A4) ───────────
@@ -329,7 +333,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   // ── Track-mode state ──────────────────────────────────────────────────────
   const [editedTrackPoints, setEditedTrackPoints] = useState(trackPoints)
-  useEffect(() => { setEditedTrackPoints(trackPoints) }, [trackPoints])
+  useEffect(() => {
+    setEditedTrackPoints(trackPoints)
+  }, [trackPoints])
 
   // ── Hover-index: driven by TrackModeBottomBar chart hover ────────────────
   // Null = no hover; a number = index into editedTrackPoints.
@@ -375,7 +381,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   >({})
 
   // Reset enrichment badges on range change
-  useEffect(() => { setEnrichmentSources({}) }, [range])
+  useEffect(() => {
+    setEnrichmentSources({})
+  }, [range])
   useEffect(() => {
     sourceActivityPublishConfirmedRef.current = sourceActivityPublishConfirmed
   }, [sourceActivityPublishConfirmed])
@@ -387,7 +395,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // ── Enrichment mutation ───────────────────────────────────────────────────
   const enrichmentMutation = useMutation({
     mutationFn: suggestSegmentEnrichment,
-    onSuccess: (resp) => {
+    onSuccess: resp => {
       if (resp.reason === 'wintersport' || resp.reason === 'wassersport') return
       if (resp.reason === 'low_coverage') {
         addToast({ type: 'warning', title: t('segmentEditor.toasts.noOsmData') })
@@ -477,7 +485,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           sport_group: sportPatch.sport_group,
           allowed_predicates: sportPatch.allowed_predicates,
           visibility: savePayload.visibility,
-          access_scope_id: savePayload.visibility === 'shared' ? savePayload.accessScopeId ?? null : undefined,
+          access_scope_id: savePayload.visibility === 'shared' ? (savePayload.accessScopeId ?? null) : undefined,
           controls: checkpointControls,
           source_activity_id: sourceActivityId,
           source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
@@ -489,12 +497,12 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           ? editedTrackPoints.slice(range[0], range[1] + 1).map(p => [p.lng, p.lat])
           : mode === 'draw'
             ? drawnCoords
-            // Lap-mode: only the single lap between the first two crossings.
-            // lapCrossings[0..1] are point-indices into trackPoints; save is
-            // disabled (LapModeBottomBar) when lapCrossings.length < 2.
-            : (mode === 'lap' && lapCrossings.length >= 2
-                ? trackPoints.slice(lapCrossings[0], lapCrossings[1] + 1).map(p => [p.lng, p.lat])
-                : trackPoints.map(p => [p.lng, p.lat])) // fallback: full track (should not reach)
+            : // Lap-mode: only the single lap between the first two crossings.
+              // lapCrossings[0..1] are point-indices into trackPoints; save is
+              // disabled (LapModeBottomBar) when lapCrossings.length < 2.
+              mode === 'lap' && lapCrossings.length >= 2
+              ? trackPoints.slice(lapCrossings[0], lapCrossings[1] + 1).map(p => [p.lng, p.lat])
+              : trackPoints.map(p => [p.lng, p.lat]) // fallback: full track (should not reach)
 
       const geojson_track = JSON.stringify({
         type: 'LineString',
@@ -522,14 +530,14 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           difficulty_color: savePayload.difficultyColor,
         },
         visibility: savePayload.visibility,
-        access_scope_id: savePayload.visibility === 'shared' ? savePayload.accessScopeId ?? null : undefined,
+        access_scope_id: savePayload.visibility === 'shared' ? (savePayload.accessScopeId ?? null) : undefined,
         climb_type: savePayload.climbType ?? 'standard',
         geojson_track,
         source_activity_id: sourceActivityId,
         source_activity_publish_confirmed: sourceActivityPublishConfirmedRef.current,
       })
     },
-    onSuccess: (created) => {
+    onSuccess: created => {
       addToast({
         type: 'success',
         title: t('segmentEditor.toasts.saved'),
@@ -542,7 +550,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       })
       onSuccess(created.id)
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: t('segmentEditor.toasts.saveFailed'), message: String(err) })
     },
   })
@@ -556,10 +564,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     if (!container || mapRef.current) return
 
     const pts = trackPointsRef.current
-    const initialCenter: [number, number] =
-      pts && pts.length > 0 ? [pts[0].lng, pts[0].lat] : [11.0, 48.0]
+    const initialCenter: [number, number] = pts && pts.length > 0 ? [pts[0].lng, pts[0].lat] : [11.0, 48.0]
 
-    const initLayer = supportedBase.find((l) => l.key === mapStyle) ?? supportedBase[0]
+    const initLayer = supportedBase.find(l => l.key === mapStyle) ?? supportedBase[0]
     const initStyle = initLayer ? buildLayerStyle(initLayer, caps ?? {}) : null
     if (!initStyle) return
 
@@ -602,7 +609,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         const lngs = current.map(p => p.lng)
         const lats = current.map(p => p.lat)
         map.fitBounds(
-          [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+          [
+            [Math.min(...lngs), Math.min(...lats)],
+            [Math.max(...lngs), Math.max(...lats)],
+          ],
           { padding: 40 },
         )
       }
@@ -669,9 +679,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
         const refreshCoords = () => {
           const all = draw.getAll()
-          const feat = all.features.find(
-            (f: GeoJSON.Feature) => f.geometry.type === 'LineString'
-          )
+          const feat = all.features.find((f: GeoJSON.Feature) => f.geometry.type === 'LineString')
           if (feat && feat.geometry.type === 'LineString') {
             setDrawnCoords(feat.geometry.coordinates as Array<[number, number]>)
           } else {
@@ -691,7 +699,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
     return () => {
       if (drawRef.current) {
-        try { map.removeControl(drawRef.current as unknown as maplibregl.IControl) } catch { /* ignore */ }
+        try {
+          map.removeControl(drawRef.current as unknown as maplibregl.IControl)
+        } catch {
+          /* ignore */
+        }
         drawRef.current = null
       }
       map.remove()
@@ -753,7 +765,11 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     if (mode === 'draw' && drawRef.current && !map.getSource('mapbox-gl-draw-cold')) {
       const draw = drawRef.current
       const existingFeatures = draw.getAll()
-      try { map.removeControl(draw as unknown as maplibregl.IControl) } catch { /* ignore */ }
+      try {
+        map.removeControl(draw as unknown as maplibregl.IControl)
+      } catch {
+        /* ignore */
+      }
       map.addControl(draw as unknown as maplibregl.IControl)
       if (existingFeatures.features.length > 0) {
         draw.set(existingFeatures)
@@ -764,7 +780,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     if (heatmapOn && currentUserId) {
       addHeatmapLayers(map, buildHeatmapTileUrl(currentUserId), loadHeatmapColor())
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleVersion]) // only styleVersion — other state is read via refs / stable closures
 
   // ── Heatmap toggle useEffect ──────────────────────────────────────────────
@@ -918,14 +934,17 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     if (!map) return
     const handler = (e: maplibregl.MapMouseEvent) => {
       const { lng, lat } = e.lngLat
-      const coslat = Math.cos(lat * Math.PI / 180) ** 2
+      const coslat = Math.cos((lat * Math.PI) / 180) ** 2
       let bestIdx = 0
       let bestDist = Infinity
       for (let i = 0; i < editedTrackPoints.length; i++) {
         const dLat = editedTrackPoints[i].lat - lat
         const dLng = editedTrackPoints[i].lng - lng
         const d = dLat * dLat + coslat * dLng * dLng
-        if (d < bestDist) { bestDist = d; bestIdx = i }
+        if (d < bestDist) {
+          bestDist = d
+          bestIdx = i
+        }
       }
       // Guard: don't hijack clicks that are far from the track (e.g. map panning).
       // Compute true metric distance to the best candidate point.
@@ -942,7 +961,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       })
     }
     map.on('click', handler)
-    return () => { map.off('click', handler) }
+    return () => {
+      map.off('click', handler)
+    }
   }, [mode, editedTrackPoints])
 
   // ── Lap-mode: click to place finish line ─────────────────────────────────
@@ -957,13 +978,18 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       let bestDist = Infinity
       for (let i = 0; i < trackPoints.length; i++) {
         const d = haversineM(trackPoints[i].lat, trackPoints[i].lng, lat, lng)
-        if (d < bestDist) { bestDist = d; bestIdx = i }
+        if (d < bestDist) {
+          bestDist = d
+          bestIdx = i
+        }
       }
       const crossings = detectLapCrossings(trackPoints, bestIdx)
       setLapCrossings(crossings)
     }
     map.on('click', handler)
-    return () => { map.off('click', handler) }
+    return () => {
+      map.off('click', handler)
+    }
   }, [mode, lapCrossings.length, trackPoints])
 
   useEffect(() => {
@@ -976,32 +1002,39 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
         const role: 'start' | 'finish' = nextIndex === 0 ? 'start' : 'finish'
         const controls: CheckpointControl[] = normalizeCheckpointControlOrder(prev).map((control, idx, all) => ({
           ...control,
-          role: idx === all.length - 1 ? 'checkpoint' as const : control.role,
+          role: idx === all.length - 1 ? ('checkpoint' as const) : control.role,
         }))
         const radius = Math.min(5000, Math.max(1, checkpointInsertRadiusM))
-        controls.push(createCheckpointControlAtCoordinate([e.lngLat.lng, e.lngLat.lat], {
-          sequenceIndex: nextIndex,
-          role,
-          shape: checkpointInsertShape,
-          radiusM: radius,
-        }))
+        controls.push(
+          createCheckpointControlAtCoordinate([e.lngLat.lng, e.lngLat.lat], {
+            sequenceIndex: nextIndex,
+            role,
+            shape: checkpointInsertShape,
+            radiusM: radius,
+          }),
+        )
         return normalizeCheckpointControlOrder(controls)
       })
     }
     map.on('click', handler)
-    return () => { map.off('click', handler) }
+    return () => {
+      map.off('click', handler)
+    }
   }, [mode, checkpointInsertRadiusM, checkpointInsertShape])
 
   // ── Track-mode: commit range → fitBounds ─────────────────────────────────
-  const commitRangeToMap = useCallback((r: [number, number]) => {
-    const map = mapRef.current
-    if (!map || mode !== 'track') return
-    if (editedTrackPoints.length === 0) return
-    const subset = editedTrackPoints.slice(r[0], r[1] + 1)
-    const bounds = new maplibregl.LngLatBounds()
-    subset.forEach(p => bounds.extend([p.lng, p.lat]))
-    map.fitBounds(bounds, { padding: 40, duration: 300 })
-  }, [mode, editedTrackPoints])
+  const commitRangeToMap = useCallback(
+    (r: [number, number]) => {
+      const map = mapRef.current
+      if (!map || mode !== 'track') return
+      if (editedTrackPoints.length === 0) return
+      const subset = editedTrackPoints.slice(r[0], r[1] + 1)
+      const bounds = new maplibregl.LngLatBounds()
+      subset.forEach(p => bounds.extend([p.lng, p.lat]))
+      map.fitBounds(bounds, { padding: 40, duration: 300 })
+    },
+    [mode, editedTrackPoints],
+  )
 
   useEffect(() => {
     if (mode !== 'checkpoint') return
@@ -1130,13 +1163,17 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   const info = useMemo(() => {
     if (mode === 'track') {
       const subset = editedTrackPoints.slice(range[0], range[1] + 1)
-      let dist = 0, gain = 0, loss = 0
+      let dist = 0,
+        gain = 0,
+        loss = 0
       for (let i = 1; i < subset.length; i++) {
-        const a = subset[i - 1]; const b = subset[i]
+        const a = subset[i - 1]
+        const b = subset[i]
         dist += haversineM(a.lat, a.lng, b.lat, b.lng) / 1000
         if (a.elevation != null && b.elevation != null) {
           const dh = b.elevation - a.elevation
-          if (dh > 0) gain += dh; else loss += -dh
+          if (dh > 0) gain += dh
+          else loss += -dh
         }
       }
       return { distanceKm: dist, gainM: gain, lossM: loss }
@@ -1178,11 +1215,13 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       if (draw) {
         draw.set({
           type: 'FeatureCollection',
-          features: [{
-            type: 'Feature',
-            properties: {},
-            geometry: { type: 'LineString', coordinates: rev },
-          }],
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: rev },
+            },
+          ],
         })
       }
       return rev
@@ -1199,26 +1238,46 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // silently dispatching a request that the backend would reject with 4xx.
   const handleSave = useCallback(() => {
     if (!meta.name.trim()) {
-      addToast({ type: 'warning', title: t('segmentEditor.validation.nameRequiredTitle'), message: t('segmentEditor.validation.nameRequiredMessage') })
+      addToast({
+        type: 'warning',
+        title: t('segmentEditor.validation.nameRequiredTitle'),
+        message: t('segmentEditor.validation.nameRequiredMessage'),
+      })
       return
     }
     if (mode === 'track') {
       const count = range[1] - range[0] + 1
       if (count < 2) {
-        addToast({ type: 'warning', title: t('segmentEditor.validation.selectionTooShortTitle'), message: t('segmentEditor.validation.selectionTooShortMessage') })
+        addToast({
+          type: 'warning',
+          title: t('segmentEditor.validation.selectionTooShortTitle'),
+          message: t('segmentEditor.validation.selectionTooShortMessage'),
+        })
         return
       }
     }
     if (mode === 'draw' && drawnCoords.length < 2) {
-      addToast({ type: 'warning', title: t('segmentEditor.validation.segmentTooShortTitle'), message: t('segmentEditor.validation.segmentTooShortMessage') })
+      addToast({
+        type: 'warning',
+        title: t('segmentEditor.validation.segmentTooShortTitle'),
+        message: t('segmentEditor.validation.segmentTooShortMessage'),
+      })
       return
     }
     if (mode === 'checkpoint' && checkpointControls.length < 2) {
-      addToast({ type: 'warning', title: t('segmentEditor.validation.checkpointsRequiredTitle'), message: t('segmentEditor.validation.checkpointsRequiredMessage') })
+      addToast({
+        type: 'warning',
+        title: t('segmentEditor.validation.checkpointsRequiredTitle'),
+        message: t('segmentEditor.validation.checkpointsRequiredMessage'),
+      })
       return
     }
     if (meta.visibility === 'shared' && !meta.accessScopeId) {
-      addToast({ type: 'warning', title: t('segmentEditor.validation.scopeRequiredTitle'), message: t('segmentEditor.validation.scopeRequiredMessage') })
+      addToast({
+        type: 'warning',
+        title: t('segmentEditor.validation.scopeRequiredTitle'),
+        message: t('segmentEditor.validation.scopeRequiredMessage'),
+      })
       return
     }
     if (sourceActivityId && meta.visibility !== 'private' && !sourceActivityPublishConfirmed) {
@@ -1226,7 +1285,20 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       return
     }
     saveMutation.mutate()
-  }, [meta.name, meta.visibility, meta.accessScopeId, mode, range, drawnCoords.length, checkpointControls.length, sourceActivityId, sourceActivityPublishConfirmed, saveMutation, addToast, t])
+  }, [
+    meta.name,
+    meta.visibility,
+    meta.accessScopeId,
+    mode,
+    range,
+    drawnCoords.length,
+    checkpointControls.length,
+    sourceActivityId,
+    sourceActivityPublishConfirmed,
+    saveMutation,
+    addToast,
+    t,
+  ])
 
   // ── Dirty state + close logic ─────────────────────────────────────────────
   // Checks all meta fields (name, sacScale, mtbScale, surface, difficultyColor,
@@ -1234,9 +1306,8 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   // mode-specific coordinate/range changes.
   const isDirty = (() => {
     const initialMeta = initialMetaRef.current
-    const metaChanged = initialMeta !== null
-      ? JSON.stringify(meta) !== JSON.stringify(initialMeta)
-      : meta.name.length > 0 // fallback before first effect fires (rare, same tick)
+    const metaChanged =
+      initialMeta !== null ? JSON.stringify(meta) !== JSON.stringify(initialMeta) : meta.name.length > 0 // fallback before first effect fires (rare, same tick)
     return (
       metaChanged ||
       (mode === 'track' && (range[0] !== initialRange[0] || range[1] !== initialRange[1])) ||
@@ -1255,7 +1326,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   }, [isDirty, onClose])
 
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') handleClose() }
+    const h = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose()
+    }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   }, [handleClose])
@@ -1274,7 +1347,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = prev }
+    return () => {
+      document.body.style.overflow = prev
+    }
   }, [])
 
   // Focus-Trap
@@ -1285,14 +1360,19 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       const root = modalRootRef.current
       if (!root) return
       const focusable = root.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
       )
       if (focusable.length === 0) return
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
       const active = document.activeElement as HTMLElement | null
-      if (e.shiftKey && active === first) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus() }
+      if (e.shiftKey && active === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', trap)
     return () => window.removeEventListener('keydown', trap)
@@ -1300,17 +1380,18 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
 
   // ── Render ────────────────────────────────────────────────────────────────
   const content = (
-    <div ref={modalRootRef} className="fixed inset-0 z-[200] flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100">
+    <div
+      ref={modalRootRef}
+      className="fixed inset-0 z-[200] flex flex-col bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100"
+    >
       {/* Top-Bar (B1-B4) */}
       <div className="flex items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-4 py-2.5 text-sm">
-        <h2 className="font-semibold text-neutral-900 dark:text-neutral-100">
-          {t(`segmentEditor.titles.${mode}`)}
-        </h2>
+        <h2 className="font-semibold text-neutral-900 dark:text-neutral-100">{t(`segmentEditor.titles.${mode}`)}</h2>
         <div className="flex-1" />
 
         {/* B1 — Map-Style toggles: genuine segmented control */}
         <div className="flex items-center gap-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 p-1">
-          {supportedBase.map((l) => (
+          {supportedBase.map(l => (
             <button
               key={l.key}
               type="button"
@@ -1370,20 +1451,22 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             onEnrichmentRequest={handleEnrichment}
             enrichmentState={{ loading: enrichmentMutation.isPending }}
             enrichmentSources={enrichmentSources}
-            onClearEnrichmentSource={(f) => setEnrichmentSources(s => ({ ...s, [f]: null }))}
+            onClearEnrichmentSource={f => setEnrichmentSources(s => ({ ...s, [f]: null }))}
             enrichmentDisabledReason={enrichmentDisabledReason}
             enrichmentStatus={enrichmentStatus}
           />
           {mode === 'checkpoint' && (
             <>
               <div className="border-t border-neutral-200 bg-white p-3 text-xs dark:border-neutral-800 dark:bg-neutral-900">
-                <div className="mb-2 font-semibold uppercase text-neutral-500 dark:text-neutral-400">{t('segmentEditor.checkpoint.newCheckpoint')}</div>
+                <div className="mb-2 font-semibold uppercase text-neutral-500 dark:text-neutral-400">
+                  {t('segmentEditor.checkpoint.newCheckpoint')}
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-neutral-600 dark:text-neutral-300">
                     {t('segmentEditor.checkpoint.shape')}
                     <select
                       value={checkpointInsertShape}
-                      onChange={(e) => setCheckpointInsertShape(e.target.value as 'point' | 'circle' | 'polygon')}
+                      onChange={e => setCheckpointInsertShape(e.target.value as 'point' | 'circle' | 'polygon')}
                       className="mt-1 w-full rounded border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
                     >
                       <option value="point">{t('segmentEditor.checkpoint.shapes.point')}</option>
@@ -1398,7 +1481,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
                       min={1}
                       max={5000}
                       value={checkpointInsertRadiusM}
-                      onChange={(e) => setCheckpointInsertRadiusM(Math.min(5000, Math.max(1, Number(e.target.value) || 1)))}
+                      onChange={e =>
+                        setCheckpointInsertRadiusM(Math.min(5000, Math.max(1, Number(e.target.value) || 1)))
+                      }
                       className="mt-1 w-full rounded border border-neutral-200 bg-white px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
                     />
                   </label>
@@ -1406,15 +1491,25 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               </div>
               <CheckpointControlsList
                 controls={checkpointControls}
-                onRemove={(index) => setCheckpointControls(prev => normalizeCheckpointControlOrder(prev.filter((_, i) => i !== index)))}
-                onMove={(index, direction) => setCheckpointControls(prev => {
-                  const next = [...prev]
-                  const target = index + direction
-                  if (target < 0 || target >= next.length) return prev
-                  ;[next[index], next[target]] = [next[target], next[index]]
-                  return normalizeCheckpointControlOrder(next)
-                })}
-                onUpdate={(index, patch) => setCheckpointControls(prev => normalizeCheckpointControlOrder(prev.map((control, idx) => idx === index ? { ...control, ...patch } : control)))}
+                onRemove={index =>
+                  setCheckpointControls(prev => normalizeCheckpointControlOrder(prev.filter((_, i) => i !== index)))
+                }
+                onMove={(index, direction) =>
+                  setCheckpointControls(prev => {
+                    const next = [...prev]
+                    const target = index + direction
+                    if (target < 0 || target >= next.length) return prev
+                    ;[next[index], next[target]] = [next[target], next[index]]
+                    return normalizeCheckpointControlOrder(next)
+                  })
+                }
+                onUpdate={(index, patch) =>
+                  setCheckpointControls(prev =>
+                    normalizeCheckpointControlOrder(
+                      prev.map((control, idx) => (idx === index ? { ...control, ...patch } : control)),
+                    ),
+                  )
+                }
               />
             </>
           )}
@@ -1442,7 +1537,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
             <TrackModeBottomBar
               trackPoints={editedTrackPoints}
               range={range}
-              onRangeChange={(r) => { setHasUserSelection(true); setRange(r) }}
+              onRangeChange={r => {
+                setHasUserSelection(true)
+                setRange(r)
+              }}
               onCommitRange={commitRangeToMap}
               onReverse={handleTrackReverse}
               onReset={handleRangeReset}
@@ -1488,15 +1586,15 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           aria-modal="true"
           role="dialog"
           aria-labelledby={discardDialogId}
-          onClick={(e) => { if (e.target === e.currentTarget) setDiscardDialogOpen(false) }}
+          onClick={e => {
+            if (e.target === e.currentTarget) setDiscardDialogOpen(false)
+          }}
         >
           <div className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-6 shadow-2xl">
             <h3 id={discardDialogId} className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
               {t('segmentEditor.discard.title')}
             </h3>
-            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-              {t('segmentEditor.discard.message')}
-            </p>
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">{t('segmentEditor.discard.message')}</p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
@@ -1507,7 +1605,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
               </button>
               <button
                 type="button"
-                onClick={() => { setDiscardDialogOpen(false); onClose() }}
+                onClick={() => {
+                  setDiscardDialogOpen(false)
+                  onClose()
+                }}
                 className="rounded-md bg-accent-DEFAULT px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-accent-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1"
               >
                 {t('segmentEditor.discard.confirm')}
@@ -1522,15 +1623,15 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           aria-modal="true"
           role="dialog"
           aria-labelledby={privacyConfirmDialogId}
-          onClick={(e) => { if (e.target === e.currentTarget) setPrivacyConfirmOpen(false) }}
+          onClick={e => {
+            if (e.target === e.currentTarget) setPrivacyConfirmOpen(false)
+          }}
         >
           <div className="mx-4 w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-700 dark:bg-neutral-900">
             <h3 id={privacyConfirmDialogId} className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
               {t('segmentEditor.privacy.title')}
             </h3>
-            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">
-              {t('segmentEditor.privacy.message')}
-            </p>
+            <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-400">{t('segmentEditor.privacy.message')}</p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"

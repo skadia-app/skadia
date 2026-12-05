@@ -11,35 +11,35 @@ import { normalizeSportTuple } from '@/lib/sportTaxonomy'
  */
 
 export const SPEED_PROFILES = {
-  walking:     { minKmh: 0, maxKmh: 8   },
-  hiking:      { minKmh: 0, maxKmh: 12  },
-  running:     { minKmh: 0, maxKmh: 20  },
-  roadCycling: { minKmh: 0, maxKmh: 60  },
-  mtbCycling:  { minKmh: 0, maxKmh: 40  },
-  alpineSki:   { minKmh: 0, maxKmh: 80  },
-  xcSki:       { minKmh: 0, maxKmh: 30  },
-  skitour:     { minKmh: 0, maxKmh: 60  },
-  paddle:      { minKmh: 0, maxKmh: 15  },
-  rowing:      { minKmh: 0, maxKmh: 20  },
-  horseback:   { minKmh: 0, maxKmh: 50  },
-  water:       { minKmh: 0, maxKmh: 50  }, // surf/wake/sail
-  motorized:   { minKmh: 0, maxKmh: 200 },
-  generic:     { minKmh: 0, maxKmh: 50  },
+  walking: { minKmh: 0, maxKmh: 8 },
+  hiking: { minKmh: 0, maxKmh: 12 },
+  running: { minKmh: 0, maxKmh: 20 },
+  roadCycling: { minKmh: 0, maxKmh: 60 },
+  mtbCycling: { minKmh: 0, maxKmh: 40 },
+  alpineSki: { minKmh: 0, maxKmh: 80 },
+  xcSki: { minKmh: 0, maxKmh: 30 },
+  skitour: { minKmh: 0, maxKmh: 60 },
+  paddle: { minKmh: 0, maxKmh: 15 },
+  rowing: { minKmh: 0, maxKmh: 20 },
+  horseback: { minKmh: 0, maxKmh: 50 },
+  water: { minKmh: 0, maxKmh: 50 }, // surf/wake/sail
+  motorized: { minKmh: 0, maxKmh: 200 },
+  generic: { minKmh: 0, maxKmh: 50 },
 } as const
 
 export const PACE_PROFILES = {
-  walking: { minMinPerKm: 8,  maxMinPerKm: 20 },
-  hiking:  { minMinPerKm: 10, maxMinPerKm: 25 },
-  running: { minMinPerKm: 3,  maxMinPerKm: 12 },
-  generic: { minMinPerKm: 4,  maxMinPerKm: 15 },
+  walking: { minMinPerKm: 8, maxMinPerKm: 20 },
+  hiking: { minMinPerKm: 10, maxMinPerKm: 25 },
+  running: { minMinPerKm: 3, maxMinPerKm: 12 },
+  generic: { minMinPerKm: 4, maxMinPerKm: 15 },
 } as const
 
 export const CADENCE_PROFILES = {
   foot_running: { min: 120, max: 200 }, // spm
-  foot_walking: { min: 80,  max: 140 }, // spm
-  bike:         { min: 0,   max: 120 }, // rpm
-  paddle:       { min: 20,  max: 80  }, // spm
-  generic:      { min: 0,   max: 150 },
+  foot_walking: { min: 80, max: 140 }, // spm
+  bike: { min: 0, max: 120 }, // rpm
+  paddle: { min: 20, max: 80 }, // spm
+  generic: { min: 0, max: 150 },
 } as const
 
 export type SpeedProfileKey = keyof typeof SPEED_PROFILES
@@ -48,7 +48,7 @@ export type CadenceProfileKey = keyof typeof CADENCE_PROFILES
 
 export interface MotionProfile {
   speed: SpeedProfileKey
-  pace?: PaceProfileKey    // undefined when pace is meaningless (cycling, skiing, etc.)
+  pace?: PaceProfileKey // undefined when pace is meaningless (cycling, skiing, etc.)
   cadence: CadenceProfileKey
 }
 
@@ -63,56 +63,56 @@ export const MOTION_PROFILE_BY_SPORT_TYPE: Record<string, MotionProfile> = {
   running: { speed: 'running', pace: 'running', cadence: 'foot_running' },
 
   // Foot: walking
-  walking:         { speed: 'walking', pace: 'walking', cadence: 'foot_walking' },
+  walking: { speed: 'walking', pace: 'walking', cadence: 'foot_walking' },
   wheelchair_push: { speed: 'walking', pace: 'walking', cadence: 'generic' },
 
   // Foot: hiking
-  hiking:         { speed: 'hiking', pace: 'hiking', cadence: 'foot_walking' },
+  hiking: { speed: 'hiking', pace: 'hiking', cadence: 'foot_walking' },
   mountaineering: { speed: 'hiking', pace: 'hiking', cadence: 'foot_walking' },
-  snowshoeing:    { speed: 'hiking', pace: 'hiking', cadence: 'foot_walking' },
+  snowshoeing: { speed: 'hiking', pace: 'hiking', cadence: 'foot_walking' },
 
   // Climb
-  rock_climbing:  { speed: 'hiking', cadence: 'generic' },
+  rock_climbing: { speed: 'hiking', cadence: 'generic' },
   floor_climbing: { speed: 'hiking', cadence: 'generic' },
 
   // Bike
-  cycling:         { speed: 'roadCycling', cadence: 'bike' },
+  cycling: { speed: 'roadCycling', cadence: 'bike' },
 
   // Ski / Snowboard
-  alpine_skiing:        { speed: 'alpineSki', cadence: 'generic' },
-  skiing:               { speed: 'alpineSki', cadence: 'generic' },
-  snowboarding:         { speed: 'alpineSki', cadence: 'generic' },
-  backcountry_skiing:   { speed: 'skitour',   cadence: 'generic' },
-  cross_country_skiing: { speed: 'xcSki',     cadence: 'generic' },
-  sledding:             { speed: 'alpineSki', cadence: 'generic' },
+  alpine_skiing: { speed: 'alpineSki', cadence: 'generic' },
+  skiing: { speed: 'alpineSki', cadence: 'generic' },
+  snowboarding: { speed: 'alpineSki', cadence: 'generic' },
+  backcountry_skiing: { speed: 'skitour', cadence: 'generic' },
+  cross_country_skiing: { speed: 'xcSki', cadence: 'generic' },
+  sledding: { speed: 'alpineSki', cadence: 'generic' },
 
   // Water: paddle
-  kayaking:                { speed: 'paddle', cadence: 'paddle' },
-  canoeing:                { speed: 'paddle', cadence: 'paddle' },
-  paddling:                { speed: 'paddle', cadence: 'paddle' },
+  kayaking: { speed: 'paddle', cadence: 'paddle' },
+  canoeing: { speed: 'paddle', cadence: 'paddle' },
+  paddling: { speed: 'paddle', cadence: 'paddle' },
   stand_up_paddleboarding: { speed: 'paddle', cadence: 'paddle' },
-  rafting:                 { speed: 'paddle', cadence: 'paddle' },
+  rafting: { speed: 'paddle', cadence: 'paddle' },
 
   // Water: rowing
   rowing: { speed: 'rowing', cadence: 'paddle' },
 
   // Water: swim
-  swimming:            { speed: 'paddle', cadence: 'generic' },
-  snorkeling:          { speed: 'paddle', cadence: 'generic' },
-  diving:              { speed: 'paddle', cadence: 'generic' },
+  swimming: { speed: 'paddle', cadence: 'generic' },
+  snorkeling: { speed: 'paddle', cadence: 'generic' },
+  diving: { speed: 'paddle', cadence: 'generic' },
 
   // Water: surf/wake (higher speeds)
-  surfing:      { speed: 'water', cadence: 'generic' },
-  windsurfing:  { speed: 'water', cadence: 'generic' },
-  kitesurfing:  { speed: 'water', cadence: 'generic' },
+  surfing: { speed: 'water', cadence: 'generic' },
+  windsurfing: { speed: 'water', cadence: 'generic' },
+  kitesurfing: { speed: 'water', cadence: 'generic' },
   wakeboarding: { speed: 'water', cadence: 'generic' },
-  wakesurfing:  { speed: 'water', cadence: 'generic' },
+  wakesurfing: { speed: 'water', cadence: 'generic' },
   water_skiing: { speed: 'water', cadence: 'generic' },
   water_tubing: { speed: 'water', cadence: 'generic' },
 
   // Water: boating
-  sailing: { speed: 'water',   cadence: 'generic' },
-  boating: { speed: 'water',   cadence: 'generic' },
+  sailing: { speed: 'water', cadence: 'generic' },
+  boating: { speed: 'water', cadence: 'generic' },
   fishing: { speed: 'generic', cadence: 'generic' },
 
   // Snow: motorized
@@ -120,61 +120,61 @@ export const MOTION_PROFILE_BY_SPORT_TYPE: Record<string, MotionProfile> = {
 
   // Motorized
   motorcycling: { speed: 'motorized', cadence: 'generic' },
-  driving:      { speed: 'motorized', cadence: 'generic' },
+  driving: { speed: 'motorized', cadence: 'generic' },
 
   // Air
-  flying:       { speed: 'motorized', cadence: 'generic' },
+  flying: { speed: 'motorized', cadence: 'generic' },
   hang_gliding: { speed: 'motorized', cadence: 'generic' },
-  sky_diving:   { speed: 'motorized', cadence: 'generic' },
+  sky_diving: { speed: 'motorized', cadence: 'generic' },
 
   // Skate
-  ice_skating:    { speed: 'xcSki', cadence: 'generic' },
+  ice_skating: { speed: 'xcSki', cadence: 'generic' },
   inline_skating: { speed: 'xcSki', cadence: 'generic' },
-  skateboarding:  { speed: 'xcSki', cadence: 'generic' },
+  skateboarding: { speed: 'xcSki', cadence: 'generic' },
 
   // Horse
   horseback_riding: { speed: 'horseback', cadence: 'generic' },
 
   // Ball sports (GPS rare)
   american_football: { speed: 'running', cadence: 'generic' },
-  baseball:          { speed: 'running', cadence: 'generic' },
-  basketball:        { speed: 'running', cadence: 'generic' },
-  soccer:            { speed: 'running', cadence: 'generic' },
-  rugby:             { speed: 'running', cadence: 'generic' },
-  cricket:           { speed: 'running', cadence: 'generic' },
-  hockey:            { speed: 'running', cadence: 'generic' },
-  lacrosse:          { speed: 'running', cadence: 'generic' },
-  volleyball:        { speed: 'generic', cadence: 'generic' },
-  tennis:            { speed: 'generic', cadence: 'generic' },
-  racket:            { speed: 'generic', cadence: 'generic' },
-  golf:              { speed: 'walking', pace: 'walking', cadence: 'generic' },
-  disc_golf:         { speed: 'walking', pace: 'walking', cadence: 'generic' },
+  baseball: { speed: 'running', cadence: 'generic' },
+  basketball: { speed: 'running', cadence: 'generic' },
+  soccer: { speed: 'running', cadence: 'generic' },
+  rugby: { speed: 'running', cadence: 'generic' },
+  cricket: { speed: 'running', cadence: 'generic' },
+  hockey: { speed: 'running', cadence: 'generic' },
+  lacrosse: { speed: 'running', cadence: 'generic' },
+  volleyball: { speed: 'generic', cadence: 'generic' },
+  tennis: { speed: 'generic', cadence: 'generic' },
+  racket: { speed: 'generic', cadence: 'generic' },
+  golf: { speed: 'walking', pace: 'walking', cadence: 'generic' },
+  disc_golf: { speed: 'walking', pace: 'walking', cadence: 'generic' },
 
   // Fitness / Indoor / Combat
-  fitness_equipment:  { speed: 'generic', cadence: 'generic' },
-  strength_training:  { speed: 'generic', cadence: 'generic' },
-  hiit:               { speed: 'generic', cadence: 'generic' },
-  mobility:           { speed: 'generic', cadence: 'generic' },
-  jump_rope:          { speed: 'generic', cadence: 'generic' },
-  yoga:               { speed: 'generic', cadence: 'generic' },
-  pilates:            { speed: 'generic', cadence: 'generic' },
-  meditation:         { speed: 'generic', cadence: 'generic' },
-  dance:              { speed: 'generic', cadence: 'generic' },
-  boxing:             { speed: 'generic', cadence: 'generic' },
+  fitness_equipment: { speed: 'generic', cadence: 'generic' },
+  strength_training: { speed: 'generic', cadence: 'generic' },
+  hiit: { speed: 'generic', cadence: 'generic' },
+  mobility: { speed: 'generic', cadence: 'generic' },
+  jump_rope: { speed: 'generic', cadence: 'generic' },
+  yoga: { speed: 'generic', cadence: 'generic' },
+  pilates: { speed: 'generic', cadence: 'generic' },
+  meditation: { speed: 'generic', cadence: 'generic' },
+  dance: { speed: 'generic', cadence: 'generic' },
+  boxing: { speed: 'generic', cadence: 'generic' },
   mixed_martial_arts: { speed: 'generic', cadence: 'generic' },
-  tactical:           { speed: 'generic', cadence: 'generic' },
-  jumpmaster:         { speed: 'generic', cadence: 'generic' },
+  tactical: { speed: 'generic', cadence: 'generic' },
+  jumpmaster: { speed: 'generic', cadence: 'generic' },
 
   // Other
-  geocaching: { speed: 'hiking',  pace: 'hiking', cadence: 'generic' },
-  hunting:    { speed: 'hiking',  pace: 'hiking', cadence: 'generic' },
-  archery:    { speed: 'generic', cadence: 'generic' },
-  shooting:   { speed: 'generic', cadence: 'generic' },
+  geocaching: { speed: 'hiking', pace: 'hiking', cadence: 'generic' },
+  hunting: { speed: 'hiking', pace: 'hiking', cadence: 'generic' },
+  archery: { speed: 'generic', cadence: 'generic' },
+  shooting: { speed: 'generic', cadence: 'generic' },
   multisport: { speed: 'generic', cadence: 'generic' },
   transition: { speed: 'walking', cadence: 'generic' },
-  training:   { speed: 'generic', cadence: 'generic' },
-  generic:    { speed: 'generic', cadence: 'generic' },
-  unknown:    { speed: 'generic', cadence: 'generic' },
+  training: { speed: 'generic', cadence: 'generic' },
+  generic: { speed: 'generic', cadence: 'generic' },
+  unknown: { speed: 'generic', cadence: 'generic' },
 }
 
 export function motionProfileForSport(sportType: string, subType?: string | null): MotionProfile {
@@ -204,12 +204,28 @@ export function motionProfileForSport(sportType: string, subType?: string | null
  */
 export const GENERIC_ALLOWLIST: ReadonlyArray<string> = [
   'fishing',
-  'volleyball', 'tennis', 'racket',
-  'fitness_equipment', 'strength_training', 'hiit', 'jump_rope',
-  'yoga', 'pilates', 'meditation', 'dance', 'boxing', 'mixed_martial_arts',
+  'volleyball',
+  'tennis',
+  'racket',
+  'fitness_equipment',
+  'strength_training',
+  'hiit',
+  'jump_rope',
+  'yoga',
+  'pilates',
+  'meditation',
+  'dance',
+  'boxing',
+  'mixed_martial_arts',
   'mobility',
-  'tactical', 'jumpmaster', 'archery', 'shooting',
-  'multisport', 'training', 'generic', 'unknown',
+  'tactical',
+  'jumpmaster',
+  'archery',
+  'shooting',
+  'multisport',
+  'training',
+  'generic',
+  'unknown',
 ]
 
 /** Absolute temperature range in °C. Clamped beyond. */
@@ -236,11 +252,11 @@ export const CADENCE_MIN_SPREAD = 20 // spm/rpm (same unit as the stream)
  * hiding HR/Power/etc.
  */
 export const METRIC_AVAILABILITY_THRESHOLDS = {
-  hr:          0.3,
-  speed:       0.3,
-  altitude:    0.3,
-  cadence:     0.3,
-  power:       0.3,
+  hr: 0.3,
+  speed: 0.3,
+  altitude: 0.3,
+  cadence: 0.3,
+  power: 0.3,
   temperature: 0.3,
 } as const
 

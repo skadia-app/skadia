@@ -27,7 +27,17 @@ interface Props {
   effectiveMode: Mode
 }
 
-export default function MapColorDropdown({ streams, sportType, subType, metric, onChange, modeByMetric, setMode, zonesAvailable, effectiveMode }: Props) {
+export default function MapColorDropdown({
+  streams,
+  sportType,
+  subType,
+  metric,
+  onChange,
+  modeByMetric,
+  setMode,
+  zonesAvailable,
+  effectiveMode,
+}: Props) {
   const [open, setOpen] = useState(false)
   const [focusedIdx, setFocusedIdx] = useState(0)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -40,7 +50,10 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
   useEffect(() => {
     if (!open) return
     function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') { setOpen(false); return }
+      if (e.key === 'Escape') {
+        setOpen(false)
+        return
+      }
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
@@ -51,14 +64,14 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
   const speedMetric: Metric = motion.pace ? 'pace' : 'speed'
 
   const cadenceLabel =
-    motion.cadence === 'bike'   ? METRIC_LABELS.cadence_bike
-    : motion.cadence === 'paddle' ? METRIC_LABELS.cadence_paddle
-    :                                METRIC_LABELS.cadence_foot
+    motion.cadence === 'bike'
+      ? METRIC_LABELS.cadence_bike
+      : motion.cadence === 'paddle'
+        ? METRIC_LABELS.cadence_paddle
+        : METRIC_LABELS.cadence_foot
 
   const availableOptions = useMemo(() => {
-    const opts: Array<{ key: Metric; label: string }> = [
-      { key: 'sport', label: METRIC_LABELS.sport },
-    ]
+    const opts: Array<{ key: Metric; label: string }> = [{ key: 'sport', label: METRIC_LABELS.sport }]
     if (pctNonNull(streams, 'heart_rate') >= METRIC_AVAILABILITY_THRESHOLDS.hr) {
       opts.push({ key: 'hr', label: METRIC_LABELS.hr })
     }
@@ -106,9 +119,11 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
       e.preventDefault()
       setFocusedIdx(i => Math.max(0, i - 1))
     } else if (e.key === 'Home') {
-      e.preventDefault(); setFocusedIdx(0)
+      e.preventDefault()
+      setFocusedIdx(0)
     } else if (e.key === 'End') {
-      e.preventDefault(); setFocusedIdx(availableOptions.length - 1)
+      e.preventDefault()
+      setFocusedIdx(availableOptions.length - 1)
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       onChange(availableOptions[focusedIdx].key)
@@ -130,14 +145,32 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={DROPDOWN_LABELS.chooseColoring}
-        title={metric === 'sport' ? DROPDOWN_LABELS.chooseColoring : `${DROPDOWN_LABELS.triggerDefault}: ${current.label}`}
+        title={
+          metric === 'sport' ? DROPDOWN_LABELS.chooseColoring : `${DROPDOWN_LABELS.triggerDefault}: ${current.label}`
+        }
         className="flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-xs font-medium text-neutral-700 dark:text-neutral-300 cursor-pointer hover:bg-white dark:hover:bg-neutral-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 text-neutral-500 dark:text-neutral-400" aria-hidden="true">
-          <path fillRule="evenodd" d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z" clipRule="evenodd" />
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          className="w-3.5 h-3.5 text-neutral-500 dark:text-neutral-400"
+          aria-hidden="true"
+        >
+          <path
+            fillRule="evenodd"
+            d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z"
+            clipRule="evenodd"
+          />
         </svg>
         <span>{metric === 'sport' ? DROPDOWN_LABELS.triggerDefault : current.label}</span>
-        <svg viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3" aria-hidden="true"><path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.4a.75.75 0 01-1.08 0l-4.25-4.4a.75.75 0 01.02-1.06z" clipRule="evenodd" /></svg>
+        <svg viewBox="0 0 20 20" fill="currentColor" className="w-3 h-3" aria-hidden="true">
+          <path
+            fillRule="evenodd"
+            d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.4a.75.75 0 01-1.08 0l-4.25-4.4a.75.75 0 01.02-1.06z"
+            clipRule="evenodd"
+          />
+        </svg>
       </button>
 
       {open && (
@@ -153,9 +186,8 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
             const zonesAvail = isZonable && zonesAvailable(opt.key)
             // N9: for the currently active metric use effectiveMode (hook-authoritative, reflects
             // zones-unavailability fallback); for other metrics use stored or default.
-            const currentMode = opt.key === metric
-              ? effectiveMode
-              : (modeByMetric[opt.key] ?? (zonesAvail ? 'zones' : 'linear'))
+            const currentMode =
+              opt.key === metric ? effectiveMode : (modeByMetric[opt.key] ?? (zonesAvail ? 'zones' : 'linear'))
 
             return (
               // role="presentation" — semantic radio role moves to the primary button below (#14)
@@ -169,12 +201,17 @@ export default function MapColorDropdown({ streams, sportType, subType, metric, 
               >
                 {/* Primary metric button — carries menuitemradio semantics (#14) */}
                 <button
-                  ref={(el) => { buttonRefs.current[i] = el }}
+                  ref={el => {
+                    buttonRefs.current[i] = el
+                  }}
                   type="button"
                   role="menuitemradio"
                   aria-checked={opt.key === metric}
                   tabIndex={i === focusedIdx ? 0 : -1}
-                  onClick={() => { onChange(opt.key); setOpen(false) }}
+                  onClick={() => {
+                    onChange(opt.key)
+                    setOpen(false)
+                  }}
                   className={`flex-1 text-left pl-3 ${
                     opt.key === metric
                       ? 'font-semibold text-blue-600 dark:text-blue-400'

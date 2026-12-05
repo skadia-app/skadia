@@ -9,7 +9,13 @@ import type { ReprocessFilter, ReprocessCompleted } from '@/api/activities'
 import type { Activity } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
-import { availableReprocessScopeKeys, DEFAULT_SCOPES, toBackendScope, toggleScopeKey, type AnyReprocessKey } from '@/lib/reprocessScopes'
+import {
+  availableReprocessScopeKeys,
+  DEFAULT_SCOPES,
+  toBackendScope,
+  toggleScopeKey,
+  type AnyReprocessKey,
+} from '@/lib/reprocessScopes'
 import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { isSupportedLanguage } from '@/i18n/languages'
@@ -43,13 +49,14 @@ export default function WorkshopReprocessPage() {
     isLoading: activitiesLoading,
   } = useInfiniteQuery({
     queryKey: ['activities-for-reprocess', searchQuery],
-    queryFn: ({ pageParam }) => fetchActivities(
-      pageParam as string | undefined,
-      SELECTION_PAGE_SIZE,
-      undefined,
-      undefined,
-      searchQuery ? { search: searchQuery } : undefined,
-    ),
+    queryFn: ({ pageParam }) =>
+      fetchActivities(
+        pageParam as string | undefined,
+        SELECTION_PAGE_SIZE,
+        undefined,
+        undefined,
+        searchQuery ? { search: searchQuery } : undefined,
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: lastPage => lastPage.next_cursor ?? undefined,
     enabled: mode === 'selection',
@@ -59,13 +66,21 @@ export default function WorkshopReprocessPage() {
 
   const mutation = useMutation({
     mutationFn: (filter?: ReprocessFilter) => reprocessAllActivities(filter),
-    onSuccess: (data) => {
+    onSuccess: data => {
       setShowConfirm(false)
       if (isReprocessAccepted(data)) {
         // 202: background job started — progress tracked via global job banner
-        addToast({ type: 'info', title: t('workshopOperations.reprocess.toasts.startedTitle'), message: t('workshopOperations.reprocess.toasts.startedMessage', { count: data.total }) })
+        addToast({
+          type: 'info',
+          title: t('workshopOperations.reprocess.toasts.startedTitle'),
+          message: t('workshopOperations.reprocess.toasts.startedMessage', { count: data.total }),
+        })
       } else if (data.status === 'already_running') {
-        addToast({ type: 'warning', title: t('workshopOperations.reprocess.toasts.alreadyRunningTitle'), message: t('workshopOperations.reprocess.toasts.alreadyRunningMessage') })
+        addToast({
+          type: 'warning',
+          title: t('workshopOperations.reprocess.toasts.alreadyRunningTitle'),
+          message: t('workshopOperations.reprocess.toasts.alreadyRunningMessage'),
+        })
       } else {
         setResult(data)
       }
@@ -153,7 +168,9 @@ export default function WorkshopReprocessPage() {
         >
           &#8592; {t('workshopOperations.workshop.title')}
         </Link>
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('workshopOperations.reprocess.title')}</h1>
+        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('workshopOperations.reprocess.title')}
+        </h1>
       </div>
 
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-4">
@@ -189,7 +206,9 @@ export default function WorkshopReprocessPage() {
         {mode === 'all' && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('workshopOperations.reprocess.filters.sport')}</label>
+              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('workshopOperations.reprocess.filters.sport')}
+              </label>
               <select
                 value={sportFilter}
                 onChange={e => setSportFilter(e.target.value)}
@@ -207,7 +226,9 @@ export default function WorkshopReprocessPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('workshopOperations.reprocess.filters.fileFormat')}</label>
+              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('workshopOperations.reprocess.filters.fileFormat')}
+              </label>
               <select
                 value={formatFilter}
                 onChange={e => setFormatFilter(e.target.value)}
@@ -221,7 +242,9 @@ export default function WorkshopReprocessPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('workshopOperations.reprocess.filters.after')}</label>
+              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('workshopOperations.reprocess.filters.after')}
+              </label>
               <input
                 type="date"
                 value={afterFilter}
@@ -231,7 +254,9 @@ export default function WorkshopReprocessPage() {
               />
             </div>
             <div>
-              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('workshopOperations.reprocess.filters.before')}</label>
+              <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('workshopOperations.reprocess.filters.before')}
+              </label>
               <input
                 type="date"
                 value={beforeFilter}
@@ -247,9 +272,17 @@ export default function WorkshopReprocessPage() {
         {mode === 'selection' && (
           <div className="space-y-2">
             <div className="relative">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none">
-                <path fillRule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z" clipRule="evenodd" />
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
+                  clipRule="evenodd"
+                />
               </svg>
               <input
                 type="text"
@@ -269,7 +302,9 @@ export default function WorkshopReprocessPage() {
                 </div>
               ) : filteredActivities.length === 0 ? (
                 <div className="p-4 text-center text-sm text-neutral-400">
-                  {activities.length === 0 ? t('workshopOperations.reprocess.noActivities') : t('workshopOperations.reprocess.noMatches')}
+                  {activities.length === 0
+                    ? t('workshopOperations.reprocess.noActivities')
+                    : t('workshopOperations.reprocess.noMatches')}
                 </div>
               ) : (
                 <table className="w-full text-sm">
@@ -278,14 +313,22 @@ export default function WorkshopReprocessPage() {
                       <th className="px-3 py-2 text-left">
                         <input
                           type="checkbox"
-                          checked={filteredActivities.length > 0 && filteredActivities.every(a => selectedIds.has(a.id))}
+                          checked={
+                            filteredActivities.length > 0 && filteredActivities.every(a => selectedIds.has(a.id))
+                          }
                           onChange={() => toggleAll(filteredActivities)}
                           className="rounded"
                         />
                       </th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('workshopOperations.reprocess.table.date')}</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('workshopOperations.reprocess.table.sport')}</th>
-                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('workshopOperations.reprocess.table.title')}</th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        {t('workshopOperations.reprocess.table.date')}
+                      </th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        {t('workshopOperations.reprocess.table.sport')}
+                      </th>
+                      <th className="px-3 py-2 text-left text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        {t('workshopOperations.reprocess.table.title')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -312,9 +355,14 @@ export default function WorkshopReprocessPage() {
                           {sportLabel(a.sport_type, a.sub_type, { language })}
                         </td>
                         <td className="px-3 py-1.5 text-neutral-900 dark:text-neutral-100 truncate max-w-[200px]">
-                          {displayActivityTitle(a, t('workshopOperations.reprocess.untitled')) === t('workshopOperations.reprocess.untitled')
-                            ? <span className="text-neutral-400 italic">{t('workshopOperations.reprocess.untitled')}</span>
-                            : displayActivityTitle(a, t('workshopOperations.reprocess.untitled'))}
+                          {displayActivityTitle(a, t('workshopOperations.reprocess.untitled')) ===
+                          t('workshopOperations.reprocess.untitled') ? (
+                            <span className="text-neutral-400 italic">
+                              {t('workshopOperations.reprocess.untitled')}
+                            </span>
+                          ) : (
+                            displayActivityTitle(a, t('workshopOperations.reprocess.untitled'))
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -343,7 +391,9 @@ export default function WorkshopReprocessPage() {
 
         {/* Scope selection */}
         <div>
-          <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-2">{t('workshopOperations.reprocess.scopeLabel')}</label>
+          <label className="block text-xs text-neutral-500 dark:text-neutral-400 mb-2">
+            {t('workshopOperations.reprocess.scopeLabel')}
+          </label>
           <ScopeCheckboxList selected={scope} onToggle={toggleScope} layout="inline" capabilities={capabilities} />
         </div>
 
@@ -351,19 +401,25 @@ export default function WorkshopReprocessPage() {
         <div className="flex items-center gap-4">
           <button
             onClick={handleStart}
-            disabled={mutation.isPending || selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)}
+            disabled={
+              mutation.isPending || selectedScopeKeys.length === 0 || (mode === 'selection' && selectedIds.size === 0)
+            }
             className="px-4 py-2 rounded-lg text-sm font-medium bg-accent-DEFAULT text-white
                        hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed
                        transition-colors cursor-pointer"
           >
-            {mutation.isPending ? t('workshopOperations.reprocess.processing') : t('workshopOperations.reprocess.startButton')}
+            {mutation.isPending
+              ? t('workshopOperations.reprocess.processing')
+              : t('workshopOperations.reprocess.startButton')}
           </button>
 
           {result && (
             <span className="text-sm text-neutral-600 dark:text-neutral-300">
               {t('workshopOperations.reprocess.processedResult', { processed: result.processed, total: result.total })}
               {result.errors > 0 && (
-                <span className="text-red-500 ml-2">({t('workshopOperations.reprocess.errorCount', { count: result.errors })})</span>
+                <span className="text-red-500 ml-2">
+                  ({t('workshopOperations.reprocess.errorCount', { count: result.errors })})
+                </span>
               )}
             </span>
           )}
@@ -382,9 +438,10 @@ export default function WorkshopReprocessPage() {
                   : t('workshopOperations.reprocess.confirmAll')}
               </p>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                {t('workshopOperations.reprocess.scopeSummary')}: {selectedScopeKeys.length === 0 ? t('workshopOperations.reprocess.noScopeSelected') : [
-                  ...selectedScopeKeys.map(key => reprocessScopeLabel(key)),
-                ].join(', ')}
+                {t('workshopOperations.reprocess.scopeSummary')}:{' '}
+                {selectedScopeKeys.length === 0
+                  ? t('workshopOperations.reprocess.noScopeSelected')
+                  : [...selectedScopeKeys.map(key => reprocessScopeLabel(key))].join(', ')}
               </p>
               <p className="text-sm text-neutral-500 dark:text-neutral-400">
                 {tagsReprocessed

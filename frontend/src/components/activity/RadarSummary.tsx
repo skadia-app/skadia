@@ -2,7 +2,9 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ActivityEvent } from '@/api/types'
 
-interface Props { events: ActivityEvent[] | undefined }
+interface Props {
+  events: ActivityEvent[] | undefined
+}
 
 export function RadarSummary({ events }: Props) {
   const { t } = useTranslation()

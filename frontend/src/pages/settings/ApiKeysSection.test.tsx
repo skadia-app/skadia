@@ -68,7 +68,14 @@ describe('ApiKeysSection', () => {
       api_keys: [],
       max_active_keys: 25,
       active_count: 0,
-      available_scopes: ['activities:upload', 'activities:read', 'health:read', 'gear:read', 'routes:read', 'profile:read'],
+      available_scopes: [
+        'activities:upload',
+        'activities:read',
+        'health:read',
+        'gear:read',
+        'routes:read',
+        'profile:read',
+      ],
     })
     mocks.createMyAPIKey.mockResolvedValue({
       api_key: {

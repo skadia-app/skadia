@@ -9,7 +9,7 @@ import { RunningFormCard } from './RunningFormCard'
 
 const fetchRunningFormBaseline = vi.hoisted(() => vi.fn())
 
-vi.mock('@/api/analytics', async (importOriginal) => {
+vi.mock('@/api/analytics', async importOriginal => {
   const actual = await importOriginal<typeof import('@/api/analytics')>()
   return {
     ...actual,

@@ -21,7 +21,8 @@ function lttb(data: [number, number][], threshold: number): [number, number][] {
   for (let i = 0; i < threshold - 2; i++) {
     const avgRangeStart = Math.floor((i + 1) * every) + 1
     const avgRangeEnd = Math.min(Math.floor((i + 2) * every) + 1, n)
-    let avgX = 0, avgY = 0
+    let avgX = 0,
+      avgY = 0
     const avgRangeLen = avgRangeEnd - avgRangeStart
     for (let j = avgRangeStart; j < avgRangeEnd; j++) {
       avgX += data[j][0]
@@ -33,10 +34,14 @@ function lttb(data: [number, number][], threshold: number): [number, number][] {
     const rangeStart = Math.floor(i * every) + 1
     const rangeEnd = Math.min(Math.floor((i + 1) * every) + 1, n)
     const [ax, ay] = data[a]
-    let maxArea = -1, maxIdx = rangeStart
+    let maxArea = -1,
+      maxIdx = rangeStart
     for (let j = rangeStart; j < rangeEnd; j++) {
       const area = Math.abs((ax - avgX) * (data[j][1] - ay) - (ax - data[j][0]) * (avgY - ay))
-      if (area > maxArea) { maxArea = area; maxIdx = j }
+      if (area > maxArea) {
+        maxArea = area
+        maxIdx = j
+      }
     }
     sampled.push(data[maxIdx])
     a = maxIdx
@@ -155,11 +160,19 @@ export function useStreamData(
 
     if (s.length === 0) {
       return {
-        hrData: [], powerData: [], altitudeData: [], speedData: [],
-        cadenceData: [], temperatureData: [], groundContactTimeData: [],
-        verticalOscillationData: [], stanceTimePercentData: [],
-        stepLengthData: [], leftRightBalanceData: [],
-        gpsPoints: [], isPaceMode,
+        hrData: [],
+        powerData: [],
+        altitudeData: [],
+        speedData: [],
+        cadenceData: [],
+        temperatureData: [],
+        groundContactTimeData: [],
+        verticalOscillationData: [],
+        stanceTimePercentData: [],
+        stepLengthData: [],
+        leftRightBalanceData: [],
+        gpsPoints: [],
+        isPaceMode,
       }
     }
 
@@ -169,18 +182,20 @@ export function useStreamData(
     const elapsed = buildElapsedMap(s, globalStartMs)
 
     return {
-      hrData:                  extractTimeSeries(s, elapsed, p => p.heart_rate),
-      powerData:               extractTimeSeries(s, elapsed, p => p.power_w),
-      altitudeData:            extractTimeSeries(s, elapsed, p => p.altitude_m),
-      speedData:               extractTimeSeries(s, elapsed, p => p.speed_ms != null ? speedToDisplay(p.speed_ms, sportType) : null),
-      cadenceData:             extractTimeSeries(s, elapsed, p => p.cadence),
-      temperatureData:         extractTimeSeries(s, elapsed, p => p.temperature_c),
-      groundContactTimeData:   extractTimeSeries(s, elapsed, p => p.ground_contact_time_ms),
+      hrData: extractTimeSeries(s, elapsed, p => p.heart_rate),
+      powerData: extractTimeSeries(s, elapsed, p => p.power_w),
+      altitudeData: extractTimeSeries(s, elapsed, p => p.altitude_m),
+      speedData: extractTimeSeries(s, elapsed, p =>
+        p.speed_ms != null ? speedToDisplay(p.speed_ms, sportType) : null,
+      ),
+      cadenceData: extractTimeSeries(s, elapsed, p => p.cadence),
+      temperatureData: extractTimeSeries(s, elapsed, p => p.temperature_c),
+      groundContactTimeData: extractTimeSeries(s, elapsed, p => p.ground_contact_time_ms),
       verticalOscillationData: extractTimeSeries(s, elapsed, p => p.vertical_oscillation_mm),
-      stanceTimePercentData:   extractTimeSeries(s, elapsed, p => p.stance_time_percent),
-      stepLengthData:          extractTimeSeries(s, elapsed, p => p.step_length_mm),
-      leftRightBalanceData:    extractTimeSeries(s, elapsed, p => p.left_right_balance),
-      gpsPoints:               extractGpsPoints(s, elapsed),
+      stanceTimePercentData: extractTimeSeries(s, elapsed, p => p.stance_time_percent),
+      stepLengthData: extractTimeSeries(s, elapsed, p => p.step_length_mm),
+      leftRightBalanceData: extractTimeSeries(s, elapsed, p => p.left_right_balance),
+      gpsPoints: extractGpsPoints(s, elapsed),
       isPaceMode,
     }
   }, [streams, sportType, globalStartMs])

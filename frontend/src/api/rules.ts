@@ -100,4 +100,3 @@ export async function createCommuteRuleFromZones(startZoneId: string, endZoneId:
     body: { start_zone_id: startZoneId, end_zone_id: endZoneId },
   })
 }
-

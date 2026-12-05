@@ -80,7 +80,7 @@ describe('useStickyHighlight — real React hook via renderHook', () => {
     const { result } = renderHook(() => useStickyHighlight())
     act(() => result.current.setHover({ kind: 'highway', key: 'path' }))
     expect(result.current.effective).toMatchObject({ kind: 'highway', key: 'path' })
-    expect(result.current.sticky).toBeNull()  // hover darf NICHT in sticky leaken
+    expect(result.current.sticky).toBeNull() // hover darf NICHT in sticky leaken
   })
 
   it('hover→click-same toggle: hover sets effective, click makes it sticky, click-again clears', () => {

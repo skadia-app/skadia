@@ -116,9 +116,7 @@ describe('GearGeometryTab', () => {
       ],
     }
     const gear = makeGear({ type: 'shoes' })
-    const { container } = render(
-      <GearGeometryTab item={gear} schema={schemaNoGeometry} onChange={vi.fn()} />,
-    )
+    const { container } = render(<GearGeometryTab item={gear} schema={schemaNoGeometry} onChange={vi.fn()} />)
     expect(container.querySelector('input')).toBeNull()
   })
 })

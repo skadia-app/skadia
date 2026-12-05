@@ -23,6 +23,8 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     // Lift candidates may change when reprocess includes the lift module — refresh
     // so the activity-detail review modal/banner reacts to newly detected rides.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })
+    // Re-enrichment recreates the activity's summit and pass visits.
+    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     return
   }
 
@@ -57,6 +59,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
     // Bulk reprocessing reruns lift detection on all activities — broadcast-invalidate.
     queryClient.invalidateQueries({ queryKey: ['lift-candidates'] })
+    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     if (job.entity_id) {
       queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
@@ -83,6 +86,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
   if (job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import') {
     queryClient.invalidateQueries({ queryKey: ['activities'] })
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
+    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
     return
   }
 
@@ -102,6 +106,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     queryClient.invalidateQueries({ queryKey: ['gear'] })
     queryClient.invalidateQueries({ queryKey: ['segments'] })
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary'] })
+    queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
   }
 }
 

@@ -52,9 +52,10 @@ export function SportFilter({
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const modifierLabels = useMemo(
-    () => Object.fromEntries(
-      modifierKeysForCapability('modifier_filter').map((key) => [key, modifierLabel(key, language)]),
-    ) as Record<ModifierKey, string>,
+    () =>
+      Object.fromEntries(
+        modifierKeysForCapability('modifier_filter').map(key => [key, modifierLabel(key, language)]),
+      ) as Record<ModifierKey, string>,
     [language],
   )
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
@@ -67,7 +68,10 @@ export function SportFilter({
     enabled: hideUnused,
   })
   const baseOptions = useMemo(() => sportFilterOptionsForPreset(preset, language), [language, preset])
-  const existingSportKeys = useMemo(() => new Set((statsData ?? []).map((s) => s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type)), [statsData])
+  const existingSportKeys = useMemo(
+    () => new Set((statsData ?? []).map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type))),
+    [statsData],
+  )
   const options = useMemo(() => {
     if (hideUnused && existingSportKeys.size > 0) {
       return filterToExistingSports(baseOptions, existingSportKeys)
@@ -76,7 +80,7 @@ export function SportFilter({
   }, [baseOptions, existingSportKeys, hideUnused])
   const allKeys = useMemo(() => getAllSportKeys(options), [options])
   const selected = useMemo(() => new Set(value.sportTypes ?? allKeys), [allKeys, value.sportTypes])
-  const allSelected = allKeys.length > 0 && allKeys.every((key) => selected.has(key))
+  const allSelected = allKeys.length > 0 && allKeys.every(key => selected.has(key))
 
   function emit(next: Set<string>) {
     // null = "all selected, no filter applied" (default state)
@@ -86,7 +90,7 @@ export function SportFilter({
     // collapse null and [] to the same Set on input, so this distinction
     // only matters for callers that treat empty as a real selection.
     let sportTypes: string[] | null
-    if (allKeys.length > 0 && allKeys.every((key) => next.has(key))) {
+    if (allKeys.length > 0 && allKeys.every(key => next.has(key))) {
       sportTypes = null
     } else if (next.size === 0) {
       sportTypes = []
@@ -106,10 +110,10 @@ export function SportFilter({
   function toggleParent(parent: SportOption) {
     if (!parent.children) return
     const childKeys = parent.children.map(getOptionKey)
-    const allChildrenSelected = childKeys.every((key) => selected.has(key))
+    const allChildrenSelected = childKeys.every(key => selected.has(key))
     const next = new Set(selected)
-    if (allChildrenSelected) childKeys.forEach((key) => next.delete(key))
-    else childKeys.forEach((key) => next.add(key))
+    if (allChildrenSelected) childKeys.forEach(key => next.delete(key))
+    else childKeys.forEach(key => next.add(key))
     emit(next)
   }
 
@@ -137,17 +141,17 @@ export function SportFilter({
         </button>
       </div>
       <div className="space-y-1.5">
-        {options.map((opt) => (
+        {options.map(opt => (
           <div key={opt.groupKey ?? opt.value}>
             {opt.children && opt.groupKey ? (
               <div>
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={opt.children.every((child) => selected.has(getOptionKey(child)))}
-                    ref={(el) => {
+                    checked={opt.children.every(child => selected.has(getOptionKey(child)))}
+                    ref={el => {
                       if (!el) return
-                      const checked = opt.children!.filter((child) => selected.has(getOptionKey(child))).length
+                      const checked = opt.children!.filter(child => selected.has(getOptionKey(child))).length
                       el.indeterminate = checked > 0 && checked < opt.children!.length
                     }}
                     onChange={() => toggleParent(opt)}
@@ -155,12 +159,14 @@ export function SportFilter({
                   />
                   <button
                     type="button"
-                    onClick={() => setExpandedGroups((prev) => {
-                      const next = new Set(prev)
-                      if (next.has(opt.groupKey!)) next.delete(opt.groupKey!)
-                      else next.add(opt.groupKey!)
-                      return next
-                    })}
+                    onClick={() =>
+                      setExpandedGroups(prev => {
+                        const next = new Set(prev)
+                        if (next.has(opt.groupKey!)) next.delete(opt.groupKey!)
+                        else next.add(opt.groupKey!)
+                        return next
+                      })
+                    }
                     className="flex items-center gap-1 text-sm text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
                   >
                     <svg
@@ -168,14 +174,18 @@ export function SportFilter({
                       viewBox="0 0 20 20"
                       fill="currentColor"
                     >
-                      <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                      <path
+                        fillRule="evenodd"
+                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                        clipRule="evenodd"
+                      />
                     </svg>
                     {opt.label}
                   </button>
                 </div>
                 {expandedGroups.has(opt.groupKey) && (
                   <div className="ml-6 mt-1 space-y-1">
-                    {opt.children.map((child) => {
+                    {opt.children.map(child => {
                       const key = getOptionKey(child)
                       return (
                         <label key={key} className="flex items-center gap-2 cursor-pointer group">
@@ -212,12 +222,12 @@ export function SportFilter({
       </div>
       {showModifiers && (
         <div className="mt-3 grid grid-cols-2 gap-2">
-          {modifierKeys.map((key) => (
+          {modifierKeys.map(key => (
             <ModifierSelect
               key={key}
               label={modifierLabels[key]}
               value={value.modifiers?.[key]}
-              onChange={(v) => setModifier(key, v)}
+              onChange={v => setModifier(key, v)}
               options={{
                 all: t('common.all'),
                 only: t('sportFilter.only'),
@@ -251,7 +261,7 @@ function ModifierSelect({
       <span className="block mb-1">{label}</span>
       <select
         value={value === undefined ? '' : String(value)}
-        onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}
+        onChange={e => onChange(e.target.value === '' ? undefined : e.target.value === 'true')}
         className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-xs text-neutral-800 dark:text-neutral-200"
       >
         <option value="">{options.all}</option>

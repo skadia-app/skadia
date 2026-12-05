@@ -20,7 +20,16 @@ vi.mock('@/api/mapLayers', () => {
         updated_at: '',
       },
     ]),
-    createUserMapLayer: vi.fn().mockResolvedValue({ id: 2, name: 'Neu', url_template: 'x', default_opacity: 100, enabled: true, sort_order: 1, created_at: '', updated_at: '' }),
+    createUserMapLayer: vi.fn().mockResolvedValue({
+      id: 2,
+      name: 'Neu',
+      url_template: 'x',
+      default_opacity: 100,
+      enabled: true,
+      sort_order: 1,
+      created_at: '',
+      updated_at: '',
+    }),
     patchUserMapLayer: vi.fn().mockResolvedValue(undefined),
     deleteUserMapLayer: vi.fn().mockResolvedValue(undefined),
     bulkSortUserMapLayers: vi.fn().mockResolvedValue(undefined),
@@ -97,27 +106,26 @@ describe('useUserMapLayersMutations', () => {
   it('coalesces debounced optimistic update patches for slider bursts', async () => {
     vi.useFakeTimers()
     const { Wrapper, qc } = makeWrapper()
-    qc.setQueryData(['user-map-layers', 'anon'], [
-      {
-        id: 1,
-        name: 'Mein Layer',
-        role: 'overlay',
-        source_kind: 'raster_tiles',
-        url_template: 'https://t.example.org/{z}/{x}/{y}.png',
-        default_opacity: 80,
-        enabled: true,
-        sort_order: 0,
-        created_at: '',
-        updated_at: '',
-      },
-    ])
+    qc.setQueryData(
+      ['user-map-layers', 'anon'],
+      [
+        {
+          id: 1,
+          name: 'Mein Layer',
+          role: 'overlay',
+          source_kind: 'raster_tiles',
+          url_template: 'https://t.example.org/{z}/{x}/{y}.png',
+          default_opacity: 80,
+          enabled: true,
+          sort_order: 0,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+    )
     const { result } = renderHook(() => useUserMapLayersMutations(), { wrapper: Wrapper })
     const current = result.current as typeof result.current & {
-      updateOptimistic: (
-        id: number,
-        body: { default_opacity: number },
-        options: { debounceMs: number },
-      ) => void
+      updateOptimistic: (id: number, body: { default_opacity: number }, options: { debounceMs: number }) => void
     }
 
     act(() => {

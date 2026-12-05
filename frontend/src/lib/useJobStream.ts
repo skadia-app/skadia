@@ -23,11 +23,7 @@ function reconnectDelay() {
  * Note: Both init AND progress events are broadcast to follower tabs.
  * Followers receive enrichment progress updates in real-time via this path.
  */
-function handleEvent(
-  eventType: string,
-  data: any,
-  qc: ReturnType<typeof useQueryClient>,
-) {
+function handleEvent(eventType: string, data: any, qc: ReturnType<typeof useQueryClient>) {
   if (eventType === 'init') {
     // Backend omits pending_enrichments/unread_notifications on query failure —
     // in that case, keep the previous cached value instead of resetting to 0.
@@ -81,7 +77,7 @@ export function useJobStream(userId: string) {
   // Follower path: receive broadcast events from leader
   useEffect(() => {
     if (isLeader) return
-    return onMessage((payload) => {
+    return onMessage(payload => {
       const { event, data } = payload as BroadcastEvent
       handleEvent(event, data, qc)
     })
@@ -101,7 +97,7 @@ export function useJobStream(userId: string) {
       headers: { Authorization: `Bearer ${token}` },
       signal: ctrl.signal,
     })
-      .then(async (res) => {
+      .then(async res => {
         // Handle auth failure: refresh token and retry (up to MAX_AUTH_RETRIES)
         if (res.status === 401) {
           authRetriesRef.current++
@@ -167,8 +163,8 @@ export function useJobStream(userId: string) {
           connect()
         }, reconnectDelay())
       })
-  // Stability: qc is a singleton (QueryClient), broadcast is memoized with [tabId] (stable ref).
-  // Both have stable identity across renders, so connect is not recreated unnecessarily.
+    // Stability: qc is a singleton (QueryClient), broadcast is memoized with [tabId] (stable ref).
+    // Both have stable identity across renders, so connect is not recreated unnecessarily.
   }, [qc, broadcast])
 
   useEffect(() => {

@@ -18,11 +18,13 @@ describe('BestEffortBadges unit formatting', () => {
       <BestEffortBadges
         activityId="activity-1"
         bestEfforts={[]}
-        nearMisses={[{
-          category: 'power_20min',
-          sport_group: 'cycling',
-          diff_watts: 12345.6,
-        }]}
+        nearMisses={[
+          {
+            category: 'power_20min',
+            sport_group: 'cycling',
+            diff_watts: 12345.6,
+          },
+        ]}
       />,
     )
 

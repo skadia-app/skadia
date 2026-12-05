@@ -7,7 +7,13 @@
  * - null when no segment has a profile
  */
 import { describe, it, expect, vi } from 'vitest'
-import { bboxForProfileDistRange, buildFallbackProfileToCoordMap, buildProfileToCoordMap, hoverPointAtFraction, profileIdxAtDist } from '../profileToCoordMap'
+import {
+  bboxForProfileDistRange,
+  buildFallbackProfileToCoordMap,
+  buildProfileToCoordMap,
+  hoverPointAtFraction,
+  profileIdxAtDist,
+} from '../profileToCoordMap'
 import type { RouteSegment, RouteWaypoint } from '@/api/routes'
 
 function makeWaypoints(...ids: string[]): RouteWaypoint[] {
@@ -42,14 +48,21 @@ function makeSeg(
 describe('buildProfileToCoordMap', () => {
   it('returns null when no segment has a profile', () => {
     const wps = makeWaypoints('a', 'b')
-    const seg = makeSeg('a', 'b', 100, [[11, 47], [11.1, 47.1]])
+    const seg = makeSeg('a', 'b', 100, [
+      [11, 47],
+      [11.1, 47.1],
+    ])
     const result = buildProfileToCoordMap([seg], wps)
     expect(result).toBeNull()
   })
 
   it('single segment: maps every profile point to its coord index', () => {
     // 3 coords, 3 profile points — 1:1 mapping
-    const coords: [number, number][] = [[11, 47], [11.05, 47.05], [11.1, 47.1]]
+    const coords: [number, number][] = [
+      [11, 47],
+      [11.05, 47.05],
+      [11.1, 47.1],
+    ]
     const profile = [
       { dist_m: 0, ele_m: 100 },
       { dist_m: 50, ele_m: 110 },
@@ -73,7 +86,11 @@ describe('buildProfileToCoordMap', () => {
 
   it('buildProfileToCoordMap notes coord-index per profile-push, junction-dedup-aware', () => {
     // Seg1: 3 coords, 3 profile points (indices 0,1,2 in combined coords)
-    const coords1: [number, number][] = [[11, 47], [11.05, 47.05], [11.1, 47.1]]
+    const coords1: [number, number][] = [
+      [11, 47],
+      [11.05, 47.05],
+      [11.1, 47.1],
+    ]
     const profile1 = [
       { dist_m: 0, ele_m: 100 },
       { dist_m: 50, ele_m: 110 },
@@ -81,9 +98,13 @@ describe('buildProfileToCoordMap', () => {
     ]
     // Seg2: 3 coords (first is shared junction), 3 profile points
     // After junction-dedup: coords[0] of seg2 is dropped → combined coords 0..4 (5 total)
-    const coords2: [number, number][] = [[11.1, 47.1], [11.15, 47.15], [11.2, 47.2]]
+    const coords2: [number, number][] = [
+      [11.1, 47.1],
+      [11.15, 47.15],
+      [11.2, 47.2],
+    ]
     const profile2 = [
-      { dist_m: 0, ele_m: 120 },   // junction point — will be deduped in profile
+      { dist_m: 0, ele_m: 120 }, // junction point — will be deduped in profile
       { dist_m: 50, ele_m: 130 },
       { dist_m: 100, ele_m: 140 },
     ]
@@ -112,23 +133,38 @@ describe('buildProfileToCoordMap', () => {
     expect(result!.map[4]).toBe(4)
 
     // Profile distances: seg1 unchanged (0,50,100); seg2 offset by 100 (last dist_m of seg1)
-    expect(result!.profile[3].dist_m).toBe(150)   // 100 + 50
-    expect(result!.profile[4].dist_m).toBe(200)   // 100 + 100
+    expect(result!.profile[3].dist_m).toBe(150) // 100 + 50
+    expect(result!.profile[4].dist_m).toBe(200) // 100 + 100
   })
 
   it('distAccum advances correctly when middle segment has no profile (M5 coverage gap)', () => {
     // seg1: profile present (dist 0..100)
     // seg2: NO profile, distance_m=200 → distAccum advances by 200
     // seg3: profile present (dist 0..100) → starts at distAccum=200
-    const coords1: [number, number][] = [[11, 47], [11.1, 47.1]]
-    const coords2: [number, number][] = [[11.1, 47.1], [11.2, 47.2]]
-    const coords3: [number, number][] = [[11.2, 47.2], [11.3, 47.3]]
-    const profile1 = [{ dist_m: 0, ele_m: 100 }, { dist_m: 100, ele_m: 110 }]
-    const profile3 = [{ dist_m: 0, ele_m: 130 }, { dist_m: 100, ele_m: 140 }]
+    const coords1: [number, number][] = [
+      [11, 47],
+      [11.1, 47.1],
+    ]
+    const coords2: [number, number][] = [
+      [11.1, 47.1],
+      [11.2, 47.2],
+    ]
+    const coords3: [number, number][] = [
+      [11.2, 47.2],
+      [11.3, 47.3],
+    ]
+    const profile1 = [
+      { dist_m: 0, ele_m: 100 },
+      { dist_m: 100, ele_m: 110 },
+    ]
+    const profile3 = [
+      { dist_m: 0, ele_m: 130 },
+      { dist_m: 100, ele_m: 140 },
+    ]
 
     const wps = makeWaypoints('a', 'b', 'c', 'd')
     const seg1 = makeSeg('a', 'b', 100, coords1, profile1)
-    const seg2 = makeSeg('b', 'c', 200, coords2)            // no profile
+    const seg2 = makeSeg('b', 'c', 200, coords2) // no profile
     const seg3 = makeSeg('c', 'd', 100, coords3, profile3)
 
     const result = buildProfileToCoordMap([seg1, seg2, seg3], wps)
@@ -148,7 +184,11 @@ describe('buildProfileToCoordMap', () => {
   })
 
   it('null ele_m (DEM gap) is passed through without filtering', () => {
-    const coords: [number, number][] = [[11, 47], [11.05, 47.05], [11.1, 47.1]]
+    const coords: [number, number][] = [
+      [11, 47],
+      [11.05, 47.05],
+      [11.1, 47.1],
+    ]
     const profile = [
       { dist_m: 0, ele_m: null },
       { dist_m: 50, ele_m: null },
@@ -194,7 +234,12 @@ describe('brush zoom bbox lookup', () => {
       'a',
       'b',
       300,
-      [[11, 47], [11.4, 47.2], [11.2, 47.7], [11.8, 47.1]],
+      [
+        [11, 47],
+        [11.4, 47.2],
+        [11.2, 47.7],
+        [11.8, 47.1],
+      ],
       [
         { dist_m: 0, ele_m: 100 },
         { dist_m: 100, ele_m: 110 },
@@ -222,15 +267,31 @@ describe('brush zoom bbox lookup', () => {
       'a',
       'b',
       100,
-      [[11, 47], [11.3, 47.3], [11.6, 47.1]],
-      [{ dist_m: 0, ele_m: 100 }, { dist_m: 50, ele_m: 110 }, { dist_m: 100, ele_m: 120 }],
+      [
+        [11, 47],
+        [11.3, 47.3],
+        [11.6, 47.1],
+      ],
+      [
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 50, ele_m: 110 },
+        { dist_m: 100, ele_m: 120 },
+      ],
     )
     const seg2 = makeSeg(
       'b',
       'c',
       120,
-      [[11.6, 47.1], [11.9, 47.6], [12.2, 47.4]],
-      [{ dist_m: 0, ele_m: 120 }, { dist_m: 60, ele_m: 130 }, { dist_m: 120, ele_m: 140 }],
+      [
+        [11.6, 47.1],
+        [11.9, 47.6],
+        [12.2, 47.4],
+      ],
+      [
+        { dist_m: 0, ele_m: 120 },
+        { dist_m: 60, ele_m: 130 },
+        { dist_m: 120, ele_m: 140 },
+      ],
     )
     const result = buildProfileToCoordMap([seg1, seg2], wps)
     expect(result).not.toBeNull()
@@ -248,8 +309,16 @@ describe('hover sync lookup', () => {
       'a',
       'b',
       100,
-      [[11, 47], [11.05, 47.05], [11.1, 47.1]],
-      [{ dist_m: 0, ele_m: 100 }, { dist_m: 50, ele_m: 110 }, { dist_m: 100, ele_m: 120 }],
+      [
+        [11, 47],
+        [11.05, 47.05],
+        [11.1, 47.1],
+      ],
+      [
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 50, ele_m: 110 },
+        { dist_m: 100, ele_m: 120 },
+      ],
     )
     const result = buildProfileToCoordMap([seg], wps)
     expect(result).not.toBeNull()
@@ -271,15 +340,31 @@ describe('hover sync lookup', () => {
       'a',
       'b',
       100,
-      [[11, 47], [11.05, 47.05], [11.1, 47.1]],
-      [{ dist_m: 0, ele_m: 100 }, { dist_m: 50, ele_m: 110 }, { dist_m: 100, ele_m: 120 }],
+      [
+        [11, 47],
+        [11.05, 47.05],
+        [11.1, 47.1],
+      ],
+      [
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 50, ele_m: 110 },
+        { dist_m: 100, ele_m: 120 },
+      ],
     )
     const seg2 = makeSeg(
       'b',
       'c',
       100,
-      [[11.1, 47.1], [11.15, 47.15], [11.2, 47.2]],
-      [{ dist_m: 0, ele_m: 120 }, { dist_m: 50, ele_m: 130 }, { dist_m: 100, ele_m: 140 }],
+      [
+        [11.1, 47.1],
+        [11.15, 47.15],
+        [11.2, 47.2],
+      ],
+      [
+        { dist_m: 0, ele_m: 120 },
+        { dist_m: 50, ele_m: 130 },
+        { dist_m: 100, ele_m: 140 },
+      ],
     )
     const result = buildProfileToCoordMap([seg1, seg2], wps)
     expect(result).not.toBeNull()
@@ -319,15 +404,31 @@ describe('profileIdxAtDist', () => {
       'a',
       'b',
       100,
-      [[11, 47], [11.05, 47.05], [11.1, 47.1]],
-      [{ dist_m: 0, ele_m: 100 }, { dist_m: 50, ele_m: 110 }, { dist_m: 100, ele_m: 120 }],
+      [
+        [11, 47],
+        [11.05, 47.05],
+        [11.1, 47.1],
+      ],
+      [
+        { dist_m: 0, ele_m: 100 },
+        { dist_m: 50, ele_m: 110 },
+        { dist_m: 100, ele_m: 120 },
+      ],
     )
     const seg2 = makeSeg(
       'b',
       'c',
       100,
-      [[11.1, 47.1], [11.15, 47.15], [11.2, 47.2]],
-      [{ dist_m: 0, ele_m: 120 }, { dist_m: 50, ele_m: 130 }, { dist_m: 100, ele_m: 140 }],
+      [
+        [11.1, 47.1],
+        [11.15, 47.15],
+        [11.2, 47.2],
+      ],
+      [
+        { dist_m: 0, ele_m: 120 },
+        { dist_m: 50, ele_m: 130 },
+        { dist_m: 100, ele_m: 140 },
+      ],
     )
     const result = buildProfileToCoordMap([seg1, seg2], wps)
 

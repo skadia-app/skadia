@@ -70,8 +70,8 @@ import { makeFakeRouteStats } from '@/test-utils/routeFixtures'
 // Minimal RouteElevationPoint array — enough for buildProfile to produce ≥2 valid pts.
 // dist_m is cumulative (0 → totalDistanceM). elevation uses ele_m field.
 const FAKE_PROFILE = [
-  { dist_m: 0,     ele_m: 500 },
-  { dist_m: 5850,  ele_m: 510 },
+  { dist_m: 0, ele_m: 500 },
+  { dist_m: 5850, ele_m: 510 },
   { dist_m: 11700, ele_m: 500 },
 ]
 
@@ -105,13 +105,11 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={routeStatsA}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     // Route A: K?-Chip must be present
-    expect(
-      screen.getByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i })).toBeInTheDocument()
 
     // Switch to Route B: no vf_unknown_ranges
     const routeStatsB = makeFakeRouteStats({
@@ -125,12 +123,12 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={routeStatsB}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     // Route B: K?-Chip must be gone
     expect(
-      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i })
+      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i }),
     ).not.toBeInTheDocument()
   })
 
@@ -146,11 +144,11 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={routeStats}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     expect(
-      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i })
+      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i }),
     ).not.toBeInTheDocument()
   })
 
@@ -162,11 +160,11 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     expect(
-      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i })
+      screen.queryByRole('status', { name: /Klettersteig ohne bestätigte Schwierigkeit/i }),
     ).not.toBeInTheDocument()
   })
 
@@ -186,7 +184,7 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={routeStats}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     // Forest label (42%) should render — use getAllByText to allow multiple matches
@@ -205,7 +203,7 @@ describe('RouteProfileChart — K?-Chip-Reset (LF-#11, V6-Retrofit)', () => {
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     // No forest/protected/summits chips — the stats section should not render those labels
@@ -225,7 +223,7 @@ describe('RouteProfileChart — route unit display', () => {
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
 
     const option = chartMockState.optionFactory?.() as {
@@ -246,8 +244,8 @@ describe('RouteProfileChart — route unit display', () => {
 describe('buildProfile — null ele_m preserved as transparent gap', () => {
   it('TestBuildProfile_PreservesNullEleM_AsGap: null points kept in output with ele_m=null', () => {
     const raw: RouteElevationPoint[] = [
-      { dist_m: 0,    ele_m: 500 },
-      { dist_m: 3000, ele_m: null },  // DEM coverage gap
+      { dist_m: 0, ele_m: 500 },
+      { dist_m: 3000, ele_m: null }, // DEM coverage gap
       { dist_m: 6000, ele_m: 550 },
     ]
     const result = buildProfile(raw, [])
@@ -265,23 +263,23 @@ describe('buildProfile — null ele_m preserved as transparent gap', () => {
 
   it('TestBuildProfile_PreservesNullEleM_AsGap: indices are preserved so ECharts series data has null at correct index', () => {
     const raw: RouteElevationPoint[] = [
-      { dist_m: 0,     ele_m: 400 },
-      { dist_m: 5000,  ele_m: null },
+      { dist_m: 0, ele_m: 400 },
+      { dist_m: 5000, ele_m: null },
       { dist_m: 10000, ele_m: 420 },
     ]
     const result = buildProfile(raw, [])
     // Verify null is at index 1, not shifted or dropped
     const elevationSeries = result.map(p => p.elevation)
     expect(elevationSeries[0]).toBe(400)
-    expect(elevationSeries[1]).toBeNull()  // ECharts renders this as gap, not 0
+    expect(elevationSeries[1]).toBeNull() // ECharts renders this as gap, not 0
     expect(elevationSeries[2]).toBe(420)
   })
 
   it('returns empty when fewer than 2 non-null points', () => {
     const raw: RouteElevationPoint[] = [
-      { dist_m: 0,    ele_m: null },
+      { dist_m: 0, ele_m: null },
       { dist_m: 3000, ele_m: null },
-      { dist_m: 6000, ele_m: 500 },  // only 1 non-null — not renderable
+      { dist_m: 6000, ele_m: 500 }, // only 1 non-null — not renderable
     ]
     expect(buildProfile(raw, [])).toHaveLength(0)
   })
@@ -344,7 +342,7 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
   it('TestRouteProfileChart_RendersNullAsGap: chart renders (not placeholder) with partial null profile', () => {
     // Profile with a null gap in the middle — but ≥2 non-null points → chart renders.
     const profileWithGap: RouteElevationPoint[] = [
-      { dist_m: 0,    ele_m: 500 },
+      { dist_m: 0, ele_m: 500 },
       { dist_m: 3000, ele_m: null },
       { dist_m: 6000, ele_m: 550 },
     ]
@@ -355,7 +353,7 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
     // Chart renders — placeholder "nicht verfügbar" must NOT appear
     expect(screen.queryByText(/nicht verfügbar/i)).not.toBeInTheDocument()
@@ -363,7 +361,7 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
 
   it('shows placeholder when all ele_m are null (no renderable data)', () => {
     const allNullProfile: RouteElevationPoint[] = [
-      { dist_m: 0,    ele_m: null },
+      { dist_m: 0, ele_m: null },
       { dist_m: 5000, ele_m: null },
     ]
     render(
@@ -373,7 +371,7 @@ describe('RouteProfileChart — null ele_m gap rendering (Spec §6 Class A)', ()
         routeStats={null}
         scalePin={null}
         onTogglePin={() => {}}
-      />
+      />,
     )
     // No renderable points → placeholder
     expect(screen.getByText(/nicht verfügbar/i)).toBeInTheDocument()
