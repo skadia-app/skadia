@@ -34,6 +34,7 @@ import { triggerNativeDownload } from '@/api/client'
 import { fmtDateTime, parseUserAgent } from '@/lib/format'
 import type { UnitSystem } from '@/lib/units'
 import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import CountryFlag from '@/components/CountryFlag'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import ApiKeysSection from './ApiKeysSection'
 
@@ -173,9 +174,7 @@ function PreferencesSection() {
                     : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800',
                 ].join(' ')}
               >
-                <span aria-hidden="true" className="text-lg leading-none">
-                  {option.flag}
-                </span>
+                <CountryFlag code={option.flagCountryCode} decorative className="text-lg shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{option.nativeLabel}</span>
                 {selected && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
               </button>

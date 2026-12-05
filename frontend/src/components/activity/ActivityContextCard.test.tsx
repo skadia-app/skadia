@@ -115,7 +115,8 @@ describe('ActivityContextCard', () => {
 
     expect(screen.getByText('Autogruppierung')).toBeInTheDocument()
     expect(screen.getByText('Monte Tamaro')).toBeInTheDocument()
-    expect(screen.getByText('🇨🇭 🇮🇹')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Schweiz' }).getAttribute('src')?.toLowerCase()).toContain('/ch.svg')
+    expect(screen.getByRole('img', { name: 'Italien' }).getAttribute('src')?.toLowerCase()).toContain('/it.svg')
     expect(screen.getByText('Gerät')).toBeInTheDocument()
     expect(screen.getByText('Garmin Instinct 2X')).toBeInTheDocument()
     expect(screen.getByText('Aufzeichnung')).toBeInTheDocument()

@@ -7,15 +7,15 @@ export interface LanguageOption {
   locale: string
   label: string
   nativeLabel: string
-  flag: string
+  flagCountryCode: string
 }
 
 export const LANGUAGE_OPTIONS: LanguageOption[] = [
-  { code: 'de', locale: 'de-DE', label: 'German', nativeLabel: 'Deutsch', flag: '🇩🇪' },
-  { code: 'en', locale: 'en-US', label: 'English', nativeLabel: 'English', flag: '🇺🇸' },
-  { code: 'fr', locale: 'fr-FR', label: 'French', nativeLabel: 'Français', flag: '🇫🇷' },
-  { code: 'it', locale: 'it-IT', label: 'Italian', nativeLabel: 'Italiano', flag: '🇮🇹' },
-  { code: 'es', locale: 'es-ES', label: 'Spanish', nativeLabel: 'Español', flag: '🇪🇸' },
+  { code: 'de', locale: 'de-DE', label: 'German', nativeLabel: 'Deutsch', flagCountryCode: 'DE' },
+  { code: 'en', locale: 'en-US', label: 'English', nativeLabel: 'English', flagCountryCode: 'US' },
+  { code: 'fr', locale: 'fr-FR', label: 'French', nativeLabel: 'Français', flagCountryCode: 'FR' },
+  { code: 'it', locale: 'it-IT', label: 'Italian', nativeLabel: 'Italiano', flagCountryCode: 'IT' },
+  { code: 'es', locale: 'es-ES', label: 'Spanish', nativeLabel: 'Español', flagCountryCode: 'ES' },
 ]
 
 export function isSupportedLanguage(value: string): value is SupportedLanguage {

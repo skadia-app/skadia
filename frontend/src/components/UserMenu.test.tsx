@@ -73,7 +73,8 @@ describe('UserMenu language selector', () => {
     const germanButton = screen.getByRole('button', { name: 'Deutsch, German' })
     const englishButton = screen.getByRole('button', { name: 'English' })
 
-    expect(germanButton.textContent).toContain('🇩🇪')
+    expect(germanButton.querySelector('img')?.getAttribute('src')?.toLowerCase()).toContain('/de.svg')
+    expect(englishButton.querySelector('img')?.getAttribute('src')?.toLowerCase()).toContain('/us.svg')
     expect(germanButton).toHaveAttribute('aria-pressed', 'true')
     expect(englishButton).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByRole('button', { name: /🇩🇪/ })).not.toBeInTheDocument()

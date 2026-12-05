@@ -7,6 +7,7 @@ import { useUser } from '@/providers/UserProvider'
 import { logout } from '@/api/auth'
 import { clearToken } from '@/lib/auth'
 import { cn } from '@/lib/utils'
+import CountryFlag from '@/components/CountryFlag'
 import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 
 function getUserInitial(displayName?: string, username?: string): string {
@@ -74,12 +75,11 @@ export default function UserMenu() {
         className="relative flex items-center justify-center w-8 h-8 rounded-full bg-accent-DEFAULT text-white text-sm font-semibold select-none hover:opacity-90 cursor-pointer transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-2"
       >
         {initial}
-        <span
-          aria-hidden="true"
-          className="absolute -right-1 -bottom-1 text-xs leading-none bg-white dark:bg-neutral-900 rounded-full ring-1 ring-white dark:ring-neutral-900"
-        >
-          {LANGUAGE_OPTIONS.find(option => option.code === locale)?.flag}
-        </span>
+        <CountryFlag
+          code={LANGUAGE_OPTIONS.find(option => option.code === locale)?.flagCountryCode}
+          decorative
+          className="absolute -right-1 -bottom-1 text-xs bg-white dark:bg-neutral-900 rounded-full ring-1 ring-white dark:ring-neutral-900"
+        />
       </button>
 
       {open && (
@@ -114,9 +114,7 @@ export default function UserMenu() {
                         : 'text-neutral-700 dark:text-neutral-300',
                     )}
                   >
-                    <span aria-hidden="true" className="text-base leading-none">
-                      {option.flag}
-                    </span>
+                    <CountryFlag code={option.flagCountryCode} decorative className="text-base shrink-0" />
                     <span className="flex-1">{option.nativeLabel}</span>
                     {selected && <Check className="w-4 h-4 text-accent-DEFAULT" aria-hidden="true" />}
                   </button>

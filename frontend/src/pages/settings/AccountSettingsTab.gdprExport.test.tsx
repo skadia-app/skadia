@@ -166,7 +166,9 @@ describe('AccountSettingsTab preferences', () => {
   it('persists the selected language from account preferences', async () => {
     renderSettings()
 
-    await userEvent.click(await screen.findByRole('button', { name: /English/ }))
+    const englishButton = await screen.findByRole('button', { name: /English/ })
+    expect(englishButton.querySelector('img')?.getAttribute('src')?.toLowerCase()).toContain('/us.svg')
+    await userEvent.click(englishButton)
 
     await waitFor(() => {
       expect(apiMock.setLocale).toHaveBeenCalledWith('en')
