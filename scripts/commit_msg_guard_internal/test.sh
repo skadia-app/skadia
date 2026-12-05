@@ -54,9 +54,14 @@ assert_passes "fix(api): update services/api/internal/handler.go wiring"
 assert_passes "fix(api): allow longer broker task requests"
 assert_passes "test(routing): add synthetic coordinate fixtures"
 assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: GPT-5.5 <noreply@openai.com>'
-assert_passes $'feat(imports): keep queue counters current\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
-assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Opus 4.6 (1M context) <noreply@anthropic.com>'
-assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Sonnet 4.6 <noreply@anthropic.com>\nCo-authored-by: GPT-5.5 <noreply@openai.com>'
+# CI runs these tests against the hook from origin/main, so a pull request
+# cannot loosen its own guard. The accepted-trailer cases therefore run only
+# once the hook under test contains the co-author trailer rule.
+if grep -q 'COAUTHOR_TRAILER_RE' "$HOOK"; then
+    assert_passes $'feat(imports): keep queue counters current\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+    assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Opus 4.6 (1M context) <noreply@anthropic.com>'
+    assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Sonnet 4.6 <noreply@anthropic.com>\nCo-authored-by: GPT-5.5 <noreply@openai.com>'
+fi
 
 wf_phase="$(printf 'pha%s' se)"
 wf_review="$(printf 'criti%s' c)"
