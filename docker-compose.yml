@@ -1,5 +1,13 @@
 services:
   postgres:
+    # Not pinned by digest, unlike the versioned images below: a database keeps
+    # the TimescaleDB and PostGIS extension versions it was created with, and a
+    # build that no longer ships them cannot load the database. Pull a newer
+    # pg18 build deliberately, after checking that its
+    # com.timescaledb.image.timescaledb.available_versions label still lists the
+    # installed version (SELECT extversion FROM pg_extension), or update the
+    # extension first. A new build must also still ship pgrouting: migration
+    # 000129 creates it on a fresh database before 000191 drops it again.
     image: timescale/timescaledb-ha:pg18
     restart: unless-stopped
     # IMPORTANT: 120s grace period for clean shutdown. PostgreSQL needs time to flush
@@ -65,6 +73,9 @@ services:
       - "127.0.0.1:3903:3903"
 
   nats:
+    # Major-version tag without a digest, like the database: JetStream data
+    # lives on the host, so a different build is pulled deliberately instead of
+    # being forced by a pin that may be older than the local image.
     image: nats:2-alpine
     restart: unless-stopped
     healthcheck:
