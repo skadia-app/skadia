@@ -1,0 +1,10 @@
+# Lint and format settings for the ML service. CI runs `ruff check .` and
+# `ruff format --check .` from services/ml/.
+target-version = "py313"
+line-length = 120
+
+[lint]
+# Baseline: pyflakes, the error-class pycodestyle rules, bugbear, import
+# sorting and pyupgrade. Tighten by adding rule groups here once the code
+# is clean for them.
+select = ["E4", "E7", "E9", "F", "B", "I", "UP"]

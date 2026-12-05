@@ -3,10 +3,10 @@
 Detects significant changes in HR, HRV, CTL time series.
 Results stored in analytics_cache as JSONB.
 """
+import json
 import logging
 from datetime import date, timedelta
 from uuid import UUID
-import json
 
 import numpy as np
 import ruptures as rpt

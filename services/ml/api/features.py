@@ -1,9 +1,9 @@
 """FastAPI endpoints for feature engineering and analytics."""
+from datetime import date
+from uuid import UUID
+
 from fastapi import APIRouter
 from pydantic import BaseModel
-from uuid import UUID
-from datetime import date
-
 
 router = APIRouter(prefix="/ml/features", tags=["features"])
 

@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import os
 import uuid
+
+import asyncpg
 import pytest
 import pytest_asyncio
-import asyncpg
 
 
 def _dsn() -> str | None:

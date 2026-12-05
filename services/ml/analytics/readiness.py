@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -807,7 +807,7 @@ def _refused_envelope(
     return {
         "score": None,
         "level": None,
-        "computed_at": (now_utc or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z"),
+        "computed_at": (now_utc or datetime.now(UTC)).isoformat().replace("+00:00", "Z"),
         "data_window_end": data_window_end,
         "preferences_version": preferences_version,
         "confidence": None,
@@ -850,8 +850,8 @@ async def _read_pref(conn, user_id: str) -> tuple[str | None, str | None]:
     upd = row["updated_at"]
     if isinstance(upd, datetime):
         if upd.tzinfo is None:
-            upd = upd.replace(tzinfo=timezone.utc)
-        upd_iso = upd.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            upd = upd.replace(tzinfo=UTC)
+        upd_iso = upd.astimezone(UTC).isoformat().replace("+00:00", "Z")
     else:
         upd_iso = str(upd) if upd is not None else None
     return pref, upd_iso
@@ -868,7 +868,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
     user_tz = await _load_user_timezone(conn, user_id)
     # Single Python-side timestamp used for both the JSON envelope and the
     # cache-row's `computed_at` column (R1-#20). Avoids JSON/DB time drift.
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     today_iso = now_utc.astimezone(ZoneInfo(user_tz)).date().isoformat()
 
     # 1. Pref + version snapshot
@@ -1092,7 +1092,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
                 # Skip the _load_user_timezone DB round-trip: already_running is a
                 # hot-path (lock contention) and the envelope is refused anyway, so
                 # UTC is accurate enough for data_window_end here.
-                _ar_now = datetime.now(timezone.utc)
+                _ar_now = datetime.now(UTC)
                 _ar_today = _ar_now.date().isoformat()
                 _ar_envelope = _refused_envelope(
                     refusal_reason="already_running",
@@ -1140,7 +1140,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
             _exc_tz = await _load_user_timezone(conn, user_id)
         except Exception:
             _exc_tz = "UTC"
-        exc_now_utc = datetime.now(timezone.utc)
+        exc_now_utc = datetime.now(UTC)
         today_iso = exc_now_utc.astimezone(ZoneInfo(_exc_tz)).date().isoformat()
         refused = _refused_envelope(
             refusal_reason="service_unavailable",

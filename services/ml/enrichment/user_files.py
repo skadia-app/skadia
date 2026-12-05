@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from typing import Optional
 
 import aioboto3
 
@@ -33,7 +32,7 @@ def s3_bucket_for_file_type(file_type: str) -> str:
     return default_bucket
 
 
-def read_limited_file(path: Path, max_bytes: int) -> Optional[bytes]:
+def read_limited_file(path: Path, max_bytes: int) -> bytes | None:
     with path.open("rb") as f:
         data = f.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -42,7 +41,7 @@ def read_limited_file(path: Path, max_bytes: int) -> Optional[bytes]:
     return data
 
 
-async def download_s3_user_file(s3_bucket: str, s3_key: str, *, max_bytes: int, label: str) -> Optional[bytes]:
+async def download_s3_user_file(s3_bucket: str, s3_key: str, *, max_bytes: int, label: str) -> bytes | None:
     try:
         session = aioboto3.Session()
         async with session.client("s3", **s3_client_kwargs()) as s3:
@@ -84,7 +83,7 @@ async def download_user_file(
     size_bytes: int | None = None,
     max_bytes: int,
     label: str,
-) -> Optional[bytes]:
+) -> bytes | None:
     storage_backend = (storage_backend or "").strip()
     storage_path = (storage_path or "").strip()
     if not storage_backend or not storage_path:

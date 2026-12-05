@@ -106,8 +106,8 @@ except Exception:  # noqa: BLE001
     sys.modules.setdefault("enrichment", enr)
     sys.modules["enrichment.document_vlm"] = doc_vlm
 
-import nats_consumer  # noqa: E402
 import analytics.readiness as readiness_mod  # noqa: E402
+import nats_consumer  # noqa: E402
 from tests.conftest import seed_user  # noqa: E402
 
 DOC_ID = "11111111-1111-1111-1111-111111111111"

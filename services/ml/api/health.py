@@ -1,7 +1,8 @@
 """Health and model status endpoints."""
-from fastapi import APIRouter
-import platform
 import os
+import platform
+
+from fastapi import APIRouter
 
 router = APIRouter(prefix="/ml", tags=["health"])
 

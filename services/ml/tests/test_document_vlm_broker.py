@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import subprocess
-
-import pytest
-
 import sys
 import types
 
+import pytest
+
 sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
-from enrichment import document_vlm
+from enrichment import document_vlm  # noqa: E402
 
 
 @pytest.mark.asyncio

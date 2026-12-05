@@ -1,5 +1,6 @@
-import asyncpg
 import os
+
+import asyncpg
 
 _pool: asyncpg.Pool | None = None
 _readonly_pool: asyncpg.Pool | None = None

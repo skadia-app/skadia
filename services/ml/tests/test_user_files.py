@@ -5,7 +5,7 @@ import pytest
 
 sys.modules.setdefault("aioboto3", types.ModuleType("aioboto3"))
 
-from enrichment import user_files
+from enrichment import user_files  # noqa: E402
 
 
 @pytest.mark.asyncio

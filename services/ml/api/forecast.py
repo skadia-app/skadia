@@ -6,7 +6,6 @@ like CTL, ATL, HRV, resting HR from pmc_daily and health tables.
 import asyncio
 import logging
 from datetime import date, timedelta
-from typing import Optional
 from uuid import UUID
 
 import numpy as np
@@ -50,7 +49,7 @@ class ForecastResponse(BaseModel):
     model: str
     history_days: int
     forecast: list[dict]
-    trend: Optional[str] = None
+    trend: str | None = None
 
 
 class AnomalyResponse(BaseModel):
