@@ -16,10 +16,7 @@ class RetryableStorageReadError(RuntimeError):
 
 def local_storage_base_path() -> str:
     return (
-        os.getenv("ML_SHADOWFS_BASE_PATH")
-        or os.getenv("LIBRARY_BASE_PATH")
-        or os.getenv("SHADOW_FS_BASE_PATH")
-        or ""
+        os.getenv("ML_SHADOWFS_BASE_PATH") or os.getenv("LIBRARY_BASE_PATH") or os.getenv("SHADOW_FS_BASE_PATH") or ""
     )
 
 

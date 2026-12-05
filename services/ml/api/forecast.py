@@ -3,6 +3,7 @@
 Supports forecasting and anomaly detection on time-series metrics
 like CTL, ATL, HRV, resting HR from pmc_daily and health tables.
 """
+
 import asyncio
 import logging
 from datetime import date, timedelta
@@ -62,11 +63,14 @@ class AnomalyResponse(BaseModel):
 async def _fetch_metric(user_id: UUID, metric: str, limit_days: int) -> tuple[list[str], np.ndarray]:
     """Fetch time-series data for a metric from the database."""
     from main import app
+
     pool = app.state.db_pool
 
     source = METRIC_SOURCES.get(metric)
     if not source:
-        raise HTTPException(status_code=400, detail=f"Unknown metric: {metric}. Available: {list(METRIC_SOURCES.keys())}")
+        raise HTTPException(
+            status_code=400, detail=f"Unknown metric: {metric}. Available: {list(METRIC_SOURCES.keys())}"
+        )
 
     table, column, date_col = source
 
@@ -109,8 +113,7 @@ async def predict(req: ForecastRequest):
 
     if len(values) < min_points:
         raise HTTPException(
-            status_code=422,
-            detail=f"Insufficient data: {len(values)} points, need {min_points}+ for {req.model}"
+            status_code=422, detail=f"Insufficient data: {len(values)} points, need {min_points}+ for {req.model}"
         )
 
     if req.model == "chronos":
@@ -149,12 +152,14 @@ async def predict(req: ForecastRequest):
 async def _predict_chronos(values: np.ndarray, horizon: int) -> np.ndarray:
     """Forecast using Chronos-2."""
     from models.tsfm import get_chronos
+
     pipeline = await get_chronos()
     if pipeline is None:
         raise HTTPException(status_code=501, detail="Chronos-2 model not available")
 
     def _run():
         import torch
+
         context = torch.tensor(values, dtype=torch.float32)
         forecast = pipeline.predict(context, prediction_length=horizon)
         # forecast shape: (1, num_samples, horizon) — take median
@@ -166,6 +171,7 @@ async def _predict_chronos(values: np.ndarray, horizon: int) -> np.ndarray:
 async def _predict_ttm(values: np.ndarray, horizon: int) -> np.ndarray:
     """Forecast using TTM R2."""
     from models.tsfm import get_ttm
+
     model = await get_ttm()
     if model is None:
         raise HTTPException(status_code=501, detail="TTM model not available")
@@ -181,12 +187,13 @@ async def _predict_ttm(values: np.ndarray, horizon: int) -> np.ndarray:
 
     def _run():
         import torch
+
         tensor = torch.tensor(values, dtype=torch.float32).reshape(1, 512, 1)
         with torch.no_grad():
             out = model(tensor)
         # TTM outputs 96 steps; truncate to requested horizon
         prediction = out.prediction_outputs.squeeze().numpy()
-        return prediction[:min(horizon, len(prediction))]
+        return prediction[: min(horizon, len(prediction))]
 
     return await asyncio.to_thread(_run)
 
@@ -195,6 +202,7 @@ async def _predict_ttm(values: np.ndarray, horizon: int) -> np.ndarray:
 async def detect_anomalies(req: AnomalyRequest):
     """Detect anomalies in a time-series metric using TSPulse R1."""
     from models.tsfm import get_tspulse
+
     model = await get_tspulse()
     if model is None:
         raise HTTPException(status_code=501, detail="TSPulse model not available")
@@ -203,8 +211,7 @@ async def detect_anomalies(req: AnomalyRequest):
 
     if len(values) < MIN_POINTS_TSPULSE:
         raise HTTPException(
-            status_code=422,
-            detail=f"Insufficient data: {len(values)} points, need {MIN_POINTS_TSPULSE}+ for TSPulse"
+            status_code=422, detail=f"Insufficient data: {len(values)} points, need {MIN_POINTS_TSPULSE}+ for TSPulse"
         )
 
     import torch
@@ -216,9 +223,7 @@ async def detect_anomalies(req: AnomalyRequest):
 
     for start in range(0, len(values) - window_size + 1, window_size // 2):
         end = start + window_size
-        window = torch.tensor(
-            values[start:end], dtype=torch.float32
-        ).unsqueeze(0).unsqueeze(-1)  # (1, 512, 1)
+        window = torch.tensor(values[start:end], dtype=torch.float32).unsqueeze(0).unsqueeze(-1)  # (1, 512, 1)
 
         with torch.no_grad():
             out = model(window)
@@ -238,12 +243,14 @@ async def detect_anomalies(req: AnomalyRequest):
     anomalies = []
     for i in range(len(values)):
         if anomaly_scores[i] > threshold:
-            anomalies.append({
-                "date": dates[i],
-                "value": round(float(values[i]), 2),
-                "score": round(float(anomaly_scores[i]), 4),
-                "threshold": round(float(threshold), 4),
-            })
+            anomalies.append(
+                {
+                    "date": dates[i],
+                    "value": round(float(values[i]), 2),
+                    "score": round(float(anomaly_scores[i]), 4),
+                    "threshold": round(float(threshold), 4),
+                }
+            )
 
     return AnomalyResponse(
         metric=req.metric,
@@ -257,6 +264,7 @@ async def detect_anomalies(req: AnomalyRequest):
 async def list_models():
     """List available TSFM models and their status."""
     from models.tsfm import available_models
+
     models = available_models()
     models["tspulse"]["min_points"] = MIN_POINTS_TSPULSE
     models["ttm"]["min_points"] = MIN_POINTS_TTM

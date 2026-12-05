@@ -145,11 +145,15 @@ def test_storage_readiness_ignores_stale_s3_when_active_backend_is_local(monkeyp
 
 
 def test_storage_readiness_degraded_ignores_disabled_backends():
-    assert not config.storage_readiness_degraded({
-        "local": {"status": "disabled"},
-        "s3": {"status": "disabled"},
-    })
-    assert config.storage_readiness_degraded({
-        "local": {"status": "disabled"},
-        "s3": {"status": "degraded", "error": "probe_failed"},
-    })
+    assert not config.storage_readiness_degraded(
+        {
+            "local": {"status": "disabled"},
+            "s3": {"status": "disabled"},
+        }
+    )
+    assert config.storage_readiness_degraded(
+        {
+            "local": {"status": "disabled"},
+            "s3": {"status": "degraded", "error": "probe_failed"},
+        }
+    )

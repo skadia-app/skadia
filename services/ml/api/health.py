@@ -1,4 +1,5 @@
 """Health and model status endpoints."""
+
 import os
 import platform
 
@@ -12,6 +13,7 @@ async def list_models():
     """Aggregate model status: LLM availability + TSFM models."""
     try:
         from config import get_llm_role_statuses
+
         llm_roles = await get_llm_role_statuses()
     except Exception:
         llm_roles = {}
@@ -19,6 +21,7 @@ async def list_models():
     tsfm_status = {}
     try:
         from models.tsfm import available_models
+
         tsfm_status = available_models()
     except Exception:
         # TSFM status is optional; return empty dict if TSFM dependencies are unavailable.
@@ -35,6 +38,7 @@ async def list_models():
 def _detect_gpu() -> dict:
     try:
         import torch
+
         if torch.cuda.is_available():
             backend = "rocm" if getattr(torch.version, "hip", None) else "cuda"
             return {"type": backend, "name": torch.cuda.get_device_name(0)}

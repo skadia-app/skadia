@@ -3,6 +3,7 @@
 Models are downloaded on first use from HuggingFace.
 Cached in /data/models/ volume.
 """
+
 import asyncio
 import logging
 import os
@@ -28,6 +29,7 @@ async def get_tspulse():
         if _tspulse is None:
             try:
                 from tsfm_public.models.tspulse import TSPulseForReconstruction
+
                 _tspulse = TSPulseForReconstruction.from_pretrained(
                     "ibm-granite/granite-timeseries-tspulse-r1",
                     revision="main",
@@ -48,6 +50,7 @@ async def get_ttm():
         if _ttm is None:
             try:
                 from tsfm_public.models.tinytimemixer import TinyTimeMixerForPrediction
+
                 _ttm = TinyTimeMixerForPrediction.from_pretrained(
                     "ibm-granite/granite-timeseries-ttm-r2",
                     prediction_filter_length=96,
@@ -68,6 +71,7 @@ async def get_chronos():
         if _chronos is None:
             try:
                 from chronos import ChronosPipeline
+
                 _chronos = ChronosPipeline.from_pretrained(
                     "amazon/chronos-t5-small",
                     cache_dir=MODEL_CACHE_DIR,
