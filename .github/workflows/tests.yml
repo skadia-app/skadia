@@ -225,11 +225,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read the Python version of the ML image
+        id: python
+        # The tests run on the Python version of the ML image, so an update
+        # of its base image is tested on the version it switches to.
+        run: |
+          version="$(sed -nE 's/^FROM python:([0-9]+[.][0-9]+([.][0-9]+)?)([^0-9.].*)?$/\1/p' services/ml/Dockerfile | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error file=services/ml/Dockerfile::No python:X.Y base image found."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python
         # actions/setup-python v7.1.0 - pinned by SHA.
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: "3.13"
+          python-version: ${{ steps.python.outputs.version }}
           cache: pip
           cache-dependency-path: |
             services/ml/requirements.txt
