@@ -66,6 +66,7 @@ export default function EnrichmentStatusSection({
       queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['geo-tags', activityId] })
+      queryClient.invalidateQueries({ queryKey: ['summit-tile-version'] })
       queryClient.invalidateQueries({ queryKey: ['activity-stops', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-track-summary', activityId] })
       queryClient.invalidateQueries({ queryKey: ['activity-climbs', activityId] })

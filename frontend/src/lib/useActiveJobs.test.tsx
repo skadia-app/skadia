@@ -92,6 +92,24 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['activities'] })
   })
 
+  it('invalidates the summit tile version when enrichment or imports change summit visits', async () => {
+    for (const jobType of [
+      'activity_recompute',
+      'activity_recompute_all',
+      'backfill_activity_enrichments',
+      'data_import_enrichment',
+      'data_import',
+      'garmin_import',
+    ]) {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType, entity_id: 'activity-1' }))
+
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['summit-tile-version'] })
+    }
+  })
+
   it('invalidates the latest data export lookup after GDPR exports finish', async () => {
     const queryClient = new QueryClient()
     const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')

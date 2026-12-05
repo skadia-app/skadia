@@ -39,6 +39,11 @@ export async function fetchSummitCollection(filter?: SummitCollectionFilter): Pr
   return apiClient<SummitVisit[]>(`/summits/collection${qs ? '?' + qs : ''}`)
 }
 
+export async function fetchSummitTileVersion(): Promise<string> {
+  const res = await apiClient<{ version: string }>('/summits/tile-version')
+  return res.version
+}
+
 export async function fetchSummitActivities(osmId: number | null, name: string): Promise<SummitActivity[]> {
   if (osmId != null) {
     return apiClient<SummitActivity[]>(`/summits/${osmId}/activities`)

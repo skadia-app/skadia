@@ -93,6 +93,30 @@ func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
+// GetSummitTileVersion returns a per-user token for the summit map tiles. It
+// changes when the user's summit/pass visits change, so the map can request
+// fresh tiles instead of reusing ones cached with an outdated visited state.
+//
+// GET /api/v1/summits/tile-version
+func (h *Handler) GetSummitTileVersion(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	if !h.requireFeatureAvailable(w, r, capabilities.KeyGeoPOIEnrichment) {
+		return
+	}
+
+	version, err := h.DB.GetSummitTileVersion(r.Context(), userID)
+	if err != nil {
+		slog.Error("summit tile version query failed", "error", err, "user_id", userID)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit tile version", r.URL.Path)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"version": version})
+}
+
 type summitActivityResponse struct {
 	ActivityID     string   `json:"activity_id"`
 	Title          string   `json:"title"`
