@@ -31,6 +31,20 @@ jobs:
           go-version-file: services/api/go.mod
           cache-dependency-path: services/api/go.sum
 
+      - name: Check Go formatting
+        run: |
+          unformatted="$(gofmt -l services/api scripts/lift_fixture_promote)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on these files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: |
+          (cd services/api && go vet ./...)
+          (cd scripts/lift_fixture_promote && go vet ./...)
+
       - name: Run Go tests
         run: |
           (cd services/api && go test ./...)
