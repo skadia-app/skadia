@@ -66,15 +66,17 @@ WORKFLOW_SCAN_MESSAGE="$(
             -e 's/\bbroker[[:space:]_-]+tasks?\b/broker operations/Ig'
 )"
 workflow_match="$(printf '%s\n' "$WORKFLOW_SCAN_MESSAGE" | grep -inEi "$INTERNAL_WORKFLOW_RE" | head -1 || true)"
-# A Co-authored-by trailer is the one place a model may be named, so the history
-# shows which model contributed. Only a versioned model name paired with its
-# vendor's noreply address is accepted; tool names, unversioned names, and
-# mismatched addresses stay blocked. Add a vendor only with a verified address.
-COAUTHOR_TRAILER_RE='^[[:space:]]*Co-authored-by:[[:space:]]+('
-COAUTHOR_TRAILER_RE+='Claude[[:space:]]+[A-Za-z]+[[:space:]]+[0-9]+(\.[0-9]+)*([[:space:]]+\([A-Za-z0-9 ]+\))?[[:space:]]+<noreply@anthropic\.com>'
-COAUTHOR_TRAILER_RE+='|GPT-[0-9]+(\.[0-9]+)*[[:space:]]+<noreply@openai\.com>'
-COAUTHOR_TRAILER_RE+=')[[:space:]]*$'
-agent_scan_message="$(printf '%s\n' "$SCAN_MESSAGE" | grep -viE "$COAUTHOR_TRAILER_RE" || true)"
+# Attribution trailers are the one place a tool or model may be named, so the
+# history shows which AI tools contributed:
+#   Assisted-by: <Tool> (<Model>)   e.g. "Assisted-by: Antigravity (Gemini 4 Neon)"
+# The tool and the model are both required. The older
+# "Co-authored-by: GPT-5.5 <noreply@openai.com>" form stays accepted for
+# existing tooling. Names anywhere else in the message remain blocked.
+ATTRIBUTION_TRAILER_RE='^[[:space:]]*('
+ATTRIBUTION_TRAILER_RE+='Assisted-by:[[:space:]]+[A-Za-z][A-Za-z0-9 ._-]*[A-Za-z0-9][[:space:]]+\([A-Za-z][A-Za-z0-9 ._-]*[A-Za-z0-9]\)'
+ATTRIBUTION_TRAILER_RE+='|Co-authored-by:[[:space:]]+GPT-5\.5[[:space:]]+<noreply@openai\.com>'
+ATTRIBUTION_TRAILER_RE+=')[[:space:]]*$'
+agent_scan_message="$(printf '%s\n' "$SCAN_MESSAGE" | grep -viE "$ATTRIBUTION_TRAILER_RE" || true)"
 agent_match="$(printf '%s\n' "$agent_scan_message" | grep -inEi "$AGENT_MODEL_RE" | head -1 || true)"
 private_match="$(printf '%s\n' "$SCAN_MESSAGE" | grep -inE "$LOCAL_PRIVATE_RE" | head -1 || true)"
 coordinate_match="$(printf '%s\n' "$SCAN_MESSAGE" | grep -inEi "$COORDINATE_RE" | head -1 || true)"
