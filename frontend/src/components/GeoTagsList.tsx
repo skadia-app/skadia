@@ -7,14 +7,14 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 // Maps enrichment module name → GeoTag group keys it produces
 const MODULE_TO_GEO_GROUPS: Record<string, string[]> = {
-  summits:     ['summit', 'pass'],
-  lifts:       ['lift'],
+  summits: ['summit', 'pass'],
+  lifts: ['lift'],
   settlements: ['settlement'],
-  borders:     ['border'],
-  water:       ['water', 'still_water', 'flowing_water'],
-  forests:     ['forest'],
-  commute:     ['commute'],
-  stops:       ['gastronomy'],
+  borders: ['border'],
+  water: ['water', 'still_water', 'flowing_water'],
+  forests: ['forest'],
+  commute: ['commute'],
+  stops: ['gastronomy'],
 }
 
 interface GeoTagsListProps {
@@ -63,7 +63,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 5,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"
+        />
       </svg>
     ),
   },
@@ -72,7 +76,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 5,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"
+        />
       </svg>
     ),
   },
@@ -81,7 +89,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 5,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"
+        />
       </svg>
     ),
   },
@@ -111,7 +123,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 7,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"
+        />
       </svg>
     ),
   },
@@ -153,21 +169,21 @@ function getGroupKey(category: string): string {
 }
 
 function formatPoiType(poiType: string, t: ReturnType<typeof useTranslation>['t']): string {
-  return knownPoiTypes.has(poiType)
-    ? t(`geoTags.poiTypes.${poiType}`)
-    : t('geoTags.poiTypes.unknown')
+  return knownPoiTypes.has(poiType) ? t(`geoTags.poiTypes.${poiType}`) : t('geoTags.poiTypes.unknown')
 }
 
 function getConfig(groupKey: string): CategoryConfig {
-  return categoryConfigs[groupKey] ?? {
-    labelKey: 'geoTags.categories.unknown',
-    order: 99,
-    icon: (
-      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    ),
-  }
+  return (
+    categoryConfigs[groupKey] ?? {
+      labelKey: 'geoTags.categories.unknown',
+      order: 99,
+      icon: (
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      ),
+    }
+  )
 }
 
 export default function GeoTagsList({ activityId, hiddenModules, enabled = true }: GeoTagsListProps) {
@@ -203,21 +219,19 @@ export default function GeoTagsList({ activityId, hiddenModules, enabled = true 
   }
 
   // Sort groups by configured order
-  const sortedGroups = [...grouped.entries()].sort(
-    (a, b) => getConfig(a[0]).order - getConfig(b[0]).order
-  )
+  const sortedGroups = [...grouped.entries()].sort((a, b) => getConfig(a[0]).order - getConfig(b[0]).order)
 
   if (sortedGroups.length === 0) return null
 
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 cursor-pointer group"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 cursor-pointer group">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>
@@ -239,9 +253,7 @@ export default function GeoTagsList({ activityId, hiddenModules, enabled = true 
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                   {items.map(tag => {
-                    const poiType = groupKey === 'gastronomy'
-                      ? (tag.meta?.poi_type as string | undefined)
-                      : undefined
+                    const poiType = groupKey === 'gastronomy' ? (tag.meta?.poi_type as string | undefined) : undefined
                     return (
                       <div
                         key={tag.id}
@@ -258,18 +270,12 @@ export default function GeoTagsList({ activityId, hiddenModules, enabled = true 
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                          {poiType && (
-                            <span>{formatPoiType(poiType, t)}</span>
-                          )}
+                          {poiType && <span>{formatPoiType(poiType, t)}</span>}
                           {(tag.ele_m ?? tag.ele) != null && groupKey !== 'summit' && groupKey !== 'pass' && (
                             <span>{formatElevation(tag.ele_m ?? tag.ele!)}</span>
                           )}
-                          {tag.dist_m != null && (
-                            <span>{formatDistanceCompact(tag.dist_m)}</span>
-                          )}
-                          {tag.duration_min != null && (
-                            <span>{Math.round(tag.duration_min)} min</span>
-                          )}
+                          {tag.dist_m != null && <span>{formatDistanceCompact(tag.dist_m)}</span>}
+                          {tag.duration_min != null && <span>{Math.round(tag.duration_min)} min</span>}
                         </div>
                       </div>
                     )

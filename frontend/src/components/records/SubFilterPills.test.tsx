@@ -7,13 +7,7 @@ describe('SubFilterPills', () => {
   it('displays localized labels but emits stable filter keys', () => {
     const onChange = vi.fn()
 
-    render(
-      <SubFilterPills
-        filters={getSubFilters('radfahren', 'en')}
-        activeKey="electric"
-        onChange={onChange}
-      />,
-    )
+    render(<SubFilterPills filters={getSubFilters('radfahren', 'en')} activeKey="electric" onChange={onChange} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'E-bike' }))
     fireEvent.click(screen.getByRole('button', { name: 'All' }))

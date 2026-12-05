@@ -5,9 +5,9 @@ const MTB_ORDER = ['S0', 'S1', 'S2', 'S3', 'S4', 'S5'] as const
 const VF_ORDER = ['K1', 'K2', 'K3', 'K4', 'K5', 'K6'] as const
 
 export interface ScaleBadgeLevel {
-  level: string   // "T1".."T6" for SAC, "S0".."S5" for MTB
-  pct: number     // 0-1 share of route length
-  km: number      // cumulative distance in km
+  level: string // "T1".."T6" for SAC, "S0".."S5" for MTB
+  pct: number // 0-1 share of route length
+  km: number // cumulative distance in km
 }
 
 function haversineM(a: number[], b: number[]): number {
@@ -17,9 +17,7 @@ function haversineM(a: number[], b: number[]): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180
   const dLat = toRad(lat2 - lat1)
   const dLon = toRad(lon2 - lon1)
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
   return 2 * R * Math.asin(Math.sqrt(s))
 }
 
@@ -73,7 +71,7 @@ export function aggregateScaleLevels(
       pct: totalM > 0 ? m / totalM : 0,
       km: m / 1000,
     })
-    maxLevel = level  // order is ascending; last present = hardest
+    maxLevel = level // order is ascending; last present = hardest
   }
 
   return { maxLevel, breakdown }

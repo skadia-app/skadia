@@ -24,7 +24,9 @@ export function re3MetabolicRate(speed: number, grade: number): number {
  * @param mdot - Metabolic rate in W/kg
  */
 export function re3InvertLevel(mdot: number): number {
-  const a = 0.37, b = 1.51, c0 = 4.43
+  const a = 0.37,
+    b = 1.51,
+    c0 = 4.43
   const disc = b * b - 4 * a * (c0 - mdot)
   if (disc < 0) return 0
   const s = (-b + Math.sqrt(disc)) / (2 * a)

@@ -34,9 +34,7 @@ const schema: GearSchema = {
       key: 'bike.fork.features',
       labelDe: 'Features',
       valueType: 'geometry',
-      subfields: [
-        { key: 'lockout', labelDe: 'Lockout', valueType: 'boolean' },
-      ],
+      subfields: [{ key: 'lockout', labelDe: 'Lockout', valueType: 'boolean' }],
     },
   ],
   gearTypes: [],
@@ -81,13 +79,7 @@ function makeComponent(overrides: Partial<GearComponent> = {}): GearComponent {
 describe('ComponentDetailModal', () => {
   it('TestRendersAllSubfieldsForComponentType', () => {
     render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={vi.fn()}
-      />,
+      <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={vi.fn()} />,
     )
     // Material enum renders a combobox
     expect(screen.getByLabelText('Material')).toBeInTheDocument()
@@ -99,13 +91,7 @@ describe('ComponentDetailModal', () => {
 
   it('TestUsesAppropriateInputComponentByValueType', () => {
     render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={vi.fn()}
-      />,
+      <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={vi.fn()} />,
     )
     // enum → SearchableEnumInput renders with label 'Material'
     expect(screen.getByLabelText('Material')).toBeInTheDocument()
@@ -118,15 +104,7 @@ describe('ComponentDetailModal', () => {
 
   it('TestSaveTriggersOnSubmitAndClosesModal', () => {
     const onSave = vi.fn()
-    render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={onSave}
-        onCancel={vi.fn()}
-      />,
-    )
+    render(<ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={onSave} onCancel={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(onSave.mock.calls[0][0]).toMatchObject({
@@ -188,13 +166,7 @@ describe('ComponentDetailModal', () => {
   it('TestEscapeKeyCallsOnCancel', () => {
     const onCancel = vi.fn()
     render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={onCancel}
-      />,
+      <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />,
     )
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onCancel).toHaveBeenCalledTimes(1)
@@ -205,15 +177,7 @@ describe('ComponentDetailModal', () => {
     // Simulate user confirming the close dialog
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     // Render without slot so the type selector appears — changing it makes the form dirty
-    render(
-      <ComponentDetailModal
-        slot={null}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={onCancel}
-      />,
-    )
+    render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
     // Select a component type to make the form dirty
     const typeSelect = screen.getByLabelText('Bauteiltyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
@@ -226,15 +190,7 @@ describe('ComponentDetailModal', () => {
   it('TestEscapeKeyWithDirtyStateDoesNotCloseWhenConfirmCancelled', () => {
     const onCancel = vi.fn()
     vi.spyOn(window, 'confirm').mockReturnValue(false)
-    render(
-      <ComponentDetailModal
-        slot={null}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={onCancel}
-      />,
-    )
+    render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
     const typeSelect = screen.getByLabelText('Bauteiltyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -246,13 +202,7 @@ describe('ComponentDetailModal', () => {
   it('TestBackdropClickClosesDirectlyWhenClean', () => {
     const onCancel = vi.fn()
     render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={onCancel}
-      />,
+      <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />,
     )
     // The backdrop is the outermost div with role=dialog
     const backdrop = screen.getByRole('dialog')
@@ -316,7 +266,9 @@ describe('ComponentDetailModal', () => {
     // The selector must include bike.mtb and its descendant bike.mtb.enduro,
     // and must NOT include bike.road (sibling subtree) or bike (ancestor).
     const presetSelect = screen.getByLabelText('Geartyp-Voreinstellung') as HTMLSelectElement
-    const optionValues = Array.from(presetSelect.options).map((o) => o.value).sort()
+    const optionValues = Array.from(presetSelect.options)
+      .map(o => o.value)
+      .sort()
     expect(optionValues).toEqual(['', 'bike.mtb', 'bike.mtb.enduro'])
 
     fireEvent.change(presetSelect, { target: { value: 'bike.mtb' } })
@@ -332,13 +284,7 @@ describe('ComponentDetailModal', () => {
   it('TestPresetSelectorHiddenWhenNoGearTypesInSchema', () => {
     // The default test schema has gearTypes: [], so the selector should not render.
     render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={vi.fn()}
-      />,
+      <ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={vi.fn()} onCancel={vi.fn()} />,
     )
     expect(screen.queryByLabelText('Geartyp-Voreinstellung')).not.toBeInTheDocument()
   })
@@ -379,15 +325,7 @@ describe('ComponentDetailModal', () => {
   it('TestBackdropClickWithDirtyStateShowsConfirm', () => {
     const onCancel = vi.fn()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(
-      <ComponentDetailModal
-        slot={null}
-        component={null}
-        schema={schema}
-        onSave={vi.fn()}
-        onCancel={onCancel}
-      />,
-    )
+    render(<ComponentDetailModal slot={null} component={null} schema={schema} onSave={vi.fn()} onCancel={onCancel} />)
     // Make form dirty by selecting a component type
     const typeSelect = screen.getByLabelText('Bauteiltyp')
     fireEvent.change(typeSelect, { target: { value: 'bike.fork' } })
@@ -411,9 +349,7 @@ describe('ComponentDetailModal — Step 2Y: visibility + custom fields', () => {
         key: 'bike.shock_eye',
         labelDe: 'Dämpfer-Einbaulänge',
         valueType: 'string',
-        appliesToGearWhen: [
-          { ref: 'gear.bike.frame_design', op: 'eq', value: 'full_suspension' },
-        ],
+        appliesToGearWhen: [{ ref: 'gear.bike.frame_design', op: 'eq', value: 'full_suspension' }],
       },
       {
         key: 'bike.shock_stroke',
@@ -512,15 +448,7 @@ describe('ComponentDetailModal — Step 2Y: visibility + custom fields', () => {
 
   it('TestCustomFieldRoundTrip — add custom field, save, check onSave called with custom key', () => {
     const onSave = vi.fn()
-    render(
-      <ComponentDetailModal
-        slot={forkSlot}
-        component={null}
-        schema={schema}
-        onSave={onSave}
-        onCancel={vi.fn()}
-      />,
-    )
+    render(<ComponentDetailModal slot={forkSlot} component={null} schema={schema} onSave={onSave} onCancel={vi.fn()} />)
 
     // Click "+ Feld hinzufügen"
     fireEvent.click(screen.getByText('+ Feld hinzufügen'))
@@ -554,8 +482,8 @@ describe('ComponentDetailModal — Step 2Y: visibility + custom fields', () => {
         component={makeComponent({
           type: 'bike.fork',
           attributes: {
-            'bike.fork.material': 'carbon',  // schema key
-            'mein_custom_key': 'hello',       // NOT in schema
+            'bike.fork.material': 'carbon', // schema key
+            mein_custom_key: 'hello', // NOT in schema
           },
         })}
         schema={schema}

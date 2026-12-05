@@ -3,7 +3,7 @@
 
 interface GeoJSONLineString {
   type: 'LineString'
-  coordinates: [number, number][]  // [lng, lat]
+  coordinates: [number, number][] // [lng, lat]
 }
 
 /**
@@ -11,11 +11,7 @@ interface GeoJSONLineString {
  * Normalizes coordinates to [0, viewBoxSize].
  * Returns null when coordinates are empty or the geometry is not a LineString.
  */
-export function lineStringToSvgPoints(
-  geojsonStr: string,
-  viewBoxSize = 200,
-  padding = 8,
-): string | null {
+export function lineStringToSvgPoints(geojsonStr: string, viewBoxSize = 200, padding = 8): string | null {
   let geojson: GeoJSONLineString
   try {
     geojson = JSON.parse(geojsonStr) as GeoJSONLineString

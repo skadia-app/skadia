@@ -57,7 +57,8 @@ function useCustomLayerLabels() {
     toast422PrivateIP: t('components.userCustomLayers.toasts.privateIp'),
     toast409Duplicate: t('components.userCustomLayers.toasts.duplicate'),
     toastFieldImmutable: t('components.userCustomLayers.toasts.fieldImmutable'),
-    toast422LimitReached: (used: number, max: number) => t('components.userCustomLayers.toasts.limitReached', { used, max }),
+    toast422LimitReached: (used: number, max: number) =>
+      t('components.userCustomLayers.toasts.limitReached', { used, max }),
     toast429RateLimit: (retryAfter: string) => t('components.userCustomLayers.toasts.rateLimit', { retryAfter }),
     limitReachedHint: t('components.userCustomLayers.limitReachedHint'),
     toggleActiveLabel: (name: string) => t('components.userCustomLayers.toggleActive', { name }),
@@ -213,9 +214,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
   const { addToast } = useToast()
   const qc = useQueryClient()
   const mutations = useUserMapLayersMutations()
-  const [form, setForm] = useState<LayerFormState>(() =>
-    layer ? layerToForm(layer) : emptyForm(),
-  )
+  const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyForm()))
 
   function patch(update: Partial<LayerFormState>) {
     setForm(prev => ({ ...prev, ...update }))
@@ -276,14 +275,17 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
       )
     } else {
       // New layers default to enabled so they appear on the map immediately.
-      mutations.create.mutate({ ...body, enabled: true }, {
-        onSuccess: () => {
-          addToast({ type: 'success', title: LABELS.toastCreated })
-          qc.invalidateQueries({ queryKey: ['user-map-layers'] })
-          onClose()
+      mutations.create.mutate(
+        { ...body, enabled: true },
+        {
+          onSuccess: () => {
+            addToast({ type: 'success', title: LABELS.toastCreated })
+            qc.invalidateQueries({ queryKey: ['user-map-layers'] })
+            onClose()
+          },
+          onError: handleError,
         },
-        onError: handleError,
-      })
+      )
     }
   }
 
@@ -303,7 +305,10 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
         {/* Name */}
         <div className="space-y-1">
-          <label htmlFor="user-layer-modal-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          <label
+            htmlFor="user-layer-modal-name"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+          >
             {LABELS.fieldName}
           </label>
           <input
@@ -317,9 +322,7 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
         {/* Role — radio group */}
         <fieldset className="space-y-1">
-          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {LABELS.fieldRole}
-          </legend>
+          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{LABELS.fieldRole}</legend>
           <div className="flex gap-4">
             {(['overlay', 'base'] as const).map(r => (
               <label key={r} className="flex items-center gap-2 cursor-pointer">
@@ -344,7 +347,10 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
 
         {/* Source kind — dropdown */}
         <div className="space-y-1">
-          <label htmlFor="user-layer-modal-source-kind" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          <label
+            htmlFor="user-layer-modal-source-kind"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+          >
             {LABELS.fieldSourceKind}
           </label>
           <select
@@ -368,7 +374,10 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
         {/* URL — switches based on source_kind */}
         {!isVectorSource ? (
           <div className="space-y-1">
-            <label htmlFor="user-layer-modal-url-template" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            <label
+              htmlFor="user-layer-modal-url-template"
+              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
               {LABELS.fieldUrlTemplate}
             </label>
             <input
@@ -385,7 +394,10 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
           </div>
         ) : (
           <div className="space-y-1">
-            <label htmlFor="user-layer-modal-style-url" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            <label
+              htmlFor="user-layer-modal-style-url"
+              className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+            >
               {LABELS.fieldStyleUrl}
             </label>
             <input
@@ -567,7 +579,10 @@ export function UserCustomLayersSection() {
         <button
           type="button"
           disabled={atLimit}
-          onClick={() => { setEditingLayer(null); setShowModal(true) }}
+          onClick={() => {
+            setEditingLayer(null)
+            setShowModal(true)
+          }}
           title={atLimit ? LABELS.limitReachedHint : undefined}
           className="shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           aria-disabled={atLimit}
@@ -576,9 +591,7 @@ export function UserCustomLayersSection() {
         </button>
       </div>
 
-      {atLimit && (
-        <p className="text-xs text-amber-600 dark:text-amber-400">{LABELS.limitReachedHint}</p>
-      )}
+      {atLimit && <p className="text-xs text-amber-600 dark:text-amber-400">{LABELS.limitReachedHint}</p>}
 
       {/* Layer list */}
       {sorted.length > 0 && (
@@ -625,9 +638,7 @@ export function UserCustomLayersSection() {
               {/* Info */}
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                    {layer.name}
-                  </p>
+                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{layer.name}</p>
                   <span className="shrink-0 text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300">
                     {layer.role === 'base' ? LABELS.badgeBase : LABELS.badgeOverlay}
                   </span>
@@ -644,7 +655,10 @@ export function UserCustomLayersSection() {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => { setEditingLayer(layer); setShowModal(true) }}
+                  onClick={() => {
+                    setEditingLayer(layer)
+                    setShowModal(true)
+                  }}
                   className="cursor-pointer rounded px-2 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
                 >
                   {LABELS.editButton}

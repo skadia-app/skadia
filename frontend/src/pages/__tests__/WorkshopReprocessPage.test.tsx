@@ -55,7 +55,11 @@ describe('WorkshopReprocessPage activity selection', () => {
   })
 
   it('sends the search text to the activities API instead of filtering only the first loaded page', async () => {
-    fetchActivitiesMock.mockResolvedValue({ activities: [makeActivity('a1', 'Beispielwald Nord')], next_cursor: null, total: 1 })
+    fetchActivitiesMock.mockResolvedValue({
+      activities: [makeActivity('a1', 'Beispielwald Nord')],
+      next_cursor: null,
+      total: 1,
+    })
 
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: 'Auswahl' }))
@@ -64,19 +68,19 @@ describe('WorkshopReprocessPage activity selection', () => {
     })
 
     await waitFor(() => {
-      expect(fetchActivitiesMock).toHaveBeenCalledWith(
-        undefined,
-        100,
-        undefined,
-        undefined,
-        { search: 'derchinger forst' },
-      )
+      expect(fetchActivitiesMock).toHaveBeenCalledWith(undefined, 100, undefined, undefined, {
+        search: 'derchinger forst',
+      })
     })
   })
 
   it('loads the next cursor page without clearing selected ids', async () => {
     fetchActivitiesMock
-      .mockResolvedValueOnce({ activities: [makeActivity('a1', 'Beispielwald Nord')], next_cursor: 'cursor-1', total: 2 })
+      .mockResolvedValueOnce({
+        activities: [makeActivity('a1', 'Beispielwald Nord')],
+        next_cursor: 'cursor-1',
+        total: 2,
+      })
       .mockResolvedValueOnce({ activities: [makeActivity('a2', 'Beispielwald Nord')], next_cursor: null, total: 2 })
 
     renderPage()

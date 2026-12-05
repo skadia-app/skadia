@@ -109,28 +109,33 @@ export function TrackInspectorPopover({
     position.x - PREVIEW_GAP - PREVIEW_CARD_WIDTH >= (SAFE_INSETS.left ?? 12)
   const useInlinePreview = isNarrow || (containerWidth > 0 && !canFitSideBySide)
 
-  const measureSizes = useCallback((fallbackContainer?: Size2D): {
-    rawContainerWidth: number
-    containerSize: Size2D
-    panelSize: Size2D
-  } => {
-    const containerRect = containerRef.current?.getBoundingClientRect()
-    const rawW = containerRect && containerRect.width > 0 ? containerRect.width : (fallbackContainer?.width ?? 0)
-    const rawH = containerRect && containerRect.height > 0 ? containerRect.height : (fallbackContainer?.height ?? 0)
-    const containerSize = rawW > 0 && rawH > 0 ? { width: rawW, height: rawH } : getFallbackContainerSize()
+  const measureSizes = useCallback(
+    (
+      fallbackContainer?: Size2D,
+    ): {
+      rawContainerWidth: number
+      containerSize: Size2D
+      panelSize: Size2D
+    } => {
+      const containerRect = containerRef.current?.getBoundingClientRect()
+      const rawW = containerRect && containerRect.width > 0 ? containerRect.width : (fallbackContainer?.width ?? 0)
+      const rawH = containerRect && containerRect.height > 0 ? containerRect.height : (fallbackContainer?.height ?? 0)
+      const containerSize = rawW > 0 && rawH > 0 ? { width: rawW, height: rawH } : getFallbackContainerSize()
 
-    const panelRect = panelRef.current?.getBoundingClientRect()
-    const panelSize =
-      panelRect && panelRect.width > 0 && panelRect.height > 0
-        ? { width: panelRect.width, height: panelRect.height }
-        : DEFAULT_PANEL_SIZE
+      const panelRect = panelRef.current?.getBoundingClientRect()
+      const panelSize =
+        panelRect && panelRect.width > 0 && panelRect.height > 0
+          ? { width: panelRect.width, height: panelRect.height }
+          : DEFAULT_PANEL_SIZE
 
-    return {
-      rawContainerWidth: rawW,
-      containerSize,
-      panelSize,
-    }
-  }, [containerRef])
+      return {
+        rawContainerWidth: rawW,
+        containerSize,
+        panelSize,
+      }
+    },
+    [containerRef],
+  )
 
   const cancelHoverClear = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -165,7 +170,7 @@ export function TrackInspectorPopover({
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
 
-    const observer = new ResizeObserver((entries) => {
+    const observer = new ResizeObserver(entries => {
       let fallbackFromEntry: Size2D | undefined
       for (const entry of entries) {
         if (entry.target === containerRef.current && entry.contentRect.width > 0) {
@@ -278,19 +283,15 @@ export function TrackInspectorPopover({
   const isInitialSingleHitLoading = loading && initialHitCount === 1 && items.length === 0
 
   const pinnedItem = useMemo(
-    () => (pinnedId ? items.find(item => item.id === pinnedId) ?? null : null),
+    () => (pinnedId ? (items.find(item => item.id === pinnedId) ?? null) : null),
     [items, pinnedId],
   )
   const hoveredItem = useMemo(
-    () => (hoveredId ? items.find(item => item.id === hoveredId) ?? null : null),
+    () => (hoveredId ? (items.find(item => item.id === hoveredId) ?? null) : null),
     [items, hoveredId],
   )
 
-  const activePreviewItem = isSingleHit
-    ? null
-    : useInlinePreview
-      ? pinnedItem
-      : (hoveredItem ?? pinnedItem)
+  const activePreviewItem = isSingleHit ? null : useInlinePreview ? pinnedItem : (hoveredItem ?? pinnedItem)
 
   const activeActivityId = isSingleHitLoaded
     ? items[0].id
@@ -406,7 +407,8 @@ export function TrackInspectorPopover({
     ? t('map.trackInspector.activityCountCapped', { count: displayCount })
     : t('map.trackInspector.activityCount', { count: displayCount })
 
-  const showLoadMore = !loading && items.length > 0 && (hasMore ?? items.length < total) && !(useInlinePreview && pinnedItem)
+  const showLoadMore =
+    !loading && items.length > 0 && (hasMore ?? items.length < total) && !(useInlinePreview && pinnedItem)
 
   return (
     <div
@@ -534,7 +536,7 @@ export function TrackInspectorPopover({
                 className="max-h-[clamp(220px,45vh,520px)] overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800"
                 onMouseLeave={!useInlinePreview ? scheduleHoverClear : undefined}
               >
-                {items.map((item) => {
+                {items.map(item => {
                   const color = getSportColor(item.sport_type)
                   const title = displayActivityTitle(item, t('activities.row.noTitle'))
                   const dateLabel = fmtDateCompact(item.started_at, item.timezone, unitFormatters.options.locale)
@@ -557,7 +559,7 @@ export function TrackInspectorPopover({
                   return (
                     <button
                       key={item.id}
-                      ref={(el) => {
+                      ref={el => {
                         if (el) rowRefs.current.set(item.id, el)
                         else rowRefs.current.delete(item.id)
                       }}

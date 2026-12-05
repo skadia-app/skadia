@@ -7,12 +7,7 @@ import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  DataZoomComponent,
-} from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -35,14 +30,7 @@ import { fieldUnit, formatSpeedValue, defaultSpeedMode } from '@/lib/sportFieldL
 
 import { SportIcon } from '@/components/SportIcon'
 
-echarts.use([
-  LineChart,
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  DataZoomComponent,
-  CanvasRenderer,
-])
+echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
 // ── Colors for up to 6 activities ────────────────────────────────────────────
 
@@ -76,9 +64,7 @@ function processStreams(streams: StreamPoint[]): ProcessedStream {
 
   for (const s of streams) {
     distanceKm.push(
-      s.distance_m != null
-        ? s.distance_m / 1000
-        : distanceKm.length > 0 ? distanceKm[distanceKm.length - 1] : 0,
+      s.distance_m != null ? s.distance_m / 1000 : distanceKm.length > 0 ? distanceKm[distanceKm.length - 1] : 0,
     )
     elapsedMin.push((new Date(s.time).getTime() - t0) / 60000)
     speed.push(s.speed_ms != null ? s.speed_ms * 3.6 : NaN)
@@ -146,8 +132,8 @@ function chartSpeedDisplayValue(
 ): number {
   const speedMs = kmh / 3.6
   if (speedMode !== 'pace') return speedToDisplayValue(speedMs, unitFormatters.options.units)
-  if (speedUnit === 'min/100m') return speedMs > 0 ? (100 / speedMs) / 60 : NaN
-  if (speedUnit === 'min/500m') return speedMs > 0 ? (500 / speedMs) / 60 : NaN
+  if (speedUnit === 'min/100m') return speedMs > 0 ? 100 / speedMs / 60 : NaN
+  if (speedUnit === 'min/500m') return speedMs > 0 ? 500 / speedMs / 60 : NaN
   return speedMs > 0 ? paceToDisplayValue(1000 / speedMs, unitFormatters.options.units) : NaN
 }
 
@@ -175,7 +161,9 @@ interface MetricRow {
   higherIsBetter?: boolean // defaults to false (lower is better for time/speed)
 }
 
-function metricRows(unitFormatters: Pick<UnitFormatters, 'formatDistance' | 'formatElevation' | 'options'>): MetricRow[] {
+function metricRows(
+  unitFormatters: Pick<UnitFormatters, 'formatDistance' | 'formatElevation' | 'options'>,
+): MetricRow[] {
   return [
     {
       labelKey: 'distance',
@@ -225,7 +213,7 @@ function metricRows(unitFormatters: Pick<UnitFormatters, 'formatDistance' | 'for
     },
     {
       labelKey: 'tss',
-      getValue: a => a.tss != null ? `${Math.round(a.tss)}` : '\u2014',
+      getValue: a => (a.tss != null ? `${Math.round(a.tss)}` : '\u2014'),
       getRawValue: a => a.tss,
     },
     {
@@ -278,40 +266,52 @@ export default function ActivityComparisonPage() {
   const primarySport = activities[0]?.sport_type ?? 'generic'
   const speedMode = defaultSpeedMode(primarySport)
 
-  const chartTabs = useMemo<ChartTabDef[]>(() => [
-    {
-      key: 'speed',
-      label: speedMode === 'pace' ? t('activityComparison.chartTabs.pace') : t('activityComparison.chartTabs.speed'),
-      unit: chartSpeedUnit(primarySport, unitFormatters),
-      streamKey: 'speed',
-    },
-    { key: 'heartRate', label: t('activityComparison.chartTabs.heartRate'), unit: 'bpm', streamKey: 'heartRate' },
-    { key: 'altitude', label: t('activityComparison.chartTabs.altitude'), unit: elevationInputUnit(unitFormatters.options.units), streamKey: 'altitude' },
-    { key: 'power', label: t('activityComparison.chartTabs.power'), unit: 'W', streamKey: 'power' },
-  ], [primarySport, speedMode, t, unitFormatters])
+  const chartTabs = useMemo<ChartTabDef[]>(
+    () => [
+      {
+        key: 'speed',
+        label: speedMode === 'pace' ? t('activityComparison.chartTabs.pace') : t('activityComparison.chartTabs.speed'),
+        unit: chartSpeedUnit(primarySport, unitFormatters),
+        streamKey: 'speed',
+      },
+      { key: 'heartRate', label: t('activityComparison.chartTabs.heartRate'), unit: 'bpm', streamKey: 'heartRate' },
+      {
+        key: 'altitude',
+        label: t('activityComparison.chartTabs.altitude'),
+        unit: elevationInputUnit(unitFormatters.options.units),
+        streamKey: 'altitude',
+      },
+      { key: 'power', label: t('activityComparison.chartTabs.power'), unit: 'W', streamKey: 'power' },
+    ],
+    [primarySport, speedMode, t, unitFormatters],
+  )
 
   const isLoading = activityQueries.some(q => q.isLoading) || streamQueries.some(q => q.isLoading)
   const hasError = activityQueries.some(q => q.isError) || streamQueries.some(q => q.isError)
-  const bestIdxMap = useMemo(() =>
-    rows.map(row => {
-      const values = activities.map(a => row.getRawValue(a))
-      const validIdxs = values.map((v, i) => ({ v, i })).filter(({ v }) => v != null && !isNaN(v as number))
-      if (validIdxs.length < 2) return null
-      const higherIsBetter = row.higherIsBetter ?? false
-      return validIdxs.reduce((best, curr) =>
-        higherIsBetter
-          ? ((curr.v as number) > (best.v as number) ? curr : best)
-          : ((curr.v as number) < (best.v as number) ? curr : best),
-      ).i
-    }),
-  [activities, rows])
+  const bestIdxMap = useMemo(
+    () =>
+      rows.map(row => {
+        const values = activities.map(a => row.getRawValue(a))
+        const validIdxs = values.map((v, i) => ({ v, i })).filter(({ v }) => v != null && !isNaN(v as number))
+        if (validIdxs.length < 2) return null
+        const higherIsBetter = row.higherIsBetter ?? false
+        return validIdxs.reduce((best, curr) =>
+          higherIsBetter
+            ? (curr.v as number) > (best.v as number)
+              ? curr
+              : best
+            : (curr.v as number) < (best.v as number)
+              ? curr
+              : best,
+        ).i
+      }),
+    [activities, rows],
+  )
 
   if (ids.length < 2) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-4">
-        <p className="text-neutral-500 dark:text-neutral-400">
-          {t('activityComparison.selectAtLeastTwo')}
-        </p>
+        <p className="text-neutral-500 dark:text-neutral-400">{t('activityComparison.selectAtLeastTwo')}</p>
         <button
           onClick={() => navigate('/activities')}
           className="px-4 py-2 text-sm rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white font-medium cursor-pointer"
@@ -359,7 +359,9 @@ export default function ActivityComparisonPage() {
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
           {t('activityComparison.title')}
         </h1>
-        <span className="text-sm text-neutral-400">{t('activityComparison.activityCount', { count: activities.length })}</span>
+        <span className="text-sm text-neutral-400">
+          {t('activityComparison.activityCount', { count: activities.length })}
+        </span>
       </div>
 
       {/* Section A: Metrics Table */}
@@ -377,7 +379,12 @@ export default function ActivityComparisonPage() {
                       className="w-3 h-3 rounded-full flex-shrink-0"
                       style={{ backgroundColor: COMPARE_COLORS[i] }}
                     />
-                    <SportIcon sport={a.sport_type} subType={a.sub_type} isElectric={a.is_electric} className="w-4 h-4 flex-shrink-0" />
+                    <SportIcon
+                      sport={a.sport_type}
+                      subType={a.sub_type}
+                      isElectric={a.is_electric}
+                      className="w-4 h-4 flex-shrink-0"
+                    />
                     <div className="min-w-0">
                       <div className="font-medium text-neutral-800 dark:text-neutral-200 truncate">
                         {displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language }))}
@@ -533,96 +540,106 @@ function ComparisonChart({
     const gridColor = isDark ? '#404040' : '#e5e5e5'
     const speedUnit = chartSpeedUnit(primarySport, unitFormatters)
 
-    const series = activities.map((a, i) => {
-      const ps = processedStreams[i]
-      if (!ps) return null
+    const series = activities
+      .map((a, i) => {
+        const ps = processedStreams[i]
+        if (!ps) return null
 
-      const xDataRaw = xMode === 'distance' ? ps.distanceKm : ps.elapsedMin
-      const yDataRaw = ps[tabDef.streamKey] as number[]
+        const xDataRaw = xMode === 'distance' ? ps.distanceKm : ps.elapsedMin
+        const yDataRaw = ps[tabDef.streamKey] as number[]
 
-      if (!hasValidData(yDataRaw)) return null
+        if (!hasValidData(yDataRaw)) return null
 
-      const xData = xMode === 'distance'
-        ? xDataRaw.map(km => distanceToDisplayValue(km * 1000, unitFormatters.options.units))
-        : xDataRaw
-      const yData = tab === 'speed'
-        ? yDataRaw.map(kmh => chartSpeedDisplayValue(kmh, speedMode, speedUnit, unitFormatters))
-        : tab === 'altitude'
-          ? yDataRaw.map(meters => elevationToDisplayValue(meters, unitFormatters.options.units))
-          : yDataRaw
+        const xData =
+          xMode === 'distance'
+            ? xDataRaw.map(km => distanceToDisplayValue(km * 1000, unitFormatters.options.units))
+            : xDataRaw
+        const yData =
+          tab === 'speed'
+            ? yDataRaw.map(kmh => chartSpeedDisplayValue(kmh, speedMode, speedUnit, unitFormatters))
+            : tab === 'altitude'
+              ? yDataRaw.map(meters => elevationToDisplayValue(meters, unitFormatters.options.units))
+              : yDataRaw
 
-      const data = downsamplePairs(xData, yData, 1000)
+        const data = downsamplePairs(xData, yData, 1000)
 
-      return {
-        name: displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language })),
-        type: 'line' as const,
-        data,
-        showSymbol: false,
-        lineStyle: { width: 1.5, color: COMPARE_COLORS[i] },
-        itemStyle: { color: COMPARE_COLORS[i] },
-        emphasis: { lineStyle: { width: 2 } },
-      }
-    }).filter(Boolean)
+        return {
+          name: displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language })),
+          type: 'line' as const,
+          data,
+          showSymbol: false,
+          lineStyle: { width: 1.5, color: COMPARE_COLORS[i] },
+          itemStyle: { color: COMPARE_COLORS[i] },
+          emphasis: { lineStyle: { width: 2 } },
+        }
+      })
+      .filter(Boolean)
 
-    chartInstance.current.setOption({
-      animation: false,
-      grid: {
-        left: 50,
-        right: 20,
-        top: 30,
-        bottom: 60,
-      },
-      tooltip: {
-        trigger: 'axis',
-        backgroundColor: isDark ? '#262626' : '#fff',
-        borderColor: isDark ? '#525252' : '#e5e5e5',
-        textStyle: { color: isDark ? '#e5e5e5' : '#262626', fontSize: 12 },
-        formatter: tab === 'speed'
-          ? (params: unknown) => {
-              const items = params as { seriesName: string; value: [number, number]; color: string }[]
-              if (!items || items.length === 0) return ''
-              const xLabel = xMode === 'distance'
-                ? `${items[0].value[0].toFixed(2)} ${distanceInputUnit(unitFormatters.options.units)}`
-                : `${items[0].value[0].toFixed(1)} min`
-              const lines = items.map((item) => {
-                const formatted = formatChartSpeedValue(item.value[1], speedMode, speedUnit, unitFormatters)
-                return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${item.seriesName}: <b>${formatted}</b>`
-              })
-              return `${xLabel}<br/>${lines.join('<br/>')}`
-            }
-          : undefined,
-      },
-      legend: {
-        bottom: 0,
-        textStyle: { color: textColor, fontSize: 11 },
-      },
-      xAxis: {
-        type: 'value',
-        name: xMode === 'distance' ? distanceInputUnit(unitFormatters.options.units) : 'min',
-        nameTextStyle: { color: textColor },
-        axisLabel: { color: textColor },
-        splitLine: { lineStyle: { color: gridColor } },
-        axisLine: { lineStyle: { color: gridColor } },
-      },
-      yAxis: {
-        type: 'value',
-        name: tab === 'speed'
-          ? speedUnit
-          : tab === 'altitude'
-            ? elevationInputUnit(unitFormatters.options.units)
-            : tabDef.unit,
-        nameTextStyle: { color: textColor },
-        axisLabel: { color: textColor },
-        splitLine: { lineStyle: { color: gridColor } },
-      },
-      dataZoom: [
-        {
-          type: 'inside',
-          xAxisIndex: 0,
+    chartInstance.current.setOption(
+      {
+        animation: false,
+        grid: {
+          left: 50,
+          right: 20,
+          top: 30,
+          bottom: 60,
         },
-      ],
-      series,
-    }, true)
+        tooltip: {
+          trigger: 'axis',
+          backgroundColor: isDark ? '#262626' : '#fff',
+          borderColor: isDark ? '#525252' : '#e5e5e5',
+          textStyle: { color: isDark ? '#e5e5e5' : '#262626', fontSize: 12 },
+          formatter:
+            tab === 'speed'
+              ? (params: unknown) => {
+                  const items = params as { seriesName: string; value: [number, number]; color: string }[]
+                  if (!items || items.length === 0) return ''
+                  const xLabel =
+                    xMode === 'distance'
+                      ? `${items[0].value[0].toFixed(2)} ${distanceInputUnit(unitFormatters.options.units)}`
+                      : `${items[0].value[0].toFixed(1)} min`
+                  const lines = items.map(item => {
+                    const formatted = formatChartSpeedValue(item.value[1], speedMode, speedUnit, unitFormatters)
+                    return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${item.color};margin-right:4px;"></span>${item.seriesName}: <b>${formatted}</b>`
+                  })
+                  return `${xLabel}<br/>${lines.join('<br/>')}`
+                }
+              : undefined,
+        },
+        legend: {
+          bottom: 0,
+          textStyle: { color: textColor, fontSize: 11 },
+        },
+        xAxis: {
+          type: 'value',
+          name: xMode === 'distance' ? distanceInputUnit(unitFormatters.options.units) : 'min',
+          nameTextStyle: { color: textColor },
+          axisLabel: { color: textColor },
+          splitLine: { lineStyle: { color: gridColor } },
+          axisLine: { lineStyle: { color: gridColor } },
+        },
+        yAxis: {
+          type: 'value',
+          name:
+            tab === 'speed'
+              ? speedUnit
+              : tab === 'altitude'
+                ? elevationInputUnit(unitFormatters.options.units)
+                : tabDef.unit,
+          nameTextStyle: { color: textColor },
+          axisLabel: { color: textColor },
+          splitLine: { lineStyle: { color: gridColor } },
+        },
+        dataZoom: [
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+          },
+        ],
+        series,
+      },
+      true,
+    )
   }, [activities, processedStreams, tab, xMode, tabDef, primarySport, speedMode, chartTabs, unitFormatters, language])
 
   return <div ref={chartRef} className="w-full h-80" />
@@ -726,9 +743,7 @@ function ComparisonMap({
 
   if (gpsActivities.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64 text-neutral-400 dark:text-neutral-500">
-        {noGpsLabel}
-      </div>
+      <div className="flex items-center justify-center h-64 text-neutral-400 dark:text-neutral-500">{noGpsLabel}</div>
     )
   }
 
@@ -742,10 +757,7 @@ function ComparisonMap({
           if (!hasGps) return null
           return (
             <div key={a.id} className="flex items-center gap-2 text-xs">
-              <div
-                className="w-4 h-0.5 rounded-full flex-shrink-0"
-                style={{ backgroundColor: COMPARE_COLORS[i] }}
-              />
+              <div className="w-4 h-0.5 rounded-full flex-shrink-0" style={{ backgroundColor: COMPARE_COLORS[i] }} />
               <span className="text-neutral-700 dark:text-neutral-300 truncate max-w-[200px]">
                 {displayActivityTitle(a, sportLabel(a.sport_type, a.sub_type, { language }))}
               </span>

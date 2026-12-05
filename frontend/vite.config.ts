@@ -65,11 +65,11 @@ export default defineConfig({
         changeOrigin: true,
         timeout: API_PROXY_TIMEOUT_MS,
         proxyTimeout: API_PROXY_TIMEOUT_MS,
-        configure: (proxy) => {
-          proxy.on('proxyReq', (proxyReq) => {
+        configure: proxy => {
+          proxy.on('proxyReq', proxyReq => {
             proxyReq.setTimeout(API_PROXY_TIMEOUT_MS)
           })
-          proxy.on('proxyRes', (proxyRes) => {
+          proxy.on('proxyRes', proxyRes => {
             proxyRes.socket?.setTimeout(API_PROXY_TIMEOUT_MS)
           })
         },
@@ -77,9 +77,9 @@ export default defineConfig({
       '/tiles': {
         target: 'http://localhost:3000',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/tiles/, ''),
-        configure: (proxy) => {
-          proxy.on('proxyRes', (proxyRes) => {
+        rewrite: path => path.replace(/^\/tiles/, ''),
+        configure: proxy => {
+          proxy.on('proxyRes', proxyRes => {
             // Prevent ALL caching of tiles — no-store prevents disk/memory cache
             proxyRes.headers['cache-control'] = 'no-store, must-revalidate'
             // Remove ETag so browser can't use conditional requests for stale data

@@ -17,9 +17,9 @@ import {
 
 describe('bestEffortLabels generated metadata', () => {
   it('reads labels and order from generated records projection', () => {
-    expect(CATEGORY_LABELS).toEqual(Object.fromEntries(
-      Object.entries(GENERATED_RECORD_CATEGORY_LABELS).map(([key, labels]) => [key, labels.de]),
-    ))
+    expect(CATEGORY_LABELS).toEqual(
+      Object.fromEntries(Object.entries(GENERATED_RECORD_CATEGORY_LABELS).map(([key, labels]) => [key, labels.de])),
+    )
     expect(CATEGORY_KEYS).toEqual([...GENERATED_RECORD_CATEGORY_ORDER])
     expect(POWER_DURATIONS).toEqual([...GENERATED_RECORD_POWER_CATEGORY_ORDER])
     expect(categoryLabel('dist_marathon')).toBe('Marathon')

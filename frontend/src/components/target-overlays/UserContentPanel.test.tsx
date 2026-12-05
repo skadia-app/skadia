@@ -38,12 +38,7 @@ describe('UserContentPanel', () => {
         subjectKind="course"
         subjectId="seg-1"
         canWrite
-        content={[
-          content('rating', { value: 4 }),
-          content('save'),
-          content('completion'),
-          content('check_in'),
-        ]}
+        content={[content('rating', { value: 4 }), content('save'), content('completion'), content('check_in')]}
       />,
     )
 

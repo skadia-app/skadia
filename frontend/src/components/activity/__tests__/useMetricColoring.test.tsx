@@ -23,8 +23,10 @@ function makeFakeMap() {
     setLayoutProperty: vi.fn(),
     isStyleLoaded: vi.fn(() => true),
     getBounds: vi.fn(() => ({
-      getWest: () => 11.0, getSouth: () => 47.0,
-      getEast: () => 11.1, getNorth: () => 47.1,
+      getWest: () => 11.0,
+      getSouth: () => 47.0,
+      getEast: () => 11.1,
+      getNorth: () => 47.1,
     })),
     fitBounds: vi.fn(),
     isMoving: vi.fn(() => false),
@@ -40,11 +42,13 @@ function wrapper({ children }: { children: ReactNode }) {
 const streamsWithHR: StreamPoint[] = Array.from({ length: 10 }, (_, i) => ({
   time: `2026-01-01T00:0${i}:00Z`,
   heart_rate: 130 + i,
-  lat: 47.0 + i * 0.001, lng: 11.0 + i * 0.001,
+  lat: 47.0 + i * 0.001,
+  lng: 11.0 + i * 0.001,
 }))
 const streamsWithoutHR: StreamPoint[] = Array.from({ length: 10 }, (_, i) => ({
   time: `2026-01-01T00:0${i}:00Z`,
-  lat: 47.0 + i * 0.001, lng: 11.0 + i * 0.001,
+  lat: 47.0 + i * 0.001,
+  lng: 11.0 + i * 0.001,
 }))
 
 describe('useMetricColoring', () => {
@@ -54,21 +58,33 @@ describe('useMetricColoring', () => {
 
   it('defaults metric to sport', () => {
     const map = makeFakeMap()
-    const { result } = renderHook(() => useMetricColoring({
-      streams: streamsWithHR,
-      activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-      hasGps: true, zoomRange: null, map,
-    }), { wrapper })
+    const { result } = renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+        }),
+      { wrapper },
+    )
     expect(result.current.metric).toBe('sport')
   })
 
   it('setMetric(hr) switches metric', () => {
     const map = makeFakeMap()
-    const { result } = renderHook(() => useMetricColoring({
-      streams: streamsWithHR,
-      activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-      hasGps: true, zoomRange: null, map,
-    }), { wrapper })
+    const { result } = renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+        }),
+      { wrapper },
+    )
     act(() => result.current.setMetric('hr'))
     expect(result.current.metric).toBe('hr')
   })
@@ -76,11 +92,14 @@ describe('useMetricColoring', () => {
   it('auto-resets metric to sport when current metric data is not available', () => {
     const map = makeFakeMap()
     const { result, rerender } = renderHook(
-      ({ streams }: { streams: StreamPoint[] }) => useMetricColoring({
-        streams,
-        activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-        hasGps: true, zoomRange: null, map,
-      }),
+      ({ streams }: { streams: StreamPoint[] }) =>
+        useMetricColoring({
+          streams,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+        }),
       { wrapper, initialProps: { streams: streamsWithHR } },
     )
     act(() => result.current.setMetric('hr'))
@@ -92,31 +111,49 @@ describe('useMetricColoring', () => {
 
   it('scale is null when hasGps=false', () => {
     const map = makeFakeMap()
-    const { result } = renderHook(() => useMetricColoring({
-      streams: streamsWithHR,
-      activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-      hasGps: false, zoomRange: null, map,
-    }), { wrapper })
+    const { result } = renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: false,
+          zoomRange: null,
+          map,
+        }),
+      { wrapper },
+    )
     expect(result.current.scale).toBeNull()
   })
 
   it('scale is constant for metric=sport', () => {
     const map = makeFakeMap()
-    const { result } = renderHook(() => useMetricColoring({
-      streams: streamsWithHR,
-      activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-      hasGps: true, zoomRange: null, map,
-    }), { wrapper })
+    const { result } = renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+        }),
+      { wrapper },
+    )
     expect(result.current.scale?.type).toBe('constant')
   })
 
   it('registers moveend listener on mount, removes on unmount', () => {
     const map = makeFakeMap()
-    const { unmount } = renderHook(() => useMetricColoring({
-      streams: streamsWithHR,
-      activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
-      hasGps: true, zoomRange: null, map,
-    }), { wrapper })
+    const { unmount } = renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'running', sub_type: null, fit_sport_id: 1 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+        }),
+      { wrapper },
+    )
     expect(map.on).toHaveBeenCalledWith('moveend', expect.any(Function))
     unmount()
     expect(map.off).toHaveBeenCalledWith('moveend', expect.any(Function))
@@ -156,7 +193,8 @@ describe('resolveEffectiveTrackBounds', () => {
 describe('splitStreamsAtTeleports', () => {
   const mkPoint = (i: number, lat: number, lng: number): StreamPoint => ({
     time: `2026-01-01T00:${String(i).padStart(2, '0')}:00Z`,
-    lat, lng,
+    lat,
+    lng,
   })
 
   it('returns single chunk when no consecutive GPS pair exceeds threshold', () => {
@@ -170,10 +208,10 @@ describe('splitStreamsAtTeleports', () => {
   it('splits at a real teleport gap exceeding the threshold', () => {
     // Three pre-teleport points, then a >100km jump, then three post-teleport points.
     const streams: StreamPoint[] = [
-      mkPoint(0, 47.0, 11.000),
+      mkPoint(0, 47.0, 11.0),
       mkPoint(1, 47.0, 11.001),
       mkPoint(2, 47.0, 11.002),
-      mkPoint(3, 48.0, 12.000), // ~140 km jump
+      mkPoint(3, 48.0, 12.0), // ~140 km jump
       mkPoint(4, 48.0, 12.001),
       mkPoint(5, 48.0, 12.002),
     ]
@@ -224,9 +262,7 @@ describe('splitStreamsAtTeleports', () => {
 
   it('treats short input as single chunk regardless of threshold', () => {
     expect(splitStreamsAtTeleports([], 100)).toEqual([[]])
-    expect(splitStreamsAtTeleports([mkPoint(0, 47.0, 11.0)], 100)).toEqual([
-      [mkPoint(0, 47.0, 11.0)],
-    ])
+    expect(splitStreamsAtTeleports([mkPoint(0, 47.0, 11.0)], 100)).toEqual([[mkPoint(0, 47.0, 11.0)]])
   })
 })
 
@@ -294,12 +330,14 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
     // Two distinct geographic clusters separated by a real teleport.
     const cluster1 = Array.from({ length: 100 }, (_, i) => ({
       time: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z`,
-      lat: 47.0 + i * 0.0001, lng: 11.0,
+      lat: 47.0 + i * 0.0001,
+      lng: 11.0,
       heart_rate: 130 + (i % 30),
     }))
     const cluster2 = Array.from({ length: 100 }, (_, i) => ({
       time: `2026-01-01T01:00:${String(i).padStart(2, '0')}Z`,
-      lat: 48.0 + i * 0.0001, lng: 12.0,
+      lat: 48.0 + i * 0.0001,
+      lng: 12.0,
       heart_rate: 140 + (i % 30),
     }))
     const streams: StreamPoint[] = [...cluster1, ...cluster2]
@@ -336,33 +374,32 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
     const streams: StreamPoint[] = [
       { time: '2026-01-01T00:00:00Z', lat: 47.001, lng: 11.001, heart_rate: 120 },
       { time: '2026-01-01T00:00:01Z', lat: 47.002, lng: 11.002, heart_rate: 121 },
-      { time: '2026-01-01T00:00:02Z', lat: 47.100, lng: 11.100, heart_rate: 122 },
+      { time: '2026-01-01T00:00:02Z', lat: 47.1, lng: 11.1, heart_rate: 122 },
       { time: '2026-01-01T00:00:03Z', lat: 47.003, lng: 11.003, heart_rate: 123 },
       { time: '2026-01-01T00:00:04Z', lat: 47.004, lng: 11.004, heart_rate: 124 },
     ]
 
     const motionProfile = motionProfileForSport('running', null)
     const scale = resolveScale('hr', motionProfile, streams, null, 'linear', { sportColor: '#000' })
-    const ds = downsampleUniform(
-      streams,
-      'hr',
-      2000,
-      { west: 11.0, south: 47.0, east: 11.01, north: 47.01 },
-      'linear',
-    )
+    const ds = downsampleUniform(streams, 'hr', 2000, { west: 11.0, south: 47.0, east: 11.01, north: 47.01 }, 'linear')
 
     const features = buildSegmentFeatures(ds, 'hr', scale)
 
-    expect(features.map(f => {
-      const props = f.properties as { segStartIdx: number; segEndIdx: number }
-      return { segStartIdx: props.segStartIdx, segEndIdx: props.segEndIdx }
-    })).toEqual([
+    expect(
+      features.map(f => {
+        const props = f.properties as { segStartIdx: number; segEndIdx: number }
+        return { segStartIdx: props.segStartIdx, segEndIdx: props.segEndIdx }
+      }),
+    ).toEqual([
       { segStartIdx: 0, segEndIdx: 0 },
       { segStartIdx: 3, segEndIdx: 3 },
     ])
     for (const feature of features) {
       const coords = (feature.geometry as GeoJSON.LineString).coordinates
-      expect(coords).not.toEqual([[11.002, 47.002], [11.003, 47.003]])
+      expect(coords).not.toEqual([
+        [11.002, 47.002],
+        [11.003, 47.003],
+      ])
     }
   })
 })

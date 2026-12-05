@@ -94,7 +94,10 @@ export default function RouteComparisonPanel({
   }, [suggestions, partialSearch, addToast, t])
 
   return (
-    <div ref={panelRef} className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 w-auto max-w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-3 space-y-2">
+    <div
+      ref={panelRef}
+      className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 w-auto max-w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-3 space-y-2"
+    >
       <div className="flex items-center justify-between px-1">
         <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
           {t('routePlanner.comparison.title', { count: suggestions.length })}
@@ -116,16 +119,14 @@ export default function RouteComparisonPanel({
               tabIndex={0}
               aria-label={ariaLabel}
               className={`flex flex-col gap-1 px-2.5 py-2 rounded-lg transition-colors cursor-pointer ${
-                isHovered
-                  ? 'bg-neutral-100 dark:bg-neutral-800'
-                  : 'hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+                isHovered ? 'bg-neutral-100 dark:bg-neutral-800' : 'hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
               }`}
               onMouseEnter={() => onHover(i)}
               onMouseLeave={() => onHover(null)}
               onFocus={() => onHover(i)}
               onBlur={() => onHover(null)}
               onClick={() => onSelect(i)}
-              onKeyDown={(e) => {
+              onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
                   onSelect(i)
@@ -161,21 +162,22 @@ export default function RouteComparisonPanel({
                 </span>
 
                 {/* Loop quality badge */}
-                {s.loop_quality && (() => {
-                  const quality = loopQualityDisplay(s.loop_quality, t)
-                  return (
-                    <span
-                      className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300"
-                      title={quality.label}
-                    >
-                      {quality.icon}
-                    </span>
-                  )
-                })()}
+                {s.loop_quality &&
+                  (() => {
+                    const quality = loopQualityDisplay(s.loop_quality, t)
+                    return (
+                      <span
+                        className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300"
+                        title={quality.label}
+                      >
+                        {quality.icon}
+                      </span>
+                    )
+                  })()}
 
                 {/* Select button */}
                 <button
-                  onClick={(e) => {
+                  onClick={e => {
                     e.stopPropagation()
                     onSelect(i)
                   }}
@@ -186,62 +188,70 @@ export default function RouteComparisonPanel({
               </div>
 
               {/* Row 2: Descriptor chips — only rendered when descriptors are present */}
-              {s.variant_descriptors && s.variant_descriptors.length > 0 && (() => {
-                const sorted = [...s.variant_descriptors].sort((a, b) => b.magnitude - a.magnitude)
-                const isExpanded = expandedRoutes.has(i)
-                const visible = isExpanded ? sorted : sorted.slice(0, 3)
-                const remaining = sorted.length - 3
-                return (
-                  <div className="flex flex-wrap gap-0.5 pl-6">
-                    {/* pl-6 (24px) aligns under the variant label, past the color dot (w-3) + gap-3 (12px) */}
-                    {visible.map((d: VariantDescriptor, idx: number) => {
-                      const label = descriptorLabel(d.key, d.display_value, t)
-                      const interactive = INTERACTIVE_DESCRIPTOR_KEYS.has(d.key)
-                      if (interactive) {
+              {s.variant_descriptors &&
+                s.variant_descriptors.length > 0 &&
+                (() => {
+                  const sorted = [...s.variant_descriptors].sort((a, b) => b.magnitude - a.magnitude)
+                  const isExpanded = expandedRoutes.has(i)
+                  const visible = isExpanded ? sorted : sorted.slice(0, 3)
+                  const remaining = sorted.length - 3
+                  return (
+                    <div className="flex flex-wrap gap-0.5 pl-6">
+                      {/* pl-6 (24px) aligns under the variant label, past the color dot (w-3) + gap-3 (12px) */}
+                      {visible.map((d: VariantDescriptor, idx: number) => {
+                        const label = descriptorLabel(d.key, d.display_value, t)
+                        const interactive = INTERACTIVE_DESCRIPTOR_KEYS.has(d.key)
+                        if (interactive) {
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              className="descriptor-chip text-[9px] leading-tight px-1 py-px rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 whitespace-nowrap hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                              title={label}
+                              onMouseEnter={() => onHoverDescriptor?.(d.key)}
+                              onMouseLeave={e => {
+                                // Race-fix: if pointer moves directly to another descriptor chip,
+                                // that chip's onMouseEnter has not yet fired; naive null-clear here
+                                // would overwrite the incoming chip's hover. Skip clear if
+                                // relatedTarget is any other .descriptor-chip in this panel.
+                                const rt = e.relatedTarget as HTMLElement | null
+                                if (rt && rt.closest?.('.descriptor-chip')) return
+                                onHoverDescriptor?.(null)
+                              }}
+                              onClick={e => {
+                                e.stopPropagation()
+                                onClickDescriptor?.(d.key)
+                              }}
+                            >
+                              {label}
+                            </button>
+                          )
+                        }
                         return (
-                          <button
+                          <span
                             key={idx}
-                            type="button"
-                            className="descriptor-chip text-[9px] leading-tight px-1 py-px rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 whitespace-nowrap hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                            className="text-[9px] leading-tight px-1 py-px rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 whitespace-nowrap"
                             title={label}
-                            onMouseEnter={() => onHoverDescriptor?.(d.key)}
-                            onMouseLeave={(e) => {
-                              // Race-fix: if pointer moves directly to another descriptor chip,
-                              // that chip's onMouseEnter has not yet fired; naive null-clear here
-                              // would overwrite the incoming chip's hover. Skip clear if
-                              // relatedTarget is any other .descriptor-chip in this panel.
-                              const rt = e.relatedTarget as HTMLElement | null
-                              if (rt && rt.closest?.('.descriptor-chip')) return
-                              onHoverDescriptor?.(null)
-                            }}
-                            onClick={(e) => { e.stopPropagation(); onClickDescriptor?.(d.key) }}
                           >
                             {label}
-                          </button>
+                          </span>
                         )
-                      }
-                      return (
-                        <span
-                          key={idx}
-                          className="text-[9px] leading-tight px-1 py-px rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 whitespace-nowrap"
-                          title={label}
+                      })}
+                      {!isExpanded && remaining > 0 && (
+                        <button
+                          type="button"
+                          className="text-[9px] leading-tight px-1 py-px rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300"
+                          onClick={e => {
+                            e.stopPropagation()
+                            toggleExpand(i)
+                          }}
                         >
-                          {label}
-                        </span>
-                      )
-                    })}
-                    {!isExpanded && remaining > 0 && (
-                      <button
-                        type="button"
-                        className="text-[9px] leading-tight px-1 py-px rounded bg-neutral-200 dark:bg-neutral-700 text-neutral-600 dark:text-neutral-300"
-                        onClick={(e) => { e.stopPropagation(); toggleExpand(i) }}
-                      >
-                        {t('routePlanner.comparison.moreDescriptors', { count: remaining })}
-                      </button>
-                    )}
-                  </div>
-                )
-              })()}
+                          {t('routePlanner.comparison.moreDescriptors', { count: remaining })}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })()}
             </div>
           )
         })}

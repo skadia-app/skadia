@@ -93,17 +93,19 @@ describe('PrivacySettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('fetch', vi.fn())
-    mocks.listPrivacyZones.mockResolvedValue([{
-      id: 'zone-1',
-      name: 'Private Zone',
-      lat: 47.12345,
-      lng: 11.12345,
-      radius_m: 250,
-      color: '#f97316',
-      is_active: true,
-      zone_type: 'circle',
-      polygon: null,
-    }])
+    mocks.listPrivacyZones.mockResolvedValue([
+      {
+        id: 'zone-1',
+        name: 'Private Zone',
+        lat: 47.12345,
+        lng: 11.12345,
+        radius_m: 250,
+        color: '#f97316',
+        is_active: true,
+        zone_type: 'circle',
+        polygon: null,
+      },
+    ])
   })
 
   afterEach(() => {

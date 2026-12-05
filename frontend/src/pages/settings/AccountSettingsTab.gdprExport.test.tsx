@@ -21,7 +21,14 @@ const apiMock = vi.hoisted(() => ({
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({
-    user: { username: 'test', display_name: 'Test', email: 't@example.com', has_password: apiMock.hasPassword, locale: 'de', units: 'metric' },
+    user: {
+      username: 'test',
+      display_name: 'Test',
+      email: 't@example.com',
+      has_password: apiMock.hasPassword,
+      locale: 'de',
+      units: 'metric',
+    },
     locale: 'de',
     units: 'metric',
     hasPassword: apiMock.hasPassword,
@@ -39,7 +46,13 @@ vi.mock('@/api/auth', async () => {
   return {
     ...actual,
     getSessions: vi.fn().mockResolvedValue([]),
-    getMyAPIKeys: vi.fn().mockResolvedValue({ api_keys_enabled: true, api_keys: [], max_active_keys: 25, active_count: 0, available_scopes: [] }),
+    getMyAPIKeys: vi.fn().mockResolvedValue({
+      api_keys_enabled: true,
+      api_keys: [],
+      max_active_keys: 25,
+      active_count: 0,
+      available_scopes: [],
+    }),
     getDataImportStatus: vi.fn().mockResolvedValue({ job_id: 'import-1', status: 'running' }),
     getLatestDataExport: apiMock.getLatestDataExport,
     createDataExportDownloadSession: apiMock.createDataExportDownloadSession,
@@ -202,14 +215,20 @@ describe('AccountSettingsTab multipart GDPR import', () => {
     })
     apiMock.uploadMultipartDataImportPart.mockResolvedValue({ status: 'received' })
     apiMock.startMultipartDataImport.mockResolvedValue({ job_id: 'import-1', status: 'running' })
-    const manifest = new File([JSON.stringify({
-      format_version: 1,
-      multipart: true,
-      parts: [
-        { name: 'metadata.zip', role: 'metadata', sha256: 'a'.repeat(64), size_bytes: 4 },
-        { name: 'files-0001.zip', role: 'files', sha256: 'b'.repeat(64), size_bytes: 5 },
+    const manifest = new File(
+      [
+        JSON.stringify({
+          format_version: 1,
+          multipart: true,
+          parts: [
+            { name: 'metadata.zip', role: 'metadata', sha256: 'a'.repeat(64), size_bytes: 4 },
+            { name: 'files-0001.zip', role: 'files', sha256: 'b'.repeat(64), size_bytes: 5 },
+          ],
+        }),
       ],
-    })], 'manifest.json', { type: 'application/json' })
+      'manifest.json',
+      { type: 'application/json' },
+    )
     const metadata = new File(['meta'], 'metadata.zip', { type: 'application/zip' })
     const files = new File(['files'], 'files-0001.zip', { type: 'application/zip' })
 
@@ -227,20 +246,28 @@ describe('AccountSettingsTab multipart GDPR import', () => {
   })
 
   it('localizes import progress without exposing backend message text', () => {
-    const message = formatDataImportProgressMessage({
-      job_id: 'import-1',
-      status: 'running',
-      phase_name: 'files',
-      message: 'Importing files...',
-    }, i18n.t)
+    const message = formatDataImportProgressMessage(
+      {
+        job_id: 'import-1',
+        status: 'running',
+        phase_name: 'files',
+        message: 'Importing files...',
+      },
+      i18n.t,
+    )
 
     expect(message).toBe('Importiere Dateien...')
     expect(message).not.toBe('Importing files...')
-    expect(formatDataImportProgressMessage({
-      job_id: 'import-1',
-      status: 'running',
-      message: 'backend raw message',
-    }, i18n.t)).toBeNull()
+    expect(
+      formatDataImportProgressMessage(
+        {
+          job_id: 'import-1',
+          status: 'running',
+          message: 'backend raw message',
+        },
+        i18n.t,
+      ),
+    ).toBeNull()
   })
 })
 

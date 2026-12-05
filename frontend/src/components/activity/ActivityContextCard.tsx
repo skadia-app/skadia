@@ -25,14 +25,28 @@ interface ActivityContextCardProps {
 }
 
 function sectionTitle(label: string) {
-  return <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{label}</div>
+  return (
+    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+      {label}
+    </div>
+  )
 }
 
 function platformBadge(label: string, letter: string, href: string, color: string) {
   return (
-    <a key={label} href={href} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-2 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800">
+    <a
+      key={label}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center justify-between gap-2 rounded-md px-0.5 py-1 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800"
+    >
       <span className="flex items-center gap-2">
-        <span className={`inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold text-white ${color}`}>{letter}</span>
+        <span
+          className={`inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold text-white ${color}`}
+        >
+          {letter}
+        </span>
         <span className="font-medium text-neutral-800 dark:text-neutral-100">{label}</span>
       </span>
       <span className="text-neutral-400">↗</span>
@@ -47,10 +61,14 @@ function currentLanguage(language: string): SupportedLanguage {
 
 function bestEffortLabel(category: string, t: TFunction, language: SupportedLanguage): string {
   switch (category) {
-    case 'longest_duration': return t('activityContext.bestEfforts.longestDuration')
-    case 'longest_distance': return t('activityContext.bestEfforts.longestDistance')
-    case 'most_elevation': return t('activityContext.bestEfforts.mostElevation')
-    default: return categoryLabel(category, language)
+    case 'longest_duration':
+      return t('activityContext.bestEfforts.longestDuration')
+    case 'longest_distance':
+      return t('activityContext.bestEfforts.longestDistance')
+    case 'most_elevation':
+      return t('activityContext.bestEfforts.mostElevation')
+    default:
+      return categoryLabel(category, language)
   }
 }
 
@@ -69,41 +87,67 @@ function bestEffortValueLabel(effort: BestEffortRanked, unitOptions: UnitFormatO
 function activityLocationText(activity: Activity): string | null {
   const { start_city, end_city, start_state, start_country } = activity
   const region = [start_state, start_country].filter(Boolean).join(', ')
-  if (!start_city) return end_city ? (region ? `${end_city} · ${region}` : end_city) : (region || null)
+  if (!start_city) return end_city ? (region ? `${end_city} · ${region}` : end_city) : region || null
 
   const place = end_city && end_city !== start_city ? `${start_city} → ${end_city}` : start_city
   return region ? `${place} · ${region}` : place
 }
 
-function MetaItem({ label, children, className = '', valueClassName = 'truncate' }: { label: string; children: ReactNode; className?: string; valueClassName?: string }) {
+function MetaItem({
+  label,
+  children,
+  className = '',
+  valueClassName = 'truncate',
+}: {
+  label: string
+  children: ReactNode
+  className?: string
+  valueClassName?: string
+}) {
   return (
     <div className={`min-w-0 ${className}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">{label}</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+        {label}
+      </div>
       <div className={`${valueClassName} text-sm font-medium text-neutral-800 dark:text-neutral-100`}>{children}</div>
     </div>
   )
 }
 
-export default function ActivityContextCard({ activity, bestEfforts, nearMisses, weatherDisplayFields }: ActivityContextCardProps) {
+export default function ActivityContextCard({
+  activity,
+  bestEfforts,
+  nearMisses,
+  weatherDisplayFields,
+}: ActivityContextCardProps) {
   const { t, i18n } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const language = currentLanguage(i18n.language)
   const locale = localeForLanguage(language)
   const title = displayActivityTitle(activity, t('activityActions.noTitle'))
-  const flags = activityCountryCodes(activity).map(code => countryCodeToFlag(code)).filter(Boolean)
+  const flags = activityCountryCodes(activity)
+    .map(code => countryCodeToFlag(code))
+    .filter(Boolean)
   const timeRange = activity.ended_at
     ? `${fmtTime(activity.started_at, activity.timezone, locale)} - ${fmtTime(activity.ended_at, activity.timezone, locale)}`
     : fmtTime(activity.started_at, activity.timezone, locale)
   const locationText = activityLocationText(activity)
   const hasPlatforms = activity.garmin_activity_id || activity.strava_activity_id || activity.komoot_tour_id
-  const commuteContext = activity.has_gps && activity.start_lat != null && activity.start_lon != null && activity.end_lat != null && activity.end_lon != null ? {
-    hasGps: true,
-    distanceM: activity.distance_m ?? 0,
-    startLat: activity.start_lat,
-    startLon: activity.start_lon,
-    endLat: activity.end_lat,
-    endLon: activity.end_lon,
-  } : undefined
+  const commuteContext =
+    activity.has_gps &&
+    activity.start_lat != null &&
+    activity.start_lon != null &&
+    activity.end_lat != null &&
+    activity.end_lon != null
+      ? {
+          hasGps: true,
+          distanceM: activity.distance_m ?? 0,
+          startLat: activity.start_lat,
+          startLon: activity.start_lon,
+          endLat: activity.end_lat,
+          endLon: activity.end_lon,
+        }
+      : undefined
 
   return (
     <aside className="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
@@ -122,7 +166,8 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
             {sportDetailLabel(activity.sport_type, activity.sub_type, language)}
           </div>
           <div className="text-sm text-neutral-300">
-            {fmtActivityDate(activity.started_at, activity.timezone, locale)} · {t('activityActions.timeOfDay', { time: fmtTime(activity.started_at, activity.timezone, locale) })}
+            {fmtActivityDate(activity.started_at, activity.timezone, locale)} ·{' '}
+            {t('activityActions.timeOfDay', { time: fmtTime(activity.started_at, activity.timezone, locale) })}
           </div>
         </div>
       </div>
@@ -131,7 +176,9 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
         <div className="space-y-3 border-b border-neutral-200 pb-4 dark:border-neutral-800">
           {locationText && (
             <div className="flex items-start gap-2 text-sm text-neutral-700 dark:text-neutral-200">
-              <span className="mt-0.5 text-base leading-none" aria-hidden>📍</span>
+              <span className="mt-0.5 text-base leading-none" aria-hidden>
+                📍
+              </span>
               <span className="min-w-0 leading-snug">{locationText}</span>
             </div>
           )}
@@ -147,13 +194,15 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
                 </Link>
               ) : (
                 activity.recording_device_name || activity.source_device || t('common.unknown')
-            )}
+              )}
             </MetaItem>
             <MetaItem label={t('activityContext.recording')}>{timeRange}</MetaItem>
           </div>
         </div>
 
-        {((activity.sunrise_at || activity.sunset_at) || (activity.weather_readings && activity.weather_readings.length > 0)) && (
+        {(activity.sunrise_at ||
+          activity.sunset_at ||
+          (activity.weather_readings && activity.weather_readings.length > 0)) && (
           <div>
             {sectionTitle(t('activityContext.weather'))}
             <div className="space-y-2">
@@ -163,7 +212,12 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
                 </div>
               )}
               {activity.weather_readings && activity.weather_readings.length > 0 && (
-                <WeatherBadge readings={activity.weather_readings} displayFields={weatherDisplayFields} timezone={activity.timezone} variant="context" />
+                <WeatherBadge
+                  readings={activity.weather_readings}
+                  displayFields={weatherDisplayFields}
+                  timezone={activity.timezone}
+                  variant="context"
+                />
               )}
             </div>
           </div>
@@ -188,9 +242,22 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
           <div className="border-t border-neutral-200 pt-3 dark:border-neutral-800">
             {sectionTitle(t('activityContext.platforms'))}
             <div className="space-y-1">
-              {activity.garmin_activity_id && platformBadge('Garmin Connect', 'G', `https://connect.garmin.com/app/activity/${activity.garmin_activity_id}`, 'bg-sky-600')}
-              {activity.strava_activity_id && platformBadge('Strava', 'S', `https://www.strava.com/activities/${activity.strava_activity_id}`, 'bg-orange-600')}
-              {activity.komoot_tour_id && platformBadge('Komoot', 'K', `https://www.komoot.com/tour/${activity.komoot_tour_id}`, 'bg-green-600')}
+              {activity.garmin_activity_id &&
+                platformBadge(
+                  'Garmin Connect',
+                  'G',
+                  `https://connect.garmin.com/app/activity/${activity.garmin_activity_id}`,
+                  'bg-sky-600',
+                )}
+              {activity.strava_activity_id &&
+                platformBadge(
+                  'Strava',
+                  'S',
+                  `https://www.strava.com/activities/${activity.strava_activity_id}`,
+                  'bg-orange-600',
+                )}
+              {activity.komoot_tour_id &&
+                platformBadge('Komoot', 'K', `https://www.komoot.com/tour/${activity.komoot_tour_id}`, 'bg-green-600')}
             </div>
           </div>
         )}
@@ -201,24 +268,31 @@ export default function ActivityContextCard({ activity, bestEfforts, nearMisses,
             <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm dark:border-orange-900 dark:bg-orange-950/20">
               {bestEfforts[0] ? (
                 <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-xs font-bold text-white">#{bestEfforts[0].rank}</span>
+                  <span className="rounded-full bg-neutral-900 px-2 py-0.5 text-xs font-bold text-white">
+                    #{bestEfforts[0].rank}
+                  </span>
                   <div className="min-w-0">
-                    <div className="font-semibold text-neutral-900 dark:text-neutral-100">{bestEffortLabel(bestEfforts[0].category, t, language)}</div>
+                    <div className="font-semibold text-neutral-900 dark:text-neutral-100">
+                      {bestEffortLabel(bestEfforts[0].category, t, language)}
+                    </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
                       {[
                         bestEffortTopLabel(bestEfforts[0].percentile, locale, t),
                         bestEffortValueLabel(bestEfforts[0], unitFormatters.options),
-                      ].filter(Boolean).join(' · ')}
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </div>
                   </div>
                 </div>
               ) : (
-                <span className="text-neutral-600 dark:text-neutral-300">{t('activityContext.bestEfforts.nearMiss')}</span>
+                <span className="text-neutral-600 dark:text-neutral-300">
+                  {t('activityContext.bestEfforts.nearMiss')}
+                </span>
               )}
             </div>
           </div>
         )}
-
       </div>
     </aside>
   )

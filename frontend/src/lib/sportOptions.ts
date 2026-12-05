@@ -1,10 +1,7 @@
 // Shared sport-option types and constants used by MapPage filters and activity filters.
 // Filter option trees come from the generated activity-filter projection.
 
-import {
-  SPORT_DEFS,
-  sportColor,
-} from '@/lib/sportTaxonomy'
+import { SPORT_DEFS, sportColor } from '@/lib/sportTaxonomy'
 import { GENERATED_ACTIVITY_FILTER_PRESETS } from '@/lib/generatedSportFilterProjections'
 import { GENERATED_GEAR_DEFAULT_MANUAL_OPTIONS } from '@/lib/generatedGearDefaultProjections'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
@@ -23,7 +20,7 @@ export interface SportOption {
 
 /** Default-Farben pro Sportart fuer den Tracks-Overlay */
 export const DEFAULT_SPORT_COLORS: Record<string, string> = Object.fromEntries(
-  SPORT_DEFS.map((s) => [s.sportType, sportColor(s.sportType)]),
+  SPORT_DEFS.map(s => [s.sportType, sportColor(s.sportType)]),
 )
 
 /**
@@ -49,16 +46,21 @@ function optionFromLeaf(leaf: GeneratedActivityFilterLeaf, language?: SupportedL
   }
 }
 
-function optionsForPreset(presetKey: GeneratedActivityFilterPreset['key'], language?: SupportedLanguage): SportOption[] {
-  const preset = GENERATED_ACTIVITY_FILTER_PRESETS.find((candidate) => candidate.key === presetKey)
+function optionsForPreset(
+  presetKey: GeneratedActivityFilterPreset['key'],
+  language?: SupportedLanguage,
+): SportOption[] {
+  const preset = GENERATED_ACTIVITY_FILTER_PRESETS.find(candidate => candidate.key === presetKey)
   if (!preset) return []
-  return preset.groups.map((group) => ({
-    value: group.key,
-    label: localizeString(group.labels, language),
-    labels: group.labels,
-    groupKey: group.key,
-    children: group.leaves.map((leaf) => optionFromLeaf(leaf, language)),
-  })).filter((group) => group.children.length > 0)
+  return preset.groups
+    .map(group => ({
+      value: group.key,
+      label: localizeString(group.labels, language),
+      labels: group.labels,
+      groupKey: group.key,
+      children: group.leaves.map(leaf => optionFromLeaf(leaf, language)),
+    }))
+    .filter(group => group.children.length > 0)
 }
 
 /**
@@ -120,14 +122,14 @@ export function getAllSportKeys(options?: SportOption[]): string[] {
  * Useful for generating a list of all known sport type values.
  */
 export function getAllSportTypes(): string[] {
-  return SPORT_DEFS.map((s) => s.sportType)
+  return SPORT_DEFS.map(s => s.sportType)
 }
 
 /**
  * Generates sport options for GearForm (flat list of all sports, sorted by label).
  */
 export function generateGearSportOptions(language?: SupportedLanguage): SportOption[] {
-  return GENERATED_GEAR_DEFAULT_MANUAL_OPTIONS.map((option) => ({
+  return GENERATED_GEAR_DEFAULT_MANUAL_OPTIONS.map(option => ({
     value: option.value,
     label: localizeString(option.labels, language),
     labels: option.labels,
@@ -142,16 +144,11 @@ export function generateGearSportOptions(language?: SupportedLanguage): SportOpt
  * @param options - All sport options
  * @param existingSportKeys - Sport keys currently present in the DB
  */
-export function filterToExistingSports(
-  options: SportOption[],
-  existingSportKeys: Set<string>,
-): SportOption[] {
+export function filterToExistingSports(options: SportOption[], existingSportKeys: Set<string>): SportOption[] {
   const filtered: SportOption[] = []
   for (const opt of options) {
     if (opt.children) {
-      const filteredChildren = opt.children.filter((child) =>
-        existingSportKeys.has(getOptionKey(child)),
-      )
+      const filteredChildren = opt.children.filter(child => existingSportKeys.has(getOptionKey(child)))
       if (filteredChildren.length > 0) {
         filtered.push({ ...opt, children: filteredChildren })
       }

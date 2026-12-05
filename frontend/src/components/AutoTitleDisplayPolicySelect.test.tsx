@@ -5,13 +5,7 @@ import { AutoTitleDisplayPolicySelect } from './AutoTitleDisplayPolicySelect'
 describe('AutoTitleDisplayPolicySelect', () => {
   it('shows compact choices and emits the selected policy', () => {
     const onChange = vi.fn()
-    render(
-      <AutoTitleDisplayPolicySelect
-        value="source_unless_generic"
-        onChange={onChange}
-        disabled={false}
-      />,
-    )
+    render(<AutoTitleDisplayPolicySelect value="source_unless_generic" onChange={onChange} disabled={false} />)
 
     const select = screen.getByLabelText('Titelanzeige') as HTMLSelectElement
     expect(select.value).toBe('source_first')

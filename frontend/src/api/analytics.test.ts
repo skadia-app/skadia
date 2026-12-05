@@ -30,7 +30,7 @@ describe('ReadinessResponse — additive-schema passthrough', () => {
       recommendation_code: null,
       signal_modifier: null,
       degraded: null,
-      future_field: 42,  // unknown to the current interface — must survive
+      future_field: 42, // unknown to the current interface — must survive
     })
 
     // Must not throw.

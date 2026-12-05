@@ -20,32 +20,34 @@ vi.mock('@/providers/UserProvider', () => ({
 }))
 
 vi.mock('@/api/gear', () => ({
-  fetchMaintenanceAlerts: vi.fn(() => Promise.resolve([
-    {
-      interval_id: 'i1',
-      gear_id: 'g1',
-      gear_name: 'Propain Tyee',
-      component_id: 'c1',
-      component_name: 'Vorderreifen',
-      interval_name: 'Tauschen',
-      interval_type: 'distance_m',
-      is_overdue: true,
-      current_value: 3262000,
-      threshold_value: 500,
-    },
-    {
-      interval_id: 'i2',
-      gear_id: 'g1',
-      gear_name: 'Propain Tyee',
-      component_id: 'c2',
-      component_name: 'Hinterreifen',
-      interval_name: 'Prüfen',
-      interval_type: 'moving_time_s',
-      is_overdue: false,
-      current_value: 1494000,
-      threshold_value: 1800000,
-    },
-  ])),
+  fetchMaintenanceAlerts: vi.fn(() =>
+    Promise.resolve([
+      {
+        interval_id: 'i1',
+        gear_id: 'g1',
+        gear_name: 'Propain Tyee',
+        component_id: 'c1',
+        component_name: 'Vorderreifen',
+        interval_name: 'Tauschen',
+        interval_type: 'distance_m',
+        is_overdue: true,
+        current_value: 3262000,
+        threshold_value: 500,
+      },
+      {
+        interval_id: 'i2',
+        gear_id: 'g1',
+        gear_name: 'Propain Tyee',
+        component_id: 'c2',
+        component_name: 'Hinterreifen',
+        interval_name: 'Prüfen',
+        interval_type: 'moving_time_s',
+        is_overdue: false,
+        current_value: 1494000,
+        threshold_value: 1800000,
+      },
+    ]),
+  ),
 }))
 
 vi.mock('@/api/analytics', () => ({

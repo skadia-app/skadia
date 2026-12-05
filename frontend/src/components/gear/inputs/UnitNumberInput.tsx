@@ -17,13 +17,7 @@ export interface UnitNumberInputProps {
   disabled?: boolean
 }
 
-export default function UnitNumberInput({
-  id,
-  value,
-  allowedUnits,
-  onChange,
-  disabled = false,
-}: UnitNumberInputProps) {
+export default function UnitNumberInput({ id, value, allowedUnits, onChange, disabled = false }: UnitNumberInputProps) {
   const { t } = useTranslation()
   const inputId = id ?? 'unit-number-input'
   const currentUnit = value?.unit ?? allowedUnits[0] ?? ''
@@ -72,8 +66,10 @@ export default function UnitNumberInput({
           onChange={handleUnitChange}
           className="rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 px-2 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50"
         >
-          {allowedUnits.map((u) => (
-            <option key={u} value={u}>{u}</option>
+          {allowedUnits.map(u => (
+            <option key={u} value={u}>
+              {u}
+            </option>
           ))}
         </select>
       )}

@@ -1,24 +1,19 @@
 import { haversineM } from '@/lib/geoUtils'
 
-export function nearestIndex(
-  points: Array<{ lat: number; lng: number }>,
-  clickLat: number,
-  clickLng: number,
-): number {
+export function nearestIndex(points: Array<{ lat: number; lng: number }>, clickLat: number, clickLng: number): number {
   let best = 0
   let bestDist = Infinity
   for (let i = 0; i < points.length; i++) {
     const d = haversineM(points[i].lat, points[i].lng, clickLat, clickLng)
-    if (d < bestDist) { bestDist = d; best = i }
+    if (d < bestDist) {
+      bestDist = d
+      best = i
+    }
   }
   return best
 }
 
-export function extractSubTrack(
-  points: Array<{ lat: number; lng: number }>,
-  startIdx: number,
-  endIdx: number,
-): string {
+export function extractSubTrack(points: Array<{ lat: number; lng: number }>, startIdx: number, endIdx: number): string {
   const coords = points.slice(startIdx, endIdx + 1).map(p => [p.lng, p.lat])
   return JSON.stringify({ type: 'LineString', coordinates: coords })
 }
@@ -41,7 +36,7 @@ export function detectLapCrossings(
     const last = crossings[crossings.length - 1]
     let dist = 0
     for (let i = last; i < idx; i++) {
-      dist += haversineM(points[i].lat, points[i].lng, points[i+1].lat, points[i+1].lng)
+      dist += haversineM(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng)
     }
     if (dist >= minGapM) crossings.push(idx)
   }

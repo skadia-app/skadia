@@ -36,35 +36,38 @@ interface PowerDurationChartProps {
 export function PowerDurationChart({ records, series, height = 220, language }: PowerDurationChartProps) {
   const { t } = useTranslation()
   const locale = localeForLanguage(language ?? 'de')
-  const rank1 = useMemo(() => records.filter((r) => r.rank === 1), [records])
-  const durationLabels = useMemo(() => POWER_DURATIONS.map((category) =>
-    categoryLabel(category, language)
-      .replace(' Sek', 's')
-      .replace(' Min', 'm')
-      .replace(' Std', 'h'),
-  ), [language])
+  const rank1 = useMemo(() => records.filter(r => r.rank === 1), [records])
+  const durationLabels = useMemo(
+    () =>
+      POWER_DURATIONS.map(category =>
+        categoryLabel(category, language).replace(' Sek', 's').replace(' Min', 'm').replace(' Std', 'h'),
+      ),
+    [language],
+  )
 
   const chartSeries = useMemo(() => {
-    return series.map((s) => {
-      const data = POWER_DURATIONS.map((cat) => {
-        const matching = rank1
-          .filter((r) => r.category === cat && s.sportGroups.includes(r.sport_group))
-          .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))
-        return matching[0]?.value_numeric ?? null
+    return series
+      .map(s => {
+        const data = POWER_DURATIONS.map(cat => {
+          const matching = rank1
+            .filter(r => r.category === cat && s.sportGroups.includes(r.sport_group))
+            .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))
+          return matching[0]?.value_numeric ?? null
+        })
+        return { ...s, data }
       })
-      return { ...s, data }
-    }).filter((s) => s.data.some((v) => v !== null))
+      .filter(s => s.data.some(v => v !== null))
   }, [rank1, series])
 
   const containerRef = useECharts(
-    (theme) => ({
+    theme => ({
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis' as const,
         backgroundColor: 'rgba(17,24,39,0.95)',
         borderColor: '#374151',
         textStyle: { color: '#f3f4f6', fontSize: 11 },
-        valueFormatter: (v: number | string) => typeof v === 'number' ? formatPower(v, { locale }) : v,
+        valueFormatter: (v: number | string) => (typeof v === 'number' ? formatPower(v, { locale }) : v),
       },
       grid: { left: 50, right: 20, top: 15, bottom: 35 },
       xAxis: {
@@ -81,7 +84,7 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
         axisLabel: { color: theme.textColor, fontSize: 10 },
         splitLine: { lineStyle: { color: theme.gridLineColor, type: 'dashed' as const } },
       },
-      series: chartSeries.map((s) => ({
+      series: chartSeries.map(s => ({
         name: s.name,
         type: 'line' as const,
         smooth: true,
@@ -103,11 +106,15 @@ export function PowerDurationChart({ records, series, height = 220, language }: 
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('records.powerCurve.title')}</span>
-          <span className="text-[10px] text-neutral-500 dark:text-neutral-600 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.5 rounded">{t('records.powerCurve.includeZero')}</span>
+          <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+            {t('records.powerCurve.title')}
+          </span>
+          <span className="text-[10px] text-neutral-500 dark:text-neutral-600 bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.5 rounded">
+            {t('records.powerCurve.includeZero')}
+          </span>
         </div>
         <div className="flex items-center gap-3">
-          {chartSeries.map((s) => (
+          {chartSeries.map(s => (
             <span key={s.name} className="flex items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: s.color }} />
               {s.name}

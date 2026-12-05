@@ -52,13 +52,10 @@ export default function SearchableEnumInput({
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
     if (!needle || query === displayValue) return options
-    return options.filter(
-      (o) => {
-        const label = optionLabel(o, language)
-        return label.toLowerCase().includes(needle) ||
-          o.key.toLowerCase().includes(needle)
-      },
-    )
+    return options.filter(o => {
+      const label = optionLabel(o, language)
+      return label.toLowerCase().includes(needle) || o.key.toLowerCase().includes(needle)
+    })
   }, [options, query, displayValue, language])
 
   // Whether the current query is a custom value (not matching any option key or label exactly)
@@ -126,7 +123,7 @@ export default function SearchableEnumInput({
     <div
       ref={containerRef}
       className="relative"
-      onBlur={(e) => {
+      onBlur={e => {
         const next = e.relatedTarget as Node | null
         if (!next || !containerRef.current?.contains(next)) {
           setOpen(false)
@@ -140,9 +137,7 @@ export default function SearchableEnumInput({
         aria-expanded={open}
         aria-controls={`${inputId}-listbox`}
         aria-autocomplete="list"
-        aria-activedescendant={
-          open && activeIndex >= 0 ? `${inputId}-option-${activeIndex}` : undefined
-        }
+        aria-activedescendant={open && activeIndex >= 0 ? `${inputId}-option-${activeIndex}` : undefined}
         type="text"
         value={open ? query : displayValue}
         disabled={disabled}
@@ -152,7 +147,7 @@ export default function SearchableEnumInput({
           setOpen(true)
           setActiveIndex(-1)
         }}
-        onChange={(e) => {
+        onChange={e => {
           setQuery(e.target.value)
           setActiveIndex(-1)
           setOpen(true)
@@ -175,7 +170,7 @@ export default function SearchableEnumInput({
                 type="button"
                 role="option"
                 aria-selected={opt.key === value}
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={e => e.preventDefault()}
                 onClick={() => choose(opt.key)}
                 className={`block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 cursor-pointer ${
                   activeIndex === idx
@@ -195,7 +190,7 @@ export default function SearchableEnumInput({
               type="button"
               role="option"
               aria-selected={false}
-              onMouseDown={(e) => e.preventDefault()}
+              onMouseDown={e => e.preventDefault()}
               onClick={chooseCustom}
               className={`block w-full px-3 py-2 text-left text-sm text-neutral-500 dark:text-neutral-400 italic cursor-pointer ${
                 activeIndex === filtered.length
@@ -220,8 +215,12 @@ function schemaOptionLabel(option: DisplayOptionValue, language: ReturnType<type
   return gearSchemaLabel(option, language)
 }
 
-function optionMatchesQuery(option: DisplayOptionValue, query: string, language: ReturnType<typeof supportedLanguageFrom>): boolean {
-  return option.key === query ||
-    optionLabel(option, language) === query ||
-    schemaOptionLabel(option, language) === query
+function optionMatchesQuery(
+  option: DisplayOptionValue,
+  query: string,
+  language: ReturnType<typeof supportedLanguageFrom>,
+): boolean {
+  return (
+    option.key === query || optionLabel(option, language) === query || schemaOptionLabel(option, language) === query
+  )
 }

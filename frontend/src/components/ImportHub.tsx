@@ -43,8 +43,9 @@ const DESKTOP_UPLOAD_ACCEPT_ATTR =
   '.fit,.gpx,.tcx,.fit.gz,.gpx.gz,.tcx.gz,.xml,.jpg,.jpeg,.png,.gif,.webp,.avif,.heic,.heif,.jxl,.tif,.tiff,.bmp,.pdf'
 
 export function isIOSPlatform(
-  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined =
-    typeof navigator !== 'undefined' ? navigator : undefined,
+  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined = typeof navigator !== 'undefined'
+    ? navigator
+    : undefined,
 ): boolean {
   if (!nav) return false
   if (/iP(ad|hone|od)/i.test(nav.userAgent)) return true
@@ -55,14 +56,19 @@ export function isIOSPlatform(
 // concrete UTIs in accept= greys out activity files in the Files picker. Omit
 // accept on iOS and rely on explicit client-side + server-side validation.
 export function getImportHubAcceptAttr(
-  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined =
-    typeof navigator !== 'undefined' ? navigator : undefined,
+  nav: Pick<Navigator, 'userAgent' | 'platform' | 'maxTouchPoints'> | undefined = typeof navigator !== 'undefined'
+    ? navigator
+    : undefined,
 ): string | undefined {
   return isIOSPlatform(nav) ? undefined : DESKTOP_UPLOAD_ACCEPT_ATTR
 }
 
-function isActivityFile(f: File) { return ACTIVITY_REGEX.test(f.name) }
-function isMediaFile(f: File) { return MEDIA_REGEX.test(f.name) }
+function isActivityFile(f: File) {
+  return ACTIVITY_REGEX.test(f.name)
+}
+function isMediaFile(f: File) {
+  return MEDIA_REGEX.test(f.name)
+}
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons
@@ -70,7 +76,15 @@ function isMediaFile(f: File) { return MEDIA_REGEX.test(f.name) }
 
 function UploadIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 12V4m0 0l-3.5 3.5M12 4l3.5 3.5" />
     </svg>
   )
@@ -78,7 +92,15 @@ function UploadIcon({ className }: { className?: string }) {
 
 function FileIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
       <polyline points="14 2 14 8 20 8" />
     </svg>
@@ -87,7 +109,15 @@ function FileIcon({ className }: { className?: string }) {
 
 function FolderIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
     </svg>
   )
@@ -95,7 +125,15 @@ function FolderIcon({ className }: { className?: string }) {
 
 function ChevronRightIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <polyline points="9 18 15 12 9 6" />
     </svg>
   )
@@ -103,7 +141,15 @@ function ChevronRightIcon({ className }: { className?: string }) {
 
 function PencilIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
       <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
     </svg>
@@ -121,7 +167,15 @@ function SpinnerIcon({ className }: { className?: string }) {
 
 function CheckIcon({ className }: { className?: string }) {
   return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      className={className}
+      fill="none"
+      viewBox="0 0 24 24"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M5 13l4 4L19 7" />
     </svg>
   )
@@ -183,10 +237,7 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
         <span className="text-neutral-600 dark:text-neutral-300 truncate">
           <span className="font-medium">{item.filename}</span>
           {' → '}
-          <Link
-            to={`/activities/${item.activity_id}`}
-            className="text-accent-DEFAULT hover:underline"
-          >
+          <Link to={`/activities/${item.activity_id}`} className="text-accent-DEFAULT hover:underline">
             {item.activity_title ?? item.activity_id}
           </Link>
         </span>
@@ -197,7 +248,7 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
     return (
       <div className="flex items-start gap-2 text-xs">
         <span className="w-3.5 h-3.5 shrink-0 mt-0.5 rounded-full bg-orange-400 inline-block" />
-          <span className="text-neutral-600 dark:text-neutral-300 truncate">
+        <span className="text-neutral-600 dark:text-neutral-300 truncate">
           <span className="font-medium">{item.filename}</span>
           {` – ${t('importHub.media.status.queued')}`}
         </span>
@@ -238,7 +289,11 @@ function MediaResultItem({ item }: { item: MediaUploadResultItem }) {
   )
 }
 
-function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
+function MediaSuccessPanel({
+  result,
+  onReset,
+  onGoToQueue,
+}: {
   result: MediaUploadResult
   onReset: () => void
   onGoToQueue: () => void
@@ -257,7 +312,9 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
           <p className="text-xs font-semibold text-green-700 dark:text-green-400">
             {t('importHub.media.assigned', { count: assigned.length })}
           </p>
-          {assigned.map((item, i) => <MediaResultItem key={i} item={item} />)}
+          {assigned.map((item, i) => (
+            <MediaResultItem key={i} item={item} />
+          ))}
         </div>
       )}
       {queued.length > 0 && (
@@ -265,16 +322,13 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
           <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
             {t('importHub.media.queued', { count: queued.length })}
           </p>
-          {queued.slice(0, 3).map((item, i) => <MediaResultItem key={i} item={item} />)}
+          {queued.slice(0, 3).map((item, i) => (
+            <MediaResultItem key={i} item={item} />
+          ))}
           {queued.length > 3 && (
-            <p className="text-xs text-neutral-500">
-              {t('importHub.media.more', { count: queued.length - 3 })}
-            </p>
+            <p className="text-xs text-neutral-500">{t('importHub.media.more', { count: queued.length - 3 })}</p>
           )}
-          <button
-            onClick={onGoToQueue}
-            className="cursor-pointer text-xs text-accent-DEFAULT hover:underline"
-          >
+          <button onClick={onGoToQueue} className="cursor-pointer text-xs text-accent-DEFAULT hover:underline">
             {t('importHub.media.openQueue')}
           </button>
         </div>
@@ -284,11 +338,11 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
           <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400">
             {t('importHub.media.duplicates', { count: duplicate.length })}
           </p>
-          {duplicate.slice(0, 3).map((item, i) => <MediaResultItem key={i} item={item} />)}
+          {duplicate.slice(0, 3).map((item, i) => (
+            <MediaResultItem key={i} item={item} />
+          ))}
           {duplicate.length > 3 && (
-            <p className="text-xs text-neutral-500">
-              {t('importHub.media.more', { count: duplicate.length - 3 })}
-            </p>
+            <p className="text-xs text-neutral-500">{t('importHub.media.more', { count: duplicate.length - 3 })}</p>
           )}
         </div>
       )}
@@ -297,11 +351,11 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
           <p className="text-xs font-semibold text-amber-600 dark:text-amber-400">
             {t('importHub.media.skipped', { count: skipped.length })}
           </p>
-          {skipped.slice(0, 3).map((item, i) => <MediaResultItem key={i} item={item} />)}
+          {skipped.slice(0, 3).map((item, i) => (
+            <MediaResultItem key={i} item={item} />
+          ))}
           {skipped.length > 3 && (
-            <p className="text-xs text-neutral-500">
-              {t('importHub.media.more', { count: skipped.length - 3 })}
-            </p>
+            <p className="text-xs text-neutral-500">{t('importHub.media.more', { count: skipped.length - 3 })}</p>
           )}
         </div>
       )}
@@ -310,11 +364,11 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
           <p className="text-xs font-semibold text-red-600 dark:text-red-400">
             {t('importHub.media.failed', { count: failed.length })}
           </p>
-          {failed.slice(0, 3).map((item, i) => <MediaResultItem key={i} item={item} />)}
+          {failed.slice(0, 3).map((item, i) => (
+            <MediaResultItem key={i} item={item} />
+          ))}
           {failed.length > 3 && (
-            <p className="text-xs text-neutral-500">
-              {t('importHub.media.more', { count: failed.length - 3 })}
-            </p>
+            <p className="text-xs text-neutral-500">{t('importHub.media.more', { count: failed.length - 3 })}</p>
           )}
         </div>
       )}
@@ -332,7 +386,11 @@ function MediaSuccessPanel({ result, onReset, onGoToQueue }: {
 // Batch activity results display
 // ---------------------------------------------------------------------------
 
-function BatchResultsPanel({ results, onReset, onClose }: {
+function BatchResultsPanel({
+  results,
+  onReset,
+  onClose,
+}: {
   results: BatchResultEntry[]
   onReset: () => void
   onClose: (path: string) => void
@@ -388,9 +446,7 @@ function BatchResultsPanel({ results, onReset, onClose }: {
               <span className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500 font-bold leading-none">✕</span>
               <span className="text-neutral-600 dark:text-neutral-300 min-w-0">
                 <span className="font-medium">{entry.filename}</span>
-                {entry.error && (
-                  <span className="block text-red-600 dark:text-red-400 truncate">{entry.error}</span>
-                )}
+                {entry.error && <span className="block text-red-600 dark:text-red-400 truncate">{entry.error}</span>}
               </span>
             </div>
           )
@@ -455,25 +511,17 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
       onDrop={handleDrop}
       disabled={disabled}
       className={`w-full rounded-lg border-2 border-dashed px-4 py-4 text-center transition-colors cursor-pointer focus:outline-none
-        ${dragging
-          ? 'border-accent-DEFAULT bg-accent-DEFAULT/10'
-          : 'border-neutral-300 dark:border-neutral-700 hover:border-accent-DEFAULT hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+        ${
+          dragging
+            ? 'border-accent-DEFAULT bg-accent-DEFAULT/10'
+            : 'border-neutral-300 dark:border-neutral-700 hover:border-accent-DEFAULT hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
         }
         ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
       `}
     >
-      <input
-        ref={inputRef}
-        type="file"
-        accept={acceptAttr}
-        multiple
-        className="hidden"
-        onChange={handleChange}
-      />
+      <input ref={inputRef} type="file" accept={acceptAttr} multiple className="hidden" onChange={handleChange} />
       <UploadIcon className="w-5 h-5 mx-auto mb-1 text-neutral-400" />
-      <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-        {t('importHub.dropZone.formats')}
-      </p>
+      <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('importHub.dropZone.formats')}</p>
       <p className="text-[11px] text-neutral-400 mt-0.5">{t('importHub.dropZone.hint')}</p>
     </button>
   )
@@ -487,83 +535,88 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
 
-  const handleFiles = useCallback(async (files: File[]) => {
-    if (files.length === 0) return
+  const handleFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return
 
-    const activityFiles = files.filter(isActivityFile)
-    const mediaFiles = files.filter(isMediaFile)
-    const unsupportedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
+      const activityFiles = files.filter(isActivityFile)
+      const mediaFiles = files.filter(isMediaFile)
+      const unsupportedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
 
-    if (activityFiles.length === 0 && mediaFiles.length === 0) {
-      const shownNames = unsupportedFiles.slice(0, 3).map(f => f.name).join(', ')
-      const suffix = unsupportedFiles.length > 3 ? '…' : ''
-      setUploadState({
-        type: 'error',
-        message: t('importHub.unsupportedFile', {
-          count: unsupportedFiles.length,
-          names: shownNames + suffix,
-        }),
-      })
-      return
-    }
-
-    const rejectedEntries: BatchResultEntry[] = unsupportedFiles.map(file => ({
-      filename: file.name,
-      status: 'error',
-      error: t('importHub.unsupportedFormatShort'),
-    }))
-
-    if (activityFiles.length > 0) {
-      const batchResults: BatchResultEntry[] = []
-      for (const file of activityFiles) {
-        setUploadState({ type: 'uploading', filename: file.name })
-        try {
-          const result = await uploadActivityFile(file)
-          batchResults.push({ filename: file.name, status: result.status, activity_id: result.activity_id })
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          batchResults.push({ filename: file.name, status: 'error', error: msg })
-        }
-      }
-      batchResults.push(...rejectedEntries)
-      if (mediaFiles.length === 0) {
-        if (activityFiles.length === 1 && rejectedEntries.length === 0 && batchResults[0].status !== 'error') {
-          const entry = batchResults[0]
-          const count = entry.status !== 'skipped' ? 1 : 0
-          setUploadState({ type: 'success', count })
-          setTimeout(() => setUploadState({ type: 'idle' }), 4000)
-        } else {
-          setUploadState({ type: 'batch_results', results: batchResults })
-        }
+      if (activityFiles.length === 0 && mediaFiles.length === 0) {
+        const shownNames = unsupportedFiles
+          .slice(0, 3)
+          .map(f => f.name)
+          .join(', ')
+        const suffix = unsupportedFiles.length > 3 ? '…' : ''
+        setUploadState({
+          type: 'error',
+          message: t('importHub.unsupportedFile', {
+            count: unsupportedFiles.length,
+            names: shownNames + suffix,
+          }),
+        })
         return
       }
-    }
 
-    if (mediaFiles.length > 0) {
-      setUploadState({
-        type: 'uploading',
-        filename: mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length }),
-      })
-      try {
-        const result = await uploadMediaFiles(mediaFiles)
-        const rejectedMediaItems: MediaUploadResultItem[] = unsupportedFiles.map(file => ({
-          filename: file.name,
-          status: 'error',
-          error: t('importHub.unsupportedFormatShort'),
-        }))
-        setUploadState({
-          type: 'media_success',
-          result: rejectedMediaItems.length > 0
-            ? { results: [...result.results, ...rejectedMediaItems] }
-            : result,
-        })
-        refetchQueueCount()
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        setUploadState({ type: 'error', message: msg })
+      const rejectedEntries: BatchResultEntry[] = unsupportedFiles.map(file => ({
+        filename: file.name,
+        status: 'error',
+        error: t('importHub.unsupportedFormatShort'),
+      }))
+
+      if (activityFiles.length > 0) {
+        const batchResults: BatchResultEntry[] = []
+        for (const file of activityFiles) {
+          setUploadState({ type: 'uploading', filename: file.name })
+          try {
+            const result = await uploadActivityFile(file)
+            batchResults.push({ filename: file.name, status: result.status, activity_id: result.activity_id })
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            batchResults.push({ filename: file.name, status: 'error', error: msg })
+          }
+        }
+        batchResults.push(...rejectedEntries)
+        if (mediaFiles.length === 0) {
+          if (activityFiles.length === 1 && rejectedEntries.length === 0 && batchResults[0].status !== 'error') {
+            const entry = batchResults[0]
+            const count = entry.status !== 'skipped' ? 1 : 0
+            setUploadState({ type: 'success', count })
+            setTimeout(() => setUploadState({ type: 'idle' }), 4000)
+          } else {
+            setUploadState({ type: 'batch_results', results: batchResults })
+          }
+          return
+        }
       }
-    }
-  }, [refetchQueueCount, t])
+
+      if (mediaFiles.length > 0) {
+        setUploadState({
+          type: 'uploading',
+          filename:
+            mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length }),
+        })
+        try {
+          const result = await uploadMediaFiles(mediaFiles)
+          const rejectedMediaItems: MediaUploadResultItem[] = unsupportedFiles.map(file => ({
+            filename: file.name,
+            status: 'error',
+            error: t('importHub.unsupportedFormatShort'),
+          }))
+          setUploadState({
+            type: 'media_success',
+            result: rejectedMediaItems.length > 0 ? { results: [...result.results, ...rejectedMediaItems] } : result,
+          })
+          refetchQueueCount()
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          setUploadState({ type: 'error', message: msg })
+        }
+      }
+    },
+    [refetchQueueCount, t],
+  )
 
   return { uploadState, setUploadState, handleFiles }
 }
@@ -591,9 +644,7 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
 
   return (
     <div className="space-y-2">
-      {uploadState.type === 'idle' && (
-        <DropZone onFiles={handleFiles} disabled={false} />
-      )}
+      {uploadState.type === 'idle' && <DropZone onFiles={handleFiles} disabled={false} />}
 
       {uploadState.type === 'uploading' && (
         <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
@@ -637,9 +688,7 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
 
       {uploadState.type === 'error' && (
         <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
-          <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">
-            {uploadState.message}
-          </p>
+          <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
           <button
             onClick={() => setUploadState({ type: 'idle' })}
             className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline"
@@ -746,9 +795,10 @@ export default function ImportHub() {
         onClick={() => setOpen(v => !v)}
         aria-label={t('importHub.openHub')}
         className={`cursor-pointer relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors
-          ${open
-            ? 'bg-accent-DEFAULT text-white'
-            : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+          ${
+            open
+              ? 'bg-accent-DEFAULT text-white'
+              : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800'
           }`}
       >
         <UploadIcon className="w-4 h-4 shrink-0" />
@@ -769,9 +819,7 @@ export default function ImportHub() {
         >
           {/* Header */}
           <div className="px-4 pt-3 pb-2 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('importHub.upload')}
-            </h2>
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('importHub.upload')}</h2>
             {queueCount > 0 && (
               <button
                 onClick={handleGoToQueue}
@@ -791,9 +839,7 @@ export default function ImportHub() {
                 {t('importHub.uploadFile')}
               </div>
 
-              {uploadState.type === 'idle' && (
-                <DropZone onFiles={handleFiles} disabled={false} />
-              )}
+              {uploadState.type === 'idle' && <DropZone onFiles={handleFiles} disabled={false} />}
 
               {uploadState.type === 'uploading' && (
                 <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
@@ -837,9 +883,7 @@ export default function ImportHub() {
 
               {uploadState.type === 'error' && (
                 <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
-                  <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">
-                    {uploadState.message}
-                  </p>
+                  <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
                   <button
                     onClick={() => setUploadState({ type: 'idle' })}
                     className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline"
@@ -861,7 +905,10 @@ export default function ImportHub() {
               </div>
 
               <button
-                onClick={() => { setOpen(false); navigate('/activities/manual') }}
+                onClick={() => {
+                  setOpen(false)
+                  navigate('/activities/manual')
+                }}
                 className="cursor-pointer w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-left text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors group"
               >
                 <PencilIcon className="w-5 h-5 shrink-0 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors" />
@@ -877,7 +924,11 @@ export default function ImportHub() {
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
                 <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M8 12l4-4 4 4M12 8v8" />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M8 12l4-4 4 4M12 8v8"
+                  />
                 </svg>
                 {t('importHub.bulkImporter')}
               </div>
@@ -921,7 +972,10 @@ export default function ImportHub() {
               </div>
 
               <button
-                onClick={() => { setOpen(false); navigate('/settings') }}
+                onClick={() => {
+                  setOpen(false)
+                  navigate('/settings')
+                }}
                 className="cursor-pointer w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-left text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors group"
               >
                 <span className="shrink-0">
@@ -937,8 +991,8 @@ export default function ImportHub() {
                   {hotfolderEnabled === null
                     ? t('importHub.loading')
                     : hotfolderEnabled
-                    ? t('importHub.hotfolderActive')
-                    : t('importHub.hotfolderInactive')}
+                      ? t('importHub.hotfolderActive')
+                      : t('importHub.hotfolderInactive')}
                 </span>
                 <ChevronRightIcon className="w-3.5 h-3.5 text-neutral-400 group-hover:text-neutral-600 dark:group-hover:text-neutral-200 transition-colors" />
               </button>

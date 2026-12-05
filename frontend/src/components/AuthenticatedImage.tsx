@@ -45,12 +45,5 @@ export default function AuthenticatedImage({ src, fallbackSrc, alt, className }:
     return () => URL.revokeObjectURL(url)
   }, [blob])
 
-  return (
-    <img
-      src={objectUrl || undefined}
-      alt={alt}
-      className={className}
-      draggable={false}
-    />
-  )
+  return <img src={objectUrl || undefined} alt={alt} className={className} draggable={false} />
 }

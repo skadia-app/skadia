@@ -30,9 +30,11 @@ export default function SportTuplePicker({ sportType, subType, onChange }: Sport
     if (!q) return options
     return options.filter(option => {
       const label = sportDetailLabel(option.value, option.subType ?? null, language)
-      return label.toLowerCase().includes(q) ||
+      return (
+        label.toLowerCase().includes(q) ||
         option.value.toLowerCase().includes(q) ||
         (option.subType ?? '').toLowerCase().includes(q)
+      )
     })
   }, [language, options, search])
 
@@ -71,9 +73,10 @@ export default function SportTuplePicker({ sportType, subType, onChange }: Sport
                     setSearch('')
                     setOpen(false)
                   }}
-                  className={`w-full px-3 py-2 text-left text-sm ${selected
-                    ? 'bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
-                    : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                  className={`w-full px-3 py-2 text-left text-sm ${
+                    selected
+                      ? 'bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
+                      : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800'
                   }`}
                 >
                   {sportDetailLabel(option.value, optionSubType || null, language)}
@@ -81,7 +84,9 @@ export default function SportTuplePicker({ sportType, subType, onChange }: Sport
               )
             })}
             {filtered.length === 0 && (
-              <div className="px-3 py-2 text-sm text-neutral-400">{t('activityDetail.sportTuplePicker.noSportFound')}</div>
+              <div className="px-3 py-2 text-sm text-neutral-400">
+                {t('activityDetail.sportTuplePicker.noSportFound')}
+              </div>
             )}
           </div>
         </div>

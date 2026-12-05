@@ -53,19 +53,23 @@ describe('GearComponentsTab', () => {
   })
 
   it('renders compact rounded distance and duration summaries', () => {
-    render(<GearComponentsTab components={[
-      makeComponent({
-        id: 'c1',
-        total_distance_m: 12_450,
-        total_time_s: 5_460,
-      }),
-      makeComponent({
-        id: 'c2',
-        name: 'Ventil',
-        total_distance_m: 490,
-        total_time_s: 2_700,
-      }),
-    ]} />)
+    render(
+      <GearComponentsTab
+        components={[
+          makeComponent({
+            id: 'c1',
+            total_distance_m: 12_450,
+            total_time_s: 5_460,
+          }),
+          makeComponent({
+            id: 'c2',
+            name: 'Ventil',
+            total_distance_m: 490,
+            total_time_s: 2_700,
+          }),
+        ]}
+      />,
+    )
 
     expect(screen.getByTestId('component-c1')).toHaveTextContent('12.5 km')
     expect(screen.getByTestId('component-c1')).toHaveTextContent('2 h')

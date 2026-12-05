@@ -11,7 +11,7 @@ const summitActivitiesMock = vi.hoisted(() => ({
   fetchSummitActivities: vi.fn<() => Promise<SummitActivity[]>>(),
 }))
 
-vi.mock('@/api/summits', async (importOriginal) => ({
+vi.mock('@/api/summits', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/summits')>()),
   fetchSummitActivities: summitActivitiesMock.fetchSummitActivities,
 }))

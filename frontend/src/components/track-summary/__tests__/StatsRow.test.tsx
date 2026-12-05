@@ -3,9 +3,9 @@ import { render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { StatsRow } from '../StatsRow'
 
-const SAC_AGG  = { max: 'T4' }
-const MTB_AGG  = { max: 'S3' }
-const VF_AGG   = { max: 'D', hasUnknown: false }
+const SAC_AGG = { max: 'T4' }
+const MTB_AGG = { max: 'S3' }
+const VF_AGG = { max: 'D', hasUnknown: false }
 
 describe('StatsRow — sport gating for scale pills', () => {
   it('cycling → no SAC, MTB, VF pills', () => {

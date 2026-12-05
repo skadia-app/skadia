@@ -92,9 +92,7 @@ export function ColoredSelect({
             {opt.label}
           </option>
         ))}
-        {isLegacy && value != null && (
-          <option value={value}>{`(veraltet) ${value}`}</option>
-        )}
+        {isLegacy && value != null && <option value={value}>{`(veraltet) ${value}`}</option>}
       </select>
     </div>
   )

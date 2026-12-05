@@ -31,9 +31,7 @@ export default function SummitActivityList({ summit }: SummitActivityListProps) 
         <div className="text-sm text-neutral-500 dark:text-neutral-400">{t('summitCollection.activities.loading')}</div>
       )}
       {!isLoading && error && (
-        <div className="text-sm text-red-500 dark:text-red-400">
-          {t('summitCollection.activities.loadFailed')}
-        </div>
+        <div className="text-sm text-red-500 dark:text-red-400">{t('summitCollection.activities.loadFailed')}</div>
       )}
       {!isLoading && !error && activities.length === 0 && (
         <div className="text-sm text-neutral-500 dark:text-neutral-400">{t('summitCollection.activities.empty')}</div>

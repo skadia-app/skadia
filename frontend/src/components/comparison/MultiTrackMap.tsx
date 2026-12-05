@@ -13,7 +13,13 @@ import ColorPicker from '@/components/ColorPicker'
 import { buildLayerStyle } from '@/lib/mapStyles'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor, saveHeatmapColor } from '@/lib/mapHeatmap'
+import {
+  addHeatmapLayers,
+  removeHeatmapLayers,
+  buildHeatmapTileUrl,
+  loadHeatmapColor,
+  saveHeatmapColor,
+} from '@/lib/mapHeatmap'
 import { getSourceLineStyle, type SourceLineStyle } from '@/lib/comparisonColors'
 import { useSources } from './SourcesContext'
 import { useComparisonStore } from './useComparisonStore'
@@ -52,24 +58,30 @@ export default function MultiTrackMap({
     try {
       const d = JSON.parse(localStorage.getItem('skadia-map-defaults') ?? '{}') as Record<string, unknown>
       return (d.baseStyle as string) ?? 'osm'
-    } catch { return 'osm' }
+    } catch {
+      return 'osm'
+    }
   })
 
   // Sync baseStyle to DB reality: if the persisted key is no longer in base
   // (admin disabled it), fall back to base[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find((l) => l.key === baseStyle)) {
+    if (base.length > 0 && !base.find(l => l.key === baseStyle)) {
       setBaseStyle(base[0].key)
     }
   }, [base, baseStyle])
 
-  const selectedBaseLayer = base.find((l) => l.key === baseStyle) ?? base[0]
+  const selectedBaseLayer = base.find(l => l.key === baseStyle) ?? base[0]
 
   // Refs kept current so the map-init closure always sees the latest layer/caps.
   const selectedBaseLayerRef = useRef(selectedBaseLayer)
   const capsRef = useRef(caps)
-  useEffect(() => { selectedBaseLayerRef.current = selectedBaseLayer }, [selectedBaseLayer])
-  useEffect(() => { capsRef.current = caps }, [caps])
+  useEffect(() => {
+    selectedBaseLayerRef.current = selectedBaseLayer
+  }, [selectedBaseLayer])
+  useEffect(() => {
+    capsRef.current = caps
+  }, [caps])
 
   const prevBaseStyleRef = useRef<string>(baseStyle)
   const [showHeatmapState, setShowHeatmapState] = useState(false)
@@ -83,7 +95,9 @@ export default function MultiTrackMap({
   const userId = meData?.user_id ?? ''
 
   // Keep ref in sync
-  useEffect(() => { visibleSourcesRef.current = visibleSources }, [visibleSources])
+  useEffect(() => {
+    visibleSourcesRef.current = visibleSources
+  }, [visibleSources])
 
   // ── Map init ────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -123,8 +137,8 @@ export default function MultiTrackMap({
       map.remove()
       mapRef.current = null
     }
-  // selectedBaseLayer?.key triggers init once layers arrive; mapRef.current guard prevents re-init.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // selectedBaseLayer?.key triggers init once layers arrive; mapRef.current guard prevents re-init.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBaseLayer?.key])
 
   // ── Style switcher ──────────────────────────────────────────────────────────
@@ -137,7 +151,7 @@ export default function MultiTrackMap({
       zoom: map.getZoom(),
     }
     map.setStyle(buildLayerStyle(selectedBaseLayer, caps ?? {}) as import('maplibre-gl').StyleSpecification | string)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseStyle, selectedBaseLayer, caps])
 
   // ── Heatmap ─────────────────────────────────────────────────────────────────
@@ -146,9 +160,8 @@ export default function MultiTrackMap({
     if (!map || styleVersion === 0) return
     removeHeatmapLayers(map)
     if (showHeatmapState && userId) {
-      const firstLayerId = visibleSourcesRef.current.length > 0
-        ? `track-line-${visibleSourcesRef.current[0].id}`
-        : undefined
+      const firstLayerId =
+        visibleSourcesRef.current.length > 0 ? `track-line-${visibleSourcesRef.current[0].id}` : undefined
       addHeatmapLayers(map, buildHeatmapTileUrl(userId), heatmapColor, firstLayerId)
     }
   }, [showHeatmapState, heatmapColor, styleVersion, userId])
@@ -160,7 +173,7 @@ export default function MultiTrackMap({
 
     // Render in reverse order so primary (index 0) is drawn LAST = top layer
     const reversed = [...visibleSources].reverse()
-    reversed.forEach((src) => {
+    reversed.forEach(src => {
       const idx = visibleSources.indexOf(src)
       const coords = buildCoords(src)
       const sourceId = `track-${src.id}`
@@ -201,8 +214,7 @@ export default function MultiTrackMap({
       el.style.backgroundColor = 'white'
       el.style.border = `2px solid ${points[i].color}`
       el.style.boxShadow = `0 0 4px ${points[i].color}`
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([points[i].lng, points[i].lat])
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([points[i].lng, points[i].lat])
       if (map) marker.addTo(map)
       existing.push(marker)
     }
@@ -239,7 +251,7 @@ export default function MultiTrackMap({
       {showStyleSwitcher && (
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap pointer-events-auto">
           <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-            {base.map((l) => (
+            {base.map(l => (
               <button
                 key={l.key}
                 onClick={() => setBaseStyle(l.key)}
@@ -267,13 +279,11 @@ export default function MultiTrackMap({
                 ].join(' ')}
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 2C8.5 6 6 9 6 13a6 6 0 0012 0c0-2.5-1-4.5-2.5-6.5C14.5 8.5 13.5 10 13 12c-.5-1.5-.5-3 0-5.5C12.5 5 12.2 3.5 12 2z"/>
+                  <path d="M12 2C8.5 6 6 9 6 13a6 6 0 0012 0c0-2.5-1-4.5-2.5-6.5C14.5 8.5 13.5 10 13 12c-.5-1.5-.5-3 0-5.5C12.5 5 12.2 3.5 12 2z" />
                 </svg>
                 {t('comparisonCharts.heatmap')}
               </button>
-              {showHeatmapState && (
-                <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />
-              )}
+              {showHeatmapState && <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />}
             </div>
           )}
         </div>
@@ -332,18 +342,10 @@ function LegendLine({ color, lineStyle }: { color: string; lineStyle: SourceLine
 
 function buildCoords(src: { streams?: import('@/api/types').StreamPoint[] }): [number, number][] {
   if (!src.streams) return []
-  return src.streams
-    .filter(p => p.lat != null && p.lng != null)
-    .map(p => [p.lng!, p.lat!])
+  return src.streams.filter(p => p.lat != null && p.lng != null).map(p => [p.lng!, p.lat!])
 }
 
-function addTrackLayer(
-  map: maplibregl.Map,
-  id: string,
-  color: string,
-  coords: [number, number][],
-  idx: number,
-): void {
+function addTrackLayer(map: maplibregl.Map, id: string, color: string, coords: [number, number][], idx: number): void {
   const sourceId = `track-${id}`
   const layerId = `track-line-${id}`
   if (map.getSource(sourceId) || coords.length < 2) return
@@ -374,9 +376,7 @@ function fitBounds(
   sources: { streams?: import('@/api/types').StreamPoint[] }[],
   opts: { animate?: boolean } = {},
 ): void {
-  const allPoints = sources.flatMap(s =>
-    (s.streams ?? []).filter(p => p.lat != null && p.lng != null)
-  )
+  const allPoints = sources.flatMap(s => (s.streams ?? []).filter(p => p.lat != null && p.lng != null))
   if (allPoints.length === 0) return
   const bounds = new maplibregl.LngLatBounds()
   allPoints.forEach(p => bounds.extend([p.lng!, p.lat!]))

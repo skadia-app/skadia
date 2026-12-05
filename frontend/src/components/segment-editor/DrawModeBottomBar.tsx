@@ -56,10 +56,15 @@ export function DrawModeBottomBar(props: DrawModeBottomBarProps) {
       {/* Clear / Confirm clear */}
       {confirmClear ? (
         <span className="flex items-center gap-1 text-xs">
-          <span className="shrink-0 text-neutral-600 dark:text-neutral-300">{t('segmentEditor.draw.clearConfirm')}</span>
+          <span className="shrink-0 text-neutral-600 dark:text-neutral-300">
+            {t('segmentEditor.draw.clearConfirm')}
+          </span>
           <button
             type="button"
-            onClick={() => { setConfirmClear(false); onClear() }}
+            onClick={() => {
+              setConfirmClear(false)
+              onClear()
+            }}
             className="rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/40 px-2 py-1 text-xs font-medium text-red-700 dark:text-red-300 transition-colors hover:bg-red-100 dark:hover:bg-red-900/60"
           >
             {t('common.yes')}

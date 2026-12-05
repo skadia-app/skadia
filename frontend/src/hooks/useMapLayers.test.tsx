@@ -76,8 +76,8 @@ describe('useMapLayers', () => {
     })
     const { result } = renderHook(() => useMapLayers(), { wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
-    expect(result.current.base.map((l) => l.key)).toEqual(['osm'])
-    expect(result.current.overlay.map((l) => l.key)).toEqual(['hillshade'])
+    expect(result.current.base.map(l => l.key)).toEqual(['osm'])
+    expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade'])
   })
 
   it('includes offline layer when offline_map=true', async () => {
@@ -87,7 +87,7 @@ describe('useMapLayers', () => {
     })
     const { result } = renderHook(() => useMapLayers(), { wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
-    expect(result.current.base.map((l) => l.key)).toContain('offline')
+    expect(result.current.base.map(l => l.key)).toContain('offline')
   })
 
   it('filters configured-but-unavailable feature-state layers', async () => {
@@ -101,8 +101,8 @@ describe('useMapLayers', () => {
     })
     const { result } = renderHook(() => useMapLayers(), { wrapper })
     await waitFor(() => expect(result.current.isLoading).toBe(false))
-    expect(result.current.base.map((l) => l.key)).toEqual(['osm'])
-    expect(result.current.disabled.map((d) => d.layer.key)).toEqual(['offline'])
+    expect(result.current.base.map(l => l.key)).toEqual(['osm'])
+    expect(result.current.disabled.map(d => d.layer.key)).toEqual(['offline'])
   })
 
   it('filters out capability-gated layers while caps still loading (restrictive default)', async () => {
@@ -116,8 +116,8 @@ describe('useMapLayers', () => {
     // capabilitiesLoading is still true (mock never resolves caps)
     expect(result.current.capabilitiesLoading).toBe(true)
     // osm has no requires_capability → passes; offline is filtered out because caps=undefined
-    expect(result.current.base.map((l) => l.key)).toEqual(['osm'])
-    expect(result.current.overlay.map((l) => l.key)).toEqual(['hillshade'])
+    expect(result.current.base.map(l => l.key)).toEqual(['osm'])
+    expect(result.current.overlay.map(l => l.key)).toEqual(['hillshade'])
   })
 
   it('raw includes all layers regardless of capability filter', async () => {

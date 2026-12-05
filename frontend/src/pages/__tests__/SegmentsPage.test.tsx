@@ -75,7 +75,15 @@ function renderSegmentsPage(initialEntry: string) {
     <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={queryClient}>
         <Routes>
-          <Route path="/segments" element={<><SegmentsPage /><LocationProbe /></>} />
+          <Route
+            path="/segments"
+            element={
+              <>
+                <SegmentsPage />
+                <LocationProbe />
+              </>
+            }
+          />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -121,9 +129,11 @@ describe('SegmentsPage filters', () => {
     expect(allToggle).not.toBeChecked()
 
     await waitFor(() => {
-      expect(mocks.fetchSegments).toHaveBeenCalledWith(expect.objectContaining({
-        completed_only: true,
-      }))
+      expect(mocks.fetchSegments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          completed_only: true,
+        }),
+      )
     })
 
     fireEvent.click(allToggle)
@@ -134,9 +144,11 @@ describe('SegmentsPage filters', () => {
     await waitFor(() => {
       expect(screen.getByRole('checkbox', { name: 'Alle anzeigen' })).toBeChecked()
     })
-    expect(mocks.fetchSegments).toHaveBeenCalledWith(expect.not.objectContaining({
-      completed_only: true,
-    }))
+    expect(mocks.fetchSegments).toHaveBeenCalledWith(
+      expect.not.objectContaining({
+        completed_only: true,
+      }),
+    )
   })
 
   it('offers to show all segments when completed-only filters out every result', async () => {
@@ -202,9 +214,11 @@ describe('SegmentsPage filters', () => {
     })
     expect(screen.getByTestId('location-search')).not.toHaveTextContent('show_all_segments=true')
     expect(await screen.findByRole('checkbox', { name: 'Alle anzeigen' })).not.toBeChecked()
-    expect(mocks.fetchSegments).toHaveBeenCalledWith(expect.objectContaining({
-      completed_only: true,
-    }))
+    expect(mocks.fetchSegments).toHaveBeenCalledWith(
+      expect.objectContaining({
+        completed_only: true,
+      }),
+    )
   })
 
   it('keeps core-safe segment actions but hides full-only recompute and enrichment filters', async () => {
@@ -288,9 +302,11 @@ describe('SegmentsPage filters', () => {
     expect(checkpointToggle).toBeChecked()
 
     await waitFor(() => {
-      expect(mocks.fetchSegments).toHaveBeenCalledWith(expect.objectContaining({
-        course_kinds: ['line', 'checkpoint_sequence'],
-      }))
+      expect(mocks.fetchSegments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          course_kinds: ['line', 'checkpoint_sequence'],
+        }),
+      )
     })
   })
 
@@ -365,9 +381,11 @@ describe('SegmentsPage filters', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Bergauf' })).toBeChecked()
     await waitFor(() => {
-      expect(mocks.fetchSegments).toHaveBeenCalledWith(expect.objectContaining({
-        elevation_kind: 'uphill',
-      }))
+      expect(mocks.fetchSegments).toHaveBeenCalledWith(
+        expect.objectContaining({
+          elevation_kind: 'uphill',
+        }),
+      )
     })
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Bergauf' }))
@@ -378,7 +396,9 @@ describe('SegmentsPage filters', () => {
   })
 
   it('passes version and equivalence scope to leaderboard requests', async () => {
-    const leaderboardMock = (await import('@/api/segments')).fetchSegmentLeaderboard as unknown as ReturnType<typeof vi.fn>
+    const leaderboardMock = (await import('@/api/segments')).fetchSegmentLeaderboard as unknown as ReturnType<
+      typeof vi.fn
+    >
     mocks.fetchSegments.mockResolvedValue({
       segments: [
         {
@@ -408,19 +428,25 @@ describe('SegmentsPage filters', () => {
     fireEvent.click(screen.getByTitle('Bestenliste'))
 
     await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenCalledWith('seg-versioned', expect.objectContaining({
-        scope: 'current_version',
-        version_id: 'version-2',
-      }))
+      expect(leaderboardMock).toHaveBeenCalledWith(
+        'seg-versioned',
+        expect.objectContaining({
+          scope: 'current_version',
+          version_id: 'version-2',
+        }),
+      )
     })
 
     fireEvent.change(screen.getByLabelText('Bestenlisten-Bereich'), { target: { value: 'equivalence_group' } })
 
     await waitFor(() => {
-      expect(leaderboardMock).toHaveBeenLastCalledWith('seg-versioned', expect.objectContaining({
-        scope: 'equivalence_group',
-        leaderboard_equivalence_group_id: 'equiv-1',
-      }))
+      expect(leaderboardMock).toHaveBeenLastCalledWith(
+        'seg-versioned',
+        expect.objectContaining({
+          scope: 'equivalence_group',
+          leaderboard_equivalence_group_id: 'equiv-1',
+        }),
+      )
     })
   })
 
@@ -492,28 +518,36 @@ describe('SegmentsPage filters', () => {
 
 describe('shouldFetchNextSegmentPage', () => {
   it('only fetches when the sentinel is visible, another page exists, and no page fetch is running', () => {
-    expect(shouldFetchNextSegmentPage({
-      isIntersecting: true,
-      hasNextPage: true,
-      isFetchingNextPage: false,
-    })).toBe(true)
+    expect(
+      shouldFetchNextSegmentPage({
+        isIntersecting: true,
+        hasNextPage: true,
+        isFetchingNextPage: false,
+      }),
+    ).toBe(true)
 
-    expect(shouldFetchNextSegmentPage({
-      isIntersecting: false,
-      hasNextPage: true,
-      isFetchingNextPage: false,
-    })).toBe(false)
+    expect(
+      shouldFetchNextSegmentPage({
+        isIntersecting: false,
+        hasNextPage: true,
+        isFetchingNextPage: false,
+      }),
+    ).toBe(false)
 
-    expect(shouldFetchNextSegmentPage({
-      isIntersecting: true,
-      hasNextPage: false,
-      isFetchingNextPage: false,
-    })).toBe(false)
+    expect(
+      shouldFetchNextSegmentPage({
+        isIntersecting: true,
+        hasNextPage: false,
+        isFetchingNextPage: false,
+      }),
+    ).toBe(false)
 
-    expect(shouldFetchNextSegmentPage({
-      isIntersecting: true,
-      hasNextPage: true,
-      isFetchingNextPage: true,
-    })).toBe(false)
+    expect(
+      shouldFetchNextSegmentPage({
+        isIntersecting: true,
+        hasNextPage: true,
+        isFetchingNextPage: true,
+      }),
+    ).toBe(false)
   })
 })

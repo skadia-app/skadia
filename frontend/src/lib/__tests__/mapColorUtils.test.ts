@@ -26,7 +26,13 @@ describe('resolveScale — linear', () => {
     hr.map((v, i) => ({ time: `2026-01-01T00:0${i}:00Z`, heart_rate: v }))
 
   it('linear HR without zones uses full-stream min/max with spread', () => {
-    const scale = resolveScale('hr', { speed: 'running', cadence: 'foot_running' }, mkStream([140, 150]), null, 'linear')
+    const scale = resolveScale(
+      'hr',
+      { speed: 'running', cadence: 'foot_running' },
+      mkStream([140, 150]),
+      null,
+      'linear',
+    )
     expect(scale.type).toBe('linear')
     if (scale.type === 'linear') {
       // max-min=10 < 30 spread → expand symmetrically
@@ -78,7 +84,9 @@ describe('resolveScale — linear', () => {
 
 describe('resolveScale — sport default (constant)', () => {
   it('returns constant color for sport metric', () => {
-    const scale = resolveScale('sport', { speed: 'running', cadence: 'foot_running' }, [], null, 'linear', { sportColor: '#22c55e' })
+    const scale = resolveScale('sport', { speed: 'running', cadence: 'foot_running' }, [], null, 'linear', {
+      sportColor: '#22c55e',
+    })
     expect(scale.type).toBe('constant')
     if (scale.type === 'constant') expect(scale.color).toBe('#22c55e')
   })
@@ -137,12 +145,13 @@ describe('aggregateWindow', () => {
 })
 
 describe('downsampleUniform', () => {
-  const mkStreams = (n: number): StreamPoint[] => Array.from({ length: n }, (_, i) => ({
-    time: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z`,
-    heart_rate: 100 + i,
-    lat: 47.0 + i * 0.001,
-    lng: 11.0 + i * 0.001,
-  }))
+  const mkStreams = (n: number): StreamPoint[] =>
+    Array.from({ length: n }, (_, i) => ({
+      time: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z`,
+      heart_rate: 100 + i,
+      lat: 47.0 + i * 0.001,
+      lng: 11.0 + i * 0.001,
+    }))
 
   it('returns all points when n ≤ maxSegs', () => {
     const r = downsampleUniform(mkStreams(50), 'hr', 2000)
@@ -188,7 +197,7 @@ describe('downsampleUniform', () => {
     ]
     const bounds = { west: 10.9, south: 46.9, east: 11.2, north: 47.2 }
     const r = downsampleUniform(streams, 'hr', 2000, bounds)
-    expect(r.points).toHaveLength(2)  // indices 0 and 2 only
+    expect(r.points).toHaveLength(2) // indices 0 and 2 only
     expect(r.streamIndices).toEqual([0, 2])
   })
 })
@@ -205,7 +214,16 @@ describe('buildSegmentFeatures', () => {
     { time: 't2', heart_rate: 160, lat: 47.2, lng: 11.2 },
   ]
   const downsampled = { points: streams, streamIndices: [0, 1, 2], strides: [1, 1], aggregated: [120, 140] }
-  const scale = { type: 'linear' as const, stops: [{ value: 100, color: '#000' }, { value: 200, color: '#fff' }], clamped: true, metric: 'hr' as const, unit: 'bpm' }
+  const scale = {
+    type: 'linear' as const,
+    stops: [
+      { value: 100, color: '#000' },
+      { value: 200, color: '#fff' },
+    ],
+    clamped: true,
+    metric: 'hr' as const,
+    unit: 'bpm',
+  }
 
   it('creates N-1 segment features', () => {
     const features = buildSegmentFeatures(downsampled, 'hr', scale)
@@ -261,9 +279,39 @@ describe('buildSegmentFeatures', () => {
 
 describe('applyInsideFlag', () => {
   const features: GeoJSON.Feature[] = [
-    { type: 'Feature', geometry: { type: 'LineString', coordinates: [[0, 0], [1, 1]] }, properties: { segStartIdx: 0, segEndIdx: 5, inside: true, has_value: true, value: 100 } },
-    { type: 'Feature', geometry: { type: 'LineString', coordinates: [[1, 1], [2, 2]] }, properties: { segStartIdx: 6, segEndIdx: 10, inside: true, has_value: true, value: 100 } },
-    { type: 'Feature', geometry: { type: 'LineString', coordinates: [[2, 2], [3, 3]] }, properties: { segStartIdx: 11, segEndIdx: 15, inside: true, has_value: true, value: 100 } },
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+      properties: { segStartIdx: 0, segEndIdx: 5, inside: true, has_value: true, value: 100 },
+    },
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [1, 1],
+          [2, 2],
+        ],
+      },
+      properties: { segStartIdx: 6, segEndIdx: 10, inside: true, has_value: true, value: 100 },
+    },
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [2, 2],
+          [3, 3],
+        ],
+      },
+      properties: { segStartIdx: 11, segEndIdx: 15, inside: true, has_value: true, value: 100 },
+    },
   ]
 
   it('null zoomRange → all inside=true', () => {
@@ -298,7 +346,16 @@ import { buildLineColorExpression, LINE_OPACITY_EXPRESSION } from '../mapColorUt
 
 describe('buildLineColorExpression', () => {
   it('linear: builds case-wrapped interpolate', () => {
-    const scale = { type: 'linear' as const, stops: [{ value: 0, color: '#000' }, { value: 100, color: '#fff' }], clamped: true, metric: 'hr' as const, unit: 'bpm' }
+    const scale = {
+      type: 'linear' as const,
+      stops: [
+        { value: 0, color: '#000' },
+        { value: 100, color: '#fff' },
+      ],
+      clamped: true,
+      metric: 'hr' as const,
+      unit: 'bpm',
+    }
     const expr = buildLineColorExpression(scale) as unknown as unknown[]
     expect(expr[0]).toBe('case')
     expect(expr[1]).toEqual(['==', ['get', 'inside'], false])
@@ -307,7 +364,13 @@ describe('buildLineColorExpression', () => {
   })
 
   it('zones: builds case-wrapped match', () => {
-    const scale = { type: 'zones' as const, zoneHighs: [150, 160], zoneColors: ['#111', '#222'], metric: 'hr' as const, unit: 'bpm' }
+    const scale = {
+      type: 'zones' as const,
+      zoneHighs: [150, 160],
+      zoneColors: ['#111', '#222'],
+      metric: 'hr' as const,
+      unit: 'bpm',
+    }
     const expr = buildLineColorExpression(scale) as unknown as unknown[]
     expect(expr[0]).toBe('case')
     // The inner match expression:
@@ -405,7 +468,13 @@ describe('resolveScale — cadence (activity-relative)', () => {
       { time: 't1', cadence: 170 },
       { time: 't2', cadence: 175 },
     ] as StreamPoint[]
-    const scale = resolveScale('cadence', { speed: 'running', pace: 'running', cadence: 'foot_running' }, streams, null, 'linear')
+    const scale = resolveScale(
+      'cadence',
+      { speed: 'running', pace: 'running', cadence: 'foot_running' },
+      streams,
+      null,
+      'linear',
+    )
     expect(scale.type).toBe('linear')
     if (scale.type === 'linear') {
       // (165+175)/2 = 170, spread 20 → 160..180
@@ -420,8 +489,8 @@ describe('resolveScale — cadence (activity-relative)', () => {
     const scale = resolveScale('cadence', { speed: 'roadCycling', cadence: 'bike' }, streams, null, 'linear')
     if (scale.type === 'linear') {
       expect(scale.unit).toBe('rpm')
-      expect(scale.stops[0].value).toBe(0)     // bike profile min=0
-      expect(scale.stops[scale.stops.length - 1].value).toBe(120)  // bike profile max=120
+      expect(scale.stops[0].value).toBe(0) // bike profile min=0
+      expect(scale.stops[scale.stops.length - 1].value).toBe(120) // bike profile max=120
     }
   })
 })
@@ -431,11 +500,17 @@ describe('resolveScale — cadence (activity-relative)', () => {
 describe('resolveScale — zones speed (m/s → km/h)', () => {
   it('resolveScale zones mode for speed converts m/s zone_highs to km/h', () => {
     const zones: SportZones = {
-      sport: 2, sport_label: 'Cycling',
+      sport: 2,
+      sport_label: 'Cycling',
       zones: {
         hr: null,
         power: null,
-        speed: { zone_highs: [10, 15, 20, 25], threshold_speed_mps: 10, source_type: 'manual', zone_names: ['Z1', 'Z2', 'Z3', 'Z4'] } as any,
+        speed: {
+          zone_highs: [10, 15, 20, 25],
+          threshold_speed_mps: 10,
+          source_type: 'manual',
+          zone_names: ['Z1', 'Z2', 'Z3', 'Z4'],
+        } as any,
       },
     }
     const scale = resolveScale('speed', { speed: 'roadCycling', cadence: 'bike' }, [], zones, 'zones')

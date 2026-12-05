@@ -63,9 +63,7 @@ export function TrackPreviewCard({
 
   const secondaryMetrics: string[] = []
   if (item.avg_speed_ms != null && item.avg_speed_ms > 0) {
-    secondaryMetrics.push(
-      formatSpeedValue(item.avg_speed_ms, item.sport_type, undefined, unitFormatters.options),
-    )
+    secondaryMetrics.push(formatSpeedValue(item.avg_speed_ms, item.sport_type, undefined, unitFormatters.options))
   }
   if (item.avg_heart_rate != null && item.avg_heart_rate > 0) {
     secondaryMetrics.push(`${Math.round(item.avg_heart_rate)} bpm`)

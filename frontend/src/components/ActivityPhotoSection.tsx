@@ -1,7 +1,13 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { listActivityPhotos, uploadActivityPhoto, deleteActivityPhoto, isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
+import {
+  listActivityPhotos,
+  uploadActivityPhoto,
+  deleteActivityPhoto,
+  isVideoPhoto,
+  type ActivityPhoto,
+} from '@/api/activityPhotos'
 import { fetchActivityStreams } from '@/api/activities'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
@@ -58,7 +64,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedIndex, photos.length])
 
   // Streams are fetched lazily when the geo-assign overlay is opened
@@ -75,9 +81,13 @@ export default function ActivityPhotoSection({ activityId }: Props) {
 
   const uploadMutation = useMutation({
     mutationFn: (file: File) => uploadActivityPhoto(activityId, file),
-    onSuccess: (result) => {
+    onSuccess: result => {
       if (result.status === 'duplicate') {
-        addToast({ type: 'warning', title: t('activityPhotos.toasts.duplicateTitle'), message: t('activityPhotos.toasts.duplicateMessage') })
+        addToast({
+          type: 'warning',
+          title: t('activityPhotos.toasts.duplicateTitle'),
+          message: t('activityPhotos.toasts.duplicateMessage'),
+        })
       } else {
         queryClient.invalidateQueries({ queryKey: ['activity-photos', activityId] })
       }
@@ -110,7 +120,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
         {
           label: t('common.cancel'),
           variant: 'default',
-          onClick: () => {}
+          onClick: () => {},
         },
         {
           label: t('common.delete'),
@@ -118,9 +128,9 @@ export default function ActivityPhotoSection({ activityId }: Props) {
           onClick: async () => {
             deleteMutation.mutate(photo.id)
             if (selectedPhoto?.id === photo.id) setSelectedIndex(null)
-          }
-        }
-      ]
+          },
+        },
+      ],
     })
   }
 
@@ -135,13 +145,19 @@ export default function ActivityPhotoSection({ activityId }: Props) {
         onClick={() => setCollapsed(!isCollapsed)}
         className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-neutral-900 dark:text-neutral-100 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
       >
-        <span>{t('activityPhotos.title')} {photos.length > 0 && <span className="text-neutral-400">({photos.length})</span>}</span>
+        <span>
+          {t('activityPhotos.title')} {photos.length > 0 && <span className="text-neutral-400">({photos.length})</span>}
+        </span>
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${isCollapsed ? '-rotate-90' : ''}`}
           viewBox="0 0 20 20"
           fill="currentColor"
         >
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+          <path
+            fillRule="evenodd"
+            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+            clipRule="evenodd"
+          />
         </svg>
       </button>
 
@@ -200,7 +216,11 @@ export default function ActivityPhotoSection({ activityId }: Props) {
           {photosWithoutPosition.length > 0 ? (
             <div className="flex items-center gap-2 px-1">
               <svg className="w-3.5 h-3.5 text-amber-500 shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
+                <path
+                  fillRule="evenodd"
+                  d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
+                  clipRule="evenodd"
+                />
               </svg>
               <button
                 onClick={() => setShowGeoAssign(true)}
@@ -228,7 +248,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
               accept="image/*,video/mp4,video/quicktime,video/x-msvideo,video/webm,video/x-matroska"
               multiple
               className="hidden"
-              onChange={(e) => handleFiles(e.target.files)}
+              onChange={e => handleFiles(e.target.files)}
             />
             <button
               onClick={() => fileInputRef.current?.click()}
@@ -242,33 +262,34 @@ export default function ActivityPhotoSection({ activityId }: Props) {
       )}
 
       {/* Geo-assignment overlay */}
-      {showGeoAssign && (
-        !streams ? (
+      {showGeoAssign &&
+        (!streams ? (
           <div className="fixed inset-0 z-[200] flex items-center justify-center bg-neutral-950/95">
             <div className="flex flex-col items-center gap-3 text-neutral-400">
               <div className="w-6 h-6 border-2 border-neutral-500 border-t-accent-DEFAULT rounded-full animate-spin" />
               <span className="text-sm">{t('activityPhotos.loadingTrack')}</span>
             </div>
           </div>
-        ) : (() => {
-          const trackCoords: [number, number][] = (streams ?? [])
-            .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
-            .map(s => [s.lng, s.lat])
-          const trackTimes: string[] = (streams ?? [])
-            .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
-            .map(s => s.time)
-          return (
-            <PhotoGeoAssignmentOverlay
-              activityId={activityId}
-              trackCoords={trackCoords}
-              trackTimes={trackTimes}
-              unpositionedPhotos={photosWithoutPosition}
-              positionedPhotos={photosWithPosition}
-              onClose={() => setShowGeoAssign(false)}
-            />
-          )
-        })()
-      )}
+        ) : (
+          (() => {
+            const trackCoords: [number, number][] = (streams ?? [])
+              .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
+              .map(s => [s.lng, s.lat])
+            const trackTimes: string[] = (streams ?? [])
+              .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
+              .map(s => s.time)
+            return (
+              <PhotoGeoAssignmentOverlay
+                activityId={activityId}
+                trackCoords={trackCoords}
+                trackTimes={trackTimes}
+                unpositionedPhotos={photosWithoutPosition}
+                positionedPhotos={photosWithPosition}
+                onClose={() => setShowGeoAssign(false)}
+              />
+            )
+          })()
+        ))}
 
       {/* Lightbox */}
       {selectedPhoto && selectedIndex !== null && (
@@ -277,13 +298,14 @@ export default function ActivityPhotoSection({ activityId }: Props) {
           onClick={() => setSelectedIndex(null)}
         >
           {/* Top bar */}
-          <div className="w-full flex items-center justify-between px-4 py-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="w-full flex items-center justify-between px-4 py-2 shrink-0"
+            onClick={e => e.stopPropagation()}
+          >
             <div className="text-sm text-neutral-300 truncate max-w-xs">
               {selectedPhoto.original_filename}
               {selectedPhoto.taken_at && (
-                <span className="ml-2 text-neutral-500">
-                  {new Date(selectedPhoto.taken_at).toLocaleString(locale)}
-                </span>
+                <span className="ml-2 text-neutral-500">{new Date(selectedPhoto.taken_at).toLocaleString(locale)}</span>
               )}
             </div>
             <div className="flex items-center gap-3">
@@ -307,7 +329,7 @@ export default function ActivityPhotoSection({ activityId }: Props) {
           {/* Media area */}
           <div
             className="relative flex-1 w-full flex items-center justify-center px-14 min-h-0"
-            onClick={(e) => e.stopPropagation()}
+            onClick={e => e.stopPropagation()}
           >
             {isVideoPhoto(selectedPhoto) ? (
               <AuthenticatedMedia
@@ -326,21 +348,35 @@ export default function ActivityPhotoSection({ activityId }: Props) {
             {photos.length > 1 && (
               <>
                 <button
-                  onClick={(e) => { e.stopPropagation(); goToPrev() }}
+                  onClick={e => {
+                    e.stopPropagation()
+                    goToPrev()
+                  }}
                   className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 hover:bg-black/70 text-white transition-colors cursor-pointer"
                   aria-label={t('activityPhotos.previous')}
                 >
                   <svg className="w-6 h-6" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z" clipRule="evenodd" />
+                    <path
+                      fillRule="evenodd"
+                      d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                      clipRule="evenodd"
+                    />
                   </svg>
                 </button>
                 <button
-                  onClick={(e) => { e.stopPropagation(); goToNext() }}
+                  onClick={e => {
+                    e.stopPropagation()
+                    goToNext()
+                  }}
                   className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 hover:bg-black/70 text-white transition-colors cursor-pointer"
                   aria-label={t('activityPhotos.next')}
                 >
                   <svg className="w-6 h-6" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+                    <path
+                      fillRule="evenodd"
+                      d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                      clipRule="evenodd"
+                    />
                   </svg>
                 </button>
               </>
@@ -348,8 +384,8 @@ export default function ActivityPhotoSection({ activityId }: Props) {
           </div>
 
           {/* Bottom bar */}
-          {(selectedPhoto.lat != null && selectedPhoto.lng != null) && (
-            <div className="shrink-0 py-2 text-xs text-neutral-500" onClick={(e) => e.stopPropagation()}>
+          {selectedPhoto.lat != null && selectedPhoto.lng != null && (
+            <div className="shrink-0 py-2 text-xs text-neutral-500" onClick={e => e.stopPropagation()}>
               {selectedPhoto.lat.toFixed(5)}, {selectedPhoto.lng.toFixed(5)}
               {selectedPhoto.location_source && (
                 <span className="ml-1">({selectedPhoto.location_source === 'exif' ? 'EXIF' : 'Track'})</span>

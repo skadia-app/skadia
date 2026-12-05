@@ -7,7 +7,7 @@ type EditorMapMode = 'trim' | 'split'
 interface EditorMapProps {
   trackGeoJSON: GeoJSON.LineString
   outlierPoints?: { lat: number; lng: number; time: string }[]
-  trimStart?: number  // Index in track coordinates
+  trimStart?: number // Index in track coordinates
   trimEnd?: number
   /** Index of split point in track coordinates (split mode) */
   splitIndex?: number
@@ -18,9 +18,14 @@ interface EditorMapProps {
 }
 
 export function EditorMap({
-  trackGeoJSON, outlierPoints, trimStart, trimEnd,
-  splitIndex, mode = 'trim',
-  onTrackClick, className,
+  trackGeoJSON,
+  outlierPoints,
+  trimStart,
+  trimEnd,
+  splitIndex,
+  mode = 'trim',
+  onTrackClick,
+  className,
 }: EditorMapProps) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -156,14 +161,14 @@ export function EditorMap({
       })
 
       // Klick auf Track-Linie -> nachsten Punkt finden und Callback auslosen
-      map.on('click', 'track-full-line', (e) => {
+      map.on('click', 'track-full-line', e => {
         if (!e.lngLat) return
         const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
         const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
         onTrackClickRef.current?.(nearest.index, '')
       })
       // Auch Klick auf aktive Linie abfangen
-      map.on('click', 'track-active-line', (e) => {
+      map.on('click', 'track-active-line', e => {
         if (!e.lngLat) return
         const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
         const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
@@ -225,7 +230,6 @@ export function EditorMap({
       // Hide split marker
       const splitSource = map.getSource('split-marker') as maplibregl.GeoJSONSource | undefined
       splitSource?.setData({ type: 'FeatureCollection', features: [] })
-
     } else {
       // Split mode: show full track as active, show split marker
       const activeSource = map.getSource('track-active') as maplibregl.GeoJSONSource | undefined
@@ -245,11 +249,13 @@ export function EditorMap({
       if (idx > 0 && idx < coords.length && coords[idx]) {
         splitSource?.setData({
           type: 'FeatureCollection',
-          features: [{
-            type: 'Feature',
-            geometry: { type: 'Point', coordinates: coords[idx] },
-            properties: {},
-          }],
+          features: [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: coords[idx] },
+              properties: {},
+            },
+          ],
         })
       } else {
         splitSource?.setData({ type: 'FeatureCollection', features: [] })
@@ -273,30 +279,35 @@ export function EditorMap({
     })
   }, [outlierPoints])
 
-  return (
-    <div
-      ref={containerRef}
-      className={className ?? 'h-64 rounded-lg overflow-hidden'}
-    />
-  )
+  return <div ref={containerRef} className={className ?? 'h-64 rounded-lg overflow-hidden'} />
 }
 
 function getBounds(coords: number[][]): [[number, number], [number, number]] {
-  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity
+  let minLng = Infinity,
+    maxLng = -Infinity,
+    minLat = Infinity,
+    maxLat = -Infinity
   for (const [lng, lat] of coords) {
     if (lng < minLng) minLng = lng
     if (lng > maxLng) maxLng = lng
     if (lat < minLat) minLat = lat
     if (lat > maxLat) maxLat = lat
   }
-  return [[minLng, minLat], [maxLng, maxLat]]
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ]
 }
 
 function findNearestIndex(coords: number[][], target: number[]) {
-  let bestIdx = 0, bestDist = Infinity
+  let bestIdx = 0,
+    bestDist = Infinity
   for (let i = 0; i < coords.length; i++) {
     const d = (coords[i][0] - target[0]) ** 2 + (coords[i][1] - target[1]) ** 2
-    if (d < bestDist) { bestDist = d; bestIdx = i }
+    if (d < bestDist) {
+      bestDist = d
+      bestIdx = i
+    }
   }
   return { index: bestIdx, distance: Math.sqrt(bestDist) }
 }

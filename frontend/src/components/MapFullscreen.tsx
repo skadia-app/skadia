@@ -33,7 +33,13 @@ import { buildLayerStyle } from '@/lib/mapStyles'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { apiClient } from '@/api/client'
-import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor, saveHeatmapColor } from '@/lib/mapHeatmap'
+import {
+  addHeatmapLayers,
+  removeHeatmapLayers,
+  buildHeatmapTileUrl,
+  loadHeatmapColor,
+  saveHeatmapColor,
+} from '@/lib/mapHeatmap'
 import { findClosestIdx } from '@/lib/utils'
 import type { ZoomRange } from '@/components/ActivityCharts'
 import { motionProfileForSport, type MotionProfile } from '@/lib/colorScaleRanges'
@@ -111,15 +117,21 @@ interface StreamLabels {
   temperature: string
 }
 
-export function buildAllStreams(motionProfile: MotionProfile, labels: StreamLabels, units: { elevation: string; speed: string; temperature: string }): StreamDef[] {
-  const cadenceLabel =
-    motionProfile.cadence.startsWith('foot_') ? labels.cadenceFoot :
-    motionProfile.cadence === 'paddle' ? labels.cadencePaddle :
-    labels.cadenceDefault
-  const cadenceUnit =
-    motionProfile.cadence.startsWith('foot_') ? 'spm' :
-    motionProfile.cadence === 'paddle' ? 'spm' :
-    'rpm'
+export function buildAllStreams(
+  motionProfile: MotionProfile,
+  labels: StreamLabels,
+  units: { elevation: string; speed: string; temperature: string },
+): StreamDef[] {
+  const cadenceLabel = motionProfile.cadence.startsWith('foot_')
+    ? labels.cadenceFoot
+    : motionProfile.cadence === 'paddle'
+      ? labels.cadencePaddle
+      : labels.cadenceDefault
+  const cadenceUnit = motionProfile.cadence.startsWith('foot_')
+    ? 'spm'
+    : motionProfile.cadence === 'paddle'
+      ? 'spm'
+      : 'rpm'
 
   return [
     { key: 'altitude', label: labels.altitude, unit: units.elevation, color: '#22c55e', yAxisIndex: 0 },
@@ -227,7 +239,8 @@ function splitTrackAtGaps(
  * Used to map chart coordRange values back to stream indices for useMetricColoring.
  */
 function findNearestIdx(arr: number[], value: number): number {
-  let lo = 0, hi = arr.length - 1
+  let lo = 0,
+    hi = arr.length - 1
   while (lo < hi) {
     const mid = (lo + hi) >>> 1
     if (arr[mid] < value) lo = mid + 1
@@ -238,7 +251,17 @@ function findNearestIdx(arr: number[], value: number): number {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function MapFullscreen({ streams, sportColor, sportType, subType, fitSportId, hasGps, onClose, activityId, geoTags }: Props) {
+export default function MapFullscreen({
+  streams,
+  sportColor,
+  sportType,
+  subType,
+  fitSportId,
+  hasGps,
+  onClose,
+  activityId,
+  geoTags,
+}: Props) {
   const { t } = useTranslation()
   const { options: unitOptions, formatDistance, formatElevation } = useUnitFormatters()
   const mapContainerRef = useRef<HTMLDivElement>(null)
@@ -267,25 +290,31 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
     try {
       const d = JSON.parse(localStorage.getItem('skadia-map-defaults') ?? '{}') as Record<string, unknown>
       return (d.baseStyle as string) ?? 'osm'
-    } catch { return 'osm' }
+    } catch {
+      return 'osm'
+    }
   })
 
   // Sync baseStyle to DB reality: if the persisted key is no longer in base
   // (admin disabled it), fall back to base[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find((l) => l.key === baseStyle)) {
+    if (base.length > 0 && !base.find(l => l.key === baseStyle)) {
       setBaseStyle(base[0].key)
     }
   }, [base, baseStyle])
 
-  const selectedBaseLayer = base.find((l) => l.key === baseStyle) ?? base[0]
+  const selectedBaseLayer = base.find(l => l.key === baseStyle) ?? base[0]
 
   // Refs kept current so the initMap closure (captured once) always sees
   // the latest layer/caps even when layers arrive after mount.
   const selectedBaseLayerRef = useRef(selectedBaseLayer)
   const capsRef = useRef(caps)
-  useEffect(() => { selectedBaseLayerRef.current = selectedBaseLayer }, [selectedBaseLayer])
-  useEffect(() => { capsRef.current = caps }, [caps])
+  useEffect(() => {
+    selectedBaseLayerRef.current = selectedBaseLayer
+  }, [selectedBaseLayer])
+  useEffect(() => {
+    capsRef.current = caps
+  }, [caps])
 
   // initMap is defined inside the mount-time useEffect (line ~337) and bails
   // early when `selectedBaseLayer` or `caps` haven't loaded yet (both are async
@@ -334,28 +363,33 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
   // Filter to only streams with actual data
   const availableStreams = useMemo(() => {
     const motionProfile = motionProfileForSport(sportType, subType)
-    const all = buildAllStreams(motionProfile, {
-      cadenceFoot: t('components.mapFullscreen.metrics.cadenceFoot'),
-      cadencePaddle: t('components.mapFullscreen.metrics.cadencePaddle'),
-      cadenceDefault: t('components.mapFullscreen.metrics.cadenceDefault'),
-      altitude: t('components.mapFullscreen.metrics.altitude'),
-      heartRate: t('components.mapFullscreen.metrics.heartRate'),
-      power: t('components.mapFullscreen.metrics.power'),
-      speed: t('components.mapFullscreen.metrics.speed'),
-      temperature: t('components.mapFullscreen.metrics.temperature'),
-    }, {
-      elevation: elevationInputUnit(unitOptions.units),
-      speed: speedDisplayUnit(unitOptions.units),
-      temperature: temperatureDisplayUnit(unitOptions.units),
-    })
+    const all = buildAllStreams(
+      motionProfile,
+      {
+        cadenceFoot: t('components.mapFullscreen.metrics.cadenceFoot'),
+        cadencePaddle: t('components.mapFullscreen.metrics.cadencePaddle'),
+        cadenceDefault: t('components.mapFullscreen.metrics.cadenceDefault'),
+        altitude: t('components.mapFullscreen.metrics.altitude'),
+        heartRate: t('components.mapFullscreen.metrics.heartRate'),
+        power: t('components.mapFullscreen.metrics.power'),
+        speed: t('components.mapFullscreen.metrics.speed'),
+        temperature: t('components.mapFullscreen.metrics.temperature'),
+      },
+      {
+        elevation: elevationInputUnit(unitOptions.units),
+        speed: speedDisplayUnit(unitOptions.units),
+        temperature: temperatureDisplayUnit(unitOptions.units),
+      },
+    )
     return all.filter(s => hasValidData(data[s.key]))
   }, [data, sportType, subType, t, unitOptions.units])
 
   // Build coordinates for map
   const coordinates = useMemo(
-    () => streams
-      .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
-      .map(s => [s.lng, s.lat] as [number, number]),
+    () =>
+      streams
+        .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
+        .map(s => [s.lng, s.lat] as [number, number]),
     [streams],
   )
 
@@ -374,7 +408,9 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = prev }
+    return () => {
+      document.body.style.overflow = prev
+    }
   }, [])
 
   // ── Initialize map ────────────────────────────────────────────────────────
@@ -426,14 +462,14 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
       // because MapFullscreen has no driving pill list. Click on the icon
       // surfaces name + elevation via the existing popup handler below.
       const summitTags = (geoTags ?? []).filter(
-        (t) => (t.category === 'summit' || t.category === 'pass') && t.lat != null,
+        t => (t.category === 'summit' || t.category === 'pass') && t.lat != null,
       )
       if (summitTags.length > 0 && !m.getSource('fullscreen-summits')) {
         m.addSource('fullscreen-summits', {
           type: 'geojson',
           data: {
             type: 'FeatureCollection',
-            features: summitTags.map((tag) => ({
+            features: summitTags.map(tag => ({
               type: 'Feature' as const,
               geometry: { type: 'Point' as const, coordinates: [tag.lng!, tag.lat!] },
               properties: {
@@ -501,26 +537,30 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
         // shape as TrackMap's track-summary popup so the two views look
         // identical when the user clicks a triangle.
         const summitPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 10 })
-        const escapeHtml = (s: string) =>
-          s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        m.on('click', 'fullscreen-summits-layer', (e) => {
+        const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        m.on('click', 'fullscreen-summits-layer', e => {
           const props = e.features?.[0]?.properties
           if (!props) return
-          const fallbackLabel = props.category === 'pass'
-            ? t('components.mapFullscreen.poi.pass')
-            : t('components.mapFullscreen.poi.summit')
+          const fallbackLabel =
+            props.category === 'pass'
+              ? t('components.mapFullscreen.poi.pass')
+              : t('components.mapFullscreen.poi.summit')
           const name = escapeHtml(String(props.name || fallbackLabel))
           const label = escapeHtml(fallbackLabel)
-          const ele = props.ele_m != null
-            ? ` · ${formatElevation(Number(props.ele_m))}`
-            : ''
+          const ele = props.ele_m != null ? ` · ${formatElevation(Number(props.ele_m))}` : ''
           summitPopup
             .setLngLat(e.lngLat)
-            .setHTML(`<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}</span>`)
+            .setHTML(
+              `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}</span>`,
+            )
             .addTo(m)
         })
-        m.on('mouseenter', 'fullscreen-summits-layer', () => { m.getCanvas().style.cursor = 'pointer' })
-        m.on('mouseleave', 'fullscreen-summits-layer', () => { m.getCanvas().style.cursor = '' })
+        m.on('mouseenter', 'fullscreen-summits-layer', () => {
+          m.getCanvas().style.cursor = 'pointer'
+        })
+        m.on('mouseleave', 'fullscreen-summits-layer', () => {
+          m.getCanvas().style.cursor = ''
+        })
       }
 
       if (!initialFitDoneRef.current) {
@@ -678,15 +718,19 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
       // Load thumbnail async
       const thumbUrl = photo.thumb_url
       if (thumbUrl) {
-        apiDownload(thumbUrl).then(({ blob }) => {
-          const blobUrl = URL.createObjectURL(blob)
-          photoBlobUrlsRef.current.push(blobUrl)
-          const img = document.createElement('img')
-          img.src = blobUrl
-          img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'
-          imgBox.innerHTML = ''
-          imgBox.appendChild(img)
-        }).catch(() => {/* ignore */})
+        apiDownload(thumbUrl)
+          .then(({ blob }) => {
+            const blobUrl = URL.createObjectURL(blob)
+            photoBlobUrlsRef.current.push(blobUrl)
+            const img = document.createElement('img')
+            img.src = blobUrl
+            img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;'
+            imgBox.innerHTML = ''
+            imgBox.appendChild(img)
+          })
+          .catch(() => {
+            /* ignore */
+          })
       }
     }
   }, [positionedPhotos, mapLoaded, showPhotos])
@@ -701,52 +745,58 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
   }, [showSummits, mapLoaded])
 
   // ── Move hover marker on map ──────────────────────────────────────────────
-  const moveMarker = useCallback((index: number | null) => {
-    const map = mapRef.current
-    if (!map || coordinates.length < 2) return
+  const moveMarker = useCallback(
+    (index: number | null) => {
+      const map = mapRef.current
+      if (!map || coordinates.length < 2) return
 
-    const point = index != null ? streams[index] : null
-    const hasPos = point?.lat != null && point?.lng != null
+      const point = index != null ? streams[index] : null
+      const hasPos = point?.lat != null && point?.lng != null
 
-    if (hasPos) {
-      const lngLat: [number, number] = [point.lng!, point.lat!]
-      if (!markerRef.current) {
-        const el = document.createElement('div')
-        el.style.cssText = 'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
-        markerRef.current = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map)
-      } else {
-        markerRef.current.setLngLat(lngLat)
+      if (hasPos) {
+        const lngLat: [number, number] = [point.lng!, point.lat!]
+        if (!markerRef.current) {
+          const el = document.createElement('div')
+          el.style.cssText =
+            'width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #f97316;box-shadow:0 0 4px rgba(0,0,0,0.3);'
+          markerRef.current = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map)
+        } else {
+          markerRef.current.setLngLat(lngLat)
+        }
+      } else if (markerRef.current) {
+        markerRef.current.remove()
+        markerRef.current = null
       }
-    } else if (markerRef.current) {
-      markerRef.current.remove()
-      markerRef.current = null
-    }
-  }, [coordinates, streams])
+    },
+    [coordinates, streams],
+  )
 
   // ── Highlight map segment on zoom ─────────────────────────────────────────
   // Note: line-color/opacity overrides removed — useMetricColoring is authoritative for track-line
   // paint properties. Brush only does fitBounds zoom to the selected segment.
-  const highlightMapSegment = useCallback((startIdx: number, endIdx: number) => {
-    const map = mapRef.current
-    if (!map) return
+  const highlightMapSegment = useCallback(
+    (startIdx: number, endIdx: number) => {
+      const map = mapRef.current
+      if (!map) return
 
-    const applyHighlight = () => {
-      const segCoords = streams
-        .slice(startIdx, endIdx + 1)
-        .filter((s): s is StreamPoint & { lat: number; lng: number } =>
-          s.lat != null && s.lng != null)
-        .map(s => [s.lng, s.lat] as [number, number])
+      const applyHighlight = () => {
+        const segCoords = streams
+          .slice(startIdx, endIdx + 1)
+          .filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null)
+          .map(s => [s.lng, s.lat] as [number, number])
 
-      if (segCoords.length >= 2) {
-        const bounds = new maplibregl.LngLatBounds()
-        for (const c of segCoords) bounds.extend(c)
-        map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
+        if (segCoords.length >= 2) {
+          const bounds = new maplibregl.LngLatBounds()
+          for (const c of segCoords) bounds.extend(c)
+          map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
+        }
       }
-    }
 
-    if (map.isStyleLoaded()) applyHighlight()
-    else map.once('load', applyHighlight)
-  }, [streams, metricColoring])
+      if (map.isStyleLoaded()) applyHighlight()
+      else map.once('load', applyHighlight)
+    },
+    [streams, metricColoring],
+  )
 
   const clearMapHighlight = useCallback(() => {
     const map = mapRef.current
@@ -890,9 +940,7 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
             const distanceStr = formatDistance((data.distanceKm[idx] ?? 0) * 1000)
             const elapsed = data.elapsedMin[idx] ?? 0
             const timeStr = formatElapsed(elapsed, data.maxElapsed)
-            const posLine = xMode === 'distance'
-              ? distanceStr
-              : `${timeStr}\u2009\u00b7\u2009${distanceStr}`
+            const posLine = xMode === 'distance' ? distanceStr : `${timeStr}\u2009\u00b7\u2009${distanceStr}`
 
             let html = `<div style="line-height:1.6;min-width:110px">`
             html += `<div style="color:#888;font-size:10px;margin-bottom:1px">${posLine}</div>`
@@ -938,7 +986,7 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
       } as echarts.EChartsCoreOption
     },
     [data, xMode, enabledStreams, availableStreams, unitOptions.units, formatDistance, formatElevation], // eslint-disable-line react-hooks/exhaustive-deps
-    (chart) => {
+    chart => {
       chartInstanceRef.current = chart
 
       const xData = xMode === 'distance' ? data.distanceKm : data.elapsedMin
@@ -961,16 +1009,31 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
         const event = e as { offsetX?: number; offsetY?: number }
         if (event.offsetX == null || event.offsetY == null) return
         if (!chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])) {
-          if (lastMarkerIdx !== null) { lastMarkerIdx = null; moveMarker(null) }
+          if (lastMarkerIdx !== null) {
+            lastMarkerIdx = null
+            moveMarker(null)
+          }
           return
         }
         const xVal = chart.convertFromPixel({ xAxisIndex: 0 }, event.offsetX) as number | null
-        if (xVal == null) { if (lastMarkerIdx !== null) { lastMarkerIdx = null; moveMarker(null) } return }
+        if (xVal == null) {
+          if (lastMarkerIdx !== null) {
+            lastMarkerIdx = null
+            moveMarker(null)
+          }
+          return
+        }
         const idx = findClosestIdx(chartXData, xVal)
-        if (idx !== lastMarkerIdx) { lastMarkerIdx = idx; moveMarker(idx) }
+        if (idx !== lastMarkerIdx) {
+          lastMarkerIdx = idx
+          moveMarker(idx)
+        }
       }
       const zrMarkerOut = () => {
-        if (lastMarkerIdx !== null) { lastMarkerIdx = null; moveMarker(null) }
+        if (lastMarkerIdx !== null) {
+          lastMarkerIdx = null
+          moveMarker(null)
+        }
       }
       zr.on('mousemove', zrMarkerMove)
       zr.on('mouseout', zrMarkerOut)
@@ -1008,11 +1071,14 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
         let endData: number
 
         if (area.coordRange) {
-          [startData, endData] = area.coordRange
+          ;[startData, endData] = area.coordRange
         } else if (area.range) {
           const s = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
           const e = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
-          if (s == null || e == null) { brushZoomLock = false; return }
+          if (s == null || e == null) {
+            brushZoomLock = false
+            return
+          }
           startData = s as number
           endData = e as number
         } else {
@@ -1020,14 +1086,20 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
           return
         }
 
-        if (endData <= startData) { brushZoomLock = false; return }
+        if (endData <= startData) {
+          brushZoomLock = false
+          return
+        }
 
         const sv = Math.max(0, startData)
         const ev = Math.min(xMax, endData)
 
         const startPct = Math.max(0, (sv / xMax) * 100)
         const endPct = Math.min(100, (ev / xMax) * 100)
-        if (endPct - startPct < 0.5) { brushZoomLock = false; return }
+        if (endPct - startPct < 0.5) {
+          brushZoomLock = false
+          return
+        }
 
         chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, start: startPct, end: endPct })
         chart.dispatchAction({ type: 'brush', command: 'clear', areas: [] })
@@ -1048,7 +1120,9 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
         const endKm = xMode === 'distance' ? ev : (data.distanceKm[endIdx] ?? data.maxDist)
         setZoomRange({ startKm, endKm, startPct, endPct, startIdx, endIdx })
 
-        requestAnimationFrame(() => { brushZoomLock = false })
+        requestAnimationFrame(() => {
+          brushZoomLock = false
+        })
       })
 
       // Mouse-wheel / pan zoom
@@ -1058,7 +1132,7 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
           start?: number
           end?: number
         }
-        const z = p.batch?.[0] ?? (p.start != null && p.end != null ? p as { start: number; end: number } : null)
+        const z = p.batch?.[0] ?? (p.start != null && p.end != null ? (p as { start: number; end: number }) : null)
         if (z == null) return
 
         const zoomed = z.start > 0.5 || z.end < 99.5
@@ -1105,12 +1179,15 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
   }, [clearMapHighlight])
 
   // ── Switch x-mode ─────────────────────────────────────────────────────────
-  const switchXMode = useCallback((mode: XMode) => {
-    if (isZoomed) {
-      handleResetZoom()
-    }
-    setXMode(mode)
-  }, [isZoomed, handleResetZoom])
+  const switchXMode = useCallback(
+    (mode: XMode) => {
+      if (isZoomed) {
+        handleResetZoom()
+      }
+      setXMode(mode)
+    },
+    [isZoomed, handleResetZoom],
+  )
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black overflow-hidden">
@@ -1121,7 +1198,7 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
         {/* Kartenstil-Tabs + Heatmap */}
         <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 flex-wrap">
           <div className="flex items-center gap-0.5 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md p-0.5">
-            {base.map((l) => (
+            {base.map(l => (
               <button
                 key={l.key}
                 onClick={() => setBaseStyle(l.key)}
@@ -1139,7 +1216,9 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
           <div className="flex items-center gap-1 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-lg shadow-md px-2 py-1">
             <button
               onClick={() => setShowHeatmap(v => !v)}
-              title={showHeatmap ? t('components.mapFullscreen.hideHeatmap') : t('components.mapFullscreen.showHeatmap')}
+              title={
+                showHeatmap ? t('components.mapFullscreen.hideHeatmap') : t('components.mapFullscreen.showHeatmap')
+              }
               className={[
                 'flex items-center gap-1.5 text-xs font-medium rounded-md px-1.5 py-0.5 transition-colors cursor-pointer',
                 showHeatmap
@@ -1148,13 +1227,11 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
               ].join(' ')}
             >
               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2C8.5 6 6 9 6 13a6 6 0 0012 0c0-2.5-1-4.5-2.5-6.5C14.5 8.5 13.5 10 13 12c-.5-1.5-.5-3 0-5.5C12.5 5 12.2 3.5 12 2z"/>
+                <path d="M12 2C8.5 6 6 9 6 13a6 6 0 0012 0c0-2.5-1-4.5-2.5-6.5C14.5 8.5 13.5 10 13 12c-.5-1.5-.5-3 0-5.5C12.5 5 12.2 3.5 12 2z" />
               </svg>
               {t('components.mapFullscreen.heatmap')}
             </button>
-            {showHeatmap && (
-              <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />
-            )}
+            {showHeatmap && <ColorPicker value={heatmapColor} onChange={handleHeatmapColorChange} />}
           </div>
 
           {/* Metric color dropdown — sits right of the Heatmap control */}
@@ -1213,7 +1290,11 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
             ].join(' ')}
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path fillRule="evenodd" d="M1 5.25A2.25 2.25 0 013.25 3h13.5A2.25 2.25 0 0119 5.25v9.5A2.25 2.25 0 0116.75 17H3.25A2.25 2.25 0 011 14.75v-9.5zm1.5 5.81v3.69c0 .414.336.75.75.75h13.5a.75.75 0 00.75-.75v-2.69l-2.22-2.219a.75.75 0 00-1.06 0l-1.91 1.909.47.47a.75.75 0 11-1.06 1.06L6.53 8.091a.75.75 0 00-1.06 0l-2.97 2.97zM12 7a1 1 0 11-2 0 1 1 0 012 0z" clipRule="evenodd" />
+              <path
+                fillRule="evenodd"
+                d="M1 5.25A2.25 2.25 0 013.25 3h13.5A2.25 2.25 0 0119 5.25v9.5A2.25 2.25 0 0116.75 17H3.25A2.25 2.25 0 011 14.75v-9.5zm1.5 5.81v3.69c0 .414.336.75.75.75h13.5a.75.75 0 00.75-.75v-2.69l-2.22-2.219a.75.75 0 00-1.06 0l-1.91 1.909.47.47a.75.75 0 11-1.06 1.06L6.53 8.091a.75.75 0 00-1.06 0l-2.97 2.97zM12 7a1 1 0 11-2 0 1 1 0 012 0z"
+                clipRule="evenodd"
+              />
             </svg>
           </button>
         )}
@@ -1252,17 +1333,21 @@ export default function MapFullscreen({ streams, sportColor, sportType, subType,
             <div className="flex rounded-md border border-neutral-300 dark:border-neutral-600 overflow-hidden text-xs">
               <button
                 onClick={() => switchXMode('distance')}
-                className={`cursor-pointer px-2.5 py-0.5 transition-colors ${xMode === 'distance'
-                  ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
-                  : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
+                className={`cursor-pointer px-2.5 py-0.5 transition-colors ${
+                  xMode === 'distance'
+                    ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
               >
                 {distanceInputUnit(unitOptions.units)}
               </button>
               <button
                 onClick={() => switchXMode('time')}
-                className={`cursor-pointer px-2.5 py-0.5 transition-colors border-l border-neutral-300 dark:border-neutral-600 ${xMode === 'time'
-                  ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
-                  : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}`}
+                className={`cursor-pointer px-2.5 py-0.5 transition-colors border-l border-neutral-300 dark:border-neutral-600 ${
+                  xMode === 'time'
+                    ? 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
               >
                 {t('components.mapFullscreen.time')}
               </button>

@@ -13,7 +13,11 @@ let sportStats: Array<{ sport_type: string; sub_type: string | null; count: numb
   { sport_type: 'cycling', sub_type: 'mountain', count: 1 },
 ]
 
-function renderFilter(value: SportFilterValue, onChange = vi.fn(), preset: 'ACTIVITY_ALL' | 'MAP_PANEL_GPS' = 'ACTIVITY_ALL') {
+function renderFilter(
+  value: SportFilterValue,
+  onChange = vi.fn(),
+  preset: 'ACTIVITY_ALL' | 'MAP_PANEL_GPS' = 'ACTIVITY_ALL',
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -91,9 +95,11 @@ describe('SportFilter', () => {
   it('emits sport keys and modifier filters together', () => {
     const onChange = renderFilter({ sportTypes: null, modifiers: {} })
     fireEvent.change(screen.getByLabelText(/E-Antrieb/), { target: { value: 'true' } })
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-      modifiers: expect.objectContaining({ is_electric: true }),
-    }))
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modifiers: expect.objectContaining({ is_electric: true }),
+      }),
+    )
   })
 
   it('hide-unused keeps only existing sport tuples', async () => {

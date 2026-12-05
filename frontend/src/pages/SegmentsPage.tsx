@@ -2,7 +2,16 @@ import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchSegments, fetchSegmentLeaderboard, deleteSegment, deleteSegments, recomputeSegment, exportSegments, type Segment, type SegmentLeaderboardQuery } from '@/api/segments'
+import {
+  fetchSegments,
+  fetchSegmentLeaderboard,
+  deleteSegment,
+  deleteSegments,
+  recomputeSegment,
+  exportSegments,
+  type Segment,
+  type SegmentLeaderboardQuery,
+} from '@/api/segments'
 import { getMe } from '@/api/auth'
 import { useModal } from '@/lib/modal'
 import { useToast } from '@/lib/toast'
@@ -71,7 +80,7 @@ export default function SegmentsPage() {
   const sportGroup = searchParams.get('sport_group') ?? ''
   const segmentTypesParam = searchParams.get('segment_types')
   const terrainFilter = useMemo(
-    () => segmentTypesParam === null ? DEFAULT_SEGMENT_TYPES : segmentTypesParam.split(',').filter(Boolean),
+    () => (segmentTypesParam === null ? DEFAULT_SEGMENT_TYPES : segmentTypesParam.split(',').filter(Boolean)),
     [segmentTypesParam],
   )
   const includeCheckpointCourses = searchParams.get('checkpoint_courses') === 'true'
@@ -97,12 +106,17 @@ export default function SegmentsPage() {
     [searchParams.get('visibility')],
   )
   const elevationKind = ELEVATION_KIND_ALL.includes(searchParams.get('elevation_kind') as ElevationKind)
-    ? searchParams.get('elevation_kind') as ElevationKind
+    ? (searchParams.get('elevation_kind') as ElevationKind)
     : ''
   const difficultyMatch = (searchParams.get('difficulty_match') ?? 'all') as 'any' | 'all'
 
-  const [showAdvanced, setShowAdvanced] = useState(() =>
-    sacFilter.length > 0 || mtbFilter.length > 0 || surfaceFilter.length > 0 || visibilityFilter.length > 0 || !!elevationKind
+  const [showAdvanced, setShowAdvanced] = useState(
+    () =>
+      sacFilter.length > 0 ||
+      mtbFilter.length > 0 ||
+      surfaceFilter.length > 0 ||
+      visibilityFilter.length > 0 ||
+      !!elevationKind,
   )
 
   // Functional-form update avoids stale-closure races: two setFilter calls in
@@ -111,20 +125,26 @@ export default function SegmentsPage() {
   // Same pattern as handleSearchChange below.
   const setFilter = (key: string, value: string | string[] | null) => {
     const strValue = Array.isArray(value) ? value.join(',') : value
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      if (strValue) next.set(key, strValue)
-      else next.delete(key)
-      return next
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        if (strValue) next.set(key, strValue)
+        else next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
   }
   const setSegmentTypesFilter = (nextTypes: string[]) => {
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev)
-      next.set('segment_types', nextTypes.join(','))
-      if (!nextTypes.includes('lift')) next.delete('show_lifts')
-      return next
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        next.set('segment_types', nextTypes.join(','))
+        if (!nextTypes.includes('lift')) next.delete('show_lifts')
+        return next
+      },
+      { replace: true },
+    )
   }
 
   const queryClient = useQueryClient()
@@ -165,89 +185,117 @@ export default function SegmentsPage() {
     return SPORT_GROUPS.filter(key => usedSportGroups.has(key))
   }, [hideUnused, allGroupsData, usedSportGroups])
 
-  const sportGroupLabel = useCallback((key: string) => (
-    SPORT_GROUPS.includes(key as (typeof SPORT_GROUPS)[number])
-      ? t(`segmentDetail.sportGroups.${key}`)
-      : t('segmentDetail.sportGroups.unknown')
-  ), [t])
-  const segmentTypeLabel = useCallback((key: string) => (
-    SEGMENT_TYPES.includes(key as (typeof SEGMENT_TYPES)[number])
-      ? t(`segmentDetail.types.${key}`)
-      : t('segmentDetail.types.unknown')
-  ), [t])
-  const surfaceLabel = useCallback((value: string) => (
-    SURFACE_LABELS.has(value) ? t(`segmentsList.surfaces.${value}`) : t('segmentsList.surfaces.unknown')
-  ), [t])
+  const sportGroupLabel = useCallback(
+    (key: string) =>
+      SPORT_GROUPS.includes(key as (typeof SPORT_GROUPS)[number])
+        ? t(`segmentDetail.sportGroups.${key}`)
+        : t('segmentDetail.sportGroups.unknown'),
+    [t],
+  )
+  const segmentTypeLabel = useCallback(
+    (key: string) =>
+      SEGMENT_TYPES.includes(key as (typeof SEGMENT_TYPES)[number])
+        ? t(`segmentDetail.types.${key}`)
+        : t('segmentDetail.types.unknown'),
+    [t],
+  )
+  const surfaceLabel = useCallback(
+    (value: string) =>
+      SURFACE_LABELS.has(value) ? t(`segmentsList.surfaces.${value}`) : t('segmentsList.surfaces.unknown'),
+    [t],
+  )
 
   // Debounced search — uses functional setSearchParams to avoid stale-closure on
   // `searchParams`: if a filter change happens while the 300ms debounce is pending,
   // the captured searchParams would overwrite that change on fire. Functional form
   // reads current state at fire time. Timer cleaned on unmount.
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const handleSearchChange = useCallback((value: string) => {
-    setSearchInput(value)
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
-    searchTimerRef.current = setTimeout(() => {
-      setSearchParams(prev => {
-        const next = new URLSearchParams(prev)
-        if (value) next.set('search', value)
-        else next.delete('search')
-        return next
-      }, { replace: true })
-    }, 300)
-  }, [setSearchParams])
-  useEffect(() => () => {
-    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
-  }, [])
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      setSearchInput(value)
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = setTimeout(() => {
+        setSearchParams(
+          prev => {
+            const next = new URLSearchParams(prev)
+            if (value) next.set('search', value)
+            else next.delete('search')
+            return next
+          },
+          { replace: true },
+        )
+      }, 300)
+    },
+    [setSearchParams],
+  )
+  useEffect(
+    () => () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    },
+    [],
+  )
 
-  const hasExplicitEmptySegmentTypes = segmentTypesParam !== null && terrainFilter.length === 0 && !includeCheckpointCourses
+  const hasExplicitEmptySegmentTypes =
+    segmentTypesParam !== null && terrainFilter.length === 0 && !includeCheckpointCourses
   const includeLineCourses = !(segmentTypesParam !== null && terrainFilter.length === 0)
-  const filterParams = useMemo(() => ({
-    sport_group: sportGroup || undefined,
-    search: search || undefined,
-    segment_types: includeLineCourses ? terrainFilter.join(',') : undefined,
-    completed_only: !showAllSegments ? true : undefined,
-    sac_scale: sacFilter.length > 0 ? sacFilter.join(',') : undefined,
-    mtb_scale: mtbFilter.length > 0 ? mtbFilter.join(',') : undefined,
-    surface: surfaceFilter.length > 0 ? surfaceFilter.join(',') : undefined,
-    elevation_kind: elevationKind || undefined,
-    visibility: visibilityFilter.length > 0 ? visibilityFilter.join(',') : undefined,
-    difficulty_match: (sacFilter.length > 0 || mtbFilter.length > 0) && difficultyMatch === 'any' ? ('any' as const) : undefined,
-    ...(includeCheckpointCourses && includeLineCourses ? { course_kinds: ['line' as const, 'checkpoint_sequence' as const] } : {}),
-    ...(includeCheckpointCourses && !includeLineCourses ? { course_kind: 'checkpoint_sequence' as const } : {}),
-  }), [sportGroup, search, includeLineCourses, includeCheckpointCourses, terrainFilter, showAllSegments, sacFilter, mtbFilter, surfaceFilter, elevationKind, visibilityFilter, difficultyMatch])
+  const filterParams = useMemo(
+    () => ({
+      sport_group: sportGroup || undefined,
+      search: search || undefined,
+      segment_types: includeLineCourses ? terrainFilter.join(',') : undefined,
+      completed_only: !showAllSegments ? true : undefined,
+      sac_scale: sacFilter.length > 0 ? sacFilter.join(',') : undefined,
+      mtb_scale: mtbFilter.length > 0 ? mtbFilter.join(',') : undefined,
+      surface: surfaceFilter.length > 0 ? surfaceFilter.join(',') : undefined,
+      elevation_kind: elevationKind || undefined,
+      visibility: visibilityFilter.length > 0 ? visibilityFilter.join(',') : undefined,
+      difficulty_match:
+        (sacFilter.length > 0 || mtbFilter.length > 0) && difficultyMatch === 'any' ? ('any' as const) : undefined,
+      ...(includeCheckpointCourses && includeLineCourses
+        ? { course_kinds: ['line' as const, 'checkpoint_sequence' as const] }
+        : {}),
+      ...(includeCheckpointCourses && !includeLineCourses ? { course_kind: 'checkpoint_sequence' as const } : {}),
+    }),
+    [
+      sportGroup,
+      search,
+      includeLineCourses,
+      includeCheckpointCourses,
+      terrainFilter,
+      showAllSegments,
+      sacFilter,
+      mtbFilter,
+      surfaceFilter,
+      elevationKind,
+      visibilityFilter,
+      difficultyMatch,
+    ],
+  )
 
-  const {
-    data,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    isLoading,
-    isError,
-    refetch,
-  } = useInfiniteQuery({
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, refetch } = useInfiniteQuery({
     queryKey: ['segments', filterParams],
     queryFn: ({ pageParam }) => fetchSegments({ ...filterParams, cursor: pageParam, limit: 50 }),
-    getNextPageParam: (lastPage) => lastPage.has_more ? lastPage.next_cursor : undefined,
+    getNextPageParam: lastPage => (lastPage.has_more ? lastPage.next_cursor : undefined),
     initialPageParam: undefined as string | undefined,
     enabled: !hasExplicitEmptySegmentTypes,
   })
 
-  const rawSegments = useMemo(
-    () => data?.pages.flatMap(p => p.segments) ?? [],
-    [data]
-  )
+  const rawSegments = useMemo(() => data?.pages.flatMap(p => p.segments) ?? [], [data])
   const segments = useMemo(
-    () => showAllSegments ? rawSegments : rawSegments.filter(segment => segment.ridden_count > 0),
-    [rawSegments, showAllSegments]
+    () => (showAllSegments ? rawSegments : rawSegments.filter(segment => segment.ridden_count > 0)),
+    [rawSegments, showAllSegments],
   )
   const segmentRecomputeAvailable = featureAvailable(capabilities, 'segment_recompute')
   const fullSegmentEnrichmentAvailable = featureAvailable(capabilities, 'segment_enrichment_suggest')
-  const hasHistoricalDifficulty = rawSegments.some(segment =>
-    !!segment.segment_type_meta?.sac_scale || !!segment.segment_type_meta?.mtb_scale || !!segment.segment_type_meta?.difficulty_color
+  const hasHistoricalDifficulty = rawSegments.some(
+    segment =>
+      !!segment.segment_type_meta?.sac_scale ||
+      !!segment.segment_type_meta?.mtb_scale ||
+      !!segment.segment_type_meta?.difficulty_color,
   )
   const hasHistoricalSurface = rawSegments.some(segment => !!segment.segment_type_meta?.surface)
-  const showDifficultyFilters = fullSegmentEnrichmentAvailable || hasHistoricalDifficulty || sacFilter.length > 0 || mtbFilter.length > 0
+  const showDifficultyFilters =
+    fullSegmentEnrichmentAvailable || hasHistoricalDifficulty || sacFilter.length > 0 || mtbFilter.length > 0
   const showSurfaceFilters = fullSegmentEnrichmentAvailable || hasHistoricalSurface || surfaceFilter.length > 0
 
   // Keep old lift-only URLs meaningful after the global all-segments toggle replaced
@@ -284,15 +332,17 @@ export default function SegmentsPage() {
     if (!el || !hasNextPage) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (shouldFetchNextSegmentPage({
-          isIntersecting: entry.isIntersecting,
-          hasNextPage: !!hasNextPage,
-          isFetchingNextPage,
-        })) {
+        if (
+          shouldFetchNextSegmentPage({
+            isIntersecting: entry.isIntersecting,
+            hasNextPage: !!hasNextPage,
+            isFetchingNextPage,
+          })
+        ) {
           fetchNextPage()
         }
       },
-      { rootMargin: '600px 0px' }
+      { rootMargin: '600px 0px' },
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -307,18 +357,26 @@ export default function SegmentsPage() {
 
   const recomputeMut = useMutation({
     mutationFn: recomputeSegment,
-    onMutate: (segmentId) => {
+    onMutate: segmentId => {
       setLocalPendingIds(prev => new Set(prev).add(segmentId))
       queryClient.invalidateQueries({ queryKey: ['active-jobs'] })
     },
     onSuccess: (_data, segmentId) => {
       setTimeout(() => queryClient.invalidateQueries({ queryKey: ['segments'] }), 3000)
       setTimeout(() => {
-        setLocalPendingIds(prev => { const s = new Set(prev); s.delete(segmentId); return s })
+        setLocalPendingIds(prev => {
+          const s = new Set(prev)
+          s.delete(segmentId)
+          return s
+        })
       }, 10000)
     },
     onError: (_err, segmentId) => {
-      setLocalPendingIds(prev => { const s = new Set(prev); s.delete(segmentId); return s })
+      setLocalPendingIds(prev => {
+        const s = new Set(prev)
+        s.delete(segmentId)
+        return s
+      })
     },
   })
 
@@ -340,7 +398,12 @@ export default function SegmentsPage() {
       queryClient.invalidateQueries({ queryKey: ['segments'] })
     },
     onError: () => {
-      addToast({ type: 'error', title: t('segmentsList.toasts.deleteFailedTitle'), message: t('segmentsList.toasts.deleteFailedMessage'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('segmentsList.toasts.deleteFailedTitle'),
+        message: t('segmentsList.toasts.deleteFailedMessage'),
+        duration: 0,
+      })
       setConfirmBulkDelete(false)
     },
   })
@@ -350,7 +413,12 @@ export default function SegmentsPage() {
       const result = await exportSegments([...selectedIds], format)
       triggerBlobDownload(result.blob, result.filename ?? 'segments.zip')
     } catch {
-      addToast({ type: 'error', title: t('segmentsList.toasts.exportFailedTitle'), message: t('segmentsList.toasts.exportFailedMessage'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('segmentsList.toasts.exportFailedTitle'),
+        message: t('segmentsList.toasts.exportFailedMessage'),
+        duration: 0,
+      })
     }
   }
 
@@ -361,8 +429,8 @@ export default function SegmentsPage() {
       message: t('segmentDetail.modals.deleteMessage'),
       buttons: [
         { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-        { label: t('common.delete'), variant: 'destructive', onClick: () => deleteMut.mutate(id) }
-      ]
+        { label: t('common.delete'), variant: 'destructive', onClick: () => deleteMut.mutate(id) },
+      ],
     })
   }
 
@@ -372,9 +440,11 @@ export default function SegmentsPage() {
   }
 
   function isSegmentRecomputing(segId: string): boolean {
-    return (recomputeMut.isPending && recomputeMut.variables === segId)
-      || localPendingIds.has(segId)
-      || isJobActiveForEntity(segId)
+    return (
+      (recomputeMut.isPending && recomputeMut.variables === segId) ||
+      localPendingIds.has(segId) ||
+      isJobActiveForEntity(segId)
+    )
   }
 
   if (isLoading) {
@@ -394,7 +464,10 @@ export default function SegmentsPage() {
             {t('common.retry')}
           </button>
           <button
-            onClick={() => { setSearchParams(new URLSearchParams(), { replace: true }); setSearchInput('') }}
+            onClick={() => {
+              setSearchParams(new URLSearchParams(), { replace: true })
+              setSearchInput('')
+            }}
             className="px-3 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
           >
             {t('segmentsList.filters.reset')}
@@ -404,7 +477,13 @@ export default function SegmentsPage() {
     )
   }
 
-  const activeFilterCount = (sacFilter.length + mtbFilter.length + surfaceFilter.length + (elevationKind ? 1 : 0) + (visibilityFilter.length === 1 ? 1 : 0) + (includeCheckpointCourses ? 1 : 0))
+  const activeFilterCount =
+    sacFilter.length +
+    mtbFilter.length +
+    surfaceFilter.length +
+    (elevationKind ? 1 : 0) +
+    (visibilityFilter.length === 1 ? 1 : 0) +
+    (includeCheckpointCourses ? 1 : 0)
   const completedOnlyEmpty = segments.length === 0 && !showAllSegments && !hasExplicitEmptySegmentTypes
 
   return (
@@ -413,17 +492,30 @@ export default function SegmentsPage() {
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('navigation.segments')}</h1>
         <div className="flex items-center gap-2">
           {/* Map is secondary, drawing is primary, selection mode is a toggle. */}
-          <Link to="/map" state={{ activateSegmentsOverlay: true }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors">
+          <Link
+            to="/map"
+            state={{ activateSegmentsOverlay: true }}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
+          >
             {t('segmentDetail.actions.openMap')}
           </Link>
-          <button onClick={() => setEditorMode('draw')} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors">
+          <button
+            onClick={() => setEditorMode('draw')}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 cursor-pointer transition-colors"
+          >
             {t('segmentsList.actions.drawSegment')}
           </button>
-          <button onClick={() => setEditorMode('checkpoint')} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors">
+          <button
+            onClick={() => setEditorMode('checkpoint')}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+          >
             {t('segmentsList.actions.checkpoints')}
           </button>
           <button
-            onClick={() => { setSelectionMode(m => !m); setSelectedIds(new Set()) }}
+            onClick={() => {
+              setSelectionMode(m => !m)
+              setSelectedIds(new Set())
+            }}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${selectionMode ? 'border-accent-DEFAULT bg-accent-50 dark:bg-accent-900/20 text-accent-700 dark:text-accent-400' : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800'}`}
           >
             {selectionMode ? t('segmentsList.actions.done') : t('segmentsList.actions.select')}
@@ -434,7 +526,10 @@ export default function SegmentsPage() {
       {editorMode && (
         <SegmentEditorModal
           mode={editorMode}
-          onSuccess={() => { setEditorMode(null); queryClient.invalidateQueries({ queryKey: ['segments'] }) }}
+          onSuccess={() => {
+            setEditorMode(null)
+            queryClient.invalidateQueries({ queryKey: ['segments'] })
+          }}
           onClose={() => setEditorMode(null)}
         />
       )}
@@ -449,7 +544,9 @@ export default function SegmentsPage() {
           >
             <option value="">{t('segmentsList.filters.allSports')}</option>
             {visibleSportGroups.map(key => (
-              <option key={key} value={key}>{sportGroupLabel(key)}</option>
+              <option key={key} value={key}>
+                {sportGroupLabel(key)}
+              </option>
             ))}
           </select>
 
@@ -477,7 +574,9 @@ export default function SegmentsPage() {
                 onChange={e => setFilter('checkpoint_courses', e.target.checked ? 'true' : null)}
                 className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
               />
-              <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('segmentsList.filters.checkpointCourses')}</span>
+              <span className="text-sm text-neutral-700 dark:text-neutral-300">
+                {t('segmentsList.filters.checkpointCourses')}
+              </span>
             </label>
             <label className="flex items-center gap-1.5 cursor-pointer select-none border-l border-neutral-200 dark:border-neutral-700 pl-3">
               <input
@@ -486,7 +585,9 @@ export default function SegmentsPage() {
                 onChange={e => setFilter('show_all_segments', e.target.checked ? 'true' : null)}
                 className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
               />
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">{t('segmentsList.filters.showAll')}</span>
+              <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                {t('segmentsList.filters.showAll')}
+              </span>
             </label>
           </div>
 
@@ -531,127 +632,147 @@ export default function SegmentsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 p-4 bg-neutral-50/50 dark:bg-neutral-800/20 rounded-xl border border-neutral-200 dark:border-neutral-800 animate-in fade-in slide-in-from-top-2 duration-200">
             {/* Difficulty block: SAC + MTB stacked with shared combine-toggle */}
             {showDifficultyFilters && (
-            <div className="space-y-3">
-              <div className="space-y-2">
-                <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{t('segmentEditor.sidebar.sacScale')}</label>
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                  {SAC_SCALE_OPTIONS.map(opt => (
-                    <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer group">
-                      <input
-                        type="checkbox"
-                        checked={sacFilter.includes(opt.value)}
-                        onChange={e => {
-                          const next = e.target.checked ? [...sacFilter, opt.value] : sacFilter.filter(v => v !== opt.value)
-                          setFilter('sac_scale', next.length > 0 ? next : null)
-                        }}
-                        className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
-                      />
-                      <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">{opt.value}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{t('segmentEditor.sidebar.mtbScale')}</label>
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                  {MTB_SCALE_OPTIONS.map(opt => (
-                    <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer group">
-                      <input
-                        type="checkbox"
-                        checked={mtbFilter.includes(opt.value)}
-                        onChange={e => {
-                          const next = e.target.checked ? [...mtbFilter, opt.value] : mtbFilter.filter(v => v !== opt.value)
-                          setFilter('mtb_scale', next.length > 0 ? next : null)
-                        }}
-                        className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
-                      />
-                      <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">{opt.value}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Combine-toggle — visible when BOTH scales have at least one active filter */}
-              {(sacFilter.length > 0 && mtbFilter.length > 0) && (
-                <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800/60 flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-neutral-600 dark:text-neutral-400">{t('segmentsList.filters.combineDifficulty')}</span>
-                  <div
-                    className="flex gap-1"
-                    role="radiogroup"
-                    aria-label={t('segmentsList.filters.difficultyMatchAria')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                        e.preventDefault()
-                        if (difficultyMatch === 'all') {
-                          setFilter('difficulty_match', 'any')
-                        } else {
-                          setFilter('difficulty_match', null)
-                        }
-                        const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-                        btns.forEach(btn => {
-                          if (btn.getAttribute('aria-checked') === 'true') btn.focus()
-                        })
-                      }
-                    }}
-                  >
-                    <Pill
-                      size="sm"
-                      active={difficultyMatch === 'all'}
-                      onClick={() => {
-                        if (difficultyMatch !== 'all') setFilter('difficulty_match', null)
-                      }}
-                      role="radio"
-                      ariaChecked={difficultyMatch === 'all'}
-                      ariaLabel={t('segmentsList.filters.matchAllAria')}
-                      tabIndex={difficultyMatch === 'all' ? 0 : -1}
-                    >
-                      {t('segmentsList.filters.and')}
-                    </Pill>
-                    <Pill
-                      size="sm"
-                      active={difficultyMatch === 'any'}
-                      onClick={() => {
-                        if (difficultyMatch !== 'any') setFilter('difficulty_match', 'any')
-                      }}
-                      role="radio"
-                      ariaChecked={difficultyMatch === 'any'}
-                      ariaLabel={t('segmentsList.filters.matchAnyAria')}
-                      tabIndex={difficultyMatch === 'any' ? 0 : -1}
-                    >
-                      {t('segmentsList.filters.or')}
-                    </Pill>
+              <div className="space-y-3">
+                <div className="space-y-2">
+                  <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+                    {t('segmentEditor.sidebar.sacScale')}
+                  </label>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                    {SAC_SCALE_OPTIONS.map(opt => (
+                      <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer group">
+                        <input
+                          type="checkbox"
+                          checked={sacFilter.includes(opt.value)}
+                          onChange={e => {
+                            const next = e.target.checked
+                              ? [...sacFilter, opt.value]
+                              : sacFilter.filter(v => v !== opt.value)
+                            setFilter('sac_scale', next.length > 0 ? next : null)
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
+                        />
+                        <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                          {opt.value}
+                        </span>
+                      </label>
+                    ))}
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div className="space-y-2">
+                  <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+                    {t('segmentEditor.sidebar.mtbScale')}
+                  </label>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                    {MTB_SCALE_OPTIONS.map(opt => (
+                      <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer group">
+                        <input
+                          type="checkbox"
+                          checked={mtbFilter.includes(opt.value)}
+                          onChange={e => {
+                            const next = e.target.checked
+                              ? [...mtbFilter, opt.value]
+                              : mtbFilter.filter(v => v !== opt.value)
+                            setFilter('mtb_scale', next.length > 0 ? next : null)
+                          }}
+                          className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
+                        />
+                        <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                          {opt.value}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Combine-toggle — visible when BOTH scales have at least one active filter */}
+                {sacFilter.length > 0 && mtbFilter.length > 0 && (
+                  <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800/60 flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-neutral-600 dark:text-neutral-400">
+                      {t('segmentsList.filters.combineDifficulty')}
+                    </span>
+                    <div
+                      className="flex gap-1"
+                      role="radiogroup"
+                      aria-label={t('segmentsList.filters.difficultyMatchAria')}
+                      onKeyDown={e => {
+                        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                          e.preventDefault()
+                          if (difficultyMatch === 'all') {
+                            setFilter('difficulty_match', 'any')
+                          } else {
+                            setFilter('difficulty_match', null)
+                          }
+                          const btns = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                          btns.forEach(btn => {
+                            if (btn.getAttribute('aria-checked') === 'true') btn.focus()
+                          })
+                        }
+                      }}
+                    >
+                      <Pill
+                        size="sm"
+                        active={difficultyMatch === 'all'}
+                        onClick={() => {
+                          if (difficultyMatch !== 'all') setFilter('difficulty_match', null)
+                        }}
+                        role="radio"
+                        ariaChecked={difficultyMatch === 'all'}
+                        ariaLabel={t('segmentsList.filters.matchAllAria')}
+                        tabIndex={difficultyMatch === 'all' ? 0 : -1}
+                      >
+                        {t('segmentsList.filters.and')}
+                      </Pill>
+                      <Pill
+                        size="sm"
+                        active={difficultyMatch === 'any'}
+                        onClick={() => {
+                          if (difficultyMatch !== 'any') setFilter('difficulty_match', 'any')
+                        }}
+                        role="radio"
+                        ariaChecked={difficultyMatch === 'any'}
+                        ariaLabel={t('segmentsList.filters.matchAnyAria')}
+                        tabIndex={difficultyMatch === 'any' ? 0 : -1}
+                      >
+                        {t('segmentsList.filters.or')}
+                      </Pill>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Surface — #3 fix: multi-select checkboxes analog SAC/MTB (was single-select dropdown) */}
             {showSurfaceFilters && (
-            <div className="space-y-2">
-              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{t('segmentsList.filters.surface')}</label>
-              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                {SURFACE_DROPDOWN_OPTIONS.filter(o => o !== 'Wechselnd').map(opt => (
-                  <label key={opt} className="flex items-center gap-1.5 cursor-pointer group">
-                    <input
-                      type="checkbox"
-                      checked={surfaceFilter.includes(opt)}
-                      onChange={e => {
-                        const next = e.target.checked ? [...surfaceFilter, opt] : surfaceFilter.filter(v => v !== opt)
-                        setFilter('surface', next.length > 0 ? next : null)
-                      }}
-                      className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
-                    />
-                    <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">{surfaceLabel(opt)}</span>
-                  </label>
-                ))}
+              <div className="space-y-2">
+                <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+                  {t('segmentsList.filters.surface')}
+                </label>
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                  {SURFACE_DROPDOWN_OPTIONS.filter(o => o !== 'Wechselnd').map(opt => (
+                    <label key={opt} className="flex items-center gap-1.5 cursor-pointer group">
+                      <input
+                        type="checkbox"
+                        checked={surfaceFilter.includes(opt)}
+                        onChange={e => {
+                          const next = e.target.checked ? [...surfaceFilter, opt] : surfaceFilter.filter(v => v !== opt)
+                          setFilter('surface', next.length > 0 ? next : null)
+                        }}
+                        className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
+                      />
+                      <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                        {surfaceLabel(opt)}
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
-            </div>
             )}
 
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{t('segmentsList.filters.elevationProfile')}</label>
+              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+                {t('segmentsList.filters.elevationProfile')}
+              </label>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                 {ELEVATION_KIND_ALL.map(kind => (
                   <label key={kind} className="flex items-center gap-1.5 cursor-pointer group">
@@ -661,7 +782,9 @@ export default function SegmentsPage() {
                       onChange={e => setFilter('elevation_kind', e.target.checked ? kind : null)}
                       className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
                     />
-                    <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">{t(`segmentsList.elevationKinds.${kind}`)}</span>
+                    <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                      {t(`segmentsList.elevationKinds.${kind}`)}
+                    </span>
                   </label>
                 ))}
               </div>
@@ -669,7 +792,9 @@ export default function SegmentsPage() {
 
             {/* Visibility — multi-checkbox: both checked = default (all), one checked = filter */}
             <div className="space-y-2">
-              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{t('segmentsList.filters.visibility')}</label>
+              <label className="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">
+                {t('segmentsList.filters.visibility')}
+              </label>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5">
                 {VISIBILITY_ALL.map(v => {
                   const label = t(`segmentsList.visibility.${v}`)
@@ -691,11 +816,17 @@ export default function SegmentsPage() {
                           // Both selected == default state → clear filter param (B1: canonical URL #8)
                           if (next.size === VISIBILITY_ALL.length) setFilter('visibility', null)
                           // Deterministic order: public before private/shared
-                          else setFilter('visibility', VISIBILITY_ALL.filter(k => next.has(k)))
+                          else
+                            setFilter(
+                              'visibility',
+                              VISIBILITY_ALL.filter(k => next.has(k)),
+                            )
                         }}
                         className="w-3.5 h-3.5 rounded accent-accent-DEFAULT"
                       />
-                      <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">{label}</span>
+                      <span className="text-xs text-neutral-600 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200">
+                        {label}
+                      </span>
                     </label>
                   )
                 })}
@@ -761,8 +892,8 @@ export default function SegmentsPage() {
               {t('segmentsList.bulkDelete.title')}
             </h3>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-5">
-              {t('segmentsList.bulkDelete.message', { count: selectedIds.size })}
-              {' '}{t('segmentsList.bulkDelete.osmSkipped')}
+              {t('segmentsList.bulkDelete.message', { count: selectedIds.size })}{' '}
+              {t('segmentsList.bulkDelete.osmSkipped')}
             </p>
             <div className="flex gap-2 justify-end">
               <button
@@ -803,7 +934,7 @@ export default function SegmentsPage() {
           {segments.map(segment => (
             <div
               key={segment.id}
-              onClick={() => selectionMode ? toggleSelect(segment.id) : navigate(`/segments/${segment.id}`)}
+              onClick={() => (selectionMode ? toggleSelect(segment.id) : navigate(`/segments/${segment.id}`))}
               className={`relative rounded-xl border p-4 transition-all cursor-pointer group ${
                 selectionMode && selectedIds.has(segment.id)
                   ? 'border-accent-DEFAULT bg-accent-50 dark:bg-accent-900/20 shadow-sm'
@@ -825,57 +956,119 @@ export default function SegmentsPage() {
               )}
               <div className={`flex items-start justify-between mb-2 ${selectionMode ? 'pl-6' : ''}`}>
                 <div className="flex items-center gap-2 min-w-0">
-                  <svg className={`w-5 h-5 flex-shrink-0 ${SPORT_GROUP_COLORS[segment.sport_group] ?? 'text-neutral-500'}`} viewBox="0 0 24 24" fill="currentColor"><path d={SPORT_GROUP_ICONS[segment.sport_group] ?? SPORT_GROUP_ICONS.generic} /></svg>
-                  <h3 className="font-medium text-neutral-900 dark:text-neutral-100 group-hover:text-accent-DEFAULT transition-colors truncate">{segment.name}</h3>
+                  <svg
+                    className={`w-5 h-5 flex-shrink-0 ${SPORT_GROUP_COLORS[segment.sport_group] ?? 'text-neutral-500'}`}
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d={SPORT_GROUP_ICONS[segment.sport_group] ?? SPORT_GROUP_ICONS.generic} />
+                  </svg>
+                  <h3 className="font-medium text-neutral-900 dark:text-neutral-100 group-hover:text-accent-DEFAULT transition-colors truncate">
+                    {segment.name}
+                  </h3>
                   {segment.visibility === 'private' && <Lock className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />}
                   {segment.visibility === 'shared' && <Users className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />}
-                  {segment.course_kind !== 'checkpoint_sequence' && ['trail', 'wintersport'].includes(segment.segment_type) && (
-                    <DifficultyBadge
-                      sac={segment.segment_type_meta?.sac_scale as string}
-                      mtb={segment.segment_type_meta?.mtb_scale as string}
-                      color={segment.segment_type_meta?.difficulty_color as string}
-                    />
-                  )}
+                  {segment.course_kind !== 'checkpoint_sequence' &&
+                    ['trail', 'wintersport'].includes(segment.segment_type) && (
+                      <DifficultyBadge
+                        sac={segment.segment_type_meta?.sac_scale as string}
+                        mtb={segment.segment_type_meta?.mtb_scale as string}
+                        color={segment.segment_type_meta?.difficulty_color as string}
+                      />
+                    )}
                 </div>
-                <div className={`flex items-center gap-1 flex-shrink-0 ${selectionMode ? 'hidden' : isSegmentRecomputing(segment.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+                <div
+                  className={`flex items-center gap-1 flex-shrink-0 ${selectionMode ? 'hidden' : isSegmentRecomputing(segment.id) ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                >
                   <button
-                    onClick={(e) => { e.stopPropagation(); setSelectedSegmentId(segment.id) }}
+                    onClick={e => {
+                      e.stopPropagation()
+                      setSelectedSegmentId(segment.id)
+                    }}
                     className="p-1 rounded text-neutral-400 hover:text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-900/20 cursor-pointer transition-colors"
                     title={t('segmentsList.leaderboard.title')}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" />
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"
+                      />
                     </svg>
                   </button>
                   {segment.segment_type !== 'lift' && (segment.created_by === me?.user_id || me?.is_admin) && (
-                    <button aria-label={t('segmentDetail.actions.edit')} onClick={(e) => { e.stopPropagation(); setEditingSegment(segment) }} className="p-1 rounded text-neutral-400 hover:text-accent-DEFAULT hover:bg-accent-100 dark:hover:bg-accent-100/20 cursor-pointer"><svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg></button>
+                    <button
+                      aria-label={t('segmentDetail.actions.edit')}
+                      onClick={e => {
+                        e.stopPropagation()
+                        setEditingSegment(segment)
+                      }}
+                      className="p-1 rounded text-neutral-400 hover:text-accent-DEFAULT hover:bg-accent-100 dark:hover:bg-accent-100/20 cursor-pointer"
+                    >
+                      <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                        />
+                      </svg>
+                    </button>
                   )}
                   {segmentRecomputeAvailable && (
-                    <button title={t('segmentDetail.actions.recomputeTitle')} onClick={(e) => handleRecompute(e, segment.id)} disabled={isSegmentRecomputing(segment.id)} className={`p-1 rounded cursor-pointer ${isSegmentRecomputing(segment.id) ? 'text-accent-DEFAULT' : 'text-neutral-400 hover:text-blue-500'}`}><svg className={`w-4 h-4 ${isSegmentRecomputing(segment.id) ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg></button>
+                    <button
+                      title={t('segmentDetail.actions.recomputeTitle')}
+                      onClick={e => handleRecompute(e, segment.id)}
+                      disabled={isSegmentRecomputing(segment.id)}
+                      className={`p-1 rounded cursor-pointer ${isSegmentRecomputing(segment.id) ? 'text-accent-DEFAULT' : 'text-neutral-400 hover:text-blue-500'}`}
+                    >
+                      <svg
+                        className={`w-4 h-4 ${isSegmentRecomputing(segment.id) ? 'animate-spin' : ''}`}
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                        />
+                      </svg>
+                    </button>
                   )}
                   {segment.segment_type !== 'lift' && (segment.created_by === me?.user_id || me?.is_admin) && (
-                    <button aria-label={t('segmentDetail.actions.delete')} onClick={(e) => handleDelete(e, segment.id)} className="p-1 rounded text-neutral-400 hover:text-red-500 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                    <button
+                      aria-label={t('segmentDetail.actions.delete')}
+                      onClick={e => handleDelete(e, segment.id)}
+                      className="p-1 rounded text-neutral-400 hover:text-red-500 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   )}
                 </div>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
-                {segment.distance_m != null && (
-                  <span>{formatDistance(segment.distance_m)}</span>
-                )}
+                {segment.distance_m != null && <span>{formatDistance(segment.distance_m)}</span>}
                 {segment.elevation_gain_m != null && segment.elevation_gain_m > 0 && (
                   <span>+{formatElevation(segment.elevation_gain_m)}</span>
                 )}
                 <span>
                   {t('segmentDetail.stats.efforts', { count: segment.effort_count })}
                   {segment.ridden_count > 0 && (
-                    <span className="text-neutral-400 ml-1">· {t('segmentsList.cards.ownEfforts', { count: segment.ridden_count })}</span>
+                    <span className="text-neutral-400 ml-1">
+                      · {t('segmentsList.cards.ownEfforts', { count: segment.ridden_count })}
+                    </span>
                   )}
                 </span>
                 {!!segment.segment_type_meta?.surface && (
-                  <span className="text-neutral-400 italic">{surfaceLabel(String(segment.segment_type_meta.surface))}</span>
+                  <span className="text-neutral-400 italic">
+                    {surfaceLabel(String(segment.segment_type_meta.surface))}
+                  </span>
                 )}
                 {segment.course_kind === 'checkpoint_sequence' && segment.control_summary && (
-                  <span>{t('segmentDetail.controls.checkpoints', { count: segment.control_summary.control_count })}</span>
+                  <span>
+                    {t('segmentDetail.controls.checkpoints', { count: segment.control_summary.control_count })}
+                  </span>
                 )}
               </div>
 
@@ -887,10 +1080,12 @@ export default function SegmentsPage() {
                   <span className="inline-block px-2 py-0.5 text-xs rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
                     {t('segmentDetail.metadata.checkpointCourse')}
                   </span>
-                ) : segment.segment_type !== 'standard' && (
-                  <span className="inline-block px-2 py-0.5 text-xs rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
-                    {segmentTypeLabel(segment.segment_type)}
-                  </span>
+                ) : (
+                  segment.segment_type !== 'standard' && (
+                    <span className="inline-block px-2 py-0.5 text-xs rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400">
+                      {segmentTypeLabel(segment.segment_type)}
+                    </span>
+                  )
                 )}
               </div>
             </div>
@@ -898,7 +1093,11 @@ export default function SegmentsPage() {
         </div>
       )}
 
-      {hasNextPage && <div ref={sentinelRef} className="h-8 flex items-center justify-center mt-4">{isFetchingNextPage && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}</div>}
+      {hasNextPage && (
+        <div ref={sentinelRef} className="h-8 flex items-center justify-center mt-4">
+          {isFetchingNextPage && <span className="text-sm text-neutral-400">{t('common.loading')}</span>}
+        </div>
+      )}
 
       {/* Leaderboard Modal */}
       {selectedSegmentId && (
@@ -916,11 +1115,24 @@ export default function SegmentsPage() {
   )
 }
 
-function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale }: { segmentId: string; segmentName: string; segment?: Segment; onClose: () => void; dateLocale: string }) {
+function LeaderboardModal({
+  segmentId,
+  segmentName,
+  segment,
+  onClose,
+  dateLocale,
+}: {
+  segmentId: string
+  segmentName: string
+  segment?: Segment
+  onClose: () => void
+  dateLocale: string
+}) {
   const { t } = useTranslation()
   const [direction, setDirection] = useState<'all' | 'forward' | 'reverse'>('all')
   const [audience, setAudience] = useState<'all' | 'mine'>('all')
-  const [leaderboardScope, setLeaderboardScope] = useState<NonNullable<SegmentLeaderboardQuery['scope']>>('current_version')
+  const [leaderboardScope, setLeaderboardScope] =
+    useState<NonNullable<SegmentLeaderboardQuery['scope']>>('current_version')
 
   const isCheckpointCourse = segment?.course_kind === 'checkpoint_sequence'
   useEffect(() => {
@@ -929,17 +1141,20 @@ function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale
 
   const effectiveDirection = isCheckpointCourse && direction === 'reverse' ? 'all' : direction
   const isReverse = effectiveDirection === 'all' ? undefined : effectiveDirection === 'forward' ? false : true
-  const leaderboardQuery = useMemo<SegmentLeaderboardQuery>(() => ({
-    is_reverse: isReverse,
-    only_mine: audience === 'mine',
-    scope: leaderboardScope,
-    ...(leaderboardScope === 'current_version' || leaderboardScope === 'version'
-      ? { version_id: segment?.segment_version_id }
-      : {}),
-    ...(leaderboardScope === 'equivalence_group'
-      ? { leaderboard_equivalence_group_id: segment?.leaderboard_equivalence_group_id }
-      : {}),
-  }), [audience, isReverse, leaderboardScope, segment?.leaderboard_equivalence_group_id, segment?.segment_version_id])
+  const leaderboardQuery = useMemo<SegmentLeaderboardQuery>(
+    () => ({
+      is_reverse: isReverse,
+      only_mine: audience === 'mine',
+      scope: leaderboardScope,
+      ...(leaderboardScope === 'current_version' || leaderboardScope === 'version'
+        ? { version_id: segment?.segment_version_id }
+        : {}),
+      ...(leaderboardScope === 'equivalence_group'
+        ? { leaderboard_equivalence_group_id: segment?.leaderboard_equivalence_group_id }
+        : {}),
+    }),
+    [audience, isReverse, leaderboardScope, segment?.leaderboard_equivalence_group_id, segment?.segment_version_id],
+  )
 
   const { data: entries = [], isLoading } = useQuery({
     queryKey: ['segment-leaderboard', segmentId, leaderboardQuery],
@@ -954,14 +1169,17 @@ function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale
       >
         <div className="flex items-center justify-between p-4 border-b border-neutral-200 dark:border-neutral-800">
           <div>
-            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('segmentsList.leaderboard.title')}</h2>
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('segmentsList.leaderboard.title')}
+            </h2>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">{segmentName}</p>
           </div>
           <div className="flex items-center gap-3">
             {/* Scope: all / mine */}
             <div className="flex gap-1">
               {(['all', 'mine'] as const).map(s => (
-                <button key={s}
+                <button
+                  key={s}
                   onClick={() => setAudience(s)}
                   className={`px-2 py-1 text-xs rounded cursor-pointer ${audience === s ? 'bg-neutral-700 text-white dark:bg-neutral-200 dark:text-neutral-900' : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'}`}
                 >
@@ -972,23 +1190,30 @@ function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale
             <select
               aria-label={t('segmentsList.leaderboard.scopeAria')}
               value={leaderboardScope}
-              onChange={event => setLeaderboardScope(event.target.value as NonNullable<SegmentLeaderboardQuery['scope']>)}
+              onChange={event =>
+                setLeaderboardScope(event.target.value as NonNullable<SegmentLeaderboardQuery['scope']>)
+              }
               className="rounded bg-neutral-100 px-2 py-1 text-xs text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <option value="current_version">{t('segmentsList.leaderboard.scopes.currentVersion')}</option>
-              <option value="equivalence_group" disabled={!segment?.leaderboard_equivalence_group_id}>{t('segmentsList.leaderboard.scopes.equivalenceGroup')}</option>
+              <option value="equivalence_group" disabled={!segment?.leaderboard_equivalence_group_id}>
+                {t('segmentsList.leaderboard.scopes.equivalenceGroup')}
+              </option>
               <option value="sport_overall">{t('segmentsList.leaderboard.scopes.overall')}</option>
             </select>
             {/* Direction */}
             <div className="flex gap-1">
-              {(isCheckpointCourse ? (['all', 'forward'] as const) : (['all', 'forward', 'reverse'] as const)).map(dir => (
-                <button key={dir}
-                  onClick={() => setDirection(dir)}
-                  className={`px-2 py-1 text-xs rounded cursor-pointer ${effectiveDirection === dir ? 'bg-accent-DEFAULT text-white' : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'}`}
-                >
-                  {dir === 'all' ? t('common.all') : dir === 'forward' ? '→' : '←'}
-                </button>
-              ))}
+              {(isCheckpointCourse ? (['all', 'forward'] as const) : (['all', 'forward', 'reverse'] as const)).map(
+                dir => (
+                  <button
+                    key={dir}
+                    onClick={() => setDirection(dir)}
+                    className={`px-2 py-1 text-xs rounded cursor-pointer ${effectiveDirection === dir ? 'bg-accent-DEFAULT text-white' : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'}`}
+                  >
+                    {dir === 'all' ? t('common.all') : dir === 'forward' ? '→' : '←'}
+                  </button>
+                ),
+              )}
             </div>
             <button
               onClick={onClose}
@@ -1003,18 +1228,32 @@ function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale
 
         <div className="overflow-y-auto flex-1 p-4">
           {isLoading ? (
-            <div className="flex items-center justify-center h-32 text-neutral-400">{t('segmentsList.leaderboard.loading')}</div>
+            <div className="flex items-center justify-center h-32 text-neutral-400">
+              {t('segmentsList.leaderboard.loading')}
+            </div>
           ) : entries.length === 0 ? (
-            <div className="flex items-center justify-center h-32 text-neutral-400">{t('segmentsList.leaderboard.empty')}</div>
+            <div className="flex items-center justify-center h-32 text-neutral-400">
+              {t('segmentsList.leaderboard.empty')}
+            </div>
           ) : (
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-neutral-200 dark:border-neutral-700">
-                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('segmentsList.leaderboard.columns.rank')}</th>
-                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('segmentsList.leaderboard.columns.athlete')}</th>
-                  <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('segmentsList.leaderboard.columns.time')}</th>
-                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('segmentsList.leaderboard.columns.date')}</th>
-                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('segmentsList.leaderboard.columns.gear')}</th>
+                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {t('segmentsList.leaderboard.columns.rank')}
+                  </th>
+                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {t('segmentsList.leaderboard.columns.athlete')}
+                  </th>
+                  <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {t('segmentsList.leaderboard.columns.time')}
+                  </th>
+                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {t('segmentsList.leaderboard.columns.date')}
+                  </th>
+                  <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    {t('segmentsList.leaderboard.columns.gear')}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1043,9 +1282,7 @@ function LeaderboardModal({ segmentId, segmentName, segment, onClose, dateLocale
                     <td className="px-3 py-2 text-neutral-500 dark:text-neutral-400">
                       {new Date(entry.started_at).toLocaleDateString(dateLocale)}
                     </td>
-                    <td className="px-3 py-2 text-neutral-500 dark:text-neutral-400">
-                      {entry.gear_name ?? '--'}
-                    </td>
+                    <td className="px-3 py-2 text-neutral-500 dark:text-neutral-400">{entry.gear_name ?? '--'}</td>
                   </tr>
                 ))}
               </tbody>

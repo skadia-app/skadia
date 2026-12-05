@@ -16,15 +16,13 @@ export default function GearGeometryTab({ item, schema, onChange }: GearGeometry
   const language = supportedLanguageFrom(i18n.language)
   const attrs = gearTypeAttributes(schema, item.type)
   const geometryAttrs = attrs.filter(
-    (a) => (a.valueType === 'geometry' || a.valueType === 'object') && a.subfields && a.subfields.length > 0,
+    a => (a.valueType === 'geometry' || a.valueType === 'object') && a.subfields && a.subfields.length > 0,
   )
 
   if (geometryAttrs.length === 0) return null
 
   const storedAttrs =
-    typeof item.attributes === 'object' && item.attributes !== null
-      ? (item.attributes as Record<string, unknown>)
-      : {}
+    typeof item.attributes === 'object' && item.attributes !== null ? (item.attributes as Record<string, unknown>) : {}
 
   // Strip the gear-type prefix from the full attribute key to get the storage key.
   // Convention: bike.geometry is stored as attributes.geometry.

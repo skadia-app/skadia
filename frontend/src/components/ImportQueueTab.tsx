@@ -70,9 +70,9 @@ function itemTypeBadgeColor(type: ImportQueueItem['item_type']): string {
 }
 
 function isImageQueueItem(item: ImportQueueItem): boolean {
-  return item.item_type === 'image_no_exif' ||
-    item.item_type === 'image_ambiguous' ||
-    item.item_type === 'image_no_match'
+  return (
+    item.item_type === 'image_no_exif' || item.item_type === 'image_ambiguous' || item.item_type === 'image_no_match'
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +105,10 @@ function ActivitySearchDropdown({ value, onChange, placeholder }: ActivitySearch
       <input
         type="text"
         value={query || value}
-        onChange={e => { setQuery(e.target.value); setOpen(true) }}
+        onChange={e => {
+          setQuery(e.target.value)
+          setOpen(true)
+        }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         placeholder={placeholder ?? t('importQueue.activitySearchPlaceholder')}
@@ -160,11 +163,7 @@ function QueueImagePreview({ item }: { item: ImportQueueItem }) {
         aria-label={t('importQueue.imagePreview.enlargeLabel', { filename: item.filename })}
       >
         <span className="flex h-40 w-full items-center justify-center overflow-hidden rounded-md bg-white dark:bg-neutral-900">
-          <AuthenticatedImage
-            src={thumbUrl}
-            alt={item.filename}
-            className="h-full w-full object-contain"
-          />
+          <AuthenticatedImage src={thumbUrl} alt={item.filename} className="h-full w-full object-contain" />
         </span>
         <span className="text-xs font-medium text-accent-DEFAULT group-hover:underline">
           {t('importQueue.imagePreview.enlarge')}
@@ -177,15 +176,13 @@ function QueueImagePreview({ item }: { item: ImportQueueItem }) {
           role="dialog"
           aria-modal="true"
           aria-label={t('importQueue.imagePreview.dialogLabel')}
-          onClick={(event) => {
+          onClick={event => {
             if (event.target === event.currentTarget) setOpen(false)
           }}
         >
           <div className="flex max-h-[92vh] max-w-[92vw] flex-col gap-3 rounded-lg bg-white p-3 shadow-2xl dark:bg-neutral-950">
             <div className="flex items-center justify-between gap-4">
-              <p className="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {item.filename}
-              </p>
+              <p className="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">{item.filename}</p>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -229,9 +226,7 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-          {item.file_size && (
-            <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>
-          )}
+          {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
           {item.item_type === 'image_no_exif' && (
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
               {t('importQueue.messages.missingExif')}
@@ -241,7 +236,10 @@ function ImageNoExifItem({ item, onRefresh }: ItemProps) {
       </div>
       <ActivitySearchDropdown
         value={selectedActivityTitle}
-        onChange={(id, title) => { setSelectedActivityId(id); setSelectedActivityTitle(title) }}
+        onChange={(id, title) => {
+          setSelectedActivityId(id)
+          setSelectedActivityTitle(title)
+        }}
         placeholder={t('importQueue.selectActivityPlaceholder')}
       />
       <div className="flex gap-2">
@@ -291,9 +289,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
     <div className="space-y-3">
       <div>
         <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-        {item.file_size && (
-          <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>
-        )}
+        {item.file_size && <p className="text-xs text-neutral-400">{formatBytes(item.file_size)}</p>}
       </div>
       {candidates.length > 0 && (
         <div className="space-y-1">
@@ -302,7 +298,10 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
             <button
               key={c.activity_id}
               type="button"
-              onClick={() => { setSelectedActivityId(c.activity_id); setSelectedActivityTitle(c.activity_title) }}
+              onClick={() => {
+                setSelectedActivityId(c.activity_id)
+                setSelectedActivityTitle(c.activity_title)
+              }}
               className={`cursor-pointer w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors ${
                 selectedActivityId === c.activity_id
                   ? 'bg-accent-DEFAULT/10 border border-accent-DEFAULT text-accent-DEFAULT'
@@ -310,9 +309,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
               }`}
             >
               {c.activity_title}
-              <span className="ml-2 text-neutral-400">
-                {new Date(c.started_at).toLocaleDateString(locale)}
-              </span>
+              <span className="ml-2 text-neutral-400">{new Date(c.started_at).toLocaleDateString(locale)}</span>
             </button>
           ))}
         </div>
@@ -320,7 +317,10 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
       {candidates.length === 0 && (
         <ActivitySearchDropdown
           value={selectedActivityTitle}
-          onChange={(id, title) => { setSelectedActivityId(id); setSelectedActivityTitle(title) }}
+          onChange={(id, title) => {
+            setSelectedActivityId(id)
+            setSelectedActivityTitle(title)
+          }}
         />
       )}
       <div className="flex gap-2">
@@ -345,7 +345,7 @@ function ImageAmbiguousItem({ item, onRefresh }: ItemProps) {
 
 const PDF_TYPES = ['receipt', 'invoice', 'other'] as const
 
-type PdfType = typeof PDF_TYPES[number]
+type PdfType = (typeof PDF_TYPES)[number]
 
 function PdfUntypedItem({ item, onRefresh }: ItemProps) {
   const { t } = useTranslation()
@@ -359,10 +359,11 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
   const activeGear = gearList.filter(g => !g.is_retired)
 
   const categorizeMutation = useMutation({
-    mutationFn: () => resolvePdfQueueItem(item.id, {
-      doc_type: pdfType,
-      gear_id: gearId,
-    }),
+    mutationFn: () =>
+      resolvePdfQueueItem(item.id, {
+        doc_type: pdfType,
+        gear_id: gearId,
+      }),
     onSuccess: onRefresh,
   })
 
@@ -374,9 +375,7 @@ function PdfUntypedItem({ item, onRefresh }: ItemProps) {
   return (
     <div className="space-y-3">
       <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {t('importQueue.messages.pdfUntyped')}
-      </p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('importQueue.messages.pdfUntyped')}</p>
       <div className="flex gap-2 flex-wrap">
         {PDF_TYPES.map(type => (
           <button
@@ -446,10 +445,7 @@ function DuplicateItem({ item, onRefresh }: ItemProps) {
           <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
             {t('importQueue.duplicateOf')}{' '}
             {item.metadata.duplicate_of ? (
-              <Link
-                to={`/activities/${item.metadata.duplicate_of}`}
-                className="text-accent-DEFAULT hover:underline"
-              >
+              <Link to={`/activities/${item.metadata.duplicate_of}`} className="text-accent-DEFAULT hover:underline">
                 {item.metadata.duplicate_of_title}
               </Link>
             ) : (
@@ -541,12 +537,13 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
       }
     },
     onSuccess: onRefresh,
-    onError: (err) => addToast({
-      type: 'error',
-      title: t('importQueue.errors.resolveConflictFailed'),
-      message: err instanceof Error ? err.message : t('activityActions.toasts.unknownError'),
-      duration: 0,
-    }),
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('importQueue.errors.resolveConflictFailed'),
+        message: err instanceof Error ? err.message : t('activityActions.toasts.unknownError'),
+        duration: 0,
+      }),
   })
 
   const isPending = resolveMutation.isPending
@@ -570,7 +567,9 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         {isSameType ? (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
             {t('importQueue.messages.noRealConflict')}{' '}
-            <span className="font-medium text-neutral-700 dark:text-neutral-200">{sportLabel(platformSport, null, { language })}</span>
+            <span className="font-medium text-neutral-700 dark:text-neutral-200">
+              {sportLabel(platformSport, null, { language })}
+            </span>
           </p>
         ) : platformSport && fileSport ? (
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
@@ -648,15 +647,11 @@ function FallbackItem({ item, onRefresh }: ItemProps) {
   return (
     <div className="space-y-3">
       {item.filename ? (
-        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-          {item.filename}
-        </p>
+        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{item.filename}</p>
       ) : (
         <p className="text-xs text-neutral-400 italic">{t('importQueue.noFilename')}</p>
       )}
-      <p className="text-xs text-neutral-500">
-        {t('importQueue.messages.unsupportedItem')}
-      </p>
+      <p className="text-xs text-neutral-500">{t('importQueue.messages.unsupportedItem')}</p>
       <button
         onClick={() => dismissMutation.mutate()}
         disabled={dismissMutation.isPending}
@@ -678,12 +673,12 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
       <div className="flex items-center gap-2">
-        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${itemTypeBadgeColor(item.item_type)}`}>
+        <span
+          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium ${itemTypeBadgeColor(item.item_type)}`}
+        >
           {itemTypeLabel(item.item_type, t)}
         </span>
-        <span className="text-xs text-neutral-400 ml-auto">
-          {new Date(item.created_at).toLocaleDateString(locale)}
-        </span>
+        <span className="text-xs text-neutral-400 ml-auto">{new Date(item.created_at).toLocaleDateString(locale)}</span>
       </div>
 
       <div className={isImageQueueItem(item) ? 'flex flex-col gap-4 lg:flex-row' : undefined}>
@@ -692,24 +687,12 @@ function QueueItemCard({ item, onRefresh }: ItemProps) {
           {(item.item_type === 'image_no_exif' || item.item_type === 'image_no_match') && (
             <ImageNoExifItem item={item} onRefresh={onRefresh} />
           )}
-          {item.item_type === 'image_ambiguous' && (
-            <ImageAmbiguousItem item={item} onRefresh={onRefresh} />
-          )}
-          {item.item_type === 'pdf_untyped' && (
-            <PdfUntypedItem item={item} onRefresh={onRefresh} />
-          )}
-          {item.item_type === 'duplicate' && (
-            <DuplicateItem item={item} onRefresh={onRefresh} />
-          )}
-          {item.item_type === 'import_error' && (
-            <ImportErrorItem item={item} onRefresh={onRefresh} />
-          )}
-          {item.item_type === 'sport_conflict' && (
-            <SportConflictItem item={item} onRefresh={onRefresh} />
-          )}
-          {!isKnownItemType(item.item_type) && (
-            <FallbackItem item={item} onRefresh={onRefresh} />
-          )}
+          {item.item_type === 'image_ambiguous' && <ImageAmbiguousItem item={item} onRefresh={onRefresh} />}
+          {item.item_type === 'pdf_untyped' && <PdfUntypedItem item={item} onRefresh={onRefresh} />}
+          {item.item_type === 'duplicate' && <DuplicateItem item={item} onRefresh={onRefresh} />}
+          {item.item_type === 'import_error' && <ImportErrorItem item={item} onRefresh={onRefresh} />}
+          {item.item_type === 'sport_conflict' && <SportConflictItem item={item} onRefresh={onRefresh} />}
+          {!isKnownItemType(item.item_type) && <FallbackItem item={item} onRefresh={onRefresh} />}
         </div>
       </div>
     </div>
@@ -724,7 +707,12 @@ export default function ImportQueueTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
 
-  const { data: items = [], isLoading, isError, refetch } = useQuery({
+  const {
+    data: items = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['import-queue'],
     queryFn: () => fetchImportQueue('pending'),
     staleTime: 30_000,
@@ -737,9 +725,7 @@ export default function ImportQueueTab() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">
-        {t('importQueue.loading')}
-      </div>
+      <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('importQueue.loading')}</div>
     )
   }
 
@@ -747,7 +733,9 @@ export default function ImportQueueTab() {
     return (
       <div className="flex items-center justify-center py-12 text-red-500 text-sm">
         {t('importQueue.errors.loadFailed')}
-        <button onClick={() => refetch()} className="cursor-pointer ml-2 underline">{t('common.retry')}</button>
+        <button onClick={() => refetch()} className="cursor-pointer ml-2 underline">
+          {t('common.retry')}
+        </button>
       </div>
     )
   }

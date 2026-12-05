@@ -47,14 +47,19 @@ function translateKnownTemplate(t: ReturnType<typeof useTranslation>['t'], key: 
   return t('settings.adminSystem.emailTemplates.labels.unknown')
 }
 
-const STATUS_BADGE_GREEN = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-const STATUS_BADGE_GRAY = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
+const STATUS_BADGE_GREEN =
+  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+const STATUS_BADGE_GRAY =
+  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
 const STATUS_DOT_GREEN = 'h-2 w-2 rounded-full bg-emerald-500'
 const STATUS_DOT_GRAY = 'h-2 w-2 rounded-full bg-neutral-400'
 
-const RESET_LINK_CLASS = 'text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer transition-colors underline-offset-2 hover:underline'
-const SAVE_BTN_CLASS = 'px-4 py-2 rounded-lg bg-accent-500 hover:bg-accent-600 text-white text-sm font-medium cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-const SECONDARY_BTN_CLASS = 'px-3 py-1.5 rounded border border-neutral-300 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
+const RESET_LINK_CLASS =
+  'text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer transition-colors underline-offset-2 hover:underline'
+const SAVE_BTN_CLASS =
+  'px-4 py-2 rounded-lg bg-accent-500 hover:bg-accent-600 text-white text-sm font-medium cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
+const SECONDARY_BTN_CLASS =
+  'px-3 py-1.5 rounded border border-neutral-300 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors'
 
 const ENV_VAR_NAMES: Record<string, string> = {
   'smtp.host': 'SMTP_HOST',
@@ -88,7 +93,8 @@ function LockedHint({ fieldKey }: LockedHintProps) {
   const varName = ENV_VAR_NAMES[fieldKey] ?? fieldKey.toUpperCase().replace(/\./g, '_')
   return (
     <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
-      {t('settings.adminSystem.lockedHint.before')} <code className="font-mono">{varName}</code> {t('settings.adminSystem.lockedHint.after')}
+      {t('settings.adminSystem.lockedHint.before')} <code className="font-mono">{varName}</code>{' '}
+      {t('settings.adminSystem.lockedHint.after')}
     </p>
   )
 }
@@ -104,7 +110,16 @@ interface LabeledInputProps {
   lockedHint?: boolean
 }
 
-function LabeledInput({ label, type = 'text', value, onChange, disabled, placeholder, fieldKey, lockedHint }: LabeledInputProps) {
+function LabeledInput({
+  label,
+  type = 'text',
+  value,
+  onChange,
+  disabled,
+  placeholder,
+  fieldKey,
+  lockedHint,
+}: LabeledInputProps) {
   return (
     <div className="space-y-1">
       <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{label}</label>
@@ -141,7 +156,9 @@ function LabeledSelect({ label, value, onChange, disabled, options, fieldKey }: 
         className={`${AUTH_INPUT_CLASS} ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         {options.map(opt => (
-          <option key={opt.value} value={opt.value}>{opt.label}</option>
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
         ))}
       </select>
       {disabled && <LockedHint fieldKey={fieldKey} />}
@@ -207,14 +224,19 @@ function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
         'smtp.host': host || null,
         'smtp.port': port || null,
         'smtp.username': username || null,
-        'smtp.password': password === '***' ? '***' : (password || null),
+        'smtp.password': password === '***' ? '***' : password || null,
         'smtp.from': from || null,
         'smtp.tls': tlsMode || null,
       })
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       onSaved()
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.toasts.saveFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.toasts.saveFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setSaving(false)
     }
@@ -233,9 +255,18 @@ function SmtpSection({ settings, onSaved }: SmtpSectionProps) {
     setTestingEmail(true)
     try {
       await sendTestEmail()
-      addToast({ type: 'success', title: t('settings.adminSystem.smtp.testSent'), message: t('settings.adminSystem.smtp.checkInbox') })
+      addToast({
+        type: 'success',
+        title: t('settings.adminSystem.smtp.testSent'),
+        message: t('settings.adminSystem.smtp.checkInbox'),
+      })
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.smtp.testFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.smtp.testFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setTestingEmail(false)
     }
@@ -373,7 +404,12 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
       await queryClient.invalidateQueries({ queryKey: ['admin-email-templates'] })
       addToast({ type: 'success', title: t('settings.adminSystem.emailTemplates.toasts.saved') })
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.toasts.saveFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.toasts.saveFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setBusy(false)
     }
@@ -386,7 +422,12 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
       const rendered = await previewEmailTemplate(selected.key, { subject, html, text, enabled: true })
       setPreview(rendered)
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.emailTemplates.toasts.previewFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.emailTemplates.toasts.previewFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setBusy(false)
     }
@@ -399,7 +440,12 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
       await sendEmailTemplateTest(selected.key)
       addToast({ type: 'success', title: t('settings.adminSystem.smtp.testSent') })
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.smtp.testFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.smtp.testFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setBusy(false)
     }
@@ -413,7 +459,12 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
       await queryClient.invalidateQueries({ queryKey: ['admin-email-templates'] })
       addToast({ type: 'success', title: t('settings.adminSystem.emailTemplates.toasts.defaultRestored') })
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.emailTemplates.toasts.resetFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.emailTemplates.toasts.resetFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setBusy(false)
     }
@@ -449,7 +500,11 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
                 }`}
               >
                 <span className="block font-medium">{translateKnownTemplate(t, template.key)}</span>
-                <span className="text-xs text-neutral-500">{template.source === 'db' ? t('settings.adminSystem.emailTemplates.customized') : t('settings.adminSystem.emailTemplates.standard')}</span>
+                <span className="text-xs text-neutral-500">
+                  {template.source === 'db'
+                    ? t('settings.adminSystem.emailTemplates.customized')
+                    : t('settings.adminSystem.emailTemplates.standard')}
+                </span>
               </button>
             ))}
           </div>
@@ -463,22 +518,52 @@ function EmailTemplatesSection({ smtpConfigured }: EmailTemplatesSectionProps) {
             />
             <div className="space-y-1">
               <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">HTML</label>
-              <textarea value={html} onChange={handleHtmlChange} rows={8} className={`${AUTH_INPUT_CLASS} font-mono text-xs min-h-48`} />
+              <textarea
+                value={html}
+                onChange={handleHtmlChange}
+                rows={8}
+                className={`${AUTH_INPUT_CLASS} font-mono text-xs min-h-48`}
+              />
             </div>
             <div className="space-y-1">
               <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">Text</label>
-              <textarea value={text} onChange={handleTextChange} rows={6} className={`${AUTH_INPUT_CLASS} font-mono text-xs min-h-36`} />
+              <textarea
+                value={text}
+                onChange={handleTextChange}
+                rows={6}
+                className={`${AUTH_INPUT_CLASS} font-mono text-xs min-h-36`}
+              />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={handleSave} disabled={busy} className={SAVE_BTN_CLASS}>{t('common.save')}</button>
-              <button type="button" onClick={handlePreview} disabled={busy} className={SECONDARY_BTN_CLASS}>{t('settings.adminSystem.emailTemplates.preview')}</button>
-              <button type="button" onClick={handleTest} disabled={busy || !smtpConfigured} className={SECONDARY_BTN_CLASS}>{t('settings.adminSystem.emailTemplates.sendTest')}</button>
-              <button type="button" onClick={handleReset} disabled={busy || selected.source !== 'db'} className={RESET_LINK_CLASS}>{t('settings.adminSystem.actions.reset')}</button>
+              <button type="button" onClick={handleSave} disabled={busy} className={SAVE_BTN_CLASS}>
+                {t('common.save')}
+              </button>
+              <button type="button" onClick={handlePreview} disabled={busy} className={SECONDARY_BTN_CLASS}>
+                {t('settings.adminSystem.emailTemplates.preview')}
+              </button>
+              <button
+                type="button"
+                onClick={handleTest}
+                disabled={busy || !smtpConfigured}
+                className={SECONDARY_BTN_CLASS}
+              >
+                {t('settings.adminSystem.emailTemplates.sendTest')}
+              </button>
+              <button
+                type="button"
+                onClick={handleReset}
+                disabled={busy || selected.source !== 'db'}
+                className={RESET_LINK_CLASS}
+              >
+                {t('settings.adminSystem.actions.reset')}
+              </button>
             </div>
             {preview && (
               <div className="space-y-2 border-t border-neutral-200 dark:border-neutral-800 pt-4">
                 <div className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{preview.subject}</div>
-                <pre className="whitespace-pre-wrap rounded bg-neutral-100 dark:bg-neutral-900 p-3 text-xs text-neutral-700 dark:text-neutral-300 overflow-auto">{preview.text}</pre>
+                <pre className="whitespace-pre-wrap rounded bg-neutral-100 dark:bg-neutral-900 p-3 text-xs text-neutral-700 dark:text-neutral-300 overflow-auto">
+                  {preview.text}
+                </pre>
               </div>
             )}
           </div>
@@ -541,7 +626,12 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
       setOriginalAppUrl(appUrl)
       onSaved()
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.toasts.saveFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.toasts.saveFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setSaving(false)
     }
@@ -555,9 +645,21 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
   }
 
   const REGISTRATION_MODES = [
-    { value: 'invite', label: t('settings.adminSystem.registration.modes.invite.label'), description: t('settings.adminSystem.registration.modes.invite.description') },
-    { value: 'open', label: t('settings.adminSystem.registration.modes.open.label'), description: t('settings.adminSystem.registration.modes.open.description') },
-    { value: 'approval', label: t('settings.adminSystem.registration.modes.approval.label'), description: t('settings.adminSystem.registration.modes.approval.description') },
+    {
+      value: 'invite',
+      label: t('settings.adminSystem.registration.modes.invite.label'),
+      description: t('settings.adminSystem.registration.modes.invite.description'),
+    },
+    {
+      value: 'open',
+      label: t('settings.adminSystem.registration.modes.open.label'),
+      description: t('settings.adminSystem.registration.modes.open.description'),
+    },
+    {
+      value: 'approval',
+      label: t('settings.adminSystem.registration.modes.approval.label'),
+      description: t('settings.adminSystem.registration.modes.approval.description'),
+    },
   ]
 
   return (
@@ -566,7 +668,9 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
       description={t('settings.adminSystem.registration.description')}
     >
       <div className="space-y-3">
-        <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('settings.adminSystem.registration.modeLabel')}</label>
+        <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {t('settings.adminSystem.registration.modeLabel')}
+        </label>
         <div className="space-y-2">
           {REGISTRATION_MODES.map(mode => (
             <label
@@ -593,9 +697,7 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
             </label>
           ))}
         </div>
-        {isLocked(settings, 'registration', 'mode') && (
-          <LockedHint fieldKey="registration.mode" />
-        )}
+        {isLocked(settings, 'registration', 'mode') && <LockedHint fieldKey="registration.mode" />}
         {registrationMode === 'open' && !smtpConfigured && (
           <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700">
             <span className="text-amber-500 flex-shrink-0 mt-0.5">⚠</span>
@@ -617,7 +719,9 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
           lockedHint
         />
         <div className="space-y-1">
-          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('settings.adminSystem.registration.appUrl')}</label>
+          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {t('settings.adminSystem.registration.appUrl')}
+          </label>
           <input
             type="text"
             value={appUrl}
@@ -655,9 +759,7 @@ function RegistrationSection({ settings, smtpConfigured, onSaved }: Registration
             aria-label={t('admin.system.apiKeys.toggleLabel')}
           />
         </div>
-        {isLocked(settings, 'auth', 'api_keys_enabled') && (
-          <LockedHint fieldKey="auth.api_keys_enabled" />
-        )}
+        {isLocked(settings, 'auth', 'api_keys_enabled') && <LockedHint fieldKey="auth.api_keys_enabled" />}
       </div>
 
       <SectionActions onSave={handleSave} onReset={handleReset} saving={saving} />
@@ -692,7 +794,9 @@ function ProviderBlock({
 }: ProviderBlockProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const active = clientId.trim() !== '' && clientSecret.trim() !== '' && clientSecret !== '***' || (clientId.trim() !== '' && clientSecret === '***')
+  const active =
+    (clientId.trim() !== '' && clientSecret.trim() !== '' && clientSecret !== '***') ||
+    (clientId.trim() !== '' && clientSecret === '***')
 
   return (
     <div className="border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">
@@ -770,14 +874,19 @@ function SocialLoginSection({ settings, onSaved }: SocialLoginSectionProps) {
     try {
       await putAdminSettings({
         'social.strava_client_id': stravaClientId || null,
-        'social.strava_client_secret': stravaClientSecret === '***' ? '***' : (stravaClientSecret || null),
+        'social.strava_client_secret': stravaClientSecret === '***' ? '***' : stravaClientSecret || null,
         'social.google_client_id': googleClientId || null,
-        'social.google_client_secret': googleClientSecret === '***' ? '***' : (googleClientSecret || null),
+        'social.google_client_secret': googleClientSecret === '***' ? '***' : googleClientSecret || null,
       })
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       onSaved()
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.toasts.saveFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.toasts.saveFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setSaving(false)
     }
@@ -875,7 +984,12 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
       addToast({ type: 'success', title: t('settings.adminSystem.toasts.saved') })
       onSaved()
     } catch (err) {
-      addToast({ type: 'error', title: t('settings.adminSystem.toasts.saveFailed'), message: err instanceof Error ? err.message : undefined, duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.adminSystem.toasts.saveFailed'),
+        message: err instanceof Error ? err.message : undefined,
+        duration: 0,
+      })
     } finally {
       setSaving(false)
     }
@@ -901,7 +1015,10 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => { setTimescaleCompression(false); setShowDecompressConfirm(false) }}
+              onClick={() => {
+                setTimescaleCompression(false)
+                setShowDecompressConfirm(false)
+              }}
               className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium cursor-pointer transition-colors"
             >
               {t('settings.adminSystem.filesystem.confirmDisable')}
@@ -937,14 +1054,18 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
             <>
               <div className="flex items-center justify-between gap-4 py-1">
                 <div className="min-w-0 flex-1">
-                  <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settings.adminSystem.filesystem.librarySync')}</span>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('settings.adminSystem.filesystem.librarySyncDescription')}</p>
+                  <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                    {t('settings.adminSystem.filesystem.librarySync')}
+                  </span>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('settings.adminSystem.filesystem.librarySyncDescription')}
+                  </p>
                   {isS3 && (
-                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">{t('settings.adminSystem.filesystem.localStorageOnly')}</p>
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">
+                      {t('settings.adminSystem.filesystem.localStorageOnly')}
+                    </p>
                   )}
-                  {isLocked(settings, 'library', 'sync_enabled') && (
-                    <LockedHint fieldKey="library.sync_enabled" />
-                  )}
+                  {isLocked(settings, 'library', 'sync_enabled') && <LockedHint fieldKey="library.sync_enabled" />}
                 </div>
                 <Toggle
                   checked={librarySync}
@@ -956,12 +1077,18 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
 
               <div className="flex items-center justify-between gap-4 py-1 pl-4 border-l-2 border-neutral-200 dark:border-neutral-700">
                 <div className="min-w-0 flex-1">
-                  <span className={`text-sm font-medium ${(!librarySync || isS3) ? 'text-neutral-400 dark:text-neutral-600' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                  <span
+                    className={`text-sm font-medium ${!librarySync || isS3 ? 'text-neutral-400 dark:text-neutral-600' : 'text-neutral-900 dark:text-neutral-100'}`}
+                  >
                     {t('settings.adminSystem.filesystem.librarySyncAutoImport')}
                   </span>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('settings.adminSystem.filesystem.librarySyncAutoImportDescription')}</p>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('settings.adminSystem.filesystem.librarySyncAutoImportDescription')}
+                  </p>
                   {isS3 && (
-                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">{t('settings.adminSystem.filesystem.localStorageOnly')}</p>
+                    <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">
+                      {t('settings.adminSystem.filesystem.localStorageOnly')}
+                    </p>
                   )}
                   {isLocked(settings, 'library', 'sync_auto_import') && (
                     <LockedHint fieldKey="library.sync_auto_import" />
@@ -980,11 +1107,13 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
 
         <div className="flex items-center justify-between gap-4 py-1">
           <div className="min-w-0 flex-1">
-            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settings.adminSystem.filesystem.timescaleCompression')}</span>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('settings.adminSystem.filesystem.timescaleDescription')}</p>
-            {isLocked(settings, 'timescale', 'compression') && (
-              <LockedHint fieldKey="timescale.compression" />
-            )}
+            <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+              {t('settings.adminSystem.filesystem.timescaleCompression')}
+            </span>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('settings.adminSystem.filesystem.timescaleDescription')}
+            </p>
+            {isLocked(settings, 'timescale', 'compression') && <LockedHint fieldKey="timescale.compression" />}
           </div>
           <Toggle
             checked={timescaleCompression}
@@ -1005,7 +1134,13 @@ function FilesystemSection({ settings, onSaved }: FilesystemSectionProps) {
 export default function AdminSystemTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const { data: settings, isLoading, isError, error, refetch } = useQuery({
+  const {
+    data: settings,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['admin-settings'],
     queryFn: getAdminSettings,
     staleTime: 60_000,
@@ -1034,7 +1169,9 @@ export default function AdminSystemTab() {
   if (isError) {
     return (
       <div className="flex flex-col items-center justify-center py-16 gap-3">
-        <p className="text-red-500 text-sm">{error instanceof Error ? error.message : t('settings.adminSystem.loadFailed')}</p>
+        <p className="text-red-500 text-sm">
+          {error instanceof Error ? error.message : t('settings.adminSystem.loadFailed')}
+        </p>
         <button
           type="button"
           onClick={() => refetch()}

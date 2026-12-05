@@ -122,14 +122,18 @@ function buildHRChartOption(
       let prevHR: number | null = null
       let nextHR: number | null = null
       for (let j = i - 1; j >= 0; j--) {
-        if (streams[j].heart_rate != null) { prevHR = streams[j].heart_rate!; break }
+        if (streams[j].heart_rate != null) {
+          prevHR = streams[j].heart_rate!
+          break
+        }
       }
       for (let j = i + 1; j < streams.length; j++) {
-        if (streams[j].heart_rate != null) { nextHR = streams[j].heart_rate!; break }
+        if (streams[j].heart_rate != null) {
+          nextHR = streams[j].heart_rate!
+          break
+        }
       }
-      const interpolated = prevHR != null && nextHR != null
-        ? Math.round((prevHR + nextHR) / 2)
-        : (prevHR ?? nextHR)
+      const interpolated = prevHR != null && nextHR != null ? Math.round((prevHR + nextHR) / 2) : (prevHR ?? nextHR)
       hrValues.push(interpolated)
     } else {
       hrValues.push(s.heart_rate)
@@ -257,18 +261,14 @@ export default function ActivityEditorPage() {
   }, [streams])
 
   // Saved GPS outlier timestamps from sidecar
-  const savedGPSOutlierTimestamps = useMemo(() =>
-    sidecar?.edits
-      .filter(e => e.type === 'gps_outlier_smooth')
-      .flatMap(e => e.timestamps ?? []) ?? [],
+  const savedGPSOutlierTimestamps = useMemo(
+    () => sidecar?.edits.filter(e => e.type === 'gps_outlier_smooth').flatMap(e => e.timestamps ?? []) ?? [],
     [sidecar],
   )
 
   // GPS-Outlier-Timestamps → Koordinaten (from detection or saved sidecar)
-  const displayGPSOutlierTimestamps = useMemo(() =>
-    detectedGPSOutliers.length > 0
-      ? detectedGPSOutliers
-      : savedGPSOutlierTimestamps,
+  const displayGPSOutlierTimestamps = useMemo(
+    () => (detectedGPSOutliers.length > 0 ? detectedGPSOutliers : savedGPSOutlierTimestamps),
     [detectedGPSOutliers, savedGPSOutlierTimestamps],
   )
   const outlierPoints = useMemo(() => {
@@ -301,26 +301,25 @@ export default function ActivityEditorPage() {
   }, [searchParams, activity])
 
   // Map-Klick-Handler: je nach activeMapSelect Start, Ende oder Split-Punkt setzen
-  const handleTrackClick = useCallback((index: number) => {
-    if (activeMapSelect === 'start') {
-      setTrimStart(index)
-    } else if (activeMapSelect === 'end') {
-      setTrimEnd(index)
-    } else if (activeMapSelect === 'split') {
-      setSplitIndex(index)
-    }
-    setActiveMapSelect(null)
-  }, [activeMapSelect])
+  const handleTrackClick = useCallback(
+    (index: number) => {
+      if (activeMapSelect === 'start') {
+        setTrimStart(index)
+      } else if (activeMapSelect === 'end') {
+        setTrimEnd(index)
+      } else if (activeMapSelect === 'split') {
+        setSplitIndex(index)
+      }
+      setActiveMapSelect(null)
+    },
+    [activeMapSelect],
+  )
 
   // ── Build spike set from sidecar (for chart markers if already saved)
   const savedSpikeTimestamps = new Set<string>(
-    sidecar?.edits
-      .filter(e => e.type === 'hr_spike_smooth')
-      .flatMap(e => e.timestamps ?? []) ?? []
+    sidecar?.edits.filter(e => e.type === 'hr_spike_smooth').flatMap(e => e.timestamps ?? []) ?? [],
   )
-  const displaySpikeTimestamps = detectedSpikes.length > 0
-    ? new Set(detectedSpikes)
-    : savedSpikeTimestamps
+  const displaySpikeTimestamps = detectedSpikes.length > 0 ? new Set(detectedSpikes) : savedSpikeTimestamps
 
   const hasHR = streams.some(s => s.heart_rate != null)
 
@@ -331,7 +330,8 @@ export default function ActivityEditorPage() {
       heartRateAxis: t('activityEditor.heartRateAxis'),
       heartRateTooltip: t('activityEditor.heartRateTooltip'),
     })
-    const chart = echarts.getInstanceByDom(chartRef.current) ?? echarts.init(chartRef.current, undefined, { renderer: 'canvas' })
+    const chart =
+      echarts.getInstanceByDom(chartRef.current) ?? echarts.init(chartRef.current, undefined, { renderer: 'canvas' })
     chart.setOption(option, true)
   })
 
@@ -437,7 +437,11 @@ export default function ActivityEditorPage() {
       setDetectedGPSOutliers(result.timestamps)
       showStatus(
         result.count > 0
-          ? t('activityEditor.status.gpsOutliersDetected', { count: result.count, maxSpeed: result.max_speed_ms.toFixed(1), sport: sportLabel(result.sport_type, null, { language }) })
+          ? t('activityEditor.status.gpsOutliersDetected', {
+              count: result.count,
+              maxSpeed: result.max_speed_ms.toFixed(1),
+              sport: sportLabel(result.sport_type, null, { language }),
+            })
           : t('activityEditor.status.noGpsOutliers'),
       )
     } catch {
@@ -480,11 +484,7 @@ export default function ActivityEditorPage() {
   }
 
   if (activityLoading || streamsLoading) {
-    return (
-      <div className="flex items-center justify-center h-64 text-neutral-400">
-        {t('activityEditor.loading')}
-      </div>
-    )
+    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('activityEditor.loading')}</div>
   }
 
   if (!activity) {
@@ -500,7 +500,8 @@ export default function ActivityEditorPage() {
 
   const maxTrackIdx = (trackGeoJSON?.coordinates.length ?? 1) - 1
   const trimActive = trackGeoJSON != null && (trimStart > 0 || trimEnd < maxTrackIdx)
-  const hasEdits = (sidecar?.edits.length ?? 0) > 0 || detectedSpikes.length > 0 || detectedGPSOutliers.length > 0 || trimActive
+  const hasEdits =
+    (sidecar?.edits.length ?? 0) > 0 || detectedSpikes.length > 0 || detectedGPSOutliers.length > 0 || trimActive
   const hasUnsavedSpikes = detectedSpikes.length > 0 || detectedGPSOutliers.length > 0
 
   return (
@@ -516,9 +517,7 @@ export default function ActivityEditorPage() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('activityEditor.title')}
-          </h1>
+          <h1 className="text-xl font-semibold text-neutral-900 dark:text-neutral-100">{t('activityEditor.title')}</h1>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
             {displayActivityTitle(activity, t('activityEditor.noTitle'))}
           </p>
@@ -542,7 +541,7 @@ export default function ActivityEditorPage() {
           open={quickEditOpen}
           showMoreEdit={false}
           onClose={() => setQuickEditOpen(false)}
-          onSaved={(updated) => {
+          onSaved={updated => {
             queryClient.setQueryData(['activity', activity.id], updated)
           }}
         />
@@ -595,7 +594,7 @@ export default function ActivityEditorPage() {
             onTrimEndChange={setTrimEnd}
             splitIndex={splitIndex}
             onSplitIndexChange={setSplitIndex}
-            onSetFromMap={(which) => setActiveMapSelect(prev => prev === which ? null : which)}
+            onSetFromMap={which => setActiveMapSelect(prev => (prev === which ? null : which))}
             activeMapSelect={activeMapSelect}
             onTrimSaved={() => refetchSidecar()}
             onModeChange={setTrimSplitMode}
@@ -651,9 +650,7 @@ export default function ActivityEditorPage() {
 
       {/* Toolbar */}
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
-        <h2 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-4">
-          {t('activityEditor.tools')}
-        </h2>
+        <h2 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-4">{t('activityEditor.tools')}</h2>
 
         <div className="flex flex-wrap gap-3">
           {/* Detect HR spikes */}
@@ -711,7 +708,7 @@ export default function ActivityEditorPage() {
               <>
                 <select
                   value={gpsMethod}
-                  onChange={(e) => setGpsMethod(e.target.value as 'interpolate' | 'remove')}
+                  onChange={e => setGpsMethod(e.target.value as 'interpolate' | 'remove')}
                   className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800
                              text-sm text-neutral-700 dark:text-neutral-300 px-3 py-2
                              focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT"
@@ -730,7 +727,9 @@ export default function ActivityEditorPage() {
                              transition-colors"
                 >
                   <CheckCircleIcon className="w-4 h-4" />
-                  {isSavingGPS ? t('common.saving') : t('activityEditor.correctGps', { count: detectedGPSOutliers.length })}
+                  {isSavingGPS
+                    ? t('common.saving')
+                    : t('activityEditor.correctGps', { count: detectedGPSOutliers.length })}
                 </button>
               </>
             )}
@@ -791,7 +790,6 @@ export default function ActivityEditorPage() {
           </div>
         )}
       </div>
-
     </div>
   )
 }
@@ -801,12 +799,17 @@ export default function ActivityEditorPage() {
 function editLabel(edit: Edit, t: ReturnType<typeof useTranslation>['t']): string {
   switch (edit.type) {
     case 'hr_spike_smooth': {
-      const methodLabel = edit.method === 'remove' ? t('activityEditor.methods.remove') : t('activityEditor.methods.interpolate')
+      const methodLabel =
+        edit.method === 'remove' ? t('activityEditor.methods.remove') : t('activityEditor.methods.interpolate')
       return t('activityEditor.editLabels.hrSpikeSmooth', { count: edit.timestamps?.length ?? 0, method: methodLabel })
     }
     case 'gps_outlier_smooth': {
-      const methodLabel = edit.method === 'remove' ? t('activityEditor.methods.remove') : t('activityEditor.methods.interpolate')
-      return t('activityEditor.editLabels.gpsOutlierSmooth', { count: edit.timestamps?.length ?? 0, method: methodLabel })
+      const methodLabel =
+        edit.method === 'remove' ? t('activityEditor.methods.remove') : t('activityEditor.methods.interpolate')
+      return t('activityEditor.editLabels.gpsOutlierSmooth', {
+        count: edit.timestamps?.length ?? 0,
+        method: methodLabel,
+      })
     }
     case 'trim_start':
       return t('activityEditor.editLabels.trimStart', { timestamp: edit.timestamp ?? '?' })
@@ -823,7 +826,16 @@ function editLabel(edit: Edit, t: ReturnType<typeof useTranslation>['t']): strin
 
 function MapPinIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
       <circle cx="12" cy="10" r="3" />
     </svg>
@@ -832,7 +844,16 @@ function MapPinIcon({ className }: { className?: string }) {
 
 function HeartPulseIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
       <path d="M3.22 12H9.5l.75-1.5L11.5 14l1.25-2.5 1 2H21" />
     </svg>
@@ -841,7 +862,16 @@ function HeartPulseIcon({ className }: { className?: string }) {
 
 function RotateCcwIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
       <path d="M3 3v5h5" />
     </svg>
@@ -850,7 +880,16 @@ function RotateCcwIcon({ className }: { className?: string }) {
 
 function SaveIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
       <polyline points="17 21 17 13 7 13 7 21" />
       <polyline points="7 3 7 8 15 8" />
@@ -860,7 +899,16 @@ function SaveIcon({ className }: { className?: string }) {
 
 function CheckCircleIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
       <polyline points="22 4 12 14.01 9 11.01" />
     </svg>

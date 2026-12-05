@@ -34,9 +34,7 @@ export default function ForgotPasswordPage() {
         {submitted ? (
           <>
             <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
-              <p className="text-sm text-green-700 dark:text-green-400">
-                {t('auth.forgot.submitted')}
-              </p>
+              <p className="text-sm text-green-700 dark:text-green-400">{t('auth.forgot.submitted')}</p>
             </div>
             <div className="text-center">
               <Link to="/login" className="text-sm text-accent-DEFAULT hover:underline">
@@ -50,7 +48,7 @@ export default function ForgotPasswordPage() {
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={e => setEmail(e.target.value)}
                 placeholder={t('auth.fields.email')}
                 required
                 autoComplete="email"

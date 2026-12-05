@@ -70,8 +70,12 @@ const maplibreMock = vi.hoisted(() => {
 
   class GeoJSONSourceMock {
     id: string
-    constructor(id: string) { this.id = id }
-    setData = vi.fn((data: unknown) => { sourcesMap[this.id] = { data } })
+    constructor(id: string) {
+      this.id = id
+    }
+    setData = vi.fn((data: unknown) => {
+      sourcesMap[this.id] = { data }
+    })
   }
 
   class MapMock {
@@ -96,11 +100,16 @@ const maplibreMock = vi.hoisted(() => {
       this._sources[id] = src
       sourcesMap[id] = spec as { data?: unknown }
     })
-    removeSource = vi.fn((id: string) => { delete this._sources[id]; delete sourcesMap[id] })
+    removeSource = vi.fn((id: string) => {
+      delete this._sources[id]
+      delete sourcesMap[id]
+    })
     addLayer = vi.fn((spec: { id: string }, beforeId?: string) => {
       layersMap[spec.id] = { ...spec, beforeId }
     })
-    removeLayer = vi.fn((id: string) => { delete layersMap[id] })
+    removeLayer = vi.fn((id: string) => {
+      delete layersMap[id]
+    })
     getSource = vi.fn((id: string) => this._sources[id] ?? null)
     getLayer = vi.fn((id: string) => layersMap[id] ?? null)
     fitBounds = vi.fn()
@@ -116,9 +125,16 @@ const maplibreMock = vi.hoisted(() => {
   }
 
   class PopupMock {
-    setLngLat(_ll: unknown) { return this }
-    setHTML(html: string) { popupHtml.push(html); return this }
-    addTo(_map: unknown) { return this }
+    setLngLat(_ll: unknown) {
+      return this
+    }
+    setHTML(html: string) {
+      popupHtml.push(html)
+      return this
+    }
+    addTo(_map: unknown) {
+      return this
+    }
     remove() {}
   }
 
@@ -134,9 +150,16 @@ const markerMock = vi.hoisted(() => {
       this._idx = instances.length
       instances.push({ lngLat: [0, 0], removed: false })
     }
-    setLngLat(ll: [number, number]) { instances[this._idx].lngLat = ll; return this }
-    addTo(_map: unknown) { return this }
-    remove() { instances[this._idx].removed = true }
+    setLngLat(ll: [number, number]) {
+      instances[this._idx].lngLat = ll
+      return this
+    }
+    addTo(_map: unknown) {
+      return this
+    }
+    remove() {
+      instances[this._idx].removed = true
+    }
   }
   return { MarkerMock, instances }
 })
@@ -145,8 +168,12 @@ vi.mock('maplibre-gl', () => ({
   default: {
     Map: maplibreMock.MapMock,
     LngLatBounds: class {
-      extend() { return this }
-      isEmpty() { return true }
+      extend() {
+        return this
+      }
+      isEmpty() {
+        return true
+      }
     },
     NavigationControl: class {},
     Marker: markerMock.MarkerMock,
@@ -154,8 +181,12 @@ vi.mock('maplibre-gl', () => ({
   },
   Map: maplibreMock.MapMock,
   LngLatBounds: class {
-    extend() { return this }
-    isEmpty() { return true }
+    extend() {
+      return this
+    }
+    isEmpty() {
+      return true
+    }
   },
   NavigationControl: class {},
   Marker: markerMock.MarkerMock,
@@ -220,11 +251,7 @@ function makeCandidate(overrides: Partial<LiftCandidate> = {}): LiftCandidate {
   }
 }
 
-function makeStream(
-  time: string,
-  lat: number,
-  lng: number,
-): StreamPoint {
+function makeStream(time: string, lat: number, lng: number): StreamPoint {
   return { time, lat, lng }
 }
 
@@ -261,7 +288,20 @@ describe('LiftInspectorMap — map-layer initialization', () => {
 
     mockUseMapLayers.mockReturnValue({
       base: [
-        { id: 1, key: 'osm', name: 'OSM', role: 'base', source_kind: 'raster_tiles', default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
+        {
+          id: 1,
+          key: 'osm',
+          name: 'OSM',
+          role: 'base',
+          source_kind: 'raster_tiles',
+          default_opacity: 1,
+          is_system: true,
+          enabled: true,
+          sort_order: 1,
+          proxy_through_backend: false,
+          created_at: '',
+          updated_at: '',
+        },
       ],
     })
 
@@ -366,7 +406,9 @@ describe('LiftInspectorMap — map-layer initialization', () => {
 })
 
 describe('LiftInspectorMap — F11: empty stream fallback', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('renders fallback overlay text when streams is empty', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
@@ -385,12 +427,7 @@ describe('LiftInspectorMap — F11: empty stream fallback', () => {
   it('keeps the map container mounted even when streams is empty', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     const { container } = render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     // Map container must remain in DOM so ResizeObserver can observe it.
@@ -413,7 +450,9 @@ describe('LiftInspectorMap — F11: empty stream fallback', () => {
 })
 
 describe('LiftInspectorMap — F10: candidates prop change re-renders layers', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('F10: re-rendering with changed candidates does not unmount the map wrapper', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
@@ -430,7 +469,9 @@ describe('LiftInspectorMap — F10: candidates prop change re-renders layers', (
     )
 
     // Let the async map 'load' callback fire.
-    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 50))
+    })
 
     const wrapperEl = container.querySelector('[data-testid="lift-inspector-map-wrapper"]')
     expect(wrapperEl).not.toBeNull()
@@ -451,7 +492,9 @@ describe('LiftInspectorMap — F10: candidates prop change re-renders layers', (
       </ToastProvider>,
     )
 
-    await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 10))
+    })
 
     // Wrapper is still mounted after candidates prop change (not destroyed/recreated).
     const wrapperAfter = container.querySelector('[data-testid="lift-inspector-map-wrapper"]')
@@ -462,22 +505,21 @@ describe('LiftInspectorMap — F10: candidates prop change re-renders layers', (
 })
 
 describe('LiftInspectorMap — stream updates', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('updates the track source and fits bounds when streams arrive after mount', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
 
     const { rerender } = render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
 
-    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 50))
+    })
 
     rerender(
       <ToastProvider>
@@ -493,10 +535,18 @@ describe('LiftInspectorMap — stream updates', () => {
       </ToastProvider>,
     )
 
-    await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 10))
+    })
 
     expect(maplibreMock.sourcesMap['inspector-track']?.data).toMatchObject({
-      geometry: { type: 'LineString', coordinates: [[11.1, 47.1], [11.2, 47.2]] },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [11.1, 47.1],
+          [11.2, 47.2],
+        ],
+      },
     })
     expect(maplibreMock.instances.some(m => m.fitBounds.mock.calls.length > 0)).toBe(true)
   })
@@ -514,7 +564,9 @@ describe('LiftInspectorMap — stream updates', () => {
       { wrapper },
     )
 
-    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 50))
+    })
     const map = maplibreMock.instances.at(-1)
     expect(map).toBeDefined()
     const fitCalls = map!.fitBounds.mock.calls.length
@@ -528,24 +580,23 @@ describe('LiftInspectorMap — stream updates', () => {
       />,
     )
 
-    await act(async () => { await new Promise(r => setTimeout(r, 10)) })
+    await act(async () => {
+      await new Promise(r => setTimeout(r, 10))
+    })
 
     expect(map!.fitBounds).toHaveBeenCalledTimes(fitCalls)
   })
 })
 
 describe('LiftInspectorMap — F16: legend overlay', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('renders all five legend labels with signal-based naming (Phase 11.9)', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     // Phase 11.10 labels — signal-based, bidirektional restored
@@ -563,12 +614,7 @@ describe('LiftInspectorMap — F16: legend overlay', () => {
   it('legend is always visible (not behind empty-stream overlay)', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     const legend = document.querySelector('[aria-label="Kartenlegende"]')
@@ -588,8 +634,34 @@ describe('pickDefaultBase', () => {
   it('returns layer with key==="dark" in dark mode', async () => {
     const { pickDefaultBase } = await import('./LiftInspectorMap')
     const layers = [
-      { id: 1, key: 'osm', name: 'OpenStreetMap', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
-      { id: 2, key: 'dark', name: 'Dark', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 2, proxy_through_backend: false, created_at: '', updated_at: '' },
+      {
+        id: 1,
+        key: 'osm',
+        name: 'OpenStreetMap',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 1,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 2,
+        key: 'dark',
+        name: 'Dark',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 2,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
     ]
     const result = pickDefaultBase(layers, 'dark')
     expect(result?.key).toBe('dark')
@@ -598,8 +670,34 @@ describe('pickDefaultBase', () => {
   it('skips satellite-named layers in light mode', async () => {
     const { pickDefaultBase } = await import('./LiftInspectorMap')
     const layers = [
-      { id: 1, key: 'satellite', name: 'Satellite', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
-      { id: 2, key: 'osm', name: 'OpenStreetMap', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 2, proxy_through_backend: false, created_at: '', updated_at: '' },
+      {
+        id: 1,
+        key: 'satellite',
+        name: 'Satellite',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 1,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 2,
+        key: 'osm',
+        name: 'OpenStreetMap',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 2,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
     ]
     const result = pickDefaultBase(layers, 'light')
     expect(result?.key).toBe('osm')
@@ -608,8 +706,34 @@ describe('pickDefaultBase', () => {
   it('falls back to base[0] if all layers are satellite-named in light mode', async () => {
     const { pickDefaultBase } = await import('./LiftInspectorMap')
     const layers = [
-      { id: 1, key: 'satellite', name: 'Satellite Imagery', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
-      { id: 2, key: 'aerial', name: 'Aerial', role: 'base' as const, source_kind: 'raster_tiles' as const, default_opacity: 1, is_system: true, enabled: true, sort_order: 2, proxy_through_backend: false, created_at: '', updated_at: '' },
+      {
+        id: 1,
+        key: 'satellite',
+        name: 'Satellite Imagery',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 1,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 2,
+        key: 'aerial',
+        name: 'Aerial',
+        role: 'base' as const,
+        source_kind: 'raster_tiles' as const,
+        default_opacity: 1,
+        is_system: true,
+        enabled: true,
+        sort_order: 2,
+        proxy_through_backend: false,
+        created_at: '',
+        updated_at: '',
+      },
     ]
     const result = pickDefaultBase(layers, 'light')
     expect(result?.key).toBe('satellite') // fallback to base[0]
@@ -677,26 +801,49 @@ describe('splitTrackAtGaps', () => {
 // ── Phase 11.7: A — layer picker option count ───────────────────────────────
 
 describe('LiftInspectorMap — A: layer picker', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('layer-picker shows one pill button per base layer when base.length > 1', async () => {
     const { useMapLayers } = await import('@/hooks/useMapLayers')
     const mockUseMapLayers = useMapLayers as ReturnType<typeof vi.fn>
     mockUseMapLayers.mockReturnValue({
       base: [
-        { id: 1, key: 'osm', name: 'OpenStreetMap', role: 'base', source_kind: 'raster_tiles', default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
-        { id: 2, key: 'satellite', name: 'Satellit', role: 'base', source_kind: 'raster_tiles', default_opacity: 1, is_system: true, enabled: true, sort_order: 2, proxy_through_backend: false, created_at: '', updated_at: '' },
+        {
+          id: 1,
+          key: 'osm',
+          name: 'OpenStreetMap',
+          role: 'base',
+          source_kind: 'raster_tiles',
+          default_opacity: 1,
+          is_system: true,
+          enabled: true,
+          sort_order: 1,
+          proxy_through_backend: false,
+          created_at: '',
+          updated_at: '',
+        },
+        {
+          id: 2,
+          key: 'satellite',
+          name: 'Satellit',
+          role: 'base',
+          source_kind: 'raster_tiles',
+          default_opacity: 1,
+          is_system: true,
+          enabled: true,
+          sort_order: 2,
+          proxy_through_backend: false,
+          created_at: '',
+          updated_at: '',
+        },
       ],
     })
 
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
 
@@ -710,18 +857,26 @@ describe('LiftInspectorMap — A: layer picker', () => {
     const mockUseMapLayers = useMapLayers as ReturnType<typeof vi.fn>
     mockUseMapLayers.mockReturnValue({
       base: [
-        { id: 1, key: 'osm', name: 'OpenStreetMap', role: 'base', source_kind: 'raster_tiles', default_opacity: 1, is_system: true, enabled: true, sort_order: 1, proxy_through_backend: false, created_at: '', updated_at: '' },
+        {
+          id: 1,
+          key: 'osm',
+          name: 'OpenStreetMap',
+          role: 'base',
+          source_kind: 'raster_tiles',
+          default_opacity: 1,
+          is_system: true,
+          enabled: true,
+          sort_order: 1,
+          proxy_through_backend: false,
+          created_at: '',
+          updated_at: '',
+        },
       ],
     })
 
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
 
@@ -742,12 +897,7 @@ describe('LiftInspectorMap — F: heatmap toggle', () => {
   it('heatmap toggle button is rendered', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     const btn = screen.getByTestId('heatmap-toggle')
@@ -758,12 +908,7 @@ describe('LiftInspectorMap — F: heatmap toggle', () => {
   it('clicking heatmap toggle changes button title to ausblenden', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     const btn = screen.getByTestId('heatmap-toggle')
@@ -819,9 +964,7 @@ describe('LiftInspectorMap — Fix 5a: continuous track uses LineString (unit)',
       makeStream('2024-01-01T09:03:00Z', 47.2, 11.2), // 120s gap — still in single array
     ]
     // Simulate what the component does: filter valid GPS, map to [lng, lat].
-    const coords = pts
-      .filter(s => s.lat != null && s.lng != null)
-      .map(s => [s.lng!, s.lat!] as [number, number])
+    const coords = pts.filter(s => s.lat != null && s.lng != null).map(s => [s.lng!, s.lat!] as [number, number])
     // All 3 points in one flat array — no splitting at the gap.
     expect(coords).toHaveLength(3)
     expect(coords[0]).toEqual([11.0, 47.0])
@@ -893,17 +1036,14 @@ describe('LiftInspectorMap — Fix 5c: direction-arrow count formula (unit)', ()
 // ── UX fix-pass (2026-05-09): Fix 6a — legend tooltips ──────────────────────
 
 describe('LiftInspectorMap — Fix 6a: legend row title attributes', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('legend rows have non-empty title attributes', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     const { container } = render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     const legend = container.querySelector('[aria-label="Kartenlegende"]')
@@ -922,8 +1062,12 @@ describe('LiftInspectorMap — Fix 6a: legend row title attributes', () => {
 describe('getConfidenceKey — Phase 11.9', () => {
   it('returns "rejected" for a rejected candidate regardless of source', async () => {
     const { getConfidenceKey } = await import('./LiftInspectorMap')
-    expect(getConfidenceKey(makeCandidate({ rejected_by_user: true, source: 'heuristic', confidence: 'high' }))).toBe('rejected')
-    expect(getConfidenceKey(makeCandidate({ rejected_by_user: true, source: 'osm', confidence: 'high' }))).toBe('rejected')
+    expect(getConfidenceKey(makeCandidate({ rejected_by_user: true, source: 'heuristic', confidence: 'high' }))).toBe(
+      'rejected',
+    )
+    expect(getConfidenceKey(makeCandidate({ rejected_by_user: true, source: 'osm', confidence: 'high' }))).toBe(
+      'rejected',
+    )
   })
 
   it('returns "osm" for non-rejected OSM candidates', async () => {
@@ -933,22 +1077,30 @@ describe('getConfidenceKey — Phase 11.9', () => {
 
   it('returns "high" for heuristic confidence=high', async () => {
     const { getConfidenceKey } = await import('./LiftInspectorMap')
-    expect(getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'high' }))).toBe('high')
+    expect(getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'high' }))).toBe(
+      'high',
+    )
   })
 
   it('returns "bidir" for heuristic confidence=bidir', async () => {
     const { getConfidenceKey } = await import('./LiftInspectorMap')
-    expect(getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'bidir' }))).toBe('bidir')
+    expect(getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'bidir' }))).toBe(
+      'bidir',
+    )
   })
 
   it('returns "medium" for heuristic confidence=medium (fallback)', async () => {
     const { getConfidenceKey } = await import('./LiftInspectorMap')
-    expect(getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'medium' }))).toBe('medium')
+    expect(
+      getConfidenceKey(makeCandidate({ rejected_by_user: false, source: 'heuristic', confidence: 'medium' })),
+    ).toBe('medium')
   })
 })
 
 describe('LiftInspectorMap — Phase 11.9: HelpCircle in legend', () => {
-  beforeEach(() => { vi.clearAllMocks() })
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
 
   it('legend has a HelpCircle button with aria-label containing "Hilfe"', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
@@ -990,12 +1142,7 @@ describe('LiftInspectorMap — Phase 11.9: HelpCircle in legend', () => {
   it('legend HelpCircle is NOT rendered when onOpenHelp is not provided', async () => {
     const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
     const { container } = render(
-      <LiftInspectorMap
-        candidates={[]}
-        streams={[]}
-        highlightedCandidateId={null}
-        onCandidateClick={() => {}}
-      />,
+      <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />,
       { wrapper },
     )
     const legend = container.querySelector('[aria-label="Kartenlegende"]')

@@ -2,7 +2,20 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchActivity, fetchActivityStreams, fetchActivitySensors, fetchActivityLaps, fetchActivitySplits, fetchActivityLengths, fetchActivityClimbPro, getZoneDistribution, fetchActivitySets, fetchActivityJumps, fetchActivityEvents, fetchDiveInfo } from '@/api/activities'
+import {
+  fetchActivity,
+  fetchActivityStreams,
+  fetchActivitySensors,
+  fetchActivityLaps,
+  fetchActivitySplits,
+  fetchActivityLengths,
+  fetchActivityClimbPro,
+  getZoneDistribution,
+  fetchActivitySets,
+  fetchActivityJumps,
+  fetchActivityEvents,
+  fetchDiveInfo,
+} from '@/api/activities'
 import { fetchWorkout } from '@/api/workouts'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { getWeatherSettings } from '@/api/settings'
@@ -11,10 +24,7 @@ import ActivityLocationTagSection from '@/components/ActivityLocationTagSection'
 import type { Activity, StreamPoint, ActivitySet, ActivityJump, ActivityEvent, Workout } from '@/api/types'
 import ActivityCharts, { type ZoomRange, type SplitMarker } from '@/components/ActivityCharts'
 import MapFullscreen from '@/components/MapFullscreen'
-import {
-  formatDuration,
-  sportColor,
-} from '@/lib/utils'
+import { formatDuration, sportColor } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { getSegmentGroup, categoryForSport } from '@/lib/sportTaxonomy'
 import { defaultSpeedMode } from '@/lib/sportFieldLabels'
@@ -57,7 +67,11 @@ import { RadarSummary } from '@/components/activity/RadarSummary'
 import { RadarDensityChart } from '@/components/activity/RadarDensityChart'
 import { SensorList } from '@/components/activity/SensorList'
 import ActivityOverview from '@/components/activity/ActivityOverview'
-import TrackMap, { type HighlightedPoi, type HighlightedPoiHoverKind, type SurfaceHighlightKey } from '@/components/activity/TrackMap'
+import TrackMap, {
+  type HighlightedPoi,
+  type HighlightedPoiHoverKind,
+  type SurfaceHighlightKey,
+} from '@/components/activity/TrackMap'
 import { resolveTrackSummaryPoiCoords } from '@/components/activity/highlightedPois'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { HighlightKind } from '@/hooks/useStickyHighlight'
@@ -80,7 +94,8 @@ function getSportEmoji(sportType: string): string {
     cycling: '🚴',
     running: '🏃',
     transition: '⚡',
-    walking: '🚶', hiking: '🚶',
+    walking: '🚶',
+    hiking: '🚶',
   }
   return map[normalized.sportType] ?? '●'
 }
@@ -90,8 +105,7 @@ export function shouldRenderLiftSection(
   unreviewedCandidateCount: number,
 ): boolean {
   const detectionDisabledForActivity =
-    activity.lift_detection_osm_override === false &&
-    activity.lift_detection_heuristic_override === false
+    activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
   return (activity.lift_count ?? 0) > 0 || unreviewedCandidateCount > 0 || detectionDisabledForActivity
 }
 
@@ -181,7 +195,8 @@ export default function ActivityDetailPage() {
     enabled: !!activeActivityId && geoPOIAvailable,
   })
 
-  const trackSummaryEnabled = !!activity && activity.sport_type !== 'multisport' && (geoPOIAvailable || surfaceEnrichmentAvailable)
+  const trackSummaryEnabled =
+    !!activity && activity.sport_type !== 'multisport' && (geoPOIAvailable || surfaceEnrichmentAvailable)
   const trackSummaryQuery = useActivityTrackSummary(activeActivityId, trackSummaryEnabled)
 
   // Load child activities for multisport parent
@@ -213,19 +228,13 @@ export default function ActivityDetailPage() {
     enabled: !!activeActivityId && !!activity,
   })
 
-  const unreviewedLiftCandidateCount = (liftCandidates ?? []).filter(
-    c => !c.confirmed && !c.rejected_by_user,
-  ).length
+  const unreviewedLiftCandidateCount = (liftCandidates ?? []).filter(c => !c.confirmed && !c.rejected_by_user).length
 
   const [reviewModalOpen, setReviewModalOpen] = useState(false)
 
   // Auto-open bulk-review modal on first mount when there are unreviewed lift candidates.
   useEffect(() => {
-    if (
-      activity?.lifts_acknowledged_at == null &&
-      unreviewedLiftCandidateCount > 0 &&
-      !reviewModalOpen
-    ) {
+    if (activity?.lifts_acknowledged_at == null && unreviewedLiftCandidateCount > 0 && !reviewModalOpen) {
       setReviewModalOpen(true)
     }
     // Re-evaluate only when activity identity or ack timestamp changes.
@@ -287,10 +296,7 @@ export default function ActivityDetailPage() {
   useEffect(() => {
     const el = mapContainerRef.current
     if (!el) return
-    const obs = new IntersectionObserver(
-      ([entry]) => setMapInView(entry.isIntersecting),
-      { threshold: 0.75 }
-    )
+    const obs = new IntersectionObserver(([entry]) => setMapInView(entry.isIntersecting), { threshold: 0.75 })
     obs.observe(el)
     return () => obs.disconnect()
   }, [activity?.id])
@@ -300,21 +306,29 @@ export default function ActivityDetailPage() {
     try {
       const raw = localStorage.getItem(`skadia-hidden-modules-${urlId ?? ''}`)
       return raw ? new Set(JSON.parse(raw) as string[]) : new Set()
-    } catch { return new Set() }
+    } catch {
+      return new Set()
+    }
   })
   // Reload hidden modules when active activity changes
   useEffect(() => {
     try {
       const raw = localStorage.getItem(`skadia-hidden-modules-${activeActivityId ?? ''}`)
       setHiddenModules(raw ? new Set(JSON.parse(raw) as string[]) : new Set())
-    } catch { setHiddenModules(new Set()) }
+    } catch {
+      setHiddenModules(new Set())
+    }
   }, [activeActivityId])
   const toggleModule = (name: string) => {
     setHiddenModules(prev => {
       const next = new Set(prev)
       if (next.has(name)) next.delete(name)
       else next.add(name)
-      try { localStorage.setItem(`skadia-hidden-modules-${activeActivityId ?? ''}`, JSON.stringify([...next])) } catch { /* ignore */ }
+      try {
+        localStorage.setItem(`skadia-hidden-modules-${activeActivityId ?? ''}`, JSON.stringify([...next]))
+      } catch {
+        /* ignore */
+      }
       return next
     })
   }
@@ -361,25 +375,28 @@ export default function ActivityDetailPage() {
   }, [])
 
   // Bubble phase: handles actual upload — stopped by ImportHub's stopPropagation(), so no double-upload
-  const handleDrop = useCallback((e: DragEvent) => {
-    e.preventDefault()
-    if (!activeActivityId) return
-    const files = e.dataTransfer?.files
-    if (!files || files.length === 0) return
-    const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
-    if (imageFiles.length === 0) return
-    Promise.allSettled(imageFiles.map(f => uploadActivityPhoto(activeActivityId, f))).then((results) => {
-      queryClient.invalidateQueries({ queryKey: ['activity-photos', activeActivityId] })
-      const duplicates = results.filter(r => r.status === 'fulfilled' && r.value.status === 'duplicate').length
-      if (duplicates > 0) {
-        addToast({
-          type: 'warning',
-          title: t('activityPhotos.toasts.duplicatesTitle', { count: duplicates }),
-          message: t('activityPhotos.toasts.duplicatesMessage'),
-        })
-      }
-    })
-  }, [activeActivityId, queryClient, t])
+  const handleDrop = useCallback(
+    (e: DragEvent) => {
+      e.preventDefault()
+      if (!activeActivityId) return
+      const files = e.dataTransfer?.files
+      if (!files || files.length === 0) return
+      const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'))
+      if (imageFiles.length === 0) return
+      Promise.allSettled(imageFiles.map(f => uploadActivityPhoto(activeActivityId, f))).then(results => {
+        queryClient.invalidateQueries({ queryKey: ['activity-photos', activeActivityId] })
+        const duplicates = results.filter(r => r.status === 'fulfilled' && r.value.status === 'duplicate').length
+        if (duplicates > 0) {
+          addToast({
+            type: 'warning',
+            title: t('activityPhotos.toasts.duplicatesTitle', { count: duplicates }),
+            message: t('activityPhotos.toasts.duplicatesMessage'),
+          })
+        }
+      })
+    },
+    [activeActivityId, queryClient, t],
+  )
 
   useEffect(() => {
     window.addEventListener('dragenter', handleDragEnter)
@@ -401,12 +418,11 @@ export default function ActivityDetailPage() {
     queryKey: ['multisport-streams', activeActivityId, childActivities?.map(c => c.id)],
     queryFn: async () => {
       if (!childActivities || childActivities.length === 0) return null
-      const results = await Promise.all(
-        childActivities.map(child => fetchActivityStreams(child.id))
-      )
+      const results = await Promise.all(childActivities.map(child => fetchActivityStreams(child.id)))
       return results // StreamPoint[][] — one array per child
     },
-    enabled: !!activeActivityId && activity?.sport_type === 'multisport' && !!childActivities && childActivities.length > 0,
+    enabled:
+      !!activeActivityId && activity?.sport_type === 'multisport' && !!childActivities && childActivities.length > 0,
   })
 
   // Compute merged streams + split markers for multisport combined chart
@@ -456,19 +472,23 @@ export default function ActivityDetailPage() {
   }, [childStreams, childActivities])
 
   // Multisport hover handler — must be unconditional (Rules of Hooks)
-  const handleMultisportHover = useCallback((index: number | null) => {
-    if (index == null) {
-      multisportMapRef.current?.setHoverPoint(null)
-      return
-    }
-    const pt = multisportChartData?.merged[index]
-    if (pt?.lat != null && pt?.lng != null) {
-      multisportMapRef.current?.setHoverPoint({ lat: pt.lat, lng: pt.lng })
-    }
-  }, [multisportChartData])
+  const handleMultisportHover = useCallback(
+    (index: number | null) => {
+      if (index == null) {
+        multisportMapRef.current?.setHoverPoint(null)
+        return
+      }
+      const pt = multisportChartData?.merged[index]
+      if (pt?.lat != null && pt?.lng != null) {
+        multisportMapRef.current?.setHoverPoint({ lat: pt.lat, lng: pt.lng })
+      }
+    },
+    [multisportChartData],
+  )
 
   const gpsStreams = useMemo(
-    () => (streams ?? []).filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null),
+    () =>
+      (streams ?? []).filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null),
     [streams],
   )
 
@@ -605,7 +625,9 @@ export default function ActivityDetailPage() {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-4">
         <span className="text-neutral-400">{t('activityDetail.notFound')}</span>
-        <Link to="/activities" className="text-sm text-accent-DEFAULT hover:text-accent-600">{t('activityDetail.backToList')}</Link>
+        <Link to="/activities" className="text-sm text-accent-DEFAULT hover:text-accent-600">
+          {t('activityDetail.backToList')}
+        </Link>
       </div>
     )
   }
@@ -616,8 +638,19 @@ export default function ActivityDetailPage() {
       {isDraggingPhotos && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center pointer-events-none">
           <div className="flex flex-col items-center gap-4 text-white">
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 opacity-90" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3 21h18M3.75 3h16.5A.75.75 0 0121 3.75v13.5a.75.75 0 01-.75.75H3.75A.75.75 0 013 17.25V3.75A.75.75 0 013.75 3z" />
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-16 w-16 opacity-90"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={1.5}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3 21h18M3.75 3h16.5A.75.75 0 0121 3.75v13.5a.75.75 0 01-.75.75H3.75A.75.75 0 013 17.25V3.75A.75.75 0 013.75 3z"
+              />
             </svg>
             <span className="text-2xl font-semibold tracking-wide">{t('activityDetail.dropPhotos')}</span>
           </div>
@@ -646,7 +679,7 @@ export default function ActivityDetailPage() {
         activity={activity}
         recordingGroup={recordingGroup}
         activeActivityId={activeActivityId}
-        onActiveActivityChange={(nextId) => {
+        onActiveActivityChange={nextId => {
           setActiveActivityId(nextId)
           window.history.replaceState(null, '', `/activities/${nextId}`)
         }}
@@ -666,16 +699,12 @@ export default function ActivityDetailPage() {
       <RadarSummary events={events} />
 
       {/* Radar Vehicle Density Chart — only when radar stream data is present */}
-      {streams && streams.some(s => s.radar_vehicle_count != null) && (
-        <RadarDensityChart streams={streams} />
-      )}
+      {streams && streams.some(s => s.radar_vehicle_count != null) && <RadarDensityChart streams={streams} />}
 
-      {activity.sport_type !== 'multisport' && getSegmentGroup(activity.sport_type) === 'foot' && activity.avg_vertical_oscillation_mm != null && (
-        <RunningDynamicsStats activity={activity} />
-      )}
-      {activity.sport_type === 'diving' && (
-        <DiveStats activity={activity} diveInfo={diveInfo} />
-      )}
+      {activity.sport_type !== 'multisport' &&
+        getSegmentGroup(activity.sport_type) === 'foot' &&
+        activity.avg_vertical_oscillation_mm != null && <RunningDynamicsStats activity={activity} />}
+      {activity.sport_type === 'diving' && <DiveStats activity={activity} diveInfo={diveInfo} />}
       {activity.sport_type === 'diving' && diveInfo && diveInfo.gases.length > 0 && (
         <DiveGasTable gases={diveInfo.gases} />
       )}
@@ -694,7 +723,9 @@ export default function ActivityDetailPage() {
         <div className="flex flex-wrap gap-3">
           {activity.suunto_peak_epoc != null && (
             <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1">
-              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">Peak EPOC</div>
+              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
+                Peak EPOC
+              </div>
               <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
                 {activity.suunto_peak_epoc.toFixed(1)}
               </div>
@@ -702,9 +733,12 @@ export default function ActivityDetailPage() {
           )}
           {activity.suunto_recovery_time_h != null && (
             <div className="flex-1 min-w-0 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1">
-              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">{t('activityDetail.recoveryTime')}</div>
+              <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
+                {t('activityDetail.recoveryTime')}
+              </div>
               <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                {Math.floor(activity.suunto_recovery_time_h)} h {Math.round((activity.suunto_recovery_time_h % 1) * 60)} min
+                {Math.floor(activity.suunto_recovery_time_h)} h {Math.round((activity.suunto_recovery_time_h % 1) * 60)}{' '}
+                min
               </div>
             </div>
           )}
@@ -713,9 +747,7 @@ export default function ActivityDetailPage() {
 
       {/* Running Form Card — Duty Factor, Vertical Ratio, GCT Asymmetry, Fatigue */}
       {normalizeSportTuple(activity.sport_type, activity.sub_type).sportType === 'running' &&
-        (activity.running_form_tier ?? 0) >= 1 && (
-        <RunningFormCard activity={activity} />
-      )}
+        (activity.running_form_tier ?? 0) >= 1 && <RunningFormCard activity={activity} />}
 
       {/* Multisport parent — combined view */}
       {activity.sport_type === 'multisport' && (
@@ -731,20 +763,26 @@ export default function ActivityDetailPage() {
           {/* Aggregated totals */}
           <div className="grid grid-cols-3 gap-3">
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.totalDuration')}</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('activityDetail.totalDuration')}
+              </div>
               <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 {formatDuration(activity.elapsed_time_s ?? 0)}
               </div>
             </div>
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.totalDistance')}</div>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('activityDetail.totalDistance')}
+              </div>
               <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                 {formatDistance(activity.distance_m)}
               </div>
             </div>
             {(activity.elevation_gain_m ?? 0) > 0 && (
               <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.elevationGain')}</div>
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                  {t('activityDetail.elevationGain')}
+                </div>
                 <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
                   {formatElevation(activity.elevation_gain_m)}
                 </div>
@@ -754,10 +792,7 @@ export default function ActivityDetailPage() {
 
           {/* Discipline list + ungroup */}
           {childActivities && childActivities.length > 0 && (
-            <MultisportSectionWithUngroup
-              children={childActivities}
-              onHoverChild={setHoveredChildId}
-            />
+            <MultisportSectionWithUngroup children={childActivities} onHoverChild={setHoveredChildId} />
           )}
 
           {/* Combined time-series data streams */}
@@ -778,12 +813,22 @@ export default function ActivityDetailPage() {
       )}
 
       {/* Extended metrics */}
-      {(activity.variability_index != null || activity.efficiency_factor != null || activity.aerobic_decoupling != null || activity.workout_rpe != null || activity.workout_feel != null || activity.aerobic_training_effect != null) && (
+      {(activity.variability_index != null ||
+        activity.efficiency_factor != null ||
+        activity.aerobic_decoupling != null ||
+        activity.workout_rpe != null ||
+        activity.workout_feel != null ||
+        activity.aerobic_training_effect != null) && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
           {activity.variability_index != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.variability')}</div>
-              <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100" title={t('activityDetail.titles.variability')}>
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                {t('activityDetail.variability')}
+              </div>
+              <div
+                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
+                title={t('activityDetail.titles.variability')}
+              >
                 {activity.variability_index.toFixed(2)}
               </div>
             </div>
@@ -791,7 +836,10 @@ export default function ActivityDetailPage() {
           {activity.efficiency_factor != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">EF</div>
-              <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100" title={t('activityDetail.titles.efficiencyFactor')}>
+              <div
+                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
+                title={t('activityDetail.titles.efficiencyFactor')}
+              >
                 {activity.efficiency_factor.toFixed(2)}
               </div>
             </div>
@@ -799,10 +847,16 @@ export default function ActivityDetailPage() {
           {activity.aerobic_decoupling != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">Pw:Hr Drift</div>
-              <div className={`text-lg font-semibold ${
-                Math.abs(activity.aerobic_decoupling) < 5 ? 'text-green-600' :
-                Math.abs(activity.aerobic_decoupling) < 10 ? 'text-yellow-600' : 'text-red-600'
-              }`} title={t('activityDetail.titles.aerobicDecoupling')}>
+              <div
+                className={`text-lg font-semibold ${
+                  Math.abs(activity.aerobic_decoupling) < 5
+                    ? 'text-green-600'
+                    : Math.abs(activity.aerobic_decoupling) < 10
+                      ? 'text-yellow-600'
+                      : 'text-red-600'
+                }`}
+                title={t('activityDetail.titles.aerobicDecoupling')}
+              >
                 {activity.aerobic_decoupling.toFixed(1)}%
               </div>
             </div>
@@ -810,7 +864,10 @@ export default function ActivityDetailPage() {
           {activity.workout_feel != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('activityDetail.feel')}</div>
-              <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100" title={t('activityDetail.titles.feel')}>
+              <div
+                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
+                title={t('activityDetail.titles.feel')}
+              >
                 {(['😫', '😕', '😐', '🙂', '😄'] as const)[activity.workout_feel] ?? activity.workout_feel}
               </div>
             </div>
@@ -818,12 +875,18 @@ export default function ActivityDetailPage() {
           {activity.workout_rpe != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">RPE</div>
-              <div className={`text-lg font-semibold ${
-                activity.workout_rpe <= 3 ? 'text-green-600 dark:text-green-400' :
-                activity.workout_rpe <= 6 ? 'text-yellow-600 dark:text-yellow-400' :
-                activity.workout_rpe <= 8 ? 'text-orange-600 dark:text-orange-400' :
-                'text-red-600 dark:text-red-400'
-              }`} title={t('activityDetail.titles.rpe')}>
+              <div
+                className={`text-lg font-semibold ${
+                  activity.workout_rpe <= 3
+                    ? 'text-green-600 dark:text-green-400'
+                    : activity.workout_rpe <= 6
+                      ? 'text-yellow-600 dark:text-yellow-400'
+                      : activity.workout_rpe <= 8
+                        ? 'text-orange-600 dark:text-orange-400'
+                        : 'text-red-600 dark:text-red-400'
+                }`}
+                title={t('activityDetail.titles.rpe')}
+              >
                 {activity.workout_rpe}/10
               </div>
             </div>
@@ -831,7 +894,10 @@ export default function ActivityDetailPage() {
           {activity.aerobic_training_effect != null && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">Training Effect</div>
-              <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100" title={t('activityDetail.titles.trainingEffect')}>
+              <div
+                className="text-lg font-semibold text-neutral-900 dark:text-neutral-100"
+                title={t('activityDetail.titles.trainingEffect')}
+              >
                 {activity.aerobic_training_effect.toFixed(1)}
               </div>
             </div>
@@ -880,18 +946,20 @@ export default function ActivityDetailPage() {
                   pinnedType={surfaceHighlightSticky}
                   onPin={surfaceHighlightApi.handleClick}
                   streamsLoading={streamsLoading}
-                  pills={trackSummaryQuery.data && (
-                    <StatsRow
-                      {...buildStatsRowProps(trackSummaryQuery.data)}
-                      sportType={activity.sport_type}
-                      subType={activity.sub_type}
-                      onSymbolHover={handleTrackSummarySymbolHover}
-                      onSymbolLeave={handleTrackSummarySymbolLeave}
-                      pinnedScale={scalePin}
-                      onScaleHover={handleScaleHover}
-                      onScalePin={handleScalePin}
-                    />
-                  )}
+                  pills={
+                    trackSummaryQuery.data && (
+                      <StatsRow
+                        {...buildStatsRowProps(trackSummaryQuery.data)}
+                        sportType={activity.sport_type}
+                        subType={activity.sub_type}
+                        onSymbolHover={handleTrackSummarySymbolHover}
+                        onSymbolLeave={handleTrackSummarySymbolLeave}
+                        pinnedScale={scalePin}
+                        onScaleHover={handleScaleHover}
+                        onScalePin={handleScalePin}
+                      />
+                    )
+                  }
                 />
               )}
             </TrackSummary>
@@ -919,15 +987,25 @@ export default function ActivityDetailPage() {
               resampleSpacingM={trackSummaryQuery.data?.resample_spacing_m ?? null}
               scaleHighlight={scaleEffective}
               scaleRanges={
-                scaleEffective === 'sac' ? (trackSummaryQuery.data?.sac_ranges ?? null) :
-                scaleEffective === 'mtb' ? (trackSummaryQuery.data?.mtb_ranges ?? null) :
-                scaleEffective === 'vf' ? (trackSummaryQuery.data?.vf_ranges ?? null) :
-                null
+                scaleEffective === 'sac'
+                  ? (trackSummaryQuery.data?.sac_ranges ?? null)
+                  : scaleEffective === 'mtb'
+                    ? (trackSummaryQuery.data?.mtb_ranges ?? null)
+                    : scaleEffective === 'vf'
+                      ? (trackSummaryQuery.data?.vf_ranges ?? null)
+                      : null
               }
               hasUnknownVf={(trackSummaryQuery.data?.vf_unknown_ranges?.length ?? 0) > 0}
-              locationPin={assignedLocationTag && assignedLocationTag.lat != null && assignedLocationTag.lng != null
-                ? { lat: assignedLocationTag.lat, lng: assignedLocationTag.lng, name: assignedLocationTag.name, color: assignedLocationTag.color }
-                : undefined}
+              locationPin={
+                assignedLocationTag && assignedLocationTag.lat != null && assignedLocationTag.lng != null
+                  ? {
+                      lat: assignedLocationTag.lat,
+                      lng: assignedLocationTag.lng,
+                      name: assignedLocationTag.name,
+                      color: assignedLocationTag.color,
+                    }
+                  : undefined
+              }
             />
           </div>
         </section>
@@ -954,7 +1032,7 @@ export default function ActivityDetailPage() {
       {/* Charts */}
       {streams && streams.length > 0 && (
         <ChartTabs streams={streams}>
-          {(activeTab) => (
+          {activeTab => (
             <ActivityCharts
               streams={streams}
               onHover={setHoverIndex}
@@ -985,7 +1063,13 @@ export default function ActivityDetailPage() {
 
       {/* Splits (climbing first) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type === 'rock_climbing' && (
-        <SplitTable splits={splitsData.splits} summaries={splitsData.summaries ?? []} sportType="rock_climbing" subType={activity.sub_type ?? undefined} activityId={activity.id} />
+        <SplitTable
+          splits={splitsData.splits}
+          summaries={splitsData.summaries ?? []}
+          sportType="rock_climbing"
+          subType={activity.sub_type ?? undefined}
+          activityId={activity.id}
+        />
       )}
 
       {/* Lengths */}
@@ -993,14 +1077,21 @@ export default function ActivityDetailPage() {
 
       {/* Splits (all others) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type !== 'rock_climbing' && (
-        <SplitTable splits={splitsData.splits} summaries={splitsData.summaries ?? []} sportType={activity.sport_type} activityId={activity.id} />
+        <SplitTable
+          splits={splitsData.splits}
+          summaries={splitsData.summaries ?? []}
+          sportType={activity.sport_type}
+          activityId={activity.id}
+        />
       )}
 
       {/* ClimbPro */}
       {climbPro && climbPro.length > 0 && <ClimbProChart events={climbPro} />}
 
       {/* Climbs (only meaningful for GPS activities) */}
-      {activity.has_gps && !hiddenModules.has('ascents') && <ClimbsSection activityId={activity.id} onClimbHover={setHoveredClimbRange} />}
+      {activity.has_gps && !hiddenModules.has('ascents') && (
+        <ClimbsSection activityId={activity.id} onClimbHover={setHoveredClimbRange} />
+      )}
 
       {/* Interval training */}
       <IntervalSection activityId={activity.id} sportType={activity.sport_type} />
@@ -1009,12 +1100,14 @@ export default function ActivityDetailPage() {
       {shouldRenderLiftSection(activity, unreviewedLiftCandidateCount) ? (
         <LiftSection
           activity={activity}
-          onToggleExclude={async (v) => {
-            await throwOnApiResponse(apiFetch(`/api/v1/activities/${activity.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ exclude_lift_subtraction: v }),
-            }))
+          onToggleExclude={async v => {
+            await throwOnApiResponse(
+              apiFetch(`/api/v1/activities/${activity.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ exclude_lift_subtraction: v }),
+              }),
+            )
             queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
           }}
           onOpenReview={() => setReviewModalOpen(true)}
@@ -1031,7 +1124,9 @@ export default function ActivityDetailPage() {
       />
 
       {/* Stops (not for multisport parents) */}
-      {activity.sport_type !== 'multisport' && !effectiveHiddenModules.has('stops') && <StopsSection activityId={activity.id} timezone={activity.timezone} />}
+      {activity.sport_type !== 'multisport' && !effectiveHiddenModules.has('stops') && (
+        <StopsSection activityId={activity.id} timezone={activity.timezone} />
+      )}
 
       {/* Enrichment module status */}
       <EnrichmentStatusSection
@@ -1049,11 +1144,7 @@ export default function ActivityDetailPage() {
 
       {/* Segments (only for GPS activities) */}
       {activity.has_gps && (
-        <ActivitySegments
-          activityId={activity.id}
-          streams={streams}
-          activitySportType={activity.sport_type}
-        />
+        <ActivitySegments activityId={activity.id} streams={streams} activitySportType={activity.sport_type} />
       )}
 
       {/* Similar routes (only for GPS activities) */}

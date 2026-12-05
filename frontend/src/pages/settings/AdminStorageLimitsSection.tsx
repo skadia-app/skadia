@@ -54,12 +54,20 @@ interface NumberFieldProps {
   onChange: (v: string) => void
 }
 
-function NumberField({ label, unit, hint, value, placeholder, locked, settingsKey, min = 1, onChange }: NumberFieldProps) {
+function NumberField({
+  label,
+  unit,
+  hint,
+  value,
+  placeholder,
+  locked,
+  settingsKey,
+  min = 1,
+  onChange,
+}: NumberFieldProps) {
   return (
     <div className="space-y-1">
-      <label className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
-        {label}
-      </label>
+      <label className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">{label}</label>
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{hint}</p>
       <div className="flex items-center gap-2 mt-1.5">
         <input
@@ -88,7 +96,11 @@ function draftFromField(field: SettingField | undefined, divisor = 1): string {
   return ''
 }
 
-function placeholderFromDefault(field: SettingField | undefined, divisor = 1, standardLabel: string): string | undefined {
+function placeholderFromDefault(
+  field: SettingField | undefined,
+  divisor = 1,
+  standardLabel: string,
+): string | undefined {
   if (!field) return undefined
   const value = parseInt(field.value, 10)
   if (Number.isNaN(value) || value < 0) return undefined
@@ -109,7 +121,11 @@ export function AdminStorageLimitsSection() {
   const { addToast } = useToast()
   const queryClient = useQueryClient()
 
-  const { data: settings, isLoading, isError } = useQuery({
+  const {
+    data: settings,
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['admin-settings'],
     queryFn: getAdminSettings,
     staleTime: 60_000,
@@ -177,7 +193,12 @@ export function AdminStorageLimitsSection() {
       } else {
         const mb = parseStrictInteger(mbStr)
         if (mb === null || mb <= 0) {
-          addToast({ type: 'error', title: t('settings.adminStorageLimits.validationUpload.title'), message: t('settings.adminStorageLimits.validationUpload.message'), duration: 0 })
+          addToast({
+            type: 'error',
+            title: t('settings.adminStorageLimits.validationUpload.title'),
+            message: t('settings.adminStorageLimits.validationUpload.message'),
+            duration: 0,
+          })
           return
         }
         updates['limits.max_upload_bytes'] = String(mb * MB)
@@ -191,7 +212,12 @@ export function AdminStorageLimitsSection() {
       } else {
         const gb = parseStrictInteger(gbStr)
         if (gb === null || gb < 0) {
-          addToast({ type: 'error', title: t('settings.adminStorageLimits.validationStorage.title'), message: t('settings.adminStorageLimits.validationStorage.message'), duration: 0 })
+          addToast({
+            type: 'error',
+            title: t('settings.adminStorageLimits.validationStorage.title'),
+            message: t('settings.adminStorageLimits.validationStorage.message'),
+            duration: 0,
+          })
           return
         }
         updates['limits.max_user_storage_bytes'] = String(gb * GB)
@@ -205,7 +231,12 @@ export function AdminStorageLimitsSection() {
       } else {
         const count = parseStrictInteger(countStr)
         if (count === null || count < 0) {
-          addToast({ type: 'error', title: t('settings.adminStorageLimits.validationMediaCount.title'), message: t('settings.adminStorageLimits.validationMediaCount.message'), duration: 0 })
+          addToast({
+            type: 'error',
+            title: t('settings.adminStorageLimits.validationMediaCount.title'),
+            message: t('settings.adminStorageLimits.validationMediaCount.message'),
+            duration: 0,
+          })
           return
         }
         updates['limits.max_activity_photos_per_activity'] = String(count)
@@ -219,7 +250,12 @@ export function AdminStorageLimitsSection() {
       } else {
         const count = parseStrictInteger(countStr)
         if (count === null || count < 0) {
-          addToast({ type: 'error', title: t('settings.adminStorageLimits.validationMediaCount.title'), message: t('settings.adminStorageLimits.validationMediaCount.message'), duration: 0 })
+          addToast({
+            type: 'error',
+            title: t('settings.adminStorageLimits.validationMediaCount.title'),
+            message: t('settings.adminStorageLimits.validationMediaCount.message'),
+            duration: 0,
+          })
           return
         }
         updates['limits.max_route_photos_per_route'] = String(count)
@@ -260,7 +296,6 @@ export function AdminStorageLimitsSection() {
 
   return (
     <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-5">
-
       {/* Header */}
       <div>
         <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
@@ -273,7 +308,6 @@ export function AdminStorageLimitsSection() {
 
       {/* Fields */}
       <div className="space-y-5">
-
         <NumberField
           label={t('settings.adminStorageLimits.maxUpload.label')}
           unit={t('settings.adminStorageLimits.maxUpload.unit')}
@@ -341,7 +375,6 @@ export function AdminStorageLimitsSection() {
           </select>
           {keepLocked && <LockedHint settingsKey="library.keep_versions" />}
         </div>
-
       </div>
 
       {/* Save */}
@@ -354,7 +387,6 @@ export function AdminStorageLimitsSection() {
           {saveMut.isPending ? t('settings.adminStorageLimits.saving') : t('settings.adminStorageLimits.save')}
         </button>
       </div>
-
     </section>
   )
 }

@@ -6,9 +6,7 @@ export function OfflineMapSettings() {
   const { data: caps, isLoading } = useCapabilities()
 
   if (isLoading) {
-    return (
-      <div className="text-xs text-neutral-400 dark:text-neutral-500">{t('map.offline.checkingAvailability')}</div>
-    )
+    return <div className="text-xs text-neutral-400 dark:text-neutral-500">{t('map.offline.checkingAvailability')}</div>
   }
 
   return (
@@ -16,14 +14,10 @@ export function OfflineMapSettings() {
       {/* Status indicator */}
       <div className="flex items-center gap-2">
         <div
-          className={`w-2 h-2 rounded-full flex-shrink-0 ${
-            caps?.offline_map ? 'bg-green-500' : 'bg-neutral-400'
-          }`}
+          className={`w-2 h-2 rounded-full flex-shrink-0 ${caps?.offline_map ? 'bg-green-500' : 'bg-neutral-400'}`}
         />
         <span className="text-sm text-neutral-700 dark:text-neutral-300">
-          {caps?.offline_map
-            ? t('map.offline.available')
-            : t('map.offline.missing')}
+          {caps?.offline_map ? t('map.offline.available') : t('map.offline.missing')}
         </span>
       </div>
 
@@ -36,10 +30,7 @@ export function OfflineMapSettings() {
           </code>
           <p>
             {t('map.offline.dachRegion')}. {t('map.offline.requires')}{' '}
-            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">
-              pmtiles
-            </code>{' '}
-            CLI
+            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">pmtiles</code> CLI
           </p>
           <p>
             <a

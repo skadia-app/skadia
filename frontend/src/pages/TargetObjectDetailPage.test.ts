@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { targetObjectKindLabel, targetObjectPermissionLabel, targetObjectVisibilityLabel } from './TargetObjectDetailPage'
+import {
+  targetObjectKindLabel,
+  targetObjectPermissionLabel,
+  targetObjectVisibilityLabel,
+} from './TargetObjectDetailPage'
 
 const t = vi.fn((key: string) => key)
 

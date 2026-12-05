@@ -28,11 +28,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(t => (t === 'light' ? 'dark' : 'light'))
   }
 
-  return (
-    <ThemeContext.Provider value={{ theme, toggle, setTheme }}>
-      {children}
-    </ThemeContext.Provider>
-  )
+  return <ThemeContext.Provider value={{ theme, toggle, setTheme }}>{children}</ThemeContext.Provider>
 }
 
 export function useTheme() {

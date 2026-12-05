@@ -26,18 +26,20 @@ import ClimbsSection from '../ClimbsSection'
 
 describe('ClimbsSection', () => {
   beforeEach(() => {
-    mockClimbs = [{
-      id: 'climb-1',
-      climb_number: 1,
-      start_distance_m: 1000,
-      end_distance_m: 1600,
-      length_m: 600,
-      elevation_gain_m: 42,
-      avg_gradient_pct: 7,
-      max_gradient_pct: 11,
-      category: '4',
-      sport_class: null,
-    }]
+    mockClimbs = [
+      {
+        id: 'climb-1',
+        climb_number: 1,
+        start_distance_m: 1000,
+        end_distance_m: 1600,
+        length_m: 600,
+        elevation_gain_m: 42,
+        avg_gradient_pct: 7,
+        max_gradient_pct: 11,
+        category: '4',
+        sport_class: null,
+      },
+    ]
     mockUserPrefs.locale = 'de'
     mockUserPrefs.units = 'metric'
   })

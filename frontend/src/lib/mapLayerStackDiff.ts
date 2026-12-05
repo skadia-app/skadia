@@ -30,8 +30,8 @@ type RecreateField = (typeof RECREATE_FIELDS)[number]
 
 export function mapLayerStackDiff(prev: MapLayer[], next: MapLayer[]): StackDiffOp[] {
   const ops: StackDiffOp[] = []
-  const prevByKey = new Map(prev.map((l) => [l.key, l]))
-  const nextByKey = new Map(next.map((l) => [l.key, l]))
+  const prevByKey = new Map(prev.map(l => [l.key, l]))
+  const nextByKey = new Map(next.map(l => [l.key, l]))
 
   for (const [key, layer] of nextByKey) {
     const old = prevByKey.get(key)
@@ -39,9 +39,7 @@ export function mapLayerStackDiff(prev: MapLayer[], next: MapLayer[]): StackDiff
       ops.push({ op: 'add', layer })
       continue
     }
-    const recreate = RECREATE_FIELDS.some(
-      (f: RecreateField) => old[f] !== layer[f],
-    )
+    const recreate = RECREATE_FIELDS.some((f: RecreateField) => old[f] !== layer[f])
     if (recreate) {
       ops.push({ op: 'replace', layer })
       continue

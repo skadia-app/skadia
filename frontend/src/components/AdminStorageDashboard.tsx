@@ -82,9 +82,11 @@ function BackendBadge({ backend, label }: { backend: string; label: string }) {
 
 function SortIcon({ col, sortKey, sortDir }: { col: SortKey; sortKey: SortKey; sortDir: SortDir }) {
   if (col !== sortKey) return <ChevronsUpDown className="w-3.5 h-3.5 text-neutral-400" />
-  return sortDir === 'asc'
-    ? <ChevronUp className="w-3.5 h-3.5 text-accent-DEFAULT" />
-    : <ChevronDown className="w-3.5 h-3.5 text-accent-DEFAULT" />
+  return sortDir === 'asc' ? (
+    <ChevronUp className="w-3.5 h-3.5 text-accent-DEFAULT" />
+  ) : (
+    <ChevronDown className="w-3.5 h-3.5 text-accent-DEFAULT" />
+  )
 }
 
 function TypeCountCard({
@@ -102,9 +104,7 @@ function TypeCountCard({
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between text-sm">
-        <span className="text-neutral-700 dark:text-neutral-300">
-          {label}
-        </span>
+        <span className="text-neutral-700 dark:text-neutral-300">{label}</span>
         <span className="tabular-nums font-medium text-neutral-900 dark:text-neutral-100">
           {count.toLocaleString(locale)}
         </span>
@@ -143,7 +143,7 @@ export default function AdminStorageDashboard() {
 
   const reconcileMut = useMutation<ActionResponse, Error>({
     mutationFn: () => apiClient<ActionResponse>('/admin/storage/reconcile', { method: 'POST' }),
-    onSuccess: (res) => {
+    onSuccess: res => {
       if (res.status === 'already_running') {
         addToast({ type: 'warning', title: t('admin.storage.actions.reconcileRunning') })
         return
@@ -155,7 +155,7 @@ export default function AdminStorageDashboard() {
         message: t('admin.storage.actions.jobMessage', { jobId: res.job_id ?? '—' }),
       })
     },
-    onError: (err) => {
+    onError: err => {
       if (structuredErrorCode(err) === 'already_running') {
         addToast({ type: 'warning', title: t('admin.storage.actions.reconcileRunning') })
         return
@@ -170,7 +170,7 @@ export default function AdminStorageDashboard() {
 
   const backfillMetaMut = useMutation<ActionResponse, Error>({
     mutationFn: () => apiClient<ActionResponse>('/admin/storage/backfill-meta', { method: 'POST' }),
-    onSuccess: (res) => {
+    onSuccess: res => {
       if (res.status === 'already_running') {
         addToast({ type: 'warning', title: t('admin.storage.actions.backfillMetaRunning') })
         return
@@ -181,7 +181,7 @@ export default function AdminStorageDashboard() {
         message: t('admin.storage.actions.jobMessage', { jobId: res.job_id ?? '—' }),
       })
     },
-    onError: (err) => {
+    onError: err => {
       if (structuredErrorCode(err) === 'already_running') {
         addToast({ type: 'warning', title: t('admin.storage.actions.backfillMetaRunning') })
         return
@@ -198,7 +198,7 @@ export default function AdminStorageDashboard() {
 
   function toggleSort(col: SortKey) {
     if (sortKey === col) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+      setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortKey(col)
       setSortDir('desc')
@@ -257,12 +257,9 @@ export default function AdminStorageDashboard() {
 
   return (
     <div className="space-y-6">
-
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
-          {t('admin.storage.title')}
-        </h2>
+        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('admin.storage.title')}</h2>
         <button
           onClick={() => refetch()}
           disabled={isFetching}
@@ -305,7 +302,6 @@ export default function AdminStorageDashboard() {
 
       {/* Two-column grid: users table + type counts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
         {/* Users table */}
         <section className="lg:col-span-2 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
           <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40">
@@ -328,7 +324,9 @@ export default function AdminStorageDashboard() {
                     <button
                       className="flex items-center gap-1 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-200"
                       onClick={() => toggleSort('library_dir')}
-                      aria-label={t('admin.storage.actions.sortByColumn', { column: t('admin.storage.usersTable.user') })}
+                      aria-label={t('admin.storage.actions.sortByColumn', {
+                        column: t('admin.storage.usersTable.user'),
+                      })}
                     >
                       {t('admin.storage.usersTable.user')}
                       <SortIcon col="library_dir" sortKey={sortKey} sortDir={sortDir} />
@@ -337,12 +335,16 @@ export default function AdminStorageDashboard() {
                   <th
                     scope="col"
                     className="px-4 py-2 font-medium text-right"
-                    aria-sort={sortKey === 'disk_usage_bytes' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    aria-sort={
+                      sortKey === 'disk_usage_bytes' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                    }
                   >
                     <button
                       className="flex items-center gap-1 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-200 ml-auto"
                       onClick={() => toggleSort('disk_usage_bytes')}
-                      aria-label={t('admin.storage.actions.sortByColumn', { column: t('admin.storage.usersTable.diskUsage') })}
+                      aria-label={t('admin.storage.actions.sortByColumn', {
+                        column: t('admin.storage.usersTable.diskUsage'),
+                      })}
                     >
                       {t('admin.storage.usersTable.diskUsage')}
                       <SortIcon col="disk_usage_bytes" sortKey={sortKey} sortDir={sortDir} />
@@ -356,7 +358,9 @@ export default function AdminStorageDashboard() {
                     <button
                       className="flex items-center gap-1 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-200 ml-auto"
                       onClick={() => toggleSort('total_files')}
-                      aria-label={t('admin.storage.actions.sortByColumn', { column: t('admin.storage.usersTable.fileCount') })}
+                      aria-label={t('admin.storage.actions.sortByColumn', {
+                        column: t('admin.storage.usersTable.fileCount'),
+                      })}
                     >
                       {t('admin.storage.usersTable.fileCount')}
                       <SortIcon col="total_files" sortKey={sortKey} sortDir={sortDir} />
@@ -365,12 +369,16 @@ export default function AdminStorageDashboard() {
                   <th
                     scope="col"
                     className="px-4 py-2 font-medium text-right"
-                    aria-sort={sortKey === 'archive_size_bytes' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    aria-sort={
+                      sortKey === 'archive_size_bytes' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                    }
                   >
                     <button
                       className="flex items-center gap-1 cursor-pointer hover:text-neutral-700 dark:hover:text-neutral-200 ml-auto"
                       onClick={() => toggleSort('archive_size_bytes')}
-                      aria-label={t('admin.storage.actions.sortByColumn', { column: t('admin.storage.usersTable.archiveSize') })}
+                      aria-label={t('admin.storage.actions.sortByColumn', {
+                        column: t('admin.storage.usersTable.archiveSize'),
+                      })}
                     >
                       <Archive className="w-3 h-3" />
                       {t('admin.storage.usersTable.archiveSize')}
@@ -380,7 +388,7 @@ export default function AdminStorageDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {sortedUsers.map((user) => {
+                {sortedUsers.map(user => {
                   const overLimit = user.archive_size_bytes > GB
                   return (
                     <tr
@@ -416,12 +424,20 @@ export default function AdminStorageDashboard() {
                         {user.total_files.toLocaleString(activeLocale)}
                       </td>
                       <td className="px-4 py-2.5 text-right">
-                        <span className={`inline-flex items-center gap-1 tabular-nums ${
-                          overLimit
-                            ? 'text-amber-600 dark:text-amber-400 font-medium'
-                            : 'text-neutral-700 dark:text-neutral-300'
-                        }`}>
-                          {overLimit && <AlertTriangle className="w-3.5 h-3.5 shrink-0" role="img" aria-label={t('admin.storage.archiveWarning')} />}
+                        <span
+                          className={`inline-flex items-center gap-1 tabular-nums ${
+                            overLimit
+                              ? 'text-amber-600 dark:text-amber-400 font-medium'
+                              : 'text-neutral-700 dark:text-neutral-300'
+                          }`}
+                        >
+                          {overLimit && (
+                            <AlertTriangle
+                              className="w-3.5 h-3.5 shrink-0"
+                              role="img"
+                              aria-label={t('admin.storage.archiveWarning')}
+                            />
+                          )}
                           {fmtBytes(user.archive_size_bytes)}
                         </span>
                       </td>
@@ -468,7 +484,6 @@ export default function AdminStorageDashboard() {
 
           <AdminStorageLimitsSection />
         </div>
-
       </div>
 
       {/* Actions */}
@@ -477,7 +492,6 @@ export default function AdminStorageDashboard() {
           {t('admin.storage.actions.heading')}
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-
           <div className="rounded-lg border border-neutral-100 dark:border-neutral-700 p-4 space-y-3">
             <div>
               <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
@@ -513,10 +527,8 @@ export default function AdminStorageDashboard() {
               {backfillMetaMut.isPending ? t('admin.storage.pendingLabel') : t('admin.storage.actions.backfillMeta')}
             </button>
           </div>
-
         </div>
       </section>
-
     </div>
   )
 }

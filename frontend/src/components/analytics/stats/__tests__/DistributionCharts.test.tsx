@@ -133,9 +133,7 @@ describe('DistributionCharts — global filter', () => {
     // Simulate pie click on a sport segment carrying canonical sport_type token.
     handlers[0]({ name: 'cycling', data: { sport_type: 'cycling' } })
 
-    expect(mockSetFilters).toHaveBeenCalledWith(
-      expect.objectContaining({ sportTypes: ['cycling'] }),
-    )
+    expect(mockSetFilters).toHaveBeenCalledWith(expect.objectContaining({ sportTypes: ['cycling'] }))
   })
 
   it('pie click on unknown sport label is ignored', async () => {
@@ -161,9 +159,7 @@ describe('DistributionCharts — global filter', () => {
 
     handlers[1]({ name: 'Deutschland', data: {} })
 
-    expect(mockSetFilters).toHaveBeenCalledWith(
-      expect.objectContaining({ countries: ['Deutschland'] }),
-    )
+    expect(mockSetFilters).toHaveBeenCalledWith(expect.objectContaining({ countries: ['Deutschland'] }))
   })
 
   it('global params are forwarded to the API call', async () => {

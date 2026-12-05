@@ -10,15 +10,87 @@ export interface AccentEntry {
 }
 
 export const ACCENT_PALETTE: AccentEntry[] = [
-  { get label() { return i18n.t('accentColors.orange') }, shade500: '#F97316', shade600: '#EA580C', shade400: '#FB923C', shade100: '#FFEDD5' },
-  { get label() { return i18n.t('accentColors.amber') }, shade500: '#F59E0B', shade600: '#D97706', shade400: '#FCD34D', shade100: '#FEF3C7' },
-  { get label() { return i18n.t('accentColors.green') }, shade500: '#22C55E', shade600: '#16A34A', shade400: '#4ADE80', shade100: '#DCFCE7' },
-  { get label() { return i18n.t('accentColors.cyan') }, shade500: '#06B6D4', shade600: '#0891B2', shade400: '#22D3EE', shade100: '#CFFAFE' },
-  { get label() { return i18n.t('accentColors.blue') }, shade500: '#3B82F6', shade600: '#2563EB', shade400: '#60A5FA', shade100: '#DBEAFE' },
-  { get label() { return i18n.t('accentColors.indigo') }, shade500: '#6366F1', shade600: '#4F46E5', shade400: '#818CF8', shade100: '#E0E7FF' },
-  { get label() { return i18n.t('accentColors.violet') }, shade500: '#8B5CF6', shade600: '#7C3AED', shade400: '#A78BFA', shade100: '#EDE9FE' },
-  { get label() { return i18n.t('accentColors.pink') }, shade500: '#EC4899', shade600: '#DB2777', shade400: '#F472B6', shade100: '#FCE7F3' },
-  { get label() { return i18n.t('accentColors.red') }, shade500: '#EF4444', shade600: '#DC2626', shade400: '#F87171', shade100: '#FEE2E2' },
+  {
+    get label() {
+      return i18n.t('accentColors.orange')
+    },
+    shade500: '#F97316',
+    shade600: '#EA580C',
+    shade400: '#FB923C',
+    shade100: '#FFEDD5',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.amber')
+    },
+    shade500: '#F59E0B',
+    shade600: '#D97706',
+    shade400: '#FCD34D',
+    shade100: '#FEF3C7',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.green')
+    },
+    shade500: '#22C55E',
+    shade600: '#16A34A',
+    shade400: '#4ADE80',
+    shade100: '#DCFCE7',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.cyan')
+    },
+    shade500: '#06B6D4',
+    shade600: '#0891B2',
+    shade400: '#22D3EE',
+    shade100: '#CFFAFE',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.blue')
+    },
+    shade500: '#3B82F6',
+    shade600: '#2563EB',
+    shade400: '#60A5FA',
+    shade100: '#DBEAFE',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.indigo')
+    },
+    shade500: '#6366F1',
+    shade600: '#4F46E5',
+    shade400: '#818CF8',
+    shade100: '#E0E7FF',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.violet')
+    },
+    shade500: '#8B5CF6',
+    shade600: '#7C3AED',
+    shade400: '#A78BFA',
+    shade100: '#EDE9FE',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.pink')
+    },
+    shade500: '#EC4899',
+    shade600: '#DB2777',
+    shade400: '#F472B6',
+    shade100: '#FCE7F3',
+  },
+  {
+    get label() {
+      return i18n.t('accentColors.red')
+    },
+    shade500: '#EF4444',
+    shade600: '#DC2626',
+    shade400: '#F87171',
+    shade100: '#FEE2E2',
+  },
 ]
 
 export const DEFAULT_ACCENT_COLOR = '#F97316'
@@ -29,16 +101,24 @@ function hexToHsl(hex: string): [number, number, number] {
   const r = parseInt(hex.slice(1, 3), 16) / 255
   const g = parseInt(hex.slice(3, 5), 16) / 255
   const b = parseInt(hex.slice(5, 7), 16) / 255
-  const max = Math.max(r, g, b), min = Math.min(r, g, b)
-  let h = 0, s = 0
+  const max = Math.max(r, g, b),
+    min = Math.min(r, g, b)
+  let h = 0,
+    s = 0
   const l = (max + min) / 2
   if (max !== min) {
     const d = max - min
     s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
     switch (max) {
-      case r: h = ((g - b) / d + (g < b ? 6 : 0)) / 6; break
-      case g: h = ((b - r) / d + 2) / 6; break
-      case b: h = ((r - g) / d + 4) / 6; break
+      case r:
+        h = ((g - b) / d + (g < b ? 6 : 0)) / 6
+        break
+      case g:
+        h = ((b - r) / d + 2) / 6
+        break
+      case b:
+        h = ((r - g) / d + 4) / 6
+        break
     }
   }
   return [h * 360, s * 100, l * 100]
@@ -51,7 +131,9 @@ function hslToHex(h: number, s: number, l: number): string {
   const f = (n: number) => {
     const k = (n + h / 30) % 12
     const color = l1 - a * Math.max(Math.min(k - 3, 9 - k, 1), -1)
-    return Math.round(255 * color).toString(16).padStart(2, '0')
+    return Math.round(255 * color)
+      .toString(16)
+      .padStart(2, '0')
   }
   return `#${f(0)}${f(8)}${f(4)}`
 }
@@ -59,7 +141,9 @@ function hslToHex(h: number, s: number, l: number): string {
 export function deriveAccentEntry(hex500: string): AccentEntry {
   const [h, s, l] = hexToHsl(hex500)
   return {
-    get label() { return i18n.t('accentColors.custom') },
+    get label() {
+      return i18n.t('accentColors.custom')
+    },
     shade500: hex500,
     // shade600: darker hover shade — capped to max 65% lightness so it stays visible on white backgrounds
     shade600: hslToHex(h, Math.min(s + 5, 100), Math.min(Math.max(l - 12, 5), 65)),
@@ -91,7 +175,10 @@ export function applyAccentColor(entry: AccentEntry) {
   const isLightAccent = l500 > 60
   const lightDefault = isLightAccent ? entry.shade600 : entry.shade500
   const lightHover = isLightAccent
-    ? (() => { const [hh, hs, hl] = hexToHsl(entry.shade600); return hslToHex(hh, hs, Math.max(hl - 15, 5)) })()
+    ? (() => {
+        const [hh, hs, hl] = hexToHsl(entry.shade600)
+        return hslToHex(hh, hs, Math.max(hl - 15, 5))
+      })()
     : entry.shade600
 
   // Compute foreground colors: use dark text/thumb when background is too light for white
@@ -100,7 +187,7 @@ export function applyAccentColor(entry: AccentEntry) {
   const [, , lLightDefault] = hexToHsl(lightDefault)
   const [, , lDarkDefault] = hexToHsl(entry.shade400)
   const lightFg = lLightDefault > 55 ? '#171717' : '#ffffff'
-  const darkFg  = lDarkDefault  > 65 ? '#171717' : '#ffffff'
+  const darkFg = lDarkDefault > 65 ? '#171717' : '#ffffff'
 
   let styleTag = document.getElementById('skadia-accent-override') as HTMLStyleElement | null
   if (!styleTag) {
@@ -160,11 +247,7 @@ export function AccentColorProvider({ children }: { children: React.ReactNode })
     applyAccentColor(entry)
   }
 
-  return (
-    <AccentColorContext.Provider value={{ accent, setAccent }}>
-      {children}
-    </AccentColorContext.Provider>
-  )
+  return <AccentColorContext.Provider value={{ accent, setAccent }}>{children}</AccentColorContext.Provider>
 }
 
 export function useAccentColor() {

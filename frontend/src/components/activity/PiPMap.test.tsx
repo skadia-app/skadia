@@ -19,7 +19,7 @@ describe('PiPMap', () => {
         hoverIndex={null}
         visible={false}
         onClickScrollToMap={vi.fn()}
-      />
+      />,
     )
     expect(hidden.firstChild).toBeNull()
 
@@ -30,7 +30,7 @@ describe('PiPMap', () => {
         hoverIndex={null}
         visible={true}
         onClickScrollToMap={vi.fn()}
-      />
+      />,
     )
     expect(singlePoint.firstChild).toBeNull()
   })
@@ -44,7 +44,7 @@ describe('PiPMap', () => {
         hoverIndex={1}
         visible={true}
         onClickScrollToMap={onScroll}
-      />
+      />,
     )
 
     const preview = container.querySelector('[role="button"]') as HTMLElement

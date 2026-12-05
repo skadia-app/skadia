@@ -82,10 +82,7 @@ vi.mock('@/components/LiftSection', async () => {
         {
           type: 'button',
           onClick: () => {
-            void onToggleExclude(true).then(
-              activityDetailMocks.toggleResolved,
-              activityDetailMocks.toggleRejected,
-            )
+            void onToggleExclude(true).then(activityDetailMocks.toggleResolved, activityDetailMocks.toggleRejected)
           },
         },
         'toggle lift exclusion',
@@ -118,7 +115,9 @@ vi.mock('@/components/activity/MultisportSection', () => ({ default: () => null 
 vi.mock('@/components/activity/MultisportMap', () => ({ MultisportMap: () => null }))
 vi.mock('@/components/activity/MultisportEnrichments', () => ({ default: () => null }))
 vi.mock('@/components/activity/PiPMap', () => ({ PiPMap: () => null }))
-vi.mock('@/components/activity/ChartTabs', () => ({ ChartTabs: ({ children }: { children: (tab: string) => ReactNode }) => children('overview') }))
+vi.mock('@/components/activity/ChartTabs', () => ({
+  ChartTabs: ({ children }: { children: (tab: string) => ReactNode }) => children('overview'),
+}))
 vi.mock('@/components/activity/StatsGrid', () => ({ StatsGrid: () => null }))
 vi.mock('@/components/activity/RunningDynamicsStats', () => ({ RunningDynamicsStats: () => null }))
 vi.mock('@/components/activity/DiveStats', () => ({ DiveStats: () => null }))
@@ -149,7 +148,20 @@ vi.mock('@/components/track-summary/TrackSummary', async () => {
   }
 })
 
-import { fetchActivity, fetchActivityStreams, fetchActivitySensors, fetchActivityLaps, fetchActivitySplits, fetchActivityLengths, fetchActivityClimbPro, getZoneDistribution, fetchActivitySets, fetchActivityJumps, fetchActivityEvents, fetchDiveInfo } from '@/api/activities'
+import {
+  fetchActivity,
+  fetchActivityStreams,
+  fetchActivitySensors,
+  fetchActivityLaps,
+  fetchActivitySplits,
+  fetchActivityLengths,
+  fetchActivityClimbPro,
+  getZoneDistribution,
+  fetchActivitySets,
+  fetchActivityJumps,
+  fetchActivityEvents,
+  fetchDiveInfo,
+} from '@/api/activities'
 import { fetchWorkout } from '@/api/workouts'
 import { fetchRecordingGroup } from '@/api/recordingGroups'
 import { getWeatherSettings } from '@/api/settings'

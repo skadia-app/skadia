@@ -36,17 +36,32 @@ function splitTypeLabel(type: string, t: TFunction, subType?: string): string {
 
 function splitTypeBadgeColor(type: string): string {
   switch (type) {
-    case 'climb_active': return 'bg-accent-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
-    case 'climb_rest': return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
-    case 'ski_run': return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
-    case 'ski_lift': return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
-    case 'ascent': return 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'
-    case 'descent': return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
-    default: return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
+    case 'climb_active':
+      return 'bg-accent-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400'
+    case 'climb_rest':
+      return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
+    case 'ski_run':
+      return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400'
+    case 'ski_lift':
+      return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
+    case 'ascent':
+      return 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'
+    case 'descent':
+      return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400'
+    default:
+      return 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400'
   }
 }
 
-function GradeCell({ splitId, activityId, initialGrade }: { splitId: string; activityId: string; initialGrade?: string }) {
+function GradeCell({
+  splitId,
+  activityId,
+  initialGrade,
+}: {
+  splitId: string
+  activityId: string
+  initialGrade?: string
+}) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(initialGrade ?? '')
@@ -112,21 +127,39 @@ function GradeCell({ splitId, activityId, initialGrade }: { splitId: string; act
       )}
       <svg
         className="w-3 h-3 text-neutral-300 dark:text-neutral-600 group-hover:text-accent-DEFAULT opacity-0 group-hover:opacity-100 transition-opacity"
-        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+        fill="none"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+        strokeWidth={2}
       >
-        <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536M9 11l6.586-6.586a2 2 0 112.828 2.828L11.828 13.828a4 4 0 01-1.414.828l-3 1 1-3a4 4 0 01.828-1.414z" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M15.232 5.232l3.536 3.536M9 11l6.586-6.586a2 2 0 112.828 2.828L11.828 13.828a4 4 0 01-1.414.828l-3 1 1-3a4 4 0 01.828-1.414z"
+        />
       </svg>
     </button>
   )
 }
 
 export default function SplitTable({ splits, summaries, sportType, subType, activityId }: Props) {
-  if (sportType === 'rock_climbing') return <ClimbingSplits splits={splits} summaries={summaries} subType={subType} activityId={activityId} />
+  if (sportType === 'rock_climbing')
+    return <ClimbingSplits splits={splits} summaries={summaries} subType={subType} activityId={activityId} />
   if (sportType === 'skiing') return <SkiSplits splits={splits} />
   return <GenericSplits splits={splits} sportType={sportType} />
 }
 
-function ClimbingSplits({ splits, summaries, subType, activityId }: { splits: Split[]; summaries: SplitSummary[]; subType?: string; activityId: string }) {
+function ClimbingSplits({
+  splits,
+  summaries,
+  subType,
+  activityId,
+}: {
+  splits: Split[]
+  summaries: SplitSummary[]
+  subType?: string
+  activityId: string
+}) {
   const { t } = useTranslation()
   const isBouldering = subType === 'bouldering'
   const activeSplits = splits.filter(s => s.split_type === 'climb_active')
@@ -151,10 +184,12 @@ function ClimbingSplits({ splits, summaries, subType, activityId }: { splits: Sp
       {/* Summary card */}
       <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3 mb-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
         <span className="text-neutral-700 dark:text-neutral-300">
-          <span className="font-medium">{summaryForClimb?.num_splits ?? activeSplits.length}</span> {t('activityTables.splits.climbingSummary.routes')} {routeVerb}
+          <span className="font-medium">{summaryForClimb?.num_splits ?? activeSplits.length}</span>{' '}
+          {t('activityTables.splits.climbingSummary.routes')} {routeVerb}
         </span>
         <span className="text-neutral-700 dark:text-neutral-300">
-          <span className="font-medium">{fmtDuration(totalActiveTime)}</span> {t('activityTables.splits.climbingSummary.active')}
+          <span className="font-medium">{fmtDuration(totalActiveTime)}</span>{' '}
+          {t('activityTables.splits.climbingSummary.active')}
         </span>
         {totalCalories > 0 && (
           <span className="text-neutral-700 dark:text-neutral-300">
@@ -208,9 +243,7 @@ function ClimbingSplits({ splits, summaries, subType, activityId }: { splits: Sp
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-600">
-        {t('activityTables.splits.gradeHint')}
-      </p>
+      <p className="mt-2 text-xs text-neutral-400 dark:text-neutral-600">{t('activityTables.splits.gradeHint')}</p>
     </div>
   )
 }
@@ -222,7 +255,9 @@ function SkiSplits({ splits }: { splits: Split[] }) {
 
   return (
     <div>
-      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">{t('activityTables.splits.title')}</h2>
+      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+        {t('activityTables.splits.title')}
+      </h2>
       <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
         <table className="w-full text-sm">
           <thead>
@@ -251,8 +286,16 @@ function SkiSplits({ splits }: { splits: Split[] }) {
                 <td className={tdClass}>{fmtDuration(s.timer_time_s ?? s.elapsed_time_s)}</td>
                 <td className={tdClass}>{formatDistance(s.distance_m)}</td>
                 <td className={tdClass}>{formatSpeedValue(s.avg_speed_ms ?? 0, 'skiing', 'speed', options)}</td>
-                {showElevation && <td className={tdClass}>{s.total_ascent_m != null ? `+${formatElevation(s.total_ascent_m)}` : '--'}</td>}
-                {showElevation && <td className={tdClass}>{s.total_descent_m != null ? `-${formatElevation(s.total_descent_m)}` : '--'}</td>}
+                {showElevation && (
+                  <td className={tdClass}>
+                    {s.total_ascent_m != null ? `+${formatElevation(s.total_ascent_m)}` : '--'}
+                  </td>
+                )}
+                {showElevation && (
+                  <td className={tdClass}>
+                    {s.total_descent_m != null ? `-${formatElevation(s.total_descent_m)}` : '--'}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -270,7 +313,9 @@ function GenericSplits({ splits, sportType }: { splits: Split[]; sportType: stri
 
   return (
     <div>
-      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">{t('activityTables.splits.title')}</h2>
+      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+        {t('activityTables.splits.title')}
+      </h2>
       <div className="overflow-x-auto rounded-lg border border-neutral-200 dark:border-neutral-800">
         <table className="w-full text-sm">
           <thead>
@@ -301,8 +346,16 @@ function GenericSplits({ splits, sportType }: { splits: Split[]; sportType: stri
                 <td className={tdClass}>{formatDistance(s.distance_m)}</td>
                 <td className={tdClass}>{formatSpeedValue(s.avg_speed_ms ?? 0, sportType, undefined, options)}</td>
                 {showHR && <td className={tdClass}>{s.avg_hr != null ? `${Math.round(s.avg_hr)} bpm` : '--'}</td>}
-                {showElevation && <td className={tdClass}>{s.total_ascent_m != null ? `+${formatElevation(s.total_ascent_m)}` : '--'}</td>}
-                {showElevation && <td className={tdClass}>{s.total_descent_m != null ? `-${formatElevation(s.total_descent_m)}` : '--'}</td>}
+                {showElevation && (
+                  <td className={tdClass}>
+                    {s.total_ascent_m != null ? `+${formatElevation(s.total_ascent_m)}` : '--'}
+                  </td>
+                )}
+                {showElevation && (
+                  <td className={tdClass}>
+                    {s.total_descent_m != null ? `-${formatElevation(s.total_descent_m)}` : '--'}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

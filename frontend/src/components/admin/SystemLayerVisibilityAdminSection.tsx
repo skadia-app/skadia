@@ -35,16 +35,20 @@ interface RowProps {
   onPatch: (key: string, body: Partial<SystemLayerVisibility>) => void
 }
 
-function VisibilityRow({ layerKey, defaultLabel, isCoverage, available = true, unavailableReason, visibility, onPatch }: RowProps) {
+function VisibilityRow({
+  layerKey,
+  defaultLabel,
+  isCoverage,
+  available = true,
+  unavailableReason,
+  visibility,
+  onPatch,
+}: RowProps) {
   const { t } = useTranslation()
   // Local state mirrors DB value; parent patches debounced
   const [enabled, setEnabled] = useState(visibility?.enabled ?? true)
-  const [defaultEnabled, setDefaultEnabled] = useState(
-    visibility?.default_enabled_for_new_users ?? false,
-  )
-  const [opacity, setOpacity] = useState<number>(
-    visibility?.default_opacity ?? 100,
-  )
+  const [defaultEnabled, setDefaultEnabled] = useState(visibility?.default_enabled_for_new_users ?? false)
+  const [opacity, setOpacity] = useState<number>(visibility?.default_opacity ?? 100)
   const [label, setLabel] = useState(visibility?.label_override ?? '')
 
   function handleEnabled(val: boolean) {
@@ -73,12 +77,12 @@ function VisibilityRow({ layerKey, defaultLabel, isCoverage, available = true, u
   }
 
   return (
-    <li className={`grid grid-cols-[1fr_5rem_8rem_10rem] gap-3 items-center px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 ${available ? '' : 'opacity-50'}`}>
+    <li
+      className={`grid grid-cols-[1fr_5rem_8rem_10rem] gap-3 items-center px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 ${available ? '' : 'opacity-50'}`}
+    >
       {/* Key / label */}
       <div className="min-w-0">
-        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">
-          {defaultLabel}
-        </p>
+        <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100 truncate">{defaultLabel}</p>
         <p className="text-xs text-neutral-400 font-mono">{layerKey}</p>
         {!available && (
           <p className="text-xs text-amber-600 dark:text-amber-400">

@@ -121,7 +121,13 @@ const WaypointItem = memo(function WaypointItem({
         .join(' ')}
     >
       {/* Grip handle for drag-to-reorder — always visible */}
-      <div draggable onDragStart={handleDragStart} onDragEnd={onDragEnd} className="flex-shrink-0 pt-1" title={t('routePlanner.panel.moveWaypoint')}>
+      <div
+        draggable
+        onDragStart={handleDragStart}
+        onDragEnd={onDragEnd}
+        className="flex-shrink-0 pt-1"
+        title={t('routePlanner.panel.moveWaypoint')}
+      >
         <GripIcon dragging={isDragging} />
       </div>
 
@@ -193,7 +199,11 @@ const BROUTER_PROFILES_FALLBACK: { value: string; labelKey: string }[] = [
   { value: 'shortest', labelKey: 'routePlanner.metadata.brouterProfiles.shortest' },
 ]
 
-export function buildCreateProfilePayload(name: string, profileConfig: ProfileConfig, currentBadRouterEntry?: RoutingProfileEntry) {
+export function buildCreateProfilePayload(
+  name: string,
+  profileConfig: ProfileConfig,
+  currentBadRouterEntry?: RoutingProfileEntry,
+) {
   const config = { ...profileConfig } as Record<string, unknown>
   const baseProfile = (profileConfig.profile ?? currentBadRouterEntry?.base_profile ?? 'hiking') as string
   const predicates = profileConfig.predicates?.length ? profileConfig.predicates : currentBadRouterEntry?.predicates
@@ -310,15 +320,15 @@ export default function RoutePlannerPanel({
   })
 
   // Derived lists
-  const badRouterProfiles = profilesData?.profiles.filter((p) => p.engine === 'badrouter') ?? []
-  const brouterProfiles = profilesData?.profiles.filter((p) => p.engine === 'brouter') ?? []
+  const badRouterProfiles = profilesData?.profiles.filter(p => p.engine === 'badrouter') ?? []
+  const brouterProfiles = profilesData?.profiles.filter(p => p.engine === 'brouter') ?? []
   const brouterOptions =
     brouterProfiles.length > 0
-      ? brouterProfiles.map((p) => ({ value: p.name, label: p.name }))
-      : BROUTER_PROFILES_FALLBACK.map((p) => ({ value: p.value, label: t(p.labelKey) }))
+      ? brouterProfiles.map(p => ({ value: p.name, label: p.name }))
+      : BROUTER_PROFILES_FALLBACK.map(p => ({ value: p.value, label: t(p.labelKey) }))
 
   // Current BadRouter profile entry from API (for defaults reset and delete)
-  const currentBadRouterEntry = badRouterProfiles.find((p) => p.name === profileConfig?.profile)
+  const currentBadRouterEntry = badRouterProfiles.find(p => p.name === profileConfig?.profile)
 
   // Mutations
   const createMutation = useMutation({
@@ -366,7 +376,7 @@ export default function RoutePlannerPanel({
     if (!badRouterAvailable) return
     if (!profileConfig) return
     const profileName = profileConfig.profile ?? 'hiking'
-    const entry = badRouterProfiles.find((p) => p.name === profileName && p.source === 'system')
+    const entry = badRouterProfiles.find(p => p.name === profileName && p.source === 'system')
     if (entry?.config) {
       const apiConfig = entry.config as Partial<ProfileConfig>
       onProfileChange({ profile: profileName, ...apiConfig } as ProfileConfig)
@@ -462,8 +472,8 @@ export default function RoutePlannerPanel({
     const fileArr = Array.from(files)
     try {
       const res = await importProfiles(fileArr)
-      const failed = res.results.filter((r) => !r.success)
-      const succeeded = res.results.filter((r) => r.success)
+      const failed = res.results.filter(r => !r.success)
+      const succeeded = res.results.filter(r => r.success)
       if (succeeded.length > 0) {
         void queryClient.invalidateQueries({ queryKey: ['routing-profiles'] })
         addToast({
@@ -475,7 +485,7 @@ export default function RoutePlannerPanel({
         addToast({
           type: 'error',
           title: t('routePlanner.panel.profilesNotImported', { count: failed.length }),
-          message: failed.map((f) => `${f.name}: ${f.error ?? t('auth.errors.unknown_error')}`).join('\n'),
+          message: failed.map(f => `${f.name}: ${f.error ?? t('auth.errors.unknown_error')}`).join('\n'),
           duration: 0,
         })
       }
@@ -542,13 +552,13 @@ export default function RoutePlannerPanel({
     }
   }, [waypoints.length, onClearRoute, addToast, t])
 
-  const anyElevationEstimated = segments.some((s) => s.elevation_estimated === true)
+  const anyElevationEstimated = segments.some(s => s.elevation_estimated === true)
 
   // Find the segment between waypoint[i] and waypoint[i+1]
   function segmentAfterWaypoint(waypoint: RouteWaypoint, index: number): RouteSegment | undefined {
     if (index >= waypoints.length - 1) return undefined
     const nextWaypoint = waypoints[index + 1]
-    return segments.find((s) => s.from_waypoint === waypoint.id && s.to_waypoint === nextWaypoint.id)
+    return segments.find(s => s.from_waypoint === waypoint.id && s.to_waypoint === nextWaypoint.id)
   }
 
   return (
@@ -566,7 +576,9 @@ export default function RoutePlannerPanel({
               />
             </svg>
             <span className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-              {editingRoute ? t('routePlanner.panel.editingRoute', { name: editingRoute.name }) : t('routePlanner.panel.planRoute')}
+              {editingRoute
+                ? t('routePlanner.panel.editingRoute', { name: editingRoute.name })
+                : t('routePlanner.panel.planRoute')}
             </span>
           </div>
           <button
@@ -619,7 +631,7 @@ export default function RoutePlannerPanel({
                 accept=".json,application/json"
                 multiple
                 className="hidden"
-                onChange={(e) => {
+                onChange={e => {
                   void handleImportFiles(e.target.files)
                   e.target.value = ''
                 }}
@@ -680,7 +692,9 @@ export default function RoutePlannerPanel({
                       {t('routePlanner.panel.importProfileAction')}
                     </DropdownMenuItem>
                     {currentBadRouterEntry && (
-                      <DropdownMenuItem onClick={() => void handleExportProfile(currentBadRouterEntry.id, currentBadRouterEntry.name)}>
+                      <DropdownMenuItem
+                        onClick={() => void handleExportProfile(currentBadRouterEntry.id, currentBadRouterEntry.name)}
+                      >
                         <svg className="w-3.5 h-3.5 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
                           <path
                             fillRule="evenodd"
@@ -696,13 +710,15 @@ export default function RoutePlannerPanel({
               </div>
 
               {/* BadRouter: user/filesystem profiles list (editable entries) */}
-              {badRouterProfiles.filter((p) => p.editable || p.source === 'filesystem').length > 0 && (
+              {badRouterProfiles.filter(p => p.editable || p.source === 'filesystem').length > 0 && (
                 <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800">
-                  <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide mb-1.5">{t('routePlanner.panel.customProfiles')}</div>
+                  <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide mb-1.5">
+                    {t('routePlanner.panel.customProfiles')}
+                  </div>
                   <div className="space-y-1">
                     {badRouterProfiles
-                      .filter((p) => p.editable || p.source === 'filesystem')
-                      .map((p) => (
+                      .filter(p => p.editable || p.source === 'filesystem')
+                      .map(p => (
                         <div key={p.id} className="flex items-center gap-1.5">
                           <button
                             onClick={() => {
@@ -710,7 +726,7 @@ export default function RoutePlannerPanel({
                             }}
                             className={`flex-1 text-left px-2 py-1 rounded text-xs transition-colors cursor-pointer truncate ${
                               profileConfig?.profile === p.base_profile &&
-                              !badRouterProfiles.find((s) => s.source === 'system' && s.name === profileConfig?.profile)
+                              !badRouterProfiles.find(s => s.source === 'system' && s.name === profileConfig?.profile)
                                 ? 'bg-accent-DEFAULT/10 text-accent-DEFAULT font-medium'
                                 : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
                             }`}
@@ -789,14 +805,16 @@ export default function RoutePlannerPanel({
               {/* Save-as dialog (inline, below profile tabs) */}
               {showSaveDialog && (
                 <div className="px-3 py-2.5 border-b border-neutral-100 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50">
-                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-1.5">{t('routePlanner.panel.saveProfileTitle')}</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-1.5">
+                    {t('routePlanner.panel.saveProfileTitle')}
+                  </div>
                   <div className="flex gap-1.5">
                     <input
                       type="text"
                       placeholder={t('routePlanner.panel.profileNamePlaceholder')}
                       value={saveProfileName}
-                      onChange={(e) => setSaveProfileName(e.target.value)}
-                      onKeyDown={(e) => {
+                      onChange={e => setSaveProfileName(e.target.value)}
+                      onKeyDown={e => {
                         if (e.key === 'Enter') handleSaveProfile()
                         else if (e.key === 'Escape') setShowSaveDialog(false)
                       }}
@@ -824,7 +842,9 @@ export default function RoutePlannerPanel({
                 <div className="px-3 py-2 border-t border-neutral-100 dark:border-neutral-800">
                   <div className="space-y-1">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs text-neutral-700 dark:text-neutral-300">{t('routePlanner.panel.offroadThreshold')}</span>
+                      <span className="text-xs text-neutral-700 dark:text-neutral-300">
+                        {t('routePlanner.panel.offroadThreshold')}
+                      </span>
                       <span className="text-xs font-mono text-neutral-500 dark:text-neutral-400 tabular-nums">
                         {formatDistanceCompact(profileConfig.snap_threshold_m ?? 100)}
                       </span>
@@ -835,7 +855,7 @@ export default function RoutePlannerPanel({
                       max={500}
                       step={10}
                       value={profileConfig.snap_threshold_m ?? 100}
-                      onChange={(e) =>
+                      onChange={e =>
                         onProfileChange({
                           ...profileConfig,
                           snap_threshold_m: parseInt(e.target.value, 10),
@@ -852,13 +872,15 @@ export default function RoutePlannerPanel({
             </>
           ) : (
             <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800">
-              <label className="block text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide mb-1">{t('routePlanner.panel.profile')}</label>
+              <label className="block text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide mb-1">
+                {t('routePlanner.panel.profile')}
+              </label>
               <select
                 value={brouterProfile}
-                onChange={(e) => onBrouterProfileChange(e.target.value)}
+                onChange={e => onBrouterProfileChange(e.target.value)}
                 className="w-full text-xs rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT cursor-pointer"
               >
-                {brouterOptions.map((p) => (
+                {brouterOptions.map(p => (
                   <option key={p.value} value={p.value}>
                     {p.label}
                   </option>
@@ -901,7 +923,9 @@ export default function RoutePlannerPanel({
           {/* No-route inline dialog */}
           {calculationError === 'no_route' && (
             <div className="mx-3 mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-3 py-2.5">
-              <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">{t('routePlanner.panel.noRouteFound')}</p>
+              <p className="text-xs text-amber-800 dark:text-amber-300 font-medium mb-2">
+                {t('routePlanner.panel.noRouteFound')}
+              </p>
               <p className="text-[10px] text-amber-600 dark:text-amber-400 mb-2.5">
                 {t('routePlanner.panel.noRouteDescription')}
               </p>
@@ -935,25 +959,39 @@ export default function RoutePlannerPanel({
           {hasRoute && (
             <div className="mx-3 mt-2 mb-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/60 px-3 py-2 grid grid-cols-2 gap-x-4 gap-y-1">
               <div>
-                <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide">{t('routePlanner.panel.distance')}</div>
-                <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">{formatDistance(totalDistanceM)}</div>
+                <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide">
+                  {t('routePlanner.panel.distance')}
+                </div>
+                <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
+                  {formatDistance(totalDistanceM)}
+                </div>
               </div>
               <div>
-                <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide">{t('routePlanner.panel.estimatedTime')}</div>
+                <div className="text-[10px] text-neutral-400 dark:text-neutral-500 uppercase tracking-wide">
+                  {t('routePlanner.panel.estimatedTime')}
+                </div>
                 <div className="text-sm font-semibold text-neutral-800 dark:text-neutral-100">
                   {estimatedTimeMin != null ? fmtDurationMin(estimatedTimeMin) : '—'}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-green-600 dark:text-green-500 uppercase tracking-wide">{t('routePlanner.panel.ascent')}</div>
+                <div className="text-[10px] text-green-600 dark:text-green-500 uppercase tracking-wide">
+                  {t('routePlanner.panel.ascent')}
+                </div>
                 <div className="text-sm font-semibold text-green-700 dark:text-green-400">
-                  {totalElevationGain > 0 ? `↑ ${anyElevationEstimated ? '~' : ''}${formatElevation(totalElevationGain)}` : '—'}
+                  {totalElevationGain > 0
+                    ? `↑ ${anyElevationEstimated ? '~' : ''}${formatElevation(totalElevationGain)}`
+                    : '—'}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-red-500 dark:text-red-400 uppercase tracking-wide">{t('routePlanner.panel.descent')}</div>
+                <div className="text-[10px] text-red-500 dark:text-red-400 uppercase tracking-wide">
+                  {t('routePlanner.panel.descent')}
+                </div>
                 <div className="text-sm font-semibold text-red-600 dark:text-red-400">
-                  {totalElevationLoss > 0 ? `↓ ${anyElevationEstimated ? '~' : ''}${formatElevation(totalElevationLoss)}` : '—'}
+                  {totalElevationLoss > 0
+                    ? `↓ ${anyElevationEstimated ? '~' : ''}${formatElevation(totalElevationLoss)}`
+                    : '—'}
                 </div>
               </div>
             </div>
@@ -976,7 +1014,9 @@ export default function RoutePlannerPanel({
                   }`}
                 />
               </button>
-              <span className="text-xs text-neutral-600 dark:text-neutral-400">{t('routePlanner.panel.showHeatmap')}</span>
+              <span className="text-xs text-neutral-600 dark:text-neutral-400">
+                {t('routePlanner.panel.showHeatmap')}
+              </span>
             </label>
           </div>
 
@@ -1010,7 +1050,11 @@ export default function RoutePlannerPanel({
                   <>
                     <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                      />
                     </svg>
                     {t('routePlanner.panel.saving')}
                   </>
@@ -1020,7 +1064,9 @@ export default function RoutePlannerPanel({
                       <path d="M3.75 3A1.75 1.75 0 002 4.75v10.5c0 .966.784 1.75 1.75 1.75h12.5A1.75 1.75 0 0018 15.25v-8.5A1.75 1.75 0 0016.25 5H15V3.75A1.75 1.75 0 0013.25 2h-3.5A1.75 1.75 0 008 3.75V5H4.75A1.75 1.75 0 003.75 3H3.75zm4.75.75A.25.25 0 018.75 4h2.5a.25.25 0 01.25.25V5h-3.5V3.75zm3.25 7.5a.75.75 0 01-.75.75H9.75a.75.75 0 010-1.5H11v-1.25a.75.75 0 011.5 0v1.5z" />
                     </svg>
                     {editingRoute ? t('routePlanner.panel.update') : t('routePlanner.panel.save')}
-                    {lazyFillPendingSave && <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0" aria-hidden="true" />}
+                    {lazyFillPendingSave && (
+                      <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0" aria-hidden="true" />
+                    )}
                   </>
                 )}
               </button>

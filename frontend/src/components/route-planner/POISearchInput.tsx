@@ -66,11 +66,7 @@ interface Props {
 
 // ── Component ────────────────────────────────────────────────────────────────
 
-export default function POISearchInput({
-  onSelect,
-  placeholder,
-  className = '',
-}: Props) {
+export default function POISearchInput({ onSelect, placeholder, className = '' }: Props) {
   const { t } = useTranslation()
   const { formatElevation } = useUnitFormatters()
   const [query, setQuery] = useState('')
@@ -87,28 +83,25 @@ export default function POISearchInput({
 
   // ── Debounced search ───────────────────────────────────────────────────────
 
-  const runSearch = useCallback(
-    async (q: string, filter: TypeFilter) => {
-      const trimmed = q.trim()
-      if (trimmed.length < 2) {
-        setResults([])
-        setIsOpen(false)
-        return
-      }
-      setIsLoading(true)
-      try {
-        const data = await searchPOIs(trimmed, TYPE_FILTER_API[filter], 12)
-        setResults(data)
-        setIsOpen(true)
-        setActiveIndex(-1)
-      } catch {
-        setResults([])
-      } finally {
-        setIsLoading(false)
-      }
-    },
-    [],
-  )
+  const runSearch = useCallback(async (q: string, filter: TypeFilter) => {
+    const trimmed = q.trim()
+    if (trimmed.length < 2) {
+      setResults([])
+      setIsOpen(false)
+      return
+    }
+    setIsLoading(true)
+    try {
+      const data = await searchPOIs(trimmed, TYPE_FILTER_API[filter], 12)
+      setResults(data)
+      setIsOpen(true)
+      setActiveIndex(-1)
+    } catch {
+      setResults([])
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
 
   const scheduleSearch = useCallback(
     (q: string, filter: TypeFilter) => {
@@ -127,9 +120,12 @@ export default function POISearchInput({
   }, [typeFilter])
 
   // Cleanup debounce on unmount
-  useEffect(() => () => {
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-  }, [])
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current)
+    },
+    [],
+  )
 
   // ── Click-outside to close ─────────────────────────────────────────────────
 
@@ -151,10 +147,10 @@ export default function POISearchInput({
 
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIndex((i) => Math.min(i + 1, results.length - 1))
+      setActiveIndex(i => Math.min(i + 1, results.length - 1))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActiveIndex((i) => Math.max(i - 1, -1))
+      setActiveIndex(i => Math.max(i - 1, -1))
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (activeIndex >= 0 && activeIndex < results.length) {
@@ -203,9 +199,7 @@ export default function POISearchInput({
   const showEmpty = isOpen && !isLoading && results.length === 0 && query.trim().length >= 2
   const effectivePlaceholder = placeholder ?? t('routePlanner.poiSearch.placeholder')
   const poiTypeLabel = (type: string) =>
-    KNOWN_POI_TYPES.has(type)
-      ? t(`routePlanner.poiSearch.types.${type}`)
-      : t('routePlanner.poiSearch.types.unknown')
+    KNOWN_POI_TYPES.has(type) ? t(`routePlanner.poiSearch.types.${type}`) : t('routePlanner.poiSearch.types.unknown')
 
   return (
     <div ref={containerRef} className={`relative ${className}`}>
@@ -217,13 +211,7 @@ export default function POISearchInput({
           aria-hidden="true"
         >
           {isLoading ? (
-            <svg
-              className="animate-spin w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
+            <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
               <circle className="opacity-25" cx={12} cy={12} r={10} />
               <path className="opacity-75" d="M4 12a8 8 0 018-8" />
             </svg>
@@ -247,7 +235,7 @@ export default function POISearchInput({
           aria-autocomplete="list"
           aria-activedescendant={activeIndex >= 0 ? `poi-result-${activeIndex}` : undefined}
           role="combobox"
-          onChange={(e) => {
+          onChange={e => {
             const val = e.target.value
             setQuery(val)
             scheduleSearch(val, typeFilter)
@@ -277,7 +265,7 @@ export default function POISearchInput({
 
       {/* Type filter tabs */}
       <div className="flex gap-1 mt-1.5">
-        {TYPE_FILTERS.map((f) => (
+        {TYPE_FILTERS.map(f => (
           <button
             key={f}
             type="button"
@@ -338,9 +326,7 @@ export default function POISearchInput({
                       {poi.name}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <span className="text-xs text-neutral-400 dark:text-neutral-500">
-                        {poiTypeLabel(poi.type)}
-                      </span>
+                      <span className="text-xs text-neutral-400 dark:text-neutral-500">{poiTypeLabel(poi.type)}</span>
                       {poi.ele !== undefined && poi.ele !== null && (
                         <>
                           <span className="text-neutral-300 dark:text-neutral-700 text-xs">·</span>

@@ -18,29 +18,122 @@ vi.mock('@/api/systemStatus', () => ({
     generated_at: '2026-05-17T10:00:00Z',
     overall: 'degraded',
     build: {
-      api: { service: 'api', git_commit: 'abc123456789', commit_time: '2026-05-17T09:58:00Z', build_time: '2026-05-17T10:00:00Z', config_version: '2' },
-      ml: { service: 'ml', git_commit: 'ml123', commit_time: '2026-05-17T09:57:00Z', build_time: '2026-05-17T10:02:00Z' },
+      api: {
+        service: 'api',
+        git_commit: 'abc123456789',
+        commit_time: '2026-05-17T09:58:00Z',
+        build_time: '2026-05-17T10:00:00Z',
+        config_version: '2',
+      },
+      ml: {
+        service: 'ml',
+        git_commit: 'ml123',
+        commit_time: '2026-05-17T09:57:00Z',
+        build_time: '2026-05-17T10:02:00Z',
+      },
     },
     components: {
-      db: { key: 'db', label: 'Database', state: 'degraded', reason_code: 'migration_dirty', checked_at: '2026-05-17T10:00:00Z' },
-      timescale_compression: { key: 'timescale_compression', label: 'TimescaleDB compression', state: 'ok', checked_at: '2026-05-17T10:00:00Z' },
+      db: {
+        key: 'db',
+        label: 'Database',
+        state: 'degraded',
+        reason_code: 'migration_dirty',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      timescale_compression: {
+        key: 'timescale_compression',
+        label: 'TimescaleDB compression',
+        state: 'ok',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
       storage: { key: 'storage', label: 'Storage', state: 'ok', checked_at: '2026-05-17T10:00:00Z' },
-      jobs: { key: 'jobs', label: 'Jobs', state: 'ok', reason_code: 'future_scheduler_state', checked_at: '2026-05-17T10:00:00Z' },
-      gdpr_artifacts: { key: 'gdpr_artifacts', label: 'GDPR artifacts', state: 'ok', checked_at: '2026-05-17T10:00:00Z' },
+      jobs: {
+        key: 'jobs',
+        label: 'Jobs',
+        state: 'ok',
+        reason_code: 'future_scheduler_state',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      gdpr_artifacts: {
+        key: 'gdpr_artifacts',
+        label: 'GDPR artifacts',
+        state: 'ok',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
       api: { key: 'api', label: 'API', state: 'ok', checked_at: '2026-05-17T10:00:00Z' },
-      ml: { key: 'ml', label: 'ML service', state: 'disabled', reason_code: 'ml_disabled', checked_at: '2026-05-17T10:00:00Z' },
-      nats: { key: 'nats', label: 'NATS / JetStream', state: 'unknown', reason_code: 'jetstream_introspection_unavailable', checked_at: '2026-05-17T10:00:00Z' },
+      ml: {
+        key: 'ml',
+        label: 'ML service',
+        state: 'disabled',
+        reason_code: 'ml_disabled',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      nats: {
+        key: 'nats',
+        label: 'NATS / JetStream',
+        state: 'unknown',
+        reason_code: 'jetstream_introspection_unavailable',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
       brouter: { key: 'brouter', label: 'BRouter', state: 'ok', checked_at: '2026-05-17T10:00:00Z' },
-      badrouter: { key: 'badrouter', label: 'Skadia routing graph', state: 'missing_artifacts', reason_code: 'routing_tiles_missing', checked_at: '2026-05-17T10:00:00Z' },
-      osm: { key: 'osm', label: 'OSM geodata', state: 'missing_artifacts', reason_code: 'missing_artifacts', checked_at: '2026-05-17T10:00:00Z' },
-      dem: { key: 'dem', label: 'DEM', state: 'missing_artifacts', reason_code: 'dem_tiles_missing', checked_at: '2026-05-17T10:00:00Z' },
-      coverage: { key: 'coverage', label: 'Coverage', state: 'missing_artifacts', reason_code: 'coverage_missing', checked_at: '2026-05-17T10:00:00Z' },
-      tiles: { key: 'tiles', label: 'Map tiles', state: 'missing_artifacts', reason_code: 'pmtiles_missing', checked_at: '2026-05-17T10:00:00Z' },
+      badrouter: {
+        key: 'badrouter',
+        label: 'Skadia routing graph',
+        state: 'missing_artifacts',
+        reason_code: 'routing_tiles_missing',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      osm: {
+        key: 'osm',
+        label: 'OSM geodata',
+        state: 'missing_artifacts',
+        reason_code: 'missing_artifacts',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      dem: {
+        key: 'dem',
+        label: 'DEM',
+        state: 'missing_artifacts',
+        reason_code: 'dem_tiles_missing',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      coverage: {
+        key: 'coverage',
+        label: 'Coverage',
+        state: 'missing_artifacts',
+        reason_code: 'coverage_missing',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      tiles: {
+        key: 'tiles',
+        label: 'Map tiles',
+        state: 'missing_artifacts',
+        reason_code: 'pmtiles_missing',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
     },
     feature_matrix: {
-      routing: { key: 'routing', label: 'routing', state: 'degraded', reason_code: 'missing_artifacts', checked_at: '2026-05-17T10:00:00Z' },
-      document_ml: { key: 'document_ml', label: 'document_ml', state: 'disabled', reason_code: 'storage_unavailable', checked_at: '2026-05-17T10:00:00Z' },
-      future_pipeline: { key: 'future_pipeline', label: 'future_pipeline', state: 'degraded', reason_code: 'future_pipeline_reason', checked_at: '2026-05-17T10:00:00Z' },
+      routing: {
+        key: 'routing',
+        label: 'routing',
+        state: 'degraded',
+        reason_code: 'missing_artifacts',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      document_ml: {
+        key: 'document_ml',
+        label: 'document_ml',
+        state: 'disabled',
+        reason_code: 'storage_unavailable',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
+      future_pipeline: {
+        key: 'future_pipeline',
+        label: 'future_pipeline',
+        state: 'degraded',
+        reason_code: 'future_pipeline_reason',
+        checked_at: '2026-05-17T10:00:00Z',
+      },
     },
   })),
   downloadSystemStatusExport: mocks.downloadSystemStatusExport,
@@ -60,7 +153,7 @@ vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast }),
 }))
 
-vi.mock('@/lib/utils', async (importOriginal) => ({
+vi.mock('@/lib/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
   triggerBlobDownload: mocks.triggerBlobDownload,
 }))
@@ -105,9 +198,11 @@ describe('AdminSystemStatusTab', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Diagnose exportieren' }))
 
-    expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'error',
-      title: 'Diagnose-Export fehlgeschlagen',
-    }))
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        title: 'Diagnose-Export fehlgeschlagen',
+      }),
+    )
   })
 })

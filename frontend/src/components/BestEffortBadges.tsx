@@ -14,9 +14,21 @@ import { formatPower } from '@/lib/units'
 // ── Rank badge styling ────────────────────────────────────────────────────────
 
 const RANK_STYLES: Record<number, { bg: string; text: string; border: string }> = {
-  1: { bg: 'bg-yellow-50 dark:bg-yellow-950/40', text: 'text-yellow-700 dark:text-yellow-400', border: 'border-yellow-300 dark:border-yellow-700' },
-  2: { bg: 'bg-neutral-100 dark:bg-neutral-800', text: 'text-neutral-600 dark:text-neutral-300', border: 'border-neutral-300 dark:border-neutral-600' },
-  3: { bg: 'bg-orange-50 dark:bg-orange-950/40', text: 'text-orange-700 dark:text-orange-500', border: 'border-orange-300 dark:border-orange-700' },
+  1: {
+    bg: 'bg-yellow-50 dark:bg-yellow-950/40',
+    text: 'text-yellow-700 dark:text-yellow-400',
+    border: 'border-yellow-300 dark:border-yellow-700',
+  },
+  2: {
+    bg: 'bg-neutral-100 dark:bg-neutral-800',
+    text: 'text-neutral-600 dark:text-neutral-300',
+    border: 'border-neutral-300 dark:border-neutral-600',
+  },
+  3: {
+    bg: 'bg-orange-50 dark:bg-orange-950/40',
+    text: 'text-orange-700 dark:text-orange-500',
+    border: 'border-orange-300 dark:border-orange-700',
+  },
 }
 
 // Gold / Silver / Bronze dot colors (inline for precision)
@@ -43,13 +55,13 @@ interface PercentileBadgeProps {
 function PercentileBadge({ percentile, category }: PercentileBadgeProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
-  if (percentile == null || percentile < 0.50) return null
+  if (percentile == null || percentile < 0.5) return null
 
   const topPct = Math.round((1 - percentile) * 100)
   const label = categoryLabel(category, language)
   const tooltip = t('activityOperations.bestEfforts.percentileTooltip', { pct: topPct, label })
 
-  if (percentile >= 0.90) {
+  if (percentile >= 0.9) {
     return (
       <span
         className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
@@ -95,7 +107,12 @@ function EffortBadge({ effort, activityId, onExcluded }: EffortBadgeProps) {
   const dotColor = RANK_DOT[rank] ?? RANK_DOT[3]
   const effortCategoryLabel = categoryLabel(effort.category, language)
   const effortRankLabel = rankLabel(effort.rank, t)
-  const effortValueLabel = formatBestEffortValue(effort.category, effort.elapsed_time_s, effort.value_numeric, unitFormatters.options)
+  const effortValueLabel = formatBestEffortValue(
+    effort.category,
+    effort.elapsed_time_s,
+    effort.value_numeric,
+    unitFormatters.options,
+  )
 
   const excludeMut = useMutation({
     mutationFn: () => addExclusion(activityId, effort.category),
@@ -110,7 +127,11 @@ function EffortBadge({ effort, activityId, onExcluded }: EffortBadgeProps) {
       onExcluded()
     },
     onError: () => {
-      addToast({ type: 'error', title: t('activityOperations.bestEfforts.toasts.excludeFailed'), message: t('common.retry') })
+      addToast({
+        type: 'error',
+        title: t('activityOperations.bestEfforts.toasts.excludeFailed'),
+        message: t('common.retry'),
+      })
     },
   })
 
@@ -171,7 +192,11 @@ function NearMissBadge({ miss }: { miss: NearMiss }) {
       title={t('activityOperations.bestEfforts.nearMissTitle', { diff: diffText, label })}
     >
       <svg className="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+        />
       </svg>
       {t('activityOperations.bestEfforts.nearMissLabel', { diff: diffText, label })}
     </span>

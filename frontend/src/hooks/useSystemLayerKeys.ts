@@ -19,6 +19,6 @@ export function useSystemLayerKeys(): {
   return {
     isLoading,
     keys: data ?? [],
-    byKey: Object.fromEntries((data ?? []).map((d) => [d.key, d])),
+    byKey: Object.fromEntries((data ?? []).map(d => [d.key, d])),
   }
 }
