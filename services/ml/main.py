@@ -25,10 +25,12 @@ from nats_consumer import get_metrics, start_consumers
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
 
 _log_handler = logging.StreamHandler()
-_log_handler.setFormatter(JsonFormatter(
-    fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
-    rename_fields={"asctime": "timestamp", "levelname": "level", "name": "logger"},
-))
+_log_handler.setFormatter(
+    JsonFormatter(
+        fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
+        rename_fields={"asctime": "timestamp", "levelname": "level", "name": "logger"},
+    )
+)
 logging.basicConfig(level=getattr(logging, log_level, logging.INFO), handlers=[_log_handler], force=True)
 logger = logging.getLogger(__name__)
 
@@ -99,6 +101,7 @@ app = FastAPI(title="Skadia ML Service", lifespan=lifespan)
 # FastAPI resolves routes in registration order; keeping probes first ensures no
 # sub-router can ever shadow /livez, /readyz or /health even if someone later
 # drops the prefix from api/health.py (which currently uses prefix="/ml").
+
 
 @app.get("/livez")
 async def livez():

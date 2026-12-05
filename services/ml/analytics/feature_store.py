@@ -3,6 +3,7 @@
 Extracts ~65 statistical/spectral/fractal features from activity_streams.
 Writes to user_daily_features with feature_key prefix 'tsfel.'.
 """
+
 import json
 import logging
 from datetime import date
@@ -59,9 +60,7 @@ async def compute_activity_features(
     df = pd.DataFrame(data)
 
     try:
-        features = tsfel.time_series_features_extractor(
-            TSFEL_CONFIG, df, fs=1, verbose=0
-        )
+        features = tsfel.time_series_features_extractor(TSFEL_CONFIG, df, fs=1, verbose=0)
         feature_dict = features.iloc[0].to_dict()
     except Exception as e:
         logger.warning("TSFEL failed for activity %s: %s", activity_id, e)
@@ -81,7 +80,11 @@ async def compute_activity_features(
                     ON CONFLICT (user_id, date, feature_key, activity_id)
                     DO UPDATE SET value_num = $5, computed_at = NOW()
                     """,
-                    user_id, activity_date, activity_id, f"tsfel.{clean_key}", float(value),
+                    user_id,
+                    activity_date,
+                    activity_id,
+                    f"tsfel.{clean_key}",
+                    float(value),
                 )
 
         # Also store as compact blob
@@ -92,7 +95,10 @@ async def compute_activity_features(
             ON CONFLICT (user_id, date, feature_key, activity_id)
             DO UPDATE SET value_json = $4::jsonb, computed_at = NOW()
             """,
-            user_id, activity_date, activity_id, json.dumps(clean_features),
+            user_id,
+            activity_date,
+            activity_id,
+            json.dumps(clean_features),
         )
 
     return clean_features

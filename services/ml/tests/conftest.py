@@ -8,6 +8,7 @@ inside tests).
 Concurrency tests need two real connections that both see committed rows;
 they use `concurrent_pool` and clean up explicitly.
 """
+
 from __future__ import annotations
 
 import os
@@ -60,6 +61,7 @@ async def seed_user(conn) -> str:
         INSERT INTO users (id, username, units, locale)
         VALUES ($1::uuid, $2, 'metric', 'de')
         """,
-        uid, f"test_{uid[:8]}",
+        uid,
+        f"test_{uid[:8]}",
     )
     return uid

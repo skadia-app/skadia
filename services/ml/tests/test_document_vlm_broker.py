@@ -613,12 +613,15 @@ async def test_download_user_file_rejects_s3_size_before_download(monkeypatch):
 
     monkeypatch.setattr(document_vlm, "download_s3_doc", fake_s3)
 
-    assert await document_vlm.download_user_file(
-        "s3",
-        "documents/synthetic-large-document",
-        "document",
-        size_bytes=document_vlm.MAX_DOCUMENT_DOWNLOAD_BYTES + 1,
-    ) is None
+    assert (
+        await document_vlm.download_user_file(
+            "s3",
+            "documents/synthetic-large-document",
+            "document",
+            size_bytes=document_vlm.MAX_DOCUMENT_DOWNLOAD_BYTES + 1,
+        )
+        is None
+    )
 
 
 @pytest.mark.asyncio

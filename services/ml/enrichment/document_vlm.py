@@ -4,6 +4,7 @@ Ablauf:
 1. Kanonischen Dokumentinhalt erzeugen: guter Text -> Markdown, PDF/Bild -> seitenweise Vision-Markdown.
 2. Gear-Extraktion nutzt diesen begrenzten Inhalt oder faellt auf alte Bild/Text-Wege zurueck.
 """
+
 import asyncio
 import base64
 import json
@@ -37,6 +38,7 @@ DOCUMENT_VISION_TIMEOUT_SECONDS = float(os.getenv("ML_DOCUMENT_VISION_TIMEOUT_SE
 
 class RetryableDocumentError(RuntimeError):
     """Raised for transient document-processing failures that should be redelivered."""
+
 
 EXTRACTION_PROMPT = """Du bist ein Assistent zum Extrahieren von Produktinformationen aus Rechnungen.
 Extrahiere alle Produkte aus dem Text und gib das Ergebnis als JSON zurueck.
@@ -152,7 +154,9 @@ def _s3_bucket_for_file_type(file_type: str) -> str:
     return user_file_storage.s3_bucket_for_file_type(file_type)
 
 
-async def download_user_file(storage_backend: str, storage_path: str, file_type: str, size_bytes: int | None = None) -> bytes | None:
+async def download_user_file(
+    storage_backend: str, storage_path: str, file_type: str, size_bytes: int | None = None
+) -> bytes | None:
     """Load bytes for a user_files row without relying on legacy event S3 fields."""
     if size_bytes is not None and size_bytes > MAX_DOCUMENT_DOWNLOAD_BYTES:
         logger.warning("document metadata exceeds %d bytes: %s", MAX_DOCUMENT_DOWNLOAD_BYTES, storage_path)
@@ -269,14 +273,11 @@ async def extract_from_image(
                     "content": [
                         {
                             "type": "text",
-                            "text": prompt
-                            + "\n\nExtrahiere aus diesem Rechnungsbild:",
+                            "text": prompt + "\n\nExtrahiere aus diesem Rechnungsbild:",
                         },
                         {
                             "type": "image_url",
-                            "image_url": {
-                                "url": f"data:{content_type};base64,{b64}"
-                            },
+                            "image_url": {"url": f"data:{content_type};base64,{b64}"},
                         },
                     ],
                 }

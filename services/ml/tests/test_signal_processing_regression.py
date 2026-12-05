@@ -4,6 +4,7 @@ Guards against silent metric drift or API breakage across neurokit2, tsfel,
 numpy, scipy, and pandas upgrades. In CI (``CI=true``) missing dependencies
 fail loudly rather than skipping.
 """
+
 from __future__ import annotations
 
 import json

@@ -7,6 +7,7 @@ Covers:
 - Pref-race → publisher.publish_analytics_invalidate is invoked.
 - _BoundedSemaphoreMap: LRU-Cap, TTL eviction, acquired-semaphore safety.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -51,7 +52,9 @@ except ImportError:
     for _sk in ("sklearn", "sklearn.cluster", "sklearn.preprocessing", "sklearn.metrics"):
         sys.modules[_sk] = types.ModuleType(_sk)
     sys.modules["sklearn.cluster"].KMeans = type("KMeans", (), {"__init__": lambda s, *a, **kw: None})
-    sys.modules["sklearn.preprocessing"].StandardScaler = type("StandardScaler", (), {"__init__": lambda s, *a, **kw: None})
+    sys.modules["sklearn.preprocessing"].StandardScaler = type(
+        "StandardScaler", (), {"__init__": lambda s, *a, **kw: None}
+    )
     sys.modules["sklearn.metrics"].silhouette_score = lambda *a, **kw: 0.0
 
 try:
@@ -59,12 +62,13 @@ try:
 except ImportError:
     _rpt_mod = types.ModuleType("ruptures")
     _rpt_mod.Pelt = type(
-        "Pelt", (),
+        "Pelt",
+        (),
         {
             "__init__": lambda s, *a, **kw: None,
             "fit": lambda s, *a, **kw: s,
             "predict": lambda s, *a, **kw: [],
-        }
+        },
     )
     sys.modules["ruptures"] = _rpt_mod
 
@@ -200,14 +204,8 @@ def test_s3_bucket_for_file_type_defaults_to_shadowfs_rules(monkeypatch):
 
 
 def test_document_timeout_envelopes_cover_bounded_page_work():
-    page_markdown_budget = (
-        nats_consumer.MAX_SCANNED_PDF_PAGES
-        * nats_consumer.DOCUMENT_PAGE_MARKDOWN_TIMEOUT_SECONDS
-    )
-    structured_budget = (
-        nats_consumer.MAX_SCANNED_PDF_PAGES
-        * nats_consumer.DOCUMENT_VISION_TIMEOUT_SECONDS
-    )
+    page_markdown_budget = nats_consumer.MAX_SCANNED_PDF_PAGES * nats_consumer.DOCUMENT_PAGE_MARKDOWN_TIMEOUT_SECONDS
+    structured_budget = nats_consumer.MAX_SCANNED_PDF_PAGES * nats_consumer.DOCUMENT_VISION_TIMEOUT_SECONDS
 
     assert nats_consumer.DOCUMENT_MARKDOWN_TIMEOUT_SECONDS > page_markdown_budget
     assert nats_consumer.DOCUMENT_PROCESS_TIMEOUT_SECONDS > structured_budget
@@ -298,7 +296,9 @@ async def test_process_photo_embed_loads_storage_metadata_from_file_id(monkeypat
 
     downloaded: list[tuple] = []
 
-    async def fake_download_user_file(storage_backend, storage_path, file_type, *, size_bytes=None, max_bytes=None, label="user_file"):
+    async def fake_download_user_file(
+        storage_backend, storage_path, file_type, *, size_bytes=None, max_bytes=None, label="user_file"
+    ):
         downloaded.append((storage_backend, storage_path, file_type, size_bytes, max_bytes, label))
         return b"fake-image"
 
@@ -996,7 +996,9 @@ async def _insert_hrv_night_history(conn, uid: str, n_days: int = 30):
                     $3)
             ON CONFLICT (user_id, ts) DO NOTHING
             """,
-            uid, i, rmssd,
+            uid,
+            i,
+            rmssd,
         )
 
 
@@ -1006,7 +1008,8 @@ async def _insert_hrv_today(conn, uid: str, rmssd: float = 60.0):
         INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
         VALUES ($1::uuid, NOW() - INTERVAL '2 hours', $2, 'garmin_fit')
         """,
-        uid, rmssd,
+        uid,
+        rmssd,
     )
 
 
@@ -1022,7 +1025,9 @@ async def _insert_sleep(conn, uid: str, score: int = 82):
                 NOW() - INTERVAL '2 hours',
                 $2, $2, $2, $3, 'garmin_fit')
         """,
-        uid, 7 * 3600 // 3, score,
+        uid,
+        7 * 3600 // 3,
+        score,
     )
 
 
@@ -1034,7 +1039,8 @@ async def _insert_pref(conn, uid: str, pref: str = "skadia"):
         ON CONFLICT (user_id) DO UPDATE
             SET preferred_source = EXCLUDED.preferred_source, updated_at = NOW()
         """,
-        uid, pref,
+        uid,
+        pref,
     )
 
 
@@ -1214,9 +1220,7 @@ def test_bounded_semaphore_map_ttl_eviction():
     # A fresh Semaphore has _value == initial_value (2).
     assert sem_a_second._value == 2
     # The two objects must be different instances (eviction happened).
-    assert sem_a_second is not sem_a_first, (
-        "Expected a new Semaphore after TTL eviction, got the same object"
-    )
+    assert sem_a_second is not sem_a_first, "Expected a new Semaphore after TTL eviction, got the same object"
 
 
 def test_bounded_semaphore_map_acquired_never_evicted():
@@ -1271,10 +1275,9 @@ def test_bounded_semaphore_map_logs_warning_above_double_cap(caplog):
     with caplog.at_level(logging.WARNING, logger="nats_consumer"):
         sm._maybe_evict(time.monotonic())
 
-    assert any(
-        "2x cap" in record.message or "above 2x cap" in record.message
-        for record in caplog.records
-    ), f"Expected 2x-cap warning, got: {[r.message for r in caplog.records]}"
+    assert any("2x cap" in record.message or "above 2x cap" in record.message for record in caplog.records), (
+        f"Expected 2x-cap warning, got: {[r.message for r in caplog.records]}"
+    )
 
 
 @pytest.mark.asyncio

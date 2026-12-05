@@ -9,9 +9,7 @@ _readonly_pool: asyncpg.Pool | None = None
 async def get_pool() -> asyncpg.Pool:
     global _pool
     if _pool is None:
-        _pool = await asyncpg.create_pool(
-            os.environ["DATABASE_URL"], min_size=2, max_size=10
-        )
+        _pool = await asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=2, max_size=10)
     return _pool
 
 
@@ -24,9 +22,8 @@ async def get_readonly_pool() -> asyncpg.Pool:
     global _readonly_pool
     if _readonly_pool is None:
         from config import READONLY_DATABASE_URL
-        _readonly_pool = await asyncpg.create_pool(
-            READONLY_DATABASE_URL, min_size=1, max_size=5
-        )
+
+        _readonly_pool = await asyncpg.create_pool(READONLY_DATABASE_URL, min_size=1, max_size=5)
     return _readonly_pool
 
 

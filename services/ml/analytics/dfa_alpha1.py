@@ -1,4 +1,5 @@
 """DFA alpha1 Berechnung aus R-R-Intervall-Streams."""
+
 import logging
 
 import numpy as np
@@ -25,9 +26,7 @@ def compute_dfa_alpha1(
         Leere Liste bei Fehler oder zu wenig Daten.
     """
     if not rr_intervals or len(rr_intervals) < _MIN_RR_COUNT:
-        logger.debug(
-            "compute_dfa_alpha1: insufficient RR data (%d intervals)", len(rr_intervals)
-        )
+        logger.debug("compute_dfa_alpha1: insufficient RR data (%d intervals)", len(rr_intervals))
         return []
 
     try:
@@ -99,7 +98,7 @@ def _dfa(rr: np.ndarray) -> float | None:
                 coeffs = np.polyfit(x, segment, 1)
                 trend = np.polyval(coeffs, x)
                 residuals = segment - trend
-                f_sq.append(np.mean(residuals ** 2))
+                f_sq.append(np.mean(residuals**2))
             except Exception:
                 continue
 
