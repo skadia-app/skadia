@@ -1,5 +1,6 @@
 """Activity clustering via KMeans."""
 
+import asyncio
 import logging
 
 import numpy as np
@@ -157,7 +158,8 @@ async def cluster_activities(conn, user_id: str) -> list:
 
     try:
         kmeans = KMeans(n_clusters=k, random_state=42, n_init=10)
-        labels = kmeans.fit_predict(features_scaled)
+        # CPU-bound; keep it off the event loop.
+        labels = await asyncio.to_thread(kmeans.fit_predict, features_scaled)
     except Exception as e:
         logger.error("cluster_activities: KMeans failed for user %s: %s", user_id, e)
         return []
