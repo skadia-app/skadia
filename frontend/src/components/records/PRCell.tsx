@@ -23,7 +23,7 @@ function groupBadge(sportGroup: string): string | null {
 
 const VALUE_COLOR: Record<string, string> = {
   orange: 'text-orange-600 dark:text-orange-300',
-  green:  'text-green-600 dark:text-green-300',
+  green: 'text-green-600 dark:text-green-300',
 }
 
 export function PRCell({ record, sportGroup, showGroupBadge, colorHint, onClick, language }: PRCellProps) {
@@ -54,9 +54,7 @@ export function PRCell({ record, sportGroup, showGroupBadge, colorHint, onClick,
         {badge && <span className="text-cyan-600 dark:text-cyan-500 ml-1">{badge}</span>}
       </div>
       <div className={cn('text-sm font-bold tabular-nums', valueColor)}>{display.primary}</div>
-      {display.secondary && (
-        <div className="text-[9px] text-neutral-500">{display.secondary}</div>
-      )}
+      {display.secondary && <div className="text-[9px] text-neutral-500">{display.secondary}</div>}
       <div className="text-[9px] text-neutral-500 dark:text-neutral-500">{fmtDateMedium(record.achieved_at)}</div>
       {record.suspicious && (
         <div

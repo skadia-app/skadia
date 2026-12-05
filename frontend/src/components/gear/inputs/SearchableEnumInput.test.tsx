@@ -29,9 +29,7 @@ describe('SearchableEnumInput', () => {
       },
     ]
 
-    render(
-      <SearchableEnumInput id="test" value="" options={options} onChange={vi.fn()} />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={options} onChange={vi.fn()} />)
     fireEvent.focus(screen.getByRole('combobox'))
 
     expect(screen.getByText('Recommended: Carbon fiber')).toBeInTheDocument()
@@ -49,17 +47,13 @@ describe('SearchableEnumInput', () => {
       },
     ]
 
-    render(
-      <SearchableEnumInput id="test" value="carbon" options={options} onChange={vi.fn()} />,
-    )
+    render(<SearchableEnumInput id="test" value="carbon" options={options} onChange={vi.fn()} />)
 
     expect(screen.getByRole('combobox')).toHaveValue('Carbon fiber')
   })
 
   it('TestRendersAllOptionsInitially', () => {
-    render(
-      <SearchableEnumInput id="test" value="" options={OPTIONS} onChange={vi.fn()} />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={vi.fn()} />)
     fireEvent.focus(screen.getByRole('combobox'))
     expect(screen.getByText('Aluminium')).toBeInTheDocument()
     expect(screen.getByText('Carbon')).toBeInTheDocument()
@@ -68,9 +62,7 @@ describe('SearchableEnumInput', () => {
   })
 
   it('TestFiltersOptionsByQuery', () => {
-    render(
-      <SearchableEnumInput id="test" value="" options={OPTIONS} onChange={vi.fn()} />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={vi.fn()} />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'al' } })
@@ -87,9 +79,7 @@ describe('SearchableEnumInput', () => {
 
   it('TestSelectingOptionFiresOnChangeWithKey', () => {
     const onChange = vi.fn()
-    render(
-      <SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} />)
     fireEvent.focus(screen.getByRole('combobox'))
     fireEvent.click(screen.getByText('Carbon'))
     expect(onChange).toHaveBeenCalledWith('carbon')
@@ -97,15 +87,7 @@ describe('SearchableEnumInput', () => {
 
   it('TestFreeTextSubmittedAsCustomValueIfAllowed', () => {
     const onChange = vi.fn()
-    render(
-      <SearchableEnumInput
-        id="test"
-        value=""
-        options={OPTIONS}
-        onChange={onChange}
-        allowFreeText
-      />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} allowFreeText />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'Bamboo' } })
@@ -117,15 +99,7 @@ describe('SearchableEnumInput', () => {
 
   it('TestFreeTextRejectedWhenStrictEnum', () => {
     const onChange = vi.fn()
-    render(
-      <SearchableEnumInput
-        id="test"
-        value=""
-        options={OPTIONS}
-        onChange={onChange}
-        allowFreeText={false}
-      />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} allowFreeText={false} />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'Bamboo' } })
@@ -136,9 +110,7 @@ describe('SearchableEnumInput', () => {
 
   it('TestKeyboardNavigationArrowsAndEnter', () => {
     const onChange = vi.fn()
-    render(
-      <SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} />,
-    )
+    render(<SearchableEnumInput id="test" value="" options={OPTIONS} onChange={onChange} />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     // Arrow down to first option

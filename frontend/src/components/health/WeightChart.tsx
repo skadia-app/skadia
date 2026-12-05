@@ -18,13 +18,10 @@ interface Props {
 export default function WeightChart({ data }: Props) {
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
-  const sorted = useMemo(() =>
-    [...data].sort((a, b) => a.measured_at_utc.localeCompare(b.measured_at_utc)),
-    [data]
-  )
+  const sorted = useMemo(() => [...data].sort((a, b) => a.measured_at_utc.localeCompare(b.measured_at_utc)), [data])
 
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const dates = sorted.map(d => d.measured_at_utc.split('T')[0])
       const weights = sorted.map(d => d.weight_g / 1000)
 
@@ -42,7 +39,8 @@ export default function WeightChart({ data }: Props) {
             let html = `<div style="font-size:12px;margin-bottom:4px"><strong>${p.axisValueLabel}</strong></div>`
             html += `<div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color};margin-right:6px"></span>${t('healthCharts.weight')}: <strong>${formatWeight(p.value, unitOptions)}</strong></div>`
             if (entry?.bmi != null) html += `<div style="margin-left:14px">BMI: ${entry.bmi.toFixed(1)}</div>`
-            if (entry?.body_fat_pct != null) html += `<div style="margin-left:14px">${t('healthCharts.bodyFat')}: ${entry.body_fat_pct.toFixed(1)}%</div>`
+            if (entry?.body_fat_pct != null)
+              html += `<div style="margin-left:14px">${t('healthCharts.bodyFat')}: ${entry.body_fat_pct.toFixed(1)}%</div>`
             return html
           },
         },

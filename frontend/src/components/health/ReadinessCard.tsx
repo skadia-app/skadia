@@ -31,12 +31,32 @@ export default function ReadinessCard({ data }: Props) {
   const color = scoreColor(score)
 
   const factors: Factor[] = [
-    { label: t('healthReadiness.factors.hrvWeeklyAvg'), value: data.hrv_weekly_avg_ms != null ? Math.round(data.hrv_weekly_avg_ms) : null, unit: 'ms' },
+    {
+      label: t('healthReadiness.factors.hrvWeeklyAvg'),
+      value: data.hrv_weekly_avg_ms != null ? Math.round(data.hrv_weekly_avg_ms) : null,
+      unit: 'ms',
+    },
     { label: t('healthReadiness.factors.sleepScore'), value: data.sleep_score },
-    { label: t('healthReadiness.factors.hrvFactor'), value: data.hrv_factor_pct != null ? Math.round(data.hrv_factor_pct) : null, unit: '%' },
-    { label: t('healthReadiness.factors.sleepHistory'), value: data.sleep_history_factor_pct != null ? Math.round(data.sleep_history_factor_pct) : null, unit: '%' },
-    { label: t('healthReadiness.factors.stressHistory'), value: data.stress_history_factor_pct != null ? Math.round(data.stress_history_factor_pct) : null, unit: '%' },
-    { label: t('healthReadiness.factors.recoveryTime'), value: data.recovery_time_factor_pct != null ? Math.round(data.recovery_time_factor_pct) : null, unit: '%' },
+    {
+      label: t('healthReadiness.factors.hrvFactor'),
+      value: data.hrv_factor_pct != null ? Math.round(data.hrv_factor_pct) : null,
+      unit: '%',
+    },
+    {
+      label: t('healthReadiness.factors.sleepHistory'),
+      value: data.sleep_history_factor_pct != null ? Math.round(data.sleep_history_factor_pct) : null,
+      unit: '%',
+    },
+    {
+      label: t('healthReadiness.factors.stressHistory'),
+      value: data.stress_history_factor_pct != null ? Math.round(data.stress_history_factor_pct) : null,
+      unit: '%',
+    },
+    {
+      label: t('healthReadiness.factors.recoveryTime'),
+      value: data.recovery_time_factor_pct != null ? Math.round(data.recovery_time_factor_pct) : null,
+      unit: '%',
+    },
   ].filter(f => f.value != null)
 
   // Gradient background based on score
@@ -52,7 +72,10 @@ export default function ReadinessCard({ data }: Props) {
           {t('healthReadiness.today')}
         </h3>
         {data.level && (
-          <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: `${color}20`, color }}>
+          <span
+            className="text-xs px-2 py-0.5 rounded-full font-medium"
+            style={{ backgroundColor: `${color}20`, color }}
+          >
             {levelLabel(data.level, t)}
           </span>
         )}
@@ -61,10 +84,7 @@ export default function ReadinessCard({ data }: Props) {
       <div className="flex items-center gap-6">
         {/* Score circle */}
         <div className="flex-shrink-0 flex flex-col items-center">
-          <div
-            className="text-5xl font-bold tabular-nums leading-none"
-            style={{ color }}
-          >
+          <div className="text-5xl font-bold tabular-nums leading-none" style={{ color }}>
             {data.score ?? '—'}
           </div>
           <div className="text-xs text-neutral-400 mt-1">{t('healthReadiness.outOf100')}</div>
@@ -92,7 +112,8 @@ export default function ReadinessCard({ data }: Props) {
               <div key={f.label} className="flex items-center gap-2">
                 <span className="text-neutral-500 dark:text-neutral-400 text-xs">{f.label}:</span>
                 <span className="font-medium text-neutral-900 dark:text-neutral-100 text-xs tabular-nums">
-                  {f.value}{f.unit ?? ''}
+                  {f.value}
+                  {f.unit ?? ''}
                 </span>
               </div>
             ))}
@@ -103,7 +124,8 @@ export default function ReadinessCard({ data }: Props) {
       {data.acwr_pct != null && (
         <div className="mt-3 text-xs text-neutral-400">
           ACWR: {data.acwr_pct.toFixed(1)}%
-          {data.recovery_time_min != null && ` · ${t('healthReadiness.recoveryHours', { hours: Math.round(data.recovery_time_min / 60) })}`}
+          {data.recovery_time_min != null &&
+            ` · ${t('healthReadiness.recoveryHours', { hours: Math.round(data.recovery_time_min / 60) })}`}
         </div>
       )}
     </div>

@@ -12,15 +12,28 @@ export default function ConfirmEmailChangePage() {
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
-    if (!token) { setStatus('error'); setErrorMsg(t('auth.errors.missing_token')); return }
+    if (!token) {
+      setStatus('error')
+      setErrorMsg(t('auth.errors.missing_token'))
+      return
+    }
     fetch(`${API_BASE}/auth/confirm-email-change`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
-    }).then(res => res.json()).then(data => {
-      if (data.status === 'email_changed') setStatus('success')
-      else { setStatus('error'); setErrorMsg(data.error ? getAuthErrorMessage(data.error) : t('auth.errors.unknown_error')) }
-    }).catch(() => { setStatus('error'); setErrorMsg(t('auth.errors.connection_error')) })
+    })
+      .then(res => res.json())
+      .then(data => {
+        if (data.status === 'email_changed') setStatus('success')
+        else {
+          setStatus('error')
+          setErrorMsg(data.error ? getAuthErrorMessage(data.error) : t('auth.errors.unknown_error'))
+        }
+      })
+      .catch(() => {
+        setStatus('error')
+        setErrorMsg(t('auth.errors.connection_error'))
+      })
   }, [token, t])
 
   return (

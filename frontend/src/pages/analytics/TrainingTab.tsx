@@ -9,7 +9,9 @@ import ErrorBoundary from '@/components/ErrorBoundary'
 
 function CardSkeleton({ height = 'h-[300px]' }: { height?: string }) {
   return (
-    <div className={`rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 ${height} animate-pulse`} />
+    <div
+      className={`rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 ${height} animate-pulse`}
+    />
   )
 }
 

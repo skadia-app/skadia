@@ -50,7 +50,10 @@ describe('useECharts — DOM-containment dispose guard', () => {
     // is actually part of document.body — renderHook alone never renders a div
     // with the returned ref, so it cannot trigger the init path.
     function Fixture() {
-      const ref = useECharts(vi.fn(() => ({})), [])
+      const ref = useECharts(
+        vi.fn(() => ({})),
+        [],
+      )
       return <div ref={ref} style={{ width: 200, height: 100 }} />
     }
     const { unmount } = render(<Fixture />)
@@ -88,10 +91,7 @@ describe('useECharts — DOM-containment dispose guard', () => {
     const fakeChart = { dispose: mockDispose }
     // container is null — simulates conditional unmount (React removed the div)
     expect(() => guardedDispose(fakeChart, null)).not.toThrow()
-    expect(consoleSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[useECharts]'),
-      expect.anything(),
-    )
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('[useECharts]'), expect.anything())
     consoleSpy.mockRestore()
   })
 
@@ -100,7 +100,11 @@ describe('useECharts — DOM-containment dispose guard', () => {
   // -------------------------------------------------------------------------
   it('does not init chart when enabled=false', () => {
     renderHook(() =>
-      useECharts(vi.fn(() => ({})), [], { enabled: false }),
+      useECharts(
+        vi.fn(() => ({})),
+        [],
+        { enabled: false },
+      ),
     )
     expect(mockInit).not.toHaveBeenCalled()
   })
@@ -110,7 +114,10 @@ describe('useECharts — DOM-containment dispose guard', () => {
     // versions; the hook guards on containerRef.current !== null.
     // We need a component that actually mounts the ref div.
     function Fixture() {
-      const ref = useECharts(vi.fn(() => ({})), [])
+      const ref = useECharts(
+        vi.fn(() => ({})),
+        [],
+      )
       return <div ref={ref} style={{ width: 200, height: 100 }} />
     }
     render(<Fixture />)
@@ -123,20 +130,26 @@ describe('useECharts — DOM-containment dispose guard', () => {
   it('accepts positional onChart callback (old call style)', () => {
     const onChart = vi.fn().mockReturnValue(undefined)
     function Fixture() {
-      const ref = useECharts(vi.fn(() => ({})), [], onChart)
+      const ref = useECharts(
+        vi.fn(() => ({})),
+        [],
+        onChart,
+      )
       return <div ref={ref} style={{ width: 200, height: 100 }} />
     }
     render(<Fixture />)
     expect(onChart).toHaveBeenCalledTimes(1)
-    expect(onChart).toHaveBeenCalledWith(
-      expect.objectContaining({ setOption: mockSetOption }),
-    )
+    expect(onChart).toHaveBeenCalledWith(expect.objectContaining({ setOption: mockSetOption }))
   })
 
   it('accepts options-object onChart callback (new call style)', () => {
     const onChart = vi.fn().mockReturnValue(undefined)
     function Fixture() {
-      const ref = useECharts(vi.fn(() => ({})), [], { onChart })
+      const ref = useECharts(
+        vi.fn(() => ({})),
+        [],
+        { onChart },
+      )
       return <div ref={ref} style={{ width: 200, height: 100 }} />
     }
     render(<Fixture />)
@@ -164,7 +177,10 @@ describe('useECharts — DOM-containment dispose guard', () => {
     const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     function ConditionalChart({ show }: { show: boolean }) {
-      const ref = useECharts(vi.fn(() => ({})), [show])
+      const ref = useECharts(
+        vi.fn(() => ({})),
+        [show],
+      )
       if (!show) return <div>loading...</div>
       return <div ref={ref} style={{ width: 200, height: 100 }} />
     }
@@ -188,10 +204,7 @@ describe('useECharts — DOM-containment dispose guard', () => {
 
     // dispose was called, warn was emitted, no unhandled error was thrown
     await waitFor(() => {
-      expect(consoleSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[useECharts]'),
-        expect.anything(),
-      )
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('[useECharts]'), expect.anything())
     })
 
     consoleSpy.mockRestore()

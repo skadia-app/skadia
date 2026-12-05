@@ -69,7 +69,14 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   // Close reprocess dropdown when clicking outside
-  useClickOutside(reprocessMenuRef, () => { setReprocessMenuOpen(false); setMultisportConfirm(false) }, reprocessMenuOpen)
+  useClickOutside(
+    reprocessMenuRef,
+    () => {
+      setReprocessMenuOpen(false)
+      setMultisportConfirm(false)
+    },
+    reprocessMenuOpen,
+  )
 
   const handleExport = async (format: ExportFormat) => {
     setExportOpen(false)
@@ -84,7 +91,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
 
   const mutation = useMutation({
     mutationFn: (title: string) => updateActivity(activity.id, { title }),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(['activity', activity.id], updated)
       setEditing(false)
     },
@@ -125,7 +132,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
   const reprocessMutation = useMutation({
     mutationFn: (scope?: string[]) => reprocessActivity(activity.id, scope),
     onMutate: () => setReprocessState('loading'),
-    onSuccess: (result) => {
+    onSuccess: result => {
       if (result && 'job_id' in result) {
         // 202 Accepted: background job started — spinner stays via useEffect/hasActiveRecomputeJob
         setMultisportConfirm(false)
@@ -156,7 +163,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       setReprocessState('loading')
       setReprocessScopeOpen(false)
     },
-    onSuccess: (result) => {
+    onSuccess: result => {
       if (result && 'job_id' in result) {
         // 202 Accepted: background job started — spinner stays via useEffect/hasActiveRecomputeJob
         return
@@ -180,7 +187,9 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
   const [quickEditOpen, setQuickEditOpen] = useState(false)
 
   const sourceIds = activity.fusion_memberships
-    ? Array.from(new Set(activity.fusion_memberships.map(m => m.source_id))).filter(id => id !== activity.id && id !== 'fuse')
+    ? Array.from(new Set(activity.fusion_memberships.map(m => m.source_id))).filter(
+        id => id !== activity.id && id !== 'fuse',
+      )
     : []
 
   const revertFusionMutation = useMutation({
@@ -233,47 +242,72 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
     </svg>
   ) : reprocessState === 'success' ? (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-green-500">
-      <path fillRule="evenodd" d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M16.704 4.153a.75.75 0 01.143 1.052l-8 10.5a.75.75 0 01-1.127.075l-4.5-4.5a.75.75 0 011.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 011.05-.143z"
+        clipRule="evenodd"
+      />
     </svg>
   ) : reprocessState === 'error' ? (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-red-500">
-      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z"
+        clipRule="evenodd"
+      />
     </svg>
   ) : (
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-      <path fillRule="evenodd" d="M15.312 11.424a5.5 5.5 0 01-9.201 2.466l-.312-.311h2.451a.75.75 0 000-1.5H4.5a.75.75 0 00-.75.75v3.75a.75.75 0 001.5 0v-2.033a7 7 0 0011.712-3.138.75.75 0 00-1.449-.391zm-10.624-3.85a5.5 5.5 0 019.201-2.465l.312.31H11.75a.75.75 0 000 1.5h3.75a.75.75 0 00.75-.75V2.419a.75.75 0 00-1.5 0v2.034A7 7 0 003.038 7.59a.75.75 0 001.449.392z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M15.312 11.424a5.5 5.5 0 01-9.201 2.466l-.312-.311h2.451a.75.75 0 000-1.5H4.5a.75.75 0 00-.75.75v3.75a.75.75 0 001.5 0v-2.033a7 7 0 0011.712-3.138.75.75 0 00-1.449-.391zm-10.624-3.85a5.5 5.5 0 019.201-2.465l.312.31H11.75a.75.75 0 000 1.5h3.75a.75.75 0 00.75-.75V2.419a.75.75 0 00-1.5 0v2.034A7 7 0 003.038 7.59a.75.75 0 001.449.392z"
+        clipRule="evenodd"
+      />
     </svg>
   )
 
   return (
     <div className="flex items-start gap-4">
       <div className="mt-1">
-        <SportIcon sport={activity.sport_type} subType={activity.sub_type} isElectric={activity.is_electric} className="w-8 h-8 text-neutral-500 dark:text-neutral-400" />
+        <SportIcon
+          sport={activity.sport_type}
+          subType={activity.sub_type}
+          isElectric={activity.is_electric}
+          className="w-8 h-8 text-neutral-500 dark:text-neutral-400"
+        />
       </div>
       <div className="flex-1 min-w-0">
         {editing ? (
           <input
             ref={inputRef}
             value={titleDraft}
-            onChange={(e) => setTitleDraft(e.target.value)}
+            onChange={e => setTitleDraft(e.target.value)}
             onBlur={commitTitle}
-            onKeyDown={(e) => {
+            onKeyDown={e => {
               if (e.key === 'Enter') commitTitle()
-              if (e.key === 'Escape') { setTitleDraft(editSeed); setEditing(false) }
+              if (e.key === 'Escape') {
+                setTitleDraft(editSeed)
+                setEditing(false)
+              }
             }}
             className="w-full text-2xl font-semibold bg-transparent border-b-2 border-accent-400 outline-none
                        text-neutral-900 dark:text-neutral-100 pb-1"
           />
         ) : (
           <h1
-            onClick={() => { setTitleDraft(editSeed); setEditing(true) }}
+            onClick={() => {
+              setTitleDraft(editSeed)
+              setEditing(true)
+            }}
             className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 cursor-pointer
                        hover:text-accent-DEFAULT transition-colors truncate"
             title={t('activityActions.clickToEdit')}
           >
-            {headerTitle === noTitleLabel
-              ? <span className="text-neutral-400 italic font-normal">{noTitleLabel}</span>
-              : headerTitle}
+            {headerTitle === noTitleLabel ? (
+              <span className="text-neutral-400 italic font-normal">{noTitleLabel}</span>
+            ) : (
+              headerTitle
+            )}
           </h1>
         )}
         {showingAutoTitle && activity.title && activity.title !== activity.title_auto && (
@@ -281,9 +315,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
         )}
         <div className="flex items-center gap-3 mt-1 text-sm text-neutral-500 dark:text-neutral-400">
           <span>{label}</span>
-          {activity.sport_conflict_pending && (
-            <SportConflictBadge onClick={() => setConflictOpen(true)} />
-          )}
+          {activity.sport_conflict_pending && <SportConflictBadge onClick={() => setConflictOpen(true)} />}
           <span>{fmtActivityDate(activity.started_at, activity.timezone, locale)}</span>
           <span className="text-neutral-400 dark:text-neutral-600">
             {t('activityActions.timeOfDay', { time: fmtTimeFromDate(date, activity.timezone, locale) })}
@@ -301,35 +333,44 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
         </div>
         {(activity.vo2max_ml_kg_min != null || activity.suunto_vo2max != null || activity.gps_accuracy_m != null) && (
           <div className="flex items-center gap-3 mt-1">
-            {(activity.vo2max_ml_kg_min != null || activity.suunto_vo2max != null) && (() => {
-              const isSuuntoFallback = activity.vo2max_ml_kg_min == null && activity.suunto_vo2max != null
-              const value = isSuuntoFallback ? activity.suunto_vo2max! : activity.vo2max_ml_kg_min!
-              const label = isSuuntoFallback ? 'VO₂max (Suunto)' : 'VO₂max'
-              return (
-                <div className="flex items-center gap-1 text-sm">
-                  <span className="font-medium text-emerald-600">
-                    {label} {value.toFixed(1)}
-                  </span>
-                  <span className="text-muted-foreground text-xs">ml/kg/min</span>
-                  {!isSuuntoFallback && activity.vo2max_calibrated === false && (
-                    <span className="text-amber-500 text-xs" title={t('activityActions.notCalibrated')}>~</span>
-                  )}
-                </div>
-              )
-            })()}
+            {(activity.vo2max_ml_kg_min != null || activity.suunto_vo2max != null) &&
+              (() => {
+                const isSuuntoFallback = activity.vo2max_ml_kg_min == null && activity.suunto_vo2max != null
+                const value = isSuuntoFallback ? activity.suunto_vo2max! : activity.vo2max_ml_kg_min!
+                const label = isSuuntoFallback ? 'VO₂max (Suunto)' : 'VO₂max'
+                return (
+                  <div className="flex items-center gap-1 text-sm">
+                    <span className="font-medium text-emerald-600">
+                      {label} {value.toFixed(1)}
+                    </span>
+                    <span className="text-muted-foreground text-xs">ml/kg/min</span>
+                    {!isSuuntoFallback && activity.vo2max_calibrated === false && (
+                      <span className="text-amber-500 text-xs" title={t('activityActions.notCalibrated')}>
+                        ~
+                      </span>
+                    )}
+                  </div>
+                )
+              })()}
             {activity.gps_accuracy_m != null && (
-              <span className={cn(
-                "text-xs px-1.5 py-0.5 rounded",
-                activity.gps_accuracy_m <= 3 ? "bg-emerald-100 text-emerald-700" :
-                activity.gps_accuracy_m <= 8 ? "bg-amber-100 text-amber-700" :
-                "bg-red-100 text-red-700"
-              )}>
+              <span
+                className={cn(
+                  'text-xs px-1.5 py-0.5 rounded',
+                  activity.gps_accuracy_m <= 3
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : activity.gps_accuracy_m <= 8
+                      ? 'bg-amber-100 text-amber-700'
+                      : 'bg-red-100 text-red-700',
+                )}
+              >
                 GPS ±{formatDistanceCompact(activity.gps_accuracy_m)}
               </span>
             )}
           </div>
         )}
-        {((activity.fusion_memberships?.length ?? 0) > 0 || !!activity.recording_group_id || (activity.fusion_source_count ?? 0) > 0) && (
+        {((activity.fusion_memberships?.length ?? 0) > 0 ||
+          !!activity.recording_group_id ||
+          (activity.fusion_source_count ?? 0) > 0) && (
           <div className="flex items-center gap-2 mt-1 flex-wrap">
             {(activity.fusion_memberships?.length ?? 0) > 0 && (
               <>
@@ -472,7 +513,9 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                 </div>
                 <input
                   type="range"
-                  min={1} max={3} step={1}
+                  min={1}
+                  max={3}
+                  step={1}
                   value={smoothWindow}
                   onChange={e => setSmoothWindow(Number(e.target.value))}
                   className="w-full accent-accent-DEFAULT"
@@ -494,7 +537,10 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                       await reprocessActivity(activity.id, ['speed_smooth'], smoothWindow)
                       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
                       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
-                      addToast({ type: 'success', title: t('activityActions.toasts.smoothed', { seconds: smoothWindow * 2 + 1 }) })
+                      addToast({
+                        type: 'success',
+                        title: t('activityActions.toasts.smoothed', { seconds: smoothWindow * 2 + 1 }),
+                      })
                     } catch {
                       addToast({ type: 'error', title: t('activityActions.toasts.smoothingFailed'), duration: 0 })
                     } finally {
@@ -555,7 +601,11 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
             </svg>
           ) : (
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-              <path fillRule="evenodd" d="M10 2a.75.75 0 0 1 .75.75v.258a33.186 33.186 0 0 1 6.668 1.98A3.25 3.25 0 0 1 19 7.743V12.5a3.25 3.25 0 0 1-3.25 3.25H4.25A3.25 3.25 0 0 1 1 12.5V7.743a3.25 3.25 0 0 1 1.582-2.756 33.186 33.186 0 0 1 6.668-1.98V2.75A.75.75 0 0 1 10 2Zm0 3.539a31.68 31.68 0 0 0-7.543 1.897A1.75 1.75 0 0 0 1.5 9v3.5a1.75 1.75 0 0 0 1.75 1.75h13.5a1.75 1.75 0 0 0 1.75-1.75V9a1.75 1.75 0 0 0-.957-1.564A31.68 31.68 0 0 0 10 5.539Zm-1 4.711a1 1 0 1 1 2 0 1 1 0 0 1-2 0Z" clipRule="evenodd" />
+              <path
+                fillRule="evenodd"
+                d="M10 2a.75.75 0 0 1 .75.75v.258a33.186 33.186 0 0 1 6.668 1.98A3.25 3.25 0 0 1 19 7.743V12.5a3.25 3.25 0 0 1-3.25 3.25H4.25A3.25 3.25 0 0 1 1 12.5V7.743a3.25 3.25 0 0 1 1.582-2.756 33.186 33.186 0 0 1 6.668-1.98V2.75A.75.75 0 0 1 10 2Zm0 3.539a31.68 31.68 0 0 0-7.543 1.897A1.75 1.75 0 0 0 1.5 9v3.5a1.75 1.75 0 0 0 1.75 1.75h13.5a1.75 1.75 0 0 0 1.75-1.75V9a1.75 1.75 0 0 0-.957-1.564A31.68 31.68 0 0 0 10 5.539Zm-1 4.711a1 1 0 1 1 2 0 1 1 0 0 1-2 0Z"
+                clipRule="evenodd"
+              />
             </svg>
           )}
           {t('activityActions.openRoutePlanner')}
@@ -565,7 +615,10 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       {activity.sport_type === 'multisport' && (
         <>
           <button
-            onClick={() => { setTitleDraft(editSeed); setEditing(true) }}
+            onClick={() => {
+              setTitleDraft(editSeed)
+              setEditing(true)
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors mt-1 cursor-pointer"
           >
             &#9998; {t('activityActions.rename')}
@@ -621,14 +674,27 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       {/* Fusion-Revert confirmation modal */}
       {showRevertFusionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowRevertFusionModal(false)} />
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setShowRevertFusionModal(false)}
+          />
           <div className="relative bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl border border-neutral-200 dark:border-neutral-800 w-full max-w-sm p-6 space-y-4">
             <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
               {t('activityActions.revertFusionTitle')}
             </h2>
             <div className="flex items-start gap-2 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg p-3">
-              <svg className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+              <svg
+                className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+                />
               </svg>
               <p className="text-xs text-red-700 dark:text-red-400 leading-relaxed">
                 {t('activityActions.revertFusionWarning')}
@@ -654,7 +720,11 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                   <>
                     <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                      <path
+                        className="opacity-75"
+                        fill="currentColor"
+                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                      />
                     </svg>
                     {t('activityActions.reverting')}
                   </>
@@ -678,21 +748,36 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
         {exportOpen && (
           <div className="absolute right-0 mt-1 w-52 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-10">
             {activity.sport_type === 'multisport' ? (
-              <button onClick={() => handleExport('zip')} className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-lg">
+              <button
+                onClick={() => handleExport('zip')}
+                className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-lg"
+              >
                 {t('activityActions.export.zipOriginalFiles')}
               </button>
             ) : (
               <>
-                <button onClick={() => handleExport('original')} className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-t-lg">
+                <button
+                  onClick={() => handleExport('original')}
+                  className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-t-lg"
+                >
                   {t('activityActions.export.downloadOriginal')}
                 </button>
-                <button onClick={() => handleExport('gpx')} className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer">
+                <button
+                  onClick={() => handleExport('gpx')}
+                  className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                >
                   {t('activityActions.export.exportAs', { format: 'GPX' })}
                 </button>
-                <button onClick={() => handleExport('tcx')} className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer">
+                <button
+                  onClick={() => handleExport('tcx')}
+                  className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                >
                   {t('activityActions.export.exportAs', { format: 'TCX' })}
                 </button>
-                <button onClick={() => handleExport('fit')} className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-b-lg">
+                <button
+                  onClick={() => handleExport('fit')}
+                  className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-b-lg"
+                >
                   {t('activityActions.export.exportAs', { format: 'FIT' })}
                 </button>
               </>
@@ -806,7 +891,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       {/* Scoped reprocess modal */}
       {reprocessScopeOpen && (
         <ReprocessScopeModal
-          onConfirm={(scope) => reprocessScopedMutation.mutate(scope)}
+          onConfirm={scope => reprocessScopedMutation.mutate(scope)}
           onClose={() => setReprocessScopeOpen(false)}
           isPending={reprocessScopedMutation.isPending}
           capabilities={capabilities}
@@ -830,7 +915,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
           activity={activity}
           open={quickEditOpen}
           onClose={() => setQuickEditOpen(false)}
-          onSaved={(updated) => {
+          onSaved={updated => {
             queryClient.setQueryData(['activity', activity.id], updated)
             queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
           }}

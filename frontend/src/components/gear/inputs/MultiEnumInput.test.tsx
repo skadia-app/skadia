@@ -29,14 +29,7 @@ describe('MultiEnumInput', () => {
       },
     ]
 
-    render(
-      <MultiEnumInput
-        id="test"
-        value={[]}
-        options={options}
-        onChange={vi.fn()}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={[]} options={options} onChange={vi.fn()} />)
     fireEvent.focus(screen.getByRole('combobox'))
 
     expect(screen.getByText('Recommended: Positive')).toBeInTheDocument()
@@ -54,56 +47,28 @@ describe('MultiEnumInput', () => {
       },
     ]
 
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive']}
-        options={options}
-        onChange={vi.fn()}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive']} options={options} onChange={vi.fn()} />)
 
     expect(screen.getByText('Positive')).toBeInTheDocument()
     expect(screen.queryByText('Recommended: Positive')).not.toBeInTheDocument()
   })
 
   it('TestRendersChipsForSelected', () => {
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive', 'negative']}
-        options={OPTIONS}
-        onChange={vi.fn()}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive', 'negative']} options={OPTIONS} onChange={vi.fn()} />)
     expect(screen.getByText('Positiv')).toBeInTheDocument()
     expect(screen.getByText('Negativ')).toBeInTheDocument()
   })
 
   it('TestRemovesChipOnClick', () => {
     const onChange = vi.fn()
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive', 'negative']}
-        options={OPTIONS}
-        onChange={onChange}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive', 'negative']} options={OPTIONS} onChange={onChange} />)
     fireEvent.click(screen.getByRole('button', { name: 'Positiv entfernen' }))
     expect(onChange).toHaveBeenCalledWith(['negative'])
   })
 
   it('TestAddsOptionFromSearchOnSelect', () => {
     const onChange = vi.fn()
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive']}
-        options={OPTIONS}
-        onChange={onChange}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive']} options={OPTIONS} onChange={onChange} />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: 'Ram' } })
@@ -115,14 +80,7 @@ describe('MultiEnumInput', () => {
 
   it('TestRejectsDuplicates', () => {
     const onChange = vi.fn()
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive']}
-        options={OPTIONS}
-        onChange={onChange}
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive']} options={OPTIONS} onChange={onChange} />)
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)
     // 'positive' is already selected — should not appear in the dropdown
@@ -145,15 +103,7 @@ describe('MultiEnumInput', () => {
 
   it('TestAddsFreeTextValueWhenAllowed', () => {
     const onChange = vi.fn()
-    render(
-      <MultiEnumInput
-        id="test"
-        value={['positive']}
-        options={OPTIONS}
-        onChange={onChange}
-        allowFreeText
-      />,
-    )
+    render(<MultiEnumInput id="test" value={['positive']} options={OPTIONS} onChange={onChange} allowFreeText />)
 
     const input = screen.getByRole('combobox')
     fireEvent.focus(input)

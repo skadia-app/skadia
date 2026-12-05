@@ -29,11 +29,11 @@ export const DEFAULT_SEGMENT_COLORS: SegmentColorConfig = {
 }
 
 export interface SegmentsOverlayFilters {
-  terrainTypes: string[]   // [] = alle anzeigen; ['lift'] = nur Lift; etc.
-  courseKinds: string[]    // [] = none selected; ['line'] = line courses; ['checkpoint_sequence'] = Checkpoint-Kurse
+  terrainTypes: string[] // [] = alle anzeigen; ['lift'] = nur Lift; etc.
+  courseKinds: string[] // [] = none selected; ['line'] = line courses; ['checkpoint_sequence'] = Checkpoint-Kurse
   riddenOnly: boolean
   favoritesOnly: boolean
-  sportGroups: string[]    // [] = alle Sport-Gruppen; ['bike'] = nur Rad etc.
+  sportGroups: string[] // [] = alle Sport-Gruppen; ['bike'] = nur Rad etc.
 }
 
 export const DEFAULT_SEGMENT_FILTERS: SegmentsOverlayFilters = {
@@ -58,14 +58,16 @@ export function buildSegmentsOverlayFetchParams({
   cursor?: string
 }): FetchSegmentsOpts {
   const requestedCourseKinds = filters.courseKinds
-  const fetchCourseKinds = requestedCourseKinds.includes('checkpoint_sequence') && requestedCourseKinds.includes('line')
-    ? ['line', 'checkpoint_sequence'] as const
-    : undefined
-  const fetchCourseKind = !fetchCourseKinds && requestedCourseKinds.includes('checkpoint_sequence')
-    ? 'checkpoint_sequence' as const
-    : !fetchCourseKinds && requestedCourseKinds.includes('line')
-      ? 'line' as const
-    : undefined
+  const fetchCourseKinds =
+    requestedCourseKinds.includes('checkpoint_sequence') && requestedCourseKinds.includes('line')
+      ? (['line', 'checkpoint_sequence'] as const)
+      : undefined
+  const fetchCourseKind =
+    !fetchCourseKinds && requestedCourseKinds.includes('checkpoint_sequence')
+      ? ('checkpoint_sequence' as const)
+      : !fetchCourseKinds && requestedCourseKinds.includes('line')
+        ? ('line' as const)
+        : undefined
 
   return {
     include_geojson: true,
@@ -74,7 +76,9 @@ export function buildSegmentsOverlayFetchParams({
     ...(cursor ? { cursor } : {}),
     ...(requestedCourseKinds.includes('checkpoint_sequence') ? { include_control_map_features: true } : {}),
     ...(filters.riddenOnly ? { completed_only: true } : {}),
-    ...(filters.terrainTypes.length > 0 && requestedCourseKinds.includes('line') ? { segment_types: filters.terrainTypes.join(',') } : {}),
+    ...(filters.terrainTypes.length > 0 && requestedCourseKinds.includes('line')
+      ? { segment_types: filters.terrainTypes.join(',') }
+      : {}),
     ...(filters.sportGroups.length === 1 ? { sport_group: filters.sportGroups[0] } : {}),
     ...(fetchCourseKinds ? { course_kinds: [...fetchCourseKinds] } : {}),
     ...(fetchCourseKind ? { course_kind: fetchCourseKind } : {}),
@@ -109,7 +113,9 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
     if (!map || !enabled) return
     updateBbox()
     map.on('moveend', updateBbox)
-    return () => { map.off('moveend', updateBbox) }
+    return () => {
+      map.off('moveend', updateBbox)
+    }
   }, [map, enabled, updateBbox])
 
   const { data: rawData } = useQuery<SegmentsResponse>({
@@ -187,7 +193,12 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       const courseKind = seg.course_kind ?? 'line'
       if (!mergedFilters.courseKinds.includes(courseKind)) return false
       const segType = seg.segment_type || 'standard'
-      if (courseKind === 'line' && mergedFilters.terrainTypes.length > 0 && !mergedFilters.terrainTypes.includes(segType)) return false
+      if (
+        courseKind === 'line' &&
+        mergedFilters.terrainTypes.length > 0 &&
+        !mergedFilters.terrainTypes.includes(segType)
+      )
+        return false
       if (mergedFilters.riddenOnly && (seg.ridden_count ?? 0) === 0) return false
       if (mergedFilters.favoritesOnly && !seg.is_favorite) return false
       if (mergedFilters.sportGroups.length > 0 && !mergedFilters.sportGroups.includes(seg.sport_group)) return false
@@ -281,11 +292,12 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
     const checkpointFeatures = segments.flatMap((seg): GeoJSON.Feature[] => {
       if (seg.course_kind !== 'checkpoint_sequence') return []
       return (seg.control_map_features ?? []).flatMap((control): GeoJSON.Feature[] => {
-        const label = control.role === 'start'
-          ? t('mapEditor.segmentsOverlay.start')
-          : control.role === 'finish'
-            ? t('mapEditor.segmentsOverlay.finish')
-            : String(control.sequence_index + 1)
+        const label =
+          control.role === 'start'
+            ? t('mapEditor.segmentsOverlay.start')
+            : control.role === 'finish'
+              ? t('mapEditor.segmentsOverlay.finish')
+              : String(control.sequence_index + 1)
         const baseProperties = {
           id: seg.id,
           name: seg.name,
@@ -336,10 +348,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: favoriteLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
-        ['==', ['geometry-type'], 'LineString'],
-        ['==', ['get', 'is_favorite'], true],
-      ],
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'is_favorite'], true]],
       paint: {
         'line-color': colors.favorite ?? '#FFD700',
         'line-width': 6,
@@ -360,26 +369,20 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: lineLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
+      filter: [
+        'all',
         ['==', ['geometry-type'], 'LineString'],
         ['!=', ['get', 'course_kind'], 'checkpoint_sequence'],
         ['!', ['in', ['get', 'segment_type'], ['literal', ['trail', 'wintersport', 'wassersport']]]],
       ],
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': [
-          'case',
-          ['>', ['get', 'ridden_count'], 0], 3,
-          2,
-        ],
-        'line-opacity': [
-          'case',
-          ['>', ['get', 'ridden_count'], 0], 0.9,
-          0.6,
-        ],
+        'line-width': ['case', ['>', ['get', 'ridden_count'], 0], 3, 2],
+        'line-opacity': ['case', ['>', ['get', 'ridden_count'], 0], 0.9, 0.6],
         'line-dasharray': [
           'case',
-          ['==', ['get', 'line_dash'], 'checkpoint'], ['literal', [1.5, 2.5]],
+          ['==', ['get', 'line_dash'], 'checkpoint'],
+          ['literal', [1.5, 2.5]],
           ['literal', [1, 0]],
         ],
       },
@@ -393,10 +396,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: checkpointLineLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
-        ['==', ['geometry-type'], 'LineString'],
-        ['==', ['get', 'course_kind'], 'checkpoint_sequence'],
-      ],
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'course_kind'], 'checkpoint_sequence']],
       paint: {
         'line-color': colors.checkpoint,
         'line-width': 2,
@@ -463,22 +463,11 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: trailLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
-        ['==', ['geometry-type'], 'LineString'],
-        ['==', ['get', 'segment_type'], 'trail'],
-      ],
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'segment_type'], 'trail']],
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': [
-          'case',
-          ['>', ['get', 'ridden_count'], 0], 3,
-          2,
-        ],
-        'line-opacity': [
-          'case',
-          ['>', ['get', 'ridden_count'], 0], 0.9,
-          0.6,
-        ],
+        'line-width': ['case', ['>', ['get', 'ridden_count'], 0], 3, 2],
+        'line-opacity': ['case', ['>', ['get', 'ridden_count'], 0], 0.9, 0.6],
         'line-dasharray': [4, 2],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -489,24 +478,20 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: wintersportLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
-        ['==', ['geometry-type'], 'LineString'],
-        ['==', ['get', 'segment_type'], 'wintersport'],
-      ],
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'segment_type'], 'wintersport']],
       paint: {
         'line-color': [
           'case',
-          ['==', ['get', 'difficulty_color'], 'blue'], '#148cf0',
-          ['==', ['get', 'difficulty_color'], 'red'], '#dc2626',
-          ['==', ['get', 'difficulty_color'], 'black'], '#111827',
+          ['==', ['get', 'difficulty_color'], 'blue'],
+          '#148cf0',
+          ['==', ['get', 'difficulty_color'], 'red'],
+          '#dc2626',
+          ['==', ['get', 'difficulty_color'], 'black'],
+          '#111827',
           ['get', 'color'],
         ],
         'line-width': 3,
-        'line-opacity': [
-          'case',
-          ['>', ['get', 'ridden_count'], 0], 0.9,
-          0.7,
-        ],
+        'line-opacity': ['case', ['>', ['get', 'ridden_count'], 0], 0.9, 0.7],
         'line-dasharray': [2, 3],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -517,10 +502,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
       id: wassersportLayerId,
       type: 'line',
       source: sourceId,
-      filter: ['all',
-        ['==', ['geometry-type'], 'LineString'],
-        ['==', ['get', 'segment_type'], 'wassersport'],
-      ],
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'segment_type'], 'wassersport']],
       paint: {
         'line-color': colors.wassersport,
         'line-width': 3,
@@ -572,7 +554,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
         .setLngLat([coords.lng, coords.lat])
         .setHTML(
           `<span style="font-size:12px;font-weight:500">${name}${favLabel}</span>` +
-          `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${typeLabel}${effortLabel}</span>`,
+            `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${typeLabel}${effortLabel}</span>`,
         )
         .addTo(map)
     }
@@ -588,7 +570,7 @@ export function SegmentsOverlay({ map, enabled, filters, colorConfig, styleVersi
         .setLngLat(e.lngLat)
         .setHTML(
           `<span style="font-size:12px;font-weight:500">${name}</span>` +
-          `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${t('mapEditor.segmentsOverlay.checkpointCourse')}${effortLabel}</span>`,
+            `<span style="font-size:11px;color:#9ca3af;margin-left:6px">${t('mapEditor.segmentsOverlay.checkpointCourse')}${effortLabel}</span>`,
         )
         .addTo(map)
     }

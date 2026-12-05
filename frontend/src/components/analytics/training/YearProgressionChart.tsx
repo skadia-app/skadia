@@ -16,12 +16,7 @@ import { Maximize2 } from 'lucide-react'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useYearProgression } from '@/hooks/useYearProgression'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import {
-  distanceInputUnit,
-  distanceToDisplayValue,
-  elevationInputUnit,
-  elevationToDisplayValue,
-} from '@/lib/units'
+import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 import YearProgressionFullscreenModal from './YearProgressionFullscreenModal'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 
@@ -71,7 +66,8 @@ function getMetricDisplay(metric: MetricKey, formatters: ReturnType<typeof useUn
         decimals: 1,
         displayValue: raw => distanceToDisplayValue(raw, formatters.options.units),
         formatLabel: formatters.formatDistance,
-        formatValue: raw => formatDisplayNumber(distanceToDisplayValue(raw, formatters.options.units), formatters.options.locale, 1),
+        formatValue: raw =>
+          formatDisplayNumber(distanceToDisplayValue(raw, formatters.options.units), formatters.options.locale, 1),
       }
     case 'elevation_gain_m':
     case 'elevation_loss_m':
@@ -80,7 +76,8 @@ function getMetricDisplay(metric: MetricKey, formatters: ReturnType<typeof useUn
         decimals: 0,
         displayValue: raw => elevationToDisplayValue(raw, formatters.options.units),
         formatLabel: formatters.formatElevation,
-        formatValue: raw => formatDisplayNumber(elevationToDisplayValue(raw, formatters.options.units), formatters.options.locale, 0),
+        formatValue: raw =>
+          formatDisplayNumber(elevationToDisplayValue(raw, formatters.options.units), formatters.options.locale, 0),
       }
     case 'moving_time_s':
       return fixedMetricDisplay('h', 1, 1 / 3600, formatters.options.locale)
@@ -101,16 +98,7 @@ function fixedMetricDisplay(unit: string, decimals: number, factor: number, loca
   }
 }
 
-const YEAR_COLORS = [
-  '#3b82f6',
-  '#10b981',
-  '#f59e0b',
-  '#ef4444',
-  '#8b5cf6',
-  '#ec4899',
-  '#06b6d4',
-  '#84cc16',
-]
+const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
@@ -178,7 +166,10 @@ export default function YearProgressionChart() {
     mc.group = CONNECT_GROUP
     cc.group = CONNECT_GROUP
 
-    const obs = new ResizeObserver(() => { mc.resize(); cc.resize() })
+    const obs = new ResizeObserver(() => {
+      mc.resize()
+      cc.resize()
+    })
     if (monthlyRef.current) obs.observe(monthlyRef.current)
     if (cumulRef.current) obs.observe(cumulRef.current)
 
@@ -230,9 +221,7 @@ export default function YearProgressionChart() {
         iconStyle: { borderColor: '#6b7280' },
         emphasis: { iconStyle: { borderColor: '#d1d5db' } },
       },
-      dataZoom: [
-        { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-      ],
+      dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
       tooltip: {
         confine: true,
         trigger: 'axis',
@@ -344,9 +333,7 @@ export default function YearProgressionChart() {
   const yearNumbers = data?.years?.map(y => y.year) ?? []
   const bestYear = data?.best_year
   const bestYearData = data?.years?.find(y => y.year === bestYear)
-  const bestConverted = bestYearData
-    ? metricDisplay.formatValue(bestYearData.total)
-    : null
+  const bestConverted = bestYearData ? metricDisplay.formatValue(bestYearData.total) : null
 
   const hasData = (data?.years?.length ?? 0) > 0
 
@@ -360,7 +347,11 @@ export default function YearProgressionChart() {
           </h3>
           {bestYear && bestConverted && (
             <span className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('analyticsTrainingStats.yearProgression.bestYear', { year: bestYear, value: bestConverted, unit: metricDisplay.unit })}
+              {t('analyticsTrainingStats.yearProgression.bestYear', {
+                year: bestYear,
+                value: bestConverted,
+                unit: metricDisplay.unit,
+              })}
             </span>
           )}
         </div>
@@ -373,23 +364,29 @@ export default function YearProgressionChart() {
                        focus:outline-none focus:ring-1 focus:ring-neutral-400"
           >
             {METRIC_OPTIONS.map(o => (
-              <option key={o.value} value={o.value}>{t(o.labelKey)} ({getMetricDisplay(o.value, unitFormatters).unit})</option>
+              <option key={o.value} value={o.value}>
+                {t(o.labelKey)} ({getMetricDisplay(o.value, unitFormatters).unit})
+              </option>
             ))}
           </select>
           <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
             <button
               onClick={() => setChartType('line')}
-              className={chartType === 'line'
-                ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartType === 'line'
+                  ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.line')}
             </button>
             <button
               onClick={() => setChartType('bar')}
-              className={chartType === 'bar'
-                ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartType === 'bar'
+                  ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.bar')}
             </button>
@@ -417,16 +414,15 @@ export default function YearProgressionChart() {
                 onClick={() => toggleYear(year)}
                 title={isLastActive ? t('analyticsTrainingStats.yearProgression.requireOneYear') : undefined}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-all
-                  ${active
-                    ? 'border-transparent text-white'
-                    : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
+                  ${
+                    active
+                      ? 'border-transparent text-white'
+                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
                   }
                   ${isLastActive ? 'opacity-75' : ''}`}
                 style={active ? { backgroundColor: color } : {}}
               >
-                {!active && (
-                  <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />
-                )}
+                {!active && <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />}
                 {year}
               </button>
             )
@@ -450,11 +446,15 @@ export default function YearProgressionChart() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden">
-            <div className="px-3 pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsTrainingStats.yearProgression.monthly')}</div>
+            <div className="px-3 pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              {t('analyticsTrainingStats.yearProgression.monthly')}
+            </div>
             <div ref={monthlyRef} className="h-[240px] w-full" />
           </div>
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden">
-            <div className="px-3 pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsTrainingStats.yearProgression.cumulative')}</div>
+            <div className="px-3 pt-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              {t('analyticsTrainingStats.yearProgression.cumulative')}
+            </div>
             <div ref={cumulRef} className="h-[240px] w-full" />
           </div>
         </div>

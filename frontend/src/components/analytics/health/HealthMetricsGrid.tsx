@@ -96,7 +96,9 @@ function formatMetricCurrent(metric: HealthMetric, unitOptions: UnitFormatOption
     }).format(weightToDisplayValue(metric.current, unitOptions.units))
   }
 
-  return typeof metric.current === 'number' ? metric.current.toFixed(metric.current < 10 ? 1 : 0) : String(metric.current)
+  return typeof metric.current === 'number'
+    ? metric.current.toFixed(metric.current < 10 ? 1 : 0)
+    : String(metric.current)
 }
 
 function metricDisplayUnit(metric: HealthMetric, unitOptions: UnitFormatOptions): string {
@@ -128,9 +130,7 @@ function MetricCard({ metric, unitOptions }: MetricCardProps) {
         <div className="text-xs text-neutral-500 dark:text-neutral-400 font-medium truncate pr-2">
           {metricNameLabel(metric.name, t)}
         </div>
-        <span className={`text-xs font-bold flex-shrink-0 ${trend.color}`}>
-          {trend.symbol}
-        </span>
+        <span className={`text-xs font-bold flex-shrink-0 ${trend.color}`}>{trend.symbol}</span>
       </div>
       <div className="flex items-baseline gap-1 mb-2">
         <span className="text-xl font-bold tabular-nums text-neutral-900 dark:text-neutral-100">
@@ -179,7 +179,10 @@ export default function HealthMetricsGrid() {
     return (
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 animate-pulse">
+          <div
+            key={i}
+            className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 animate-pulse"
+          >
             <div className="h-3 w-2/3 bg-neutral-200 dark:bg-neutral-700 rounded mb-2" />
             <div className="h-6 w-1/2 bg-neutral-200 dark:bg-neutral-700 rounded mb-2" />
             <div className="h-[80px] bg-neutral-100 dark:bg-neutral-800 rounded" />
@@ -201,8 +204,12 @@ export default function HealthMetricsGrid() {
     return (
       <div className="flex flex-col items-center justify-center py-8 gap-2 text-neutral-400">
         <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth={1.5}
+            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
+          />
         </svg>
         <span className="text-sm">{t('analyticsHealthInsights.healthMetrics.noData')}</span>
       </div>

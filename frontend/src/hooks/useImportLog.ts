@@ -16,13 +16,9 @@ export function useImportQueue() {
   })
 }
 
-export function useImportHistory(params: {
-  source_platform?: string
-  import_type?: string
-  status?: string
-  limit?: number
-  offset?: number
-} = {}) {
+export function useImportHistory(
+  params: { source_platform?: string; import_type?: string; status?: string; limit?: number; offset?: number } = {},
+) {
   const userId = useCurrentUserId()
   return useQuery<ImportLogResponse>({
     queryKey: ['imports', 'history', userId, params],

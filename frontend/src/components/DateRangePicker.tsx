@@ -59,13 +59,13 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
         </button>
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => setMode(m => m === 'month' ? null : 'month')}
+            onClick={() => setMode(m => (m === 'month' ? null : 'month'))}
             className="text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:text-[var(--color-accent-DEFAULT)] cursor-pointer transition-colors"
           >
             {new Date(year, month, 1).toLocaleDateString(locale, { month: 'long' })}
           </button>
           <button
-            onClick={() => setMode(m => m === 'year' ? null : 'year')}
+            onClick={() => setMode(m => (m === 'year' ? null : 'year'))}
             className="text-sm font-semibold text-neutral-800 dark:text-neutral-200 hover:text-[var(--color-accent-DEFAULT)] cursor-pointer transition-colors"
           >
             {year}
@@ -84,13 +84,20 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
       {/* Month grid */}
       {mode === 'month' && (
         <div className="absolute top-7 left-0 z-30 grid grid-cols-3 gap-1 p-2 bg-white dark:bg-neutral-900 rounded-xl shadow-xl border border-neutral-200 dark:border-neutral-700 w-44">
-          {Array.from({ length: 12 }, (_, i) => new Date(year, i, 1).toLocaleDateString(locale, { month: 'short' })).map((m, i) => (
+          {Array.from({ length: 12 }, (_, i) =>
+            new Date(year, i, 1).toLocaleDateString(locale, { month: 'short' }),
+          ).map((m, i) => (
             <button
               key={m}
-              onClick={() => { goToMonth(new Date(year, i)); setMode(null) }}
+              onClick={() => {
+                goToMonth(new Date(year, i))
+                setMode(null)
+              }}
               style={i === month ? { backgroundColor: 'var(--color-accent-DEFAULT)', color: '#fff' } : undefined}
               className={`px-1 py-1.5 rounded text-xs cursor-pointer transition-colors ${
-                i === month ? '' : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                i === month
+                  ? ''
+                  : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
               }`}
             >
               {m}
@@ -109,10 +116,15 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
             <button
               key={y}
               data-active={y === year ? 'true' : undefined}
-              onClick={() => { goToMonth(new Date(y, month)); setMode(null) }}
+              onClick={() => {
+                goToMonth(new Date(y, month))
+                setMode(null)
+              }}
               style={y === year ? { backgroundColor: 'var(--color-accent-DEFAULT)', color: '#fff' } : undefined}
               className={`w-full px-3 py-1.5 text-xs text-left font-medium cursor-pointer transition-colors ${
-                y === year ? '' : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                y === year
+                  ? ''
+                  : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
               }`}
             >
               {y}
@@ -126,19 +138,27 @@ export function MonthYearCaption({ calendarMonth }: { calendarMonth: { date: Dat
 
 // ─── Shortcuts ─────────────────────────────────────────────────────────────────
 
-function today() { return new Date() }
+function today() {
+  return new Date()
+}
 
 const SHORTCUTS: { key: string; getRange: () => [Date, Date] }[] = [
   {
     key: 'last30Days',
     getRange: () => {
-      const to = today(); const from = new Date(to); from.setDate(from.getDate() - 30); return [from, to]
+      const to = today()
+      const from = new Date(to)
+      from.setDate(from.getDate() - 30)
+      return [from, to]
     },
   },
   {
     key: 'last365Days',
     getRange: () => {
-      const to = today(); const from = new Date(to); from.setFullYear(from.getFullYear() - 1); return [from, to]
+      const to = today()
+      const from = new Date(to)
+      from.setFullYear(from.getFullYear() - 1)
+      return [from, to]
     },
   },
   {
@@ -157,11 +177,17 @@ const SHORTCUTS: { key: string; getRange: () => [Date, Date] }[] = [
   },
   {
     key: 'thisYear',
-    getRange: () => { const y = today().getFullYear(); return [new Date(y, 0, 1), new Date(y, 11, 31)] },
+    getRange: () => {
+      const y = today().getFullYear()
+      return [new Date(y, 0, 1), new Date(y, 11, 31)]
+    },
   },
   {
     key: 'lastYear',
-    getRange: () => { const y = today().getFullYear() - 1; return [new Date(y, 0, 1), new Date(y, 11, 31)] },
+    getRange: () => {
+      const y = today().getFullYear() - 1
+      return [new Date(y, 0, 1), new Date(y, 11, 31)]
+    },
   },
 ]
 
@@ -197,7 +223,14 @@ function HiddenNav() {
   return <></>
 }
 
-export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpen, triggerless, onClose }: DateRangePickerProps) {
+export default function DateRangePicker({
+  dateFrom,
+  dateTo,
+  onChange,
+  defaultOpen,
+  triggerless,
+  onClose,
+}: DateRangePickerProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const locale = localeForLanguage(language)
@@ -205,7 +238,14 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
   const [open, setOpen] = useState(defaultOpen ?? false)
   const ref = useRef<HTMLDivElement>(null)
 
-  useClickOutside(ref, () => { setOpen(false); onClose?.() }, open)
+  useClickOutside(
+    ref,
+    () => {
+      setOpen(false)
+      onClose?.()
+    },
+    open,
+  )
 
   const hasFilter = !!(dateFrom || dateTo)
 
@@ -224,7 +264,10 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
           {formatDisplay(dateFrom, dateTo, t, locale)}
           {hasFilter && (
             <span
-              onClick={e => { e.stopPropagation(); onChange('', '') }}
+              onClick={e => {
+                e.stopPropagation()
+                onChange('', '')
+              }}
               className="ml-0.5 text-neutral-400 hover:text-red-500 transition-colors"
             >
               &#x2715;
@@ -240,7 +283,11 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
             {SHORTCUTS.map(s => (
               <button
                 key={s.key}
-                onClick={() => { const [f, t] = s.getRange(); onChange(toLocalISO(f), toLocalISO(t)); setOpen(false) }}
+                onClick={() => {
+                  const [f, t] = s.getRange()
+                  onChange(toLocalISO(f), toLocalISO(t))
+                  setOpen(false)
+                }}
                 className="px-3 py-1.5 text-xs text-left rounded-lg text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors whitespace-nowrap"
               >
                 {t(`dateRangePicker.shortcuts.${s.key}`)}
@@ -257,10 +304,7 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
               to: dateTo ? parseLocalISO(dateTo) : undefined,
             }}
             onSelect={(range: DateRange | undefined) => {
-              onChange(
-                range?.from ? toLocalISO(range.from) : '',
-                range?.to   ? toLocalISO(range.to)   : '',
-              )
+              onChange(range?.from ? toLocalISO(range.from) : '', range?.to ? toLocalISO(range.to) : '')
               if (range?.from && range?.to) setOpen(false)
             }}
             locale={dateFnsLocale}

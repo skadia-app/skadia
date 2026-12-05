@@ -29,14 +29,28 @@ export function presetToRange(value: PresetValue): DateRange {
   const to = new Date()
   const from = new Date()
   switch (value) {
-    case '7d':   from.setDate(from.getDate() - 7);             break
-    case '30d':  from.setDate(from.getDate() - 30);            break
-    case '90d':  from.setDate(from.getDate() - 90);            break
-    case '180d': from.setDate(from.getDate() - 180);           break
-    case '365d': from.setDate(from.getDate() - 365);           break
-    case '1y':   from.setFullYear(from.getFullYear() - 1);     break
-    case 'all':  return { from: '0001-01-01', to: toLocalISO(to) }
-    case 'custom': return { from: toLocalISO(from), to: toLocalISO(to) }
+    case '7d':
+      from.setDate(from.getDate() - 7)
+      break
+    case '30d':
+      from.setDate(from.getDate() - 30)
+      break
+    case '90d':
+      from.setDate(from.getDate() - 90)
+      break
+    case '180d':
+      from.setDate(from.getDate() - 180)
+      break
+    case '365d':
+      from.setDate(from.getDate() - 365)
+      break
+    case '1y':
+      from.setFullYear(from.getFullYear() - 1)
+      break
+    case 'all':
+      return { from: '0001-01-01', to: toLocalISO(to) }
+    case 'custom':
+      return { from: toLocalISO(from), to: toLocalISO(to) }
   }
   return { from: toLocalISO(from), to: toLocalISO(to) }
 }
@@ -52,7 +66,8 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
 
   const nonCustomPresets = presets.filter(p => p.value !== 'custom')
   const hasCustom = presets.some(p => p.value === 'custom')
-  const customLabel = presets.find(p => p.value === 'custom')?.label ?? t('analyticsTrainingStats.filters.ranges.custom')
+  const customLabel =
+    presets.find(p => p.value === 'custom')?.label ?? t('analyticsTrainingStats.filters.ranges.custom')
 
   function handlePresetClick(preset: Preset) {
     if (preset.value === 'custom') {
@@ -74,14 +89,24 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
 
   return (
     <div className="flex items-center gap-1 flex-wrap">
-      <div className={cn('flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700', textSize)}>
+      <div
+        className={cn('flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700', textSize)}
+      >
         {nonCustomPresets.map(preset => (
           <button
             key={preset.value}
             onClick={() => handlePresetClick(preset)}
-            className={value === preset.value
-              ? cn(px, 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer')
-              : cn(px, 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors')}
+            className={
+              value === preset.value
+                ? cn(
+                    px,
+                    'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer',
+                  )
+                : cn(
+                    px,
+                    'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors',
+                  )
+            }
           >
             {preset.label ?? preset.value}
           </button>
@@ -93,7 +118,8 @@ export default function RangePresetBar({ presets, value, onChange, dense }: Prop
           <button
             onClick={() => handlePresetClick({ value: 'custom', label: customLabel })}
             className={cn(
-              textSize, px,
+              textSize,
+              px,
               'rounded-lg border cursor-pointer transition-colors',
               value === 'custom'
                 ? 'border-neutral-200 dark:border-neutral-700 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium'

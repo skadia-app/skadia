@@ -19,6 +19,9 @@ postgres:
     forests:
       schema: public
       function: forests_mvt
+    summits:
+      schema: public
+      function: summits_mvt
 
   tables:
     # POIs (Gipfel, Pässe, Amenities — ehem. osm_peaks + osm_amenities)

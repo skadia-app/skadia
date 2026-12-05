@@ -31,7 +31,16 @@ interface StreakCardProps {
   locale: string
 }
 
-function StreakCard({ label, current, record, unitSingular, unitPlural, recordFrom, recordTo, locale }: StreakCardProps) {
+function StreakCard({
+  label,
+  current,
+  record,
+  unitSingular,
+  unitPlural,
+  recordFrom,
+  recordTo,
+  locale,
+}: StreakCardProps) {
   const { t } = useTranslation()
   const formatInteger = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 })
   const isFire = current >= 7
@@ -39,7 +48,9 @@ function StreakCard({ label, current, record, unitSingular, unitPlural, recordFr
   const recordUnit = record === 1 ? unitSingular : unitPlural
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
-      <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">{label}</div>
+      <div className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
+        {label}
+      </div>
 
       {/* Current streak */}
       <div className="flex items-baseline gap-2">
@@ -59,7 +70,9 @@ function StreakCard({ label, current, record, unitSingular, unitPlural, recordFr
         <div className="border-t border-neutral-100 dark:border-neutral-800 pt-2">
           <div className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
             <span>🏆</span>
-            <span className="font-semibold">{t('analyticsTrainingStats.streaks.record', { count: record, unit: recordUnit })}</span>
+            <span className="font-semibold">
+              {t('analyticsTrainingStats.streaks.record', { count: record, unit: recordUnit })}
+            </span>
           </div>
           {(recordFrom || recordTo) && (
             <div className="text-xs text-neutral-400 mt-0.5">
@@ -154,7 +167,10 @@ export default function StreaksDisplay() {
       <div className="space-y-3 animate-pulse">
         <div className="grid grid-cols-2 gap-3">
           {[0, 1].map(i => (
-            <div key={i} className="h-32 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800" />
+            <div
+              key={i}
+              className="h-32 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800"
+            />
           ))}
         </div>
       </div>
@@ -169,14 +185,16 @@ export default function StreaksDisplay() {
     )
   }
 
-  const hasAnyStreak = (data.current_streak > 0) || (data.max_streak > 0) ||
-    (data.current_week_streak > 0) || (data.max_week_streak > 0)
+  const hasAnyStreak =
+    data.current_streak > 0 || data.max_streak > 0 || data.current_week_streak > 0 || data.max_week_streak > 0
 
   if (!hasAnyStreak) {
     return (
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
         <div className="text-3xl mb-3">🎯</div>
-        <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">{t('analyticsTrainingStats.streaks.emptyTitle')}</div>
+        <div className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+          {t('analyticsTrainingStats.streaks.emptyTitle')}
+        </div>
         <div className="text-xs text-neutral-400 mt-1">{t('analyticsTrainingStats.streaks.emptyDescription')}</div>
       </div>
     )
@@ -186,7 +204,9 @@ export default function StreaksDisplay() {
 
   return (
     <div className="space-y-4">
-      <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('analyticsTrainingStats.streaks.title')}</h3>
+      <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('analyticsTrainingStats.streaks.title')}
+      </h3>
 
       <div className="grid grid-cols-2 gap-3">
         <StreakCard
@@ -210,7 +230,9 @@ export default function StreaksDisplay() {
       {/* Streak history chart */}
       {streakHistory.length > 0 && (
         <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3">
-          <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">{t('analyticsTrainingStats.streaks.topStreaks')}</div>
+          <div className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 mb-2">
+            {t('analyticsTrainingStats.streaks.topStreaks')}
+          </div>
           <StreakHistoryChart data={streakHistory} />
         </div>
       )}

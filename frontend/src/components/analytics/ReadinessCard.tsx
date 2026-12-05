@@ -43,24 +43,11 @@ const READINESS_SOURCE_KEYS = new Set([
   'mobile',
 ])
 
-const READINESS_REFUSAL_KEYS = new Set([
-  'insufficient_factors',
-  'no_data',
-  'service_unavailable',
-])
+const READINESS_REFUSAL_KEYS = new Set(['insufficient_factors', 'no_data', 'service_unavailable'])
 
-const READINESS_MISSING_REASON_KEYS = new Set([
-  'no_data',
-  'no_data_today',
-  'stale',
-  'no_baseline',
-])
+const READINESS_MISSING_REASON_KEYS = new Set(['no_data', 'no_data_today', 'stale', 'no_baseline'])
 
-const READINESS_CONFIDENCE_KEYS = new Set([
-  'high',
-  'medium',
-  'low',
-])
+const READINESS_CONFIDENCE_KEYS = new Set(['high', 'medium', 'low'])
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -182,31 +169,42 @@ function ScoreRing({ score, level, size = 64 }: ScoreRingProps) {
       style={{ filter: level ? `drop-shadow(0 1px 3px ${color}55)` : undefined }}
     >
       <circle
-        cx={cx} cy={cy} r={r}
-        fill="none" stroke="#e5e7eb" strokeWidth={stroke}
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill="none"
+        stroke="#e5e7eb"
+        strokeWidth={stroke}
         className="dark:[stroke:#374151]"
       />
       <circle
-        cx={cx} cy={cy} r={r}
-        fill="none" stroke={color} strokeWidth={stroke}
-        strokeDasharray={circumference} strokeDashoffset={offset}
+        cx={cx}
+        cy={cy}
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth={stroke}
+        strokeDasharray={circumference}
+        strokeDashoffset={offset}
         strokeLinecap="round"
         transform={`rotate(-90 ${cx} ${cy})`}
         style={{ transition: 'stroke-dashoffset 0.6s ease' }}
       />
       {score !== null ? (
         <text
-          x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
-          fontSize={fontSize} fontWeight="bold" fill={color}
+          x={cx}
+          y={cy}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fontSize={fontSize}
+          fontWeight="bold"
+          fill={color}
           fontFamily="inherit"
         >
           {score}
         </text>
       ) : (
-        <text
-          x={cx} y={cy} textAnchor="middle" dominantBaseline="middle"
-          fontSize={fontSize - 2} fill="#9ca3af"
-        >
+        <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" fontSize={fontSize - 2} fill="#9ca3af">
           {'—'}
         </text>
       )}
@@ -232,16 +230,12 @@ function GhostRing({ size = 64 }: GhostRingProps) {
 
   return (
     <div className="relative flex-shrink-0" style={{ width: size, height: size }}>
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        aria-hidden="true"
-        style={{ display: 'block' }}
-      >
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ display: 'block' }}>
         {/* Dashed ghost outline — same track geometry as ScoreRing (stroke-width via ringStroke) */}
         <circle
-          cx={cx} cy={cy} r={r}
+          cx={cx}
+          cy={cy}
+          r={r}
           fill="none"
           stroke="#d1d5db"
           strokeWidth={stroke}
@@ -250,14 +244,8 @@ function GhostRing({ size = 64 }: GhostRingProps) {
         />
       </svg>
       {/* Center icon — absolutely positioned over the SVG */}
-      <div
-        className="absolute inset-0 flex items-center justify-center"
-        aria-hidden="true"
-      >
-        <HeartPulse
-          size={iconSize}
-          className="text-neutral-300 dark:text-neutral-600"
-        />
+      <div className="absolute inset-0 flex items-center justify-center" aria-hidden="true">
+        <HeartPulse size={iconSize} className="text-neutral-300 dark:text-neutral-600" />
       </div>
     </div>
   )
@@ -337,13 +325,8 @@ function FactorRow({ factor }: { factor: ReadinessFactor }) {
   const displaySourceLabel = sourceLabel(factor.source, t)
 
   return (
-    <div
-      className="flex items-center justify-between gap-2 text-xs"
-      data-testid={`factor-row-${factor.key}`}
-    >
-      <span className="text-neutral-600 dark:text-neutral-300 truncate min-w-0">
-        {label}
-      </span>
+    <div className="flex items-center justify-between gap-2 text-xs" data-testid={`factor-row-${factor.key}`}>
+      <span className="text-neutral-600 dark:text-neutral-300 truncate min-w-0">{label}</span>
       <div className="flex items-center gap-1 flex-shrink-0">
         {factor.value !== null && (
           <span className="tabular-nums text-neutral-700 dark:text-neutral-200 font-medium">
@@ -374,9 +357,7 @@ function ConfidenceBadge({ confidence }: { confidence: ReadinessConfidence }) {
   return (
     <span className="text-xs text-neutral-500 dark:text-neutral-400">
       {`${t('analyticsReadiness.confidenceLabel')} `}
-      <span className="font-medium text-neutral-700 dark:text-neutral-200">
-        {confidenceLabel(confidence, t)}
-      </span>
+      <span className="font-medium text-neutral-700 dark:text-neutral-200">{confidenceLabel(confidence, t)}</span>
     </span>
   )
 }
@@ -458,9 +439,7 @@ function MissingFactorsBanner({ refused, refusalReason, missingFactors }: Missin
           {missingFactors.map(f => (
             <li key={f.key} className="flex items-center justify-between gap-2">
               <span>{factorLabel(f.key, t)}</span>
-              <span className="text-neutral-400 dark:text-neutral-500 shrink-0">
-                {missingReasonLabel(f.reason, t)}
-              </span>
+              <span className="text-neutral-400 dark:text-neutral-500 shrink-0">{missingReasonLabel(f.reason, t)}</span>
             </li>
           ))}
         </ul>
@@ -563,9 +542,7 @@ export function ReadinessCardCompact() {
           ) : (
             <p className="text-sm text-neutral-400">{t('analyticsReadiness.noData')}</p>
           )}
-          {data?.confidence && (
-            <ConfidenceBadge confidence={data.confidence} />
-          )}
+          {data?.confidence && <ConfidenceBadge confidence={data.confidence} />}
         </div>
       </div>
     </div>
@@ -600,9 +577,7 @@ export default function ReadinessCardFull() {
 
   // Source toggle is visible only when at least one factor has multiple
   // available sources. factor.source only contains the active choice.
-  const toggleVisible = (data?.factors ?? []).some(
-    f => (f.available_sources?.length ?? 0) >= 2,
-  )
+  const toggleVisible = (data?.factors ?? []).some(f => (f.available_sources?.length ?? 0) >= 2)
 
   if (isLoading) return <CardSkeleton />
 
@@ -614,7 +589,7 @@ export default function ReadinessCardFull() {
       >
         {/* Header mirrors populated layout */}
         <h3 className="text-xs font-medium text-neutral-400 dark:text-neutral-500 uppercase tracking-wide">
-            {t('analyticsReadiness.title')}
+          {t('analyticsReadiness.title')}
         </h3>
         {/* Ghost ring + error message — vertically centred */}
         <div className="flex flex-col items-center gap-3 py-2">
@@ -676,9 +651,7 @@ export default function ReadinessCardFull() {
       </div>
 
       {/* Bad-to-optimal scale bar — only when a score is available */}
-      {data?.score !== null && data?.score !== undefined && (
-        <ScaleBar score={data.score} level={level} />
-      )}
+      {data?.score !== null && data?.score !== undefined && <ScaleBar score={data.score} level={level} />}
 
       {/* Source toggle (only when ≥1 factor has ≥2 available_sources) */}
       {toggleVisible && (
@@ -709,9 +682,7 @@ export default function ReadinessCardFull() {
             size={13}
             aria-hidden="true"
           />
-          <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
-            {recText}
-          </p>
+          <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">{recText}</p>
         </div>
       )}
 
@@ -722,11 +693,7 @@ export default function ReadinessCardFull() {
           role="note"
           data-testid="signal-modifier-notice"
         >
-          <AlertTriangle
-            className="text-amber-500 flex-shrink-0 mt-px"
-            size={12}
-            aria-hidden="true"
-          />
+          <AlertTriangle className="text-amber-500 flex-shrink-0 mt-px" size={12} aria-hidden="true" />
           <p className="text-[10px] text-amber-700 dark:text-amber-300 leading-relaxed">
             {t('analyticsReadiness.rhrChangepointNotice')}
           </p>

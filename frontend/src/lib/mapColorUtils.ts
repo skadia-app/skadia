@@ -3,21 +3,31 @@ import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec'
 import type { StreamPoint } from '@/api/types'
 import type { SportZones } from '@/api/trainingZones'
 import {
-  SPEED_PROFILES, PACE_PROFILES, CADENCE_PROFILES,
-  TEMPERATURE_RANGE, ALTITUDE_MIN_SPREAD,
+  SPEED_PROFILES,
+  PACE_PROFILES,
+  CADENCE_PROFILES,
+  TEMPERATURE_RANGE,
+  ALTITUDE_MIN_SPREAD,
   CADENCE_MIN_SPREAD,
-  HR_FALLBACK_MIN_SPREAD, POWER_FALLBACK_MIN_SPREAD,
+  HR_FALLBACK_MIN_SPREAD,
+  POWER_FALLBACK_MIN_SPREAD,
   expandRange,
   type MotionProfile,
 } from './colorScaleRanges'
-import { VIRIDIS_9, DIVERGING_TEMP_STOPS, MISSING_COLOR, HR_ZONE_BASE, POWER_ZONE_BASE, SPEED_ZONE_BASE, interpolateHex } from './colorPalettes'
+import {
+  VIRIDIS_9,
+  DIVERGING_TEMP_STOPS,
+  MISSING_COLOR,
+  HR_ZONE_BASE,
+  POWER_ZONE_BASE,
+  SPEED_ZONE_BASE,
+  interpolateHex,
+} from './colorPalettes'
 import type { ZoomRange } from '@/components/ActivityCharts'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export type Metric =
-  | 'sport' | 'hr' | 'speed' | 'pace'
-  | 'altitude' | 'cadence' | 'power' | 'temperature'
+export type Metric = 'sport' | 'hr' | 'speed' | 'pace' | 'altitude' | 'cadence' | 'power' | 'temperature'
 
 export type Mode = 'linear' | 'zones'
 
@@ -27,8 +37,8 @@ export interface ScaleStop {
 }
 
 export type ScaleDefinition =
-  | { type: 'linear';   stops: ScaleStop[]; clamped: boolean; metric: Metric; unit: string }
-  | { type: 'zones';    zoneHighs: number[]; zoneColors: string[]; metric: Metric; unit: string }
+  | { type: 'linear'; stops: ScaleStop[]; clamped: boolean; metric: Metric; unit: string }
+  | { type: 'zones'; zoneHighs: number[]; zoneColors: string[]; metric: Metric; unit: string }
   | { type: 'constant'; color: string; metric: Metric }
 
 // ─── valueToZone ──────────────────────────────────────────────────────────────
@@ -108,15 +118,24 @@ export function resolveScale(
         // per Skadia UX convention — we convert once here, never at the call site.
         if (import.meta.env.DEV && rawZones.some(v => v > 100)) {
           // eslint-disable-next-line no-console
-          console.warn('[mapColorUtils] Speed zone_highs contain values >100, expected m/s units. Double-check backend contract.', rawZones)
+          console.warn(
+            '[mapColorUtils] Speed zone_highs contain values >100, expected m/s units. Double-check backend contract.',
+            rawZones,
+          )
         }
-        return zonesScale(metric, 'km/h', rawZones.map(v => v * 3.6))
+        return zonesScale(
+          metric,
+          'km/h',
+          rawZones.map(v => v * 3.6),
+        )
       }
       const p = SPEED_PROFILES[motionProfile.speed]
       return {
         type: 'linear',
         stops: uniformStops(p.minKmh, p.maxKmh, VIRIDIS_9),
-        clamped: true, metric, unit: 'km/h',
+        clamped: true,
+        metric,
+        unit: 'km/h',
       }
     }
 
@@ -126,15 +145,20 @@ export function resolveScale(
       return {
         type: 'linear',
         stops: uniformStops(p.minMinPerKm, p.maxMinPerKm, VIRIDIS_9),
-        clamped: true, metric, unit: 'min/km',
+        clamped: true,
+        metric,
+        unit: 'min/km',
       }
     }
 
     case 'cadence': {
-      const unit = motionProfile.cadence.startsWith('foot_') ? 'spm'
-        : motionProfile.cadence === 'bike' ? 'rpm'
-        : motionProfile.cadence === 'paddle' ? 'spm'
-        : 'spm'
+      const unit = motionProfile.cadence.startsWith('foot_')
+        ? 'spm'
+        : motionProfile.cadence === 'bike'
+          ? 'rpm'
+          : motionProfile.cadence === 'paddle'
+            ? 'spm'
+            : 'spm'
       const values = fullStreams.map(s => s.cadence).filter((v): v is number => v != null && !Number.isNaN(v))
       if (values.length === 0) {
         // Fallback: use profile as default scale
@@ -142,14 +166,16 @@ export function resolveScale(
         return {
           type: 'linear',
           stops: uniformStops(p.min, p.max, VIRIDIS_9),
-          clamped: true, metric, unit,
+          clamped: true,
+          metric,
+          unit,
         }
       }
       const [min, max] = expandRange(Math.min(...values), Math.max(...values), CADENCE_MIN_SPREAD)
       return {
         type: 'linear',
         stops: uniformStops(min, max, VIRIDIS_9),
-        clamped: false,   // activity-relative — don't clamp out-of-range samples
+        clamped: false, // activity-relative — don't clamp out-of-range samples
         metric,
         unit,
       }
@@ -165,7 +191,9 @@ export function resolveScale(
       return {
         type: 'linear',
         stops: uniformStops(min, max, VIRIDIS_9),
-        clamped: false, metric, unit: 'bpm',
+        clamped: false,
+        metric,
+        unit: 'bpm',
       }
     }
 
@@ -179,13 +207,21 @@ export function resolveScale(
       return {
         type: 'linear',
         stops: uniformStops(min, max, VIRIDIS_9),
-        clamped: false, metric, unit: 'W',
+        clamped: false,
+        metric,
+        unit: 'W',
       }
     }
   }
 }
 
-function fallbackLinear(metric: Metric, unit: string, min: number, max: number, palette: readonly string[]): ScaleDefinition {
+function fallbackLinear(
+  metric: Metric,
+  unit: string,
+  min: number,
+  max: number,
+  palette: readonly string[],
+): ScaleDefinition {
   return { type: 'linear', stops: uniformStops(min, max, palette), clamped: true, metric, unit }
 }
 
@@ -196,16 +232,14 @@ export function zoneColors(count: number, base: readonly string[]): string[] {
   return Array.from({ length: count }, (_, i) => {
     const t = i / (count - 1)
     const fIdx = t * (base.length - 1)
-    const lo = Math.floor(fIdx), hi = Math.ceil(fIdx)
+    const lo = Math.floor(fIdx),
+      hi = Math.ceil(fIdx)
     return lo === hi ? base[lo] : interpolateHex(base[lo], base[hi], fIdx - lo)
   })
 }
 
 function zonesScale(metric: Metric, unit: string, zoneHighs: number[]): ScaleDefinition {
-  const base =
-    metric === 'hr'    ? HR_ZONE_BASE
-    : metric === 'power' ? POWER_ZONE_BASE
-    : SPEED_ZONE_BASE
+  const base = metric === 'hr' ? HR_ZONE_BASE : metric === 'power' ? POWER_ZONE_BASE : SPEED_ZONE_BASE
   return {
     type: 'zones',
     zoneHighs: [...zoneHighs],
@@ -229,10 +263,7 @@ export { TEMPERATURE_RANGE } // re-export for component usage
  * Activities without fit_sport_id (pre-FIT-SDK-Phase-3 imports) cannot use
  * zone coloring — documented limitation.
  */
-export function matchSportZones(
-  activity: { fit_sport_id?: number | null },
-  allZones: SportZones[],
-): SportZones | null {
+export function matchSportZones(activity: { fit_sport_id?: number | null }, allZones: SportZones[]): SportZones | null {
   if (activity.fit_sport_id == null) return null
   const matches = allZones.filter(z => z.sport === activity.fit_sport_id)
   if (matches.length === 0) return null
@@ -259,11 +290,7 @@ export function derivePaceMinPerKm(speedMs: number | null | undefined): number |
  * - Zones mode: majority vote over zone indices derived via valueToZone.
  *   Ties are broken by returning the lowest zone (deterministic, conservative).
  */
-export function aggregateWindow(
-  values: Array<number | null>,
-  mode: Mode,
-  zoneHighs?: number[],
-): number | null {
+export function aggregateWindow(values: Array<number | null>, mode: Mode, zoneHighs?: number[]): number | null {
   const defined = values.filter((v): v is number => v != null && !Number.isNaN(v))
   if (defined.length === 0) return null
 
@@ -278,7 +305,8 @@ export function aggregateWindow(
     const z = valueToZone(v, zoneHighs)
     counts.set(z, (counts.get(z) ?? 0) + 1)
   }
-  let bestZone = Infinity, bestCount = -1
+  let bestZone = Infinity,
+    bestCount = -1
   for (const [z, c] of counts) {
     if (c > bestCount || (c === bestCount && z < bestZone)) {
       bestZone = z
@@ -292,9 +320,9 @@ export function aggregateWindow(
 
 export interface DownsampleResult {
   points: StreamPoint[]
-  streamIndices: number[]     // streamIndices[i] = original index of points[i]
-  strides: number[]            // strides[i] = count of original points the segment i→i+1 covers
-  connects?: boolean[]          // false when viewport filtering removed GPS points between endpoints
+  streamIndices: number[] // streamIndices[i] = original index of points[i]
+  strides: number[] // strides[i] = count of original points the segment i→i+1 covers
+  connects?: boolean[] // false when viewport filtering removed GPS points between endpoints
   /**
    * Aggregated metric value per segment (length = strides.length).
    * Linear mode: window mean. Zones mode: majority zone index.
@@ -305,7 +333,10 @@ export interface DownsampleResult {
 }
 
 export interface LngLatBoundsLike {
-  west: number; south: number; east: number; north: number
+  west: number
+  south: number
+  east: number
+  north: number
 }
 
 function pointInBounds(s: StreamPoint, bounds: LngLatBoundsLike): boolean {
@@ -414,14 +445,22 @@ function aggregateSegments(
 
 function readMetricValueForAggregation(s: StreamPoint, metric: Metric): number | null {
   switch (metric) {
-    case 'sport':       return null
-    case 'hr':          return s.heart_rate ?? null
-    case 'speed':       return s.speed_ms != null ? s.speed_ms * 3.6 : null
-    case 'pace':        return derivePaceMinPerKm(s.speed_ms)
-    case 'altitude':    return s.altitude_m ?? null
-    case 'cadence':     return s.cadence ?? null
-    case 'power':       return s.power_w ?? null
-    case 'temperature': return s.temperature_c ?? null
+    case 'sport':
+      return null
+    case 'hr':
+      return s.heart_rate ?? null
+    case 'speed':
+      return s.speed_ms != null ? s.speed_ms * 3.6 : null
+    case 'pace':
+      return derivePaceMinPerKm(s.speed_ms)
+    case 'altitude':
+      return s.altitude_m ?? null
+    case 'cadence':
+      return s.cadence ?? null
+    case 'power':
+      return s.power_w ?? null
+    case 'temperature':
+      return s.temperature_c ?? null
   }
 }
 
@@ -429,11 +468,12 @@ function readMetricValueForAggregation(s: StreamPoint, metric: Metric): number |
 
 export function haversineMeters(a: [number, number], b: [number, number]): number {
   const R = 6371e3
-  const [lng1, lat1] = a, [lng2, lat2] = b
-  const φ1 = lat1 * Math.PI / 180
-  const φ2 = lat2 * Math.PI / 180
-  const Δφ = (lat2 - lat1) * Math.PI / 180
-  const Δλ = (lng2 - lng1) * Math.PI / 180
+  const [lng1, lat1] = a,
+    [lng2, lat2] = b
+  const φ1 = (lat1 * Math.PI) / 180
+  const φ2 = (lat2 * Math.PI) / 180
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180
+  const Δλ = ((lng2 - lng1) * Math.PI) / 180
   const h = Math.sin(Δφ / 2) ** 2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2
   return 2 * R * Math.asin(Math.sqrt(h))
 }
@@ -458,7 +498,7 @@ export function buildSegmentFeatures(
     }
 
     const segStartIdx = ds.streamIndices[i]
-    const segEndIdx   = ds.streamIndices[i] + ds.strides[i] - 1
+    const segEndIdx = ds.streamIndices[i] + ds.strides[i] - 1
 
     // aggregated[i] is already mean-of-window (linear) or majority-zone (zones)
     const agg = metric === 'sport' ? null : (ds.aggregated[i] ?? null)
@@ -467,7 +507,7 @@ export function buildSegmentFeatures(
     const properties: Record<string, unknown> = {
       segStartIdx,
       segEndIdx,
-      inside: true,          // default; applyInsideFlag may override
+      inside: true, // default; applyInsideFlag may override
       has_value: hasValue,
     }
     if (hasValue) {
@@ -481,7 +521,13 @@ export function buildSegmentFeatures(
 
     features.push({
       type: 'Feature',
-      geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] },
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [a.lng, a.lat],
+          [b.lng, b.lat],
+        ],
+      },
       properties,
     })
   }
@@ -494,10 +540,7 @@ export function buildSegmentFeatures(
  *
  * Overlap formula (inclusive): segEndIdx >= zoomRange.startIdx && segStartIdx <= zoomRange.endIdx
  */
-export function applyInsideFlag(
-  features: GeoJSON.Feature[],
-  zoomRange: ZoomRange | null,
-): GeoJSON.Feature[] {
+export function applyInsideFlag(features: GeoJSON.Feature[], zoomRange: ZoomRange | null): GeoJSON.Feature[] {
   if (!zoomRange) {
     // No brush active → all inside
     return features.map(f => ({
@@ -509,7 +552,7 @@ export function applyInsideFlag(
   return features.map(f => {
     const p = f.properties ?? {}
     const segStart = (p as { segStartIdx?: number }).segStartIdx ?? 0
-    const segEnd   = (p as { segEndIdx?:   number }).segEndIdx   ?? 0
+    const segEnd = (p as { segEndIdx?: number }).segEndIdx ?? 0
     const inside = segEnd >= startIdx && segStart <= endIdx
     return { ...f, properties: { ...p, inside } }
   })
@@ -517,16 +560,16 @@ export function applyInsideFlag(
 
 // ─── MapLibre expressions ─────────────────────────────────────────────────────
 
-export type LineColorExpression =
-  | string
-  | ExpressionSpecification
+export type LineColorExpression = string | ExpressionSpecification
 
 const TRACK_OUTSIDE_SELECTION_COLOR = '#9ca3af'
 
 export function buildLineColorExpression(scale: ScaleDefinition): LineColorExpression {
   if (scale.type === 'constant') {
-    return ['case',
-      ['==', ['get', 'inside'], false], TRACK_OUTSIDE_SELECTION_COLOR,
+    return [
+      'case',
+      ['==', ['get', 'inside'], false],
+      TRACK_OUTSIDE_SELECTION_COLOR,
       scale.color,
     ] as unknown as LineColorExpression
   }
@@ -536,9 +579,12 @@ export function buildLineColorExpression(scale: ScaleDefinition): LineColorExpre
     for (const { value, color } of scale.stops) {
       interp.push(value, color)
     }
-    return ['case',
-      ['==', ['get', 'inside'], false], TRACK_OUTSIDE_SELECTION_COLOR,
-      ['!', ['get', 'has_value']], MISSING_COLOR,
+    return [
+      'case',
+      ['==', ['get', 'inside'], false],
+      TRACK_OUTSIDE_SELECTION_COLOR,
+      ['!', ['get', 'has_value']],
+      MISSING_COLOR,
       interp,
     ] as unknown as LineColorExpression
   }
@@ -549,9 +595,12 @@ export function buildLineColorExpression(scale: ScaleDefinition): LineColorExpre
     match.push(i + 1, color)
   })
   match.push(MISSING_COLOR) // default
-  return ['case',
-    ['==', ['get', 'inside'], false], TRACK_OUTSIDE_SELECTION_COLOR,
-    ['!', ['get', 'has_value']], MISSING_COLOR,
+  return [
+    'case',
+    ['==', ['get', 'inside'], false],
+    TRACK_OUTSIDE_SELECTION_COLOR,
+    ['!', ['get', 'has_value']],
+    MISSING_COLOR,
     match,
   ] as unknown as LineColorExpression
 }
@@ -560,6 +609,4 @@ export function buildLineColorExpression(scale: ScaleDefinition): LineColorExpre
  * Stable opacity expression — `inside` is always set by applyInsideFlag.
  * Inside=true → 0.85 (full); inside=false → 0.2 (dimmed during brush).
  */
-export const LINE_OPACITY_EXPRESSION = ['case',
-  ['==', ['get', 'inside'], true], 0.85, 0.2,
-] as const
+export const LINE_OPACITY_EXPRESSION = ['case', ['==', ['get', 'inside'], true], 0.85, 0.2] as const

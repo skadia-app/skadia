@@ -1,4 +1,13 @@
-import { useState, useEffect, useRef, useCallback, useMemo, useTransition, type ChangeEvent, type KeyboardEvent } from 'react'
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  useTransition,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
@@ -59,7 +68,11 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
   }, [])
 
   const searchPlaces = useCallback(async (q: string) => {
-    if (q.length < 3) { setResults([]); setIsOpen(false); return }
+    if (q.length < 3) {
+      setResults([])
+      setIsOpen(false)
+      return
+    }
     abortRef.current?.abort()
     abortRef.current = new AbortController()
     setIsLoading(true)
@@ -74,7 +87,7 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
         signal: abortRef.current.signal,
       })
       if (!resp.ok) throw new Error(`Geosearch: ${resp.status}`)
-      const data = await resp.json() as GeoSearchResponse
+      const data = (await resp.json()) as GeoSearchResponse
       const next = data.results ?? []
       setResults(next)
       setIsOpen(next.length > 0)
@@ -93,7 +106,11 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
     const value = e.target.value
     setQuery(value)
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    if (value.length < 3) { setResults([]); setIsOpen(false); return }
+    if (value.length < 3) {
+      setResults([])
+      setIsOpen(false)
+      return
+    }
     debounceRef.current = setTimeout(() => searchPlaces(value), 500)
   }
 
@@ -107,7 +124,10 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') { setIsOpen(false); return }
+    if (e.key === 'Escape') {
+      setIsOpen(false)
+      return
+    }
     if (!isOpen || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -129,7 +149,9 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          onFocus={() => { if (results.length > 0) setIsOpen(true) }}
+          onFocus={() => {
+            if (results.length > 0) setIsOpen(true)
+          }}
           placeholder={t('activityLocationTags.searchPlacePlaceholder')}
           className="w-full px-3 py-1.5 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
@@ -140,7 +162,11 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
         )}
         {query && !isLoading && (
           <button
-            onClick={() => { setQuery(''); setResults([]); setIsOpen(false) }}
+            onClick={() => {
+              setQuery('')
+              setResults([])
+              setIsOpen(false)
+            }}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
             aria-label={t('activityLocationTags.clearSearch')}
           >
@@ -219,7 +245,7 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
 
     mapRef.current = map
 
-    map.on('click', (e) => {
+    map.on('click', e => {
       if (!mountedRef.current) return
       const { lat, lng } = e.lngLat
       setPendingCoords({ lat, lng })
@@ -227,9 +253,7 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
       if (markerRef.current) {
         markerRef.current.setLngLat([lng, lat])
       } else {
-        markerRef.current = new maplibregl.Marker({ color: '#EF4444' })
-          .setLngLat([lng, lat])
-          .addTo(map)
+        markerRef.current = new maplibregl.Marker({ color: '#EF4444' }).setLngLat([lng, lat]).addTo(map)
       }
     })
 
@@ -239,8 +263,8 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
       markerRef.current = null
       map.remove()
     }
-  // mapStyle triggers init once layers arrive; mapRef guard prevents re-init.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // mapStyle triggers init once layers arrive; mapRef guard prevents re-init.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapStyle])
 
   const handleGeoSelect = useCallback((lat: number, lng: number) => {
@@ -249,17 +273,13 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
     if (markerRef.current) {
       markerRef.current.setLngLat([lng, lat])
     } else if (mapRef.current) {
-      markerRef.current = new maplibregl.Marker({ color: '#EF4444' })
-        .setLngLat([lng, lat])
-        .addTo(mapRef.current)
+      markerRef.current = new maplibregl.Marker({ color: '#EF4444' }).setLngLat([lng, lat]).addTo(mapRef.current)
     }
   }, [])
 
   return (
     <div className="mt-3 space-y-2">
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {t('activityLocationTags.mapHint')}
-      </p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityLocationTags.mapHint')}</p>
       <GeoSearchInline mapRef={mapRef} onSelect={handleGeoSelect} />
       <div
         ref={mapContainer}
@@ -360,7 +380,7 @@ export default function ActivityLocationTagSection({
   const patchLocationMutation = useMutation({
     mutationFn: ({ lat, lng }: { lat: number; lng: number }) =>
       updateActivity(activityId, { location_lat: lat, location_lng: lng }),
-    onSuccess: (updatedActivity) => {
+    onSuccess: updatedActivity => {
       queryClient.invalidateQueries({ queryKey: ['activity', activityId] })
       onUpdate()
       setShowMapPicker(false)
@@ -419,7 +439,7 @@ export default function ActivityLocationTagSection({
         onError: () => {
           addToast({ type: 'error', title: t('activityLocationTags.toasts.createFailed'), duration: 0 })
         },
-      }
+      },
     )
   }
 
@@ -429,7 +449,11 @@ export default function ActivityLocationTagSection({
 
   const locationIcon = (
     <svg className="w-4 h-4 text-neutral-400" viewBox="0 0 20 20" fill="currentColor">
-      <path fillRule="evenodd" d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z"
+        clipRule="evenodd"
+      />
     </svg>
   )
 
@@ -441,7 +465,9 @@ export default function ActivityLocationTagSection({
       <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
         <div className="flex items-center gap-2 mb-2">
           {locationIcon}
-          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('activityLocationTags.title')}</h3>
+          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {t('activityLocationTags.title')}
+          </h3>
         </div>
 
         {!hasLocation && !showMapPicker && (
@@ -458,12 +484,7 @@ export default function ActivityLocationTagSection({
           </div>
         )}
 
-        {showMapPicker && (
-          <LocationPickerMap
-            onConfirm={handleMapConfirm}
-            onCancel={() => setShowMapPicker(false)}
-          />
-        )}
+        {showMapPicker && <LocationPickerMap onConfirm={handleMapConfirm} onCancel={() => setShowMapPicker(false)} />}
 
         {hasLocation && !showMapPicker && (
           <div className="space-y-2">
@@ -496,7 +517,9 @@ export default function ActivityLocationTagSection({
                     disabled={!newTagName.trim() || createLocationTagMut.isPending}
                     className="px-3 py-1.5 text-xs rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
                   >
-                    {createLocationTagMut.isPending ? t('activityLocationTags.saving') : t('activityLocationTags.createTag')}
+                    {createLocationTagMut.isPending
+                      ? t('activityLocationTags.saving')
+                      : t('activityLocationTags.createTag')}
                   </button>
                   <button
                     onClick={() => setSaveAsTag(false)}
@@ -522,7 +545,9 @@ export default function ActivityLocationTagSection({
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           {locationIcon}
-          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('activityLocationTags.title')}</h3>
+          <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+            {t('activityLocationTags.title')}
+          </h3>
         </div>
         {availableTags.length > 0 && !showPicker && !showMapPicker && (
           <button
@@ -544,7 +569,11 @@ export default function ActivityLocationTagSection({
               style={getTagBadgeStyle(tag.color)}
             >
               <svg className="w-3 h-3 opacity-70" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z" clipRule="evenodd" />
+                <path
+                  fillRule="evenodd"
+                  d="M9.69 18.933l.003.001C9.89 19.02 10 19 10 19s.11.02.308-.066l.002-.001.006-.003.018-.008a5.741 5.741 0 00.281-.14c.186-.096.446-.24.757-.433.62-.384 1.445-.966 2.274-1.765C15.302 15.957 17 13.514 17 10c0-3.866-3.582-7-8-7S2 6.134 2 10c0 3.514 1.698 5.957 3.355 7.584a13.731 13.731 0 002.273 1.765 11.842 11.842 0 00.757.433 5.766 5.766 0 00.282.14l.018.008.006.003zM10 11.25a1.25 1.25 0 100-2.5 1.25 1.25 0 000 2.5z"
+                  clipRule="evenodd"
+                />
               </svg>
               {tag.name}
               {tag.lat != null && (
@@ -571,15 +600,13 @@ export default function ActivityLocationTagSection({
       {!hasStandortTag && !hasLocation && !showPicker && !showMapPicker && (
         <p className="text-xs text-neutral-500 dark:text-neutral-400">
           {t('activityLocationTags.noLocationAssigned')}{' '}
-          <button
-            onClick={() => setShowMapPicker(true)}
-            className="text-accent-DEFAULT hover:underline cursor-pointer"
-          >
+          <button onClick={() => setShowMapPicker(true)} className="text-accent-DEFAULT hover:underline cursor-pointer">
             {t('activityLocationTags.setOnMapShort')}
           </button>
           {availableTags.length > 0 && (
             <>
-              {' '}{t('activityLocationTags.or')}{' '}
+              {' '}
+              {t('activityLocationTags.or')}{' '}
               <button
                 onClick={() => setShowPicker(true)}
                 className="text-accent-DEFAULT hover:underline cursor-pointer"
@@ -648,17 +675,14 @@ export default function ActivityLocationTagSection({
       )}
 
       {/* Map picker */}
-      {showMapPicker && (
-        <LocationPickerMap
-          onConfirm={handleMapConfirm}
-          onCancel={() => setShowMapPicker(false)}
-        />
-      )}
+      {showMapPicker && <LocationPickerMap onConfirm={handleMapConfirm} onCancel={() => setShowMapPicker(false)} />}
 
       {/* Location picker dropdown (assign existing tag) */}
       {showPicker && (
         <div className="mt-2 space-y-2">
-          <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('activityLocationTags.assignLocationTag')}</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('activityLocationTags.assignLocationTag')}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {availableTags.map(tag => (
               <button
@@ -680,7 +704,10 @@ export default function ActivityLocationTagSection({
               {t('common.cancel')}
             </button>
             <button
-              onClick={() => { setShowPicker(false); setShowMapPicker(true) }}
+              onClick={() => {
+                setShowPicker(false)
+                setShowMapPicker(true)
+              }}
               className="text-xs text-accent-DEFAULT hover:underline cursor-pointer"
             >
               {t('activityLocationTags.setNewLocation')}

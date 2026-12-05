@@ -40,21 +40,9 @@ interface ActivityQuickEditModalProps {
   showMoreEdit?: boolean
 }
 
-const VISIBILITY_OPTIONS: Activity['visibility'][] = [
-  'private',
-  'bekannte',
-  'instanz',
-  'federation',
-  'public',
-]
+const VISIBILITY_OPTIONS: Activity['visibility'][] = ['private', 'bekannte', 'instanz', 'federation', 'public']
 
-const FEEL_OPTIONS = [
-  '😫',
-  '😕',
-  '😐',
-  '🙂',
-  '😄',
-] as const
+const FEEL_OPTIONS = ['😫', '😕', '😐', '🙂', '😄'] as const
 
 const FALLBACK_TAG_COLORS = ['#F97316', '#3B82F6', '#22C55E', '#A855F7', '#F43F5E', '#06B6D4']
 
@@ -87,15 +75,29 @@ function feelLabel(index: number, t: TFunction): string {
   return t(`activityQuickEdit.feel.${index}`)
 }
 
-function tagRemovalLabel(draft: ActivityQuickEditDraft, tagName: string, t: TFunction, language: SupportedLanguage): string {
+function tagRemovalLabel(
+  draft: ActivityQuickEditDraft,
+  tagName: string,
+  t: TFunction,
+  language: SupportedLanguage,
+): string {
   const modifierKey = quickEditSyncedModifierForTag(draft, tagName)
   if (modifierKey && quickEditModifierSelected(draft, modifierKey)) {
-    return t('activityQuickEdit.tags.removeDisablesModifier', { tag: tagName, modifier: modifierLabel(modifierKey, language) })
+    return t('activityQuickEdit.tags.removeDisablesModifier', {
+      tag: tagName,
+      modifier: modifierLabel(modifierKey, language),
+    })
   }
   return t('activityQuickEdit.tags.remove', { tag: tagName })
 }
 
-export default function ActivityQuickEditModal({ activity, open, onClose, onSaved, showMoreEdit = true }: ActivityQuickEditModalProps) {
+export default function ActivityQuickEditModal({
+  activity,
+  open,
+  onClose,
+  onSaved,
+  showMoreEdit = true,
+}: ActivityQuickEditModalProps) {
   const { t, i18n } = useTranslation()
   const { formatDistance, formatElevationGain, formatElevationLoss } = useUnitFormatters()
   const language = currentLanguage(i18n.language)
@@ -237,10 +239,13 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
     let savedAny = false
     try {
       const patch = buildActivityQuickEditPatch(baseActivity, draft)
-      const knownTags: Tag[] = allTags ?? await queryClient.fetchQuery<Tag[]>({ queryKey: ['tags'], queryFn: fetchTags })
+      const knownTags: Tag[] =
+        allTags ?? (await queryClient.fetchQuery<Tag[]>({ queryKey: ['tags'], queryFn: fetchTags }))
       const tagDiff = diffQuickEditTags(baseActivity.tags ?? [], draft.tags)
       const tagsChanged = tagDiff.add.length > 0 || tagDiff.remove.length > 0
-      let updated = await syncTagDiffs(baseActivity.tags ?? [], draft.tags, baseActivity, knownTags, () => { savedAny = true })
+      let updated = await syncTagDiffs(baseActivity.tags ?? [], draft.tags, baseActivity, knownTags, () => {
+        savedAny = true
+      })
       if (tagsChanged) savedAny = true
       if (hasPatchValues(patch)) {
         updated = await updateActivity(activity.id, patch)
@@ -274,15 +279,17 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
   }
 
   const tagSearchTrimmed = tagSearch.trim()
-  const canCreateTag = tagSearchTrimmed.length > 0 &&
+  const canCreateTag =
+    tagSearchTrimmed.length > 0 &&
     !(allTags ?? []).some(tag => tag.name.toLowerCase() === tagSearchTrimmed.toLowerCase()) &&
     !draft.tags.some(tag => tag.toLowerCase() === tagSearchTrimmed.toLowerCase())
   const recordingDeviceName = baseActivity.recording_device_name || baseActivity.source_device
   const locationText = activityLocationText(baseActivity)
   const hasMapContext = Boolean(baseActivity.sunrise_at || baseActivity.sunset_at || locationText)
-  const elevationValue = [formatElevationGain(baseActivity.elevation_gain_m), formatElevationLoss(baseActivity.elevation_loss_m)]
-    .filter(Boolean)
-    .join(' / ') || '—'
+  const elevationValue =
+    [formatElevationGain(baseActivity.elevation_gain_m), formatElevationLoss(baseActivity.elevation_loss_m)]
+      .filter(Boolean)
+      .join(' / ') || '—'
   const heartRateValue = [formatHeartRate(baseActivity.avg_heart_rate), formatHeartRate(baseActivity.max_heart_rate)]
     .filter(Boolean)
     .join(' / ')
@@ -295,15 +302,17 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
       <div className="space-y-5">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('activityQuickEdit.title')}</h2>
-            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-              {t('activityQuickEdit.subtitle')}
-            </p>
+            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('activityQuickEdit.title')}
+            </h2>
+            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.subtitle')}</p>
           </div>
           <div className="flex min-w-0 items-start gap-3">
             {recordingDeviceName && (
               <div className="hidden max-w-[18rem] text-right text-sm sm:block">
-                <div className="text-[11px] text-neutral-400 dark:text-neutral-500">{t('activityQuickEdit.recordingDevice')}</div>
+                <div className="text-[11px] text-neutral-400 dark:text-neutral-500">
+                  {t('activityQuickEdit.recordingDevice')}
+                </div>
                 {baseActivity.recording_device_id ? (
                   <Link
                     to={`/hardware/detail/${baseActivity.recording_device_id}`}
@@ -313,7 +322,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                     {recordingDeviceName}
                   </Link>
                 ) : (
-                  <span className="block truncate text-neutral-600 dark:text-neutral-400" title={recordingDeviceName}>{recordingDeviceName}</span>
+                  <span className="block truncate text-neutral-600 dark:text-neutral-400" title={recordingDeviceName}>
+                    {recordingDeviceName}
+                  </span>
                 )}
               </div>
             )}
@@ -331,7 +342,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
         <div className="grid gap-5 lg:grid-cols-[1.4fr_0.8fr]">
           <div className="space-y-4">
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.fields.title')}</span>
+              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {t('activityQuickEdit.fields.title')}
+              </span>
               <input
                 value={draft.title}
                 onChange={e => patchDraft({ title: e.target.value })}
@@ -346,7 +359,7 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                 onChange={(sportType, subType) => patchDraft({ sportType, subType })}
               />
               <div className="mt-3 grid gap-2 md:grid-cols-3">
-                {quickEditModifierKeys.map((key) => {
+                {quickEditModifierKeys.map(key => {
                   const label = modifierLabel(key, language)
                   return (
                     <ToggleRow key={key} label={label}>
@@ -364,7 +377,7 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
 
             <QuickEditSection
               title={t('activityQuickEdit.sections.privacy')}
-              action={(
+              action={
                 <button
                   type="button"
                   onClick={() => setPrivacyDetailsOpen(open => !open)}
@@ -374,7 +387,7 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                   <Pencil className="h-3.5 w-3.5" />
                   {t('activityQuickEdit.details')}
                 </button>
-              )}
+              }
             >
               <label className="block">
                 <span className="sr-only">{t('activityQuickEdit.fields.visibility')}</span>
@@ -384,7 +397,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                   className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none focus:border-accent-400 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 >
                   {VISIBILITY_OPTIONS.map(option => (
-                    <option key={option} value={option}>{visibilityLabel(option, t)}</option>
+                    <option key={option} value={option}>
+                      {visibilityLabel(option, t)}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -420,13 +435,19 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
 
             <QuickEditSection title={t('activityQuickEdit.sections.statistics')}>
               <div className="grid gap-2 md:grid-cols-2">
-                {([
-                  ['excludeFromHeatmap', t('activityQuickEdit.statistics.excludeFromHeatmap')],
-                  ['excludeFromStats', t('activityQuickEdit.statistics.excludeFromStats')],
-                ] as const).map(([key, label]) => (
+                {(
+                  [
+                    ['excludeFromHeatmap', t('activityQuickEdit.statistics.excludeFromHeatmap')],
+                    ['excludeFromStats', t('activityQuickEdit.statistics.excludeFromStats')],
+                  ] as const
+                ).map(([key, label]) => (
                   <ToggleRow key={key} label={label}>
                     <Toggle
-                      checked={key === 'excludeFromHeatmap' && quickEditModifierSelected(draft, 'is_virtual') ? true : draft[key]}
+                      checked={
+                        key === 'excludeFromHeatmap' && quickEditModifierSelected(draft, 'is_virtual')
+                          ? true
+                          : draft[key]
+                      }
                       onChange={checked => patchDraft({ [key]: checked })}
                       size="sm"
                       disabled={key === 'excludeFromHeatmap' && quickEditModifierSelected(draft, 'is_virtual')}
@@ -438,7 +459,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
             </QuickEditSection>
 
             <div>
-              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.tags.title')}</span>
+              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {t('activityQuickEdit.tags.title')}
+              </span>
               <div className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
                 <div className="mb-2 flex flex-wrap gap-2">
                   {draft.tags.map(tag => {
@@ -446,10 +469,20 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                     const removalLabel = tagRemovalLabel(draft, tag, t, language)
                     const tagLabel = displaySystemTagName(tag, t)
                     return (
-                      <span key={tag} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium" style={tagStyle(tag, draft.tags.indexOf(tag))}>
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium"
+                        style={tagStyle(tag, draft.tags.indexOf(tag))}
+                      >
                         {tagLabel}
                         {!locked && (
-                          <button type="button" onClick={() => toggleTag(tag, false)} className="opacity-70 hover:opacity-100" aria-label={removalLabel} title={removalLabel}>
+                          <button
+                            type="button"
+                            onClick={() => toggleTag(tag, false)}
+                            className="opacity-70 hover:opacity-100"
+                            aria-label={removalLabel}
+                            title={removalLabel}
+                          >
                             <X className="h-3 w-3" />
                           </button>
                         )}
@@ -468,7 +501,14 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                     className="min-w-0 flex-1 rounded border border-neutral-200 bg-transparent px-2 py-1.5 text-sm text-neutral-900 outline-none focus:border-accent-400 dark:border-neutral-700 dark:text-neutral-100"
                   />
                   {canCreateTag && (
-                    <button type="button" onClick={() => { toggleTag(tagSearchTrimmed, true); setTagSearch('') }} className="rounded border border-neutral-200 px-3 py-1.5 text-sm hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleTag(tagSearchTrimmed, true)
+                        setTagSearch('')
+                      }}
+                      className="rounded border border-neutral-200 px-3 py-1.5 text-sm hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                    >
                       {t('activityQuickEdit.tags.create')}
                     </button>
                   )}
@@ -477,7 +517,15 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                   <div className="mt-2 max-h-28 overflow-y-auto pr-1">
                     <div className="flex flex-wrap gap-1.5">
                       {visibleSuggestions.map(tag => (
-                        <button key={tag.name} type="button" onClick={() => { toggleTag(tag.name, true); setTagSearch('') }} className="rounded-full bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700">
+                        <button
+                          key={tag.name}
+                          type="button"
+                          onClick={() => {
+                            toggleTag(tag.name, true)
+                            setTagSearch('')
+                          }}
+                          className="rounded-full bg-neutral-100 px-2 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+                        >
                           {displayTagName(tag, t)}
                         </button>
                       ))}
@@ -488,7 +536,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
             </div>
 
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.fields.description')}</span>
+              <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {t('activityQuickEdit.fields.description')}
+              </span>
               <textarea
                 value={draft.description}
                 onChange={e => patchDraft({ description: e.target.value })}
@@ -510,7 +560,13 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                 />
                 <div className="mt-1 flex items-center justify-between text-xs text-neutral-400">
                   <span>{draft.workoutRpe == null ? t('activityQuickEdit.rpe.notSet') : `${draft.workoutRpe}/10`}</span>
-                  <button type="button" onClick={() => patchDraft({ workoutRpe: null })} className="hover:text-neutral-600 dark:hover:text-neutral-200">{t('activityQuickEdit.remove')}</button>
+                  <button
+                    type="button"
+                    onClick={() => patchDraft({ workoutRpe: null })}
+                    className="hover:text-neutral-600 dark:hover:text-neutral-200"
+                  >
+                    {t('activityQuickEdit.remove')}
+                  </button>
                 </div>
                 <div className="mt-1 flex justify-between text-[10px] text-neutral-400 dark:text-neutral-500">
                   <span>{t('activityQuickEdit.rpe.light')}</span>
@@ -519,7 +575,9 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                 </div>
               </label>
               <div>
-                <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.fields.feel')}</span>
+                <span className="mb-1 block text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('activityQuickEdit.fields.feel')}
+                </span>
                 <div className="grid grid-cols-5 gap-1.5">
                   {FEEL_OPTIONS.map((emoji, index) => (
                     <button
@@ -527,9 +585,10 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
                       type="button"
                       onClick={() => patchDraft({ workoutFeel: draft.workoutFeel === index ? null : index })}
                       title={feelLabel(index, t)}
-                      className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-1.5 py-2 text-xs ${draft.workoutFeel === index
-                        ? 'border-accent-DEFAULT bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
-                        : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
+                      className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-1.5 py-2 text-xs ${
+                        draft.workoutFeel === index
+                          ? 'border-accent-DEFAULT bg-accent-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300'
+                          : 'border-neutral-200 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800'
                       }`}
                     >
                       <span className="text-lg">{emoji}</span>
@@ -543,36 +602,62 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
 
           <aside className="space-y-3">
             <div className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-700">
-              <div className="mb-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activityQuickEdit.minimap')}</div>
+              <div className="mb-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                {t('activityQuickEdit.minimap')}
+              </div>
               <div className="flex aspect-video items-center justify-center overflow-hidden rounded bg-neutral-100 dark:bg-neutral-800">
                 <ActivityQuickEditMiniMap key={activity.id} streams={streams} loading={streamsLoading} />
               </div>
               {hasMapContext && (
                 <div className="mt-3 space-y-2 border-t border-neutral-100 pt-3 dark:border-neutral-800">
                   {locationText && (
-                    <ActivityContextRow icon={<span className="text-base leading-none text-red-500" aria-hidden>&#x1F4CD;</span>}>
+                    <ActivityContextRow
+                      icon={
+                        <span className="text-base leading-none text-red-500" aria-hidden>
+                          &#x1F4CD;
+                        </span>
+                      }
+                    >
                       {locationText}
                     </ActivityContextRow>
                   )}
                   {(baseActivity.sunrise_at || baseActivity.sunset_at) && (
-                    <ActivityContextRow icon={<span className="text-base leading-none text-amber-500" aria-hidden>&#9728;</span>}>
+                    <ActivityContextRow
+                      icon={
+                        <span className="text-base leading-none text-amber-500" aria-hidden>
+                          &#9728;
+                        </span>
+                      }
+                    >
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                        {baseActivity.sunrise_at && <span>{fmtTime(baseActivity.sunrise_at, baseActivity.timezone)}</span>}
+                        {baseActivity.sunrise_at && (
+                          <span>{fmtTime(baseActivity.sunrise_at, baseActivity.timezone)}</span>
+                        )}
                         {baseActivity.sunset_at && (
                           <span className="inline-flex items-center gap-1.5">
-                            <span className="text-accent-600" aria-hidden>&#9790;</span>
+                            <span className="text-accent-600" aria-hidden>
+                              &#9790;
+                            </span>
                             <span>{fmtTime(baseActivity.sunset_at, baseActivity.timezone)}</span>
                           </span>
                         )}
                       </div>
                     </ActivityContextRow>
                   )}
-                  <ActivityContextRow icon={<span className="translate-x-0.5 text-base leading-none text-neutral-400" aria-hidden>&#x25B6;</span>}>
+                  <ActivityContextRow
+                    icon={
+                      <span className="translate-x-0.5 text-base leading-none text-neutral-400" aria-hidden>
+                        &#x25B6;
+                      </span>
+                    }
+                  >
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <span>{fmtTime(baseActivity.started_at, baseActivity.timezone)}</span>
                       {baseActivity.ended_at && (
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="text-base leading-none text-neutral-400" aria-hidden>&#x25A0;</span>
+                          <span className="text-base leading-none text-neutral-400" aria-hidden>
+                            &#x25A0;
+                          </span>
                           <span>{fmtTime(baseActivity.ended_at, baseActivity.timezone)}</span>
                         </span>
                       )}
@@ -583,9 +668,23 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
             </div>
             <div className="grid grid-cols-2 gap-2 text-sm">
               <Stat label={t('activityQuickEdit.stats.distance')} value={formatDistance(baseActivity.distance_m)} />
-              <Stat label={t('activityQuickEdit.stats.time')} value={formatDuration(baseActivity.elapsed_time_s ?? 0)} />
+              <Stat
+                label={t('activityQuickEdit.stats.time')}
+                value={formatDuration(baseActivity.elapsed_time_s ?? 0)}
+              />
               <Stat label={t('activityQuickEdit.stats.elevation')} value={elevationValue} />
-              <Stat label={t('activityQuickEdit.stats.gps')} value={baseActivity.has_gps ? t('ruleEditor.choices.yes') : hasLoadedGpsTrack ? t('activityQuickEdit.stats.noTrackYes') : streamsLoading ? t('activityQuickEdit.stats.loading') : t('ruleEditor.choices.no')} />
+              <Stat
+                label={t('activityQuickEdit.stats.gps')}
+                value={
+                  baseActivity.has_gps
+                    ? t('ruleEditor.choices.yes')
+                    : hasLoadedGpsTrack
+                      ? t('activityQuickEdit.stats.noTrackYes')
+                      : streamsLoading
+                        ? t('activityQuickEdit.stats.loading')
+                        : t('ruleEditor.choices.no')
+                }
+              />
               {heartRateValue && <Stat label={t('activityQuickEdit.stats.heartRate')} value={heartRateValue} />}
               {powerValue && <Stat label={t('activityQuickEdit.stats.power')} value={powerValue} />}
             </div>
@@ -607,12 +706,24 @@ export default function ActivityQuickEditModal({ activity, open, onClose, onSave
             >
               {t('activityQuickEdit.moreEdit')}
             </button>
-          ) : <span />}
+          ) : (
+            <span />
+          )}
           <div className="flex gap-2">
-            <button type="button" onClick={onClose} disabled={saving} className="rounded-lg border border-neutral-200 px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="rounded-lg border border-neutral-200 px-4 py-2 text-sm text-neutral-700 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            >
               {t('common.cancel')}
             </button>
-            <button type="button" onClick={handleSave} disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:opacity-50">
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="inline-flex items-center gap-2 rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:opacity-50"
+            >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               {t('account.actions.save')}
             </button>
@@ -636,7 +747,9 @@ function QuickEditSection({ title, action, children }: { title: string; action?:
   return (
     <section>
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">{title}</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+          {title}
+        </h3>
         {action}
       </div>
       {children}

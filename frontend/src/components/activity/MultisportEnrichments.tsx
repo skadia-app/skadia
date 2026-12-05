@@ -70,7 +70,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 5,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"
+        />
       </svg>
     ),
   },
@@ -86,7 +90,11 @@ const categoryConfigs: Record<string, CategoryConfig> = {
     order: 7,
     icon: (
       <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"
+        />
       </svg>
     ),
   },
@@ -108,25 +116,30 @@ function getGroupKey(category: string): string {
 }
 
 function getConfig(groupKey: string): CategoryConfig {
-  return categoryConfigs[groupKey] ?? {
-    order: 99,
-    icon: (
-      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <circle cx="12" cy="12" r="3" />
-      </svg>
-    ),
-  }
+  return (
+    categoryConfigs[groupKey] ?? {
+      order: 99,
+      icon: (
+        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      ),
+    }
+  )
 }
 
 // ── Stops rendering helpers ───────────────────────────────────────────────────
-
 
 function PoiIcon({ poiType }: { poiType?: string }) {
   const cls = 'w-4 h-4 shrink-0 text-neutral-500 dark:text-neutral-400'
   if (!poiType) {
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
+        />
         <circle cx="12" cy="9" r="2.5" />
       </svg>
     )
@@ -177,7 +190,11 @@ function PoiIcon({ poiType }: { poiType?: string }) {
   if (['guest_house', 'hostel', 'hotel'].includes(poiType)) {
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v11M3 11h18M21 7v11M7 11V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3 7v11M3 11h18M21 7v11M7 11V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"
+        />
       </svg>
     )
   }
@@ -192,7 +209,11 @@ function PoiIcon({ poiType }: { poiType?: string }) {
   }
   return (
     <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
+      />
       <circle cx="12" cy="9" r="2.5" />
     </svg>
   )
@@ -201,43 +222,44 @@ function PoiIcon({ poiType }: { poiType?: string }) {
 // ── Surfaces helpers ──────────────────────────────────────────────────────────
 
 const SURFACE_COLORS: Record<string, string> = {
-  'Asphalt': '#374151', 'Beton': '#9ca3af', 'Befestigt': '#6b7280',
-  'Pflaster': '#78716c', 'Schotter': '#94a3b8', 'Naturweg': '#8b6c42',
-  'Sand': '#dbb778', 'Gras': '#4d7c0f', 'Holz': '#92400e', 'Fels': '#6b7280',
-  'Metall': '#71717a', 'Schnee': '#e2e8f0', 'Sportbelag': '#dc2626',
-  'Unbefestigt': '#a8885a', 'Unbekannt': '#d1d5db', 'Offroad': '#b91c1c',
+  Asphalt: '#374151',
+  Beton: '#9ca3af',
+  Befestigt: '#6b7280',
+  Pflaster: '#78716c',
+  Schotter: '#94a3b8',
+  Naturweg: '#8b6c42',
+  Sand: '#dbb778',
+  Gras: '#4d7c0f',
+  Holz: '#92400e',
+  Fels: '#6b7280',
+  Metall: '#71717a',
+  Schnee: '#e2e8f0',
+  Sportbelag: '#dc2626',
+  Unbefestigt: '#a8885a',
+  Unbekannt: '#d1d5db',
+  Offroad: '#b91c1c',
 }
 
 // ── Section wrapper ───────────────────────────────────────────────────────────
 
-function CollapsibleSection({
-  title,
-  count,
-  children,
-}: {
-  title: string
-  count?: number
-  children: React.ReactNode
-}) {
+function CollapsibleSection({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false)
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 group cursor-pointer"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 group cursor-pointer">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 group-hover:text-accent-DEFAULT transition-colors">
           {title}
         </h2>
-        {count != null && (
-          <span className="text-sm text-neutral-400">({count})</span>
-        )}
+        {count != null && <span className="text-sm text-neutral-400">({count})</span>}
       </button>
       {!collapsed && children}
     </div>
@@ -278,7 +300,7 @@ export default function MultisportEnrichments({ childActivities, timezone }: Pro
   const mergedGeoTags: GeoTag[] = []
   const seenGeoKeys = new Set<string>()
   for (const q of geoTagQueries) {
-    for (const tag of (q.data ?? [])) {
+    for (const tag of q.data ?? []) {
       const key = tag.osm_id != null ? `osm:${tag.osm_id}` : `${tag.category}:${tag.name}`
       if (!seenGeoKeys.has(key)) {
         seenGeoKeys.add(key)
@@ -331,7 +353,12 @@ export default function MultisportEnrichments({ childActivities, timezone }: Pro
     }))
     .sort((a, b) => b.length_m - a.length_m)
 
-  if (mergedGeoTags.length === 0 && allStops.length === 0 && mergedSurfaces.length === 0 && mergedHighways.length === 0) {
+  if (
+    mergedGeoTags.length === 0 &&
+    allStops.length === 0 &&
+    mergedSurfaces.length === 0 &&
+    mergedHighways.length === 0
+  ) {
     return null
   }
 
@@ -387,9 +414,7 @@ function GeoTagsDisplay({ tags }: { tags: GeoTag[] }) {
     grouped.get(key)!.push(tag)
   }
 
-  const sortedGroups = [...grouped.entries()].sort(
-    (a, b) => getConfig(a[0]).order - getConfig(b[0]).order
-  )
+  const sortedGroups = [...grouped.entries()].sort((a, b) => getConfig(a[0]).order - getConfig(b[0]).order)
 
   return (
     <div className="space-y-4">
@@ -403,9 +428,7 @@ function GeoTagsDisplay({ tags }: { tags: GeoTag[] }) {
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {items.map(tag => {
-                const poiType = groupKey === 'gastronomy'
-                  ? (tag.meta?.poi_type as string | undefined)
-                  : undefined
+                const poiType = groupKey === 'gastronomy' ? (tag.meta?.poi_type as string | undefined) : undefined
                 return (
                   <div
                     key={tag.id}
@@ -420,18 +443,12 @@ function GeoTagsDisplay({ tags }: { tags: GeoTag[] }) {
                       )}
                     </div>
                     <div className="flex flex-wrap gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-                      {poiType && (
-                        <span>{localizedFallbackLabel(poiTypeLabels, poiType)}</span>
-                      )}
+                      {poiType && <span>{localizedFallbackLabel(poiTypeLabels, poiType)}</span>}
                       {(tag.ele_m ?? tag.ele) != null && groupKey !== 'summit' && groupKey !== 'pass' && (
                         <span>{formatElevation(tag.ele_m ?? tag.ele!)}</span>
                       )}
-                      {tag.dist_m != null && (
-                        <span>{formatDistanceCompact(tag.dist_m)}</span>
-                      )}
-                      {tag.duration_min != null && (
-                        <span>{Math.round(tag.duration_min)} min</span>
-                      )}
+                      {tag.dist_m != null && <span>{formatDistanceCompact(tag.dist_m)}</span>}
+                      {tag.duration_min != null && <span>{Math.round(tag.duration_min)} min</span>}
                     </div>
                   </div>
                 )
@@ -462,7 +479,13 @@ function StopsDisplay({ stops, timezone }: { stops: ActivityStop[]; timezone?: s
                 {fmtTime(stop.started_at, timezone)}
               </span>
               <PoiIcon poiType={stop.poi_type} />
-              <span className={isFallback ? 'text-neutral-500 dark:text-neutral-400' : 'font-medium text-neutral-800 dark:text-neutral-200'}>
+              <span
+                className={
+                  isFallback
+                    ? 'text-neutral-500 dark:text-neutral-400'
+                    : 'font-medium text-neutral-800 dark:text-neutral-200'
+                }
+              >
                 {title}
               </span>
             </div>
@@ -477,20 +500,34 @@ function StopsDisplay({ stops, timezone }: { stops: ActivityStop[]; timezone?: s
 }
 
 const HIGHWAY_COLORS: Record<string, string> = {
-  motorway: '#1f2937', trunk: '#374151',
-  primary: '#c4a30a', primary_link: '#c4a30a',
-  secondary: '#6b7280', tertiary: '#9ca3af', unclassified: '#9ca3af',
-  residential: '#d1d5db', living_street: '#d1d5db', service: '#9ca3af',
-  motorway_link: '#1f2937', trunk_link: '#374151',
-  secondary_link: '#6b7280', tertiary_link: '#9ca3af',
-  track: '#c2956a', path: '#92400e', bridleway: '#854d0e',
-  footway: '#1d4ed8', cycleway: '#2563eb', pedestrian: '#3b82f6',
-  steps: '#78716c', via_ferrata: '#a21caf',
-  offroad: '#b91c1c', unknown: '#d1d5db',
+  motorway: '#1f2937',
+  trunk: '#374151',
+  primary: '#c4a30a',
+  primary_link: '#c4a30a',
+  secondary: '#6b7280',
+  tertiary: '#9ca3af',
+  unclassified: '#9ca3af',
+  residential: '#d1d5db',
+  living_street: '#d1d5db',
+  service: '#9ca3af',
+  motorway_link: '#1f2937',
+  trunk_link: '#374151',
+  secondary_link: '#6b7280',
+  tertiary_link: '#9ca3af',
+  track: '#c2956a',
+  path: '#92400e',
+  bridleway: '#854d0e',
+  footway: '#1d4ed8',
+  cycleway: '#2563eb',
+  pedestrian: '#3b82f6',
+  steps: '#78716c',
+  via_ferrata: '#a21caf',
+  offroad: '#b91c1c',
+  unknown: '#d1d5db',
 }
 
 function translationRecord(value: unknown): Record<string, string> {
-  return value != null && typeof value === 'object' ? value as Record<string, string> : {}
+  return value != null && typeof value === 'object' ? (value as Record<string, string>) : {}
 }
 
 function labelForKey(labels: Record<string, string>, key: string): string {
@@ -501,13 +538,20 @@ function localizedFallbackLabel(labels: Record<string, string>, key: string): st
   return labelForKey(labels, key)
 }
 
-function SurfacesDisplay({ surfaces, dimension = 'surface' }: { surfaces: SurfaceDisplayRow[]; dimension?: 'surface' | 'highway' }) {
+function SurfacesDisplay({
+  surfaces,
+  dimension = 'surface',
+}: {
+  surfaces: SurfaceDisplayRow[]
+  dimension?: 'surface' | 'highway'
+}) {
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
   const colorMap = dimension === 'highway' ? HIGHWAY_COLORS : SURFACE_COLORS
-  const labelMap = dimension === 'highway'
-    ? translationRecord(t('activityOperations.surfaces.highwayLabels', { returnObjects: true }))
-    : translationRecord(t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }))
+  const labelMap =
+    dimension === 'highway'
+      ? translationRecord(t('activityOperations.surfaces.highwayLabels', { returnObjects: true }))
+      : translationRecord(t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }))
   const typeKey = dimension === 'highway' ? 'path_type' : 'surface_type'
 
   return (
@@ -529,7 +573,10 @@ function SurfacesDisplay({ surfaces, dimension = 'surface' }: { surfaces: Surfac
           const key = s[typeKey] || s.surface_type
           return (
             <span key={s.id} className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colorMap[key] ?? '#9ca3af' }} />
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: colorMap[key] ?? '#9ca3af' }}
+              />
               {labelForKey(labelMap, key)}
               <span className="tabular-nums">{s.percentage.toFixed(0)}%</span>
               <span className="text-neutral-400">({formatDistanceCompact(s.length_m)})</span>

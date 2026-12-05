@@ -12,7 +12,7 @@ interface SuperlativeBarProps {
 
 export function SuperlativeBar({ records, language }: SuperlativeBarProps) {
   const unitFormatters = useUnitFormatters()
-  const sups = records.filter((r) => r.rank === 1 && r.category.startsWith('sup_'))
+  const sups = records.filter(r => r.rank === 1 && r.category.startsWith('sup_'))
   if (sups.length === 0) return null
 
   const best = new Map<string, BestEffortRanked>()
@@ -28,15 +28,13 @@ export function SuperlativeBar({ records, language }: SuperlativeBarProps) {
 
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${Math.min(items.length, 4)}, minmax(0, 1fr))` }}>
-      {items.map((s) => (
+      {items.map(s => (
         <Link
           key={s.id}
           to={`/activities/${s.activity_id}`}
           className="rounded-lg bg-purple-500/5 border border-purple-500/15 p-2.5 hover:border-purple-500/30 transition-colors"
         >
-          <div className="text-[10px] text-purple-400 font-medium">
-            {categoryLabel(s.category, language)}
-          </div>
+          <div className="text-[10px] text-purple-400 font-medium">{categoryLabel(s.category, language)}</div>
           <div className="text-base font-bold">
             {formatBestEffortValue(s.category, s.elapsed_time_s, s.value_numeric, unitFormatters.options)}
           </div>

@@ -149,10 +149,6 @@ export default function QueueMiniMap({ tracks, height = 150, className = '' }: Q
   }, [tracks, height])
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{ height, display: 'block', width: '100%' }}
-      className={`rounded-lg ${className}`}
-    />
+    <canvas ref={canvasRef} style={{ height, display: 'block', width: '100%' }} className={`rounded-lg ${className}`} />
   )
 }

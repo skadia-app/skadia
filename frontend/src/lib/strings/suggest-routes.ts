@@ -67,8 +67,7 @@ export type ScaleKind = 'sac' | 'mtb' | 'vf'
 export function variantLabel(id: string, t?: SuggestRoutesTranslator): string {
   // Strip numeric suffix for medium-2, medium-3 etc. to use the base key.
   const baseKey = id.replace(/-\d+$/, '')
-  const v = suggestRoutesStrings.variants[baseKey as VariantID]
-    ?? suggestRoutesStrings.variants[id as VariantID]
+  const v = suggestRoutesStrings.variants[baseKey as VariantID] ?? suggestRoutesStrings.variants[id as VariantID]
   return v && t ? t(v.labelKey) : id
 }
 

@@ -1,13 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import Toggle from '@/components/Toggle'
-import {
-  getUserMLSettings,
-  updateUserMLSetting,
-  getDevices,
-  removeDevice,
-  type NotifyKey,
-} from '@/api/ml'
+import { getUserMLSettings, updateUserMLSetting, getDevices, removeDevice, type NotifyKey } from '@/api/ml'
 import { useToast } from '@/lib/toast'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUser } from '@/providers/UserProvider'
@@ -37,8 +31,7 @@ export function NotificationSettingsSection() {
   })
 
   const toggleNotifyMutation = useMutation({
-    mutationFn: ({ key, value }: { key: NotifyKey; value: boolean }) =>
-      updateUserMLSetting(key, value),
+    mutationFn: ({ key, value }: { key: NotifyKey; value: boolean }) => updateUserMLSetting(key, value),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ml-user-settings'] })
     },
@@ -67,7 +60,6 @@ export function NotificationSettingsSection() {
 
   return (
     <SettingsSection title={t('settings.notifications.title')} description={t('settings.notifications.description')}>
-
       <div className="space-y-2">
         {NOTIFICATION_TOGGLES.map(({ key, translationKey }) => {
           const enabled = userSettings?.[key] ?? false
@@ -103,7 +95,8 @@ export function NotificationSettingsSection() {
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-sm">{device.platform === 'ios' ? '🍎' : '🤖'}</span>
                   <span className="text-sm text-neutral-800 dark:text-neutral-200 truncate">
-                    {device.device_name ?? (device.platform === 'ios' ? 'iPhone/iPad' : t('settings.notifications.androidDevice'))}
+                    {device.device_name ??
+                      (device.platform === 'ios' ? 'iPhone/iPad' : t('settings.notifications.androidDevice'))}
                   </span>
                   <span className="text-xs text-neutral-400 flex-shrink-0">
                     {new Date(device.created_at).toLocaleDateString(localeForLanguage(locale))}

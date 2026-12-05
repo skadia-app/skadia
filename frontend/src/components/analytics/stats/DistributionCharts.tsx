@@ -2,11 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { PieChart, BarChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-} from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import * as echarts from 'echarts/core'
 import { fetchDistributions } from '@/api/analytics'
@@ -38,8 +34,16 @@ const METRIC_OPTIONS: { value: MetricKey; labelKey: string; apiValue: string }[]
 ]
 
 const CHART_COLORS = [
-  '#F97316', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6',
-  '#EC4899', '#06B6D4', '#84CC16', '#EF4444', '#6366F1',
+  '#F97316',
+  '#3B82F6',
+  '#10B981',
+  '#F59E0B',
+  '#8B5CF6',
+  '#EC4899',
+  '#06B6D4',
+  '#84CC16',
+  '#EF4444',
+  '#6366F1',
 ]
 
 // Backend returns raw English keys for label fields (sport_type column,
@@ -58,7 +62,12 @@ function displayLabel(raw: string, type: DistType, t: ReturnType<typeof useTrans
   return key ? t(key) : raw
 }
 
-function fmtMetricValue(value: number, metric: MetricKey, options: UnitFormatOptions, t: ReturnType<typeof useTranslation>['t']): string {
+function fmtMetricValue(
+  value: number,
+  metric: MetricKey,
+  options: UnitFormatOptions,
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
   if (metric === 'distance') {
     return formatDistance(value, options)
   }
@@ -128,7 +137,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
             textStyle: { fontSize: 10, color: '#9ca3af' },
             itemWidth: 10,
             itemHeight: 10,
-            formatter: (name: string) => name.length > 12 ? name.slice(0, 12) + '…' : name,
+            formatter: (name: string) => (name.length > 12 ? name.slice(0, 12) + '…' : name),
           },
           series: [
             {
@@ -180,7 +189,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
           axisLabel: {
             fontSize: 10,
             color: '#9ca3af',
-            formatter: (name: string) => name.length > 12 ? name.slice(0, 12) + '…' : name,
+            formatter: (name: string) => (name.length > 12 ? name.slice(0, 12) + '…' : name),
           },
         },
         series: [
@@ -199,7 +208,7 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
       }
     },
     [data, chartType, metric, unitOptions, percentFormatter, t],
-    (chart) => {
+    chart => {
       const handler = (params: unknown) => {
         const p = params as { name?: string; data?: { sport_type?: string } }
         if (p.name) onLabelClick(p.data?.sport_type ?? p.name, type)
@@ -214,11 +223,15 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">{label}</span>
         <button
-          onClick={() => setChartType(ct => ct === 'pie' ? 'bar' : 'pie')}
+          onClick={() => setChartType(ct => (ct === 'pie' ? 'bar' : 'pie'))}
           className="text-xs px-2 py-0.5 rounded border border-neutral-200 dark:border-neutral-700
                      text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800
                      cursor-pointer transition-colors"
-          title={chartType === 'pie' ? t('analyticsTrainingStats.chartView.asBarChart') : t('analyticsTrainingStats.chartView.asPieChart')}
+          title={
+            chartType === 'pie'
+              ? t('analyticsTrainingStats.chartView.asBarChart')
+              : t('analyticsTrainingStats.chartView.asPieChart')
+          }
         >
           {chartType === 'pie' ? t('analyticsTrainingStats.chartView.bar') : t('analyticsTrainingStats.chartView.pie')}
         </button>
@@ -226,15 +239,24 @@ function DistChartCard({ type, label, metric, params, onLabelClick }: DistChartP
 
       <div className="relative h-40">
         {isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">{t('common.loading')}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">
+            {t('common.loading')}
+          </div>
         )}
         {!isLoading && isError && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">{t('common.error')}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">
+            {t('common.error')}
+          </div>
         )}
         {!isLoading && !isError && (!data || data.length === 0) && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">{t('analyticsTrainingStats.states.noDataShort')}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-400">
+            {t('analyticsTrainingStats.states.noDataShort')}
+          </div>
         )}
-        <div ref={containerRef} className={cn("w-full h-full", { invisible: isLoading || isError || !data || data.length === 0 })} />
+        <div
+          ref={containerRef}
+          className={cn('w-full h-full', { invisible: isLoading || isError || !data || data.length === 0 })}
+        />
       </div>
     </div>
   )
@@ -259,15 +281,18 @@ export default function DistributionCharts() {
     <div className="space-y-3">
       {/* Global metric toggle */}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('analyticsTrainingStats.distributions.title')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('analyticsTrainingStats.distributions.title')}
+        </h3>
         <div className="flex rounded-md overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
           {METRIC_OPTIONS.map(opt => (
             <button
               key={opt.value}
               onClick={() => setMetric(opt.value)}
-              className={metric === opt.value
-                ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              className={
+                metric === opt.value
+                  ? 'px-3 py-1.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-3 py-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
               }
             >
               {t(opt.labelKey)}
@@ -289,9 +314,7 @@ export default function DistributionCharts() {
         ))}
       </div>
 
-      <p className="text-xs text-neutral-400 text-center">
-        {t('analyticsTrainingStats.distributions.clickHint')}
-      </p>
+      <p className="text-xs text-neutral-400 text-center">{t('analyticsTrainingStats.distributions.clickHint')}</p>
     </div>
   )
 }

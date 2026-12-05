@@ -27,10 +27,7 @@ describe('reprocess scope catalog', () => {
   })
 
   it('does not show route embeddings until the backend has an active implementation', () => {
-    const allKeys = [
-      ...REPROCESS_SCOPES.map(([key]) => key),
-      ...GEO_SCOPE_KEYS,
-    ]
+    const allKeys = [...REPROCESS_SCOPES.map(([key]) => key), ...GEO_SCOPE_KEYS]
 
     expect(allKeys).not.toContain('embeddings')
   })

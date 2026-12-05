@@ -40,7 +40,7 @@ function renderSection() {
           onToggleModule={vi.fn()}
         />
       </MemoryRouter>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   )
 }
 
@@ -50,11 +50,13 @@ describe('EnrichmentStatusSection', () => {
     void i18n.changeLanguage('de')
     mocks.fetchEnrichmentSettings.mockResolvedValue({})
     mocks.fetchEnrichmentStatus.mockResolvedValue({
-      modules: [{
-        name: 'backend_added_module',
-        status: 'completed',
-        count: 1,
-      }],
+      modules: [
+        {
+          name: 'backend_added_module',
+          status: 'completed',
+          count: 1,
+        },
+      ],
     })
   })
 

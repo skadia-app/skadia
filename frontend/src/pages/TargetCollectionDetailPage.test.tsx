@@ -17,15 +17,17 @@ const mocks = vi.hoisted(() => ({
     collection_kind: 'route_set',
     visibility: 'shared',
     owner_member_count: 1,
-    members: [{
-      id: 'member-1',
-      collection_id: 'collection-1',
-      member_kind: 'place',
-      member_id: 'place-1',
-      binding_mode: 'live_current',
-      role: 'poi',
-      sort_order: 0,
-    }],
+    members: [
+      {
+        id: 'member-1',
+        collection_id: 'collection-1',
+        member_kind: 'place',
+        member_id: 'place-1',
+        binding_mode: 'live_current',
+        role: 'poi',
+        sort_order: 0,
+      },
+    ],
   } as TargetCollectionDetail,
 }))
 
@@ -98,15 +100,17 @@ describe('TargetCollectionDetailPage permissions', () => {
       collection_kind: 'route_set',
       visibility: 'shared',
       owner_member_count: 1,
-      members: [{
-        id: 'member-1',
-        collection_id: 'collection-1',
-        member_kind: 'place',
-        member_id: 'place-1',
-        binding_mode: 'live_current',
-        role: 'poi',
-        sort_order: 0,
-      }],
+      members: [
+        {
+          id: 'member-1',
+          collection_id: 'collection-1',
+          member_kind: 'place',
+          member_id: 'place-1',
+          binding_mode: 'live_current',
+          role: 'poi',
+          sort_order: 0,
+        },
+      ],
     } as TargetCollectionDetail
   })
 
@@ -144,10 +148,14 @@ describe('TargetCollectionDetailPage permissions', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Archivieren' }))
 
     await waitFor(() => expect(mocks.deleteTargetCollection).toHaveBeenCalledWith('collection-1'))
-    await waitFor(() => expect(mocks.addToast).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'success',
-      title: 'Sammlung archiviert',
-    })))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'success',
+          title: 'Sammlung archiviert',
+        }),
+      ),
+    )
   })
 
   it('shows a read-only permission audit for delegated collection access', async () => {

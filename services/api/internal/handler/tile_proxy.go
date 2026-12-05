@@ -27,6 +27,17 @@ var hopByHopHeaders = map[string]bool{
 	"Trailer":             true,
 }
 
+// defaultMartinBaseURL is the in-network address of the tile server.
+const defaultMartinBaseURL = "http://martin:3000"
+
+// martinBaseURL returns the upstream tile server base URL without a trailing slash.
+func (h *Handler) martinBaseURL() string {
+	if h.MartinBaseURL != "" {
+		return strings.TrimRight(h.MartinBaseURL, "/")
+	}
+	return defaultMartinBaseURL
+}
+
 // martinClient is a reusable HTTP client for proxying tile requests to Martin.
 // Timeout is generous because tile rendering for large areas can be slow.
 // MaxIdleConnsPerHost is raised to match MapLibre's parallel tile load pattern (8-20+ concurrent).
@@ -65,7 +76,8 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	q.Set("user_id", userID)
 
-	targetURL := "http://martin:3000/" + tilePath
+	upstream := h.martinBaseURL()
+	targetURL := upstream + "/" + tilePath
 	if encoded := q.Encode(); encoded != "" {
 		targetURL += "?" + encoded
 	}
@@ -100,6 +112,9 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	if resp.StatusCode == http.StatusOK {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
+	// The response depends on the authenticated user, so a cache must not
+	// serve it to a request carrying different credentials.
+	w.Header().Add("Vary", "Authorization")
 
 	// #2/#9: URL-rewriting for JSON responses (style.json, TileJSON).
 	contentType := resp.Header.Get("Content-Type")
@@ -126,7 +141,7 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 			return
 		}
-		rewritten := rewriteMartinJSONURLs(parsed, replacement)
+		rewritten := rewriteMartinJSONURLs(parsed, upstream, replacement)
 		encoded, marshalErr := json.Marshal(rewritten)
 		if marshalErr != nil {
 			slog.Error("tile proxy: failed to marshal rewritten JSON body", "err", marshalErr)
@@ -225,19 +240,19 @@ func sanitizeTileProxyHost(raw string) (string, bool) {
 	return host, true
 }
 
-func rewriteMartinJSONURLs(v any, replacement string) any {
+func rewriteMartinJSONURLs(v any, upstream, replacement string) any {
 	switch val := v.(type) {
 	case string:
-		s := strings.ReplaceAll(val, "http://martin:3000/", replacement+"/")
-		return strings.ReplaceAll(s, "http://martin:3000", replacement)
+		s := strings.ReplaceAll(val, upstream+"/", replacement+"/")
+		return strings.ReplaceAll(s, upstream, replacement)
 	case []any:
 		for i := range val {
-			val[i] = rewriteMartinJSONURLs(val[i], replacement)
+			val[i] = rewriteMartinJSONURLs(val[i], upstream, replacement)
 		}
 		return val
 	case map[string]any:
 		for k, elem := range val {
-			val[k] = rewriteMartinJSONURLs(elem, replacement)
+			val[k] = rewriteMartinJSONURLs(elem, upstream, replacement)
 		}
 		return val
 	default:

@@ -9,14 +9,23 @@ interface ActivitySourceTabsProps {
   onActiveActivityChange?: (activityId: string) => void
 }
 
-export default function ActivitySourceTabs({ recordingGroup, activeActivityId, onActiveActivityChange }: ActivitySourceTabsProps) {
+export default function ActivitySourceTabs({
+  recordingGroup,
+  activeActivityId,
+  onActiveActivityChange,
+}: ActivitySourceTabsProps) {
   if (!recordingGroup || recordingGroup.members.length <= 1) return null
 
   return (
     <div className="flex min-w-0 items-center gap-4 overflow-x-auto border-b border-neutral-200 pb-px dark:border-neutral-800">
       {recordingGroup.members.map((member, i) => {
         const active = member.activity_id === activeActivityId
-        const label = deviceLabel(member.recording_device_name ?? member.source_device, member.source, member.original_file_format) ?? `Quelle ${i + 1}`
+        const label =
+          deviceLabel(
+            member.recording_device_name ?? member.source_device,
+            member.source,
+            member.original_file_format,
+          ) ?? `Quelle ${i + 1}`
         return (
           <button
             key={member.activity_id}
@@ -28,7 +37,10 @@ export default function ActivitySourceTabs({ recordingGroup, activeActivityId, o
                 : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
             }`}
           >
-            <span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: getSourceColor(i) }} />
+            <span
+              className="mr-2 inline-block h-2 w-2 rounded-full align-middle"
+              style={{ background: getSourceColor(i) }}
+            />
             {label}
           </button>
         )

@@ -23,8 +23,14 @@ import { getSourceLineStyle, getSourceChartLineWidth } from '@/lib/comparisonCol
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 echarts.use([
-  LineChart, GridComponent, TooltipComponent, LegendComponent,
-  DataZoomComponent, BrushComponent, ToolboxComponent, CanvasRenderer,
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent,
+  BrushComponent,
+  ToolboxComponent,
+  CanvasRenderer,
 ])
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -98,7 +104,12 @@ function buildOption(
       borderColor: '#374151',
       textStyle: { color: '#f3f4f6', fontSize: 11 },
       formatter: (params: unknown) => {
-        const items = params as Array<{ seriesName: string; value: [number, number]; color: string; axisValue?: number }>
+        const items = params as Array<{
+          seriesName: string
+          value: [number, number]
+          color: string
+          axisValue?: number
+        }>
         if (!items?.length) return ''
         // axisValue is the actual mouse x-position; value[0] is the nearest data
         // point's x. Use axisValue so the timestamp always follows the cursor.
@@ -192,7 +203,7 @@ export default function StreamChart({
   const containerRef = useECharts(
     () => buildOption(series, unit, unitOptions.locale, formatTooltipValue),
     [series, unit, unitOptions.locale, formatTooltipValue],
-    (chart) => {
+    chart => {
       const xMax = series.reduce((m, s) => {
         const last = s.data[s.data.length - 1]
         return last ? Math.max(m, last[0]) : m

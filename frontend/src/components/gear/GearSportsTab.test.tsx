@@ -27,17 +27,10 @@ function makeGear(overrides: Partial<Gear> = {}): Gear {
 
 describe('GearSportsTab', () => {
   it('TestRendersApplicableSportPredicatesAndModifiers', () => {
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'cycling', sub_type: 'mountain' },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling', sub_type: 'mountain' }]
     const onSave = vi.fn()
 
-    render(
-      <GearSportsTab
-        item={makeGear({ applicable_sport_predicates: predicates })}
-        onSave={onSave}
-      />,
-    )
+    render(<GearSportsTab item={makeGear({ applicable_sport_predicates: predicates })} onSave={onSave} />)
 
     // Predicate rows are rendered.
     expect(screen.getByRole('combobox', { name: /Sportart 1/i })).toBeInTheDocument()
@@ -52,12 +45,7 @@ describe('GearSportsTab', () => {
   })
 
   it('renders empty predicate list with add button when predicates are empty', () => {
-    render(
-      <GearSportsTab
-        item={makeGear({ applicable_sport_predicates: [] })}
-        onSave={vi.fn()}
-      />,
-    )
+    render(<GearSportsTab item={makeGear({ applicable_sport_predicates: [] })} onSave={vi.fn()} />)
     expect(screen.getByRole('button', { name: /Sportart hinzufügen/i })).toBeInTheDocument()
   })
 
@@ -121,9 +109,7 @@ describe('GearSportsTab', () => {
 
   it('TestExistingPredicatesAreNotOverriddenBySubcategoryDefaults', () => {
     // If the user already has predicates, subcategory defaults must not overwrite them.
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'running' },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'running' }]
     render(
       <GearSportsTab
         item={makeGear({
@@ -146,9 +132,7 @@ describe('GearSportsTab', () => {
   it('TestModifierHintShowsEmpfohlenForRecommendedGearType', () => {
     // bike.city.citybike is in is_electric recommendedFor list.
     // When modifier value is 'true', hint "✓ empfohlen" should appear.
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'cycling', modifiers: { is_electric: true } },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling', modifiers: { is_electric: true } }]
     render(
       <GearSportsTab
         item={makeGear({
@@ -164,9 +148,7 @@ describe('GearSportsTab', () => {
 
   it('TestModifierHintShowsUngewoehnlichForNotRecommendedGearType', () => {
     // bike.road.track is in is_electric notRecommendedFor list.
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'cycling', modifiers: { is_electric: true } },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling', modifiers: { is_electric: true } }]
     render(
       <GearSportsTab
         item={makeGear({
@@ -182,9 +164,7 @@ describe('GearSportsTab', () => {
 
   it('TestModifierHintAbsentWhenModifierNotSet', () => {
     // No hint when modifier is 'any' (not explicitly set to true).
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'cycling' },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling' }]
     render(
       <GearSportsTab
         item={makeGear({
@@ -201,9 +181,7 @@ describe('GearSportsTab', () => {
 
   it('TestModifierHintAbsentForNeutralGearType', () => {
     // bike.road is neither in recommendedFor nor notRecommendedFor for is_electric → no hint.
-    const predicates: GearDefaultSportPredicate[] = [
-      { sport_type: 'cycling', modifiers: { is_electric: true } },
-    ]
+    const predicates: GearDefaultSportPredicate[] = [{ sport_type: 'cycling', modifiers: { is_electric: true } }]
     render(
       <GearSportsTab
         item={makeGear({

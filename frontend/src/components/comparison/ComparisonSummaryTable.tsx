@@ -42,10 +42,7 @@ interface RangeStats {
   avgCadence: number | null
 }
 
-function computeRangeStats(
-  streams: StreamPoint[] | undefined,
-  timeRange: [number, number] | null,
-): RangeStats {
+function computeRangeStats(streams: StreamPoint[] | undefined, timeRange: [number, number] | null): RangeStats {
   if (!streams || streams.length === 0) {
     return { avgSpeedMs: null, avgHr: null, maxHr: null, avgPower: null, avgCadence: null }
   }
@@ -60,9 +57,9 @@ function computeRangeStats(
 
   return {
     avgSpeedMs: nanFallback(avg(filtered.map(s => s.speed_ms ?? NaN)) ?? NaN),
-    avgHr:      nanFallback(avg(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
-    maxHr:      nanFallback(max(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
-    avgPower:   nanFallback(avg(filtered.map(s => s.power_w ?? NaN)) ?? NaN),
+    avgHr: nanFallback(avg(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
+    maxHr: nanFallback(max(filtered.map(s => s.heart_rate ?? NaN)) ?? NaN),
+    avgPower: nanFallback(avg(filtered.map(s => s.power_w ?? NaN)) ?? NaN),
     avgCadence: nanFallback(avg(filtered.map(s => s.cadence ?? NaN)) ?? NaN),
   }
 }
@@ -87,15 +84,15 @@ interface SourceMetrics {
 }
 
 const METRIC_LABELS: Array<{ key: keyof SourceMetrics; labelKey: string; higherIsBetter?: boolean }> = [
-  { key: 'distance',      labelKey: 'distance',      higherIsBetter: true },
-  { key: 'duration',      labelKey: 'duration',      higherIsBetter: false },
+  { key: 'distance', labelKey: 'distance', higherIsBetter: true },
+  { key: 'duration', labelKey: 'duration', higherIsBetter: false },
   { key: 'elevationGain', labelKey: 'elevationGain', higherIsBetter: true },
-  { key: 'avgSpeed',      labelKey: 'avgSpeed',      higherIsBetter: true },
-  { key: 'avgHr',         labelKey: 'avgHeartRate',  higherIsBetter: false },
-  { key: 'maxHr',         labelKey: 'maxHeartRate',  higherIsBetter: false },
-  { key: 'avgPower',      labelKey: 'avgPower',      higherIsBetter: true },
-  { key: 'np',            labelKey: 'np',            higherIsBetter: true },
-  { key: 'avgCadence',    labelKey: 'avgCadence',    higherIsBetter: false },
+  { key: 'avgSpeed', labelKey: 'avgSpeed', higherIsBetter: true },
+  { key: 'avgHr', labelKey: 'avgHeartRate', higherIsBetter: false },
+  { key: 'maxHr', labelKey: 'maxHeartRate', higherIsBetter: false },
+  { key: 'avgPower', labelKey: 'avgPower', higherIsBetter: true },
+  { key: 'np', labelKey: 'np', higherIsBetter: true },
+  { key: 'avgCadence', labelKey: 'avgCadence', higherIsBetter: false },
 ]
 
 function buildSourceMetrics(
@@ -110,9 +107,10 @@ function buildSourceMetrics(
 
   // Speed display
   const effectiveSpeedMs = usingRange ? (rangeStats.avgSpeedMs ?? a?.avg_speed_ms) : a?.avg_speed_ms
-  const speedDisplay = effectiveSpeedMs != null && effectiveSpeedMs > 0
-    ? formatSpeedValue(effectiveSpeedMs, sportType, undefined, unitFormatters.options)
-    : '\u2014'
+  const speedDisplay =
+    effectiveSpeedMs != null && effectiveSpeedMs > 0
+      ? formatSpeedValue(effectiveSpeedMs, sportType, undefined, unitFormatters.options)
+      : '\u2014'
 
   return {
     distance: {
@@ -148,29 +146,30 @@ function buildSourceMetrics(
       raw: a?.normalized_power_w ?? null,
     },
     avgCadence: {
-      display: usingRange && rangeStats.avgCadence != null
-        ? `${Math.round(rangeStats.avgCadence)} rpm`
-        : a?.avg_cadence != null ? `${Math.round(a.avg_cadence)} rpm` : '\u2014',
+      display:
+        usingRange && rangeStats.avgCadence != null
+          ? `${Math.round(rangeStats.avgCadence)} rpm`
+          : a?.avg_cadence != null
+            ? `${Math.round(a.avg_cadence)} rpm`
+            : '\u2014',
       raw: usingRange ? rangeStats.avgCadence : (a?.avg_cadence ?? null),
     },
   }
 }
 
-function findBestIdx(
-  metrics: SourceMetrics[],
-  key: keyof SourceMetrics,
-  higherIsBetter?: boolean,
-): number | null {
+function findBestIdx(metrics: SourceMetrics[], key: keyof SourceMetrics, higherIsBetter?: boolean): number | null {
   const values = metrics.map(m => m[key].raw)
-  const validIdxs = values
-    .map((v, i) => ({ v, i }))
-    .filter(({ v }) => v != null && !isNaN(v as number))
+  const validIdxs = values.map((v, i) => ({ v, i })).filter(({ v }) => v != null && !isNaN(v as number))
   if (validIdxs.length < 2) return null
   const hib = higherIsBetter ?? false
   return validIdxs.reduce((best, curr) =>
     hib
-      ? ((curr.v as number) > (best.v as number) ? curr : best)
-      : ((curr.v as number) < (best.v as number) ? curr : best)
+      ? (curr.v as number) > (best.v as number)
+        ? curr
+        : best
+      : (curr.v as number) < (best.v as number)
+        ? curr
+        : best,
   ).i
 }
 
@@ -181,9 +180,7 @@ interface ComparisonSummaryTableProps {
   metricColumnLabel?: string
 }
 
-export default function ComparisonSummaryTable({
-  metricColumnLabel,
-}: ComparisonSummaryTableProps) {
+export default function ComparisonSummaryTable({ metricColumnLabel }: ComparisonSummaryTableProps) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const { visibleSources } = useSources()
@@ -193,7 +190,7 @@ export default function ComparisonSummaryTable({
 
   const metrics = useMemo<SourceMetrics[]>(
     () => visibleSources.map(src => buildSourceMetrics(src, timeRange, primarySportType, unitFormatters)),
-    [visibleSources, timeRange, primarySportType, unitFormatters]
+    [visibleSources, timeRange, primarySportType, unitFormatters],
   )
 
   if (visibleSources.length === 0) return null
@@ -211,13 +208,10 @@ export default function ComparisonSummaryTable({
             <th className="text-left px-4 py-3 font-medium text-neutral-500 dark:text-neutral-400 w-36">
               {metricColumnLabel ?? t('comparisonCharts.metric')}
             </th>
-            {visibleSources.map((src) => (
+            {visibleSources.map(src => (
               <th key={src.id} className="text-left px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <div
-                    className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                    style={{ backgroundColor: src.color }}
-                  />
+                  <div className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: src.color }} />
                   <span className="font-medium text-neutral-800 dark:text-neutral-200 truncate text-sm">
                     {src.label}
                   </span>

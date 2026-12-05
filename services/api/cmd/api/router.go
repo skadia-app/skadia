@@ -614,6 +614,7 @@ func mountAPIRoutes(
 
 			// Summits Collection
 			r.Get("/summits/collection", h.GetSummitCollection)
+			r.Get("/summits/tile-version", h.GetSummitTileVersion)
 			r.Get("/summits/by-name/activities", h.GetSummitActivitiesByName)
 			r.Get("/summits/{osm_id}/activities", h.GetSummitActivities)
 

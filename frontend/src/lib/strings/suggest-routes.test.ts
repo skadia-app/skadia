@@ -26,7 +26,9 @@ const t: SuggestRoutesTranslator = (key: string, options?: Record<string, unknow
 describe('suggest route string helpers', () => {
   it('resolves suggestion variant and descriptor labels through route planner catalog keys', () => {
     expect(variantLabel('medium-2', t)).toBe('translated:routePlanner.comparison.variants.medium')
-    expect(descriptorLabel('high_ascent', '820 m', t)).toBe('translated:routePlanner.comparison.descriptors.high_ascent (820 m)')
+    expect(descriptorLabel('high_ascent', '820 m', t)).toBe(
+      'translated:routePlanner.comparison.descriptors.high_ascent (820 m)',
+    )
   })
 
   it('keeps backend extension ids as technical fallbacks instead of guessing translations', () => {
@@ -41,6 +43,8 @@ describe('suggest route string helpers', () => {
     })
     expect(statsSummitsLabel(3, t)).toBe('summits:3')
     expect(scaleMaxLabel('T3', t)).toBe('scaleMax:T3')
-    expect(scaleAriaLabel('mtb' satisfies ScaleKind, 'S3', t)).toBe('scaleAria:translated:routePlanner.profileChart.scaleKind.mtb:S3')
+    expect(scaleAriaLabel('mtb' satisfies ScaleKind, 'S3', t)).toBe(
+      'scaleAria:translated:routePlanner.profileChart.scaleKind.mtb:S3',
+    )
   })
 })
