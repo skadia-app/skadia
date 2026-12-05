@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
@@ -29,6 +30,17 @@ type PMCResponse struct {
 	DefaultThresholdFields []string       `json:"default_threshold_fields,omitempty"`
 }
 
+func (r PMCResponse) MarshalJSON() ([]byte, error) {
+	type response PMCResponse
+	if r.Days == nil {
+		r.Days = []model.PMCDay{}
+	}
+	if r.Projection == nil {
+		r.Projection = []model.PMCDay{}
+	}
+	return json.Marshal(response(r))
+}
+
 // PMCSplitResponse is returned when split_by_sport=true. The Series map contains
 // one entry per sport_group (e.g. "__combined__", "cycling", "running"). Sport-specific
 // series carry CTL and TSB; ATL is only meaningful on the combined series (Friel: fatigue
@@ -45,6 +57,17 @@ type PMCSplitResponse struct {
 	Projection             []model.PMCDay            `json:"projection"`
 	UsingDefaultThresholds bool                      `json:"using_default_thresholds"`
 	DefaultThresholdFields []string                  `json:"default_threshold_fields,omitempty"`
+}
+
+func (r PMCSplitResponse) MarshalJSON() ([]byte, error) {
+	type response PMCSplitResponse
+	if r.Series == nil {
+		r.Series = map[string][]model.PMCDay{}
+	}
+	if r.Projection == nil {
+		r.Projection = []model.PMCDay{}
+	}
+	return json.Marshal(response(r))
 }
 
 func getAcwrStatus(acwr float64) string {
