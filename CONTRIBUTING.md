@@ -103,8 +103,9 @@ Windows WSL2, or Git Bash:
 
 For development (see [README.md](README.md#local-development)):
 
-- **Versions:** Go as in `services/api/go.mod`, Node.js 22.12+ (CI uses 26),
-  Python 3.13 for the ML service.
+- **Versions:** Go as in `services/api/go.mod`, Node.js 26 as in
+  `frontend/.nvmrc` (the same major as CI and the images; 22.12+ still
+  works but can behave differently), Python 3.13 for the ML service.
 - **Frontend dev server:** `cd frontend && npm ci && npm run dev`. Use
   `npm ci` for reproducible installs; `npm install` only when you intend to
   change `package-lock.json`.

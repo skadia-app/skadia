@@ -15,6 +15,7 @@ import logging
 import os
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -48,6 +49,31 @@ CLIP_EMBEDDING_DIM = 1152
 _model = None
 _processor = None
 _clip_lock = asyncio.Lock()
+# Model loading and forward passes are blocking and run on one dedicated
+# thread: a forward pass already uses all CPU cores, and parallel passes would
+# multiply peak memory. With a single worker they stay one at a time even when
+# a waiting request is cancelled. ffmpeg frame extraction runs in the default
+# thread pool so it does not hold up other embeddings.
+_model_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="siglip2")
+
+
+async def _run_on_model_thread(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(_model_executor, fn, *args)
+
+
+def _load_clip_sync() -> None:
+    global _model, _processor
+    # Checked again on the model thread: a load queued by a cancelled request
+    # may already have finished.
+    if _model is not None:
+        return
+    from transformers import AutoModel, AutoProcessor
+
+    processor = AutoProcessor.from_pretrained(CLIP_MODEL_NAME)
+    model = AutoModel.from_pretrained(CLIP_MODEL_NAME)
+    model.eval()
+    _processor = processor
+    _model = model
 
 
 async def get_clip():
@@ -55,15 +81,10 @@ async def get_clip():
 
     Returns (model, processor) tuple. Thread-safe via asyncio.Lock.
     """
-    global _model, _processor
     async with _clip_lock:
         if _model is None:
             logger.info("Loading SigLIP2 model: %s", CLIP_MODEL_NAME)
-            from transformers import AutoModel, AutoProcessor
-
-            _processor = AutoProcessor.from_pretrained(CLIP_MODEL_NAME)
-            _model = AutoModel.from_pretrained(CLIP_MODEL_NAME)
-            _model.eval()
+            await _run_on_model_thread(_load_clip_sync)
             logger.info("SigLIP2 loaded (dim=%d)", CLIP_EMBEDDING_DIM)
     return _model, _processor
 
@@ -93,7 +114,10 @@ async def embed_image(image_bytes: bytes) -> list[float]:
     internally to 384px, but very large images waste RAM on load).
     """
     model, processor = await get_clip()
+    return await _run_on_model_thread(_embed_image_sync, model, processor, image_bytes)
 
+
+def _embed_image_sync(model, processor, image_bytes: bytes) -> list[float]:
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
     MAX_DIM = 4096
@@ -116,7 +140,10 @@ async def embed_text(query: str) -> list[float]:
     SigLIP2 was trained with padding="max_length" (64 tokens).
     """
     model, processor = await get_clip()
+    return await _run_on_model_thread(_embed_text_sync, model, processor, query)
 
+
+def _embed_text_sync(model, processor, query: str) -> list[float]:
     # padding="max_length" matches SigLIP2 training-time normalization.
     inputs = processor(
         text=[query],
@@ -149,9 +176,18 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
 
     Raises ValueError if no frames can be extracted (corrupt/unsupported video).
     """
+    model, processor = await get_clip()
+    frames = await asyncio.to_thread(_extract_video_frames, video_bytes, num_frames)
+    if not frames:
+        raise ValueError("ffmpeg produced no usable frames")
+    return await _run_on_model_thread(_embed_frames_sync, model, processor, frames)
+
+
+def _extract_video_frames(video_bytes: bytes, num_frames: int) -> list[Image.Image]:
     import json as _json
 
     num_frames = max(1, min(10, num_frames))
+    frames: list[Image.Image] = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         video_path = os.path.join(tmpdir, "video.bin")
@@ -183,9 +219,6 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
         else:
             offsets = [0.0]  # very short video: use start
 
-        model, processor = await get_clip()
-        embeddings = []
-
         for idx, offset in enumerate(offsets):
             frame_path = os.path.join(tmpdir, f"frame_{idx}.jpg")
             result = subprocess.run(
@@ -210,19 +243,24 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
                 logger.warning("embed_video: ffmpeg failed at offset %.1fs, skipping", offset)
                 continue
 
+            # convert() returns an in-memory copy that outlives the temp dir.
             with Image.open(frame_path) as img:
-                img = img.convert("RGB")
-                if max(img.size) > 4096:
-                    img.thumbnail((4096, 4096), Image.LANCZOS)
-                inputs = processor(images=img, return_tensors="pt")
+                frame = img.convert("RGB")
+            if max(frame.size) > 4096:
+                frame.thumbnail((4096, 4096), Image.LANCZOS)
+            frames.append(frame)
 
-            with torch.no_grad():
-                output = _extract_features(model.get_image_features(**inputs))
-            vec = F.normalize(output, p=2, dim=-1)
-            embeddings.append(vec[0].cpu().numpy())
+    return frames
 
-    if not embeddings:
-        raise ValueError("ffmpeg produced no usable frames")
+
+def _embed_frames_sync(model, processor, frames: list[Image.Image]) -> list[float]:
+    embeddings = []
+    for frame in frames:
+        inputs = processor(images=frame, return_tensors="pt")
+        with torch.no_grad():
+            output = _extract_features(model.get_image_features(**inputs))
+        vec = F.normalize(output, p=2, dim=-1)
+        embeddings.append(vec[0].cpu().numpy())
 
     logger.info("embed_video: %d frame(s) extracted, embedding complete", len(embeddings))
 

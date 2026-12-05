@@ -156,3 +156,10 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     labels: [dependencies, docker]
+    ignore:
+      # A database major upgrade needs pg_upgrade on the data directory, and a
+      # message bus major its stored JetStream data reviewed; both by hand.
+      - dependency-name: timescale/timescaledb-ha
+        update-types: [version-update:semver-major]
+      - dependency-name: nats
+        update-types: [version-update:semver-major]
