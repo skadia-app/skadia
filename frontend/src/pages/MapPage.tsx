@@ -1813,7 +1813,8 @@ export default function MapPage() {
     } else {
       removeOverlayLayers(map)
       removeTerraIncognitaLayers(map)
-      if (filters.sportTypes === null || filters.sportTypes.size > 0) {
+      // Per-user tiles: wait for the user id so the source URL never lacks it.
+      if (currentUserId && (filters.sportTypes === null || filters.sportTypes.size > 0)) {
         addOverlayLayers(
           map,
           filters,
@@ -3142,11 +3143,13 @@ export default function MapPage() {
     if (!map || styleVersion === 0) return
     const martinBase =
       (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
-    const summitTileUrl = currentUserId
-      ? `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
-      : `${martinBase}/summits/{z}/{x}/{y}`
+    const summitTileUrl = `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
 
     const addSummitsLayer = () => {
+      // The tiles are per user: without a known user the source URL would be
+      // identical for every user and a shared cache could serve one user's tiles
+      // to another. The effect re-runs once the user is known.
+      if (!currentUserId) return
       // Reload source when user_id changed (render visited flag correctly).
       if (map.getSource('summits-source') && lastSummitsUserId.current !== currentUserId) {
         if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
@@ -3276,11 +3279,11 @@ export default function MapPage() {
     if (!map || styleVersion === 0) return
     const martinBase =
       (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
-    const forestTileUrl = currentUserId
-      ? `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
-      : `${martinBase}/forests/{z}/{x}/{y}`
+    const forestTileUrl = `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
 
     if (overlayState.showForests) {
+      // Per-user tiles: wait for the user id (see the summit layer).
+      if (!currentUserId) return
       // Reload source when user_id changed.
       if (map.getSource('forests-source') && lastForestsUserId.current !== currentUserId) {
         if (map.getLayer('forests-layer')) map.removeLayer('forests-layer')
