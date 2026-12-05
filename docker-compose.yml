@@ -54,7 +54,7 @@ services:
   # Garage S3 storage — MUST stay running during migration period.
   # Can be removed AFTER 000233 cleanup migration has run successfully.
   garage:
-    image: dxflrs/garage:v2.2.0@sha256:45a61ce3f7c9c24fc23d9ed2b09b27ed560ab87b34605d175d5c588f539c24e4
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
     profiles: ["s3"]
     restart: unless-stopped
     healthcheck:
