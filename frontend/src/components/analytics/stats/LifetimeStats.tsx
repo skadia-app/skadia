@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchLifetimeStats } from '@/api/analytics'
-import type { LifetimeStats } from '@/api/analytics'
+import type { LifetimeStats as LifetimeStatsData } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { fmtDuration } from '@/lib/format'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -97,7 +97,7 @@ export default function LifetimeStats() {
   const { toQueryString } = useAnalyticsFilters()
   const params = toQueryString()
 
-  const { data, isLoading, isError } = useQuery<LifetimeStats>({
+  const { data, isLoading, isError } = useQuery<LifetimeStatsData>({
     queryKey: ['lifetime-stats', params],
     queryFn: () => fetchLifetimeStats(params),
     retry: 1,
