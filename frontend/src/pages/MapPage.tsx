@@ -168,6 +168,19 @@ const SUMMIT_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
     '</svg>',
 )}`
 
+const PASS_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
+    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
+    '</svg>',
+)}`
+const PASS_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
+    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
+    '</svg>',
+)}`
+
 const defaultFilters: MapFilterState = {
   sportTypes: null,
   dateFrom: '',
@@ -3158,9 +3171,9 @@ export default function MapPage() {
           layout: {
             'icon-image': [
               'case',
-              ['get', 'visited'],
-              'summit-visited',
-              'summit-unvisited',
+              ['==', ['get', 'kind'], 'pass'],
+              ['case', ['get', 'visited'], 'pass-visited', 'pass-unvisited'],
+              ['case', ['get', 'visited'], 'summit-visited', 'summit-unvisited'],
             ] as maplibregl.ExpressionSpecification,
             'icon-size': 0.8,
             'icon-allow-overlap': false,
@@ -3189,25 +3202,27 @@ export default function MapPage() {
     }
 
     if (overlayState.showSummits) {
-      if (!map.hasImage('summit-visited')) {
+      const icons = [
+        { name: 'summit-visited', src: SUMMIT_ICON_VISITED },
+        { name: 'summit-unvisited', src: SUMMIT_ICON_UNVISITED },
+        { name: 'pass-visited', src: PASS_ICON_VISITED },
+        { name: 'pass-unvisited', src: PASS_ICON_UNVISITED },
+      ]
+      const missing = icons.filter(icon => !map.hasImage(icon.name))
+      if (missing.length > 0) {
         let loaded = 0
         const onLoad = () => {
-          if (++loaded === 2) addSummitsLayer()
+          if (++loaded === missing.length) addSummitsLayer()
         }
-        const img1 = new Image(24, 24)
-        const img2 = new Image(24, 24)
-        img1.onload = () => {
-          if (!map.hasImage('summit-visited')) map.addImage('summit-visited', img1)
-          onLoad()
+        for (const icon of missing) {
+          const img = new Image(24, 24)
+          img.onload = () => {
+            if (!map.hasImage(icon.name)) map.addImage(icon.name, img)
+            onLoad()
+          }
+          img.onerror = onLoad
+          img.src = icon.src
         }
-        img2.onload = () => {
-          if (!map.hasImage('summit-unvisited')) map.addImage('summit-unvisited', img2)
-          onLoad()
-        }
-        img1.onerror = onLoad
-        img2.onerror = onLoad
-        img1.src = SUMMIT_ICON_VISITED
-        img2.src = SUMMIT_ICON_UNVISITED
       } else {
         addSummitsLayer()
       }

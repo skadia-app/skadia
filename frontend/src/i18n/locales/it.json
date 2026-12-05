@@ -648,7 +648,7 @@
       "aboveActivities": "Sopra le attività",
       "belowActivities": "Sotto le attività",
       "summits": {
-        "onlyVisited": "Solo cime visitate",
+        "onlyVisited": "Solo cime e passi visitati",
         "openCollection": "Apri raccolta cime"
       },
       "coverage": {
@@ -664,7 +664,7 @@
         "urbanization": "Urbanizzazione"
       },
       "system": {
-        "summits": "Cime",
+        "summits": "Cime e passi",
         "waters": "Acque",
         "forests": "Boschi",
         "visitedPois": "Soste visitate",
