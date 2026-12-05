@@ -20,10 +20,10 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 var ErrQuotaExceeded = errors.New("shadowfs: storage quota exceeded")

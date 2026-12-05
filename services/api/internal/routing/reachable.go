@@ -8,9 +8,9 @@ import (
 	"math"
 	"sort"
 
-	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/fogleman/delaunay"
 	"github.com/paulmach/orb"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // frontContainsState checks whether the given stateID is still active in the front.

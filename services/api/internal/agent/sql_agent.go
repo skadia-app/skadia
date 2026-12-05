@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var sqlBlocklist = regexp.MustCompile(`(?i)\b(pg_catalog|pg_stat|pg_read_file|lo_import|information_schema|COPY|DO\s+\$|pg_sleep|set\s+role|set\s+session)\b`)

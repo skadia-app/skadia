@@ -38,18 +38,18 @@ var profileNames = []string{"hiking", "mtb", "gravel", "trekking", "road"}
 
 // edgeSample records the cost factors for one sampled edge.
 type edgeSample struct {
-	tags1, tags2    uint64
-	landmarkFlat    float32
-	profileFlat     float32
+	tags1, tags2 uint64
+	landmarkFlat float32
+	profileFlat  float32
 }
 
 // profileStats accumulates per-profile admissibility statistics.
 type profileStats struct {
-	name        string
-	total       int
-	violations  int
-	maxGap      float64 // max (landmark - profile) / profile
-	gapSamples  []float64
+	name       string
+	total      int
+	violations int
+	maxGap     float64 // max (landmark - profile) / profile
+	gapSamples []float64
 }
 
 func main() {

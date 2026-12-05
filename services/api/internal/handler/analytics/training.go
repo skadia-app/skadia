@@ -87,7 +87,6 @@ func calcMonotony(tssSlice []float64) float64 {
 	return mean / stddev
 }
 
-
 // ewmaProjection projects CTL/ATL/TSB forward using the EWMA model
 // with assumed daily TSS = average of last 7 days.
 func ewmaProjection(days []model.PMCDay, horizon int) []model.PMCDay {
@@ -610,17 +609,17 @@ type YearProgressionRollingDataPoint struct {
 
 // YearProgressionRollingYearGroup groups rolling data points by calendar year.
 type YearProgressionRollingYearGroup struct {
-	Year   int                                `json:"year"`
-	Points []YearProgressionRollingDataPoint  `json:"points"`
+	Year   int                               `json:"year"`
+	Points []YearProgressionRollingDataPoint `json:"points"`
 }
 
 // YearProgressionRollingResponse is the response shape for /analytics/year-progression-rolling.
 type YearProgressionRollingResponse struct {
-	Metric      string                             `json:"metric"`
-	PeriodDays  int                                `json:"period_days"`
-	Granularity string                             `json:"granularity"`
-	Years       []YearProgressionRollingYearGroup  `json:"years"`
-	BestYear    int                                `json:"best_year"`
+	Metric      string                            `json:"metric"`
+	PeriodDays  int                               `json:"period_days"`
+	Granularity string                            `json:"granularity"`
+	Years       []YearProgressionRollingYearGroup `json:"years"`
+	BestYear    int                               `json:"best_year"`
 }
 
 func (h *Handler) GetYearProgressionRolling(w http.ResponseWriter, r *http.Request) {

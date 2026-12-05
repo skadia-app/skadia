@@ -364,7 +364,6 @@ func TestBuildGearDefaultProjectionExcludesRouteOnlyAliases(t *testing.T) {
 	}
 }
 
-
 func TestBuildGearDefaultProjectionIncludesConfiguredGarminAliases(t *testing.T) {
 	projection, err := BuildGearDefaultProjection(aliasTestTaxonomy(), []SourceAliases{
 		{Source: "strava", Aliases: []SourceAlias{{Raw: "Ride", SportType: "cycling"}}},

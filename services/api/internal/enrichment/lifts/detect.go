@@ -1042,7 +1042,7 @@ func extendCandidate(rows []StreamPoint, start, initialEnd int, kind string, ws 
 	// while still firing on real disembarks — stepping off the chair drops
 	// alt 20–30 m within the first 30 s of skiing.
 	const peakDropThreshM = 12.0
-	const peakAdvanceMinM = 3.0  // m; robust to ±1 m barometer noise — only a real advance counts
+	const peakAdvanceMinM = 3.0 // m; robust to ±1 m barometer noise — only a real advance counts
 	const stallTimeoutS = 20.0  // s; seconds with no altitude advance before declaring a stall; short enough to fire before the rider walks far off the lift top
 	// stallMinDropM aligned with peakDropThreshM = 12 — both gate the same
 	// physical event (sustained altitude reversal); the difference is only
@@ -1997,12 +1997,12 @@ func trimLeadingLowGradient(rows []StreamPoint, start, end int, kind string) int
 	if end <= start {
 		return start
 	}
-	const leadWindowS = 30.0       // s; matches buildInitialWindow width — one classify-window at a time
-	const leadStepS = 10.0         // s; step ≈ one chunk so the trim aligns with chunkedSpeeds boundaries
-	const leadAbsCapMs = 0.40      // m/s; boarding-plateau absolute ceiling — see function comment
-	const leadRelativeRatio = 0.5  // lead/rest ratio — see function comment
-	const maxTotalTrimS = 120.0    // s; hard ceiling — see function comment
-	const minRestSecs = 60.0       // s; at least one classify-window worth of cable ride must remain
+	const leadWindowS = 30.0      // s; matches buildInitialWindow width — one classify-window at a time
+	const leadStepS = 10.0        // s; step ≈ one chunk so the trim aligns with chunkedSpeeds boundaries
+	const leadAbsCapMs = 0.40     // m/s; boarding-plateau absolute ceiling — see function comment
+	const leadRelativeRatio = 0.5 // lead/rest ratio — see function comment
+	const maxTotalTrimS = 120.0   // s; hard ceiling — see function comment
+	const minRestSecs = 60.0      // s; at least one classify-window worth of cable ride must remain
 	pos := start
 	elapsedTrim := 0.0
 	for elapsedTrim < maxTotalTrimS {
@@ -2203,8 +2203,8 @@ func extendCandidateBackward(rows []StreamPoint, oldStart, end int, kind string,
 		}
 	}
 
-	const peakDropThreshM = 12.0     // m; mirrors extendCandidate — altitude past this off the ride-start anchor means we have crossed into different terrain
-	const overBandBreakSpdMs = 22.0  // m/s; mirrors extendCandidate — GPS spike above this is pre-boarding bike descent, not lift
+	const peakDropThreshM = 12.0    // m; mirrors extendCandidate — altitude past this off the ride-start anchor means we have crossed into different terrain
+	const overBandBreakSpdMs = 22.0 // m/s; mirrors extendCandidate — GPS spike above this is pre-boarding bike descent, not lift
 	// backwardStopToleranceS is intentionally tighter than the forward
 	// cfg.StopToleranceS (120 s). The forward pass tolerates long mid-lift
 	// halts (mtb-park case 30 s tower-stop, multi-resort case pylon wobble). Backward,

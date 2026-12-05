@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
 )
 
 func importTypeTestDB(t *testing.T) (*DB, string) {

@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
 func activityRefreshTestPool(t *testing.T) *pgxpool.Pool {

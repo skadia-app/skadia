@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 
-	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // OSMLandmark holds a geographic landmark from OSM data.

@@ -18,13 +18,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/imageutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/phash"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/jackc/pgx/v5/pgconn"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
 )

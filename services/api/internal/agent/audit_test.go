@@ -6,10 +6,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestAuditWriterIdempotentReplay(t *testing.T) {

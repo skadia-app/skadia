@@ -5,8 +5,8 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // settingsTestPool opens a pgx pool against TEST_DATABASE_URL.

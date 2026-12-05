@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
 )
 
 // TestUpdateEnrichmentFieldsModifierColumnConsistencyOnSlotRemoval pins the
@@ -97,7 +97,7 @@ func TestUpdateEnrichmentFieldsModifierColumnConsistencyOnSlotRemoval(t *testing
 
 	// Direction A must win: slot removal overrides the caller-supplied flag.
 	if gotCommute {
-		t.Fatalf("is_commute = true after slot removal; Direction A trigger must set it false "+
+		t.Fatalf("is_commute = true after slot removal; Direction A trigger must set it false " +
 			"when tags=[] removes the 'Pendeln' reserved-name slot (caller-supplied is_commute=true loses)")
 	}
 	if len(gotTags) != 0 {

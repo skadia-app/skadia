@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/go-chi/chi/v5"
 )
 
 func TestCoreBlocksBadRouterDirectEndpointsWithFeatureUnavailable(t *testing.T) {

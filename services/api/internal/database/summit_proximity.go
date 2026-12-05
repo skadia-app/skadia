@@ -51,7 +51,7 @@ func findSummitsCore(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	routeCTE string, // full "WITH route AS (...)" fragment
-	args []any,      // query args matching $1..$N already used in routeCTE, plus $radius, $expandDeg at N+1 / N+2
+	args []any, // query args matching $1..$N already used in routeCTE, plus $radius, $expandDeg at N+1 / N+2
 	radiusArgIdx int, // 1-based index of the radius parameter in args
 	expandArgIdx int, // 1-based index of the expandDeg parameter in args
 ) ([]PassedSummit, error) {

@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
 )
 
 func titleSurfaceTestDB(t *testing.T) (*DB, string) {

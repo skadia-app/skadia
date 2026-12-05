@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/jackc/pgx/v5"
 )
 
 func activityGearRoleLabel(roleKey string) string {

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // GetTimeInZones returns the pre-computed zone distribution for an activity.

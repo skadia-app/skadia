@@ -19,13 +19,13 @@ type dbQuerier interface {
 
 // StreamPoint repräsentiert einen GPS-Punkt mit Zeitstempel
 type StreamPoint struct {
-	Time        time.Time
-	Lat         *float64
-	Lng         *float64
-	AltitudeM   *float64
-	SpeedMS     *float64
-	DistanceM   *float64
-	Heading     *float64
+	Time         time.Time
+	Lat          *float64
+	Lng          *float64
+	AltitudeM    *float64
+	SpeedMS      *float64
+	DistanceM    *float64
+	Heading      *float64
 	GPSAccuracyM *float64
 }
 
@@ -39,7 +39,9 @@ type StitchConfig struct {
 // und schreibt das Ergebnis in die TEMP TABLE tempName.
 //
 // tempName: Name der TEMP TABLE (kein Hypertable), in die der fusionierte Track geschrieben wird.
-//           Die Tabelle muss bereits existieren und einen UNIQUE INDEX auf (time) haben.
+//
+//	Die Tabelle muss bereits existieren und einen UNIQUE INDEX auf (time) haben.
+//
 // mergedID: UUID der neu erstellten merged Activity — wird als activity_id in TEMP gesetzt.
 //
 // Algorithmus:

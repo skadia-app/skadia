@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	gearpkg "github.com/skadia-app/skadia/services/api/internal/gear"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
-	"github.com/google/uuid"
 )
 
 func gearTestDB(t *testing.T) (*DB, string) {

@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestAgentAuditClaimCompleteAndRLS(t *testing.T) {

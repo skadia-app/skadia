@@ -399,4 +399,3 @@ func convertResult(r *geocoding.Result) *GeoResult {
 		CountryCode: r.CountryCode,
 	}
 }
-

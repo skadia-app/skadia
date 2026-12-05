@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 var ErrAuditInFlight = errors.New("audit slot is already pending")

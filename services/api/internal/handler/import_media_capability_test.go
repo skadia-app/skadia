@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 func TestCoreBlocksPhotoEmbeddingEndpointsBeforeDBWork(t *testing.T) {

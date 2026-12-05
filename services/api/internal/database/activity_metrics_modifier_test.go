@@ -110,14 +110,14 @@ func TestActivityMetricsParserOnlyLeavesModifierStateIntact(t *testing.T) {
 	}
 
 	var (
-		sportType                                       string
-		subType                                         *string
-		isIndoor, isElectric, isVirtual, isCommute      bool
-		distanceM                                       *float64
-		parsedSportType, parsedSubTypeStr               string
-		parsedSubType                                   *string
-		tagCount                                        int
-		junctionCount                                   int
+		sportType                                  string
+		subType                                    *string
+		isIndoor, isElectric, isVirtual, isCommute bool
+		distanceM                                  *float64
+		parsedSportType, parsedSubTypeStr          string
+		parsedSubType                              *string
+		tagCount                                   int
+		junctionCount                              int
 	)
 	if err := db.Pool.QueryRow(ctx, `
 		SELECT sport_type, sub_type, is_indoor, is_electric, is_virtual, is_commute,

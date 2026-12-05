@@ -524,7 +524,7 @@ func retrackUnified(reader GraphReader, state *SparseRouterState,
 	edgeCoordStart := make([]int, nEdges)
 	// edgeTags1[i] = Tags1 for edge i (used for segment metadata)
 	edgeTags1 := make([]uint64, nEdges)
-	edgeTags2 := make([]uint64, nEdges)  // NEW — built via reader, not PathNode
+	edgeTags2 := make([]uint64, nEdges) // NEW — built via reader, not PathNode
 	// edgeHandles collects raw handles for WayID-based overlap detection.
 	edgeHandles := make([]uint64, 0, nEdges)
 

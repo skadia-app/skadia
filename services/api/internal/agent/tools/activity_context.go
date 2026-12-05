@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 )
 
 type queryActivityTerrainSummaryArgs struct {

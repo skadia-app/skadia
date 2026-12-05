@@ -812,6 +812,7 @@ func TestBuildSegmentsUnified_DistanceAnchors(t *testing.T) {
 // Pre-fix: applyProfileToCoords over all 6 coords would clamp:
 //   - srcVE0, srcVE1 → profile[0].EleM  (distAccum < profile[0].DistM = 0)
 //   - dstVE0        → profile[last].EleM (distAccum > profile[last].DistM)
+//
 // Post-fix (this test): only coords[srcVeLen:networkEnd] is passed → VE coords
 // retain their extractPartialEdgeGeometry-interpolated elevations.
 func TestApplyProfileToCoords_VESliceSkip(t *testing.T) {
@@ -831,11 +832,11 @@ func TestApplyProfileToCoords_VESliceSkip(t *testing.T) {
 	// coords[0..1] = srcVE prepend (2 coords), coords[2..4] = network, coords[5] = dstVE append.
 	// Network coords are placed at lat=47.0°, spaced so ~50m apart (≈0.00045° latitude each).
 	coords := []LatLonEle{
-		{Lat: 46.999, Lon: 8.0, Ele: srcVe0Ele}, // srcVE[0] — sentinel
+		{Lat: 46.999, Lon: 8.0, Ele: srcVe0Ele},  // srcVE[0] — sentinel
 		{Lat: 46.9995, Lon: 8.0, Ele: srcVe1Ele}, // srcVE[1] — sentinel
-		{Lat: 47.0000, Lon: 8.0, Ele: 0},          // net[0] — will get profile[0].EleM
-		{Lat: 47.0005, Lon: 8.0, Ele: 0},          // net[1] — will get ~profile[1].EleM
-		{Lat: 47.0009, Lon: 8.0, Ele: 0},          // net[2] — will get ~profile[2].EleM (clamp-end)
+		{Lat: 47.0000, Lon: 8.0, Ele: 0},         // net[0] — will get profile[0].EleM
+		{Lat: 47.0005, Lon: 8.0, Ele: 0},         // net[1] — will get ~profile[1].EleM
+		{Lat: 47.0009, Lon: 8.0, Ele: 0},         // net[2] — will get ~profile[2].EleM (clamp-end)
 		{Lat: 47.0013, Lon: 8.0, Ele: dstVe0Ele}, // dstVE[0] — sentinel
 	}
 

@@ -137,7 +137,7 @@ func TestSliceEdgeElevProf_NilEleHandling(t *testing.T) {
 	// Interior nil points pass through as nil.
 	prof := []ElevationPoint{
 		{DistM: 0, EleM: PtrEle(100)},
-		{DistM: 100, EleM: nil},   // no DEM data
+		{DistM: 100, EleM: nil}, // no DEM data
 		{DistM: 200, EleM: PtrEle(120)},
 	}
 	// Slice 0-1 (full): nil mid-point must be preserved.

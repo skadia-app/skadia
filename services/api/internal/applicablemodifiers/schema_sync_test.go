@@ -16,8 +16,8 @@ func TestSubsystemRegistrySchemaSyncWithCanonical(t *testing.T) {
 	}
 	if string(embeddedRegistrySchema) != string(canonical) {
 		t.Fatalf(
-			"services/api/internal/applicablemodifiers/subsystem_registry_schema.json is out of sync "+
-				"with config/applicable-modifiers/schema/subsystems.schema.json — "+
+			"services/api/internal/applicablemodifiers/subsystem_registry_schema.json is out of sync " +
+				"with config/applicable-modifiers/schema/subsystems.schema.json — " +
 				"copy canonical into the embedded path and re-run go generate or the generate script",
 		)
 	}

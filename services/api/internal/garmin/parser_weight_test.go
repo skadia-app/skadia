@@ -56,7 +56,7 @@ func TestWeightScaleFactors(t *testing.T) {
 	}
 
 	// BoneMass/MuscleMass: gleiche Skalierung wie Weight
-	boneMassRaw := uint16(350)  // 3.5 kg = 3500 g
+	boneMassRaw := uint16(350) // 3.5 kg = 3500 g
 	boneMassG := int(float64(boneMassRaw) / 100.0 * 1000.0)
 	if boneMassG != 3500 {
 		t.Errorf("BoneMass: raw=%d → %d g, want 3500 g", boneMassRaw, boneMassG)

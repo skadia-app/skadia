@@ -707,7 +707,7 @@ func TestRetrackUnified_SnapApproach_DenseHeader(t *testing.T) {
 	// Request from slightly off node 0 — will snap to edge and create approach lines.
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0005, FromLon: 11.001, // offset ~100m from node 0
-		ToLat:   47.0045, ToLon: 11.001,   // offset ~100m from node 1
+		ToLat: 47.0045, ToLon: 11.001, // offset ~100m from node 1
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -778,7 +778,7 @@ func TestRetrackUnified_SnapApproach_CoordEleMatchesProfile(t *testing.T) {
 	ctx := context.Background()
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0005, FromLon: 11.001,
-		ToLat:   47.0045, ToLon: 11.001,
+		ToLat: 47.0045, ToLon: 11.001,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -823,7 +823,7 @@ func TestRetrackUnified_ApproachInclusiveAxis(t *testing.T) {
 	ctx := context.Background()
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0005, FromLon: 11.001,
-		ToLat:   47.0045, ToLon: 11.001,
+		ToLat: 47.0045, ToLon: 11.001,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -873,7 +873,7 @@ func TestRetrackUnified_DemNoData_NullEles_AndInvalidCoordEle(t *testing.T) {
 	ctx := context.Background()
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0005, FromLon: 11.001,
-		ToLat:   47.0045, ToLon: 11.001,
+		ToLat: 47.0045, ToLon: 11.001,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -918,7 +918,7 @@ func TestAddApproach_NilDemSvc_FallsBackToProjectionEle(t *testing.T) {
 	ctx := context.Background()
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0005, FromLon: 11.001,
-		ToLat:   47.0045, ToLon: 11.001,
+		ToLat: 47.0045, ToLon: 11.001,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -950,7 +950,7 @@ func TestRouteSameEdge_ProfileTwoPoints(t *testing.T) {
 	// same-edge shortcut triggers. Use identical lat/lon nodes on the same edge
 	// with a meaningful elevation difference.
 	nodes := [][3]float64{
-		{47.0, 11.0, 5000}, // 500m
+		{47.0, 11.0, 5000},  // 500m
 		{47.01, 11.0, 6000}, // 600m
 	}
 	edges := [][4]int{
@@ -966,7 +966,7 @@ func TestRouteSameEdge_ProfileTwoPoints(t *testing.T) {
 	// Both project onto the same edge → routeSameEdge triggered.
 	result, err := r.Route(ctx, RouteRequest{
 		FromLat: 47.0, FromLon: 11.0,
-		ToLat:   47.01, ToLon: 11.0,
+		ToLat: 47.01, ToLon: 11.0,
 	}, cfg)
 	if err != nil {
 		t.Fatalf("Route failed: %v", err)
@@ -1012,17 +1012,17 @@ func makeFiveVertexEdgeGraph(t *testing.T) *graph.Graph {
 	const trackTags1 uint64 = 16 // path
 	g := &graph.Graph{
 		NodeCount: 2, EdgeCount: 2,
-		Offsets:   []uint32{0, 1, 2},
-		Targets:   []uint32{1, 0},
-		EdgeDist:  []uint32{44478, 44478}, // ~445m in cm
-		EdgeTags1: []uint64{trackTags1, trackTags1},
-		EdgeTags2: []uint64{0, 0},
+		Offsets:    []uint32{0, 1, 2},
+		Targets:    []uint32{1, 0},
+		EdgeDist:   []uint32{44478, 44478}, // ~445m in cm
+		EdgeTags1:  []uint64{trackTags1, trackTags1},
+		EdgeTags2:  []uint64{0, 0},
 		EdgeOSMIdx: []uint32{0, 0},
-		OSMIDPool: []int64{1},
-		NodeLat:   []int32{470000000, 470040000},
-		NodeLon:   []int32{110000000, 110000000},
-		NodeEle:   []int32{1000, 1400}, // 100m, 140m
-		NodeTags:  []uint8{0, 0},
+		OSMIDPool:  []int64{1},
+		NodeLat:    []int32{470000000, 470040000},
+		NodeLon:    []int32{110000000, 110000000},
+		NodeEle:    []int32{1000, 1400}, // 100m, 140m
+		NodeTags:   []uint8{0, 0},
 
 		// 5 geom vertices per edge: NodeA + 3 intermediates + NodeB (in same orientation
 		// for both edges — reader returns indices [start+1:end-1] so the actual

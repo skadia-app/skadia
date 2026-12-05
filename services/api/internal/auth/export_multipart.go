@@ -8,10 +8,10 @@ import (
 	"io"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/dataimport"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/jackc/pgx/v5"
 )
 
 type exportFileStreamer interface {
@@ -107,7 +107,7 @@ func (h *Handler) executeMultipartExportJobOnce(
 	allErrs = append(allErrs, exportErrs...)
 	manifest := dataimport.Manifest{
 		FormatVersion:    1,
-		SkadiaVersion:   skadiaExportVersion,
+		SkadiaVersion:    skadiaExportVersion,
 		SchemaMigration:  schemaMigration,
 		ExportedAt:       time.Now().UTC(),
 		UserID:           userID,

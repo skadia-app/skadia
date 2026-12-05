@@ -26,7 +26,7 @@ type readinessPreferenceBody struct {
 // in sync with the DB CHECK constraint and database.validReadinessSources.
 var validReadinessPrefSources = map[string]struct{}{
 	"manufacturer": {},
-	"skadia":      {},
+	"skadia":       {},
 }
 
 // GetUserReadinessPreferences returns the current preference (preferred_source

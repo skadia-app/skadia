@@ -283,7 +283,6 @@ func collectShowWhenErrors(parentKey string, siblings []Attribute, errs *[]strin
 	}
 }
 
-
 // validateConditionRefs walks every visible_when / applies_to_gear_when
 // condition on each attribute and verifies that ref resolves to a known
 // key in the appropriate scope.

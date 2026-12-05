@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/google/uuid"
 )
 
 // memorySource is a minimal ExportSource that serves pre-loaded CSV rows.

@@ -230,4 +230,3 @@ func uint8PtrToInt16Ptr(v uint8) *int16 {
 	i := int16(v)
 	return &i
 }
-

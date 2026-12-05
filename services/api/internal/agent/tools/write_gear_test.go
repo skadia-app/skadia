@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/google/uuid"
 )
 
 func TestCreateGearWriteToolAuditAndIdempotency(t *testing.T) {

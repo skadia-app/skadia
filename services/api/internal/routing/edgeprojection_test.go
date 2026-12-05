@@ -112,16 +112,16 @@ func TestSameEdgeRoute_Reversed(t *testing.T) {
 	// Both directions exist: edge 0 = 0→1, edge 1 = 1→0.
 	g := &graph.Graph{
 		NodeCount: 2, EdgeCount: 2,
-		Offsets:         []uint32{0, 1, 2},
-		Targets:         []uint32{1, 0},
-		EdgeDist:        []uint32{100_000, 100_000}, // 1km in cm
-		EdgeTags1:       []uint64{trackTags1, trackTags1},
-		EdgeTags2:       []uint64{0, 0},
-		EdgeOSMIdx:      []uint32{0, 0},
-		OSMIDPool:       []int64{1},
+		Offsets:    []uint32{0, 1, 2},
+		Targets:    []uint32{1, 0},
+		EdgeDist:   []uint32{100_000, 100_000}, // 1km in cm
+		EdgeTags1:  []uint64{trackTags1, trackTags1},
+		EdgeTags2:  []uint64{0, 0},
+		EdgeOSMIdx: []uint32{0, 0},
+		OSMIDPool:  []int64{1},
 		// Node 0 at lat 47.00, Node 1 at lat 47.01 — ~1km apart
-		NodeLat:         []int32{470000000, 470100000},
-		NodeLon:         []int32{80000000, 80000000},
+		NodeLat: []int32{470000000, 470100000},
+		NodeLon: []int32{80000000, 80000000},
 		// Node 0 at 500m (5000dm), Node 1 at 600m (6000dm)
 		NodeEle:         []int32{5000, 6000},
 		NodeTags:        []uint8{0, 0},

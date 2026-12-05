@@ -85,4 +85,3 @@ func RenderTS(exportPrefix string, keys []string) (string, error) {
 	}
 	return buf.String(), nil
 }
-

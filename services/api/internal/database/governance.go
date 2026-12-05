@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func (db *DB) CreateGovernanceScope(ctx context.Context, userID string, input model.GovernanceScopeCreate) (*model.GovernanceScope, error) {

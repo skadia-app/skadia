@@ -8,22 +8,22 @@ func makeEdgeProjectionTestGraph() *Graph {
 	const trackTags1 uint64 = 15 // highway=track
 	g := &Graph{
 		NodeCount: 4, EdgeCount: 3,
-		Offsets:   []uint32{0, 1, 2, 3, 3},
-		Targets:   []uint32{1, 2, 3},
-		EdgeDist:  []uint32{100_00, 100_00, 100_00}, // 100m in cm
-		EdgeTags1: []uint64{trackTags1, trackTags1, trackTags1},
-		EdgeTags2: []uint64{0, 0, 0},
-		NodeLat:   []int32{470000000, 470100000, 470200000, 470300000},
-		NodeLon:   []int32{80000000, 80100000, 80200000, 80300000},
-		NodeEle:   []int32{5000, 5100, 5200, 5300},
-		NodeTags:  []uint8{0, 0, 0, 0},
-		EdgeGeomOff: []uint32{0, 3, 3, 3, 3},
-		EdgeGeomLat: []int32{470000000, 470050000, 470100000},
-		EdgeGeomLon: []int32{80000000, 80050000, 80100000},
-		EdgeElevOff: []uint32{0, 0, 0, 0},
-		EdgeElevProf: []int32{},
+		Offsets:         []uint32{0, 1, 2, 3, 3},
+		Targets:         []uint32{1, 2, 3},
+		EdgeDist:        []uint32{100_00, 100_00, 100_00}, // 100m in cm
+		EdgeTags1:       []uint64{trackTags1, trackTags1, trackTags1},
+		EdgeTags2:       []uint64{0, 0, 0},
+		NodeLat:         []int32{470000000, 470100000, 470200000, 470300000},
+		NodeLon:         []int32{80000000, 80100000, 80200000, 80300000},
+		NodeEle:         []int32{5000, 5100, 5200, 5300},
+		NodeTags:        []uint8{0, 0, 0, 0},
+		EdgeGeomOff:     []uint32{0, 3, 3, 3, 3},
+		EdgeGeomLat:     []int32{470000000, 470050000, 470100000},
+		EdgeGeomLon:     []int32{80000000, 80050000, 80100000},
+		EdgeElevOff:     []uint32{0, 0, 0, 0},
+		EdgeElevProf:    []int32{},
 		EdgeElevSegDist: []uint16{},
-		IsBorder: []bool{false, false, false, false},
+		IsBorder:        []bool{false, false, false, false},
 	}
 	g.Grid = BuildSpatialIndex(g, 0.01)
 	return g

@@ -56,11 +56,11 @@ type spyStructuredParentReporter struct {
 	messageCodeCalls int
 }
 
-func (s *spyStructuredParentReporter) SetPhase(string)             {}
-func (s *spyStructuredParentReporter) SetTotal(t int64)            { s.totals = append(s.totals, t) }
-func (s *spyStructuredParentReporter) SetProgress(c int64)         { s.progresses = append(s.progresses, c) }
-func (s *spyStructuredParentReporter) Fail(string)                 {}
-func (s *spyStructuredParentReporter) Complete()                   {}
+func (s *spyStructuredParentReporter) SetPhase(string)     {}
+func (s *spyStructuredParentReporter) SetTotal(t int64)    { s.totals = append(s.totals, t) }
+func (s *spyStructuredParentReporter) SetProgress(c int64) { s.progresses = append(s.progresses, c) }
+func (s *spyStructuredParentReporter) Fail(string)         {}
+func (s *spyStructuredParentReporter) Complete()           {}
 func (s *spyStructuredParentReporter) SetMessageCode(string, map[string]any) {
 	s.messageCodeCalls++
 }

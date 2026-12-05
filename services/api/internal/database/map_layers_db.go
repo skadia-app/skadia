@@ -7,20 +7,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // Sentinel errors for the map-layer DB layer. Callers MUST use errors.Is.
 var (
-	ErrSystemLayerImmutable    = errors.New("system layer immutable")
-	ErrDuplicateName           = errors.New("duplicate name")
-	ErrLimitReached            = errors.New("limit reached")
-	ErrStaleUpdate             = errors.New("stale updated_at")
-	ErrURLSourceKindMismatch   = errors.New("url_template/style_url inconsistent with source_kind")
+	ErrSystemLayerImmutable  = errors.New("system layer immutable")
+	ErrDuplicateName         = errors.New("duplicate name")
+	ErrLimitReached          = errors.New("limit reached")
+	ErrStaleUpdate           = errors.New("stale updated_at")
+	ErrURLSourceKindMismatch = errors.New("url_template/style_url inconsistent with source_kind")
 	// ErrBulkSortItemNotFound is returned by BulkSort* when an item ID does not
 	// match any row owned by the caller. The transaction is rolled back before return.
-	ErrBulkSortItemNotFound    = errors.New("bulk sort item not found")
+	ErrBulkSortItemNotFound = errors.New("bulk sort item not found")
 )
 
 // SortItem is a (id, sort_order) tuple used by BulkSort* functions.
@@ -495,7 +495,7 @@ func mapLayerPgIdent(field string) string {
 // sysVisibilityPgIdent whitelists columns PATCHable on system_layer_visibility.
 func sysVisibilityPgIdent(field string) string {
 	allowed := map[string]string{
-		"enabled":                      "enabled",
+		"enabled":                       "enabled",
 		"default_enabled_for_new_users": "default_enabled_for_new_users",
 		"default_opacity":               "default_opacity",
 		"label_override":                "label_override",

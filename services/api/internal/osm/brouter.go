@@ -68,10 +68,10 @@ func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths,
 	// Profiles and DEM dirs come from BRouterPaths so callers can inject config values.
 	const jar = "/brouter/brouter.jar"
 
-	lookups     := filepath.Join(paths.ProfilesDir, "lookups.dat")
-	allBrf      := filepath.Join(paths.ProfilesDir, "all.brf")
+	lookups := filepath.Join(paths.ProfilesDir, "lookups.dat")
+	allBrf := filepath.Join(paths.ProfilesDir, "all.brf")
 	trekkingBrf := filepath.Join(paths.ProfilesDir, "trekking.brf")
-	softBrf     := filepath.Join(paths.ProfilesDir, "softaccess.brf")
+	softBrf := filepath.Join(paths.ProfilesDir, "softaccess.brf")
 
 	// DEM directories — BRouter accepts HGT files; we pass all available
 	// resolution tiers. PosUnifier takes two args: srtm1 and srtm3 dirs.

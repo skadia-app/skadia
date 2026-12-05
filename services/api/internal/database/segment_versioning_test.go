@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestUpdateSegmentVersionValidityWritesRevisionSnapshot(t *testing.T) {

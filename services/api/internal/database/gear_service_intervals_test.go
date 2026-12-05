@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // TestServiceIntervalCRUD exercises create/list/update/delete for service intervals
@@ -22,10 +22,10 @@ func TestServiceIntervalCRUD(t *testing.T) {
 	// --- Create ---
 	isRecurring := true
 	created, err := db.CreateServiceInterval(ctx, componentID, &model.GearServiceIntervalCreate{
-		Name:        "Ölwechsel",
-		MetricKey:   "distance_m",
+		Name:          "Ölwechsel",
+		MetricKey:     "distance_m",
 		IntervalValue: 2000,
-		IsRecurring: &isRecurring,
+		IsRecurring:   &isRecurring,
 	})
 	if err != nil {
 		t.Fatalf("CreateServiceInterval: %v", err)

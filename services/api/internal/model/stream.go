@@ -124,11 +124,11 @@ type StreamPoint struct {
 }
 
 // BestEffortPoint methods on StreamPoint.
-func (p StreamPoint) BETime() time.Time        { return p.Time }
-func (p StreamPoint) BEDistanceM() *float64    { return p.DistanceM }
-func (p StreamPoint) BEAltitudeM() *float64    { return p.AltitudeM }
-func (p StreamPoint) BEPowerW() *int16         { return p.PowerW }
-func (p StreamPoint) BEGpsAccuracyM() *int16   { return p.GpsAccuracyM }
+func (p StreamPoint) BETime() time.Time      { return p.Time }
+func (p StreamPoint) BEDistanceM() *float64  { return p.DistanceM }
+func (p StreamPoint) BEAltitudeM() *float64  { return p.AltitudeM }
+func (p StreamPoint) BEPowerW() *int16       { return p.PowerW }
+func (p StreamPoint) BEGpsAccuracyM() *int16 { return p.GpsAccuracyM }
 
 // StreamPointLight is a minimal projection of activity_streams used by
 // RecalcAll. Only the 5 columns accessed by the compute functions are fetched,
@@ -145,11 +145,11 @@ type StreamPointLight struct {
 }
 
 // BestEffortPoint methods on StreamPointLight.
-func (p StreamPointLight) BETime() time.Time        { return p.Time }
-func (p StreamPointLight) BEDistanceM() *float64    { return p.DistanceM }
-func (p StreamPointLight) BEAltitudeM() *float64    { return p.AltitudeM }
-func (p StreamPointLight) BEPowerW() *int16         { return p.PowerW }
-func (p StreamPointLight) BEGpsAccuracyM() *int16   { return p.GpsAccuracyM }
+func (p StreamPointLight) BETime() time.Time      { return p.Time }
+func (p StreamPointLight) BEDistanceM() *float64  { return p.DistanceM }
+func (p StreamPointLight) BEAltitudeM() *float64  { return p.AltitudeM }
+func (p StreamPointLight) BEPowerW() *int16       { return p.PowerW }
+func (p StreamPointLight) BEGpsAccuracyM() *int16 { return p.GpsAccuracyM }
 
 // StreamResponse is the API response for the streams endpoint.
 type StreamResponse struct {

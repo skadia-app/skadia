@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/go-chi/chi/v5"
 )
 
 // FusionCandidate beschreibt eine Aktivität die als Fusionsquelle in Frage kommt.

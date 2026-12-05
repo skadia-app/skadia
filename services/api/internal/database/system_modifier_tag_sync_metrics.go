@@ -10,10 +10,10 @@ import (
 // WithSystemModifierTagSyncSuspended helper. An isolated instance can be
 // injected for test isolation; production code uses the package default.
 type systemModifierTagSyncMetrics struct {
-	resyncCallsTotal         *prometheus.CounterVec
+	resyncCallsTotal          *prometheus.CounterVec
 	resyncActivitiesProcessed prometheus.Histogram
-	skipGateActiveSeconds    prometheus.Histogram
-	repairsTotal             *prometheus.CounterVec
+	skipGateActiveSeconds     prometheus.Histogram
+	repairsTotal              *prometheus.CounterVec
 }
 
 func newSystemModifierTagSyncMetrics(reg prometheus.Registerer) *systemModifierTagSyncMetrics {

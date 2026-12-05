@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
-	"github.com/google/uuid"
 )
 
 func routeSimilarityTitleTestDB(t *testing.T) (*database.DB, string) {

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
 )
 
 // newTestDB opens a DB pool from TEST_DATABASE_URL, skips if not set.

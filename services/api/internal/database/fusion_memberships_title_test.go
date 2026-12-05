@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestFusionMembershipActivityTitlesUseDisplayTitlePrecedence(t *testing.T) {

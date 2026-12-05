@@ -26,7 +26,11 @@ func withSac(scale uint8, pct float32) func(*RouteCandidate) {
 	return func(c *RouteCandidate) { c.MaxSacScale = scale; c.TaggedPctSac = pct }
 }
 func withVia(hw bool, scale uint8, pct float32) func(*RouteCandidate) {
-	return func(c *RouteCandidate) { c.HasViaFerrataHighway = hw; c.MaxViaFerrataScale = scale; c.TaggedPctVia = pct }
+	return func(c *RouteCandidate) {
+		c.HasViaFerrataHighway = hw
+		c.MaxViaFerrataScale = scale
+		c.TaggedPctVia = pct
+	}
 }
 func withTv(max uint8, intPct, pct float32) func(*RouteCandidate) {
 	return func(c *RouteCandidate) { c.MaxTrailVisibility = max; c.IntermediatePctTv = intPct; c.TaggedPctTv = pct }

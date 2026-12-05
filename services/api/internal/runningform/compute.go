@@ -16,8 +16,8 @@ const minPointsPerQuartile = 60
 //	2 = Tier 1 + VerticalRatio + FatigueVR
 //	3 = Tier 2 + GCTAsymmetry
 type Result struct {
-	Tier         int
-	DutyFactor   float64
+	Tier          int
+	DutyFactor    float64
 	VerticalRatio float64
 	GCTAsymmetry  float64
 	FatigueDuty   float64

@@ -92,7 +92,7 @@ func TestGearRebuildTablesImportRoundtrip(t *testing.T) {
 	actRows, _ := json.Marshal([]map[string]any{{
 		"id": actOldID, "user_id": srcUser, "title": "Roundtrip Ride",
 		"sport_type": "cycling", "started_at": now.Format(time.RFC3339),
-		"ended_at": now.Add(time.Hour).Format(time.RFC3339),
+		"ended_at":   now.Add(time.Hour).Format(time.RFC3339),
 		"visibility": "private", "is_manual_entry": false,
 		"gear_id":    gearOldID,
 		"created_at": now.Format(time.RFC3339), "updated_at": now.Format(time.RFC3339),
@@ -232,7 +232,7 @@ func TestGearRebuildImportBackfillsLegacyAGAForLegacyGearID(t *testing.T) {
 	actRows, _ := json.Marshal([]map[string]any{{
 		"id": actOldID, "user_id": srcUser, "title": "Legacy Ride",
 		"sport_type": "cycling", "started_at": now.Format(time.RFC3339),
-		"ended_at":  now.Add(time.Hour).Format(time.RFC3339),
+		"ended_at":   now.Add(time.Hour).Format(time.RFC3339),
 		"visibility": "private", "is_manual_entry": false,
 		"gear_id":    gearOldID,
 		"created_at": now.Format(time.RFC3339), "updated_at": now.Format(time.RFC3339),

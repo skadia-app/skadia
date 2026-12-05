@@ -9,7 +9,7 @@ import (
 // Strava CSV-only imports.
 type ManualActivityFile struct {
 	SchemaVersion  int               `json:"schema_version"`
-	SkadiaID      string            `json:"skadia_id,omitempty"`
+	SkadiaID       string            `json:"skadia_id,omitempty"`
 	FileFormat     string            `json:"file_format"`
 	SportType      string            `json:"sport_type"`
 	SubType        string            `json:"sub_type,omitempty"`

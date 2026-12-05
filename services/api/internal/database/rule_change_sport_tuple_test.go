@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/rules"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/rules"
 )
 
 func ruleChangeTestDB(t *testing.T) (*DB, string) {

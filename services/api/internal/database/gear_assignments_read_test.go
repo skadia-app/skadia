@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // TestReadPathReturnsNullWhenActivityHasNoGear verifies that ListActivities with a

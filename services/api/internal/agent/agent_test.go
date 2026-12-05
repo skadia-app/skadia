@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/google/uuid"
 )
 
 func TestAgentStreamExecutesToolCallThenStreamsFinalAnswer(t *testing.T) {

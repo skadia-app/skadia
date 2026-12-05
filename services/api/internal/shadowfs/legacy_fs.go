@@ -20,7 +20,7 @@ type ShadowFSConfig struct {
 // ShadowMeta is the metadata written alongside each shadow file.
 type ShadowMeta struct {
 	SchemaVersion    int    `json:"schema_version"`
-	SkadiaID        string `json:"skadia_id"`
+	SkadiaID         string `json:"skadia_id"`
 	FileHashSHA256   string `json:"file_hash_sha256"`
 	OriginalFilename string `json:"original_filename"`
 	FileFormat       string `json:"file_format"`
@@ -149,7 +149,7 @@ func DeleteShadowFile(basePath, relativePath string) error {
 func BuildShadowMeta(activityID, fileHash, originalFilename, fileFormat, sportType, userID string) ([]byte, error) {
 	meta := ShadowMeta{
 		SchemaVersion:    1,
-		SkadiaID:        activityID,
+		SkadiaID:         activityID,
 		FileHashSHA256:   fileHash,
 		OriginalFilename: originalFilename,
 		FileFormat:       fileFormat,

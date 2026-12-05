@@ -30,9 +30,9 @@ func TestFitSportToSegmentGroup(t *testing.T) {
 		{typedef.SportCanoeing, "paddle"},
 		{typedef.SportWaterSport, "generic"},
 		{typedef.SportWinterSport, "generic"},
-		{typedef.SportInvalid, "generic"},    // unbekannt → generic
-		{typedef.Sport(255), "generic"},       // FIT Invalid → generic
-		{typedef.Sport(100), "generic"},       // unbekannter Wert → generic
+		{typedef.SportInvalid, "generic"}, // unbekannt → generic
+		{typedef.Sport(255), "generic"},   // FIT Invalid → generic
+		{typedef.Sport(100), "generic"},   // unbekannter Wert → generic
 	}
 
 	for _, tc := range cases {

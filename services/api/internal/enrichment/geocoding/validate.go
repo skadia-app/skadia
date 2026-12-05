@@ -36,9 +36,9 @@ var ErrInvalidBaseURL = errors.New("invalid geocoding base URL")
 //  4. If the hostname is a numeric IP literal it MUST NOT fall into any
 //     private / loopback / link-local / ULA range:
 //     - IPv4: 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
-//       169.254.0.0/16, 0.0.0.0/8, 100.64.0.0/10 (CGNAT).
+//     169.254.0.0/16, 0.0.0.0/8, 100.64.0.0/10 (CGNAT).
 //     - IPv6: ::1, fc00::/7 (ULA), fe80::/10 (link-local), ::ffff:0:0/96
-//       (IPv4-mapped — we re-validate the mapped v4 against v4 rules).
+//     (IPv4-mapped — we re-validate the mapped v4 against v4 rules).
 //
 // There is deliberately NO escape hatch for private IPs. Self-hosting an own
 // Photon/Nominatim instance inside the same private network is not a
