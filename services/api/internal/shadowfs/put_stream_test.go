@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func createPutStreamTestUser(t *testing.T) string {

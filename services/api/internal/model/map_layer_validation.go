@@ -47,17 +47,17 @@ var (
 var blockedHostnames = map[string]struct{}{
 	"localhost":             {},
 	"localhost.localdomain": {},
-	"ip6-localhost":          {},
-	"ip6-loopback":           {},
+	"ip6-localhost":         {},
+	"ip6-loopback":          {},
 	// Container service names that exist on the project's compose network.
-	"postgres":  {},
-	"api":       {},
-	"nats":      {},
-	"garage":    {},
-	"martin":    {},
-	"brouter":   {},
-	"litellm":   {},
-	"ml":        {},
+	"postgres": {},
+	"api":      {},
+	"nats":     {},
+	"garage":   {},
+	"martin":   {},
+	"brouter":  {},
+	"litellm":  {},
+	"ml":       {},
 }
 
 // hostnameLookupTimeout bounds DNS resolution at validation time. SSRF mitigation
@@ -68,11 +68,11 @@ const hostnameLookupTimeout = 1 * time.Second
 
 var (
 	// {z}, {x}, {y} are mandatory; {switch:a,b,c} optional.
-	rePlaceholderZ = regexp.MustCompile(`\{z\}`)
-	rePlaceholderX = regexp.MustCompile(`\{x\}`)
-	rePlaceholderY = regexp.MustCompile(`\{y\}`)
-	reSwitch       = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
-	rePlaceholder  = regexp.MustCompile(`\{[^}]+\}`)
+	rePlaceholderZ    = regexp.MustCompile(`\{z\}`)
+	rePlaceholderX    = regexp.MustCompile(`\{x\}`)
+	rePlaceholderY    = regexp.MustCompile(`\{y\}`)
+	reSwitch          = regexp.MustCompile(`\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}`)
+	rePlaceholder     = regexp.MustCompile(`\{[^}]+\}`)
 	knownPlaceholders = map[string]bool{"{z}": true, "{x}": true, "{y}": true}
 
 	// attribution policy: only <a href="https?://"> + plain text; strip everything else.

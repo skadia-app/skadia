@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
 func TestSpatialCandidateSegmentsExcludeSpecializedEmptyPredicates(t *testing.T) {

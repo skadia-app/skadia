@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
 func TestGDPRTransferAdmissionLockSerializesTransactions(t *testing.T) {

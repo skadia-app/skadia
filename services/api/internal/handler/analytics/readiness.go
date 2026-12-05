@@ -45,7 +45,7 @@ type readinessRefusal struct {
 	Score              *int                     `json:"score"`
 	Level              *string                  `json:"level"`
 	Factors            []any                    `json:"factors"`
-	MissingFactors     []readinessMissingFactor  `json:"missing_factors"`
+	MissingFactors     []readinessMissingFactor `json:"missing_factors"`
 	ComputedAt         string                   `json:"computed_at"`
 	DataWindowEnd      *string                  `json:"data_window_end"`
 	PreferencesVersion *string                  `json:"preferences_version"`
@@ -426,4 +426,3 @@ func rewriteDegradedNull(data []byte) ([]byte, bool) {
 	}
 	return data, false
 }
-

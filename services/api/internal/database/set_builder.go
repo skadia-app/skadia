@@ -32,7 +32,7 @@ func (b *setBuilder) SetExpr(expr string, vals ...any) {
 	// caller manages $N placeholders in expr
 }
 
-func (b *setBuilder) HasSets() bool   { return len(b.sets) > 0 }
-func (b *setBuilder) Clause() string  { return strings.Join(b.sets, ", ") }
-func (b *setBuilder) Args() []any     { return b.args }
-func (b *setBuilder) NextIdx() int    { return b.idx }
+func (b *setBuilder) HasSets() bool  { return len(b.sets) > 0 }
+func (b *setBuilder) Clause() string { return strings.Join(b.sets, ", ") }
+func (b *setBuilder) Args() []any    { return b.args }
+func (b *setBuilder) NextIdx() int   { return b.idx }

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
-	"github.com/go-chi/chi/v5"
 )
 
 // TestEnrichmentHandler_400_TooManyCoordinates verifies that the handler

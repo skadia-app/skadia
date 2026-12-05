@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
-	"github.com/google/uuid"
 )
 
 const maxRouteResolverCandidates = 20

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 const (

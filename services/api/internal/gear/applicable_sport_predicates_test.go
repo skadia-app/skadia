@@ -113,9 +113,9 @@ func TestLookupBaseDefaults_ExactMatch(t *testing.T) {
 // (b) Parent-prefix fallback cases.
 func TestLookupBaseDefaults_ParentFallback(t *testing.T) {
 	tests := []struct {
-		typeKey      string
-		wantSport    string
-		wantSubType  *string
+		typeKey     string
+		wantSport   string
+		wantSubType *string
 	}{
 		{"bike.road.endurance", "cycling", strPtr("road")},
 		{"bike.mtb.xc", "cycling", strPtr("mountain")},
@@ -175,7 +175,7 @@ func TestLookupBaseDefaults_EmptyKeyReturnsEmpty(t *testing.T) {
 // (c) Representative new explicit entries.
 func TestLookupBaseDefaults_ExplicitNewEntries(t *testing.T) {
 	tests := []struct {
-		typeKey   string
+		typeKey    string
 		wantSports []string
 	}{
 		{"paddle", []string{"kayaking", "canoeing", "stand_up_paddleboarding", "rowing"}},

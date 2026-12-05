@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // GetUserMapLayers returns the authenticated user's custom tile-URL layers.

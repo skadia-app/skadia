@@ -42,8 +42,8 @@ type SystemLayerVisibility struct {
 // table so that user layers can be treated uniformly in the frontend.
 type UserMapLayer struct {
 	ID             int64     `json:"id"`
-	UserID         string    `json:"-"` // UUID; never expose in JSON
-	Role           string    `json:"role"`        // "base" | "overlay"
+	UserID         string    `json:"-"`    // UUID; never expose in JSON
+	Role           string    `json:"role"` // "base" | "overlay"
 	Name           string    `json:"name"`
 	SourceKind     string    `json:"source_kind"` // "raster_tiles" | "vector_style"
 	URLTemplate    *string   `json:"url_template,omitempty"`

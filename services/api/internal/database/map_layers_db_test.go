@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // mapLayerTestPool returns a pool connected to TEST_DATABASE_URL or skips the test.

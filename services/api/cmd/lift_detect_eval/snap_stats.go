@@ -36,20 +36,20 @@ var coverageBuckets = []float64{0.0, 0.10, 0.20, 0.30, 0.50, 0.70, 1.0}
 // SnapStats accumulates per-region (and grand-total) decision counts plus the
 // coverage histogram. The struct is JSON-serialisable for `--snap-stats-json`.
 type SnapStats struct {
-	Region                    string  `json:"region"`
-	Files                     int     `json:"files"`
-	RidesTotal                int     `json:"rides_total"`
-	ActionSnap                int     `json:"action_snap"`
-	ActionMultiRideGroup      int     `json:"action_multi_ride_group"`
-	ActionPassthroughNoOSM    int     `json:"action_passthrough_no_overlap"`
-	ActionPassthroughPartial  int     `json:"action_passthrough_partial_overlap"`
-	SuppressedByMerge         int     `json:"suppressed_by_merge"`
-	Stage3Planned             int     `json:"stage3_planned"`
-	OSMCandidatesScanned      int     `json:"osm_candidates_scanned"`
-	F1RiskCount               int     `json:"f1_risk_count"`
-	F1RiskExamples            []F1Risk `json:"f1_risk_examples,omitempty"`
-	CoverageHistogramKeys     []string `json:"coverage_histogram_keys"`
-	CoverageHistogramCounts   []int    `json:"coverage_histogram_counts"`
+	Region                   string   `json:"region"`
+	Files                    int      `json:"files"`
+	RidesTotal               int      `json:"rides_total"`
+	ActionSnap               int      `json:"action_snap"`
+	ActionMultiRideGroup     int      `json:"action_multi_ride_group"`
+	ActionPassthroughNoOSM   int      `json:"action_passthrough_no_overlap"`
+	ActionPassthroughPartial int      `json:"action_passthrough_partial_overlap"`
+	SuppressedByMerge        int      `json:"suppressed_by_merge"`
+	Stage3Planned            int      `json:"stage3_planned"`
+	OSMCandidatesScanned     int      `json:"osm_candidates_scanned"`
+	F1RiskCount              int      `json:"f1_risk_count"`
+	F1RiskExamples           []F1Risk `json:"f1_risk_examples,omitempty"`
+	CoverageHistogramKeys    []string `json:"coverage_histogram_keys"`
+	CoverageHistogramCounts  []int    `json:"coverage_histogram_counts"`
 }
 
 // F1Risk records one passthrough-with-partial-overlap ride. These are the

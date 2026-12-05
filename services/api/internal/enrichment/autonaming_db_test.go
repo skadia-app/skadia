@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
-	"github.com/google/uuid"
 )
 
 func autoTitleRunnerUser(t *testing.T, db *database.DB) string {

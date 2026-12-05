@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
-	"github.com/google/uuid"
 )
 
 // TestImportFileBytes_MonitoringFITRoutedToHealthTables verifies that monitoring

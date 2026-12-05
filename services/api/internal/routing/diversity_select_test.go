@@ -113,8 +113,8 @@ func TestPickDiverseIndices_Anchor2Accepted(t *testing.T) {
 	cs3 := float32(0.9)
 
 	metrics := []CandidateMetrics{
-		{DistanceM: 9500, AscentM: 100, AvgFlat: 0.8, NodeID: 1, GreenScore: &gs0, CalmScore: &cs0},  // anchor1 candidate
-		{DistanceM: 10500, AscentM: 500, AvgFlat: 0.7, NodeID: 2, GreenScore: &gs1, CalmScore: &cs1}, // anchor2 candidate (nearest to targetAscentM)
+		{DistanceM: 9500, AscentM: 100, AvgFlat: 0.8, NodeID: 1, GreenScore: &gs0, CalmScore: &cs0},   // anchor1 candidate
+		{DistanceM: 10500, AscentM: 500, AvgFlat: 0.7, NodeID: 2, GreenScore: &gs1, CalmScore: &cs1},  // anchor2 candidate (nearest to targetAscentM)
 		{DistanceM: 10000, AscentM: 300, AvgFlat: 0.75, NodeID: 3, GreenScore: &gs2, CalmScore: &cs2}, // anchor1 (nearest to targetDistanceM, delta=0)
 		{DistanceM: 11000, AscentM: 700, AvgFlat: 0.9, NodeID: 4, GreenScore: &gs3, CalmScore: &cs3},
 	}

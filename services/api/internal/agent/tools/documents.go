@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
 
 var searchDocumentsInputSchema = json.RawMessage(`{

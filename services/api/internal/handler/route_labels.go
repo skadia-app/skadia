@@ -19,9 +19,9 @@ type outdoorThresholds struct {
 }
 
 var defaultOutdoorThresholds = outdoorThresholds{
-	MtbTechnicalMin:  3,    // S2+ encoded
-	AlpineHikingMin:  4,    // T4+ encoded
-	LowVisMaxTrigger: 4,    // bad+
+	MtbTechnicalMin:  3, // S2+ encoded
+	AlpineHikingMin:  4, // T4+ encoded
+	LowVisMaxTrigger: 4, // bad+
 	LowVisIntPct:     0.20,
 	LowVisIntDelta:   0.10,
 	CoverageGatePct:  0.20,
@@ -49,9 +49,9 @@ const (
 	ascentMagnitudeFloorM = 100.0 // divisor floor for ascent magnitude ratio (avoids /0)
 
 	// Coverage descriptors (all absolute pp deltas)
-	forestPpDelta    = 0.10
-	waterPpDelta     = 0.15
-	protectedPpDelta = 0.33
+	forestPpDelta     = 0.10
+	waterPpDelta      = 0.15
+	protectedPpDelta  = 0.33
 	trafficNoiseDelta = 0.15
 
 	// exposedCoverageFloor is the minimum TaggedPctVia required to emit an
@@ -179,13 +179,13 @@ func computeDescriptorsFor(
 
 	// --- Pre-compute min/max across others ---
 	var (
-		maxOtherAscent    float64
-		minOtherAscent    float64
-		maxOtherForest    float32
-		maxOtherRiver     float32
-		maxOtherProtected float32
+		maxOtherAscent       float64
+		minOtherAscent       float64
+		maxOtherForest       float32
+		maxOtherRiver        float32
+		maxOtherProtected    float32
 		minOtherTrafficNoise float32
-		minOtherDistDelta float64
+		minOtherDistDelta    float64
 	)
 
 	maxOtherAscent = others[0].AscentM

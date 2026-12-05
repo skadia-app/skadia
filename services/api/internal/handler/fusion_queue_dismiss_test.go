@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
-	"github.com/google/uuid"
 )
 
 // dismissRequest calls DismissFusionCandidate with the given IDs and returns the response code.

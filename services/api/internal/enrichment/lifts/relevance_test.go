@@ -8,13 +8,13 @@ import (
 
 func TestIsLiftRelevant(t *testing.T) {
 	cases := []struct {
-		name      string
-		sport     string
-		sub       string
-		indoor    bool
-		electric  bool
-		virtual   bool
-		wantTrue  bool
+		name     string
+		sport    string
+		sub      string
+		indoor   bool
+		electric bool
+		virtual  bool
+		wantTrue bool
 	}{
 		// indoor → always false regardless of sport
 		{"hiking indoor", "hiking", "", true, false, false, false},

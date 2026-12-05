@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/paulmach/orb"
+	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 func setupTestCoverageDir(t *testing.T) string {

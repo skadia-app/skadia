@@ -204,8 +204,8 @@ func TestFindSummitsCore_PrefixNamespaceNoCollision(t *testing.T) {
 		id    int64
 	}
 	rows := []fixtureRow{
-		{osmID: 0, id: 5},   // osm_id=0 → should get key 'id:5'
-		{osmID: 5, id: 99},  // osm_id=5 → should get key 'osm:5'
+		{osmID: 0, id: 5},  // osm_id=0 → should get key 'id:5'
+		{osmID: 5, id: 99}, // osm_id=5 → should get key 'osm:5'
 	}
 
 	keyOf := func(r fixtureRow) string {

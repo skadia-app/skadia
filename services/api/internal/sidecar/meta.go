@@ -23,7 +23,7 @@ type MetaFile struct {
 	// without a version, or with a wrong version, still parse correctly.
 	// Current value written by GenerateMetaFull / GenerateMetaFusion: 2.
 	SchemaVersion    int       `json:"schema_version"`
-	SkadiaID        string    `json:"skadia_id"`
+	SkadiaID         string    `json:"skadia_id"`
 	OriginalFilename string    `json:"original_filename"`
 	FileHashSHA256   string    `json:"file_hash_sha256"`
 	FileFormat       string    `json:"file_format"`
@@ -80,7 +80,7 @@ func GenerateMeta(activityID string, data *model.ActivityData) *MetaFile {
 func GenerateMetaFull(activityID string, data *model.ActivityData, activity *model.Activity) *MetaFile {
 	m := &MetaFile{
 		SchemaVersion: 2,
-		SkadiaID:     activityID,
+		SkadiaID:      activityID,
 		CreatedAt: func() time.Time {
 			if activity != nil {
 				return activity.CreatedAt

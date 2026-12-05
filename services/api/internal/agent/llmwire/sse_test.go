@@ -6,11 +6,11 @@ import (
 )
 
 func TestSSEStreamParsesCRLFCommentsMultilineDataAndDone(t *testing.T) {
-	stream := NewSSEStream(strings.NewReader(": ignored\r\n"+
-		"data: {\"choices\":[{\"index\":0,\r\n"+
-		"data: \"delta\":{\"content\":\"Hallo\"},\"finish_reason\":null}]}\r\n"+
-		"\r\n"+
-		"data: [DONE]\r\n"+
+	stream := NewSSEStream(strings.NewReader(": ignored\r\n" +
+		"data: {\"choices\":[{\"index\":0,\r\n" +
+		"data: \"delta\":{\"content\":\"Hallo\"},\"finish_reason\":null}]}\r\n" +
+		"\r\n" +
+		"data: [DONE]\r\n" +
 		"\r\n"))
 
 	if !stream.Next() {

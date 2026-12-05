@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
-	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 )
 
 func newUserMapLayerHandler(t *testing.T) *Handler {

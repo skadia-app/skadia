@@ -325,11 +325,11 @@ func (h *Handler) createHealthWeightEntryInner(w http.ResponseWriter, r *http.Re
 	}
 
 	entry := &model.HealthWeightEntry{
-		UserID:        userID,
-		MeasuredAtUTC: measuredAt,
-		WeightG:       create.WeightG,
-		BMI:           create.BMI,
-		BodyFatPct:    create.BodyFatPct,
+		UserID:             userID,
+		MeasuredAtUTC:      measuredAt,
+		WeightG:            create.WeightG,
+		BMI:                create.BMI,
+		BodyFatPct:         create.BodyFatPct,
 		MuscleMassG:        create.MuscleMassG,
 		BoneMassG:          create.BoneMassG,
 		PercentHydration:   create.PercentHydration,

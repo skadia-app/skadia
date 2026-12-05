@@ -374,4 +374,3 @@ type RegionDEMStatus struct {
 	TilesPresent int    `json:"tiles_present"`
 	Complete     bool   `json:"complete"`
 }
-

@@ -110,8 +110,8 @@ func xxh3ContentPartial(b []byte) uint64 {
 		return xxh3Content(b)
 	}
 	h := xxh3.New()
-	h.Write(b[:xxh3PartialWindowSize])          //nolint:errcheck
-	h.Write(b[len(b)-xxh3PartialWindowSize:])   //nolint:errcheck
+	h.Write(b[:xxh3PartialWindowSize])        //nolint:errcheck
+	h.Write(b[len(b)-xxh3PartialWindowSize:]) //nolint:errcheck
 	return h.Sum64()
 }
 

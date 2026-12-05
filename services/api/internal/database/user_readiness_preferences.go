@@ -21,7 +21,7 @@ type UserReadinessPreference struct {
 // Must stay in sync with the CHECK constraint in migration 000343.
 var validReadinessSources = map[string]struct{}{
 	"manufacturer": {},
-	"skadia":      {},
+	"skadia":       {},
 }
 
 // GetUserReadinessPreference returns the preference row for a user.

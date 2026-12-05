@@ -137,7 +137,7 @@ func (s *artifactSourceTestStore) putManifest(t *testing.T, parts []ManifestPart
 	t.Helper()
 	raw, err := json.Marshal(Manifest{
 		FormatVersion:   1,
-		SkadiaVersion:  "test",
+		SkadiaVersion:   "test",
 		SchemaMigration: 1,
 		ExportedAt:      time.Date(2026, 5, 12, 12, 0, 0, 0, time.UTC),
 		UserID:          "source",

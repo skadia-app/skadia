@@ -204,26 +204,26 @@ func buildGPSFrozenCableTraverse(base time.Time) []StreamPoint {
 // detector through the exact fall-through that defeats the boarding-
 // absorption fix:
 //
-//   1. Pre-boarding ski approach (30 s at 7-13 m/s) — alt rises
-//      from 1898 m at the lift station back up to 1980 m the rider
-//      came from. Walking back into this region from inside the lift
-//      candidate trips extendCandidateBackward's alt-reversal break
-//      (peakDropThreshM = 12 m above initialAlt) before alt-stall has
-//      time to fire.
-//   2. 35 s boarding-shuffle plateau — velocity jitters between 0.2
-//      and 1.2 m/s (alternating stop/non-stop samples). The forward
-//      stop-overflow gate (backwardStopToleranceS = 30 s) cannot
-//      accumulate 30 s of contiguous stop because the > 0.7 m/s
-//      samples reset stopAccumS each time. The plateau is exactly at
-//      altAdvanceStallBackS = 45 s threshold's edge, so stall does
-//      not have a clean window to fire either.
-//   3. Slow-cable Anfang (115 s, alt-rate 0.30, mean speed 2.0 m/s) —
-//      satisfies the trimRegionMeanSpeed > 1.5 m/s condition so the
-//      A2 fix's clamp relaxation activates and the backward walk DOES
-//      run (where TestBugA2 ends). The walk however now reaches all
-//      the way through the boarding plateau and into the ski approach
-//      before alt-reversal fires, and validateRide rejects the merged
-//      window for sin > MaxSinuosity (the ski-zigzag dominates).
+//  1. Pre-boarding ski approach (30 s at 7-13 m/s) — alt rises
+//     from 1898 m at the lift station back up to 1980 m the rider
+//     came from. Walking back into this region from inside the lift
+//     candidate trips extendCandidateBackward's alt-reversal break
+//     (peakDropThreshM = 12 m above initialAlt) before alt-stall has
+//     time to fire.
+//  2. 35 s boarding-shuffle plateau — velocity jitters between 0.2
+//     and 1.2 m/s (alternating stop/non-stop samples). The forward
+//     stop-overflow gate (backwardStopToleranceS = 30 s) cannot
+//     accumulate 30 s of contiguous stop because the > 0.7 m/s
+//     samples reset stopAccumS each time. The plateau is exactly at
+//     altAdvanceStallBackS = 45 s threshold's edge, so stall does
+//     not have a clean window to fire either.
+//  3. Slow-cable Anfang (115 s, alt-rate 0.30, mean speed 2.0 m/s) —
+//     satisfies the trimRegionMeanSpeed > 1.5 m/s condition so the
+//     A2 fix's clamp relaxation activates and the backward walk DOES
+//     run (where TestBugA2 ends). The walk however now reaches all
+//     the way through the boarding plateau and into the ski approach
+//     before alt-reversal fires, and validateRide rejects the merged
+//     window for sin > MaxSinuosity (the ski-zigzag dominates).
 //
 // Bug result: the BACK-EXT computeStats delivers a window with
 // sinuosity ≈ 1.5 (ski-zigzag absorbed), validateRide returns false,
@@ -408,43 +408,44 @@ func TestBugC1_SaddleCrossingBidir(t *testing.T) {
 // TestBugA2_TrimClampBlocksBackwardWalk targets the exact failure mode
 // observed at SyntheticCableTraverse Lift E Auffahrt 2 (12:21:55 → 12:33:30):
 //
-//   1. The slow-cable-anfang has a substantially smaller altitude rate
-//      than the rest of the ride. trimLeadingLowGradient trims those
-//      leading-low-gradient samples forward (because leadRate <
-//      leadRelativeRatio × restRate AND leadRate < leadAbsCapMs).
-//   2. After trim moved start forward, DetectHeuristic clamps the
-//      backward-walk lowerBound to the *trimmed* start:
+//  1. The slow-cable-anfang has a substantially smaller altitude rate
+//     than the rest of the ride. trimLeadingLowGradient trims those
+//     leading-low-gradient samples forward (because leadRate <
+//     leadRelativeRatio × restRate AND leadRate < leadAbsCapMs).
 //
-//          if start > preTrimStart && lowerBound < start {
-//              lowerBound = start
-//          }
+//  2. After trim moved start forward, DetectHeuristic clamps the
+//     backward-walk lowerBound to the *trimmed* start:
 //
-//      This pins extendCandidateBackward's lowerBoundIdx to the post-
-//      trim position. Its entry guard `if oldStart <= lowerBoundIdx
-//      { return oldStart }` then short-circuits — the function returns
-//      without ever walking, even though the actual cable boarding-
-//      plateau end (the *true* lift start) sits well before preTrimStart.
+//     if start > preTrimStart && lowerBound < start {
+//     lowerBound = start
+//     }
 //
-//   3. With no walk, the ride's StartedAt is fixed at the trimmed
-//      start, deep inside the cable phase. The boarding-plateau end
-//      is missed and AscentM is short by the slow-anfang's vertical
-//      contribution (~50 m in the calibrated case).
+//     This pins extendCandidateBackward's lowerBoundIdx to the post-
+//     trim position. Its entry guard `if oldStart <= lowerBoundIdx
+//     { return oldStart }` then short-circuits — the function returns
+//     without ever walking, even though the actual cable boarding-
+//     plateau end (the *true* lift start) sits well before preTrimStart.
+//
+//  3. With no walk, the ride's StartedAt is fixed at the trimmed
+//     start, deep inside the cable phase. The boarding-plateau end
+//     is missed and AscentM is short by the slow-anfang's vertical
+//     contribution (~50 m in the calibrated case).
 //
 // Synthetic stream shape (1 Hz, 540 s):
 //
-//   [0, 60)   s   boarding plateau — alt 1900 m flat, walking-pace
-//                 speed 0.6 m/s. 60 s span guarantees the backward
-//                 stop-overflow gate (backwardStopToleranceS = 30 s)
-//                 has room to fire inside the plateau, pinning the
-//                 walk's terminal `start` at the plateau's end.
-//   [60, 160) s   slow cable Anfang — alt-rate 0.30 m/s, speed 2.0 m/s.
-//                 leadRate (0.30) < leadAbsCapMs (0.40) and leadRate
-//                 (0.30) < leadRelativeRatio (0.5) × restRate (~0.65)
-//                 → trim fires repeatedly through this whole region.
-//   [160, 540] s  stable cable — alt-rate 0.71 m/s, speed 2.5 m/s.
-//                 First sample where leadRate ≥ leadAbsCapMs, so trim
-//                 stops here; this is the post-trim ride-start under
-//                 the current bug.
+//	[0, 60)   s   boarding plateau — alt 1900 m flat, walking-pace
+//	              speed 0.6 m/s. 60 s span guarantees the backward
+//	              stop-overflow gate (backwardStopToleranceS = 30 s)
+//	              has room to fire inside the plateau, pinning the
+//	              walk's terminal `start` at the plateau's end.
+//	[60, 160) s   slow cable Anfang — alt-rate 0.30 m/s, speed 2.0 m/s.
+//	              leadRate (0.30) < leadAbsCapMs (0.40) and leadRate
+//	              (0.30) < leadRelativeRatio (0.5) × restRate (~0.65)
+//	              → trim fires repeatedly through this whole region.
+//	[160, 540] s  stable cable — alt-rate 0.71 m/s, speed 2.5 m/s.
+//	              First sample where leadRate ≥ leadAbsCapMs, so trim
+//	              stops here; this is the post-trim ride-start under
+//	              the current bug.
 //
 // Without the fix the detector reports ride.StartedAt ≈ 160 s; with
 // the fix backward-walk crosses preTrimStart and the boarding stop-

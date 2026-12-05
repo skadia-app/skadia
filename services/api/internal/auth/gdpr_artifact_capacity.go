@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
 const (

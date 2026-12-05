@@ -38,8 +38,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
 // routeSuggestionTestPool returns a *pgxpool.Pool connected to TEST_DATABASE_URL.

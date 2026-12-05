@@ -262,4 +262,3 @@ func (s *Service) gridFor(lat, lon float64) (*HGTGrid, error) {
 	}
 	return e.grid, nil
 }
-

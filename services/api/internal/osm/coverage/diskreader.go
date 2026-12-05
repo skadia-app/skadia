@@ -10,8 +10,8 @@ import (
 	"slices"
 	"sync"
 
-	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/paulmach/orb"
+	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
 
 // MappedGrid holds an mmap'd FCOV grid with exported accessors for the tile server.

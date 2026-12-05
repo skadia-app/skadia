@@ -149,11 +149,11 @@ func TestRouteCalculateEnrichmentForestPct(t *testing.T) {
 //	/routing/route-internal → body.features[0].properties.{forest_pct, …}
 //
 // Only the unconditionally-present scalar fields are compared here:
-// - forest_pct and protected_pct are always in both responses.
-// - Range keys (sac_ranges, mtb_ranges, etc.) use omitempty on the suggest side
-//   and conditional insertion on the route-internal side, so their presence
-//   depends on route content and cannot be compared with a content-free fixture.
-// - summits_passed requires a DB connection and is absent in both (h.DB=nil fixture).
+//   - forest_pct and protected_pct are always in both responses.
+//   - Range keys (sac_ranges, mtb_ranges, etc.) use omitempty on the suggest side
+//     and conditional insertion on the route-internal side, so their presence
+//     depends on route content and cannot be compared with a content-free fixture.
+//   - summits_passed requires a DB connection and is absent in both (h.DB=nil fixture).
 func TestRouteCalculateEnrichmentKeyParity(t *testing.T) {
 	setup := newTestRoutingHandlerWithCoverage(t)
 

@@ -49,7 +49,7 @@ type Source interface {
 // Manifest is the parsed representation of manifest.json inside a GDPR export.
 type Manifest struct {
 	FormatVersion    int                   `json:"format_version"`
-	SkadiaVersion   string                `json:"skadia_version"`
+	SkadiaVersion    string                `json:"skadia_version"`
 	SchemaMigration  int                   `json:"schema_migration"`
 	ExportedAt       time.Time             `json:"exported_at"`
 	UserID           string                `json:"user_id"`
