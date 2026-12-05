@@ -23,6 +23,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The summit layer on the map, which stayed empty, shows summits and mountain passes again (passes with their own icon), with the ones you have visited highlighted and the "only visited" option working. Restart the tile server once the API has applied the database update, so that it picks up the new source (#163).
 - The running form card on an activity no longer crashes when the running form data arrives after the page has loaded (#156).
 - The ML service keeps answering other requests while it loads a model, embeds photos and videos for photo search, detects anomalies in a metric, or computes activity features, change points and clusters; these steps no longer block it.
 - The local LLM profile starts again: the `ollama` and `litellm` health checks no longer depend on `curl`, which neither image contains (#136).

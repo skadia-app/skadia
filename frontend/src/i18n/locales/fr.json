@@ -648,7 +648,7 @@
       "aboveActivities": "Au-dessus des activités",
       "belowActivities": "Sous les activités",
       "summits": {
-        "onlyVisited": "Sommets visités uniquement",
+        "onlyVisited": "Sommets et cols visités uniquement",
         "openCollection": "Ouvrir la collection de sommets"
       },
       "coverage": {
@@ -664,7 +664,7 @@
         "urbanization": "Urbanisation"
       },
       "system": {
-        "summits": "Sommets",
+        "summits": "Sommets et cols",
         "waters": "Eaux",
         "forests": "Forêts",
         "visitedPois": "Haltes visitées",

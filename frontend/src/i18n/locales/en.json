@@ -648,7 +648,7 @@
       "aboveActivities": "Above activities",
       "belowActivities": "Below activities",
       "summits": {
-        "onlyVisited": "Visited summits only",
+        "onlyVisited": "Visited summits and passes only",
         "openCollection": "Open summit collection"
       },
       "coverage": {
@@ -664,7 +664,7 @@
         "urbanization": "Urbanization"
       },
       "system": {
-        "summits": "Summits",
+        "summits": "Summits and passes",
         "waters": "Water",
         "forests": "Forests",
         "visitedPois": "Visited food stops",
