@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,42 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+func TestEmptyPMCResponsesSerializeArrays(t *testing.T) {
+	t.Run("combined", func(t *testing.T) {
+		body, err := json.Marshal(PMCResponse{})
+		if err != nil {
+			t.Fatalf("marshal PMC response: %v", err)
+		}
+		var got struct {
+			Days       []model.PMCDay `json:"days"`
+			Projection []model.PMCDay `json:"projection"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("unmarshal PMC response: %v", err)
+		}
+		if got.Days == nil || got.Projection == nil {
+			t.Fatalf("empty PMC arrays must serialize as [], got %s", body)
+		}
+	})
+
+	t.Run("split", func(t *testing.T) {
+		body, err := json.Marshal(PMCSplitResponse{Series: map[string][]model.PMCDay{}})
+		if err != nil {
+			t.Fatalf("marshal split PMC response: %v", err)
+		}
+		var got struct {
+			Series     map[string][]model.PMCDay `json:"series"`
+			Projection []model.PMCDay            `json:"projection"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("unmarshal split PMC response: %v", err)
+		}
+		if got.Series == nil || got.Projection == nil {
+			t.Fatalf("empty split PMC collections must serialize as [] and {}, got %s", body)
+		}
+	})
+}
 
 // ---------------------------------------------------------------------------
 // TestGetPMCACWRCalculation

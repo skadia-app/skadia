@@ -771,7 +771,8 @@ export default function PMCChartExtended() {
       {/* Metrics row */}
       {(latest || effectiveCombinedData) &&
         (() => {
-          const lastDate = effectiveCombinedData?.days[effectiveCombinedData.days.length - 1]?.date
+          const days = effectiveCombinedData?.days ?? []
+          const lastDate = days[days.length - 1]?.date
           const todayISO = new Date().toISOString().slice(0, 10)
           const isHistorical = lastDate && lastDate !== todayISO
           const dateSuffix = isHistorical ? ` (${new Date(lastDate).toLocaleDateString(locale)})` : ''
