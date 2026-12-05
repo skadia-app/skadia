@@ -54,6 +54,7 @@ import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
 import { apiClient, apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { fetchSegments, type Segment } from '@/api/segments'
+import { fetchSummitTileVersion } from '@/api/summits'
 import {
   fetchTags,
   updateTag,
@@ -165,6 +166,19 @@ const SUMMIT_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
 const SUMMIT_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
     '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
+    '</svg>',
+)}`
+
+const PASS_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
+    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
+    '</svg>',
+)}`
+const PASS_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
+    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
     '</svg>',
 )}`
 
@@ -384,8 +398,9 @@ export default function MapPage() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Track which user_id was last used for each source so changes
-  // (for example after loading the /me response) trigger a reload.
-  const lastSummitsUserId = useRef<string>('')
+  // (for example after loading the /me response) trigger a reload. The summit
+  // source also tracks the tile version, see the summit layer effect.
+  const lastSummitsSourceKey = useRef<string>('')
   const lastForestsUserId = useRef<string>('')
   const lastPoisUserId = useRef<string>('')
 
@@ -1572,6 +1587,19 @@ export default function MapPage() {
   })
   const currentUserId = meData?.user_id ?? ''
 
+  // The summit tiles carry the user's visited state and are cached by URL, so the
+  // URL includes a version that changes when the user's summit visits change.
+  // The layer waits until the lookup has settled; a failed lookup only means
+  // the URL has no version.
+  const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
+    queryKey: ['summit-tile-version', currentUserId],
+    queryFn: fetchSummitTileVersion,
+    enabled: overlayState.showSummits && currentUserId !== '',
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  })
+
   const { data: visitedPoisGeoJSON } = useQuery({
     queryKey: ['visited-pois'],
     queryFn: () => apiClient<GeoJSON.FeatureCollection>('/geo/visited-pois'),
@@ -1800,7 +1828,8 @@ export default function MapPage() {
     } else {
       removeOverlayLayers(map)
       removeTerraIncognitaLayers(map)
-      if (filters.sportTypes === null || filters.sportTypes.size > 0) {
+      // Per-user tiles: wait for the user id so the source URL never lacks it.
+      if (currentUserId && (filters.sportTypes === null || filters.sportTypes.size > 0)) {
         addOverlayLayers(
           map,
           filters,
@@ -3129,13 +3158,18 @@ export default function MapPage() {
     if (!map || styleVersion === 0) return
     const martinBase =
       (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
-    const summitTileUrl = currentUserId
-      ? `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
-      : `${martinBase}/summits/{z}/{x}/{y}`
+    const summitTileUrl =
+      `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}` +
+      (summitTileVersion ? `&v=${encodeURIComponent(summitTileVersion)}` : '')
+    const summitsSourceKey = `${currentUserId}|${summitTileVersion ?? ''}`
 
     const addSummitsLayer = () => {
-      // Reload source when user_id changed (render visited flag correctly).
-      if (map.getSource('summits-source') && lastSummitsUserId.current !== currentUserId) {
+      // The tiles are per user: without a known user the source URL would be
+      // identical for every user and a shared cache could serve one user's tiles
+      // to another. The effect re-runs once the user is known.
+      if (!currentUserId || summitTileVersionPending) return
+      // Reload the source when the user or the tile version changed (render the visited flag correctly).
+      if (map.getSource('summits-source') && lastSummitsSourceKey.current !== summitsSourceKey) {
         if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
         map.removeSource('summits-source')
       }
@@ -3146,7 +3180,7 @@ export default function MapPage() {
           minzoom: 0,
           maxzoom: 14,
         })
-        lastSummitsUserId.current = currentUserId
+        lastSummitsSourceKey.current = summitsSourceKey
       }
       if (!map.getLayer('summits-layer')) {
         map.addLayer({
@@ -3158,9 +3192,9 @@ export default function MapPage() {
           layout: {
             'icon-image': [
               'case',
-              ['get', 'visited'],
-              'summit-visited',
-              'summit-unvisited',
+              ['==', ['get', 'kind'], 'pass'],
+              ['case', ['get', 'visited'], 'pass-visited', 'pass-unvisited'],
+              ['case', ['get', 'visited'], 'summit-visited', 'summit-unvisited'],
             ] as maplibregl.ExpressionSpecification,
             'icon-size': 0.8,
             'icon-allow-overlap': false,
@@ -3189,25 +3223,27 @@ export default function MapPage() {
     }
 
     if (overlayState.showSummits) {
-      if (!map.hasImage('summit-visited')) {
+      const icons = [
+        { name: 'summit-visited', src: SUMMIT_ICON_VISITED },
+        { name: 'summit-unvisited', src: SUMMIT_ICON_UNVISITED },
+        { name: 'pass-visited', src: PASS_ICON_VISITED },
+        { name: 'pass-unvisited', src: PASS_ICON_UNVISITED },
+      ]
+      const missing = icons.filter(icon => !map.hasImage(icon.name))
+      if (missing.length > 0) {
         let loaded = 0
         const onLoad = () => {
-          if (++loaded === 2) addSummitsLayer()
+          if (++loaded === missing.length) addSummitsLayer()
         }
-        const img1 = new Image(24, 24)
-        const img2 = new Image(24, 24)
-        img1.onload = () => {
-          if (!map.hasImage('summit-visited')) map.addImage('summit-visited', img1)
-          onLoad()
+        for (const icon of missing) {
+          const img = new Image(24, 24)
+          img.onload = () => {
+            if (!map.hasImage(icon.name)) map.addImage(icon.name, img)
+            onLoad()
+          }
+          img.onerror = onLoad
+          img.src = icon.src
         }
-        img2.onload = () => {
-          if (!map.hasImage('summit-unvisited')) map.addImage('summit-unvisited', img2)
-          onLoad()
-        }
-        img1.onerror = onLoad
-        img2.onerror = onLoad
-        img1.src = SUMMIT_ICON_VISITED
-        img2.src = SUMMIT_ICON_UNVISITED
       } else {
         addSummitsLayer()
       }
@@ -3215,7 +3251,14 @@ export default function MapPage() {
       if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
       if (map.getSource('summits-source')) map.removeSource('summits-source')
     }
-  }, [overlayState.showSummits, overlayState.summitsOnlyVisited, styleVersion, currentUserId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    overlayState.showSummits,
+    overlayState.summitsOnlyVisited,
+    styleVersion,
+    currentUserId,
+    summitTileVersion,
+    summitTileVersionPending,
+  ]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Water layer ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -3261,11 +3304,11 @@ export default function MapPage() {
     if (!map || styleVersion === 0) return
     const martinBase =
       (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
-    const forestTileUrl = currentUserId
-      ? `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
-      : `${martinBase}/forests/{z}/{x}/{y}`
+    const forestTileUrl = `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
 
     if (overlayState.showForests) {
+      // Per-user tiles: wait for the user id (see the summit layer).
+      if (!currentUserId) return
       // Reload source when user_id changed.
       if (map.getSource('forests-source') && lastForestsUserId.current !== currentUserId) {
         if (map.getLayer('forests-layer')) map.removeLayer('forests-layer')
