@@ -4,10 +4,10 @@ import RangePresetBar, { type Preset, type PresetValue, type DateRange } from '.
 import { useHealthRange } from './HealthRangeContext'
 
 const HEALTH_PRESETS: { value: PresetValue; labelKey: string }[] = [
-  { value: '7d',     labelKey: 'analyticsHealthInsights.healthRange.7d' },
-  { value: '30d',    labelKey: 'analyticsHealthInsights.healthRange.30d' },
-  { value: '90d',    labelKey: 'analyticsHealthInsights.healthRange.90d' },
-  { value: '365d',   labelKey: 'analyticsHealthInsights.healthRange.365d' },
+  { value: '7d', labelKey: 'analyticsHealthInsights.healthRange.7d' },
+  { value: '30d', labelKey: 'analyticsHealthInsights.healthRange.30d' },
+  { value: '90d', labelKey: 'analyticsHealthInsights.healthRange.90d' },
+  { value: '365d', labelKey: 'analyticsHealthInsights.healthRange.365d' },
   { value: 'custom', labelKey: 'analyticsHealthInsights.healthRange.custom' },
 ]
 
@@ -27,11 +27,5 @@ export default function HealthRangePresetBar() {
     setRange(range)
   }
 
-  return (
-    <RangePresetBar
-      presets={presets}
-      value={activePreset}
-      onChange={handleChange}
-    />
-  )
+  return <RangePresetBar presets={presets} value={activePreset} onChange={handleChange} />
 }

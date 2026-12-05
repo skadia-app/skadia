@@ -18,12 +18,15 @@ interface Props {
   onDragStateChange?: (isDragging: boolean) => void
 }
 
-const colorPalette = [
-  '#f97316', '#3b82f6', '#10b981', '#8b5cf6',
-  '#f43f5e', '#06b6d4', '#eab308', '#6b7280',
-]
+const colorPalette = ['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f43f5e', '#06b6d4', '#eab308', '#6b7280']
 
-export default function IndoorAssignPanel({ locationTags, onClose, onPickLocation, onAssigned, onDragStateChange }: Props) {
+export default function IndoorAssignPanel({
+  locationTags,
+  onClose,
+  onPickLocation,
+  onAssigned,
+  onDragStateChange,
+}: Props) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const language = supportedLanguageFrom(i18n.language)
@@ -47,10 +50,8 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
     return activities.filter(act => {
       const q = search.toLowerCase()
       const displayTitle = displayActivityTitle(act, '')
-      const matchSearch = !q || (
-        displayTitle.toLowerCase().includes(q) ||
-        (act.description ?? '').toLowerCase().includes(q)
-      )
+      const matchSearch =
+        !q || displayTitle.toLowerCase().includes(q) || (act.description ?? '').toLowerCase().includes(q)
       const matchSport = !sportFilter || act.sport_type === sportFilter
       return matchSearch && matchSport
     })
@@ -112,12 +113,11 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
 
   function handleCreateLocationOnly() {
     if (!newLocName.trim()) return
-    createTag({ name: newLocName.trim(), color: newLocColor })
-      .then(() => {
-        queryClient.invalidateQueries({ queryKey: ['tags'] })
-        setShowNewLocation(false)
-        setNewLocName('')
-      })
+    createTag({ name: newLocName.trim(), color: newLocColor }).then(() => {
+      queryClient.invalidateQueries({ queryKey: ['tags'] })
+      setShowNewLocation(false)
+      setNewLocName('')
+    })
   }
 
   const hasSelection = selectedIds.size > 0
@@ -139,7 +139,10 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
 
   // Drag-Handle-Button (zieht alle selektierten)
   function handleDragStart(e: React.DragEvent) {
-    if (!hasSelection) { e.preventDefault(); return }
+    if (!hasSelection) {
+      e.preventDefault()
+      return
+    }
     e.dataTransfer.setData('application/skadia-activities', JSON.stringify(Array.from(selectedIds)))
     e.dataTransfer.effectAllowed = 'copy'
     onDragStateChange?.(true)
@@ -221,18 +224,20 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         <input
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={e => setSearch(e.target.value)}
           placeholder={t('indoorAssign.searchPlaceholder')}
           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
         />
         <select
           value={sportFilter}
-          onChange={(e) => setSportFilter(e.target.value)}
+          onChange={e => setSportFilter(e.target.value)}
           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
         >
           <option value="">{t('indoorAssign.allSports')}</option>
           {sportTypes.map(s => (
-            <option key={s} value={s}>{sportLabel(s, undefined, { language })}</option>
+            <option key={s} value={s}>
+              {sportLabel(s, undefined, { language })}
+            </option>
           ))}
         </select>
       </div>
@@ -250,7 +255,9 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
                 <input
                   type="checkbox"
                   checked={selectedIds.size === filtered.length && filtered.length > 0}
-                  ref={(el) => { if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < filtered.length }}
+                  ref={el => {
+                    if (el) el.indeterminate = selectedIds.size > 0 && selectedIds.size < filtered.length
+                  }}
                   onChange={toggleAll}
                   className="w-3 h-3 rounded"
                 />
@@ -261,7 +268,9 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
               const displayTitle = displayActivityTitle(act, sportLabel(act.sport_type, undefined, { language }))
               const dateStr = act.started_at
                 ? new Date(act.started_at).toLocaleDateString(i18n.language, {
-                    weekday: 'short', day: '2-digit', month: '2-digit',
+                    weekday: 'short',
+                    day: '2-digit',
+                    month: '2-digit',
                     ...(normTz(act.timezone) ? { timeZone: normTz(act.timezone) } : {}),
                   })
                 : ''
@@ -272,7 +281,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
                 <label
                   key={act.id}
                   draggable
-                  onDragStart={(e) => handleItemDragStart(e, act.id)}
+                  onDragStart={e => handleItemDragStart(e, act.id)}
                   onDragEnd={handleDragEnd}
                   className="flex items-start gap-2 px-3 py-2 select-none cursor-grab active:cursor-grabbing hover:bg-neutral-50 dark:hover:bg-neutral-800/30 border-b border-neutral-50 dark:border-neutral-800/50 last:border-0"
                 >
@@ -305,12 +314,14 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
           <>
             <select
               value={selectedTagId}
-              onChange={(e) => setSelectedTagId(e.target.value)}
+              onChange={e => setSelectedTagId(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
             >
               <option value="">{t('indoorAssign.assignToLocationPlaceholder')}</option>
               {locationTags.map(t => (
-                <option key={t.id} value={t.id}>{t.name}</option>
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
               ))}
             </select>
             <button
@@ -324,7 +335,9 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         ) : (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">{t('indoorAssign.newLocation')}</span>
+              <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                {t('indoorAssign.newLocation')}
+              </span>
               <button
                 onClick={() => setShowNewLocation(false)}
                 className="text-xs text-neutral-400 hover:text-neutral-600 cursor-pointer"
@@ -335,7 +348,7 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
             <input
               type="text"
               value={newLocName}
-              onChange={(e) => setNewLocName(e.target.value)}
+              onChange={e => setNewLocName(e.target.value)}
               placeholder={t('indoorAssign.locationNamePlaceholder')}
               className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
             />
@@ -348,7 +361,11 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
                     onClick={() => setNewLocColor(c)}
                     aria-label={t('indoorAssign.selectColor', { color: c })}
                     className="w-5 h-5 rounded-full border-2 cursor-pointer"
-                    style={{ backgroundColor: c, borderColor: newLocColor === c ? '#f97316' : 'transparent', transform: newLocColor === c ? 'scale(1.15)' : 'scale(1)' }}
+                    style={{
+                      backgroundColor: c,
+                      borderColor: newLocColor === c ? '#f97316' : 'transparent',
+                      transform: newLocColor === c ? 'scale(1.15)' : 'scale(1)',
+                    }}
                   />
                 ))}
               </div>
@@ -381,7 +398,9 @@ export default function IndoorAssignPanel({ locationTags, onClose, onPickLocatio
         )}
 
         {assignMutation.error && (
-          <p className="text-xs text-rose-500">{t('common.error')}: {(assignMutation.error as Error).message}</p>
+          <p className="text-xs text-rose-500">
+            {t('common.error')}: {(assignMutation.error as Error).message}
+          </p>
         )}
       </div>
     </div>

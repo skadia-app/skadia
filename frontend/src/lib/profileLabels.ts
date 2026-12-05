@@ -8,7 +8,7 @@ export interface ProfileLabel {
 // and makes intent explicit.
 export const PROFILE_ORDER = ['hiking', 'mtb', 'gravel', 'trekking', 'road'] as const
 
-export type ProfileKey = typeof PROFILE_ORDER[number]
+export type ProfileKey = (typeof PROFILE_ORDER)[number]
 
 export const PROFILE_LABELS: Record<ProfileKey, ProfileLabel> = {
   hiking: {

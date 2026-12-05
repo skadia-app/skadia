@@ -77,12 +77,14 @@ describe('AdminStorageLimitsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
-      expect(putAdminSettings).toHaveBeenCalledWith(expect.objectContaining({
-        'limits.max_upload_bytes': null,
-        'limits.max_user_storage_bytes': '0',
-        'limits.max_activity_photos_per_activity': null,
-        'limits.max_route_photos_per_route': '0',
-      }))
+      expect(putAdminSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          'limits.max_upload_bytes': null,
+          'limits.max_user_storage_bytes': '0',
+          'limits.max_activity_photos_per_activity': null,
+          'limits.max_route_photos_per_route': '0',
+        }),
+      )
     })
   })
   it('rejects decimal storage limits instead of truncating them to unlimited', async () => {
@@ -108,10 +110,12 @@ describe('AdminStorageLimitsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(putAdminSettings).not.toHaveBeenCalled()
-    expect(addToastMock).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'error',
-      title: 'Ungültiger Max Benutzer-Speicher',
-    }))
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        title: 'Ungültiger Max Benutzer-Speicher',
+      }),
+    )
   })
 
   it('does not expose raw technical save errors as toast copy', async () => {

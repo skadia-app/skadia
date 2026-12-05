@@ -41,7 +41,9 @@ describe('segment API', () => {
 
     await fetchSegments({ course_kind: 'checkpoint_sequence', include_control_map_features: true })
 
-    expect(apiClientMock).toHaveBeenCalledWith('/segments?course_kind=checkpoint_sequence&include_control_map_features=true')
+    expect(apiClientMock).toHaveBeenCalledWith(
+      '/segments?course_kind=checkpoint_sequence&include_control_map_features=true',
+    )
   })
 
   it('adds multi course kind query parameters', async () => {
@@ -140,7 +142,10 @@ describe('segment API', () => {
     })
 
     const response = await suggestSegmentEnrichment({
-      coordinates: [[0, 0], [0, 1]],
+      coordinates: [
+        [0, 0],
+        [0, 1],
+      ],
       seg_type: 'trail',
       dominant_sport: 'cycling:mountain',
     })
@@ -149,7 +154,10 @@ describe('segment API', () => {
     expect(apiClientMock).toHaveBeenCalledWith('/segments/enrichment-suggest', {
       method: 'POST',
       body: {
-        coordinates: [[0, 0], [0, 1]],
+        coordinates: [
+          [0, 0],
+          [0, 1],
+        ],
         seg_type: 'trail',
         dominant_sport: 'cycling:mountain',
       },

@@ -29,38 +29,37 @@ describe('MultisportEnrichments', () => {
   it('localizes visible stop, highway, and surface labels while preserving source keys', async () => {
     await i18n.changeLanguage('en')
 
-    vi.mocked(useQueries).mockImplementation((input: {
-      queries: Array<{ queryKey: readonly unknown[] }>
-    }) => {
+    vi.mocked(useQueries).mockImplementation((input: { queries: Array<{ queryKey: readonly unknown[] }> }) => {
       const { queries } = input
       const queryKey = queries[0]?.queryKey[0]
       if (queryKey === 'activity-geo-tags') return [{ data: [] }] as never
       if (queryKey === 'activity-stops') {
-        return [{
-          data: [{
-            id: 'stop-1',
-            started_at: '2026-05-31T08:00:00Z',
-            duration_s: 180,
-          }],
-        }] as never
+        return [
+          {
+            data: [
+              {
+                id: 'stop-1',
+                started_at: '2026-05-31T08:00:00Z',
+                duration_s: 180,
+              },
+            ],
+          },
+        ] as never
       }
       if (queryKey === 'activity-track-summary') {
-        return [{
-          data: {
-            surfaces: [{ type: 'Beton', length_m: 100 }],
-            highways: [{ type: 'service', length_m: 100 }],
+        return [
+          {
+            data: {
+              surfaces: [{ type: 'Beton', length_m: 100 }],
+              highways: [{ type: 'service', length_m: 100 }],
+            },
           },
-        }] as never
+        ] as never
       }
       return [] as never
     })
 
-    render(
-      <MultisportEnrichments
-        childActivities={[{ id: 'activity-1' } as Activity]}
-        timezone="UTC"
-      />,
-    )
+    render(<MultisportEnrichments childActivities={[{ id: 'activity-1' } as Activity]} timezone="UTC" />)
 
     expect(screen.getByText('Stop')).toBeInTheDocument()
     expect(screen.getByText('Service road')).toBeInTheDocument()
@@ -73,37 +72,35 @@ describe('MultisportEnrichments', () => {
   it('uses localized unknown fallbacks for backend geo and stop tokens', async () => {
     await i18n.changeLanguage('en')
 
-    vi.mocked(useQueries).mockImplementation((input: {
-      queries: Array<{ queryKey: readonly unknown[] }>
-    }) => {
+    vi.mocked(useQueries).mockImplementation((input: { queries: Array<{ queryKey: readonly unknown[] }> }) => {
       const { queries } = input
       const queryKey = queries[0]?.queryKey[0]
       if (queryKey === 'activity-geo-tags') {
-        return [{
-          data: [{
-            id: 'geo-1',
-            category: 'backend_new_category',
-            name: 'Example point',
-            dist_m: 42,
-          }, {
-            id: 'geo-2',
-            category: 'gastronomy',
-            name: 'Example stop',
-            meta: { poi_type: 'backend_new_poi' },
-          }],
-        }] as never
+        return [
+          {
+            data: [
+              {
+                id: 'geo-1',
+                category: 'backend_new_category',
+                name: 'Example point',
+                dist_m: 42,
+              },
+              {
+                id: 'geo-2',
+                category: 'gastronomy',
+                name: 'Example stop',
+                meta: { poi_type: 'backend_new_poi' },
+              },
+            ],
+          },
+        ] as never
       }
       if (queryKey === 'activity-stops') return [{ data: [] }] as never
       if (queryKey === 'activity-track-summary') return [{ data: { surfaces: [], highways: [] } }] as never
       return [] as never
     })
 
-    render(
-      <MultisportEnrichments
-        childActivities={[{ id: 'activity-1' } as Activity]}
-        timezone="UTC"
-      />,
-    )
+    render(<MultisportEnrichments childActivities={[{ id: 'activity-1' } as Activity]} timezone="UTC" />)
 
     expect(screen.getAllByText('Unknown')).toHaveLength(2)
     expect(screen.queryByText('backend_new_category')).not.toBeInTheDocument()
@@ -113,30 +110,25 @@ describe('MultisportEnrichments', () => {
   it('uses localized unknown fallbacks for backend surface and highway tokens', async () => {
     await i18n.changeLanguage('en')
 
-    vi.mocked(useQueries).mockImplementation((input: {
-      queries: Array<{ queryKey: readonly unknown[] }>
-    }) => {
+    vi.mocked(useQueries).mockImplementation((input: { queries: Array<{ queryKey: readonly unknown[] }> }) => {
       const { queries } = input
       const queryKey = queries[0]?.queryKey[0]
       if (queryKey === 'activity-geo-tags') return [{ data: [] }] as never
       if (queryKey === 'activity-stops') return [{ data: [] }] as never
       if (queryKey === 'activity-track-summary') {
-        return [{
-          data: {
-            surfaces: [{ type: 'backend_new_surface', length_m: 100 }],
-            highways: [{ type: 'backend_new_highway', length_m: 100 }],
+        return [
+          {
+            data: {
+              surfaces: [{ type: 'backend_new_surface', length_m: 100 }],
+              highways: [{ type: 'backend_new_highway', length_m: 100 }],
+            },
           },
-        }] as never
+        ] as never
       }
       return [] as never
     })
 
-    render(
-      <MultisportEnrichments
-        childActivities={[{ id: 'activity-1' } as Activity]}
-        timezone="UTC"
-      />,
-    )
+    render(<MultisportEnrichments childActivities={[{ id: 'activity-1' } as Activity]} timezone="UTC" />)
 
     expect(screen.getAllByText('Unknown')).toHaveLength(2)
     expect(screen.queryByText('backend_new_surface')).not.toBeInTheDocument()
@@ -148,40 +140,39 @@ describe('MultisportEnrichments', () => {
     userPrefs.locale = 'en'
     userPrefs.units = 'imperial'
 
-    vi.mocked(useQueries).mockImplementation((input: {
-      queries: Array<{ queryKey: readonly unknown[] }>
-    }) => {
+    vi.mocked(useQueries).mockImplementation((input: { queries: Array<{ queryKey: readonly unknown[] }> }) => {
       const { queries } = input
       const queryKey = queries[0]?.queryKey[0]
       if (queryKey === 'activity-geo-tags') {
-        return [{
-          data: [{
-            id: 'geo-1',
-            category: 'summit',
-            name: 'Example summit',
-            ele_m: 100,
-            dist_m: 1609.344,
-          }],
-        }] as never
+        return [
+          {
+            data: [
+              {
+                id: 'geo-1',
+                category: 'summit',
+                name: 'Example summit',
+                ele_m: 100,
+                dist_m: 1609.344,
+              },
+            ],
+          },
+        ] as never
       }
       if (queryKey === 'activity-stops') return [{ data: [] }] as never
       if (queryKey === 'activity-track-summary') {
-        return [{
-          data: {
-            surfaces: [{ type: 'Beton', length_m: 3218.688 }],
-            highways: [],
+        return [
+          {
+            data: {
+              surfaces: [{ type: 'Beton', length_m: 3218.688 }],
+              highways: [],
+            },
           },
-        }] as never
+        ] as never
       }
       return [] as never
     })
 
-    render(
-      <MultisportEnrichments
-        childActivities={[{ id: 'activity-1' } as Activity]}
-        timezone="UTC"
-      />,
-    )
+    render(<MultisportEnrichments childActivities={[{ id: 'activity-1' } as Activity]} timezone="UTC" />)
 
     expect(screen.getByText('(328 ft)')).toBeInTheDocument()
     expect(screen.getByText('1.0 mi')).toBeInTheDocument()

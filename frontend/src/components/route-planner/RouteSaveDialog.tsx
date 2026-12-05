@@ -46,7 +46,7 @@ export function buildRouteSavePayload({
   waypoints: RouteWaypoint[]
   segments: RouteSegment[]
 }): Partial<PlannedRoute> {
-  const combinedCoords = segments.flatMap((seg) => seg.geometry?.coordinates ?? [])
+  const combinedCoords = segments.flatMap(seg => seg.geometry?.coordinates ?? [])
   if (combinedCoords.length < 2) {
     throw new Error(ROUTE_SAVE_ERROR_MISSING_GEOMETRY)
   }
@@ -106,7 +106,7 @@ export default function RouteSaveDialog({
     is_virtual: existingRoute?.is_virtual ?? currentIsVirtual ?? false,
     is_commute: existingRoute?.is_commute ?? currentIsCommute ?? false,
     difficulty: existingRoute?.difficulty ?? '',
-    tag_ids: existingRoute?.tags?.map((t) => t.id) ?? [],
+    tag_ids: existingRoute?.tags?.map(t => t.id) ?? [],
     auto_tag: existingRoute?.auto_tag ?? true,
     profile_override: existingRoute?.profile ?? currentProfile,
   })
@@ -133,7 +133,7 @@ export default function RouteSaveDialog({
 
       return saved
     },
-    onSuccess: (saved) => {
+    onSuccess: saved => {
       queryClient.invalidateQueries({ queryKey: ['routes'] })
       queryClient.invalidateQueries({ queryKey: ['route', saved.id] })
       // Keep this wording aligned with the hook's silent PATCH path.
@@ -155,10 +155,13 @@ export default function RouteSaveDialog({
       onSaved(saved)
       onClose()
     },
-    onError: (err) => {
-      const message = err instanceof Error && err.message === ROUTE_SAVE_ERROR_MISSING_GEOMETRY
-        ? t('routePlanner.save.errors.missingGeometry')
-        : err instanceof Error ? err.message : t('auth.errors.unknown_error')
+    onError: err => {
+      const message =
+        err instanceof Error && err.message === ROUTE_SAVE_ERROR_MISSING_GEOMETRY
+          ? t('routePlanner.save.errors.missingGeometry')
+          : err instanceof Error
+            ? err.message
+            : t('auth.errors.unknown_error')
       addToast({
         type: 'error',
         title: t('routePlanner.save.saveFailed'),
@@ -189,77 +192,77 @@ export default function RouteSaveDialog({
 
   return (
     <ModalShell onClose={handleClose} maxWidth="max-w-lg" className="p-0 flex flex-col max-h-[90vh]">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 flex-shrink-0">
-          <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-            {t('routePlanner.save.title')}
-          </h2>
+      {/* Header */}
+      <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 flex-shrink-0">
+        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('routePlanner.save.title')}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={isPending}
+          className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          aria-label={t('routePlanner.save.close')}
+        >
+          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      {/* Body — scrollable */}
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <RouteMetadataForm
+          initialValues={metadata}
+          currentProfile={currentProfile}
+          onChange={setMetadata}
+          isNew={saveMode === 'save_as_new'}
+        />
+      </div>
+
+      {/* Footer actions */}
+      <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 flex-shrink-0">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={isPending}
+          className="px-4 py-2 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {t('routePlanner.save.cancel')}
+        </button>
+
+        {isEditing && (
           <button
             type="button"
-            onClick={onClose}
-            disabled={isPending}
-            className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            aria-label={t('routePlanner.save.close')}
-          >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Body — scrollable */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          <RouteMetadataForm
-            initialValues={metadata}
-            currentProfile={currentProfile}
-            onChange={setMetadata}
-            isNew={saveMode === 'save_as_new'}
-          />
-        </div>
-
-        {/* Footer actions */}
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 flex-shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isPending}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {t('routePlanner.save.cancel')}
-          </button>
-
-          {isEditing && (
-            <button
-              type="button"
-              onClick={() => handleSave('save_as_new')}
-              disabled={isPending || !isValid}
-              className="px-4 py-2 rounded-lg text-sm font-medium text-accent-600 dark:text-accent-400 border border-accent-400 dark:border-accent-600 hover:bg-accent-100 dark:hover:bg-accent-DEFAULT/15 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {isPending && saveMode === 'save_as_new' ? (
-                <span className="flex items-center gap-2">
-                  <Spinner /> {t('routePlanner.save.savingAsNew')}
-                </span>
-              ) : (
-                t('routePlanner.save.saveAsNew')
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => handleSave('save')}
+            onClick={() => handleSave('save_as_new')}
             disabled={isPending || !isValid}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="px-4 py-2 rounded-lg text-sm font-medium text-accent-600 dark:text-accent-400 border border-accent-400 dark:border-accent-600 hover:bg-accent-100 dark:hover:bg-accent-DEFAULT/15 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
-            {isPending && saveMode === 'save' ? (
+            {isPending && saveMode === 'save_as_new' ? (
               <span className="flex items-center gap-2">
-                <Spinner /> {t('routePlanner.save.saving')}
+                <Spinner /> {t('routePlanner.save.savingAsNew')}
               </span>
             ) : (
-              t('routePlanner.save.save')
+              t('routePlanner.save.saveAsNew')
             )}
           </button>
-        </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => handleSave('save')}
+          disabled={isPending || !isValid}
+          className="px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {isPending && saveMode === 'save' ? (
+            <span className="flex items-center gap-2">
+              <Spinner /> {t('routePlanner.save.saving')}
+            </span>
+          ) : (
+            t('routePlanner.save.save')
+          )}
+        </button>
+      </div>
     </ModalShell>
   )
 }

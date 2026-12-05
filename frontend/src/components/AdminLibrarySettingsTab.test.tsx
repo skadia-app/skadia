@@ -127,9 +127,7 @@ describe('AdminLibrarySettingsTab', () => {
     render(<AdminLibrarySettingsTab />, { wrapper: makeWrapper() })
 
     // Wait until data loads and expand the activity row.
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Aktivitäten/i })).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: /Aktivitäten/i })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: /Aktivitäten/i }))
 
     // Wait for the bulk-rename trigger button to appear inside the expanded row.
@@ -142,9 +140,7 @@ describe('AdminLibrarySettingsTab', () => {
     fireEvent.click(triggerBtn)
 
     // Confirm dialog should open.
-    await waitFor(() =>
-      expect(screen.getByText(/Massenumbenennung bestätigen/i)).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText(/Massenumbenennung bestätigen/i)).toBeInTheDocument())
 
     // The confirm button in the modal has a distinct label, avoiding ambiguity with the trigger.
     const confirmBtn = screen.getByRole('button', { name: /Massenumbenennung starten/i })
@@ -152,9 +148,7 @@ describe('AdminLibrarySettingsTab', () => {
 
     // After the mutation resolves (status = bulk_rename_in_progress),
     // the modal should close (setBulkConfirm(false) in onSuccess)
-    await waitFor(() =>
-      expect(screen.queryByText(/Massenumbenennung bestätigen/i)).not.toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.queryByText(/Massenumbenennung bestätigen/i)).not.toBeInTheDocument())
 
     // Should have called the API exactly once.
     expect(mockAdminRenameBulk).toHaveBeenCalledWith('activity')

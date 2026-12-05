@@ -44,9 +44,7 @@ const importStepLabelKeys: Record<string, string> = {
 }
 
 function parseView(value: string | null): ViewId | null {
-  return value === 'import' || value === 'review' || value === 'queue' || value === 'history'
-    ? value
-    : null
+  return value === 'import' || value === 'review' || value === 'queue' || value === 'history' ? value : null
 }
 
 function parseSource(value: string | null): ImportSource | null {
@@ -85,9 +83,12 @@ function formatHistoryDate(value: string, language: string): string {
 
 function sourceLabel(source: ImportSource): string {
   switch (source) {
-    case 'garmin': return 'Garmin'
-    case 'strava': return 'Strava'
-    case 'komoot': return 'Komoot'
+    case 'garmin':
+      return 'Garmin'
+    case 'strava':
+      return 'Strava'
+    case 'komoot':
+      return 'Komoot'
   }
 }
 
@@ -109,50 +110,43 @@ function getPlatformConfig(platform: string): PlatformConfig {
       return {
         icon: <Folder className={iconSize} />,
         labelKey: 'importsPage.hub.platforms.hotfolder',
-        badgeClass:
-          'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
+        badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
       }
     case 'upload':
       return {
         icon: <Upload className={iconSize} />,
         labelKey: 'importsPage.hub.platforms.upload',
-        badgeClass:
-          'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+        badgeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
       }
     case 'url':
       return {
         icon: <ArrowDownToLine className={iconSize} />,
         labelKey: 'importsPage.hub.platforms.url',
-        badgeClass:
-          'bg-slate-100 text-slate-700 dark:bg-slate-900/30 dark:text-slate-400',
+        badgeClass: 'bg-slate-100 text-slate-700 dark:bg-slate-900/30 dark:text-slate-400',
       }
     case 'garmin':
       return {
         icon: <Activity className={iconSize} />,
         label: 'Garmin',
-        badgeClass:
-          'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+        badgeClass: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
       }
     case 'strava':
       return {
         icon: <Activity className={iconSize} />,
         label: 'Strava',
-        badgeClass:
-          'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
+        badgeClass: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
       }
     case 'komoot':
       return {
         icon: <MapIcon className={iconSize} />,
         label: 'Komoot',
-        badgeClass:
-          'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+        badgeClass: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
       }
     default:
       return {
         icon: <ArrowDownToLine className={iconSize} />,
         labelKey: 'importsPage.hub.platforms.unknownCode',
-        badgeClass:
-          'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
+        badgeClass: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
       }
   }
 }
@@ -210,7 +204,9 @@ function StatusBadge({ status, linkQueued = false }: { status: string; linkQueue
         <Link to="/imports?view=review" className="inline-flex hover:opacity-80">
           {badge}
         </Link>
-      ) : badge
+      ) : (
+        badge
+      )
     }
     default:
       return (
@@ -221,14 +217,18 @@ function StatusBadge({ status, linkQueued = false }: { status: string; linkQueue
   }
 }
 
-function activeImportStep(entry: ImportLogEntry, t: TFunction): { current: number; total: number; label: string } | null {
+function activeImportStep(
+  entry: ImportLogEntry,
+  t: TFunction,
+): { current: number; total: number; label: string } | null {
   const rawSteps = entry.metadata?.steps
   if (!Array.isArray(rawSteps)) return null
-  const steps = rawSteps.filter((step): step is { key?: string; label?: string; status?: string } => (
-    !!step &&
-    typeof step === 'object' &&
-    (typeof (step as { key?: unknown }).key === 'string' || typeof (step as { label?: unknown }).label === 'string')
-  ))
+  const steps = rawSteps.filter(
+    (step): step is { key?: string; label?: string; status?: string } =>
+      !!step &&
+      typeof step === 'object' &&
+      (typeof (step as { key?: unknown }).key === 'string' || typeof (step as { label?: unknown }).label === 'string'),
+  )
   if (steps.length === 0) return null
   const activeIndex = steps.findIndex(step => !terminalImportStepStatuses.has(step.status ?? ''))
   if (activeIndex < 0) return null
@@ -250,9 +250,7 @@ function PlatformBadge({ platform }: { platform: string }) {
   const cfg = getPlatformConfig(platform)
   const label = cfg.labelKey ? t(cfg.labelKey) : cfg.label
   return (
-    <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${cfg.badgeClass}`}
-    >
+    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${cfg.badgeClass}`}>
       {cfg.icon}
       {label}
     </span>
@@ -265,8 +263,7 @@ function PlatformBadge({ platform }: { platform: string }) {
 
 function ActivityCell({ entry }: { entry: ImportLogEntry }) {
   const { t } = useTranslation()
-  const isMonitoring =
-    entry.metadata && entry.metadata['data_type'] === 'monitoring'
+  const isMonitoring = entry.metadata && entry.metadata['data_type'] === 'monitoring'
 
   if (isMonitoring) {
     return (
@@ -306,18 +303,13 @@ function QueueSection() {
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
           {t('importsPage.hub.queueTitle')}
         </h2>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
-          {t('importsPage.hub.queueDescription')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">{t('importsPage.hub.queueDescription')}</p>
       </div>
 
       {isLoading ? (
         <div className="space-y-3">
-          {[0, 1, 2].map((i) => (
-            <div
-              key={i}
-              className="h-16 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse"
-            />
+          {[0, 1, 2].map(i => (
+            <div key={i} className="h-16 rounded-xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
           ))}
         </div>
       ) : entries.length === 0 ? (
@@ -327,7 +319,7 @@ function QueueSection() {
         </div>
       ) : (
         <div className="space-y-3">
-          {entries.map((entry) => (
+          {entries.map(entry => (
             <QueueCard key={entry.id} entry={entry} />
           ))}
         </div>
@@ -344,17 +336,13 @@ function QueueCard({ entry }: { entry: ImportLogEntry }) {
   return (
     <div className="flex items-center gap-4 p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
       {/* Platform icon */}
-      <div
-        className={`flex-shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${cfg.badgeClass}`}
-      >
+      <div className={`flex-shrink-0 w-9 h-9 rounded-lg flex items-center justify-center ${cfg.badgeClass}`}>
         {cfg.icon}
       </div>
 
       {/* Info */}
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-mono text-neutral-800 dark:text-neutral-200 truncate">
-          {entry.filename}
-        </p>
+        <p className="text-sm font-mono text-neutral-800 dark:text-neutral-200 truncate">{entry.filename}</p>
         <div className="mt-1">
           <StatusBadge status={entry.status} />
         </div>
@@ -415,7 +403,7 @@ function HistorySection() {
   }
 
   const toggleError = (id: string) => {
-    setExpandedErrors((prev) => {
+    setExpandedErrors(prev => {
       const next = new Set(prev)
       if (next.has(id)) {
         next.delete(id)
@@ -446,7 +434,7 @@ function HistorySection() {
       <div className="flex flex-wrap gap-3 items-center">
         <select
           value={sourcePlatformFilter}
-          onChange={(e) => handleSourceChange(e.target.value)}
+          onChange={e => handleSourceChange(e.target.value)}
           className={selectClass}
           aria-label={t('importsPage.hub.filters.sourceAria')}
         >
@@ -462,7 +450,7 @@ function HistorySection() {
 
         <select
           value={importTypeFilter}
-          onChange={(e) => handleTypeChange(e.target.value)}
+          onChange={e => handleTypeChange(e.target.value)}
           className={selectClass}
           aria-label={t('importsPage.hub.filters.typeAria')}
         >
@@ -482,7 +470,7 @@ function HistorySection() {
 
         <select
           value={statusFilter}
-          onChange={(e) => handleStatusChange(e.target.value)}
+          onChange={e => handleStatusChange(e.target.value)}
           className={selectClass}
           aria-label={t('importsPage.hub.filters.statusAria')}
         >
@@ -499,20 +487,15 @@ function HistorySection() {
       {/* Table */}
       {isLoading && entries.length === 0 ? (
         <div className="space-y-2">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <div
-              key={i}
-              className="h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 animate-pulse"
-            />
+          {[0, 1, 2, 3, 4].map(i => (
+            <div key={i} className="h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
           ))}
         </div>
       ) : entries.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-neutral-400 dark:text-neutral-500">
           <ArrowDownToLine className="w-10 h-10 mb-3 opacity-30" />
           <p className="text-base font-medium">{t('importsPage.hub.emptyHistoryTitle')}</p>
-          <p className="text-sm mt-1 opacity-75">
-            {t('importsPage.hub.emptyHistoryDescription')}
-          </p>
+          <p className="text-sm mt-1 opacity-75">{t('importsPage.hub.emptyHistoryDescription')}</p>
         </div>
       ) : (
         <>
@@ -541,7 +524,7 @@ function HistorySection() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
-                {entries.map((entry) => (
+                {entries.map(entry => (
                   <HistoryRow
                     key={entry.id}
                     entry={entry}
@@ -555,9 +538,7 @@ function HistorySection() {
 
           {/* Pagination */}
           <div className="flex items-center justify-between text-sm text-neutral-500 dark:text-neutral-400">
-            <span>
-              {t('importsPage.hub.pagination', { start: pageStart, end: pageEnd, total })}
-            </span>
+            <span>{t('importsPage.hub.pagination', { start: pageStart, end: pageEnd, total })}</span>
             <div className="flex gap-2">
               <button
                 disabled={offset === 0}
@@ -624,11 +605,7 @@ function HistoryRow({ entry, isExpanded, onToggleExpand }: HistoryRowProps) {
                 aria-label={isExpanded ? t('importsPage.hub.hideError') : t('importsPage.hub.showError')}
                 className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer transition-colors"
               >
-                {isExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
             )}
           </div>
@@ -707,12 +684,8 @@ export default function ImportsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('importsPage.hub.title')}
-        </h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('importsPage.hub.description')}
-        </p>
+        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('importsPage.hub.title')}</h1>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('importsPage.hub.description')}</p>
       </div>
 
       <div
@@ -796,10 +769,7 @@ function ImportStartSection({
             {t('importsPage.hub.fileImportDescription')}
           </p>
         </div>
-        <ImportUploadPanel
-          onGoToQueue={onGoToReview}
-          onNavigate={onNavigate}
-        />
+        <ImportUploadPanel onGoToQueue={onGoToReview} onNavigate={onNavigate} />
       </section>
 
       <section className="space-y-3">
@@ -843,10 +813,7 @@ function ImportStartSection({
             </h2>
           </div>
           {IMPORT_SOURCES.map(source => (
-            <div
-              key={source}
-              className={activeSource === source ? undefined : 'hidden'}
-            >
+            <div key={source} className={activeSource === source ? undefined : 'hidden'}>
               <ImportSourcePanel source={source} />
             </div>
           ))}

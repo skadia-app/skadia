@@ -51,11 +51,5 @@ export default function PureAggregateRangePicker({ defaultPreset = '90d', onChan
     onChange(newRange)
   }
 
-  return (
-    <RangePresetBar
-      presets={presets}
-      value={activePreset}
-      onChange={handleChange}
-    />
-  )
+  return <RangePresetBar presets={presets} value={activePreset} onChange={handleChange} />
 }

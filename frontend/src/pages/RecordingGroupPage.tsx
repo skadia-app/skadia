@@ -6,7 +6,13 @@ import { createPortal } from 'react-dom'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { fetchRecordingGroup, setGroupPrimary, setGroupSportType, dissolveRecordingGroup, type RecordingGroupSportPayload } from '@/api/recordingGroups'
+import {
+  fetchRecordingGroup,
+  setGroupPrimary,
+  setGroupSportType,
+  dissolveRecordingGroup,
+  type RecordingGroupSportPayload,
+} from '@/api/recordingGroups'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import { SourcesProvider, type SourceInfo } from '@/components/comparison/SourcesContext'
 import MultiTrackMap from '@/components/comparison/MultiTrackMap'
@@ -84,17 +90,12 @@ function SourceCard({
       className={[
         'bg-white dark:bg-neutral-900 rounded-xl p-4 transition-all duration-150 cursor-pointer',
         'hover:shadow-md hover:-translate-y-px',
-        isPrimary
-          ? 'border-2 border-accent-DEFAULT'
-          : 'border border-neutral-200 dark:border-neutral-800',
+        isPrimary ? 'border-2 border-accent-DEFAULT' : 'border border-neutral-200 dark:border-neutral-800',
       ].join(' ')}
     >
       {/* Header row: dot + name + primary badge/button */}
       <div className="flex items-center gap-2 mb-2">
-        <span
-          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-          style={{ backgroundColor: color }}
-        />
+        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
         <Link
           to={`/activities/${activityId}`}
           className="font-semibold text-sm text-neutral-800 dark:text-neutral-100 truncate hover:underline flex-1 min-w-0"
@@ -109,7 +110,10 @@ function SourceCard({
         ) : (
           <button
             className="ml-auto flex-shrink-0 text-xs text-neutral-400 hover:text-accent-DEFAULT border border-neutral-200 hover:border-accent-DEFAULT dark:border-neutral-700 dark:hover:border-accent-DEFAULT rounded px-2 py-0.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={e => { e.preventDefault(); onSetPrimary() }}
+            onClick={e => {
+              e.preventDefault()
+              onSetPrimary()
+            }}
             disabled={isSettingPrimary}
           >
             {t('workshopOperations.recordingGroup.setPrimary')}
@@ -118,9 +122,7 @@ function SourceCard({
       </div>
 
       {/* Details */}
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {parts.join(' · ')}
-      </p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{parts.join(' · ')}</p>
       <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-1">
         {t('workshopOperations.recordingGroup.sportLabel')}{' '}
         <span className="text-neutral-600 dark:text-neutral-300">
@@ -146,7 +148,11 @@ export default function RecordingGroupPage() {
 
   // ── Data loading ──────────────────────────────────────────────────────────
 
-  const { data: group, isLoading: groupLoading, error: groupError } = useQuery({
+  const {
+    data: group,
+    isLoading: groupLoading,
+    error: groupError,
+  } = useQuery({
     queryKey: ['recording-group', groupId],
     queryFn: () => fetchRecordingGroup(groupId!),
     enabled: !!groupId,
@@ -197,12 +203,13 @@ export default function RecordingGroupPage() {
     if (!isFullscreen) return
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = prev }
+    return () => {
+      document.body.style.overflow = prev
+    }
   }, [isFullscreen])
 
   const setPrimaryMutation = useMutation({
-    mutationFn: ({ activityId }: { activityId: string }) =>
-      setGroupPrimary(groupId!, activityId),
+    mutationFn: ({ activityId }: { activityId: string }) => setGroupPrimary(groupId!, activityId),
     onMutate: async ({ activityId }) => {
       setSettingPrimaryId(activityId)
       await queryClient.cancelQueries({ queryKey: ['recording-group', groupId] })
@@ -257,7 +264,9 @@ export default function RecordingGroupPage() {
     if (!group) return []
     const choices = new Map<string, SportConflictChoice>()
     for (const m of group.members) {
-      const suffix = [m.is_electric ? 'e' : '', m.is_indoor ? 'i' : '', m.is_virtual ? 'v' : ''].filter(Boolean).join('')
+      const suffix = [m.is_electric ? 'e' : '', m.is_indoor ? 'i' : '', m.is_virtual ? 'v' : '']
+        .filter(Boolean)
+        .join('')
       const key = `${m.sport_type}:${m.sub_type ?? ''}:${suffix}`
       choices.set(key, {
         key,
@@ -272,18 +281,19 @@ export default function RecordingGroupPage() {
   }, [group])
 
   const hasSportTypeConflict = uniqueSportChoices.length > 1
-  const selectedSportChoiceKey = uniqueSportChoices.find(choice =>
-    choice.sportType === group?.sport_type &&
-    (choice.subType ?? null) === (group?.sub_type ?? null) &&
-    !!choice.isElectric === !!group?.is_electric &&
-    !!choice.isIndoor === !!group?.is_indoor &&
-    !!choice.isVirtual === !!group?.is_virtual
-  )?.key ?? null
+  const selectedSportChoiceKey =
+    uniqueSportChoices.find(
+      choice =>
+        choice.sportType === group?.sport_type &&
+        (choice.subType ?? null) === (group?.sub_type ?? null) &&
+        !!choice.isElectric === !!group?.is_electric &&
+        !!choice.isIndoor === !!group?.is_indoor &&
+        !!choice.isVirtual === !!group?.is_virtual,
+    )?.key ?? null
 
   // ── Header info ───────────────────────────────────────────────────────────
 
-  const primaryMember = group?.members.find(m => m.activity_id === group.primary_activity_id)
-    ?? group?.members[0]
+  const primaryMember = group?.members.find(m => m.activity_id === group.primary_activity_id) ?? group?.members[0]
 
   // ── Loading / Error states ────────────────────────────────────────────────
 
@@ -298,9 +308,7 @@ export default function RecordingGroupPage() {
   if (groupError || !group) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-8">
-        <p className="text-red-600 dark:text-red-400">
-          {t('workshopOperations.recordingGroup.loadFailed')}
-        </p>
+        <p className="text-red-600 dark:text-red-400">{t('workshopOperations.recordingGroup.loadFailed')}</p>
         <Link to="/activities" className="text-accent-DEFAULT text-sm hover:underline mt-2 inline-block">
           {t('workshopOperations.recordingGroup.backToActivities')}
         </Link>
@@ -316,10 +324,7 @@ export default function RecordingGroupPage() {
     <SourcesProvider sources={sources}>
       <div className="max-w-6xl mx-auto px-6 py-8">
         {/* Back link */}
-        <Link
-          to="/activities"
-          className="text-accent-DEFAULT text-sm hover:underline"
-        >
+        <Link to="/activities" className="text-accent-DEFAULT text-sm hover:underline">
           {t('workshopOperations.recordingGroup.activities')}
         </Link>
 
@@ -340,25 +345,29 @@ export default function RecordingGroupPage() {
           <SportConflictBanner
             choices={uniqueSportChoices}
             selectedKey={selectedSportChoiceKey}
-            onSelect={choice => setSportTypeMutation.mutate({
-              sport_type: choice.sportType,
-              sub_type: choice.subType ?? null,
-              is_electric: !!choice.isElectric,
-              is_indoor: !!choice.isIndoor,
-              is_virtual: !!choice.isVirtual,
-            })}
+            onSelect={choice =>
+              setSportTypeMutation.mutate({
+                sport_type: choice.sportType,
+                sub_type: choice.subType ?? null,
+                is_electric: !!choice.isElectric,
+                is_indoor: !!choice.isIndoor,
+                is_virtual: !!choice.isVirtual,
+              })
+            }
             isSaving={setSportTypeMutation.isPending}
           />
         )}
 
         {/* Source cards grid */}
-        <div className={`grid gap-4 mb-6 ${
-          memberCount <= 2
-            ? 'grid-cols-1 sm:grid-cols-2'
-            : memberCount <= 3
-              ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-              : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-        }`}>
+        <div
+          className={`grid gap-4 mb-6 ${
+            memberCount <= 2
+              ? 'grid-cols-1 sm:grid-cols-2'
+              : memberCount <= 3
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+          }`}
+        >
           {group.members.map((member, i) => {
             return (
               <SourceCard
@@ -366,7 +375,12 @@ export default function RecordingGroupPage() {
                 activityId={member.activity_id}
                 color={getSourceColor(i)}
                 isPrimary={member.activity_id === group.primary_activity_id}
-                deviceName={member.recording_device_name ?? member.source_device ?? member.source ?? t('workshopOperations.recordingGroup.sourceNumber', { number: i + 1 })}
+                deviceName={
+                  member.recording_device_name ??
+                  member.source_device ??
+                  member.source ??
+                  t('workshopOperations.recordingGroup.sourceNumber', { number: i + 1 })
+                }
                 fileFormat={member.original_file_format}
                 fieldCount={member.field_richness}
                 distanceM={member.distance_m}
@@ -387,10 +401,7 @@ export default function RecordingGroupPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 items-stretch">
           {/* Map — stretches to full grid row height */}
           <div className="h-full min-h-[288px]">
-            <MultiTrackMap
-              height="100%"
-              showHeatmap={false}
-            />
+            <MultiTrackMap height="100%" showHeatmap={false} />
           </div>
 
           {/* Stream chart — same height as map, maximize button in header */}
@@ -404,7 +415,12 @@ export default function RecordingGroupPage() {
                   title={t('workshopOperations.recordingGroup.maximizeTitle')}
                   className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100 border border-neutral-200 dark:border-neutral-700 hover:border-neutral-400 dark:hover:border-neutral-500 rounded px-2.5 py-1 transition-colors cursor-pointer"
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    className="w-3.5 h-3.5"
+                  >
                     <path d="M13.28 7.78l3.22-3.22v2.69a.75.75 0 001.5 0v-4.5a.75.75 0 00-.75-.75h-4.5a.75.75 0 000 1.5h2.69l-3.22 3.22a.75.75 0 001.06 1.06zM2 17.25v-4.5a.75.75 0 011.5 0v2.69l3.22-3.22a.75.75 0 011.06 1.06L4.56 16.5h2.69a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z" />
                   </svg>
                   {t('workshopOperations.recordingGroup.maximize')}
@@ -415,33 +431,30 @@ export default function RecordingGroupPage() {
         </div>
 
         {/* Fullscreen overlay — map on top, chart at bottom */}
-        {isFullscreen && createPortal(
-          <div className="fixed inset-0 z-50 flex flex-col bg-black">
-            {/* Map fills top */}
-            <div className="relative flex-1 min-h-0">
-              <MultiTrackMap
-                height="100%"
-                className="!rounded-none !border-0"
-                showHeatmap={false}
-              />
-              {/* Close button floating over map */}
-              <button
-                onClick={closeFullscreen}
-                title={t('workshopOperations.recordingGroup.closeEsc')}
-                className="absolute top-3 right-14 z-10 flex items-center justify-center w-9 h-9 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm text-neutral-700 dark:text-neutral-200 shadow-md hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
-              >
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
-                  <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                </svg>
-              </button>
-            </div>
-            {/* Chart strip at bottom */}
-            <div className="flex-none bg-white/90 dark:bg-neutral-900/90 backdrop-blur-sm border-t border-neutral-200/50 dark:border-neutral-700/50">
-              <StreamChartContainer chartHeight={200} />
-            </div>
-          </div>,
-          document.body
-        )}
+        {isFullscreen &&
+          createPortal(
+            <div className="fixed inset-0 z-50 flex flex-col bg-black">
+              {/* Map fills top */}
+              <div className="relative flex-1 min-h-0">
+                <MultiTrackMap height="100%" className="!rounded-none !border-0" showHeatmap={false} />
+                {/* Close button floating over map */}
+                <button
+                  onClick={closeFullscreen}
+                  title={t('workshopOperations.recordingGroup.closeEsc')}
+                  className="absolute top-3 right-14 z-10 flex items-center justify-center w-9 h-9 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm text-neutral-700 dark:text-neutral-200 shadow-md hover:bg-white dark:hover:bg-neutral-700 transition-colors cursor-pointer"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5">
+                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+                  </svg>
+                </button>
+              </div>
+              {/* Chart strip at bottom */}
+              <div className="flex-none bg-white/90 dark:bg-neutral-900/90 backdrop-blur-sm border-t border-neutral-200/50 dark:border-neutral-700/50">
+                <StreamChartContainer chartHeight={200} />
+              </div>
+            </div>,
+            document.body,
+          )}
 
         {/* Summary table */}
         <div className="mb-8">
@@ -461,13 +474,20 @@ export default function RecordingGroupPage() {
           {/* Dissolve group button (right, red outline + inline confirm) */}
           {dissolveConfirm ? (
             <div className="flex items-center gap-2">
-              <span className="text-sm text-neutral-600 dark:text-neutral-400">{t('workshopOperations.recordingGroup.confirmDissolve')}</span>
+              <span className="text-sm text-neutral-600 dark:text-neutral-400">
+                {t('workshopOperations.recordingGroup.confirmDissolve')}
+              </span>
               <button
-                onClick={() => { dissolveMutation.mutate(); setDissolveConfirm(false) }}
+                onClick={() => {
+                  dissolveMutation.mutate()
+                  setDissolveConfirm(false)
+                }}
                 disabled={dissolveMutation.isPending}
                 className="px-3 py-1.5 rounded-lg text-sm font-medium bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
               >
-                {dissolveMutation.isPending ? t('workshopOperations.recordingGroup.dissolving') : t('workshopOperations.recordingGroup.confirmDissolveYes')}
+                {dissolveMutation.isPending
+                  ? t('workshopOperations.recordingGroup.dissolving')
+                  : t('workshopOperations.recordingGroup.confirmDissolveYes')}
               </button>
               <button
                 onClick={() => setDissolveConfirm(false)}

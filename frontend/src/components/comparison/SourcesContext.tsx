@@ -1,15 +1,7 @@
 // Context for rarely-changing comparison source data: identities, labels, colors,
 // activity metadata, stream arrays, and per-source visibility toggles.
 
-import {
-  createContext,
-  useContext,
-  useState,
-  useEffect,
-  useMemo,
-  useCallback,
-  type ReactNode,
-} from 'react'
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, type ReactNode } from 'react'
 import type { Activity, StreamPoint } from '@/api/types'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -60,7 +52,7 @@ interface SourcesProviderProps {
 
 export function SourcesProvider({ sources, children }: SourcesProviderProps) {
   const [visibility, setVisibility] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(sources.map(s => [s.id, true]))
+    Object.fromEntries(sources.map(s => [s.id, true])),
   )
   const [xMode, setXMode] = useState<XMode>('time')
 
@@ -81,30 +73,25 @@ export function SourcesProvider({ sources, children }: SourcesProviderProps) {
     setVisibility(prev => ({ ...prev, [id]: !prev[id] }))
   }, [])
 
-  const visibleSources = useMemo(
-    () => sources.filter(s => visibility[s.id] !== false),
-    [sources, visibility]
-  )
+  const visibleSources = useMemo(() => sources.filter(s => visibility[s.id] !== false), [sources, visibility])
 
   const globalStartMs = useMemo(() => {
     if (sources.length === 0) return 0
-    const earliest = Math.min(...sources.map(s => {
-      if (!s.streams?.length) return Infinity
-      return new Date(s.streams[0].time).getTime()
-    }))
+    const earliest = Math.min(
+      ...sources.map(s => {
+        if (!s.streams?.length) return Infinity
+        return new Date(s.streams[0].time).getTime()
+      }),
+    )
     return isFinite(earliest) ? earliest : 0
   }, [sources])
 
   const value = useMemo<SourcesContextValue>(
     () => ({ sources, visibility, toggleVisibility, xMode, setXMode, visibleSources, globalStartMs }),
-    [sources, visibility, toggleVisibility, xMode, visibleSources, globalStartMs]
+    [sources, visibility, toggleVisibility, xMode, visibleSources, globalStartMs],
   )
 
-  return (
-    <SourcesContext.Provider value={value}>
-      {children}
-    </SourcesContext.Provider>
-  )
+  return <SourcesContext.Provider value={value}>{children}</SourcesContext.Provider>
 }
 
 // ── Hook ──────────────────────────────────────────────────────────────────────

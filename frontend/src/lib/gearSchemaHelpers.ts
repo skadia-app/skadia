@@ -33,7 +33,7 @@ function gearTypeAncestors(schema: GearSchema, typeKey: string): GearType[] {
   const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
   const path: GearType[] = []
   const seen = new Set<string>()
-  for (let current = typeKey; current && !seen.has(current);) {
+  for (let current = typeKey; current && !seen.has(current); ) {
     seen.add(current)
     const item = byKey.get(current)
     if (!item) break
@@ -82,7 +82,7 @@ export function gearTypeAppliesToTarget(schema: GearSchema, sourceTypeKey: strin
   if (sourceTypeKey === targetTypeKey) return true
   const byKey = new Map(schema.gearTypes.map(gt => [gt.key, gt]))
   const seen = new Set<string>()
-  for (let current = targetTypeKey; current && !seen.has(current);) {
+  for (let current = targetTypeKey; current && !seen.has(current); ) {
     seen.add(current)
     const item = byKey.get(current)
     if (!item?.parentKey) return false
@@ -116,7 +116,11 @@ function hasManualChild(schema: GearSchema, typeKey: string): boolean {
   return schema.gearTypes.some(gt => gt.parentKey === typeKey)
 }
 
-export function gearTypeOptionsForScope(schema: GearSchema, scope: GearCategoryScope, language?: SupportedLanguage): GearTypeOption[] {
+export function gearTypeOptionsForScope(
+  schema: GearSchema,
+  scope: GearCategoryScope,
+  language?: SupportedLanguage,
+): GearTypeOption[] {
   return schema.gearTypes
     .filter(gt => gearTypeMatchesScope(gt.key, scope, schema))
     .filter(gt => gt.defaultAssignmentRoleKey !== 'consumable')
@@ -173,28 +177,28 @@ function predicates(...sportTypes: string[]): GearDefaultSportPredicate[] {
 // 'backcountry_skiing' and 'cross_country_skiing' are intentionally omitted here to keep
 // defaults simple; users can add them manually.
 const HELMET_MAP: SubcategoryMap = {
-  road_bike:    predicates('cycling'),
-  mtb:          predicates('cycling'),
+  road_bike: predicates('cycling'),
+  mtb: predicates('cycling'),
   full_face_dh: predicates('cycling'),
-  ski:          predicates('alpine_skiing', 'snowboarding'),
-  climb:        predicates('rock_climbing'),
-  equestrian:   predicates('horseback_riding'),
+  ski: predicates('alpine_skiing', 'snowboarding'),
+  climb: predicates('rock_climbing'),
+  equestrian: predicates('horseback_riding'),
 }
 
 const GOGGLES_MAP: SubcategoryMap = {
-  ski:  predicates('alpine_skiing', 'snowboarding'),
+  ski: predicates('alpine_skiing', 'snowboarding'),
   swim: predicates('swimming'),
-  dh:   predicates('cycling'),
-  mx:   predicates('motorcycling'),
+  dh: predicates('cycling'),
+  mx: predicates('motorcycling'),
   // 'sun' intentionally omitted — general-purpose, no specific sport
 }
 
 const APPAREL_MAP: SubcategoryMap = {
-  cycling:  predicates('cycling'),
-  running:  predicates('running'),
-  hiking:   predicates('hiking'),
+  cycling: predicates('cycling'),
+  running: predicates('running'),
+  hiking: predicates('hiking'),
   // mirrors HELMET_MAP/GOGGLES_MAP: ski apparel covers alpine_skiing and snowboarding
-  ski:      predicates('alpine_skiing', 'snowboarding'),
+  ski: predicates('alpine_skiing', 'snowboarding'),
   climbing: predicates('rock_climbing'),
   swimming: predicates('swimming'),
   // 'general' intentionally omitted — no specific sport

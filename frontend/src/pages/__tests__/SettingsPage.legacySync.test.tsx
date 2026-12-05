@@ -56,10 +56,9 @@ describe('SettingsPage — AutomatischeAnalysenSection legacy-sync', () => {
   it('does not fire a second time on re-render with new settings object (useRef guard)', () => {
     const mutate = vi.fn()
     const initialSettings: Settings = { enable_surface_detection: true, enable_difficulty_scales: false }
-    const { rerender } = renderHook(
-      ({ s }: { s: Settings }) => useLegacySync(s, mutate),
-      { initialProps: { s: initialSettings } },
-    )
+    const { rerender } = renderHook(({ s }: { s: Settings }) => useLegacySync(s, mutate), {
+      initialProps: { s: initialSettings },
+    })
     expect(mutate).toHaveBeenCalledTimes(1)
     // Re-render with a new (but still asymmetric) settings object
     act(() => {

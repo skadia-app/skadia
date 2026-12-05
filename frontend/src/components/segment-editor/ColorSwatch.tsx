@@ -11,12 +11,6 @@ export function ColorSwatch({ color, size = 24 }: ColorSwatchProps) {
     red: 'bg-red-500',
     black: 'bg-neutral-600',
   }[color]
-  
-  return (
-    <span
-      className={`inline-block rounded ${bg}`}
-      style={{ width: size, height: size }}
-      aria-hidden="true"
-    />
-  )
+
+  return <span className={`inline-block rounded ${bg}`} style={{ width: size, height: size }} aria-hidden="true" />
 }

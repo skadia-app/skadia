@@ -125,11 +125,12 @@ describe('useYearProgression', () => {
   it('F013: progress mode injects metric into fetch params even when absent from queryParams', async () => {
     const wrapper = makeWrapper()
     renderHook(
-      () => useYearProgression({
-        mode: 'progress',
-        metric: 'elevation_gain_m',
-        queryParams: 'sport_type=cycling',
-      }),
+      () =>
+        useYearProgression({
+          mode: 'progress',
+          metric: 'elevation_gain_m',
+          queryParams: 'sport_type=cycling',
+        }),
       { wrapper },
     )
 

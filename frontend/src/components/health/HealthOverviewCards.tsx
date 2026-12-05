@@ -13,7 +13,12 @@ function formatSleepDuration(seconds: number): string {
   return `${h}:${m.toString().padStart(2, '0')}`
 }
 
-function totalSleepSeconds(sleep: { deep_seconds: number | null; light_seconds: number | null; rem_seconds: number | null; awake_seconds: number | null }): number {
+function totalSleepSeconds(sleep: {
+  deep_seconds: number | null
+  light_seconds: number | null
+  rem_seconds: number | null
+  awake_seconds: number | null
+}): number {
   return (sleep.deep_seconds ?? 0) + (sleep.light_seconds ?? 0) + (sleep.rem_seconds ?? 0)
 }
 
@@ -45,9 +50,8 @@ export default function HealthOverviewCards({ data }: Props) {
   // Steps
   const steps = daily_summary?.total_steps
   const stepGoal = daily_summary?.step_goal
-  const stepProgress = steps != null && stepGoal != null && stepGoal > 0
-    ? Math.min(100, (steps / stepGoal) * 100)
-    : null
+  const stepProgress =
+    steps != null && stepGoal != null && stepGoal > 0 ? Math.min(100, (steps / stepGoal) * 100) : null
 
   // Sleep
   const sleepTotal = sleep ? totalSleepSeconds(sleep) : null
@@ -73,7 +77,9 @@ export default function HealthOverviewCards({ data }: Props) {
           {steps != null ? steps.toLocaleString(i18n.language) : '—'}
         </div>
         {stepGoal != null && (
-          <div className="text-xs text-neutral-400 mt-0.5">{t('healthOverview.goal', { value: stepGoal.toLocaleString(i18n.language) })}</div>
+          <div className="text-xs text-neutral-400 mt-0.5">
+            {t('healthOverview.goal', { value: stepGoal.toLocaleString(i18n.language) })}
+          </div>
         )}
         {stepProgress != null && (
           <div className="mt-2 h-1.5 w-full rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
@@ -102,12 +108,8 @@ export default function HealthOverviewCards({ data }: Props) {
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {rmssd != null ? `${Math.round(rmssd)} ms` : '—'}
         </div>
-        {hrv?.time_of_day && (
-          <div className="text-xs text-neutral-400 mt-0.5">RMSSD · {hrv.time_of_day}</div>
-        )}
-        {rmssd == null && (
-          <div className="text-xs text-neutral-400 mt-0.5">{t('healthOverview.noMeasurement')}</div>
-        )}
+        {hrv?.time_of_day && <div className="text-xs text-neutral-400 mt-0.5">RMSSD · {hrv.time_of_day}</div>}
+        {rmssd == null && <div className="text-xs text-neutral-400 mt-0.5">{t('healthOverview.noMeasurement')}</div>}
       </div>
 
       {/* Weight */}
@@ -116,15 +118,17 @@ export default function HealthOverviewCards({ data }: Props) {
         <div className="text-xl font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
           {weightKg != null ? formatWeight(weightKg, unitOptions) : '—'}
         </div>
-        {bmi != null && (
-          <div className="text-xs text-neutral-400 mt-0.5">BMI: {bmi.toFixed(1)}</div>
-        )}
+        {bmi != null && <div className="text-xs text-neutral-400 mt-0.5">BMI: {bmi.toFixed(1)}</div>}
       </div>
 
       {/* Readiness */}
-      <div className={`rounded-lg border p-3 ${readinessScore != null ? readinessBg(readinessScore) : 'border-neutral-200 dark:border-neutral-800'}`}>
+      <div
+        className={`rounded-lg border p-3 ${readinessScore != null ? readinessBg(readinessScore) : 'border-neutral-200 dark:border-neutral-800'}`}
+      >
         <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('healthOverview.readiness')}</div>
-        <div className={`text-xl font-semibold tabular-nums ${readinessScore != null ? readinessColor(readinessScore) : 'text-neutral-900 dark:text-neutral-100'}`}>
+        <div
+          className={`text-xl font-semibold tabular-nums ${readinessScore != null ? readinessColor(readinessScore) : 'text-neutral-900 dark:text-neutral-100'}`}
+        >
           {readinessScore != null ? readinessScore : '—'}
         </div>
         {readinessLevel != null && (

@@ -41,9 +41,12 @@ type ChartType = 'bar' | 'line'
 
 function getMetricField(metric: VolumeMetric): 'distance_m' | 'moving_time_s' | 'tss' {
   switch (metric) {
-    case 'distance': return 'distance_m'
-    case 'duration': return 'moving_time_s'
-    case 'tss': return 'tss'
+    case 'distance':
+      return 'distance_m'
+    case 'duration':
+      return 'moving_time_s'
+    case 'tss':
+      return 'tss'
   }
 }
 
@@ -106,38 +109,49 @@ export default function TrainingVolumeChart() {
         const color = sportChartColor(sport)
         if (chartType === 'line') {
           return {
-            name: label, type: 'line' as const, data: values, showSymbol: false,
-            lineStyle: { width: 2, color }, itemStyle: { color },
-            emphasis: { focus: 'series' as const }, connectNulls: false,
+            name: label,
+            type: 'line' as const,
+            data: values,
+            showSymbol: false,
+            lineStyle: { width: 2, color },
+            itemStyle: { color },
+            emphasis: { focus: 'series' as const },
+            connectNulls: false,
           }
         }
         return {
-          name: label, type: 'bar' as const, stack: 'volume', data: values,
-          itemStyle: { color }, emphasis: { focus: 'series' as const },
+          name: label,
+          type: 'bar' as const,
+          stack: 'volume',
+          data: values,
+          itemStyle: { color },
+          emphasis: { focus: 'series' as const },
         }
       })
 
-      const metricDisplay: MetricDisplay = volumeMetric === 'distance'
-        ? {
-            displayValue: raw => distanceToDisplayValue(raw, unitFormatters.options.units),
-            formatLabel: unitFormatters.formatDistance,
-          }
-        : volumeMetric === 'duration'
+      const metricDisplay: MetricDisplay =
+        volumeMetric === 'distance'
           ? {
-              displayValue: raw => raw / 3600,
-              formatLabel: raw => `${formatDisplayNumber(raw / 3600, unitFormatters.options.locale, 1)} h`,
+              displayValue: raw => distanceToDisplayValue(raw, unitFormatters.options.units),
+              formatLabel: unitFormatters.formatDistance,
             }
-          : {
-              displayValue: raw => raw,
-              formatLabel: raw => `${formatDisplayNumber(raw, unitFormatters.options.locale, 0)} TSS`,
-            }
+          : volumeMetric === 'duration'
+            ? {
+                displayValue: raw => raw / 3600,
+                formatLabel: raw => `${formatDisplayNumber(raw / 3600, unitFormatters.options.locale, 1)} h`,
+              }
+            : {
+                displayValue: raw => raw,
+                formatLabel: raw => `${formatDisplayNumber(raw, unitFormatters.options.locale, 0)} TSS`,
+              }
 
       return {
         backgroundColor: 'transparent',
         grid: { left: 52, right: 20, top: 36, bottom: 50 },
         brush: lineXBrush,
         toolbox: {
-          right: 8, top: 2,
+          right: 8,
+          top: 2,
           feature: {
             brush: lineXBrushToolboxFeature(t),
             restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
@@ -146,7 +160,13 @@ export default function TrainingVolumeChart() {
           iconStyle: { borderColor: '#6b7280' },
           emphasis: { iconStyle: { borderColor: '#d1d5db' } },
         },
-        legend: { data: sports.map(s => sportLabel(s)), top: 4, textStyle: { fontSize: 10, color: '#9ca3af' }, itemWidth: 12, itemHeight: 8 },
+        legend: {
+          data: sports.map(s => sportLabel(s)),
+          top: 4,
+          textStyle: { fontSize: 10, color: '#9ca3af' },
+          itemWidth: 12,
+          itemHeight: 8,
+        },
         tooltip: {
           trigger: 'axis',
           axisPointer: { type: 'cross' },
@@ -155,7 +175,12 @@ export default function TrainingVolumeChart() {
           borderColor: '#374151',
           textStyle: { color: '#f3f4f6', fontSize: 12 },
           formatter: (params: unknown) => {
-            const items = params as Array<{ seriesName: string; value: number | null; axisValueLabel: string; color: string }>
+            const items = params as Array<{
+              seriesName: string
+              value: number | null
+              axisValueLabel: string
+              color: string
+            }>
             if (!Array.isArray(items) || items.length === 0) return ''
             let html = `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>`
             let total = 0
@@ -175,14 +200,16 @@ export default function TrainingVolumeChart() {
           },
         },
         xAxis: {
-          type: 'category', data: periods,
+          type: 'category',
+          data: periods,
           axisLabel: { fontSize: 10, color: '#6b7280', rotate: periods.length > 12 ? 30 : 0 },
           axisLine: { lineStyle: { color: '#374151' } },
         },
         yAxis: {
           type: 'value',
           axisLabel: {
-            fontSize: 10, color: '#6b7280',
+            fontSize: 10,
+            color: '#6b7280',
             formatter: (v: number) => {
               const converted = metricDisplay.displayValue(v)
               return converted >= 1000 ? `${(converted / 1000).toFixed(0)}k` : converted.toFixed(0)
@@ -195,7 +222,7 @@ export default function TrainingVolumeChart() {
       }
     },
     [data, volumeMetric, chartType, unitFormatters, t],
-    (chart) => {
+    chart => {
       const periodCount = new Set((data ?? []).map(point => point.period)).size
       return bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue: Math.max(0, periodCount - 1) })
     },
@@ -221,17 +248,21 @@ export default function TrainingVolumeChart() {
           <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
             <button
               onClick={() => setGranularity('week')}
-              className={granularity === 'week'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                granularity === 'week'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.units.week', { count: 1 })}
             </button>
             <button
               onClick={() => setGranularity('month')}
-              className={granularity === 'month'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                granularity === 'month'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.units.month', { count: 1 })}
             </button>
@@ -240,25 +271,31 @@ export default function TrainingVolumeChart() {
           <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
             <button
               onClick={() => setVolumeMetric('distance')}
-              className={volumeMetric === 'distance'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                volumeMetric === 'distance'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.metrics.distance')} ({distanceInputUnit(unitFormatters.options.units)})
             </button>
             <button
               onClick={() => setVolumeMetric('duration')}
-              className={volumeMetric === 'duration'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                volumeMetric === 'duration'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.metrics.duration')}
             </button>
             <button
               onClick={() => setVolumeMetric('tss')}
-              className={volumeMetric === 'tss'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                volumeMetric === 'tss'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.metrics.tss')}
             </button>
@@ -268,18 +305,22 @@ export default function TrainingVolumeChart() {
             <button
               onClick={() => setChartType('bar')}
               title={t('analyticsTrainingStats.chartView.barChart')}
-              className={chartType === 'bar'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartType === 'bar'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.bar')}
             </button>
             <button
               onClick={() => setChartType('line')}
               title={t('analyticsTrainingStats.chartView.lineChart')}
-              className={chartType === 'line'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartType === 'line'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.line')}
             </button>
@@ -312,10 +353,7 @@ export default function TrainingVolumeChart() {
               </span>
             </div>
           )}
-          <div
-            ref={containerRef}
-            className={cn('w-full h-full', { invisible: !showChart })}
-          />
+          <div ref={containerRef} className={cn('w-full h-full', { invisible: !showChart })} />
         </div>
       </div>
 

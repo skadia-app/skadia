@@ -9,12 +9,7 @@ import { WEATHER_DISPLAY_FIELD_OPTIONS } from '@/api/types'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import {
-  elevationFromDisplayValue,
-  elevationInputUnit,
-  elevationToDisplayValue,
-  type UnitSystem,
-} from '@/lib/units'
+import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue, type UnitSystem } from '@/lib/units'
 
 function roundWeatherThresholdValue(value: number): number {
   return Number(value.toFixed(3))
@@ -51,28 +46,45 @@ export function WeatherSettings() {
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  useEffect(() => () => {
-    if (timerRef.current) clearTimeout(timerRef.current)
-  }, [])
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    },
+    [],
+  )
 
   const mutation = useMutation({
     mutationFn: updateWeatherSettings,
-    onSuccess: (data) => {
+    onSuccess: data => {
       queryClient.setQueryData(['weatherSettings'], data)
       setLocalPrefs(null)
     },
     onError: () => {
-      addToast({ type: 'error', title: t('settings.weather.toasts.errorTitle'), message: t('settings.weather.toasts.saveFailed'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.weather.toasts.errorTitle'),
+        message: t('settings.weather.toasts.saveFailed'),
+        duration: 0,
+      })
     },
   })
 
   const backfillMutation = useMutation({
     mutationFn: () => apiClient<void>('/admin/backfill-weather', { method: 'POST' }),
     onSuccess: () => {
-      addToast({ type: 'success', title: t('settings.weather.toasts.backfillStarted'), message: t('settings.weather.toasts.runsInBackground') })
+      addToast({
+        type: 'success',
+        title: t('settings.weather.toasts.backfillStarted'),
+        message: t('settings.weather.toasts.runsInBackground'),
+      })
     },
     onError: () => {
-      addToast({ type: 'error', title: t('settings.weather.toasts.errorTitle'), message: t('settings.weather.toasts.backfillFailed'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('settings.weather.toasts.errorTitle'),
+        message: t('settings.weather.toasts.backfillFailed'),
+        duration: 0,
+      })
     },
   })
 
@@ -100,10 +112,11 @@ export function WeatherSettings() {
       description={t('settings.weather.description')}
       className="space-y-6"
     >
-
       {/* Section 1: reading count */}
       <div className="space-y-2">
-        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settings.weather.readingMode.title')}</div>
+        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+          {t('settings.weather.readingMode.title')}
+        </div>
         <div className="space-y-2">
           {[
             {
@@ -133,9 +146,7 @@ export function WeatherSettings() {
               />
               <span className="text-sm text-neutral-800 dark:text-neutral-200">
                 {label}
-                {hint && (
-                  <span className="text-neutral-500 dark:text-neutral-400 ml-1 text-xs">({hint})</span>
-                )}
+                {hint && <span className="text-neutral-500 dark:text-neutral-400 ml-1 text-xs">({hint})</span>}
               </span>
             </label>
           ))}
@@ -145,7 +156,9 @@ export function WeatherSettings() {
       {/* Section 2: thresholds (only for auto or always_two) */}
       {localPrefs.reading_mode !== 'always_one' && (
         <div className="space-y-4">
-          <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settings.weather.thresholds.title')}</div>
+          <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            {t('settings.weather.thresholds.title')}
+          </div>
 
           <div className="space-y-1">
             <label htmlFor="mountain-threshold" className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -159,7 +172,7 @@ export function WeatherSettings() {
                 max={elevationDisplayValue(3000, unitOptions.units)}
                 step={elevationDisplayValue(50, unitOptions.units)}
                 value={elevationDisplayValue(localPrefs.mountain_threshold_m, unitOptions.units)}
-                onChange={(e) => {
+                onChange={e => {
                   const storedValue = elevationStoredValue(e.target.value, unitOptions.units)
                   if (storedValue != null) update({ mountain_threshold_m: storedValue })
                 }}
@@ -184,10 +197,12 @@ export function WeatherSettings() {
                 max={480}
                 step={30}
                 value={Math.round(localPrefs.long_duration_s / 60)}
-                onChange={(e) => update({ long_duration_s: Number(e.target.value) * 60 })}
+                onChange={e => update({ long_duration_s: Number(e.target.value) * 60 })}
                 className="w-24 rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 px-2 py-1 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT"
               />
-              <span className="text-sm text-neutral-500 dark:text-neutral-400">{t('settings.weather.thresholds.durationUnit')}</span>
+              <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                {t('settings.weather.thresholds.durationUnit')}
+              </span>
             </div>
             <p className="text-xs text-neutral-400 dark:text-neutral-500">
               {t('settings.weather.thresholds.durationHint')}
@@ -198,9 +213,11 @@ export function WeatherSettings() {
 
       {/* Section 3: Angezeigte Felder */}
       <div className="space-y-2">
-        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{t('settings.weather.displayFields.title')}</div>
+        <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+          {t('settings.weather.displayFields.title')}
+        </div>
         <div className="grid grid-cols-2 gap-2">
-          {WEATHER_DISPLAY_FIELD_OPTIONS.map((opt) => {
+          {WEATHER_DISPLAY_FIELD_OPTIONS.map(opt => {
             const checked = localPrefs.display_fields.includes(opt.key)
             const isLast = localPrefs.display_fields.length === 1 && checked
             return (
@@ -209,15 +226,17 @@ export function WeatherSettings() {
                   type="checkbox"
                   checked={checked}
                   disabled={isLast}
-                  onChange={(e) => {
+                  onChange={e => {
                     const next = e.target.checked
                       ? [...localPrefs.display_fields, opt.key]
-                      : localPrefs.display_fields.filter((f) => f !== opt.key)
+                      : localPrefs.display_fields.filter(f => f !== opt.key)
                     if (next.length > 0) update({ display_fields: next })
                   }}
                   className="accent-accent-DEFAULT disabled:opacity-40 disabled:cursor-not-allowed"
                 />
-                <span className="text-sm text-neutral-800 dark:text-neutral-200">{t(`settings.weather.displayFields.options.${opt.key}`)}</span>
+                <span className="text-sm text-neutral-800 dark:text-neutral-200">
+                  {t(`settings.weather.displayFields.options.${opt.key}`)}
+                </span>
               </label>
             )
           })}
@@ -230,9 +249,7 @@ export function WeatherSettings() {
           <h4 className="text-sm font-medium text-neutral-900 dark:text-white">
             {t('settings.weather.autoTags.title')}
           </h4>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('settings.weather.autoTags.description')}
-          </p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('settings.weather.autoTags.description')}</p>
         </div>
         <Toggle
           checked={localPrefs?.auto_tags ?? true}

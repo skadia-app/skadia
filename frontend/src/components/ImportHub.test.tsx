@@ -97,8 +97,16 @@ describe('ImportHub', () => {
 
   it('uses strict extensions on desktop and omits accept on iOS/iPadOS so activity files are not greyed out', () => {
     const desktopNav = { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', maxTouchPoints: 0 }
-    const iphoneNav = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 }
-    const ipadDesktopModeNav = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }
+    const iphoneNav = {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    }
+    const ipadDesktopModeNav = {
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+      platform: 'MacIntel',
+      maxTouchPoints: 5,
+    }
 
     expect(isIOSPlatform(desktopNav)).toBe(false)
     expect(isIOSPlatform(iphoneNav)).toBe(true)

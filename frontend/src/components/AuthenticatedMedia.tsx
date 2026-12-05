@@ -45,7 +45,7 @@ export default function AuthenticatedMedia({ photo, className, objectFit = 'cont
   }, [posterBlob])
 
   // ── Main media blob URL (image or video) ────────────────────────────────────
-  const mediaSrc = isVideo ? photo.full_url : (photo.preview_url || photo.full_url)
+  const mediaSrc = isVideo ? photo.full_url : photo.preview_url || photo.full_url
 
   const [objectUrl, setObjectUrl] = useState<string>('')
   const { data: mediaBlob } = useQuery({

@@ -10,21 +10,19 @@ import {
   MAX_DISPLAYED,
   MIN_SHOWN,
 } from '@/lib/surfaceConstants'
-import {
-  computeSubSegmentDistances,
-  aggregateByField,
-  type RouteSubSegment,
-} from '@/lib/routeSurfaceAggregation'
+import { computeSubSegmentDistances, aggregateByField, type RouteSubSegment } from '@/lib/routeSurfaceAggregation'
 import type { RouteSegment } from '@/api/routes'
 import type { DescriptorKey } from '@/lib/descriptorFilter'
 
 interface Props {
   segments: RouteSegment[]
-  onHighlight?: (type:
-    | { kind: 'highway'; key: string }
-    | { kind: 'surface'; key: string }
-    | { kind: 'descriptor'; descriptorKey: DescriptorKey }
-    | null) => void
+  onHighlight?: (
+    type:
+      | { kind: 'highway'; key: string }
+      | { kind: 'surface'; key: string }
+      | { kind: 'descriptor'; descriptorKey: DescriptorKey }
+      | null,
+  ) => void
   /** Controlled pin state — managed by parent (e.g. useStickyHighlight). */
   pinnedType?: { kind: 'highway' | 'surface'; key: string } | null
   /** Called when the user clicks a chip to toggle pin. Parent owns the state. */
@@ -101,34 +99,42 @@ function RouteSurfacesBar({ segments, onHighlight, pinnedType = null, onPin }: P
 
   const activeType = pinnedType ?? hoveredType
 
-  const handleHwHover = useCallback((key: string | null) => {
-    const next = key ? { kind: 'highway' as const, key } : null
-    setHoveredType(next)
-    // Gate removed: useStickyHighlight's effective=hover??sticky already gives
-    // hover precedence over sticky, so unconditional emission is correct.
-    onHighlight?.(next)
-  }, [onHighlight])
+  const handleHwHover = useCallback(
+    (key: string | null) => {
+      const next = key ? { kind: 'highway' as const, key } : null
+      setHoveredType(next)
+      // Gate removed: useStickyHighlight's effective=hover??sticky already gives
+      // hover precedence over sticky, so unconditional emission is correct.
+      onHighlight?.(next)
+    },
+    [onHighlight],
+  )
 
-  const handleHwPin = useCallback((key: string) => {
-    const next = pinnedType?.key === key && pinnedType.kind === 'highway'
-      ? null
-      : { kind: 'highway' as const, key }
-    onPin?.(next)
-  }, [pinnedType, onPin])
+  const handleHwPin = useCallback(
+    (key: string) => {
+      const next = pinnedType?.key === key && pinnedType.kind === 'highway' ? null : { kind: 'highway' as const, key }
+      onPin?.(next)
+    },
+    [pinnedType, onPin],
+  )
 
-  const handleSfHover = useCallback((key: string | null) => {
-    const next = key ? { kind: 'surface' as const, key } : null
-    setHoveredType(next)
-    // Gate removed: see handleHwHover comment above.
-    onHighlight?.(next)
-  }, [onHighlight])
+  const handleSfHover = useCallback(
+    (key: string | null) => {
+      const next = key ? { kind: 'surface' as const, key } : null
+      setHoveredType(next)
+      // Gate removed: see handleHwHover comment above.
+      onHighlight?.(next)
+    },
+    [onHighlight],
+  )
 
-  const handleSfPin = useCallback((key: string) => {
-    const next = pinnedType?.key === key && pinnedType.kind === 'surface'
-      ? null
-      : { kind: 'surface' as const, key }
-    onPin?.(next)
-  }, [pinnedType, onPin])
+  const handleSfPin = useCallback(
+    (key: string) => {
+      const next = pinnedType?.key === key && pinnedType.kind === 'surface' ? null : { kind: 'surface' as const, key }
+      onPin?.(next)
+    },
+    [pinnedType, onPin],
+  )
 
   if (highways.length === 0 && surfaces.length === 0) return null
 

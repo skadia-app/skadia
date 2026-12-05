@@ -106,13 +106,21 @@ describe('SegmentEditModal', () => {
 
   it('retries publish with source activity privacy confirmation after a publish conflict', async () => {
     mocks.publishSegment
-      .mockRejectedValueOnce(new ApiError(409, JSON.stringify({
-        title: 'Privacy Confirmation Required',
-        detail: 'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-      }), {
-        title: 'Privacy Confirmation Required',
-        detail: 'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
-      }))
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          JSON.stringify({
+            title: 'Privacy Confirmation Required',
+            detail:
+              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+          }),
+          {
+            title: 'Privacy Confirmation Required',
+            detail:
+              'source activity intersects an active privacy zone; confirm publishing the current segment/course geometry',
+          },
+        ),
+      )
       .mockResolvedValueOnce({ status: 'queued', run_id: 'run-1' })
 
     renderModal()
@@ -132,7 +140,9 @@ describe('SegmentEditModal', () => {
       return latest
     })
 
-    confirmationModal.buttons.find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')?.onClick()
+    confirmationModal.buttons
+      .find((button: { label: string }) => button.label === 'Trotzdem veröffentlichen')
+      ?.onClick()
 
     await waitFor(() => {
       expect(mocks.publishSegment).toHaveBeenLastCalledWith('seg-1', { sourceActivityPublishConfirmed: true })
@@ -150,29 +160,37 @@ describe('SegmentEditModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
-      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', expect.not.objectContaining({
-        segment_type: expect.anything(),
-        segment_type_meta: expect.anything(),
-        bidirectional: expect.anything(),
-        climb_type: expect.anything(),
-      }))
+      expect(mocks.updateSegment).toHaveBeenCalledWith(
+        'seg-1',
+        expect.not.objectContaining({
+          segment_type: expect.anything(),
+          segment_type_meta: expect.anything(),
+          bidirectional: expect.anything(),
+          climb_type: expect.anything(),
+        }),
+      )
     })
   })
 
   it('does not overwrite unknown segment and climb tokens when saving unchanged metadata', async () => {
     mocks.updateSegment.mockResolvedValueOnce(segmentFixture())
-    renderModal(segmentFixture({
-      segment_type: 'mystery_type',
-      climb_type: 'mystery_climb',
-    }))
+    renderModal(
+      segmentFixture({
+        segment_type: 'mystery_type',
+        climb_type: 'mystery_climb',
+      }),
+    )
 
     fireEvent.click(await screen.findByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
-      expect(mocks.updateSegment).toHaveBeenCalledWith('seg-1', expect.not.objectContaining({
-        segment_type: expect.anything(),
-        climb_type: expect.anything(),
-      }))
+      expect(mocks.updateSegment).toHaveBeenCalledWith(
+        'seg-1',
+        expect.not.objectContaining({
+          segment_type: expect.anything(),
+          climb_type: expect.anything(),
+        }),
+      )
     })
   })
 })

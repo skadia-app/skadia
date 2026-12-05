@@ -20,7 +20,7 @@ export function expandSwitch(template: string): string[] {
   const m = template.match(/\{switch:([a-z0-9]+(?:,[a-z0-9]+)*)\}/)
   if (!m) return [template]
   const tokens = m[1].split(',')
-  return tokens.map((t) => template.replace(m[0], t))
+  return tokens.map(t => template.replace(m[0], t))
 }
 
 /**

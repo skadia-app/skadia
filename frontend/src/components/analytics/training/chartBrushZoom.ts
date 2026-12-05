@@ -61,10 +61,7 @@ export function activateLineXBrush(chart: EChartsInstance) {
   })
 }
 
-export function bindLineXBrushZoom(
-  chart: EChartsInstance,
-  options: BrushZoomOptions = {},
-): () => void {
+export function bindLineXBrushZoom(chart: EChartsInstance, options: BrushZoomOptions = {}): () => void {
   // Activate brush on mount so the chart starts in zoom-ready state — drag
   // immediately works and the cursor shows crosshair. Without this the user
   // would have to click the toolbox brush icon first.

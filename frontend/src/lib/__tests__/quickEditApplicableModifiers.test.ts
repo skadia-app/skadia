@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { QuickEditApplicableModifierKeys, isQuickEditApplicableModifier } from '../generatedQuickEditApplicableModifiers'
+import {
+  QuickEditApplicableModifierKeys,
+  isQuickEditApplicableModifier,
+} from '../generatedQuickEditApplicableModifiers'
 
 describe('quickEdit applicable modifiers', () => {
   it('only iterates applicable modifiers from generated list', () => {

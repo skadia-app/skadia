@@ -13,18 +13,19 @@ vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: vi.fn() }),
 }))
 
-const activityWithConflict = (source: string): Activity => ({
-  id: 'activity-1',
-  sport_type: 'ride',
-  sub_type: null,
-  sport_conflict_pending: true,
-  sport_conflict: {
-    platform_sport: 'ride',
-    file_sport: 'run',
-    platform_source: source,
-    file_source: 'fit',
-  },
-} as Activity)
+const activityWithConflict = (source: string): Activity =>
+  ({
+    id: 'activity-1',
+    sport_type: 'ride',
+    sub_type: null,
+    sport_conflict_pending: true,
+    sport_conflict: {
+      platform_sport: 'ride',
+      file_sport: 'run',
+      platform_source: source,
+      file_source: 'fit',
+    },
+  }) as Activity
 
 describe('SportConflictModal i18n labels', () => {
   it('does not expose unknown backend source tokens', async () => {

@@ -17,13 +17,20 @@ export function LapModeBottomBar({ detectedLaps, onBack, onPreviewOrSave }: LapM
     <div className="flex h-[52px] items-center gap-2 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-3">
       {/* Lap count indicator */}
       <div className="flex items-center gap-1.5">
-        <Flag className={cn('size-3.5 shrink-0', hasLaps ? 'text-accent-DEFAULT' : 'text-neutral-400 dark:text-neutral-600')} />
+        <Flag
+          className={cn(
+            'size-3.5 shrink-0',
+            hasLaps ? 'text-accent-DEFAULT' : 'text-neutral-400 dark:text-neutral-600',
+          )}
+        />
         {hasLaps ? (
           <span className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
             {t('segmentEditor.lap.detected', { count: detectedLaps })}
           </span>
         ) : (
-          <span className="text-xs text-neutral-400 dark:text-neutral-500">{t('segmentEditor.lap.clickTrackHint')}</span>
+          <span className="text-xs text-neutral-400 dark:text-neutral-500">
+            {t('segmentEditor.lap.clickTrackHint')}
+          </span>
         )}
       </div>
 

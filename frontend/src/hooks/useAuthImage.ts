@@ -18,9 +18,11 @@ export function useAuthImage(url: string | undefined | null): string | null {
     let revoked = false
     const controller = new AbortController()
 
-    const fullUrl = url.startsWith('http') ? url : url.startsWith('/api/v1/')
-      ? url.replace('/api/v1/', `${API_BASE}/`)
-      : `${API_BASE}${url}`
+    const fullUrl = url.startsWith('http')
+      ? url
+      : url.startsWith('/api/v1/')
+        ? url.replace('/api/v1/', `${API_BASE}/`)
+        : `${API_BASE}${url}`
 
     const token = getToken()
     const headers: Record<string, string> = {}
@@ -41,7 +43,10 @@ export function useAuthImage(url: string | undefined | null): string | null {
     return () => {
       revoked = true
       controller.abort()
-      setBlobUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null })
+      setBlobUrl(prev => {
+        if (prev) URL.revokeObjectURL(prev)
+        return null
+      })
     }
   }, [url])
 

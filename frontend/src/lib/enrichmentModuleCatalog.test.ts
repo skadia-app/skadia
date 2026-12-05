@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  ANALYSIS_MODULES,
-  MODULE_API_FIELD,
-  reprocessScopeForModule,
-  scopeRequiresML,
-} from './enrichmentModuleCatalog'
+import { ANALYSIS_MODULES, MODULE_API_FIELD, reprocessScopeForModule, scopeRequiresML } from './enrichmentModuleCatalog'
 
 describe('enrichment module catalog', () => {
   it('keeps visible module text behind locale keys', () => {

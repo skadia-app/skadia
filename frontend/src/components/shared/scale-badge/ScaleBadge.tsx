@@ -6,8 +6,8 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface Props {
   kind: 'sac' | 'mtb' | 'vf'
-  breakdown: ScaleBadgeLevel[]   // ascending hardness order
-  maxLevel: string               // hardest level present (for badge dot color)
+  breakdown: ScaleBadgeLevel[] // ascending hardness order
+  maxLevel: string // hardest level present (for badge dot color)
   isPinned: boolean
   onTogglePin: () => void
   onHover: (active: boolean) => void
@@ -36,12 +36,17 @@ export function ScaleBadge({ kind, breakdown, maxLevel, isPinned, onTogglePin, o
 
   const closeWithGuard = (relatedTarget: EventTarget | null) => {
     const rt = relatedTarget as HTMLElement | null
-    if (rt?.closest?.('.scale-badge')) return  // pointer moving to another badge
+    if (rt?.closest?.('.scale-badge')) return // pointer moving to another badge
     setOpen(false)
     onHover(false)
   }
 
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current)
+    },
+    [],
+  )
 
   const label = t('routePlanner.profileChart.scaleMax', { level: maxLevel })
   const ariaLabel = t('routePlanner.profileChart.scaleAria', {
@@ -57,9 +62,9 @@ export function ScaleBadge({ kind, breakdown, maxLevel, isPinned, onTogglePin, o
         aria-pressed={isPinned}
         aria-label={ariaLabel}
         onMouseEnter={openNow}
-        onMouseLeave={(e) => closeWithGuard(e.relatedTarget)}
+        onMouseLeave={e => closeWithGuard(e.relatedTarget)}
         onFocus={openNow}
-        onBlur={(e) => closeWithGuard(e.relatedTarget)}
+        onBlur={e => closeWithGuard(e.relatedTarget)}
         onClick={onTogglePin}
       >
         {colorFor(kind, maxLevel) && (
@@ -81,11 +86,7 @@ export function ScaleBadge({ kind, breakdown, maxLevel, isPinned, onTogglePin, o
             return (
               <div key={b.level} className="flex items-center gap-2 py-0.5">
                 {c && (
-                  <span
-                    className="inline-block w-3 h-3 rounded-sm"
-                    style={{ backgroundColor: c }}
-                    aria-hidden="true"
-                  />
+                  <span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: c }} aria-hidden="true" />
                 )}
                 <span className="font-medium">{b.level}</span>
                 <span className="ml-auto tabular-nums text-neutral-600 dark:text-neutral-400">

@@ -98,18 +98,14 @@ describe('UserCustomLayersSection', () => {
 
   it('displays used / max count (49/50 OK — button enabled)', async () => {
     // 49 layers
-    mockFetchUserMapLayers.mockResolvedValue(
-      Array.from({ length: 49 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)),
-    )
+    mockFetchUserMapLayers.mockResolvedValue(Array.from({ length: 49 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)))
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => expect(screen.getByText(/49 \/ 50 verwendet/)).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /Layer hinzufügen/ })).not.toBeDisabled()
   })
 
   it('at limit (50/50) → Add button is disabled', async () => {
-    mockFetchUserMapLayers.mockResolvedValue(
-      Array.from({ length: 50 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)),
-    )
+    mockFetchUserMapLayers.mockResolvedValue(Array.from({ length: 50 }, (_, i) => makeLayer(i + 1, `L${i + 1}`)))
     render(<UserCustomLayersSection />, { wrapper: makeWrapper() })
     await waitFor(() => expect(screen.getByText(/50 \/ 50 verwendet/)).toBeInTheDocument())
     expect(screen.getByRole('button', { name: /Layer hinzufügen/ })).toBeDisabled()
@@ -141,9 +137,7 @@ describe('UserCustomLayersSection', () => {
 
     const rows = screen.getAllByRole('listitem')
     const rowA = rows.find(r => r.textContent?.includes('Layer A'))!
-    const deleteBtnInRow = Array.from(rowA.querySelectorAll('button')).find(
-      b => b.textContent?.trim() === 'Löschen',
-    )!
+    const deleteBtnInRow = Array.from(rowA.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Löschen')!
     fireEvent.click(deleteBtnInRow)
 
     await waitFor(() => screen.getByText(/dauerhaft gelöscht/))

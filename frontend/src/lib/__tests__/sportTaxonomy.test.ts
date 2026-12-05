@@ -3,7 +3,20 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 import { GENERATED_SPORT_TAXONOMY_SOURCE_SHA256 } from '../generatedSportTaxonomy'
-import { SPORT_DEFS, canonicalSportOptions, categoryForSport, manualActivitySportOptions, modifierDefaultsForTuple, normalizeSportTuple, routeSportOptions, selectableParentSportOptions, selectableSportTupleOptions, sportColor, sportLabel, sportsInCategory } from '../sportTaxonomy'
+import {
+  SPORT_DEFS,
+  canonicalSportOptions,
+  categoryForSport,
+  manualActivitySportOptions,
+  modifierDefaultsForTuple,
+  normalizeSportTuple,
+  routeSportOptions,
+  selectableParentSportOptions,
+  selectableSportTupleOptions,
+  sportColor,
+  sportLabel,
+  sportsInCategory,
+} from '../sportTaxonomy'
 
 describe('sport taxonomy aliases', () => {
   it('keeps the generated frontend taxonomy source hash in sync with sports.yaml', () => {
@@ -150,7 +163,7 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('keeps canonical sport options free of deprecated top-level sports', () => {
-    const sportTypes = SPORT_DEFS.map((s) => s.sportType)
+    const sportTypes = SPORT_DEFS.map(s => s.sportType)
     expect(sportTypes).not.toContain('mountain_biking')
     expect(sportTypes).not.toContain('trail_running')
     expect(sportTypes).not.toContain('gravel_cycling')
@@ -164,7 +177,11 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('derives frontend option order from the activity filter projection', () => {
-    expect(canonicalSportOptions().slice(0, 12).map((opt) => opt.value)).toEqual([
+    expect(
+      canonicalSportOptions()
+        .slice(0, 12)
+        .map(opt => opt.value),
+    ).toEqual([
       'running',
       'walking',
       'hiking',
@@ -178,7 +195,7 @@ describe('sport taxonomy aliases', () => {
       'snowshoeing',
       'ice_skating',
     ])
-    expect(sportsInCategory('fitness').map((s) => s.sportType)).toEqual([
+    expect(sportsInCategory('fitness').map(s => s.sportType)).toEqual([
       'training',
       'fitness_equipment',
       'strength_training',
@@ -193,14 +210,11 @@ describe('sport taxonomy aliases', () => {
       'boxing',
       'mixed_martial_arts',
     ])
-    expect(sportsInCategory('outdoor').map((s) => s.sportType)).toEqual(expect.arrayContaining([
-      'geocaching',
-      'archery',
-      'shooting',
-    ]))
-    expect(sportsInCategory('winter').map((s) => s.sportType)).toContain('snowshoeing')
+    expect(sportsInCategory('outdoor').map(s => s.sportType)).toEqual(
+      expect.arrayContaining(['geocaching', 'archery', 'shooting']),
+    )
+    expect(sportsInCategory('winter').map(s => s.sportType)).toContain('snowshoeing')
   })
-
 
   it('marks legacy input values as invalid at runtime display boundaries', () => {
     expect(sportLabel('mountain_biking')).toContain('Veraltete Sportart')
@@ -233,7 +247,7 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('exposes lifecycle metadata for fallback taxonomy values', () => {
-    const bySport = new Map(SPORT_DEFS.map((s) => [s.sportType, s]))
+    const bySport = new Map(SPORT_DEFS.map(s => [s.sportType, s]))
 
     expect(bySport.get('skiing')?.lifecycle).toBe('broad_fallback')
     expect(bySport.get('training')?.lifecycle).toBe('broad_fallback')
@@ -276,26 +290,28 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('keeps system taxonomy values addressable while keeping unknown out of normal creation options', () => {
-	const parentValues = selectableParentSportOptions().map((opt) => opt.value)
-	const tupleValues = selectableSportTupleOptions().map((opt) => `${opt.value}/${opt.subType ?? ''}`)
-	const manualValues = manualActivitySportOptions().map((opt) => opt.sportType)
+    const parentValues = selectableParentSportOptions().map(opt => opt.value)
+    const tupleValues = selectableSportTupleOptions().map(opt => `${opt.value}/${opt.subType ?? ''}`)
+    const manualValues = manualActivitySportOptions().map(opt => opt.sportType)
 
-	for (const sportType of ['generic', 'unknown']) {
-	  expect(findSport(sportType)?.traits.activityForm).toBe('system')
-	  expect(findSport(sportType)?.traits.environments).toEqual(['generic'])
-	}
-	expect(parentValues).toContain('generic')
-	expect(parentValues).not.toContain('unknown')
-	expect(tupleValues).not.toContain('unknown/')
-	expect(manualValues).toContain('generic')
-	expect(manualValues).not.toContain('unknown')
+    for (const sportType of ['generic', 'unknown']) {
+      expect(findSport(sportType)?.traits.activityForm).toBe('system')
+      expect(findSport(sportType)?.traits.environments).toEqual(['generic'])
+    }
+    expect(parentValues).toContain('generic')
+    expect(parentValues).not.toContain('unknown')
+    expect(tupleValues).not.toContain('unknown/')
+    expect(manualValues).toContain('generic')
+    expect(manualValues).not.toContain('unknown')
   })
 
   it('keeps broad fallback parents out of selectable creation options while preserving selectable subtypes', () => {
-    const parentValues = selectableParentSportOptions().map((opt) => opt.value)
-    const tupleValues = selectableSportTupleOptions().map((opt) => `${opt.value}/${opt.subType ?? ''}`)
+    const parentValues = selectableParentSportOptions().map(opt => opt.value)
+    const tupleValues = selectableSportTupleOptions().map(opt => `${opt.value}/${opt.subType ?? ''}`)
 
-    expect(parentValues).not.toEqual(expect.arrayContaining(['skiing', 'training', 'fitness_equipment', 'paddling', 'transition']))
+    expect(parentValues).not.toEqual(
+      expect.arrayContaining(['skiing', 'training', 'fitness_equipment', 'paddling', 'transition']),
+    )
     expect(tupleValues).toContain('fitness_equipment/stair_climbing')
     expect(tupleValues).toContain('training/flexibility_training')
     expect(tupleValues).not.toContain('training/strength_training')
@@ -307,7 +323,7 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('keeps normal broad parent defaults selectable as tuple options', () => {
-    const tupleValues = selectableSportTupleOptions().map((opt) => `${opt.value}/${opt.subType ?? ''}`)
+    const tupleValues = selectableSportTupleOptions().map(opt => `${opt.value}/${opt.subType ?? ''}`)
 
     expect(tupleValues).toContain('running/')
     expect(tupleValues).toContain('cycling/')
@@ -315,7 +331,7 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('keeps broad fallback parent tuples out of selectable tuple options', () => {
-    const tupleValues = selectableSportTupleOptions().map((opt) => `${opt.value}/${opt.subType ?? ''}`)
+    const tupleValues = selectableSportTupleOptions().map(opt => `${opt.value}/${opt.subType ?? ''}`)
 
     expect(tupleValues).not.toContain('paddling/')
     expect(tupleValues).not.toContain('skiing/')
@@ -352,7 +368,7 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('keeps current route sport option keys stable while projections are deferred', () => {
-    const values = routeSportOptions().map((opt) => `${opt.sportType}/${opt.subType ?? ''}`)
+    const values = routeSportOptions().map(opt => `${opt.sportType}/${opt.subType ?? ''}`)
 
     expect(values).toEqual([
       'running/',
@@ -415,15 +431,15 @@ describe('sport taxonomy aliases', () => {
   })
 
   it('does not expose generic as a cycling subtype option', () => {
-    const cycling = SPORT_DEFS.find((s) => s.sportType === 'cycling')
-    expect(cycling?.subTypes.map((s) => s.subType)).not.toContain('generic')
+    const cycling = SPORT_DEFS.find(s => s.sportType === 'cycling')
+    expect(cycling?.subTypes.map(s => s.subType)).not.toContain('generic')
   })
 })
 
 function findSport(sportType: string) {
-  return SPORT_DEFS.find((s) => s.sportType === sportType)
+  return SPORT_DEFS.find(s => s.sportType === sportType)
 }
 
 function findSubtype(sportType: string, subType: string) {
-  return findSport(sportType)?.subTypes.find((s) => s.subType === subType)
+  return findSport(sportType)?.subTypes.find(s => s.subType === subType)
 }

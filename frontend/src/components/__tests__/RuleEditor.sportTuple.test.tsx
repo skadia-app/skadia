@@ -14,10 +14,12 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => userPrefs,
 }))
 
-vi.mock('@/api/gear', () => ({ fetchGear: vi.fn(async () => [
-  { id: 'gear-active', name: 'Gravelbike', is_retired: false },
-  { id: 'gear-retired', name: 'Altes Rad', is_retired: true },
-]) }))
+vi.mock('@/api/gear', () => ({
+  fetchGear: vi.fn(async () => [
+    { id: 'gear-active', name: 'Gravelbike', is_retired: false },
+    { id: 'gear-retired', name: 'Altes Rad', is_retired: true },
+  ]),
+}))
 vi.mock('@/api/hardware', () => ({ fetchDevices: vi.fn(async () => []) }))
 vi.mock('@/api/tags', () => ({
   fetchTags: vi.fn(async () => [
@@ -259,10 +261,15 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('serializes global modifier conditions separately from sport tuples', async () => {
     const onSave = renderNewEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }] },
-        { field: 'is_electric', op: 'eq', value: true },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }] },
+            { field: 'is_electric', op: 'eq', value: true },
+          ],
+        },
+      ],
       actions: [{ action: 'set_sport_type', params: { sport_type: 'cycling' } }],
     })
 
@@ -282,13 +289,15 @@ describe('RuleEditor sport tuple controls', () => {
     userPrefs.units = 'imperial'
     await i18n.changeLanguage('en')
     const onSave = renderNewEditor({
-      condition_groups: [{
-        logic: 'and',
-        conditions: [
-          { field: 'distance_m', op: 'gte', value: 1609.344 },
-          { field: 'elevation_gain_m', op: 'gte', value: 100 },
-        ],
-      }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'distance_m', op: 'gte', value: 1609.344 },
+            { field: 'elevation_gain_m', op: 'gte', value: 100 },
+          ],
+        },
+      ],
       actions: [{ action: 'set_visibility', params: { visibility: 'private' } }],
     })
 
@@ -322,7 +331,9 @@ describe('RuleEditor sport tuple controls', () => {
       condition_groups: [{ logic: 'and', conditions: [{ field: 'gear_id', op: 'eq', value: 'missing-gear' }] }],
     })
 
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Nicht gelistete Ausrüstung (missing-gear)' })).toBeInTheDocument())
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Nicht gelistete Ausrüstung (missing-gear)' })).toBeInTheDocument(),
+    )
     expect(screen.getByDisplayValue('Nicht gelistete Ausrüstung (missing-gear)')).toBeInTheDocument()
   })
 
@@ -354,10 +365,15 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('does not collapse OR sport alternatives into a tuple list', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'or', conditions: [
-        { field: 'sport_type', op: 'eq', value: 'running' },
-        { field: 'sport_type', op: 'eq', value: 'cycling' },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'or',
+          conditions: [
+            { field: 'sport_type', op: 'eq', value: 'running' },
+            { field: 'sport_type', op: 'eq', value: 'cycling' },
+          ],
+        },
+      ],
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
@@ -420,11 +436,16 @@ describe('RuleEditor sport tuple controls', () => {
     userPrefs.units = 'imperial'
     await i18n.changeLanguage('en')
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'avg_speed_ms', op: 'gt', value: 10 },
-        { field: 'distance_m', op: 'gt', value: 1609.344 },
-        { field: 'avg_temperature_c', op: 'gt', value: 20 },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'avg_speed_ms', op: 'gt', value: 10 },
+            { field: 'distance_m', op: 'gt', value: 1609.344 },
+            { field: 'avg_temperature_c', op: 'gt', value: 20 },
+          ],
+        },
+      ],
     })
 
     expect(screen.getByDisplayValue('22.369')).toBeInTheDocument()
@@ -518,11 +539,16 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('carries virtual and commute modifiers through compound sport conditions and actions', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_type', op: 'eq', value: 'cycling' },
-        { field: 'is_virtual', op: 'eq', value: true },
-        { field: 'is_commute', op: 'eq', value: false },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'sport_type', op: 'eq', value: 'cycling' },
+            { field: 'is_virtual', op: 'eq', value: true },
+            { field: 'is_commute', op: 'eq', value: false },
+          ],
+        },
+      ],
       actions: [{ action: 'set_sport_type', params: { sport_type: 'cycling', virtual: true, commute: false } }],
     })
 
@@ -558,9 +584,12 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('preserves render-existing tuple modifiers on unrelated saves', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'running', is_electric: true }] },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [{ field: 'sport_tuple', op: 'in', value: [{ sport_type: 'running', is_electric: true }] }],
+        },
+      ],
       actions: [{ action: 'set_sport_type', params: { sport_type: 'running' } }],
     })
 
@@ -573,10 +602,15 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('preserves global modifier conditions next to canonical sport tuples', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }] },
-        { field: 'is_indoor', op: 'eq', value: true },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }] },
+            { field: 'is_indoor', op: 'eq', value: true },
+          ],
+        },
+      ],
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
@@ -608,10 +642,15 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('does not collapse canonical non-eq and in sport conditions into a sport tuple control', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_type', op: 'neq', value: 'cycling' },
-        { field: 'sport_type', op: 'in', value: ['running', 'swimming'] },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'sport_type', op: 'neq', value: 'cycling' },
+            { field: 'sport_type', op: 'in', value: ['running', 'swimming'] },
+          ],
+        },
+      ],
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
@@ -636,12 +675,15 @@ describe('RuleEditor sport tuple controls', () => {
     expect(JSON.stringify(onSave.mock.calls[0][0].actions)).not.toContain('tag-ebike')
 
     const blockedSave = vi.fn()
-    renderEditor({
-      actions: [
-        { action: 'set_sport_type', params: { sport_type: 'cycling', electric: false } },
-        { action: 'add_tag', params: { tag_id: 'tag-ebike' } },
-      ],
-    }, blockedSave)
+    renderEditor(
+      {
+        actions: [
+          { action: 'set_sport_type', params: { sport_type: 'cycling', electric: false } },
+          { action: 'add_tag', params: { tag_id: 'tag-ebike' } },
+        ],
+      },
+      blockedSave,
+    )
     fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('set_electric(false)'))
     expect(blockedSave).not.toHaveBeenCalled()
@@ -663,12 +705,15 @@ describe('RuleEditor sport tuple controls', () => {
     ])
 
     const falseSave = vi.fn()
-    renderEditor({
-      actions: [
-        { action: 'set_electric', params: { electric: false } },
-        { action: 'add_tag', params: { tag_id: 'tag-ebike' } },
-      ],
-    }, falseSave)
+    renderEditor(
+      {
+        actions: [
+          { action: 'set_electric', params: { electric: false } },
+          { action: 'add_tag', params: { tag_id: 'tag-ebike' } },
+        ],
+      },
+      falseSave,
+    )
     fireEvent.click(screen.getAllByRole('button', { name: 'Speichern' }).at(-1)!)
     await waitFor(() => expect(falseSave).toHaveBeenCalled())
     expect(falseSave.mock.calls[0][0].actions).toEqual([
@@ -689,9 +734,14 @@ describe('RuleEditor sport tuple controls', () => {
 
   it('blocks duplicate sport tuple condition rows before submit', async () => {
     const onSave = renderEditor({
-      condition_groups: [{ logic: 'and', conditions: [
-        { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }, { sport_type: 'cycling' }] },
-      ] }],
+      condition_groups: [
+        {
+          logic: 'and',
+          conditions: [
+            { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling' }, { sport_type: 'cycling' }] },
+          ],
+        },
+      ],
     })
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
@@ -723,7 +773,9 @@ describe('RuleEditor sport tuple controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Taxonomie-Bedingung braucht mindestens einen Wert'))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Taxonomie-Bedingung braucht mindestens einen Wert'),
+    )
     expect(onSave).not.toHaveBeenCalled()
   })
 
@@ -734,7 +786,9 @@ describe('RuleEditor sport tuple controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Aktion "Tag hinzufügen" ist unvollständig'))
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('Aktion "Tag hinzufügen" ist unvollständig'),
+    )
     expect(onSave).not.toHaveBeenCalled()
   })
 })

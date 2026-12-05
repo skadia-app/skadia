@@ -42,15 +42,15 @@ export interface ObjectAccessScope {
 
 export type CreateObjectAccessGrantRequest =
   | {
-    principal_kind: 'user'
-    principal_user_id: string
-    permission?: 'view'
-  }
+      principal_kind: 'user'
+      principal_user_id: string
+      permission?: 'view'
+    }
   | {
-    principal_kind: 'link_token'
-    link_token?: string | null
-    permission?: 'view'
-  }
+      principal_kind: 'link_token'
+      link_token?: string | null
+      permission?: 'view'
+    }
 
 export interface CreateObjectAccessScopeRequest {
   scope_kind?: ObjectAccessScopeKind
@@ -85,6 +85,9 @@ export function listObjectAccessScopes(): Promise<ListObjectAccessScopesResponse
   return apiClient<ListObjectAccessScopesResponse>('/access-scopes')
 }
 
-export function updateObjectAccessScope(scopeId: string, request: UpdateObjectAccessScopeRequest): Promise<{ ok: boolean }> {
+export function updateObjectAccessScope(
+  scopeId: string,
+  request: UpdateObjectAccessScopeRequest,
+): Promise<{ ok: boolean }> {
   return apiClient<{ ok: boolean }>(`/access-scopes/${scopeId}`, { method: 'PATCH', body: request })
 }

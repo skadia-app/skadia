@@ -71,7 +71,6 @@ interface SegmentActivityListProps {
   filters?: ActivityFilterState
 }
 
-
 export function SegmentActivityList({ segmentId, segment, filters }: SegmentActivityListProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
@@ -130,31 +129,33 @@ export function SegmentActivityList({ segmentId, segment, filters }: SegmentActi
   return (
     <div className="flex flex-col gap-3">
       {/* Direction controls — bei nicht-bidirektionalen Segmenten nur eine Richtung anzeigen */}
-      {availableModes.length > 1 && <div className="flex gap-2">
-        {availableModes.map(mode => (
-          <button
-            key={mode}
-            onClick={() => setDirectionMode(mode)}
-            className={`px-3 py-1 rounded text-sm cursor-pointer transition-colors ${
-              directionMode === mode
-                ? 'bg-accent-DEFAULT text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'
-            }`}
-          >
-            {directionLabels[mode as 'standard' | 'reverse' | 'all']}
-          </button>
-        ))}
-      </div>}
+      {availableModes.length > 1 && (
+        <div className="flex gap-2">
+          {availableModes.map(mode => (
+            <button
+              key={mode}
+              onClick={() => setDirectionMode(mode)}
+              className={`px-3 py-1 rounded text-sm cursor-pointer transition-colors ${
+                directionMode === mode
+                  ? 'bg-accent-DEFAULT text-white'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-200 dark:hover:bg-neutral-700'
+              }`}
+            >
+              {directionLabels[mode as 'standard' | 'reverse' | 'all']}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Activity list */}
       <div className="flex flex-col gap-2 max-h-72 overflow-y-auto">
         {isLoading && (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400">{t('segmentDetail.activityList.loading')}</div>
+          <div className="text-sm text-neutral-500 dark:text-neutral-400">
+            {t('segmentDetail.activityList.loading')}
+          </div>
         )}
         {!isLoading && filtered.length === 0 && (
-          <div className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('segmentDetail.activityList.empty')}
-          </div>
+          <div className="text-sm text-neutral-500 dark:text-neutral-400">{t('segmentDetail.activityList.empty')}</div>
         )}
         {filtered.map(perf => (
           <button
@@ -190,7 +191,11 @@ export function SegmentActivityList({ segmentId, segment, filters }: SegmentActi
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
           {filtered.length === all.length
             ? t('segmentDetail.activityList.count', { count: all.length })
-            : t('segmentDetail.activityList.filteredCount', { count: filtered.length, filtered: filtered.length, total: all.length })}
+            : t('segmentDetail.activityList.filteredCount', {
+                count: filtered.length,
+                filtered: filtered.length,
+                total: all.length,
+              })}
         </div>
       )}
     </div>

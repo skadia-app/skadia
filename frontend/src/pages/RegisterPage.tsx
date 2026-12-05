@@ -25,7 +25,7 @@ export default function RegisterPage() {
       return
     }
     getAuthConfig()
-      .then((cfg) => {
+      .then(cfg => {
         if (cfg.registration_mode === 'invite' && !cfg.bootstrap_mode) {
           navigate('/login', { replace: true })
           return
@@ -98,9 +98,7 @@ export default function RegisterPage() {
         {config?.bootstrap_mode === true && (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
             <p className="font-medium">{t('auth.register.bootstrapTitle')}</p>
-            <p className="mt-1">
-              {t('auth.register.bootstrapDescription')}
-            </p>
+            <p className="mt-1">{t('auth.register.bootstrapDescription')}</p>
           </div>
         )}
 
@@ -114,7 +112,7 @@ export default function RegisterPage() {
           <input
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={e => setEmail(e.target.value)}
             placeholder={t('auth.fields.email')}
             required
             autoComplete="email"
@@ -123,7 +121,7 @@ export default function RegisterPage() {
           <input
             type="text"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            onChange={e => setUsername(e.target.value)}
             placeholder={t('auth.fields.username')}
             required
             autoComplete="username"
@@ -132,7 +130,7 @@ export default function RegisterPage() {
           <input
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={e => setPassword(e.target.value)}
             placeholder={t('auth.fields.passwordMin')}
             required
             minLength={10}
@@ -142,7 +140,7 @@ export default function RegisterPage() {
           <input
             type="password"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={e => setConfirmPassword(e.target.value)}
             placeholder={t('auth.fields.confirmPassword')}
             required
             autoComplete="new-password"

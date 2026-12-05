@@ -33,7 +33,10 @@ describe('segment projection helpers', () => {
 
   it('uses parent projection entries for subtype selections', () => {
     expect(segmentSportGroupForSelection('standard', ['running:trail'])).toBe('foot')
-    expect(segmentPredicatesForSelection('standard', ['running:trail'])).toContainEqual({ sport: 'running', sub_type: 'trail' })
+    expect(segmentPredicatesForSelection('standard', ['running:trail'])).toContainEqual({
+      sport: 'running',
+      sub_type: 'trail',
+    })
   })
 
   it('keeps skateboarding available as its own outdoor segment sport', () => {

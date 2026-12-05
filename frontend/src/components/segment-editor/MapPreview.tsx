@@ -33,7 +33,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
 
   useEffect(() => {
     if (!containerRef.current || !geojsonTrack || !mapStyle) return
-    
+
     // Accept both a bare LineString Geometry (what the backend returns via
     // ST_AsGeoJSON) and a wrapped Feature<LineString>.
     let parsed: GeoJSON.Feature<GeoJSON.LineString> | GeoJSON.LineString
@@ -52,7 +52,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
       properties: {},
       geometry: lineString,
     }
-    
+
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: mapStyle as import('maplibre-gl').StyleSpecification | string,
@@ -62,7 +62,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
       attributionControl: false,
     })
     mapRef.current = map
-    
+
     map.on('load', () => {
       map.addSource('track', { type: 'geojson', data: geojson })
       // White casing underneath for contrast against busy topo tiles.
@@ -80,30 +80,39 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': '#F97316', 'line-width': 4, 'line-opacity': 1.0 },
       })
-      
+
       if (coords.length >= 2) {
         const bounds = new maplibregl.LngLatBounds(coords[0] as [number, number], coords[0] as [number, number])
         coords.forEach(c => bounds.extend(c as [number, number]))
         map.fitBounds(bounds, { padding: 20, animate: false })
       }
     })
-    
-    return () => { 
+
+    return () => {
       if (mapRef.current) {
         mapRef.current.remove()
         mapRef.current = null
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geojsonTrack, mapStyle])
-  
+
   if (!geojsonTrack) {
     return (
-      <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-500 text-sm rounded-lg ${className}`} style={{ height }}>
+      <div
+        className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-500 text-sm rounded-lg ${className}`}
+        style={{ height }}
+      >
         {t('segmentEditor.mapPreviewUnavailable')}
       </div>
     )
   }
-  
-  return <div ref={containerRef} style={{ height, width: '100%' }} className={`rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 ${className}`} />
+
+  return (
+    <div
+      ref={containerRef}
+      style={{ height, width: '100%' }}
+      className={`rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 ${className}`}
+    />
+  )
 }

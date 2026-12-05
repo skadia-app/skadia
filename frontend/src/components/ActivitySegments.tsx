@@ -18,7 +18,6 @@ interface Props {
   activitySportType?: string
 }
 
-
 export default function ActivitySegments({ activityId, streams }: Props) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -60,22 +59,20 @@ export default function ActivitySegments({ activityId, streams }: Props) {
   return (
     <div>
       <div className="flex items-center justify-between mb-3">
-        <button
-          onClick={() => setCollapsed(!collapsed)}
-          className="flex items-center gap-2 cursor-pointer group"
-        >
+        <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 cursor-pointer group">
           <svg
             className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-            fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
           >
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 group-hover:text-accent-DEFAULT transition-colors">
             {t('activitySegments.title')}
           </h2>
-          {efforts.length > 0 && (
-            <span className="text-sm text-neutral-400">({efforts.length})</span>
-          )}
+          {efforts.length > 0 && <span className="text-sm text-neutral-400">({efforts.length})</span>}
         </button>
 
         {hasGps && (
@@ -106,7 +103,7 @@ export default function ActivitySegments({ activityId, streams }: Props) {
             .map(p => ({
               lat: p.lat!,
               lng: p.lng!,
-              elevation: p.altitude_m ?? null,  // StreamPoint.altitude_m → internal trackPoint.elevation
+              elevation: p.altitude_m ?? null, // StreamPoint.altitude_m → internal trackPoint.elevation
               time: p.time,
             }))}
           sourceActivityId={activityId}
@@ -128,11 +125,19 @@ export default function ActivitySegments({ activityId, streams }: Props) {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50">
-                <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activitySegments.table.segment')}</th>
-                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activitySegments.table.time')}</th>
-                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activitySegments.table.rank')}</th>
+                <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('activitySegments.table.segment')}
+                </th>
+                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('activitySegments.table.time')}
+                </th>
+                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('activitySegments.table.rank')}
+                </th>
                 <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">PB</th>
-                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('activitySegments.table.direction')}</th>
+                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('activitySegments.table.direction')}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -155,10 +160,10 @@ export default function ActivitySegments({ activityId, streams }: Props) {
                         </span>
                       )}
                       {effort.segment_type_meta && (
-                        <DifficultyBadge 
-                          sac={effort.segment_type_meta?.sac_scale as string} 
-                          mtb={effort.segment_type_meta?.mtb_scale as string} 
-                          color={effort.segment_type_meta?.difficulty_color as string} 
+                        <DifficultyBadge
+                          sac={effort.segment_type_meta?.sac_scale as string}
+                          mtb={effort.segment_type_meta?.mtb_scale as string}
+                          color={effort.segment_type_meta?.difficulty_color as string}
                         />
                       )}
                     </div>
@@ -186,11 +191,13 @@ export default function ActivitySegments({ activityId, streams }: Props) {
                   </td>
                   <td className="px-3 py-2 text-center">
                     <span
-                      title={effort.course_kind === 'checkpoint_sequence'
-                        ? t('activitySegments.checkpointCourseCompleted')
-                        : effort.is_reverse
-                          ? t('activitySegments.reverseDirection')
-                          : t('activitySegments.referenceDirection')}
+                      title={
+                        effort.course_kind === 'checkpoint_sequence'
+                          ? t('activitySegments.checkpointCourseCompleted')
+                          : effort.is_reverse
+                            ? t('activitySegments.reverseDirection')
+                            : t('activitySegments.referenceDirection')
+                      }
                       className={`text-xs font-medium ${effort.is_reverse ? 'text-amber-500 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}
                     >
                       {effort.course_kind === 'checkpoint_sequence'

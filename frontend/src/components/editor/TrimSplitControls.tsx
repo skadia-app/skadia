@@ -53,22 +53,14 @@ function formatMMSS(totalSeconds: number, showHours = false): string {
 }
 
 /** Convert a GPS-point index to elapsed seconds from activity start */
-function indexToSeconds(
-  index: number,
-  gpsStreams: StreamPoint[],
-  startTime: number,
-): number {
+function indexToSeconds(index: number, gpsStreams: StreamPoint[], startTime: number): number {
   if (index < 0 || index >= gpsStreams.length) return 0
   const pointTime = new Date(gpsStreams[index].time).getTime()
   return Math.max(0, (pointTime - startTime) / 1000)
 }
 
 /** Find the GPS-point index closest to a given elapsed-seconds offset */
-function secondsToIndex(
-  targetSeconds: number,
-  gpsStreams: StreamPoint[],
-  startTime: number,
-): number {
+function secondsToIndex(targetSeconds: number, gpsStreams: StreamPoint[], startTime: number): number {
   const targetMs = startTime + targetSeconds * 1000
   let bestIdx = 0
   let bestDiff = Infinity
@@ -106,7 +98,16 @@ interface TimestampInputProps {
   ariaLabel: string
 }
 
-function TimestampInput({ seconds, minSeconds = 0, maxSeconds, totalDuration, onChange, gpsStreams, startTime, ariaLabel }: TimestampInputProps) {
+function TimestampInput({
+  seconds,
+  minSeconds = 0,
+  maxSeconds,
+  totalDuration,
+  onChange,
+  gpsStreams,
+  startTime,
+  ariaLabel,
+}: TimestampInputProps) {
   const showHours = totalDuration >= 3600
   const [text, setText] = useState(formatMMSS(seconds, showHours))
   const [invalid, setInvalid] = useState(false)
@@ -138,7 +139,9 @@ function TimestampInput({ seconds, minSeconds = 0, maxSeconds, totalDuration, on
       value={text}
       onChange={e => setText(e.target.value)}
       onBlur={e => commit(e.target.value)}
-      onKeyDown={e => { if (e.key === 'Enter') commit((e.target as HTMLInputElement).value) }}
+      onKeyDown={e => {
+        if (e.key === 'Enter') commit((e.target as HTMLInputElement).value)
+      }}
       aria-label={ariaLabel}
       className={`font-mono text-xs w-20 px-1.5 py-0.5 rounded border bg-white dark:bg-neutral-800 ${
         invalid
@@ -176,20 +179,15 @@ export function TrimSplitControls({
   const queryClient = useQueryClient()
 
   // GPS-only streams (same filter as trackGeoJSON construction)
-  const gpsStreams = useMemo(
-    () => streams.filter(s => s.lat != null && s.lng != null),
-    [streams],
-  )
+  const gpsStreams = useMemo(() => streams.filter(s => s.lat != null && s.lng != null), [streams])
 
-  const startTime = useMemo(
-    () => gpsStreams.length > 0 ? new Date(gpsStreams[0].time).getTime() : 0,
-    [gpsStreams],
-  )
+  const startTime = useMemo(() => (gpsStreams.length > 0 ? new Date(gpsStreams[0].time).getTime() : 0), [gpsStreams])
 
   const totalElapsed = useMemo(
-    () => gpsStreams.length > 1
-      ? (new Date(gpsStreams[gpsStreams.length - 1].time).getTime() - startTime) / 1000
-      : activity.elapsed_time_s ?? 0,
+    () =>
+      gpsStreams.length > 1
+        ? (new Date(gpsStreams[gpsStreams.length - 1].time).getTime() - startTime) / 1000
+        : (activity.elapsed_time_s ?? 0),
     [gpsStreams, startTime, activity.elapsed_time_s],
   )
 
@@ -198,10 +196,7 @@ export function TrimSplitControls({
     () => indexToSeconds(trimStart, gpsStreams, startTime),
     [trimStart, gpsStreams, startTime],
   )
-  const trimEndSeconds = useMemo(
-    () => indexToSeconds(trimEnd, gpsStreams, startTime),
-    [trimEnd, gpsStreams, startTime],
-  )
+  const trimEndSeconds = useMemo(() => indexToSeconds(trimEnd, gpsStreams, startTime), [trimEnd, gpsStreams, startTime])
 
   // ── Split time values ───────────────────────────────────────────────────────
   const splitSeconds = useMemo(
@@ -216,13 +211,7 @@ export function TrimSplitControls({
 
   // ── Fine-adjust helpers ─────────────────────────────────────────────────────
   const nudge = useCallback(
-    (
-      currentIndex: number,
-      direction: -1 | 1,
-      setter: (idx: number) => void,
-      minIdx = 0,
-      maxIdx = totalPoints - 1,
-    ) => {
+    (currentIndex: number, direction: -1 | 1, setter: (idx: number) => void, minIdx = 0, maxIdx = totalPoints - 1) => {
       // Move by ~1 second: find the point that is ~1s away
       if (gpsStreams.length === 0) return
       const currentTime = new Date(gpsStreams[currentIndex]?.time ?? 0).getTime()
@@ -259,7 +248,7 @@ export function TrimSplitControls({
         body: { split_at: splitAt.toISOString() },
       })
     },
-    onSuccess: (result) => {
+    onSuccess: result => {
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       addToast({
         type: 'success',
@@ -268,7 +257,7 @@ export function TrimSplitControls({
       })
       navigate(`/activities/${result.new_activity_id}`)
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: t('mapEditor.trimSplit.toast.splitFailed'), message: String(err), duration: 0 })
       setConfirmSplit(false)
     },
@@ -286,7 +275,10 @@ export function TrimSplitControls({
       {/* Mode toggle */}
       <div className="flex items-center gap-1 p-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 w-fit">
         <button
-          onClick={() => { setMode('trim'); onModeChange?.('trim') }}
+          onClick={() => {
+            setMode('trim')
+            onModeChange?.('trim')
+          }}
           className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
             mode === 'trim'
               ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
@@ -299,7 +291,10 @@ export function TrimSplitControls({
           </span>
         </button>
         <button
-          onClick={() => { setMode('split'); onModeChange?.('split') }}
+          onClick={() => {
+            setMode('split')
+            onModeChange?.('split')
+          }}
           className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
             mode === 'split'
               ? 'bg-white dark:bg-neutral-700 text-neutral-900 dark:text-neutral-100 shadow-sm'
@@ -477,7 +472,8 @@ export function TrimSplitControls({
               {t('mapEditor.trimSplit.splitTitle')}
             </h3>
             <span className="text-xs text-neutral-400 dark:text-neutral-500">
-              {t('mapEditor.trimSplit.totalDuration')} <span className="font-mono text-neutral-600 dark:text-neutral-300">{formatMMSS(totalElapsed)}</span>
+              {t('mapEditor.trimSplit.totalDuration')}{' '}
+              <span className="font-mono text-neutral-600 dark:text-neutral-300">{formatMMSS(totalElapsed)}</span>
             </span>
           </div>
 
@@ -554,14 +550,20 @@ export function TrimSplitControls({
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg bg-white dark:bg-neutral-800/50 px-3 py-2 text-center">
-                  <p className="text-[10px] uppercase tracking-wider text-neutral-400 dark:text-neutral-500">{t('mapEditor.trimSplit.part1')}</p>
+                  <p className="text-[10px] uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                    {t('mapEditor.trimSplit.part1')}
+                  </p>
                   <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-50 mt-0.5 font-mono">
                     {part1Seconds > 0 ? formatMMSS(part1Seconds) : '\u2014'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-white dark:bg-neutral-800/50 px-3 py-2 text-center">
-                  <p className="text-[10px] uppercase tracking-wider text-neutral-400 dark:text-neutral-500">{t('mapEditor.trimSplit.part2')}</p>
-                  <p className={`text-sm font-semibold mt-0.5 font-mono ${part2Seconds <= 0 ? 'text-red-500' : 'text-neutral-900 dark:text-neutral-50'}`}>
+                  <p className="text-[10px] uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                    {t('mapEditor.trimSplit.part2')}
+                  </p>
+                  <p
+                    className={`text-sm font-semibold mt-0.5 font-mono ${part2Seconds <= 0 ? 'text-red-500' : 'text-neutral-900 dark:text-neutral-50'}`}
+                  >
                     {part2Seconds > 0 ? formatMMSS(part2Seconds) : t('mapEditor.trimSplit.invalid')}
                   </p>
                 </div>
@@ -588,8 +590,18 @@ export function TrimSplitControls({
             ) : (
               <div className="flex items-center gap-3">
                 <div className="flex items-start gap-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-2.5">
-                  <svg className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                  <svg
+                    className="w-4 h-4 text-amber-500 flex-shrink-0 mt-0.5"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+                    />
                   </svg>
                   <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                     {t('mapEditor.trimSplit.splitWarning')}
@@ -653,13 +665,18 @@ function SaveTrimButton({
         activity_id: string
         created_at: string
         updated_at: string
-        edits: { type: string; timestamp?: string; timestamps?: string[]; method?: string; from_utc?: string; to_utc?: string }[]
+        edits: {
+          type: string
+          timestamp?: string
+          timestamps?: string[]
+          method?: string
+          from_utc?: string
+          to_utc?: string
+        }[]
       }>(`/activities/${activityId}/edits`)
 
       const now = new Date().toISOString()
-      const newEdits = [
-        ...(sidecar?.edits.filter(e => e.type !== 'trim_start' && e.type !== 'trim_end') ?? []),
-      ]
+      const newEdits = [...(sidecar?.edits.filter(e => e.type !== 'trim_start' && e.type !== 'trim_end') ?? [])]
 
       if (trimStart > 0 && gpsStreams[trimStart]) {
         newEdits.push({
@@ -743,7 +760,16 @@ function NudgeButton({
 
 function ScissorsIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <circle cx="6" cy="6" r="3" />
       <path d="M8.12 8.12 12 12" />
       <path d="M20 4 8.12 15.88" />
@@ -755,7 +781,16 @@ function ScissorsIcon({ className }: { className?: string }) {
 
 function SplitIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M16 3h5v5" />
       <path d="M8 3H3v5" />
       <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" />
@@ -766,7 +801,16 @@ function SplitIcon({ className }: { className?: string }) {
 
 function SaveIcon({ className }: { className?: string }) {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
       <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
       <polyline points="17 21 17 13 7 13 7 21" />
       <polyline points="7 3 7 8 15 8" />

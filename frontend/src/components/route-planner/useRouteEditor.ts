@@ -22,21 +22,21 @@ import { filterSubSegmentsByDescriptor, type DescriptorKey } from '@/lib/descrip
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
 
 // ── Layer / Source IDs ──────────────────────────────────────────────────────
-const SOURCE_ROUTE       = 'route-planner-source'
-const SOURCE_WP          = 'route-planner-waypoints-source'
-const SOURCE_CP          = 'route-planner-control-points-source'
-const SOURCE_APPROACH    = 'route-planner-approach-source'
+const SOURCE_ROUTE = 'route-planner-source'
+const SOURCE_WP = 'route-planner-waypoints-source'
+const SOURCE_CP = 'route-planner-control-points-source'
+const SOURCE_APPROACH = 'route-planner-approach-source'
 const SOURCE_CALCULATING = 'route-planner-calculating-source'
-const SOURCE_HIGHLIGHT   = 'route-planner-highlight-source'
+const SOURCE_HIGHLIGHT = 'route-planner-highlight-source'
 
-const LAYER_ROUTED           = 'route-planner-line'
-const LAYER_OFFROAD          = 'route-planner-offroad'
-const LAYER_APPROACH         = 'route-planner-approach'
-const LAYER_WP_CIRCLE        = 'route-planner-waypoints'
-const LAYER_WP_LABEL         = 'route-planner-waypoints-label'
-const LAYER_CP_CIRCLE        = 'route-planner-control-points'
-const LAYER_CALCULATING      = 'route-planner-calculating'
-const LAYER_HIGHLIGHT        = 'route-planner-highlight'
+const LAYER_ROUTED = 'route-planner-line'
+const LAYER_OFFROAD = 'route-planner-offroad'
+const LAYER_APPROACH = 'route-planner-approach'
+const LAYER_WP_CIRCLE = 'route-planner-waypoints'
+const LAYER_WP_LABEL = 'route-planner-waypoints-label'
+const LAYER_CP_CIRCLE = 'route-planner-control-points'
+const LAYER_CALCULATING = 'route-planner-calculating'
+const LAYER_HIGHLIGHT = 'route-planner-highlight'
 const LAYER_CALCULATING_GLOW = 'route-planner-calculating-glow'
 
 // Pixel radius for "close enough to waypoint" snap on click
@@ -77,9 +77,7 @@ export interface UseRouteEditorOptions {
 }
 
 // ── Build GeoJSON for route line ─────────────────────────────────────────────
-function buildRouteGeoJSON(
-  segments: RouteSegment[],
-): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+function buildRouteGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
   for (const seg of segments) {
     if (!seg.geometry || seg.geometry.coordinates.length < 2) continue
@@ -97,9 +95,7 @@ function buildRouteGeoJSON(
 }
 
 // ── Build GeoJSON for control points ────────────────────────────────────────
-function buildControlPointGeoJSON(
-  segments: RouteSegment[],
-): GeoJSON.FeatureCollection<GeoJSON.Point> {
+function buildControlPointGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = []
   for (const seg of segments) {
     if (seg.mode !== 'offroad') continue
@@ -124,9 +120,7 @@ function buildControlPointGeoJSON(
 }
 
 // ── Build GeoJSON for approach lines ────────────────────────────────────────
-function buildApproachGeoJSON(
-  segments: RouteSegment[],
-): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+function buildApproachGeoJSON(segments: RouteSegment[]): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
   for (const seg of segments) {
     if (seg.approach_from && seg.approach_from.length >= 2) {
@@ -159,19 +153,15 @@ function buildCalculatingGeoJSON(
 
   for (let i = 0; i < waypoints.length - 1; i++) {
     const from = waypoints[i]
-    const to   = waypoints[i + 1]
+    const to = waypoints[i + 1]
 
     // Find the segment connecting this pair
-    const seg = segments.find(
-      s => s.from_waypoint === from.id && s.to_waypoint === to.id,
-    )
+    const seg = segments.find(s => s.from_waypoint === from.id && s.to_waypoint === to.id)
 
     // Show calculating line when:
     // - No segment exists yet (just added waypoint, calculation not started)
     // - Segment exists but is routed with no geometry (in-flight calculation)
-    const isCalculating =
-      !seg ||
-      (seg.mode === 'routed' && (!seg.geometry || seg.geometry.coordinates.length < 2))
+    const isCalculating = !seg || (seg.mode === 'routed' && (!seg.geometry || seg.geometry.coordinates.length < 2))
 
     if (!isCalculating) continue
 
@@ -182,7 +172,7 @@ function buildCalculatingGeoJSON(
         type: 'LineString',
         coordinates: [
           [from.latlng[1], from.latlng[0]], // GeoJSON: [lng, lat]
-          [to.latlng[1],   to.latlng[0]],
+          [to.latlng[1], to.latlng[0]],
         ],
       },
     })
@@ -191,20 +181,16 @@ function buildCalculatingGeoJSON(
 }
 
 // ── Build GeoJSON for waypoints ──────────────────────────────────────────────
-function buildWaypointGeoJSON(
-  waypoints: RouteWaypoint[],
-): GeoJSON.FeatureCollection<GeoJSON.Point> {
+function buildWaypointGeoJSON(waypoints: RouteWaypoint[]): GeoJSON.FeatureCollection<GeoJSON.Point> {
   const features: GeoJSON.Feature<GeoJSON.Point>[] = waypoints.map((wp, idx) => ({
     type: 'Feature',
     properties: {
-      id:    wp.id,
-      type:  wp.type,
+      id: wp.id,
+      type: wp.type,
       index: idx,
-      label: wp.type === 'start' ? 'A'
-           : wp.type === 'end'   ? 'B'
-           : String(idx),
+      label: wp.type === 'start' ? 'A' : wp.type === 'end' ? 'B' : String(idx),
       // via waypoints are smaller; start/end are large
-      size:  wp.type === 'via' ? 8 : 14,
+      size: wp.type === 'via' ? 8 : 14,
     },
     geometry: {
       type: 'Point',
@@ -229,7 +215,10 @@ function nearestWaypoint(
     const dx = screenPt.x - point.x
     const dy = screenPt.y - point.y
     const d = Math.sqrt(dx * dx + dy * dy)
-    if (d < bestDist) { bestDist = d; best = wp }
+    if (d < bestDist) {
+      bestDist = d
+      best = wp
+    }
   }
   return best
 }
@@ -320,7 +309,9 @@ export function useRouteEditor(
     ;(map.getSource(SOURCE_WP) as maplibregl.GeoJSONSource).setData(buildWaypointGeoJSON(waypoints))
     ;(map.getSource(SOURCE_CP) as maplibregl.GeoJSONSource).setData(buildControlPointGeoJSON(segments))
     ;(map.getSource(SOURCE_APPROACH) as maplibregl.GeoJSONSource).setData(buildApproachGeoJSON(segments))
-    ;(map.getSource(SOURCE_CALCULATING) as maplibregl.GeoJSONSource).setData(buildCalculatingGeoJSON(segments, waypoints))
+    ;(map.getSource(SOURCE_CALCULATING) as maplibregl.GeoJSONSource).setData(
+      buildCalculatingGeoJSON(segments, waypoints),
+    )
 
     // Calculating segments — glow + dashed line for in-progress route computations
     if (!map.getLayer(LAYER_CALCULATING_GLOW)) {
@@ -458,12 +449,7 @@ export function useRouteEditor(
         source: SOURCE_WP,
         paint: {
           'circle-radius': ['get', 'size'],
-          'circle-color': [
-            'match', ['get', 'type'],
-            'start', '#22C55E',
-            'end',   '#EF4444',
-            /* via */ '#F97316',
-          ],
+          'circle-color': ['match', ['get', 'type'], 'start', '#22C55E', 'end', '#EF4444', /* via */ '#F97316'],
           'circle-stroke-color': '#FFFFFF',
           'circle-stroke-width': 2,
           'circle-opacity': 1,
@@ -477,7 +463,9 @@ export function useRouteEditor(
     }
     if (!map.getLayer(LAYER_HIGHLIGHT)) {
       map.addLayer({
-        id: LAYER_HIGHLIGHT, type: 'line', source: SOURCE_HIGHLIGHT,
+        id: LAYER_HIGHLIGHT,
+        type: 'line',
+        source: SOURCE_HIGHLIGHT,
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: { 'line-color': '#FACC15', 'line-width': 6, 'line-opacity': 0.9 },
       })
@@ -524,12 +512,12 @@ export function useRouteEditor(
     for (const id of layers) {
       if (map.getLayer(id)) map.removeLayer(id)
     }
-    if (map.getSource(SOURCE_ROUTE))       map.removeSource(SOURCE_ROUTE)
-    if (map.getSource(SOURCE_WP))          map.removeSource(SOURCE_WP)
-    if (map.getSource(SOURCE_CP))          map.removeSource(SOURCE_CP)
-    if (map.getSource(SOURCE_APPROACH))    map.removeSource(SOURCE_APPROACH)
+    if (map.getSource(SOURCE_ROUTE)) map.removeSource(SOURCE_ROUTE)
+    if (map.getSource(SOURCE_WP)) map.removeSource(SOURCE_WP)
+    if (map.getSource(SOURCE_CP)) map.removeSource(SOURCE_CP)
+    if (map.getSource(SOURCE_APPROACH)) map.removeSource(SOURCE_APPROACH)
     if (map.getSource(SOURCE_CALCULATING)) map.removeSource(SOURCE_CALCULATING)
-    if (map.getSource(SOURCE_HIGHLIGHT))  map.removeSource(SOURCE_HIGHLIGHT)
+    if (map.getSource(SOURCE_HIGHLIGHT)) map.removeSource(SOURCE_HIGHLIGHT)
     sourcesReadyRef.current = false
   }, [])
 
@@ -618,9 +606,8 @@ export function useRouteEditor(
       if (ht.kind === 'descriptor') {
         matching = filterSubSegmentsByDescriptor(subs, ht.descriptorKey)
       } else {
-        matching = subs.filter(ss => ht.kind === 'highway'
-          ? ss.highway === ht.key
-          : (SURFACE_GROUPS[ss.surface] ?? ss.surface) === ht.key
+        matching = subs.filter(ss =>
+          ht.kind === 'highway' ? ss.highway === ht.key : (SURFACE_GROUPS[ss.surface] ?? ss.surface) === ht.key,
         )
       }
 
@@ -643,10 +630,19 @@ export function useRouteEditor(
       let dash: number[] | undefined
       if (ht.kind === 'descriptor') {
         switch (ht.descriptorKey) {
-          case 'mtb_technical':  color = '#F59E0B'; break
-          case 'alpine_hiking':  color = '#DC2626'; break
-          case 'exposed':        color = '#9333EA'; break
-          case 'low_visibility': color = '#6B7280'; dash = [2, 2]; break
+          case 'mtb_technical':
+            color = '#F59E0B'
+            break
+          case 'alpine_hiking':
+            color = '#DC2626'
+            break
+          case 'exposed':
+            color = '#9333EA'
+            break
+          case 'low_visibility':
+            color = '#6B7280'
+            dash = [2, 2]
+            break
         }
       }
       hlMap.setPaintProperty(LAYER_HIGHLIGHT, 'line-color', color)
@@ -716,19 +712,29 @@ export function useRouteEditor(
     map.getCanvas().style.cursor = 'crosshair'
 
     // ── Hover: route hit area ──────────────────────────────────────────────
-    const onRouteEnter = () => { map.getCanvas().style.cursor = 'grab' }
-    const onRouteLeave = () => { map.getCanvas().style.cursor = 'crosshair' }
+    const onRouteEnter = () => {
+      map.getCanvas().style.cursor = 'grab'
+    }
+    const onRouteLeave = () => {
+      map.getCanvas().style.cursor = 'crosshair'
+    }
     map.on('mouseenter', LAYER_ROUTED + '-hit', onRouteEnter)
     map.on('mouseleave', LAYER_ROUTED + '-hit', onRouteLeave)
 
     // ── Hover: waypoint circles ────────────────────────────────────────────
-    const onWpEnter = () => { map.getCanvas().style.cursor = 'grab' }
-    const onWpLeave = () => { map.getCanvas().style.cursor = 'crosshair' }
+    const onWpEnter = () => {
+      map.getCanvas().style.cursor = 'grab'
+    }
+    const onWpLeave = () => {
+      map.getCanvas().style.cursor = 'crosshair'
+    }
     map.on('mouseenter', LAYER_WP_CIRCLE, onWpEnter)
     map.on('mouseleave', LAYER_WP_CIRCLE, onWpLeave)
 
     // ── Hover: control point circles ───────────────────────────────────────
-    const onCpEnter = () => { map.getCanvas().style.cursor = 'grab' }
+    const onCpEnter = () => {
+      map.getCanvas().style.cursor = 'grab'
+    }
     const onCpLeave = () => {
       if (!draggingCpRef.current) map.getCanvas().style.cursor = 'crosshair'
     }
@@ -757,9 +763,7 @@ export function useRouteEditor(
       // scanning every coord of every segment with map.project() per coord
       // (which dominated mousedown latency on long routes).
       const fromId = e.features?.[0]?.properties?.['segment_from'] as string | undefined
-      const bestSegIdx = fromId
-        ? segments.findIndex(s => s.from_waypoint === fromId)
-        : -1
+      const bestSegIdx = fromId ? segments.findIndex(s => s.from_waypoint === fromId) : -1
 
       if (bestSegIdx >= 0) {
         const seg = segments[bestSegIdx]
@@ -806,11 +810,7 @@ export function useRouteEditor(
       const cps = seg.control_points ?? []
       if (cps.length >= 2 && plannerRef.current.insertControlPoint) {
         const result = nearestPointOnPolyline(latlng, cps)
-        plannerRef.current.insertControlPoint(
-          { from: segFrom, to: segTo },
-          result.insertAfter,
-          latlng,
-        )
+        plannerRef.current.insertControlPoint({ from: segFrom, to: segTo }, result.insertAfter, latlng)
       }
     }
     map.on('click', LAYER_OFFROAD, onOffroadClick)
@@ -854,10 +854,7 @@ export function useRouteEditor(
       const segTo = props['segment_to'] as string
       const cpIndex = props['cp_index'] as number
 
-      plannerRef.current.removeControlPoint?.(
-        { from: segFrom, to: segTo },
-        cpIndex,
-      )
+      plannerRef.current.removeControlPoint?.({ from: segFrom, to: segTo }, cpIndex)
     }
     map.on('contextmenu', LAYER_CP_CIRCLE, onCpContextMenu)
 
@@ -891,7 +888,8 @@ export function useRouteEditor(
       container.className = 'flex flex-col gap-1 p-1'
       const btn = document.createElement('button')
       btn.textContent = label
-      btn.className = 'text-sm px-3 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-left whitespace-nowrap cursor-pointer'
+      btn.className =
+        'text-sm px-3 py-1.5 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 text-left whitespace-nowrap cursor-pointer'
       btn.addEventListener('click', () => {
         plannerRef.current.toggleOffroad?.({ from: segFrom, to: segTo })
         segmentPopupRef.current?.remove()
@@ -969,9 +967,7 @@ export function useRouteEditor(
       if (draggingRef.current) {
         draggedWpPositionRef.current = latlng
         const { waypoints, segments } = plannerRef.current
-        const updated = waypoints.map(wp =>
-          wp.id === draggingRef.current ? { ...wp, latlng } : wp,
-        )
+        const updated = waypoints.map(wp => (wp.id === draggingRef.current ? { ...wp, latlng } : wp))
         const wpSrc = map.getSource(SOURCE_WP) as maplibregl.GeoJSONSource | undefined
         wpSrc?.setData(buildWaypointGeoJSON(updated))
         // Also imperatively update the calculating source so the triangle follows
@@ -1006,10 +1002,9 @@ export function useRouteEditor(
       if (draggingRef.current) {
         const wpId = draggingRef.current
         // Use the last tracked drag position; fall back to mouseup lngLat if no mousemove occurred.
-        const finalPos: [number, number] = draggedWpPositionRef.current
-          ?? (e ? [e.lngLat.lat, e.lngLat.lng] : null)
-          ?? plannerRef.current.waypoints.find(w => w.id === wpId)?.latlng
-          ?? [0, 0]
+        const finalPos: [number, number] = draggedWpPositionRef.current ??
+          (e ? [e.lngLat.lat, e.lngLat.lng] : null) ??
+          plannerRef.current.waypoints.find(w => w.id === wpId)?.latlng ?? [0, 0]
         draggingRef.current = null
         draggedWpPositionRef.current = null
         mouseDownPtRef.current = null
@@ -1025,12 +1020,10 @@ export function useRouteEditor(
       if (draggingCpRef.current) {
         const { key, cpIndex } = draggingCpRef.current
         // Use the last tracked drag position; fall back to mouseup lngLat if no mousemove occurred.
-        const finalPos: [number, number] = draggedCpPositionRef.current
-          ?? (e ? [e.lngLat.lat, e.lngLat.lng] : null)
-          ?? plannerRef.current.segments
-              .find(s => s.from_waypoint === key.from && s.to_waypoint === key.to)
-              ?.control_points?.[cpIndex]
-          ?? [0, 0]
+        const finalPos: [number, number] = draggedCpPositionRef.current ??
+          (e ? [e.lngLat.lat, e.lngLat.lng] : null) ??
+          plannerRef.current.segments.find(s => s.from_waypoint === key.from && s.to_waypoint === key.to)
+            ?.control_points?.[cpIndex] ?? [0, 0]
         draggingCpRef.current = null
         draggedCpPositionRef.current = null
         mouseDownPtRef.current = null

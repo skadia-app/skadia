@@ -44,14 +44,14 @@ function baselineTooltip(value: number, baseline: number, t: TFunction): string 
 
 // Static fallback colors (used when no baseline available)
 function dutyFactorColorStatic(val: number): string {
-  if (val < 0.30) return COLOR_GREEN
-  if (val <= 0.40) return COLOR_AMBER
+  if (val < 0.3) return COLOR_GREEN
+  if (val <= 0.4) return COLOR_AMBER
   return COLOR_RED
 }
 
 function verticalRatioColorStatic(val: number): string {
   if (val < 0.08) return COLOR_GREEN
-  if (val <= 0.10) return COLOR_AMBER
+  if (val <= 0.1) return COLOR_AMBER
   return COLOR_RED
 }
 
@@ -64,8 +64,8 @@ function gctAsymmetryColorStatic(val: number): string {
 // Magnitude-based fatigue coloring — positive = deterioration, negative = improvement
 // < 5% (either direction) → green; 5–15% → amber; > 15% → red; negative → green
 function fatigueColor(val: number): string {
-  if (val <= 0) return COLOR_GREEN      // negative = improvement
-  if (val < 5)  return COLOR_GREEN
+  if (val <= 0) return COLOR_GREEN // negative = improvement
+  if (val < 5) return COLOR_GREEN
   if (val <= 15) return COLOR_AMBER
   return COLOR_RED
 }
@@ -85,7 +85,9 @@ function TierBadge({ tier, label }: { tier: number; label: string }) {
     3: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800',
   }
   return (
-    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${styles[tier] ?? ''}`}>
+    <span
+      className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide ${styles[tier] ?? ''}`}
+    >
       {label}
     </span>
   )
@@ -109,9 +111,7 @@ function MetricTile({ label, value, colorClass, tooltip }: MetricTileProps) {
       <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide whitespace-nowrap">
         {label}
       </span>
-      <span className={`text-sm font-semibold tabular-nums ${colorClass}`}>
-        {value}
-      </span>
+      <span className={`text-sm font-semibold tabular-nums ${colorClass}`}>{value}</span>
     </div>
   )
 }

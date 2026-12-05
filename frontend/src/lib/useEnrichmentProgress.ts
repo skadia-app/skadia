@@ -1,12 +1,20 @@
 import React from 'react'
 
 export const ENRICHMENT_MODULES = [
-  'summits', 'lifts', 'settlements', 'borders',
-  'water', 'forests', 'surfaces', 'stops', 'intervals',
-  'ascents', 'embeddings',
+  'summits',
+  'lifts',
+  'settlements',
+  'borders',
+  'water',
+  'forests',
+  'surfaces',
+  'stops',
+  'intervals',
+  'ascents',
+  'embeddings',
 ] as const
 
-export type EnrichmentModule = typeof ENRICHMENT_MODULES[number]
+export type EnrichmentModule = (typeof ENRICHMENT_MODULES)[number]
 export type ModuleStatus = 'pending' | 'running' | 'done' | 'error'
 
 export interface EnrichmentActivityProgress {
@@ -63,9 +71,7 @@ export function getActivities() {
   return new Map(_activities)
 }
 
-export function useEnrichmentProgress<T>(
-  selector: (activities: Map<string, EnrichmentActivityProgress>) => T
-): T {
+export function useEnrichmentProgress<T>(selector: (activities: Map<string, EnrichmentActivityProgress>) => T): T {
   const selectorRef = React.useRef(selector)
   selectorRef.current = selector
   const [value, setValue] = React.useState(() => selector(new Map(_activities)))

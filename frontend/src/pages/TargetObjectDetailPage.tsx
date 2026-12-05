@@ -73,13 +73,22 @@ export default function TargetObjectDetailPage() {
     enabled: Boolean(id),
   })
   const archiveMutation = useMutation({
-    mutationFn: () => detailKind === 'region' ? deleteTargetRegion(id) : deleteTargetPlace(id),
+    mutationFn: () => (detailKind === 'region' ? deleteTargetRegion(id) : deleteTargetPlace(id)),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['target-object', detailKind, id] })
       queryClient.invalidateQueries({ queryKey: detailKind === 'region' ? ['target-regions'] : ['target-places'] })
-      addToast({ type: 'success', title: detailKind === 'region' ? t('targetObjects.regionArchived') : t('targetObjects.placeArchived') })
+      addToast({
+        type: 'success',
+        title: detailKind === 'region' ? t('targetObjects.regionArchived') : t('targetObjects.placeArchived'),
+      })
     },
-    onError: error => addToast({ type: 'error', title: detailKind === 'region' ? t('targetObjects.regionArchiveFailed') : t('targetObjects.placeArchiveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: detailKind === 'region' ? t('targetObjects.regionArchiveFailed') : t('targetObjects.placeArchiveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
   const updateMutation = useMutation<TargetPlaceResponse | TargetRegionResponse, Error, PlaceRegionEditorValue>({
     mutationFn: (value: PlaceRegionEditorValue): Promise<TargetPlaceResponse | TargetRegionResponse> => {
@@ -90,17 +99,34 @@ export default function TargetObjectDetailPage() {
         access_scope_id: ownerEdit ? value.access_scope_id : undefined,
       }
       if (detailKind === 'region') {
-        return updateTargetRegion(id, { ...sharedPatch, geometry: asRegionGeometry(value), region_kind: value.kind as TargetRegion['region_kind'] })
+        return updateTargetRegion(id, {
+          ...sharedPatch,
+          geometry: asRegionGeometry(value),
+          region_kind: value.kind as TargetRegion['region_kind'],
+        })
       }
-      return updateTargetPlace(id, { ...sharedPatch, geometry: asPointGeometry(value), place_kind: value.kind as TargetPlace['place_kind'] })
+      return updateTargetPlace(id, {
+        ...sharedPatch,
+        geometry: asPointGeometry(value),
+        place_kind: value.kind as TargetPlace['place_kind'],
+      })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['target-object', detailKind, id] })
       queryClient.invalidateQueries({ queryKey: detailKind === 'region' ? ['target-regions'] : ['target-places'] })
       setEditing(false)
-      addToast({ type: 'success', title: detailKind === 'region' ? t('targetObjects.regionSaved') : t('targetObjects.placeSaved') })
+      addToast({
+        type: 'success',
+        title: detailKind === 'region' ? t('targetObjects.regionSaved') : t('targetObjects.placeSaved'),
+      })
     },
-    onError: error => addToast({ type: 'error', title: detailKind === 'region' ? t('targetObjects.regionSaveFailed') : t('targetObjects.placeSaveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: detailKind === 'region' ? t('targetObjects.regionSaveFailed') : t('targetObjects.placeSaveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
 
   const object = detail.data
@@ -111,18 +137,24 @@ export default function TargetObjectDetailPage() {
   const ownerEdit = Boolean(me?.is_admin || me?.user_id === object.owner_user_id)
   const canArchive = Boolean(me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('hide_or_archive'))
   const canEdit = Boolean(me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('edit_geometry'))
-  const canManageReports = Boolean(me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('manage_reports'))
+  const canManageReports = Boolean(
+    me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('manage_reports'),
+  )
   const parsedGeometry = parseGeometry(object.geometry)
   const subjectKind = detailKind
-  const kindLabel = detailKind === 'region'
-    ? targetObjectKindLabel('region', (object as TargetRegion).region_kind, t)
-    : targetObjectKindLabel('place', (object as TargetPlace).place_kind, t)
+  const kindLabel =
+    detailKind === 'region'
+      ? targetObjectKindLabel('region', (object as TargetRegion).region_kind, t)
+      : targetObjectKindLabel('place', (object as TargetPlace).place_kind, t)
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <Link to="/objects" className="mb-3 inline-flex items-center gap-1.5 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100">
+          <Link
+            to="/objects"
+            className="mb-3 inline-flex items-center gap-1.5 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+          >
             <ArrowLeft size={15} />
             {t('targetObjects.title')}
           </Link>
@@ -132,7 +164,10 @@ export default function TargetObjectDetailPage() {
           </p>
           {object.overlay_summary && (
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              {t('targetObjects.detail.overlaySummary', { reports: object.overlay_summary.public_open_report_count, comments: object.overlay_summary.public_comment_count })}
+              {t('targetObjects.detail.overlaySummary', {
+                reports: object.overlay_summary.public_open_report_count,
+                comments: object.overlay_summary.public_comment_count,
+              })}
             </p>
           )}
         </div>
@@ -166,7 +201,9 @@ export default function TargetObjectDetailPage() {
         <PlaceRegionEditor
           mode={detailKind}
           busy={updateMutation.isPending}
-          submitLabel={detailKind === 'region' ? t('targetObjects.detail.updateRegion') : t('targetObjects.detail.updatePlace')}
+          submitLabel={
+            detailKind === 'region' ? t('targetObjects.detail.updateRegion') : t('targetObjects.detail.updatePlace')
+          }
           showVisibility={ownerEdit}
           initialValue={{
             name: object.name,
@@ -179,9 +216,7 @@ export default function TargetObjectDetailPage() {
         />
       )}
 
-      {object.description && (
-        <p className="text-sm text-neutral-700 dark:text-neutral-300">{object.description}</p>
-      )}
+      {object.description && <p className="text-sm text-neutral-700 dark:text-neutral-300">{object.description}</p>}
 
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">{t('targetObjects.detail.geometry')}</h2>
@@ -190,7 +225,11 @@ export default function TargetObjectDetailPage() {
         </pre>
       </section>
 
-      <PermissionAudit permissions={object.effective_permissions ?? []} isOwner={Boolean(me?.user_id === object.owner_user_id)} isAdmin={Boolean(me?.is_admin)} />
+      <PermissionAudit
+        permissions={object.effective_permissions ?? []}
+        isOwner={Boolean(me?.user_id === object.owner_user_id)}
+        isAdmin={Boolean(me?.is_admin)}
+      />
 
       <TargetOverlayTabs
         subjectKind={subjectKind}
@@ -223,7 +262,15 @@ export function targetObjectPermissionLabel(value: string, t: (key: string) => s
   return t(TARGET_OBJECT_PERMISSION_LABEL_KEYS[value] ?? 'targetObjects.permissions.unknown')
 }
 
-function PermissionAudit({ permissions, isOwner, isAdmin }: { permissions: string[]; isOwner: boolean; isAdmin: boolean }) {
+function PermissionAudit({
+  permissions,
+  isOwner,
+  isAdmin,
+}: {
+  permissions: string[]
+  isOwner: boolean
+  isAdmin: boolean
+}) {
   const { t } = useTranslation()
   const permissionLabels = permissions.map(permission => targetObjectPermissionLabel(permission, t)).join(', ')
 
@@ -239,15 +286,14 @@ function PermissionAudit({ permissions, isOwner, isAdmin }: { permissions: strin
               ? permissionLabels
               : t('targetObjects.detail.noDelegatedPermissions')}
       </p>
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">
-        {t('targetObjects.detail.permissionNote')}
-      </p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('targetObjects.detail.permissionNote')}</p>
     </section>
   )
 }
 
 function errorMessage(error: unknown, t: (key: string) => string): string {
   if (error instanceof Error && error.message === 'invalidPointGeometry') return t('targetObjects.invalidPointGeometry')
-  if (error instanceof Error && error.message === 'invalidRegionGeometry') return t('targetObjects.invalidRegionGeometry')
+  if (error instanceof Error && error.message === 'invalidRegionGeometry')
+    return t('targetObjects.invalidRegionGeometry')
   return error instanceof Error ? error.message : t('targetObjects.tryAgain')
 }

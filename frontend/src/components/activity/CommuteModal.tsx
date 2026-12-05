@@ -28,10 +28,12 @@ export default function CommuteModal({ activityId, isRoundTrip, onClose }: Commu
       isRoundTrip && selectedZone
         ? createCommuteRule(activityId, { zoneId: selectedZone })
         : createCommuteRule(activityId),
-    onSuccess: (result) => {
+    onSuccess: result => {
       addToast({
         type: 'success',
-        title: result.created ? t('activityDetail.commute.toasts.ruleCreated') : t('activityDetail.commute.toasts.routeAdded'),
+        title: result.created
+          ? t('activityDetail.commute.toasts.ruleCreated')
+          : t('activityDetail.commute.toasts.routeAdded'),
       })
       onClose()
     },
@@ -65,7 +67,9 @@ export default function CommuteModal({ activityId, isRoundTrip, onClose }: Commu
             >
               <option value="">{t('activityDetail.commute.chooseZone')}</option>
               {zones.map(z => (
-                <option key={z.id} value={z.id}>{z.name}</option>
+                <option key={z.id} value={z.id}>
+                  {z.name}
+                </option>
               ))}
             </select>
           ) : (

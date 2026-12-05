@@ -33,9 +33,7 @@ describe('opacityPercentToFloat', () => {
 
 describe('expandSwitch', () => {
   it('returns single template when no switch', () => {
-    expect(expandSwitch('https://t.example.org/{z}/{x}/{y}.png')).toEqual([
-      'https://t.example.org/{z}/{x}/{y}.png',
-    ])
+    expect(expandSwitch('https://t.example.org/{z}/{x}/{y}.png')).toEqual(['https://t.example.org/{z}/{x}/{y}.png'])
   })
   it('expands a,b,c subdomains', () => {
     const out = expandSwitch('https://{switch:a,b,c}.tile.example.org/{z}/{x}/{y}.png')
@@ -56,10 +54,7 @@ describe('expandSwitch', () => {
 describe('buildLayerStyle', () => {
   it('builds raster_tiles style with attribution + minzoom', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const style = buildLayerStyle(
-      baseLayer({ min_zoom: 1, max_zoom: 18, attribution: '&copy; OSM' }),
-      {},
-    ) as any
+    const style = buildLayerStyle(baseLayer({ min_zoom: 1, max_zoom: 18, attribution: '&copy; OSM' }), {}) as any
     expect(style.sources.osm.tiles[0]).toContain('https://tile.example.org/')
     expect(style.sources.osm.attribution).toBe('&copy; OSM')
     expect(style.sources.osm.minzoom).toBe(1)
@@ -83,17 +78,12 @@ describe('buildLayerStyle', () => {
 
   it('returns protomaps sentinel for protomaps_offline', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const style = buildLayerStyle(
-      baseLayer({ source_kind: 'protomaps_offline', url_template: undefined }),
-      {},
-    ) as any
+    const style = buildLayerStyle(baseLayer({ source_kind: 'protomaps_offline', url_template: undefined }), {}) as any
     expect(style.__protomaps_offline).toBe(true)
   })
 
   it('throws when requires_capability missing from caps', () => {
-    expect(() =>
-      buildLayerStyle(baseLayer({ requires_capability: 'offline_map' }), {}),
-    ).toThrow(/capability_missing/)
+    expect(() => buildLayerStyle(baseLayer({ requires_capability: 'offline_map' }), {})).toThrow(/capability_missing/)
   })
 
   it('passes when requires_capability is present and true in caps', () => {

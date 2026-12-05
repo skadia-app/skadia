@@ -54,7 +54,7 @@ function SchemaSection({
 
   const mut = useMutation({
     mutationFn: () => updateFileSchema(fileType, currentValue),
-    onSuccess: (data) => {
+    onSuccess: data => {
       setWarnings(data.warnings ?? [])
       queryClient.invalidateQueries({ queryKey: ['file-schemas'] }).then(() => {
         if (data.schema === currentValue) {
@@ -69,20 +69,17 @@ function SchemaSection({
     },
   })
 
-  const adminDefaultHint =
-    !disabled && !isUserOverride && effectiveSchema ? effectiveSchema : undefined
+  const adminDefaultHint = !disabled && !isUserOverride && effectiveSchema ? effectiveSchema : undefined
   const labelKey = `fileTypes.${fileType}`
   const fileTypeLabel = t(labelKey)
 
-  const saveError = mut.isError
-    ? errorMessage(mut.error)
-    : null
+  const saveError = mut.isError ? errorMessage(mut.error) : null
 
   return (
     <FileSchemaAccordionRow
       fileType={fileType}
       label={fileTypeLabel === labelKey ? fileType : fileTypeLabel}
-      currentValue={disabled ? (currentValue || effectiveSchema) : currentValue}
+      currentValue={disabled ? currentValue || effectiveSchema : currentValue}
       onChange={setLocalValue}
       onSave={() => mut.mutate()}
       isSaving={mut.isPending}
@@ -119,13 +116,11 @@ function LibraryDirSection() {
   const isDirty = localValue !== null && localValue !== (data?.library_dir_name ?? '')
 
   const readOnlyHint =
-    adminManagedReason === 's3_backend'
-      ? LIB_LABELS.libraryDirNotApplicableS3
-      : LIB_LABELS.libraryDirManagedByAdmin
+    adminManagedReason === 's3_backend' ? LIB_LABELS.libraryDirNotApplicableS3 : LIB_LABELS.libraryDirManagedByAdmin
 
   const mut = useMutation<UpdateLibraryDirResponse>({
     mutationFn: () => updateLibraryDir(currentValue),
-    onSuccess: (res) => {
+    onSuccess: res => {
       if (res.status === API_STATUS.libraryDirNameTaken) {
         addToast({ type: 'warning', title: LIB_LABELS.toastLibraryDirTaken })
         return
@@ -151,9 +146,7 @@ function LibraryDirSection() {
         <h3 className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
           {LIB_LABELS.libraryDirSectionTitle}
         </h3>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-          {LIB_LABELS.libraryDirSectionDesc}
-        </p>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">{LIB_LABELS.libraryDirSectionDesc}</p>
       </div>
 
       {isLoading ? (
@@ -161,19 +154,17 @@ function LibraryDirSection() {
       ) : !editable ? (
         /* Read-only view */
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg
+          <div
+            className="flex items-center gap-2 px-3 py-2 rounded-lg
                           border border-neutral-200 dark:border-neutral-700
-                          bg-neutral-50 dark:bg-neutral-800/50">
+                          bg-neutral-50 dark:bg-neutral-800/50"
+          >
             <span className="text-xs text-neutral-500 dark:text-neutral-400 shrink-0">
               {LIB_LABELS.libraryDirPrefix}
             </span>
-            <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
-              {effectiveName}
-            </code>
+            <code className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">{effectiveName}</code>
           </div>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {readOnlyHint}
-          </p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{readOnlyHint}</p>
         </div>
       ) : (
         /* Editable view */
@@ -208,8 +199,7 @@ function LibraryDirSection() {
 
       {mut.isError && (
         <p className="text-xs text-rose-500">
-          {LIB_LABELS.fileSchemaErrorSave}:{' '}
-          {errorMessage(mut.error)}
+          {LIB_LABELS.fileSchemaErrorSave}: {errorMessage(mut.error)}
         </p>
       )}
     </div>
@@ -219,7 +209,11 @@ function LibraryDirSection() {
 // ── Main component ─────────────────────────────────────────────────────────
 
 export default function FileSchemaSettings() {
-  const { data: schemas, isLoading, isError } = useQuery({
+  const {
+    data: schemas,
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['file-schemas'],
     queryFn: getFileSchemas,
     staleTime: 60_000,
@@ -237,7 +231,11 @@ export default function FileSchemaSettings() {
   const schemaMap = useMemo(() => {
     const map: Partial<Record<FileType, { schema: string; effective_schema: string; is_user_override: boolean }>> = {}
     for (const s of schemas ?? []) {
-      map[s.file_type] = { schema: s.schema, effective_schema: s.effective_schema, is_user_override: s.is_user_override }
+      map[s.file_type] = {
+        schema: s.schema,
+        effective_schema: s.effective_schema,
+        is_user_override: s.is_user_override,
+      }
     }
     return map
   }, [schemas])
@@ -251,10 +249,7 @@ export default function FileSchemaSettings() {
 
   return (
     <SettingsSection title={LIB_LABELS.fileSchemaSectionTitle} description={LIB_LABELS.fileSchemaSectionDescription}>
-
-      {isError && (
-        <p className="text-sm text-rose-500">{LIB_LABELS.fileSchemaErrorLoad}</p>
-      )}
+      {isError && <p className="text-sm text-rose-500">{LIB_LABELS.fileSchemaErrorLoad}</p>}
 
       {isLoading ? (
         <div className="space-y-2">
@@ -274,7 +269,7 @@ export default function FileSchemaSettings() {
               disabled={schemasDisabled}
               disabledHint={schemasHint}
               expanded={expandedType === ft}
-              onToggle={() => setExpandedType(prev => prev === ft ? null : ft)}
+              onToggle={() => setExpandedType(prev => (prev === ft ? null : ft))}
             />
           ))}
         </div>

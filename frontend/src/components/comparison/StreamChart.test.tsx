@@ -55,18 +55,11 @@ vi.mock('@/hooks/useHoverSync', () => ({
 }))
 
 function renderChart(unit: string, value: number) {
-  render(
-    <StreamChart
-      unit={unit}
-      series={[{ label: 'Source A', color: '#3b82f6', data: [[0, value]] }]}
-    />,
-  )
+  render(<StreamChart unit={unit} series={[{ label: 'Source A', color: '#3b82f6', data: [[0, value]] }]} />)
 }
 
 function tooltipFor(value: number) {
-  return state.option.tooltip.formatter([
-    { seriesName: 'Source A', value: [0, value], color: '#3b82f6', axisValue: 0 },
-  ])
+  return state.option.tooltip.formatter([{ seriesName: 'Source A', value: [0, value], color: '#3b82f6', axisValue: 0 }])
 }
 
 describe('StreamChart unit formatting', () => {

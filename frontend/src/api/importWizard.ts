@@ -4,7 +4,7 @@ export type ConflictStrategy = 'enrich_missing' | 'replace_all' | 'skip'
 
 export interface ImportOptions {
   categories?: string[]
-  date_from?: string   // ISO date string "YYYY-MM-DD"
+  date_from?: string // ISO date string "YYYY-MM-DD"
   date_to?: string
   conflict_strategy: ConflictStrategy
 }
@@ -22,7 +22,7 @@ export interface ScanResult {
   privacy_zones?: CategoryStats
   health?: CategoryStats
   monitoring?: CategoryStats
-  [key: string]: CategoryStats | undefined  // for additional categories
+  [key: string]: CategoryStats | undefined // for additional categories
 }
 
 export interface ImportSettings {
@@ -95,7 +95,7 @@ export interface FusionQueueEntry {
   title_b: string
   started_at_a: string
   started_at_b: string
-  sport_type_a: string   // may differ, e.g. "cycling" vs "hiking"
+  sport_type_a: string // may differ, e.g. "cycling" vs "hiking"
   sport_type_b: string
   sub_type_a: string
   sub_type_b: string

@@ -5,10 +5,7 @@ import { RoutingApplicableModifierKeys } from '@/lib/generatedRoutingApplicableM
 import { resources, type TranslationTree } from '@/i18n/resources'
 import type { SupportedLanguage } from '@/i18n/languages'
 
-const routesPageSource = readFileSync(
-  join(process.cwd(), 'src/pages/RoutesPage.tsx'),
-  'utf8',
-)
+const routesPageSource = readFileSync(join(process.cwd(), 'src/pages/RoutesPage.tsx'), 'utf8')
 
 describe('RoutesPage modifier labels', () => {
   it('does not use component-local defaultValue fallbacks for route modifier labels', () => {
@@ -23,10 +20,7 @@ describe('RoutesPage modifier labels', () => {
       const modifierLabels = modifiers as TranslationTree
 
       for (const key of RoutingApplicableModifierKeys) {
-        expect(
-          modifierLabels[key],
-          `${language} routesPage.modifiers.${key}`,
-        ).toBeTypeOf('string')
+        expect(modifierLabels[key], `${language} routesPage.modifiers.${key}`).toBeTypeOf('string')
       }
     }
   })

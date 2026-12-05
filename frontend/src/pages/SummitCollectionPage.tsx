@@ -65,33 +65,55 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
   const [searchParams, setSearchParams] = useSearchParams()
 
   const allowLegacySummitParams = location.pathname.startsWith('/map/summits')
-  const countryFilter = searchParams.get(SUMMIT_COUNTRY_PARAM) ?? (allowLegacySummitParams ? searchParams.get('country') ?? '' : '')
-  const yearFilter = searchParams.get(SUMMIT_YEAR_PARAM) ?? (allowLegacySummitParams ? searchParams.get('year') ?? '' : '')
-  const elevClassValue = searchParams.get(SUMMIT_ELEV_PARAM) ?? (allowLegacySummitParams ? searchParams.get('elev') : null)
+  const countryFilter =
+    searchParams.get(SUMMIT_COUNTRY_PARAM) ?? (allowLegacySummitParams ? (searchParams.get('country') ?? '') : '')
+  const yearFilter =
+    searchParams.get(SUMMIT_YEAR_PARAM) ?? (allowLegacySummitParams ? (searchParams.get('year') ?? '') : '')
+  const elevClassValue =
+    searchParams.get(SUMMIT_ELEV_PARAM) ?? (allowLegacySummitParams ? searchParams.get('elev') : null)
   const elevClass = findElevationClass(elevClassValue)
 
-  const setCountryFilter = (v: string) => setSearchParams(prev => {
-    const next = new URLSearchParams(prev)
-    v ? next.set(SUMMIT_COUNTRY_PARAM, v) : next.delete(SUMMIT_COUNTRY_PARAM)
-    if (allowLegacySummitParams) next.delete('country')
-    return next
-  }, { replace: true })
+  const setCountryFilter = (v: string) =>
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        v ? next.set(SUMMIT_COUNTRY_PARAM, v) : next.delete(SUMMIT_COUNTRY_PARAM)
+        if (allowLegacySummitParams) next.delete('country')
+        return next
+      },
+      { replace: true },
+    )
 
-  const setYearFilter = (v: string) => setSearchParams(prev => {
-    const next = new URLSearchParams(prev)
-    v ? next.set(SUMMIT_YEAR_PARAM, v) : next.delete(SUMMIT_YEAR_PARAM)
-    if (allowLegacySummitParams) next.delete('year')
-    return next
-  }, { replace: true })
+  const setYearFilter = (v: string) =>
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        v ? next.set(SUMMIT_YEAR_PARAM, v) : next.delete(SUMMIT_YEAR_PARAM)
+        if (allowLegacySummitParams) next.delete('year')
+        return next
+      },
+      { replace: true },
+    )
 
-  const setElevClass = (cls: ElevClass) => setSearchParams(prev => {
-    const next = new URLSearchParams(prev)
-    cls.id !== 'all' ? next.set(SUMMIT_ELEV_PARAM, cls.id) : next.delete(SUMMIT_ELEV_PARAM)
-    if (allowLegacySummitParams) next.delete('elev')
-    return next
-  }, { replace: true })
+  const setElevClass = (cls: ElevClass) =>
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        cls.id !== 'all' ? next.set(SUMMIT_ELEV_PARAM, cls.id) : next.delete(SUMMIT_ELEV_PARAM)
+        if (allowLegacySummitParams) next.delete('elev')
+        return next
+      },
+      { replace: true },
+    )
 
-  const { allSummits, displaySummits: summits, isLoading, isFiltered, availableCountries, availableYears } = useSummitCollection({ countryFilter, elevClass, yearFilter })
+  const {
+    allSummits,
+    displaySummits: summits,
+    isLoading,
+    isFiltered,
+    availableCountries,
+    availableYears,
+  } = useSummitCollection({ countryFilter, elevClass, yearFilter })
 
   const sortedSummits = useMemo(() => {
     const sorted = [...summits]
@@ -120,17 +142,14 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
   }, [summits, sortField, sortDir])
 
   // Client-side name filter on top of sorted results.
-  const displaySummits = useMemo(() =>
-    sortedSummits.filter(s =>
-      !nameFilter || s.name.toLowerCase().includes(nameFilter.toLowerCase())
-    )
-  , [sortedSummits, nameFilter])
+  const displaySummits = useMemo(
+    () => sortedSummits.filter(s => !nameFilter || s.name.toLowerCase().includes(nameFilter.toLowerCase())),
+    [sortedSummits, nameFilter],
+  )
 
   const highestSummit = useMemo(() => {
     if (!summits.length) return null
-    return summits.reduce((best, s) =>
-      (s.elevation_m ?? 0) > (best.elevation_m ?? 0) ? s : best
-    )
+    return summits.reduce((best, s) => ((s.elevation_m ?? 0) > (best.elevation_m ?? 0) ? s : best))
   }, [summits])
 
   // Stable reference prevents SummitMap from recreating markers on every render.
@@ -141,7 +160,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
 
   function toggleSort(field: SortField) {
     if (sortField === field) {
-      setSortDir(d => d === 'asc' ? 'desc' : 'asc')
+      setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
     } else {
       setSortField(field)
       setSortDir(field === 'name' ? 'asc' : 'desc')
@@ -166,9 +185,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
       {/* Header */}
       <div>
         <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('summitCollection.title')}</h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('summitCollection.description')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('summitCollection.description')}</p>
       </div>
 
       {/* Stats Cards */}
@@ -196,7 +213,9 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
       {/* Badges — always based on all summits (unfiltered) */}
       {allSummits.length > 0 && (
         <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
-          <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-3">{t('summitCollection.achievements')}</h2>
+          <h2 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 mb-3">
+            {t('summitCollection.achievements')}
+          </h2>
           <SummitBadges summits={allSummits} />
         </div>
       )}
@@ -231,7 +250,9 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           >
             <option value="">{t('summitCollection.filters.allCountries')}</option>
             {availableCountries.map(c => (
-              <option key={c} value={c}>{c}</option>
+              <option key={c} value={c}>
+                {c}
+              </option>
             ))}
           </select>
         )}
@@ -246,7 +267,11 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
                        focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT/40"
           >
             <option value="">{t('summitCollection.filters.allYears')}</option>
-            {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
+            {availableYears.map(y => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
           </select>
         )}
 
@@ -264,18 +289,21 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
         {(isFiltered || !!nameFilter.trim()) && (
           <button
             onClick={() => {
-              setSearchParams(prev => {
-                const next = new URLSearchParams(prev)
-                next.delete(SUMMIT_COUNTRY_PARAM)
-                next.delete(SUMMIT_YEAR_PARAM)
-                next.delete(SUMMIT_ELEV_PARAM)
-                if (allowLegacySummitParams) {
-                  next.delete('country')
-                  next.delete('year')
-                  next.delete('elev')
-                }
-                return next
-              }, { replace: true })
+              setSearchParams(
+                prev => {
+                  const next = new URLSearchParams(prev)
+                  next.delete(SUMMIT_COUNTRY_PARAM)
+                  next.delete(SUMMIT_YEAR_PARAM)
+                  next.delete(SUMMIT_ELEV_PARAM)
+                  if (allowLegacySummitParams) {
+                    next.delete('country')
+                    next.delete('year')
+                    next.delete('elev')
+                  }
+                  return next
+                },
+                { replace: true },
+              )
               setNameFilter('')
             }}
             className="text-xs px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
@@ -317,7 +345,10 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           initialElevClass={elevClass}
           initialCountry={countryFilter}
           initialYear={yearFilter}
-          onClose={() => { setIsFullscreen(false); setSelectedSummit(null) }}
+          onClose={() => {
+            setIsFullscreen(false)
+            setSelectedSummit(null)
+          }}
         />
       )}
 
@@ -326,18 +357,56 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/50">
-                <SortableHeader field="name" label={t('summitCollection.table.name')} sortField={sortField} sortDir={sortDir} onToggle={toggleSort} indicator={sortIndicator} />
-                <SortableHeader field="elevation_m" label={t('summitCollection.table.elevation')} sortField={sortField} sortDir={sortDir} onToggle={toggleSort} indicator={sortIndicator} />
-                <SortableHeader field="first_visit" label={t('summitCollection.table.firstVisit')} sortField={sortField} sortDir={sortDir} onToggle={toggleSort} indicator={sortIndicator} />
-                <SortableHeader field="last_visit" label={t('summitCollection.table.lastVisit')} sortField={sortField} sortDir={sortDir} onToggle={toggleSort} indicator={sortIndicator} />
-                <SortableHeader field="visit_count" label={t('summitCollection.table.visits')} sortField={sortField} sortDir={sortDir} onToggle={toggleSort} indicator={sortIndicator} />
+                <SortableHeader
+                  field="name"
+                  label={t('summitCollection.table.name')}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onToggle={toggleSort}
+                  indicator={sortIndicator}
+                />
+                <SortableHeader
+                  field="elevation_m"
+                  label={t('summitCollection.table.elevation')}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onToggle={toggleSort}
+                  indicator={sortIndicator}
+                />
+                <SortableHeader
+                  field="first_visit"
+                  label={t('summitCollection.table.firstVisit')}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onToggle={toggleSort}
+                  indicator={sortIndicator}
+                />
+                <SortableHeader
+                  field="last_visit"
+                  label={t('summitCollection.table.lastVisit')}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onToggle={toggleSort}
+                  indicator={sortIndicator}
+                />
+                <SortableHeader
+                  field="visit_count"
+                  label={t('summitCollection.table.visits')}
+                  sortField={sortField}
+                  sortDir={sortDir}
+                  onToggle={toggleSort}
+                  indicator={sortIndicator}
+                />
               </tr>
             </thead>
             <tbody>
               {displaySummits.map((summit, i) => (
                 <tr
                   key={`${summit.osm_id ?? summit.name}-${i}`}
-                  onClick={() => { setSelectedSummit(summit); setIsFullscreen(true) }}
+                  onClick={() => {
+                    setSelectedSummit(summit)
+                    setIsFullscreen(true)
+                  }}
                   className="border-b border-neutral-100 dark:border-neutral-800/50 hover:bg-neutral-50 dark:hover:bg-neutral-900/30 transition-colors cursor-pointer"
                 >
                   <td className="px-4 py-3 font-medium text-neutral-900 dark:text-neutral-100">
@@ -395,7 +464,12 @@ function StatCard({ label, value, sub }: { label: string; value: string; sub?: s
 }
 
 function SortableHeader({
-  field, label, sortField: _sortField, sortDir: _sortDir, onToggle, indicator,
+  field,
+  label,
+  sortField: _sortField,
+  sortDir: _sortDir,
+  onToggle,
+  indicator,
 }: {
   field: SortField
   label: string
@@ -409,7 +483,8 @@ function SortableHeader({
       className="px-4 py-3 text-left font-medium text-neutral-500 dark:text-neutral-400 cursor-pointer select-none hover:text-neutral-700 dark:hover:text-neutral-200 transition-colors"
       onClick={() => onToggle(field)}
     >
-      {label}{indicator(field)}
+      {label}
+      {indicator(field)}
     </th>
   )
 }
@@ -418,7 +493,13 @@ function SortableHeader({
 
 function MountainIconSmall() {
   return (
-    <svg className="w-4 h-4 text-accent-DEFAULT shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+    <svg
+      className="w-4 h-4 text-accent-DEFAULT shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+    >
       <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
     </svg>
   )

@@ -41,12 +41,8 @@ export default function VerifyEmailPage() {
         {success ? (
           <>
             <div className="p-4 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800">
-              <p className="text-sm text-green-700 dark:text-green-400 font-medium">
-                {t('auth.verify.successTitle')}
-              </p>
-              <p className="text-sm text-green-600 dark:text-green-500 mt-1">
-                {t('auth.verify.successDescription')}
-              </p>
+              <p className="text-sm text-green-700 dark:text-green-400 font-medium">{t('auth.verify.successTitle')}</p>
+              <p className="text-sm text-green-600 dark:text-green-500 mt-1">{t('auth.verify.successDescription')}</p>
             </div>
             <div className="text-center">
               <Link to="/login" className="text-sm text-accent-DEFAULT hover:underline">
@@ -64,9 +60,7 @@ export default function VerifyEmailPage() {
 
             {!token && !error && (
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800">
-                <p className="text-sm text-red-600 dark:text-red-400">
-                  {t('auth.verify.invalidLink')}
-                </p>
+                <p className="text-sm text-red-600 dark:text-red-400">{t('auth.verify.invalidLink')}</p>
               </div>
             )}
 

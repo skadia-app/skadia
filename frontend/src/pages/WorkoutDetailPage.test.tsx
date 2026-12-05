@@ -42,21 +42,25 @@ function workout(): Workout {
     name: 'Tempo',
     num_valid_steps: 1,
     pool_length_m: 25,
-    steps: [{
-      message_index: 0,
-      step_name: 'Interval',
-      duration_type: 1,
-      duration_value: 1609.344,
-      intensity: 0,
-    }],
-    activities: [{
-      id: 'activity-1',
-      title: 'Done run',
-      started_at: '2026-05-01T08:00:00Z',
-      sport_type: 'running',
-      distance_m: 3218.688,
-      elapsed_time_s: 1800,
-    }],
+    steps: [
+      {
+        message_index: 0,
+        step_name: 'Interval',
+        duration_type: 1,
+        duration_value: 1609.344,
+        intensity: 0,
+      },
+    ],
+    activities: [
+      {
+        id: 'activity-1',
+        title: 'Done run',
+        started_at: '2026-05-01T08:00:00Z',
+        sport_type: 'running',
+        distance_m: 3218.688,
+        elapsed_time_s: 1800,
+      },
+    ],
   }
 }
 

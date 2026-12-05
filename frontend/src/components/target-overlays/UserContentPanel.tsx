@@ -1,7 +1,12 @@
 import { useState, type ReactNode } from 'react'
 import { Bookmark, CheckCircle2, MapPin, MessageSquare, Send, Star } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { createTargetUserContent, type OverlaySubjectKind, type OverlayVisibility, type TargetUserContent } from '@/api/targetOverlays'
+import {
+  createTargetUserContent,
+  type OverlaySubjectKind,
+  type OverlayVisibility,
+  type TargetUserContent,
+} from '@/api/targetOverlays'
 import VisibilityAccessField from '@/components/target-objects/VisibilityAccessField'
 
 type Props = {
@@ -14,7 +19,15 @@ type Props = {
   onChanged?: () => void
 }
 
-export default function UserContentPanel({ subjectKind, subjectId, targetVersionId, content, loading, canWrite, onChanged }: Props) {
+export default function UserContentPanel({
+  subjectKind,
+  subjectId,
+  targetVersionId,
+  content,
+  loading,
+  canWrite,
+  onChanged,
+}: Props) {
   const { i18n, t } = useTranslation()
   const [text, setText] = useState('')
   const [visibility, setVisibility] = useState<OverlayVisibility>('private')
@@ -41,7 +54,7 @@ export default function UserContentPanel({ subjectKind, subjectId, targetVersion
         target_version_id: targetVersionId,
         content_kind: 'comment',
         visibility,
-        access_scope_id: visibility === 'shared' ? accessScopeId ?? undefined : undefined,
+        access_scope_id: visibility === 'shared' ? (accessScopeId ?? undefined) : undefined,
         payload: { text: value },
       })
       setText('')
@@ -78,7 +91,7 @@ export default function UserContentPanel({ subjectKind, subjectId, targetVersion
           <VisibilityAccessField
             visibility={visibility}
             accessScopeId={accessScopeId}
-            onChange={(next) => {
+            onChange={next => {
               setVisibility(next.visibility as OverlayVisibility)
               setAccessScopeId(next.access_scope_id ?? null)
             }}
@@ -90,16 +103,32 @@ export default function UserContentPanel({ subjectKind, subjectId, targetVersion
       {readonlyCount > 0 && (
         <div className="flex flex-wrap gap-2 text-xs text-neutral-500 dark:text-neutral-400">
           {ratings.length > 0 && (
-            <ReadOnlyContentBadge icon={<Star size={13} />} count={ratings.length} label={t('targetOverlays.content.count.rating', { count: ratings.length })} />
+            <ReadOnlyContentBadge
+              icon={<Star size={13} />}
+              count={ratings.length}
+              label={t('targetOverlays.content.count.rating', { count: ratings.length })}
+            />
           )}
           {saves.length > 0 && (
-            <ReadOnlyContentBadge icon={<Bookmark size={13} />} count={saves.length} label={t('targetOverlays.content.count.save', { count: saves.length })} />
+            <ReadOnlyContentBadge
+              icon={<Bookmark size={13} />}
+              count={saves.length}
+              label={t('targetOverlays.content.count.save', { count: saves.length })}
+            />
           )}
           {completions.length > 0 && (
-            <ReadOnlyContentBadge icon={<CheckCircle2 size={13} />} count={completions.length} label={t('targetOverlays.content.count.completion', { count: completions.length })} />
+            <ReadOnlyContentBadge
+              icon={<CheckCircle2 size={13} />}
+              count={completions.length}
+              label={t('targetOverlays.content.count.completion', { count: completions.length })}
+            />
           )}
           {checkIns.length > 0 && (
-            <ReadOnlyContentBadge icon={<MapPin size={13} />} count={checkIns.length} label={t('targetOverlays.content.count.checkIn', { count: checkIns.length })} />
+            <ReadOnlyContentBadge
+              icon={<MapPin size={13} />}
+              count={checkIns.length}
+              label={t('targetOverlays.content.count.checkIn', { count: checkIns.length })}
+            />
           )}
           <span className="basis-full text-neutral-400">{t('targetOverlays.content.readOnlyNote')}</span>
         </div>
@@ -120,7 +149,9 @@ export default function UserContentPanel({ subjectKind, subjectId, targetVersion
                 <p className="whitespace-pre-wrap break-words text-sm text-neutral-900 dark:text-neutral-100">
                   {String(item.payload?.text ?? '')}
                 </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{formatDateTime(item.created_at, i18n.language)}</p>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  {formatDateTime(item.created_at, i18n.language)}
+                </p>
               </div>
             </div>
           ))}
@@ -130,15 +161,7 @@ export default function UserContentPanel({ subjectKind, subjectId, targetVersion
   )
 }
 
-function ReadOnlyContentBadge({
-  icon,
-  count,
-  label,
-}: {
-  icon: ReactNode
-  count: number
-  label: string
-}) {
+function ReadOnlyContentBadge({ icon, count, label }: { icon: ReactNode; count: number; label: string }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-md bg-neutral-100 px-2 py-1 dark:bg-neutral-800">
       {icon}

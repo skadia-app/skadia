@@ -46,13 +46,19 @@ function getDateRange(period: Period): { from: string; to: string } {
 
 // ── Chart Section ─────────────────────────────────────────────────────────────
 
-function ChartCard({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+function ChartCard({
+  title,
+  children,
+  action,
+}: {
+  title: string
+  children: React.ReactNode
+  action?: React.ReactNode
+}) {
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="px-4 pt-4 pb-2 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
-          {title}
-        </h3>
+        <h3 className="text-sm font-medium text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">{title}</h3>
         {action}
       </div>
       <div className="px-2 pb-3">{children}</div>
@@ -118,9 +124,8 @@ export default function HealthDashboardPage() {
     retry: 1,
   })
 
-  const latestReadiness = readiness.length > 0
-    ? readiness.sort((a, b) => b.calendar_date.localeCompare(a.calendar_date))[0]
-    : null
+  const latestReadiness =
+    readiness.length > 0 ? readiness.sort((a, b) => b.calendar_date.localeCompare(a.calendar_date))[0] : null
 
   return (
     <div className="space-y-6">
@@ -212,12 +217,8 @@ export default function HealthDashboardPage() {
       </ChartCard>
 
       {/* Dialogs */}
-      {showBPDialog && (
-        <BloodPressureEntryDialog onClose={() => setShowBPDialog(false)} />
-      )}
-      {showWeightDialog && (
-        <WeightEntryDialog onClose={() => setShowWeightDialog(false)} />
-      )}
+      {showBPDialog && <BloodPressureEntryDialog onClose={() => setShowBPDialog(false)} />}
+      {showWeightDialog && <WeightEntryDialog onClose={() => setShowWeightDialog(false)} />}
     </div>
   )
 }

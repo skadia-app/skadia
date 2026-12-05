@@ -53,8 +53,8 @@ describe('buildChartData — dedup and maxDist semantics', () => {
   it('maxDist uses Math.ceil(Math.max()*10)/10 (non-monotonic tolerant)', () => {
     const streams: StreamPoint[] = [
       sp('2026-02-17T15:00:00Z', 100),
-      sp('2026-02-17T15:00:01Z', 500),  // max here
-      sp('2026-02-17T15:00:02Z', 300),  // non-monotonic dip
+      sp('2026-02-17T15:00:01Z', 500), // max here
+      sp('2026-02-17T15:00:02Z', 300), // non-monotonic dip
     ]
     const result = buildChartData(streams)
     expect(result.maxDist).toBeCloseTo(0.5) // 500m = 0.5km; ceil(0.5 * 10)/10 = 0.5
@@ -72,8 +72,8 @@ describe('buildChartData — dedup and maxDist semantics', () => {
     // All samples dedup into idx=0; last-non-NaN wins
     expect(result.distanceKm).toHaveLength(1)
     expect(result.distanceKm[0]).toBe(0)
-    expect(result.altitude[0]).toBe(535)    // last non-NaN altitude wins
-    expect(result.heartRate[0]).toBe(135)   // last non-NaN heartRate wins
+    expect(result.altitude[0]).toBe(535) // last non-NaN altitude wins
+    expect(result.heartRate[0]).toBe(135) // last non-NaN heartRate wins
     // elapsedMin[0] is updated by dedup to reflect the last sample's time,
     // so maxElapsed correctly reflects the full recording duration.
     // 4 samples at 30s intervals: last sample at 90s = 1.5 min
@@ -82,10 +82,7 @@ describe('buildChartData — dedup and maxDist semantics', () => {
 
   it('when all distances are 0, returns maxDist=0', () => {
     // Documents the edge-case: maxDist=0 signals to the UI to auto-switch to time axis
-    const streams: StreamPoint[] = [
-      sp('2026-02-17T15:00:00Z', 0, 300),
-      sp('2026-02-17T15:01:00Z', 0, 310),
-    ]
+    const streams: StreamPoint[] = [sp('2026-02-17T15:00:00Z', 0, 300), sp('2026-02-17T15:01:00Z', 0, 310)]
     const result = buildChartData(streams)
     expect(result.maxDist).toBe(0)
     expect(result.maxElapsed).toBeGreaterThan(0) // time axis is valid
@@ -104,11 +101,11 @@ describe('buildAllStreams', () => {
       speed: 'Speed',
       temperature: 'Temperature',
     }
-    const streams = buildAllStreams(
-      { speed: 'running', cadence: 'foot_running' } satisfies MotionProfile,
-      labels,
-      { elevation: 'ft', speed: 'mph', temperature: '°F' },
-    )
+    const streams = buildAllStreams({ speed: 'running', cadence: 'foot_running' } satisfies MotionProfile, labels, {
+      elevation: 'ft',
+      speed: 'mph',
+      temperature: '°F',
+    })
 
     expect(streams.find(stream => stream.key === 'altitude')?.unit).toBe('ft')
     expect(streams.find(stream => stream.key === 'speed')?.unit).toBe('mph')

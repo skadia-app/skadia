@@ -16,7 +16,11 @@ function PoiIcon({ poiType }: { poiType?: string }) {
     // MapPin fallback
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
+        />
         <circle cx="12" cy="9" r="2.5" />
       </svg>
     )
@@ -73,7 +77,11 @@ function PoiIcon({ poiType }: { poiType?: string }) {
     // Bed
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v11M3 11h18M21 7v11M7 11V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M3 7v11M3 11h18M21 7v11M7 11V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v4"
+        />
       </svg>
     )
   }
@@ -104,7 +112,19 @@ function PoiIcon({ poiType }: { poiType?: string }) {
       </svg>
     )
   }
-  if (['waterfall', 'hot_spring', 'cross', 'church', 'monastery', 'cave_entrance', 'beach', 'swimming_area', 'cemetery'].includes(poiType)) {
+  if (
+    [
+      'waterfall',
+      'hot_spring',
+      'cross',
+      'church',
+      'monastery',
+      'cave_entrance',
+      'beach',
+      'swimming_area',
+      'cemetery',
+    ].includes(poiType)
+  ) {
     // Star (landmark)
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -140,7 +160,11 @@ function PoiIcon({ poiType }: { poiType?: string }) {
     // Shopping bag
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0"
+        />
       </svg>
     )
   }
@@ -148,14 +172,22 @@ function PoiIcon({ poiType }: { poiType?: string }) {
     // Bus/transport
     return (
       <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M8 6v6M16 6v6M2 12h20M6 18h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v10a2 2 0 002 2zM6 18v2M18 18v2" />
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          d="M8 6v6M16 6v6M2 12h20M6 18h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v10a2 2 0 002 2zM6 18v2M18 18v2"
+        />
       </svg>
     )
   }
   // Default MapPin
   return (
     <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" />
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z"
+      />
       <circle cx="12" cy="9" r="2.5" />
     </svg>
   )
@@ -172,7 +204,11 @@ export default function StopsSection({ activityId, timezone }: Props) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
 
-  const { data: stops = [], isLoading, isError } = useQuery({
+  const {
+    data: stops = [],
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['activity-stops', activityId],
     queryFn: () => fetchStops(activityId),
   })
@@ -183,13 +219,13 @@ export default function StopsSection({ activityId, timezone }: Props) {
 
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 group cursor-pointer"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 group cursor-pointer">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>
@@ -202,7 +238,11 @@ export default function StopsSection({ activityId, timezone }: Props) {
       {!collapsed && (
         <div className="space-y-1.5">
           {stops.map(stop => {
-            const title = getStopTitle(stop, t('activityOperations.stops.poiTypes', { returnObjects: true }) as Record<string, string>, t('activityOperations.stops.fallbackTitle'))
+            const title = getStopTitle(
+              stop,
+              t('activityOperations.stops.poiTypes', { returnObjects: true }) as Record<string, string>,
+              t('activityOperations.stops.fallbackTitle'),
+            )
             const isFallback = !stop.poi_name && !stop.name
             return (
               <div
@@ -214,7 +254,13 @@ export default function StopsSection({ activityId, timezone }: Props) {
                     {fmtTime(stop.started_at, timezone)}
                   </span>
                   <PoiIcon poiType={stop.poi_type} />
-                  <span className={isFallback ? 'text-neutral-500 dark:text-neutral-400' : 'font-medium text-neutral-800 dark:text-neutral-200'}>
+                  <span
+                    className={
+                      isFallback
+                        ? 'text-neutral-500 dark:text-neutral-400'
+                        : 'font-medium text-neutral-800 dark:text-neutral-200'
+                    }
+                  >
                     {title}
                   </span>
                   {stop.confidence === 'speed_fallback' && stop.poi_type && (

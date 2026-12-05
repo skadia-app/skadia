@@ -15,7 +15,7 @@ interface Props {
 export default function StepsChart({ data }: Props) {
   const { t, i18n } = useTranslation()
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const dates = data.map(d => d.calendar_date)
       const steps = data.map(d => d.total_steps ?? 0)
       const goal = data.find(d => d.step_goal != null)?.step_goal ?? null
@@ -55,7 +55,7 @@ export default function StepsChart({ data }: Props) {
           axisLabel: {
             fontSize: 10,
             color: theme.textColor,
-            formatter: (v: number) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v),
+            formatter: (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v)),
           },
           splitLine: { lineStyle: { color: theme.gridLineColor, type: 'dashed' } },
         },

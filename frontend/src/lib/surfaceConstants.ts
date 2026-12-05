@@ -7,25 +7,44 @@ const hw = (key: string) => i18n.t(`surfaceConstants.highways.${key}`)
 export const SURFACE_GROUPS: Record<string, string> = {
   asphalt: sf('asphalt'),
   chipseal: sf('asphalt'),
-  concrete: sf('concrete'), concrete_lanes: sf('concrete'), concrete_plates: sf('concrete'),
+  concrete: sf('concrete'),
+  concrete_lanes: sf('concrete'),
+  concrete_plates: sf('concrete'),
   paved: sf('paved'),
-  paving_stones: sf('pavingStones'), sett: sf('pavingStones'), cobblestone: sf('pavingStones'),
-  unhewn_cobblestone: sf('pavingStones'), bricks: sf('pavingStones'), brick: sf('pavingStones'),
+  paving_stones: sf('pavingStones'),
+  sett: sf('pavingStones'),
+  cobblestone: sf('pavingStones'),
+  unhewn_cobblestone: sf('pavingStones'),
+  bricks: sf('pavingStones'),
+  brick: sf('pavingStones'),
   compacted: sf('fineGravel'),
   fine_gravel: sf('coarseGravel'),
   gravel: sf('coarseGravel'),
   pebblestone: sf('coarseGravel'),
-  ground: sf('natural'), earth: sf('natural'), dirt: sf('natural'),
-  mud: sf('natural'), clay: sf('natural'),
+  ground: sf('natural'),
+  earth: sf('natural'),
+  dirt: sf('natural'),
+  mud: sf('natural'),
+  clay: sf('natural'),
   stepping_stones: sf('natural'),
-  sand: sf('sand'), shells: sf('sand'),
-  grass: sf('grass'), grass_paver: sf('grass'),
-  wood: sf('wood'), woodchips: sf('wood'),
-  rock: sf('rock'), stone: sf('rock'),
-  metal: sf('metal'), metal_grid: sf('metal'),
-  snow: sf('snow'), ice: sf('snow'),
-  tartan: sf('sportSurface'), artificial_turf: sf('sportSurface'), rubber: sf('sportSurface'),
-  decoturf: sf('sportSurface'), carpet: sf('sportSurface'), acrylic: sf('sportSurface'),
+  sand: sf('sand'),
+  shells: sf('sand'),
+  grass: sf('grass'),
+  grass_paver: sf('grass'),
+  wood: sf('wood'),
+  woodchips: sf('wood'),
+  rock: sf('rock'),
+  stone: sf('rock'),
+  metal: sf('metal'),
+  metal_grid: sf('metal'),
+  snow: sf('snow'),
+  ice: sf('snow'),
+  tartan: sf('sportSurface'),
+  artificial_turf: sf('sportSurface'),
+  rubber: sf('sportSurface'),
+  decoturf: sf('sportSurface'),
+  carpet: sf('sportSurface'),
+  acrylic: sf('sportSurface'),
   unpaved: sf('unpaved'),
   unknown: sf('unknown'),
   offroad: sf('offroad'),
@@ -36,7 +55,7 @@ export const SURFACE_COLORS: Record<string, string> = {
   [sf('concrete')]: '#7a7a7a',
   [sf('paved')]: '#8b8680',
   [sf('pavingStones')]: '#6b6558',
-  [sf('gravel')]: '#998b6a',           // legacy fallback — keep during migration window
+  [sf('gravel')]: '#998b6a', // legacy fallback — keep during migration window
   [sf('fineGravel')]: '#a8a07e',
   [sf('coarseGravel')]: '#8e8670',
   [sf('natural')]: '#8a6b3e',
@@ -57,13 +76,13 @@ export const SURFACE_COLORS: Record<string, string> = {
 
 export const HIGHWAY_COLORS: Record<string, string> = {
   // Paved roads — gray shades from dark to light by importance.
-  motorway: '#1f2937',       // fast schwarz
-  trunk: '#374151',          // sehr dunkel
-  primary: '#c4a30a',        // muted yellow
-  secondary: '#6b7280',      // mittelgrau
-  tertiary: '#9ca3af',       // hellgrau
+  motorway: '#1f2937', // fast schwarz
+  trunk: '#374151', // sehr dunkel
+  primary: '#c4a30a', // muted yellow
+  secondary: '#6b7280', // mittelgrau
+  tertiary: '#9ca3af', // hellgrau
   unclassified: '#9ca3af',
-  residential: '#d1d5db',    // sehr hell
+  residential: '#d1d5db', // sehr hell
   living_street: '#d1d5db',
   service: '#9ca3af',
   motorway_link: '#1f2937',
@@ -72,17 +91,17 @@ export const HIGHWAY_COLORS: Record<string, string> = {
   secondary_link: '#6b7280',
   tertiary_link: '#9ca3af',
   // Unpaved ways — earth tones
-  track: '#c2956a',          // sandy beige (field track)
-  path: '#92400e',           // brown (hiking path)
-  bridleway: '#854d0e',      // dark brown (bridleway)
+  track: '#c2956a', // sandy beige (field track)
+  path: '#92400e', // brown (hiking path)
+  bridleway: '#854d0e', // dark brown (bridleway)
   // Bike and pedestrian ways — blue tones
-  footway: '#1d4ed8',        // dark blue
-  cycleway: '#2563eb',       // blue (cycleway sign)
-  pedestrian: '#3b82f6',     // lighter blue
+  footway: '#1d4ed8', // dark blue
+  cycleway: '#2563eb', // blue (cycleway sign)
+  pedestrian: '#3b82f6', // lighter blue
   // Other
-  steps: '#78716c',          // stone gray
-  via_ferrata: '#a21caf',    // purple (via ferrata)
-  offroad: '#b91c1c',        // red
+  steps: '#78716c', // stone gray
+  via_ferrata: '#a21caf', // purple (via ferrata)
+  offroad: '#b91c1c', // red
   unknown: '#d1d5db',
 }
 
@@ -128,9 +147,7 @@ export interface AggregatedSurface {
 export const MAX_DISPLAYED = 7
 export const MIN_SHOWN = 5
 
-export function aggregateSurfaces(
-  raw: { surface_type: string; length_m: number }[]
-): AggregatedSurface[] {
+export function aggregateSurfaces(raw: { surface_type: string; length_m: number }[]): AggregatedSurface[] {
   // Group by display group (merging similar OSM surface types)
   const map = new Map<string, number>()
   for (const s of raw) {
@@ -173,9 +190,7 @@ export function aggregateSurfaces(
   return displayed
 }
 
-export function aggregateHighways(
-  raw: { path_type: string; length_m: number }[]
-): AggregatedSurface[] {
+export function aggregateHighways(raw: { path_type: string; length_m: number }[]): AggregatedSurface[] {
   // Group by path_type, summing length_m
   const map = new Map<string, number>()
   for (const s of raw) {

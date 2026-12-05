@@ -13,8 +13,8 @@ function lngToWorldX(lng: number, z: number): number {
 
 /** Breitengrad → World-Pixel Y bei Zoom z (Web-Mercator) */
 function latToWorldY(lat: number, z: number): number {
-  const r = lat * Math.PI / 180
-  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * TILE_PX * Math.pow(2, z)
+  const r = (lat * Math.PI) / 180
+  return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * TILE_PX * Math.pow(2, z)
 }
 
 interface Props {
@@ -64,7 +64,10 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     }
     if (coords.length < 2) return null
 
-    let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity
+    let minLng = Infinity,
+      maxLng = -Infinity,
+      minLat = Infinity,
+      maxLat = -Infinity
     for (const [lng, lat] of coords) {
       if (lng < minLng) minLng = lng
       if (lng > maxLng) maxLng = lng
@@ -73,7 +76,8 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     }
 
     // ViewBox-Dimensionen (5:3 – passt zum Karten-Vorschau-Seitenverhältnis)
-    const VW = 500, VH = 300
+    const VW = 500,
+      VH = 300
 
     // Find the best zoom: the track should fill roughly 70% of the viewport without scaling.
     let zoom = 5
@@ -92,14 +96,14 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
 
     // ViewBox: zentriert auf Track-Mittelpunkt
     const vbLeft = trackCenterX - VW / 2
-    const vbTop  = trackCenterY - VH / 2
+    const vbTop = trackCenterY - VH / 2
     const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
 
     // Kacheln bestimmen, die den ViewBox-Bereich abdecken
     const maxTile = Math.pow(2, zoom) - 1
-    const leftTile   = Math.max(0, Math.floor(vbLeft / TILE_PX))
-    const rightTile  = Math.min(maxTile, Math.floor((vbLeft + VW) / TILE_PX))
-    const topTile    = Math.max(0, Math.floor(vbTop / TILE_PX))
+    const leftTile = Math.max(0, Math.floor(vbLeft / TILE_PX))
+    const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / TILE_PX))
+    const topTile = Math.max(0, Math.floor(vbTop / TILE_PX))
     const bottomTile = Math.min(maxTile, Math.floor((vbTop + VH) / TILE_PX))
 
     const tiles: TileData[] = []
@@ -110,16 +114,16 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     }
 
     // Track-Punkte in World-Pixel-Raum projizieren (passt direkt zum ViewBox)
-    const trackPoints = coords.map(([lng, lat]) =>
-      `${lngToWorldX(lng, zoom).toFixed(1)},${latToWorldY(lat, zoom).toFixed(1)}`
-    ).join(' ')
+    const trackPoints = coords
+      .map(([lng, lat]) => `${lngToWorldX(lng, zoom).toFixed(1)},${latToWorldY(lat, zoom).toFixed(1)}`)
+      .join(' ')
 
     return {
       viewBox,
       tiles,
       trackPoints,
       attrX: vbLeft + VW - 3,
-      attrY: vbTop  + VH - 4,
+      attrY: vbTop + VH - 4,
       VW,
       VH,
     }
@@ -130,11 +134,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
 
   return (
     <div className={cn('overflow-hidden', className)}>
-      <svg
-        viewBox={viewBox}
-        className="w-full h-full block"
-        aria-hidden="true"
-      >
+      <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
         {/* OSM-Kacheln als Hintergrund */}
         {tiles.map(t => (
           <image
@@ -149,13 +149,7 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
         ))}
 
         {/* Semi-transparent darkening for better track contrast. */}
-        <rect
-          x={attrX - VW + 3}
-          y={attrY - VH + 4}
-          width={VW}
-          height={VH}
-          fill="rgba(0,0,0,0.18)"
-        />
+        <rect x={attrX - VW + 3} y={attrY - VH + 4} width={VW} height={VH} fill="rgba(0,0,0,0.18)" />
 
         {/* Track-Glow-Effekt: dicker, halbtransparenter Schatten-Stroke */}
         <polyline

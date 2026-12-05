@@ -31,7 +31,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
 
   const preferenceMutation = useMutation({
     mutationFn: updateMe,
-    onSuccess: (updatedUser) => {
+    onSuccess: updatedUser => {
       queryClient.setQueryData(['me'], updatedUser)
       void i18n.changeLanguage(updatedUser.locale)
     },
@@ -53,21 +53,23 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const units = user?.units ?? 'metric'
 
   return (
-    <UserContext.Provider value={{
-      user,
-      locale,
-      units,
-      setLocale: async (nextLocale) => {
-        await preferenceMutation.mutateAsync({ locale: nextLocale })
-      },
-      setUnits: async (nextUnits) => {
-        await preferenceMutation.mutateAsync({ units: nextUnits })
-      },
-      isAdmin: user?.is_admin ?? false,
-      isVerified: user?.email_verified ?? false,
-      hasPassword: user?.has_password ?? false,
-      mustChangePassword: user?.must_change_password ?? false,
-    }}>
+    <UserContext.Provider
+      value={{
+        user,
+        locale,
+        units,
+        setLocale: async nextLocale => {
+          await preferenceMutation.mutateAsync({ locale: nextLocale })
+        },
+        setUnits: async nextUnits => {
+          await preferenceMutation.mutateAsync({ units: nextUnits })
+        },
+        isAdmin: user?.is_admin ?? false,
+        isVerified: user?.email_verified ?? false,
+        hasPassword: user?.has_password ?? false,
+        mustChangePassword: user?.must_change_password ?? false,
+      }}
+    >
       {children}
     </UserContext.Provider>
   )

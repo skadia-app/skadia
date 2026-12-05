@@ -17,7 +17,8 @@ export interface SourceGpsData {
 // Binary search — nearest GPS point for elapsed time
 function findNearestGPS(gpsPoints: GpsPoint[], elapsed: number): GpsPoint | null {
   if (gpsPoints.length === 0) return null
-  let lo = 0, hi = gpsPoints.length - 1
+  let lo = 0,
+    hi = gpsPoints.length - 1
   while (lo < hi) {
     const mid = (lo + hi) >> 1
     if (gpsPoints[mid].elapsed < elapsed) lo = mid + 1

@@ -1,10 +1,15 @@
 // frontend/src/lib/__tests__/colorScaleRanges.test.ts
 import { describe, it, expect } from 'vitest'
 import {
-  SPEED_PROFILES, PACE_PROFILES,
-  MOTION_PROFILE_BY_SPORT_TYPE, GENERIC_ALLOWLIST,
-  expandRange, TEMPERATURE_RANGE, ALTITUDE_MIN_SPREAD,
-  HR_FALLBACK_MIN_SPREAD, POWER_FALLBACK_MIN_SPREAD,
+  SPEED_PROFILES,
+  PACE_PROFILES,
+  MOTION_PROFILE_BY_SPORT_TYPE,
+  GENERIC_ALLOWLIST,
+  expandRange,
+  TEMPERATURE_RANGE,
+  ALTITUDE_MIN_SPREAD,
+  HR_FALLBACK_MIN_SPREAD,
+  POWER_FALLBACK_MIN_SPREAD,
   motionProfileForSport,
 } from '../colorScaleRanges'
 import { SPORT_DEFS } from '../sportTaxonomy'
@@ -72,18 +77,20 @@ describe('CI-Guard: MOTION_PROFILE_BY_SPORT_TYPE', () => {
   })
 
   it('does not keep legacy top-level sport aliases as runtime motion-profile keys', () => {
-    expect(Object.keys(MOTION_PROFILE_BY_SPORT_TYPE)).not.toEqual(expect.arrayContaining([
-      'trail_running',
-      'treadmill_running',
-      'gravel_cycling',
-      'mountain_biking',
-      'indoor_cycling',
-      'lap_swimming',
-      'open_water_swimming',
-      'wheelchair_push_walk',
-      'wheelchair_push_run',
-      'strength',
-    ]))
+    expect(Object.keys(MOTION_PROFILE_BY_SPORT_TYPE)).not.toEqual(
+      expect.arrayContaining([
+        'trail_running',
+        'treadmill_running',
+        'gravel_cycling',
+        'mountain_biking',
+        'indoor_cycling',
+        'lap_swimming',
+        'open_water_swimming',
+        'wheelchair_push_walk',
+        'wheelchair_push_run',
+        'strength',
+      ]),
+    )
   })
 })
 

@@ -60,11 +60,13 @@ function ModifierTriState({
     <div>
       <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">{label}</div>
       <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
-        {([
-          [null, t('analyticsPage.filters.triState.all')],
-          [true, t('analyticsPage.filters.triState.only')],
-          [false, t('analyticsPage.filters.triState.without')],
-        ] as [boolean | null, string][]).map(([val, optionLabel]) => (
+        {(
+          [
+            [null, t('analyticsPage.filters.triState.all')],
+            [true, t('analyticsPage.filters.triState.only')],
+            [false, t('analyticsPage.filters.triState.without')],
+          ] as [boolean | null, string][]
+        ).map(([val, optionLabel]) => (
           <button
             key={String(val)}
             onClick={() => onChange(val)}
@@ -95,7 +97,7 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
   })
   const existingSportKeys = useMemo<Set<string>>(() => {
     if (!statsData) return new Set()
-    return new Set(statsData.map((s) => s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type))
+    return new Set(statsData.map(s => (s.sub_type ? `${s.sport_type}:${s.sub_type}` : s.sport_type)))
   }, [statsData])
   const sportOptions = useMemo(() => generateActivityFilterOptions(language), [language])
   const visibleOptions = useMemo(() => {
@@ -160,7 +162,9 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.sports')}</span>
+        <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          {t('analyticsPage.filters.sports')}
+        </span>
         <button
           onClick={() => {
             if (selected.length > 0) onChange([])
@@ -201,7 +205,9 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
                   <input
                     type="checkbox"
                     checked={isParentChecked(opt)}
-                    ref={el => { if (el) el.indeterminate = isParentIndeterminate(opt) }}
+                    ref={el => {
+                      if (el) el.indeterminate = isParentIndeterminate(opt)
+                    }}
                     onChange={() => toggleParent(opt)}
                     className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 text-[var(--color-accent-DEFAULT)] focus:ring-[var(--color-accent-DEFAULT)] focus:ring-1"
                   />
@@ -211,9 +217,14 @@ function SportTypeSelector({ selected, onChange }: SportTypeSelectorProps) {
                   >
                     <svg
                       className={`w-3 h-3 text-neutral-400 transition-transform ${expandedGroups.has(opt.groupKey!) ? '' : '-rotate-90'}`}
-                      viewBox="0 0 20 20" fill="currentColor"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
                     >
-                      <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+                      <path
+                        fillRule="evenodd"
+                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                        clipRule="evenodd"
+                      />
                     </svg>
                     {opt.label}
                   </button>
@@ -362,7 +373,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-lg p-4 space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('analyticsPage.filters.title')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('analyticsPage.filters.title')}
+        </h3>
         <div className="flex items-center gap-2">
           <button
             onClick={onReset}
@@ -384,10 +397,15 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
       {/* Presets */}
       {presets.length > 0 && (
         <div>
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">{t('analyticsPage.filters.savedFilters')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">
+            {t('analyticsPage.filters.savedFilters')}
+          </div>
           <div className="flex flex-wrap gap-1.5">
             {presets.map(p => (
-              <div key={p.name} className="flex items-center gap-1 rounded-full bg-neutral-100 dark:bg-neutral-800 pl-2.5 pr-1 py-0.5">
+              <div
+                key={p.name}
+                className="flex items-center gap-1 rounded-full bg-neutral-100 dark:bg-neutral-800 pl-2.5 pr-1 py-0.5"
+              >
                 <button
                   onClick={() => onFilterChange(p.filters)}
                   className="text-xs text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer"
@@ -410,7 +428,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* Date range */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.period')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.period')}
+          </div>
           <div className="flex flex-wrap gap-1">
             {DATE_PRESETS.map(p => (
               <button
@@ -444,7 +464,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
 
         {/* Distance & elevation */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.distanceKm')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.distanceKm')}
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -464,7 +486,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-2">{t('analyticsPage.filters.elevationM')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-2">
+            {t('analyticsPage.filters.elevationM')}
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -488,7 +512,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
 
         {/* HR & Power */}
         <div className="space-y-2">
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.heartRateBpm')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.heartRateBpm')}
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -508,7 +534,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
                          text-neutral-900 dark:text-neutral-100 px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-DEFAULT)]"
             />
           </div>
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-2">{t('analyticsPage.filters.powerW')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mt-2">
+            {t('analyticsPage.filters.powerW')}
+          </div>
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -534,7 +562,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
       {/* Seasons & Weekdays — full width row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.season')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.season')}
+          </div>
           <div className="flex gap-1.5">
             {SEASON_OPTIONS.map(s => (
               <button
@@ -552,7 +582,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
           </div>
         </div>
         <div className="space-y-1.5">
-          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.weekday')}</div>
+          <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+            {t('analyticsPage.filters.weekday')}
+          </div>
           <div className="flex gap-1">
             {WEEKDAY_OPTIONS.map(d => (
               <button
@@ -573,7 +605,9 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
 
       {/* Activity flags */}
       <div className="space-y-1.5">
-        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.activityType')}</div>
+        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          {t('analyticsPage.filters.activityType')}
+        </div>
         <div className="flex gap-2">
           <button
             onClick={() => onFilterChange({ isCommute: filters.isCommute === 'true' ? '' : 'true' })}
@@ -599,31 +633,36 @@ function FilterPanel({ filters, onFilterChange, onReset, onClose }: FilterPanelP
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <ModifierTriState label={t('analyticsPage.filters.electricAssist')} value={filters.isElectric} onChange={(isElectric) => onFilterChange({ isElectric })} />
-        <ModifierTriState label={t('analyticsPage.filters.indoor')} value={filters.isIndoor} onChange={(isIndoor) => onFilterChange({ isIndoor })} />
-        <ModifierTriState label={t('analyticsPage.filters.virtual')} value={filters.isVirtual} onChange={(isVirtual) => onFilterChange({ isVirtual })} />
+        <ModifierTriState
+          label={t('analyticsPage.filters.electricAssist')}
+          value={filters.isElectric}
+          onChange={isElectric => onFilterChange({ isElectric })}
+        />
+        <ModifierTriState
+          label={t('analyticsPage.filters.indoor')}
+          value={filters.isIndoor}
+          onChange={isIndoor => onFilterChange({ isIndoor })}
+        />
+        <ModifierTriState
+          label={t('analyticsPage.filters.virtual')}
+          value={filters.isVirtual}
+          onChange={isVirtual => onFilterChange({ isVirtual })}
+        />
       </div>
 
       {/* Sport Type Selector */}
       <div className="space-y-1.5">
-        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('analyticsPage.filters.sportType')}</div>
-        <SportTypeSelector
-          selected={filters.sportTypes}
-          onChange={types => onFilterChange({ sportTypes: types })}
-        />
+        <div className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+          {t('analyticsPage.filters.sportType')}
+        </div>
+        <SportTypeSelector selected={filters.sportTypes} onChange={types => onFilterChange({ sportTypes: types })} />
       </div>
 
       {/* Tag Filter */}
-      <TagFilterInput
-        value={tagFilters}
-        onChange={handleTagFiltersChange}
-      />
+      <TagFilterInput value={tagFilters} onChange={handleTagFiltersChange} />
 
       {/* Gear Filter */}
-      <GearFilterInput
-        value={gearFilters}
-        onChange={handleGearFiltersChange}
-      />
+      <GearFilterInput value={gearFilters} onChange={handleGearFiltersChange} />
 
       {/* Save preset */}
       <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800">
@@ -691,18 +730,35 @@ export default function AnalyticsPage() {
 
   const resetFilters = () => {
     setFilters({
-      from: '', to: '',
-      sportTypes: [], tags: [],
-      weather: '', tempMin: '', tempMax: '',
-      timeOfDay: [], intensity: [],
-      distMin: '', distMax: '',
-      elevMin: '', elevMax: '',
-      gearId: '', isCommute: '', isRace: '',
-      paceMin: '', paceMax: '',
-      countries: [], seasons: [], weekdays: [],
-      hrMin: '', hrMax: '', powerMin: '', powerMax: '',
-      includeTags: [], excludeTags: [],
-      includeGear: [], excludeGear: [],
+      from: '',
+      to: '',
+      sportTypes: [],
+      tags: [],
+      weather: '',
+      tempMin: '',
+      tempMax: '',
+      timeOfDay: [],
+      intensity: [],
+      distMin: '',
+      distMax: '',
+      elevMin: '',
+      elevMax: '',
+      gearId: '',
+      isCommute: '',
+      isRace: '',
+      paceMin: '',
+      paceMax: '',
+      countries: [],
+      seasons: [],
+      weekdays: [],
+      hrMin: '',
+      hrMax: '',
+      powerMin: '',
+      powerMax: '',
+      includeTags: [],
+      excludeTags: [],
+      includeGear: [],
+      excludeGear: [],
       isElectric: null,
       isIndoor: null,
       isVirtual: null,
@@ -718,13 +774,19 @@ export default function AnalyticsPage() {
     filterSummary.push(parts.join(' – '))
   }
   if (filters.sportTypes.length > 0) {
-    filterSummary.push(filters.sportTypes.length === 1 ? filters.sportTypes[0] : t('analyticsPage.summary.sportTypes', { count: filters.sportTypes.length }))
+    filterSummary.push(
+      filters.sportTypes.length === 1
+        ? filters.sportTypes[0]
+        : t('analyticsPage.summary.sportTypes', { count: filters.sportTypes.length }),
+    )
   }
   if (filters.isCommute === 'true') filterSummary.push(t('analyticsPage.filters.commute'))
   if (filters.isRace === 'true') filterSummary.push(t('analyticsPage.filters.race'))
 
   void toQueryString // used by child components via the hook
-  const visibleTabs = tabs.filter(tab => !tab.requiresCapability || featureAvailable(capabilities, tab.requiresCapability))
+  const visibleTabs = tabs.filter(
+    tab => !tab.requiresCapability || featureAvailable(capabilities, tab.requiresCapability),
+  )
 
   return (
     <div className="space-y-4">

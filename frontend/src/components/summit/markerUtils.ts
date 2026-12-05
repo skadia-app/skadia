@@ -5,10 +5,7 @@ export interface SummitMarker {
   abort: () => void
 }
 
-export function createSummitMarker(
-  isSelected: boolean,
-  onClick: () => void,
-): SummitMarker {
+export function createSummitMarker(isSelected: boolean, onClick: () => void): SummitMarker {
   const el = document.createElement('div')
   el.className = 'summit-marker'
   el.style.cssText = 'width:28px;height:28px;cursor:pointer;display:flex;align-items:center;justify-content:center;'

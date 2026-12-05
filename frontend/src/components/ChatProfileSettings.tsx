@@ -62,9 +62,7 @@ const CONTEXT_WINDOW_MIN = 1024
 const CONTEXT_WINDOW_MAX = 2000000
 
 function resolveProfile(setting: ChatUserSetting, presets: ChatProfileDefaults['presets']): ChatProfile {
-  const base = setting.base_profile === 'custom'
-    ? presets.small
-    : presets[setting.base_profile]
+  const base = setting.base_profile === 'custom' ? presets.small : presets[setting.base_profile]
   return { ...base, ...setting.overrides }
 }
 
@@ -105,7 +103,16 @@ async function saveChatProfile(value: ChatUserSetting): Promise<void> {
 // Sub-components
 // -----------------------------------------------------------------------
 
-function SliderRow({ label, value, min, max, step = 1, format, onChange, disabled }: {
+function SliderRow({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  format,
+  onChange,
+  disabled,
+}: {
   label: string
   value: number
   min: number
@@ -142,7 +149,13 @@ function SliderRow({ label, value, min, max, step = 1, format, onChange, disable
   )
 }
 
-function SelectRow<T extends string>({ label, value, options, onChange, disabled }: {
+function SelectRow<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
   label: string
   value: T
   options: { value: T; label: string }[]
@@ -159,14 +172,24 @@ function SelectRow<T extends string>({ label, value, options, onChange, disabled
         className="text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed"
       >
         {options.map(o => (
-          <option key={o.value} value={o.value}>{o.label}</option>
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
         ))}
       </select>
     </div>
   )
 }
 
-function NumberRow({ label, value, min, max, step = 1, onChange, disabled }: {
+function NumberRow({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+  disabled,
+}: {
   label: string
   value: number
   min: number
@@ -178,7 +201,9 @@ function NumberRow({ label, value, min, max, step = 1, onChange, disabled }: {
   const id = useId()
   return (
     <div className="flex items-center justify-between gap-4">
-      <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">{label}</label>
+      <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
+        {label}
+      </label>
       <input
         id={id}
         type="number"
@@ -197,7 +222,13 @@ function NumberRow({ label, value, min, max, step = 1, onChange, disabled }: {
   )
 }
 
-function ToggleRow({ label, description, value, onChange, disabled }: {
+function ToggleRow({
+  label,
+  description,
+  value,
+  onChange,
+  disabled,
+}: {
   label: string
   description?: string
   value: boolean
@@ -208,9 +239,7 @@ function ToggleRow({ label, description, value, onChange, disabled }: {
     <div className="flex items-center justify-between gap-4 py-0.5">
       <div className="min-w-0 flex-1">
         <span className="text-sm text-neutral-700 dark:text-neutral-300">{label}</span>
-        {description && (
-          <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">— {description}</span>
-        )}
+        {description && <span className="text-xs text-neutral-500 dark:text-neutral-400 ml-2">— {description}</span>}
       </div>
       <Toggle checked={value} onChange={onChange} disabled={disabled} aria-label={label} />
     </div>
@@ -233,7 +262,9 @@ function CollapsibleSection({ title, children, defaultOpen = false }: Collapsibl
         className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer transition-colors"
       >
         <span>{title}</span>
-        <ChevronDown className={`h-4 w-4 text-neutral-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown
+          className={`h-4 w-4 text-neutral-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+        />
       </button>
       {open && (
         <div className="px-4 pb-4 pt-2 space-y-3 border-t border-neutral-100 dark:border-neutral-800/60">
@@ -253,12 +284,20 @@ export default function ChatProfileSettings() {
   const qc = useQueryClient()
   const { addToast } = useToast()
 
-  const { data: allUserSettings, isLoading: settingsLoading, isError: settingsError } = useQuery({
+  const {
+    data: allUserSettings,
+    isLoading: settingsLoading,
+    isError: settingsError,
+  } = useQuery({
     queryKey: ['ml-user-settings', 'chat-profile'],
     queryFn: () => fetchJSON<Record<string, unknown>>('/api/v1/settings/ml/user'),
   })
 
-  const { data: profileDefaults, isLoading: defaultsLoading, isError: defaultsError } = useQuery({
+  const {
+    data: profileDefaults,
+    isLoading: defaultsLoading,
+    isError: defaultsError,
+  } = useQuery({
     queryKey: ['ml-user-settings', 'chat-profile-defaults'],
     queryFn: () => fetchJSON<ChatProfileDefaults>('/api/v1/settings/ml/chat-profile-defaults'),
   })
@@ -333,7 +372,9 @@ export default function ChatProfileSettings() {
   if (defaultsLoading || settingsLoading) {
     return (
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('components.chatProfile.title')}</h2>
+        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+          {t('components.chatProfile.title')}
+        </h2>
         <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('components.chatProfile.loading')}</p>
       </section>
     )
@@ -342,7 +383,9 @@ export default function ChatProfileSettings() {
   if (settingsError) {
     return (
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('components.chatProfile.title')}</h2>
+        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+          {t('components.chatProfile.title')}
+        </h2>
         <p className="text-sm text-red-600 dark:text-red-400 mt-1">{t('components.chatProfile.loadError')}</p>
       </section>
     )
@@ -351,7 +394,9 @@ export default function ChatProfileSettings() {
   if (defaultsError || !profileDefaults || !profile) {
     return (
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('components.chatProfile.title')}</h2>
+        <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+          {t('components.chatProfile.title')}
+        </h2>
         <p className="text-sm text-red-600 dark:text-red-400 mt-1">{t('components.chatProfile.defaultsError')}</p>
       </section>
     )
@@ -362,7 +407,9 @@ export default function ChatProfileSettings() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('components.chatProfile.title')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
+            {t('components.chatProfile.title')}
+          </h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
             {t('components.chatProfile.description')}
           </p>
@@ -379,7 +426,7 @@ export default function ChatProfileSettings() {
           )}
           <button
             type="button"
-              onClick={handleSave}
+            onClick={handleSave}
             disabled={!isDirty || saveMutation.isPending}
             className="px-4 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
@@ -498,10 +545,10 @@ export default function ChatProfileSettings() {
           disabled={!isCustom}
         />
         <NumberRow
-	          label={t('components.chatProfile.maxContextTokens')}
-	          value={profile.max_context_tokens}
-	          min={CONTEXT_WINDOW_MIN}
-	          max={CONTEXT_WINDOW_MAX}
+          label={t('components.chatProfile.maxContextTokens')}
+          value={profile.max_context_tokens}
+          min={CONTEXT_WINDOW_MIN}
+          max={CONTEXT_WINDOW_MAX}
           step={1024}
           onChange={v => patchProfile({ max_context_tokens: v })}
           disabled={!isCustom}
@@ -526,9 +573,7 @@ export default function ChatProfileSettings() {
           onChange={v => patchProfile({ max_response_tokens: v })}
           disabled={!isCustom}
         />
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          {t('components.chatProfile.responseHint')}
-        </p>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('components.chatProfile.responseHint')}</p>
       </CollapsibleSection>
 
       {isCustom && (

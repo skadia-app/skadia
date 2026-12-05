@@ -68,18 +68,13 @@ function CategoryBadge({ climb }: { climb: Climb }) {
 }
 
 function GradientBar({ pct }: { pct: number }) {
-  const width = Math.min(Math.max(pct / 15 * 100, 8), 100)
+  const width = Math.min(Math.max((pct / 15) * 100, 8), 100)
   return (
     <div className="flex items-center gap-2">
       <div className="w-16 h-2 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
-        <div
-          className={`h-full rounded-full ${gradientColor(pct)}`}
-          style={{ width: `${width}%` }}
-        />
+        <div className={`h-full rounded-full ${gradientColor(pct)}`} style={{ width: `${width}%` }} />
       </div>
-      <span className="tabular-nums text-neutral-700 dark:text-neutral-300">
-        {pct.toFixed(1)}%
-      </span>
+      <span className="tabular-nums text-neutral-700 dark:text-neutral-300">{pct.toFixed(1)}%</span>
     </div>
   )
 }
@@ -90,7 +85,11 @@ export default function ClimbsSection({ activityId, onClimbHover }: Props) {
   const [collapsed, setCollapsed] = useState(false)
   const [pinnedId, setPinnedId] = useState<string | null>(null)
 
-  const { data: climbs = [], isLoading, isError } = useQuery({
+  const {
+    data: climbs = [],
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['activity-climbs', activityId],
     queryFn: () => fetchActivityClimbs(activityId),
   })
@@ -102,22 +101,20 @@ export default function ClimbsSection({ activityId, onClimbHover }: Props) {
     return (
       <div>
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">{t('climbs.title')}</h2>
-        <p className="text-sm text-neutral-400 dark:text-neutral-500">
-          {t('climbs.empty')}
-        </p>
+        <p className="text-sm text-neutral-400 dark:text-neutral-500">{t('climbs.empty')}</p>
       </div>
     )
   }
 
   return (
     <div>
-      <button
-        onClick={() => setCollapsed(!collapsed)}
-        className="flex items-center gap-2 mb-3 cursor-pointer group"
-      >
+      <button onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-2 mb-3 cursor-pointer group">
         <svg
           className={`w-4 h-4 text-neutral-400 transition-transform ${collapsed ? '' : 'rotate-90'}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={2}
         >
           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
         </svg>
@@ -133,21 +130,26 @@ export default function ClimbsSection({ activityId, onClimbHover }: Props) {
             <thead>
               <tr className="border-b border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/50">
                 <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">#</th>
-                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('climbs.table.length')}</th>
-                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('climbs.table.elevationGain')}</th>
-                <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('climbs.table.gradient')}</th>
+                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('climbs.table.length')}
+                </th>
+                <th className="text-right px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('climbs.table.elevationGain')}
+                </th>
+                <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('climbs.table.gradient')}
+                </th>
                 <th className="text-left px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
                   <span className="inline-flex items-center gap-1">
                     {t('climbs.table.maxGradient')}
-                    <span
-                      aria-label={t('climbs.maxGradientHintAria')}
-                      title={t('climbs.maxGradientHint')}
-                    >
+                    <span aria-label={t('climbs.maxGradientHintAria')} title={t('climbs.maxGradientHint')}>
                       <CircleHelp className="h-3.5 w-3.5 text-neutral-400" aria-hidden="true" />
                     </span>
                   </span>
                 </th>
-                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">{t('climbs.table.category')}</th>
+                <th className="text-center px-3 py-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  {t('climbs.table.category')}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -155,46 +157,50 @@ export default function ClimbsSection({ activityId, onClimbHover }: Props) {
                 const range = { startKm: climb.start_distance_m / 1000, endKm: climb.end_distance_m / 1000 }
                 const pinned = pinnedId === climb.id
                 return (
-                <tr
-                  key={climb.id}
-                  className={`border-b border-neutral-100 dark:border-neutral-800 transition-colors cursor-default hover:bg-orange-50 dark:hover:bg-orange-900/10 ${
-                    pinned ? 'bg-orange-50 dark:bg-orange-900/10' : i % 2 !== 0 ? 'bg-neutral-50/50 dark:bg-neutral-800/20' : ''
-                  }`}
-                  onMouseEnter={() => onClimbHover?.(range)}
-                  onMouseLeave={() => {
-                    if (pinnedId) {
-                      const p = climbs.find(c => c.id === pinnedId)
-                      if (p) onClimbHover?.({ startKm: p.start_distance_m / 1000, endKm: p.end_distance_m / 1000 })
-                    } else {
-                      onClimbHover?.(null)
-                    }
-                  }}
-                  onClick={() => {
-                    const next = pinned ? null : climb.id
-                    setPinnedId(next)
-                    onClimbHover?.(next ? range : null)
-                  }}
-                >
-                  <td className="px-3 py-2 text-center text-xs text-neutral-600 dark:text-neutral-400">
-                    {climb.climb_number}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-neutral-900 dark:text-neutral-100 font-medium">
-                    {formatDistanceCompact(climb.length_m)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
-                    {formatElevation(climb.elevation_gain_m)}
-                  </td>
-                  <td className="px-3 py-2">
-                    <GradientBar pct={climb.avg_gradient_pct} />
-                  </td>
-                  <td className="px-3 py-2">
-                    <GradientBar pct={climb.max_gradient_pct} />
-                  </td>
-                  <td className="px-3 py-2 text-center">
-                    <CategoryBadge climb={climb} />
-                  </td>
-                </tr>
-              )
+                  <tr
+                    key={climb.id}
+                    className={`border-b border-neutral-100 dark:border-neutral-800 transition-colors cursor-default hover:bg-orange-50 dark:hover:bg-orange-900/10 ${
+                      pinned
+                        ? 'bg-orange-50 dark:bg-orange-900/10'
+                        : i % 2 !== 0
+                          ? 'bg-neutral-50/50 dark:bg-neutral-800/20'
+                          : ''
+                    }`}
+                    onMouseEnter={() => onClimbHover?.(range)}
+                    onMouseLeave={() => {
+                      if (pinnedId) {
+                        const p = climbs.find(c => c.id === pinnedId)
+                        if (p) onClimbHover?.({ startKm: p.start_distance_m / 1000, endKm: p.end_distance_m / 1000 })
+                      } else {
+                        onClimbHover?.(null)
+                      }
+                    }}
+                    onClick={() => {
+                      const next = pinned ? null : climb.id
+                      setPinnedId(next)
+                      onClimbHover?.(next ? range : null)
+                    }}
+                  >
+                    <td className="px-3 py-2 text-center text-xs text-neutral-600 dark:text-neutral-400">
+                      {climb.climb_number}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-900 dark:text-neutral-100 font-medium">
+                      {formatDistanceCompact(climb.length_m)}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-700 dark:text-neutral-300">
+                      {formatElevation(climb.elevation_gain_m)}
+                    </td>
+                    <td className="px-3 py-2">
+                      <GradientBar pct={climb.avg_gradient_pct} />
+                    </td>
+                    <td className="px-3 py-2">
+                      <GradientBar pct={climb.max_gradient_pct} />
+                    </td>
+                    <td className="px-3 py-2 text-center">
+                      <CategoryBadge climb={climb} />
+                    </td>
+                  </tr>
+                )
               })}
             </tbody>
           </table>

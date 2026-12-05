@@ -16,9 +16,7 @@ const SPORT_GROUP_LABEL_MAPS: Record<string, LocalizedString> = Object.fromEntri
 )
 
 export const RECORD_GROUP_BADGES: Record<string, string> = Object.fromEntries(
-  GENERATED_RECORD_GROUPS
-    .filter(group => 'badge' in group)
-    .map(group => [group.key, group.badge]),
+  GENERATED_RECORD_GROUPS.filter(group => 'badge' in group).map(group => [group.key, group.badge]),
 )
 
 export type MainCategory = (typeof GENERATED_RECORD_MAIN_CATEGORIES)[number]['key']
@@ -98,9 +96,10 @@ export function getSubFilters(category: MainCategory, language?: SupportedLangua
 }
 
 export const POWER_CURVE_GROUPS: Partial<Record<MainCategory, string[]>> = Object.fromEntries(
-  GENERATED_RECORD_MAIN_CATEGORIES
-    .filter(category => 'powerCurve' in category)
-    .map(category => [category.key, [...category.powerCurve!.recordGroups]]),
+  GENERATED_RECORD_MAIN_CATEGORIES.filter(category => 'powerCurve' in category).map(category => [
+    category.key,
+    [...category.powerCurve!.recordGroups],
+  ]),
 ) as Partial<Record<MainCategory, string[]>>
 
 export const SPORT_GROUP_ORDER = GENERATED_RECORD_GROUPS.map(group => group.key)

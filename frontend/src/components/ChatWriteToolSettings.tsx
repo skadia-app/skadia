@@ -23,10 +23,16 @@ const WRITE_TOOL_GROUPS: ToolGroup[] = [
       { id: 'set_activity_gear', labelKey: 'components.chatWriteToolSettings.tools.set_activity_gear' },
       { id: 'batch_set_activity_gear', labelKey: 'components.chatWriteToolSettings.tools.batch_set_activity_gear' },
       { id: 'add_gear_component', labelKey: 'components.chatWriteToolSettings.tools.add_gear_component' },
-      { id: 'update_gear_component_status', labelKey: 'components.chatWriteToolSettings.tools.update_gear_component_status' },
+      {
+        id: 'update_gear_component_status',
+        labelKey: 'components.chatWriteToolSettings.tools.update_gear_component_status',
+      },
       { id: 'record_gear_service_event', labelKey: 'components.chatWriteToolSettings.tools.record_gear_service_event' },
       { id: 'create_chain_rotation', labelKey: 'components.chatWriteToolSettings.tools.create_chain_rotation' },
-      { id: 'update_gear_default_predicates', labelKey: 'components.chatWriteToolSettings.tools.update_gear_default_predicates' },
+      {
+        id: 'update_gear_default_predicates',
+        labelKey: 'components.chatWriteToolSettings.tools.update_gear_default_predicates',
+      },
     ],
   },
   {
@@ -36,14 +42,15 @@ const WRITE_TOOL_GROUPS: ToolGroup[] = [
       { id: 'rename_activity', labelKey: 'components.chatWriteToolSettings.tools.rename_activity' },
       { id: 'tag_activity', labelKey: 'components.chatWriteToolSettings.tools.tag_activity' },
       { id: 'bulk_tag_activities', labelKey: 'components.chatWriteToolSettings.tools.bulk_tag_activities' },
-      { id: 'start_recompute_activities', labelKey: 'components.chatWriteToolSettings.tools.start_recompute_activities' },
+      {
+        id: 'start_recompute_activities',
+        labelKey: 'components.chatWriteToolSettings.tools.start_recompute_activities',
+      },
     ],
   },
   {
     titleKey: 'components.chatWriteToolSettings.groups.health',
-    tools: [
-      { id: 'record_health_metric', labelKey: 'components.chatWriteToolSettings.tools.record_health_metric' },
-    ],
+    tools: [{ id: 'record_health_metric', labelKey: 'components.chatWriteToolSettings.tools.record_health_metric' }],
   },
   {
     titleKey: 'components.chatWriteToolSettings.groups.tags',
@@ -62,14 +69,15 @@ const WRITE_TOOL_GROUPS: ToolGroup[] = [
       { id: 'delete_automation_rule', labelKey: 'components.chatWriteToolSettings.tools.delete_automation_rule' },
       { id: 'enable_automation_rule', labelKey: 'components.chatWriteToolSettings.tools.enable_automation_rule' },
       { id: 'disable_automation_rule', labelKey: 'components.chatWriteToolSettings.tools.disable_automation_rule' },
-      { id: 'apply_automation_rule_retroactively', labelKey: 'components.chatWriteToolSettings.tools.apply_automation_rule_retroactively' },
+      {
+        id: 'apply_automation_rule_retroactively',
+        labelKey: 'components.chatWriteToolSettings.tools.apply_automation_rule_retroactively',
+      },
     ],
   },
   {
     titleKey: 'components.chatWriteToolSettings.groups.routes',
-    tools: [
-      { id: 'save_planned_route', labelKey: 'components.chatWriteToolSettings.tools.save_planned_route' },
-    ],
+    tools: [{ id: 'save_planned_route', labelKey: 'components.chatWriteToolSettings.tools.save_planned_route' }],
   },
 ]
 
@@ -101,10 +109,7 @@ export default function ChatWriteToolSettings() {
   const savedPrefs = data ?? DEFAULT_CHAT_PREFS
   const prefs = draft ?? savedPrefs
   const isDirty = preferencesLoaded && draft !== null && !samePreferences(draft, savedPrefs)
-  const allowedSet = useMemo(
-    () => new Set(prefs.chat_allowed_write_tools),
-    [prefs.chat_allowed_write_tools],
-  )
+  const allowedSet = useMemo(() => new Set(prefs.chat_allowed_write_tools), [prefs.chat_allowed_write_tools])
 
   useEffect(() => {
     if (preferencesLoaded && draft === null) {
@@ -137,7 +142,8 @@ export default function ChatWriteToolSettings() {
   }
 
   const capabilitiesKnown = capabilities !== undefined
-  const controlsDisabled = isLoading || mutation.isPending || !preferencesLoaded || capabilitiesLoading || !capabilitiesKnown
+  const controlsDisabled =
+    isLoading || mutation.isPending || !preferencesLoaded || capabilitiesLoading || !capabilitiesKnown
   const writeToolsDisabled = controlsDisabled || !prefs.chat_write_tools_enabled
   const documentTextAvailable = capabilitiesKnown && featureAvailable(capabilities, 'document_ml')
   const visibleToolGroups = WRITE_TOOL_GROUPS.map(group => ({
@@ -199,10 +205,15 @@ export default function ChatWriteToolSettings() {
         <div className="grid gap-4 md:grid-cols-2">
           {visibleToolGroups.map(group => (
             <fieldset key={group.titleKey} className="space-y-2">
-              <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{t(group.titleKey)}</legend>
+              <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                {t(group.titleKey)}
+              </legend>
               <div className="space-y-1.5">
                 {group.tools.map(tool => (
-                  <label key={tool.id} className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300">
+                  <label
+                    key={tool.id}
+                    className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300"
+                  >
                     <input
                       type="checkbox"
                       className="h-4 w-4 rounded border-neutral-300 text-accent-DEFAULT focus:ring-accent-DEFAULT disabled:cursor-not-allowed"

@@ -5,11 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Check, Loader2, RefreshCw, X } from 'lucide-react'
 import { listObjectAccessScopes } from '@/api/accessScopes'
 import type { SegmentVisibility } from '@/api/segments'
-import {
-  BIDIRECTIONAL_DEFAULT,
-  type SegType,
-  type ClimbType,
-} from './constants'
+import { BIDIRECTIONAL_DEFAULT, type SegType, type ClimbType } from './constants'
 import { Pill } from '../ui/Pill'
 import { DifficultySelects } from './DifficultySelects'
 import { SurfaceDropdown } from './SurfaceDropdown'
@@ -63,9 +59,7 @@ export interface SegmentSidebarProps {
 }
 
 function eligibleKeys(segType: SegType): readonly string[] | undefined {
-  return segType === 'wintersport' || segType === 'wassersport'
-    ? segmentEligibleSelectionKeys(segType)
-    : undefined
+  return segType === 'wintersport' || segType === 'wassersport' ? segmentEligibleSelectionKeys(segType) : undefined
 }
 
 export function SegmentSidebar(props: SegmentSidebarProps) {
@@ -176,13 +170,27 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
       {info && (mode === 'track' || (mode === 'draw' && info.distanceKm > 0)) && (
         <div className="mx-3 mt-3 rounded-lg border border-neutral-200 dark:border-neutral-700/60 bg-neutral-50 dark:bg-neutral-800 p-3">
           <div className="grid grid-cols-3 gap-x-2 text-center">
-            <MetricCell label={t('segmentEditor.sidebar.metrics.distance')} value={formatDistance(info.distanceKm * 1000)} />
-            <MetricCell label={t('segmentEditor.sidebar.metrics.ascent')} value={formatSignedElevation(info.gainM, '+')} valueClassName="text-red-500" />
-            <MetricCell label={t('segmentEditor.sidebar.metrics.descent')}  value={formatSignedElevation(info.lossM, '−')} valueClassName="text-green-500" />
+            <MetricCell
+              label={t('segmentEditor.sidebar.metrics.distance')}
+              value={formatDistance(info.distanceKm * 1000)}
+            />
+            <MetricCell
+              label={t('segmentEditor.sidebar.metrics.ascent')}
+              value={formatSignedElevation(info.gainM, '+')}
+              valueClassName="text-red-500"
+            />
+            <MetricCell
+              label={t('segmentEditor.sidebar.metrics.descent')}
+              value={formatSignedElevation(info.lossM, '−')}
+              valueClassName="text-green-500"
+            />
           </div>
           {info.elevationMaxM != null && (
             <div className="mt-2 border-t border-neutral-200 dark:border-neutral-700/60 pt-2 text-center">
-              <MetricCell label={t('segmentEditor.sidebar.metrics.highestPoint')} value={formatElevation(info.elevationMaxM)} />
+              <MetricCell
+                label={t('segmentEditor.sidebar.metrics.highestPoint')}
+                value={formatElevation(info.elevationMaxM)}
+              />
             </div>
           )}
         </div>
@@ -208,7 +216,11 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
 
         {!checkpointMode && (
           <Field label={t('segmentEditor.sidebar.fields.type')}>
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('segmentEditor.sidebar.segmentTypeAria')}>
+            <div
+              className="flex flex-wrap gap-1.5"
+              role="radiogroup"
+              aria-label={t('segmentEditor.sidebar.segmentTypeAria')}
+            >
               {(['standard', 'trail', 'lap', 'wintersport', 'wassersport', 'lift'] as SegType[]).map(segType => (
                 <Pill
                   key={segType}
@@ -237,85 +249,90 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
         </Field>
 
         {!checkpointMode && (
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
-              {t('segmentEditor.sidebar.difficultySurface')}
-            </span>
-            <button
-              type="button"
-              onClick={onEnrichmentRequest}
-              disabled={!!enrichmentDisabledReason || enrichmentState.loading}
-              title={enrichmentDisabledReason ?? t('segmentEditor.enrichment.suggestTitle')}
-              aria-pressed={!!enrichmentSources.surface || !!enrichmentSources.sac || !!enrichmentSources.mtb}
-              className={cn(
-                'flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium',
-                'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300',
-                'border border-neutral-200 dark:border-neutral-700',
-                'transition-colors duration-150',
-                'hover:bg-accent-DEFAULT/10 hover:text-accent-DEFAULT hover:border-accent-DEFAULT/30',
-                'dark:hover:bg-accent-DEFAULT/10 dark:hover:text-accent-400 dark:hover:border-accent-DEFAULT/30',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1 focus-visible:ring-offset-white dark:focus-visible:ring-offset-neutral-900',
-                'disabled:cursor-not-allowed disabled:opacity-40',
-              )}
-            >
-              {enrichmentState.loading
-                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                : <RefreshCw className="h-3.5 w-3.5" />}
-              <span className="sr-only">{t('segmentEditor.enrichment.suggest')}</span>
-            </button>
-          </div>
-
-          <div className="space-y-4 rounded-lg border border-neutral-200 dark:border-neutral-700 p-3">
-            {/* DifficultySelects + EnrichmentBadges for SAC and MTB */}
-            <DifficultySelects
-              segType={meta.segType}
-              sacScale={meta.sacScale}
-              mtbScale={meta.mtbScale}
-              onChange={(f, v) => f === 'sac' ? handleSacChange(v) : handleMtbChange(v)}
-            />
-            {/* EnrichmentBadges: shown when OSM has suggested a value for SAC or MTB */}
-            {(enrichmentSources.sac || enrichmentSources.mtb) && meta.segType === 'trail' && (
-              <div className="flex gap-2">
-                {enrichmentSources.sac && (
-                  <div className="flex items-center gap-1 text-[10px] text-neutral-500">
-                    <span>SAC:</span>
-                    <EnrichmentBadge source={enrichmentSources.sac} onClear={() => onClearEnrichmentSource('sac')} />
-                  </div>
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[11px] font-semibold tracking-wider text-neutral-500 dark:text-neutral-400 uppercase">
+                {t('segmentEditor.sidebar.difficultySurface')}
+              </span>
+              <button
+                type="button"
+                onClick={onEnrichmentRequest}
+                disabled={!!enrichmentDisabledReason || enrichmentState.loading}
+                title={enrichmentDisabledReason ?? t('segmentEditor.enrichment.suggestTitle')}
+                aria-pressed={!!enrichmentSources.surface || !!enrichmentSources.sac || !!enrichmentSources.mtb}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium',
+                  'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300',
+                  'border border-neutral-200 dark:border-neutral-700',
+                  'transition-colors duration-150',
+                  'hover:bg-accent-DEFAULT/10 hover:text-accent-DEFAULT hover:border-accent-DEFAULT/30',
+                  'dark:hover:bg-accent-DEFAULT/10 dark:hover:text-accent-400 dark:hover:border-accent-DEFAULT/30',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1 focus-visible:ring-offset-white dark:focus-visible:ring-offset-neutral-900',
+                  'disabled:cursor-not-allowed disabled:opacity-40',
                 )}
-                {enrichmentSources.mtb && (
-                  <div className="flex items-center gap-1 text-[10px] text-neutral-500">
-                    <span>MTB:</span>
-                    <EnrichmentBadge source={enrichmentSources.mtb} onClear={() => onClearEnrichmentSource('mtb')} />
-                  </div>
+              >
+                {enrichmentState.loading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
                 )}
-              </div>
-            )}
-
-            {/* SurfaceDropdown + EnrichmentBadge */}
-            <div className="flex items-center gap-1.5">
-              <div className="flex-1">
-                <SurfaceDropdown
-                  segType={meta.segType}
-                  value={meta.surface}
-                  onChange={(v) => onMetaChange({ surface: v })}
-                />
-              </div>
-              {enrichmentSources.surface && (
-                <EnrichmentBadge source={enrichmentSources.surface} onClear={() => onClearEnrichmentSource('surface')} />
-              )}
+                <span className="sr-only">{t('segmentEditor.enrichment.suggest')}</span>
+              </button>
             </div>
 
-            <DifficultyColorPicker
-              segType={meta.segType}
-              value={meta.difficultyColor}
-              onChange={(v) => onMetaChange({ difficultyColor: v })}
-            />
-            {meta.segType !== 'trail' && meta.segType !== 'wintersport' && (
-              <div className="text-xs text-neutral-400 italic">{t('segmentEditor.sidebar.sacMtbTrailOnly')}</div>
-            )}
+            <div className="space-y-4 rounded-lg border border-neutral-200 dark:border-neutral-700 p-3">
+              {/* DifficultySelects + EnrichmentBadges for SAC and MTB */}
+              <DifficultySelects
+                segType={meta.segType}
+                sacScale={meta.sacScale}
+                mtbScale={meta.mtbScale}
+                onChange={(f, v) => (f === 'sac' ? handleSacChange(v) : handleMtbChange(v))}
+              />
+              {/* EnrichmentBadges: shown when OSM has suggested a value for SAC or MTB */}
+              {(enrichmentSources.sac || enrichmentSources.mtb) && meta.segType === 'trail' && (
+                <div className="flex gap-2">
+                  {enrichmentSources.sac && (
+                    <div className="flex items-center gap-1 text-[10px] text-neutral-500">
+                      <span>SAC:</span>
+                      <EnrichmentBadge source={enrichmentSources.sac} onClear={() => onClearEnrichmentSource('sac')} />
+                    </div>
+                  )}
+                  {enrichmentSources.mtb && (
+                    <div className="flex items-center gap-1 text-[10px] text-neutral-500">
+                      <span>MTB:</span>
+                      <EnrichmentBadge source={enrichmentSources.mtb} onClear={() => onClearEnrichmentSource('mtb')} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SurfaceDropdown + EnrichmentBadge */}
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1">
+                  <SurfaceDropdown
+                    segType={meta.segType}
+                    value={meta.surface}
+                    onChange={v => onMetaChange({ surface: v })}
+                  />
+                </div>
+                {enrichmentSources.surface && (
+                  <EnrichmentBadge
+                    source={enrichmentSources.surface}
+                    onClear={() => onClearEnrichmentSource('surface')}
+                  />
+                )}
+              </div>
+
+              <DifficultyColorPicker
+                segType={meta.segType}
+                value={meta.difficultyColor}
+                onChange={v => onMetaChange({ difficultyColor: v })}
+              />
+              {meta.segType !== 'trail' && meta.segType !== 'wintersport' && (
+                <div className="text-xs text-neutral-400 italic">{t('segmentEditor.sidebar.sacMtbTrailOnly')}</div>
+              )}
+            </div>
           </div>
-        </div>
         )}
 
         {/* Elevation profile: only visible for standard/trail; ClimbTypePills returns null for others,
@@ -325,7 +342,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
             <ClimbTypePills
               segType={meta.segType}
               value={meta.climbType ?? 'standard'}
-              onChange={(v) => onMetaChange({ climbType: v })}
+              onChange={v => onMetaChange({ climbType: v })}
             />
           </Field>
         )}
@@ -348,7 +365,7 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
               onMetaChange({
                 visibility,
                 isPublic: visibility === 'public',
-                accessScopeId: visibility === 'shared' ? meta.accessScopeId ?? null : null,
+                accessScopeId: visibility === 'shared' ? (meta.accessScopeId ?? null) : null,
               })
             }}
             className={cn(
@@ -394,8 +411,12 @@ export function SegmentSidebar(props: SegmentSidebarProps) {
 function MetricCell({ label, value, valueClassName }: { label: string; value: string; valueClassName?: string }) {
   return (
     <div>
-      <div className="text-[10px] font-medium tracking-wide text-neutral-500 dark:text-neutral-400 uppercase">{label}</div>
-      <div className={cn('mt-0.5 text-sm font-semibold', valueClassName ?? 'text-neutral-900 dark:text-neutral-100')}>{value}</div>
+      <div className="text-[10px] font-medium tracking-wide text-neutral-500 dark:text-neutral-400 uppercase">
+        {label}
+      </div>
+      <div className={cn('mt-0.5 text-sm font-semibold', valueClassName ?? 'text-neutral-900 dark:text-neutral-100')}>
+        {value}
+      </div>
     </div>
   )
 }
@@ -412,22 +433,29 @@ function Field({ label, children, required }: { label: string; children: ReactNo
   )
 }
 
-function ToggleRow({ checked, onChange, label }: { checked: boolean; onChange: React.ChangeEventHandler<HTMLInputElement>; label: string }) {
+function ToggleRow({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean
+  onChange: React.ChangeEventHandler<HTMLInputElement>
+  label: string
+}) {
   return (
     <label className="flex cursor-pointer items-center gap-2.5 text-sm text-neutral-700 dark:text-neutral-300 select-none hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors">
-      <input type="checkbox" checked={checked} onChange={onChange} className="h-4 w-4 rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT" />
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={onChange}
+        className="h-4 w-4 rounded border-neutral-400 dark:border-neutral-600 accent-accent-DEFAULT"
+      />
       {label}
     </label>
   )
 }
 
-function EnrichmentBadge({
-  source,
-  onClear,
-}: {
-  source?: { coverage: number } | null
-  onClear: () => void
-}) {
+function EnrichmentBadge({ source, onClear }: { source?: { coverage: number } | null; onClear: () => void }) {
   const { t } = useTranslation()
   if (!source) return null
   const pct = Math.round(source.coverage * 100)

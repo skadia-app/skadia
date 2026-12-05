@@ -137,7 +137,9 @@ describe('ChatPage', () => {
     renderPage()
     await sendMessage()
 
-    expect(await screen.findByText("Der Tag 'Intervalle' existiert noch nicht. Soll ich ihn anlegen?")).toBeInTheDocument()
+    expect(
+      await screen.findByText("Der Tag 'Intervalle' existiert noch nicht. Soll ich ihn anlegen?"),
+    ).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByPlaceholderText('Frag mich etwas…')).toBeEnabled()
     })
@@ -176,7 +178,12 @@ describe('ChatPage', () => {
       'fetch',
       vi.fn(async () =>
         sseResponse([
-          { type: 'chat.tools_loaded', tools: ['query_segments', 'resolve_entity'], reason: 'segments/read', expansion_level: 0 },
+          {
+            type: 'chat.tools_loaded',
+            tools: ['query_segments', 'resolve_entity'],
+            reason: 'segments/read',
+            expansion_level: 0,
+          },
           { type: 'chat.chunk', delta: 'Fertig.' },
           { type: 'chat.done' },
         ]),
@@ -224,7 +231,10 @@ describe('ChatPage', () => {
 
   it('updates visible status when the stream sends progress events', async () => {
     const deferredStream = createDeferredSSE()
-    vi.stubGlobal('fetch', vi.fn(async () => deferredStream.response))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => deferredStream.response),
+    )
 
     renderPage()
     await sendMessage('Analysiere meine letzte Aktivitaet')
@@ -284,7 +294,10 @@ describe('ChatPage', () => {
   })
 
   it('allows session switching while a stream is active', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => pendingSseResponse()))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => pendingSseResponse()),
+    )
 
     renderPage()
     await screen.findByRole('button', { name: /Chat 1/i })
@@ -303,7 +316,10 @@ describe('ChatPage', () => {
   })
 
   it('removes the optimistic user message when sending fails before persistence', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('rate limited', { status: 429 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('rate limited', { status: 429 })),
+    )
 
     renderPage()
     await sendMessage('nicht speichern')
@@ -315,7 +331,10 @@ describe('ChatPage', () => {
   })
 
   it('removes the optimistic user message when token refresh fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('unauthorized', { status: 401 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('unauthorized', { status: 401 })),
+    )
     vi.mocked(refreshToken).mockResolvedValueOnce(false)
 
     renderPage()

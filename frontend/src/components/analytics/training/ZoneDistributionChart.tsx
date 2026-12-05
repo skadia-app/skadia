@@ -19,7 +19,17 @@ import { fmtDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 
-echarts.use([BarChart, PieChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, ToolboxComponent, BrushComponent, CanvasRenderer])
+echarts.use([
+  BarChart,
+  PieChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent,
+  ToolboxComponent,
+  BrushComponent,
+  CanvasRenderer,
+])
 
 type ZoneType = 'hr' | 'power' | 'cadence'
 type Granularity = 'week' | 'month'
@@ -77,11 +87,13 @@ export default function ZoneDistributionChart() {
       const zoneLabel = (zoneIdx: number) => t('activityTables.zoneTable.defaultName', { number: zoneIdx })
 
       if (chartView === 'pie') {
-        const pieData = zoneIndices.map(zoneIdx => ({
-          name: zoneLabel(zoneIdx),
-          value: zoneTotals.get(zoneIdx) ?? 0,
-          itemStyle: { color: ZONE_COLORS[zoneIdx - 1] ?? '#9ca3af' },
-        })).filter(d => d.value > 0)
+        const pieData = zoneIndices
+          .map(zoneIdx => ({
+            name: zoneLabel(zoneIdx),
+            value: zoneTotals.get(zoneIdx) ?? 0,
+            itemStyle: { color: ZONE_COLORS[zoneIdx - 1] ?? '#9ca3af' },
+          }))
+          .filter(d => d.value > 0)
 
         return {
           backgroundColor: 'transparent',
@@ -154,9 +166,7 @@ export default function ZoneDistributionChart() {
           iconStyle: { borderColor: '#6b7280' },
           emphasis: { iconStyle: { borderColor: '#d1d5db' } },
         },
-        dataZoom: [
-          { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-        ],
+        dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
         legend: {
           data: zoneIndices.map(zoneLabel),
           top: 4,
@@ -217,7 +227,7 @@ export default function ZoneDistributionChart() {
       }
     },
     [data, chartView, t],
-    (chart) => {
+    chart => {
       if (chartView !== 'bar') return
       const periodCount = new Set((data ?? []).map(point => point.period)).size
       return bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue: Math.max(0, periodCount - 1) })
@@ -245,9 +255,11 @@ export default function ZoneDistributionChart() {
               <button
                 key={zt}
                 onClick={() => setZoneType(zt)}
-                className={zoneType === zt
-                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+                className={
+                  zoneType === zt
+                    ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                    : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+                }
               >
                 {zoneTypeLabel[zt]}
               </button>
@@ -258,17 +270,21 @@ export default function ZoneDistributionChart() {
             <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700 text-xs">
               <button
                 onClick={() => setGranularity('week')}
-                className={granularity === 'week'
-                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+                className={
+                  granularity === 'week'
+                    ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                    : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+                }
               >
                 {t('analyticsTrainingStats.units.week', { count: 1 })}
               </button>
               <button
                 onClick={() => setGranularity('month')}
-                className={granularity === 'month'
-                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+                className={
+                  granularity === 'month'
+                    ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                    : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+                }
               >
                 {t('analyticsTrainingStats.units.month', { count: 1 })}
               </button>
@@ -279,18 +295,22 @@ export default function ZoneDistributionChart() {
             <button
               onClick={() => setChartView('bar')}
               title={t('analyticsTrainingStats.zoneDistribution.barTitle')}
-              className={chartView === 'bar'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartView === 'bar'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.bar')}
             </button>
             <button
               onClick={() => setChartView('pie')}
               title={t('analyticsTrainingStats.zoneDistribution.pieTitle')}
-              className={chartView === 'pie'
-                ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
-                : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'}
+              className={
+                chartView === 'pie'
+                  ? 'px-2.5 py-1 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium cursor-pointer'
+                  : 'px-2.5 py-1 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer transition-colors'
+              }
             >
               {t('analyticsTrainingStats.chartView.pie')}
             </button>
@@ -313,10 +333,12 @@ export default function ZoneDistributionChart() {
           {!isLoading && !isError && !hasData && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-neutral-400">
               <span className="text-sm">{t('analyticsTrainingStats.zoneDistribution.emptyTitle')}</span>
-              <span className="text-xs">{t('analyticsTrainingStats.zoneDistribution.emptyDescription', { zoneType: zoneTypeLabel[zoneType] })}</span>
+              <span className="text-xs">
+                {t('analyticsTrainingStats.zoneDistribution.emptyDescription', { zoneType: zoneTypeLabel[zoneType] })}
+              </span>
             </div>
           )}
-          <div ref={containerRef} className={cn("w-full h-full", { invisible: isLoading || isError || !hasData })} />
+          <div ref={containerRef} className={cn('w-full h-full', { invisible: isLoading || isError || !hasData })} />
         </div>
       </div>
     </div>

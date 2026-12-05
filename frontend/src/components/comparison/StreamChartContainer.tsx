@@ -22,8 +22,17 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 // ── Metric definitions ────────────────────────────────────────────────────────
 
 type MetricKey =
-  | 'hr' | 'power' | 'speed' | 'altitude' | 'cadence' | 'temperature'
-  | 'gct' | 'vertOsc' | 'stanceTime' | 'stepLength' | 'lrBalance'
+  | 'hr'
+  | 'power'
+  | 'speed'
+  | 'altitude'
+  | 'cadence'
+  | 'temperature'
+  | 'gct'
+  | 'vertOsc'
+  | 'stanceTime'
+  | 'stepLength'
+  | 'lrBalance'
 
 interface MetricDef {
   key: MetricKey
@@ -35,17 +44,17 @@ interface MetricDef {
 
 // Priority 1 = Core, Priority 2 = Running-specific
 const METRIC_DEFS: MetricDef[] = [
-  { key: 'hr',          labelKey: 'heartRate',       unit: 'bpm',    dataKey: 'hrData',                  priority: 1 },
-  { key: 'power',       labelKey: 'power',           unit: 'W',      dataKey: 'powerData',               priority: 1 },
-  { key: 'speed',       labelKey: 'speed',           unit: '',       dataKey: 'speedData',               priority: 1 },
-  { key: 'altitude',    labelKey: 'altitude',        unit: 'm',      dataKey: 'altitudeData',            priority: 1 },
-  { key: 'cadence',     labelKey: 'cadence',         unit: 'rpm',    dataKey: 'cadenceData',             priority: 1 },
-  { key: 'temperature', labelKey: 'temperature',     unit: '',       dataKey: 'temperatureData',         priority: 1 },
-  { key: 'gct',         labelKey: 'groundContact',   unit: 'ms',     dataKey: 'groundContactTimeData',   priority: 2 },
-  { key: 'vertOsc',     labelKey: 'verticalMotion',  unit: 'mm',     dataKey: 'verticalOscillationData', priority: 2 },
-  { key: 'stanceTime',  labelKey: 'stanceTime',      unit: '%',      dataKey: 'stanceTimePercentData',   priority: 2 },
-  { key: 'stepLength',  labelKey: 'stepLength',      unit: 'mm',     dataKey: 'stepLengthData',          priority: 2 },
-  { key: 'lrBalance',   labelKey: 'leftRightBalance', unit: '%',     dataKey: 'leftRightBalanceData',    priority: 2 },
+  { key: 'hr', labelKey: 'heartRate', unit: 'bpm', dataKey: 'hrData', priority: 1 },
+  { key: 'power', labelKey: 'power', unit: 'W', dataKey: 'powerData', priority: 1 },
+  { key: 'speed', labelKey: 'speed', unit: '', dataKey: 'speedData', priority: 1 },
+  { key: 'altitude', labelKey: 'altitude', unit: 'm', dataKey: 'altitudeData', priority: 1 },
+  { key: 'cadence', labelKey: 'cadence', unit: 'rpm', dataKey: 'cadenceData', priority: 1 },
+  { key: 'temperature', labelKey: 'temperature', unit: '', dataKey: 'temperatureData', priority: 1 },
+  { key: 'gct', labelKey: 'groundContact', unit: 'ms', dataKey: 'groundContactTimeData', priority: 2 },
+  { key: 'vertOsc', labelKey: 'verticalMotion', unit: 'mm', dataKey: 'verticalOscillationData', priority: 2 },
+  { key: 'stanceTime', labelKey: 'stanceTime', unit: '%', dataKey: 'stanceTimePercentData', priority: 2 },
+  { key: 'stepLength', labelKey: 'stepLength', unit: 'mm', dataKey: 'stepLengthData', priority: 2 },
+  { key: 'lrBalance', labelKey: 'leftRightBalance', unit: '%', dataKey: 'leftRightBalanceData', priority: 2 },
 ]
 
 const MILLIMETERS_PER_INCH = 25.4
@@ -142,19 +151,25 @@ function StreamChartContainerInner({
   // Build a map of sourceId → PreparedStreamData
   const dataMap = useMemo(() => {
     const m = new Map<string, PreparedStreamData>()
-    visibleSources.forEach((src, i) => { if (allData[i]) m.set(src.id, allData[i]) })
+    visibleSources.forEach((src, i) => {
+      if (allData[i]) m.set(src.id, allData[i])
+    })
     return m
-  // allData items are stable references from useMemo
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // allData items are stable references from useMemo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleSources, ...allData])
 
   // Determine which metrics have data across any visible source
-  const available = useMemo(() => METRIC_DEFS.filter(def =>
-    visibleSources.some(src => {
-      const pd = dataMap.get(src.id)
-      return pd && (pd[def.dataKey] as [number, number][]).length > 0
-    })
-  ), [visibleSources, dataMap])
+  const available = useMemo(
+    () =>
+      METRIC_DEFS.filter(def =>
+        visibleSources.some(src => {
+          const pd = dataMap.get(src.id)
+          return pd && (pd[def.dataKey] as [number, number][]).length > 0
+        }),
+      ),
+    [visibleSources, dataMap],
+  )
 
   const activeKey = available.find(m => m.key === selectedKey)?.key ?? available[0]?.key ?? null
   const activeDef = METRIC_DEFS.find(m => m.key === activeKey) ?? null
@@ -197,10 +212,14 @@ function StreamChartContainerInner({
   }, [activeDef, visibleSources, dataMap, isPaceMode, unitOptions.units])
 
   // GPS data for hover sync
-  const sourcesGps = useMemo(() => visibleSources.map(src => ({
-    color: src.color,
-    gpsPoints: dataMap.get(src.id)?.gpsPoints ?? [],
-  })), [visibleSources, dataMap])
+  const sourcesGps = useMemo(
+    () =>
+      visibleSources.map(src => ({
+        color: src.color,
+        gpsPoints: dataMap.get(src.id)?.gpsPoints ?? [],
+      })),
+    [visibleSources, dataMap],
+  )
 
   const effectiveUnit = useMemo(() => {
     if (!activeDef) return ''
@@ -222,14 +241,18 @@ function StreamChartContainerInner({
 
   if (available.length === 0) {
     return (
-      <div className={`flex items-center justify-center h-32 text-neutral-400 text-xs rounded-xl border border-neutral-200 dark:border-neutral-800 ${className ?? ''}`}>
+      <div
+        className={`flex items-center justify-center h-32 text-neutral-400 text-xs rounded-xl border border-neutral-200 dark:border-neutral-800 ${className ?? ''}`}
+      >
         {t('comparisonCharts.noTimeSeriesData')}
       </div>
     )
   }
 
   return (
-    <div className={`rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-2 ${className ?? ''}`}>
+    <div
+      className={`rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-2 ${className ?? ''}`}
+    >
       {/* Metric tabs row with optional right-side slot */}
       <div className="flex items-center gap-1 flex-wrap">
         <div className="flex flex-wrap gap-1 flex-1 min-w-0">
@@ -247,11 +270,7 @@ function StreamChartContainerInner({
             </button>
           ))}
         </div>
-        {headerRight && (
-          <div className="flex-shrink-0 ml-1">
-            {headerRight}
-          </div>
-        )}
+        {headerRight && <div className="flex-shrink-0 ml-1">{headerRight}</div>}
       </div>
 
       {/* Chart */}

@@ -8,7 +8,7 @@ export const ZONE_TYPES = {
   SPEED: 'speed',
 } as const
 
-export type ZoneType = typeof ZONE_TYPES[keyof typeof ZONE_TYPES]
+export type ZoneType = (typeof ZONE_TYPES)[keyof typeof ZONE_TYPES]
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

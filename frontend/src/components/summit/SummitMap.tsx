@@ -76,10 +76,7 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     if (summitsWithCoords.length > 0) {
       const lats = summitsWithCoords.map(s => s.lat!)
       const lngs = summitsWithCoords.map(s => s.lng!)
-      center = [
-        (Math.min(...lngs) + Math.max(...lngs)) / 2,
-        (Math.min(...lats) + Math.max(...lats)) / 2,
-      ]
+      center = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2]
     }
 
     const initMap = () => {
@@ -138,7 +135,13 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
   useEffect(() => {
     if (!mapRef.current) return
     const summitsWithCoords = summits.filter(s => s.lat != null && s.lng != null)
-    markersRef.current = replaceMarkers(mapRef.current, markersRef.current, summitsWithCoords, selectedSummit, onSelectSummit)
+    markersRef.current = replaceMarkers(
+      mapRef.current,
+      markersRef.current,
+      summitsWithCoords,
+      selectedSummit,
+      onSelectSummit,
+    )
   }, [summits, selectedSummit, onSelectSummit])
 
   // Fly to selected summit
@@ -149,7 +152,10 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
   }, [selectedSummit])
 
   return (
-    <div ref={mapContainer} className="relative w-full h-[500px] rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+    <div
+      ref={mapContainer}
+      className="relative w-full h-[500px] rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden"
+    >
       {/* Maximize button */}
       <button
         onClick={onMaximize}
@@ -157,7 +163,12 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
                    rounded-lg p-1.5 shadow-sm hover:bg-white dark:hover:bg-neutral-700 transition-colors"
         title={t('summitCollection.map.maximize')}
       >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4 text-neutral-600 dark:text-neutral-300">
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          className="w-4 h-4 text-neutral-600 dark:text-neutral-300"
+        >
           <path d="M13.28 7.78l3.22-3.22v2.69a.75.75 0 001.5 0v-4.5a.75.75 0 00-.75-.75h-4.5a.75.75 0 000 1.5h2.69l-3.22 3.22a.75.75 0 001.06 1.06zM2 17.25v-4.5a.75.75 0 011.5 0v2.69l3.22-3.22a.75.75 0 011.06 1.06L4.56 16.5h2.69a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z" />
         </svg>
       </button>

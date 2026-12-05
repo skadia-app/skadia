@@ -16,7 +16,15 @@ import { useRangeBrush } from '@/hooks/useRangeBrush'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { cn, findClosestIdx } from '@/lib/utils'
 
-echarts.use([LineChart, GridComponent, BrushComponent, ToolboxComponent, TooltipComponent, DataZoomComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  GridComponent,
+  BrushComponent,
+  ToolboxComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  CanvasRenderer,
+])
 
 export interface TrackPoint {
   lat: number
@@ -29,7 +37,7 @@ export interface TrackModeBottomBarProps {
   trackPoints: TrackPoint[]
   range: [number, number]
   onRangeChange: (r: [number, number]) => void
-  onCommitRange: (r: [number, number]) => void   // Fires on mouse-up or keyboard commit and triggers map fitBounds.
+  onCommitRange: (r: [number, number]) => void // Fires on mouse-up or keyboard commit and triggers map fitBounds.
   onReverse: () => void
   /** Resets only the geometry selection (range). Form values are preserved. */
   onReset: () => void
@@ -43,7 +51,8 @@ export interface TrackModeBottomBarProps {
 export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
-  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onPreviewOrSave, onHover } = props
+  const { trackPoints, range, onRangeChange, onCommitRange, onReverse, onReset, onResetAll, onPreviewOrSave, onHover } =
+    props
   const chartRef = useRef<HTMLDivElement | null>(null)
   const echartsInstanceRef = useRef<echarts.ECharts | null>(null)
   // Inline confirmation state for the full reset action.
@@ -53,11 +62,12 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
 
   // Compute elevation series and cumulative distance-per-index for chart coordinates.
   const { elevationSeries, hasElevation, cumulativeKm } = useMemo(() => {
-    const elev = trackPoints.map(p => (p.elevation ?? null))
+    const elev = trackPoints.map(p => p.elevation ?? null)
     const has = elev.some(e => e != null)
     const km: number[] = [0]
     for (let i = 1; i < trackPoints.length; i++) {
-      const a = trackPoints[i - 1]; const b = trackPoints[i]
+      const a = trackPoints[i - 1]
+      const b = trackPoints[i]
       const d = haversineKm(a.lat, a.lng, b.lat, b.lng)
       km.push(km[i - 1] + d)
     }
@@ -76,24 +86,29 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
 
   // coordToIndex: converts the chart X-axis distance to the nearest track-point index.
   // Binary-search on the cumulativeKm array for O(log n) lookup.
-  const coordToIndex = useCallback((coord: number): number => {
-    const km = cumulativeKm
-    if (km.length === 0) return 0
-    if (coord <= km[0]) return 0
-    if (coord >= km[km.length - 1]) return km.length - 1
-    let lo = 0; let hi = km.length - 1
-    while (lo < hi - 1) {
-      const mid = (lo + hi) >> 1
-      if (km[mid] <= coord) lo = mid; else hi = mid
-    }
-    // Return whichever of lo/hi is closer
-    return (coord - km[lo]) < (km[hi] - coord) ? lo : hi
-  }, [cumulativeKm])
+  const coordToIndex = useCallback(
+    (coord: number): number => {
+      const km = cumulativeKm
+      if (km.length === 0) return 0
+      if (coord <= km[0]) return 0
+      if (coord >= km[km.length - 1]) return km.length - 1
+      let lo = 0
+      let hi = km.length - 1
+      while (lo < hi - 1) {
+        const mid = (lo + hi) >> 1
+        if (km[mid] <= coord) lo = mid
+        else hi = mid
+      }
+      // Return whichever of lo/hi is closer
+      return coord - km[lo] < km[hi] - coord ? lo : hi
+    },
+    [cumulativeKm],
+  )
 
   const { bindEcharts, setStart, setEnd } = useRangeBrush({
     totalPoints: trackPoints.length,
     initial: range,
-    onBrushChange: (r) => {
+    onBrushChange: r => {
       onRangeChange(r)
       // NOTE: map sync (onCommitRange) is triggered separately:
       //   - brush: called after brushEnd (which is debounced at 30 ms)
@@ -209,22 +224,24 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
         },
       ],
       toolbox: { show: false },
-      series: [{
-        type: 'line',
-        data: elevationSeries.map((y, i) => [cumulativeKm[i] ?? i, y ?? 0]),
-        showSymbol: false,
-        smooth: 0.2,
-        // Orange accent line to match the sub-segment color on the map.
-        lineStyle: { color: '#F97316', width: 2.0 },
-        areaStyle: {
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: 'rgba(249,115,22,0.35)' },
-            { offset: 0.6, color: 'rgba(249,115,22,0.12)' },
-            { offset: 1, color: 'rgba(249,115,22,0.02)' },
-          ]),
+      series: [
+        {
+          type: 'line',
+          data: elevationSeries.map((y, i) => [cumulativeKm[i] ?? i, y ?? 0]),
+          showSymbol: false,
+          smooth: 0.2,
+          // Orange accent line to match the sub-segment color on the map.
+          lineStyle: { color: '#F97316', width: 2.0 },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: 'rgba(249,115,22,0.35)' },
+              { offset: 0.6, color: 'rgba(249,115,22,0.12)' },
+              { offset: 1, color: 'rgba(249,115,22,0.02)' },
+            ]),
+          },
+          emphasis: { disabled: true },
         },
-        emphasis: { disabled: true },
-      }],
+      ],
     })
 
     // After brush ends: (1) zoom X-axis to selection, (2) sync map via onCommitRange.
@@ -274,20 +291,32 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
       if (evt.offsetX == null || evt.offsetY == null) return
       const inGrid = ec.containPixel({ gridIndex: 0 }, [evt.offsetX, evt.offsetY])
       if (!inGrid) {
-        if (lastHoverIdx !== null) { lastHoverIdx = null; onHoverRef.current?.(null) }
+        if (lastHoverIdx !== null) {
+          lastHoverIdx = null
+          onHoverRef.current?.(null)
+        }
         return
       }
       const xVal = ec.convertFromPixel({ xAxisIndex: 0 }, evt.offsetX) as number | null
       if (xVal == null) {
-        if (lastHoverIdx !== null) { lastHoverIdx = null; onHoverRef.current?.(null) }
+        if (lastHoverIdx !== null) {
+          lastHoverIdx = null
+          onHoverRef.current?.(null)
+        }
         return
       }
       const idx = findClosestIdx(cumulativeKm, xVal)
-      if (idx !== lastHoverIdx) { lastHoverIdx = idx; onHoverRef.current?.(idx) }
+      if (idx !== lastHoverIdx) {
+        lastHoverIdx = idx
+        onHoverRef.current?.(idx)
+      }
     }
 
     const zrMouseOut = () => {
-      if (lastHoverIdx !== null) { lastHoverIdx = null; onHoverRef.current?.(null) }
+      if (lastHoverIdx !== null) {
+        lastHoverIdx = null
+        onHoverRef.current?.(null)
+      }
     }
 
     zr.on('mousemove', zrMouseMove)
@@ -299,7 +328,16 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
       ec.dispose()
       echartsInstanceRef.current = null
     }
-  }, [trackPoints, hasElevation, elevationSeries, cumulativeKm, bindEcharts, coordToIndex, formatDistanceCompact, formatElevation])
+  }, [
+    trackPoints,
+    hasElevation,
+    elevationSeries,
+    cumulativeKm,
+    bindEcharts,
+    coordToIndex,
+    formatDistanceCompact,
+    formatElevation,
+  ])
 
   // Reflect external range changes back to the brush visual.
   // lastDispatchedRangeRef prevents a dispatch loop when the brush change itself
@@ -313,7 +351,13 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
     lastDispatchedRangeRef.current = [range[0], range[1]]
     ec.dispatchAction({
       type: 'brush',
-      areas: [{ brushType: 'lineX', coordRange: [cumulativeKm[range[0]] ?? range[0], cumulativeKm[range[1]] ?? range[1]], xAxisIndex: 0 }],
+      areas: [
+        {
+          brushType: 'lineX',
+          coordRange: [cumulativeKm[range[0]] ?? range[0], cumulativeKm[range[1]] ?? range[1]],
+          xAxisIndex: 0,
+        },
+      ],
     })
   }, [range, cumulativeKm])
 
@@ -334,11 +378,25 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
   const handleKeyDown = (which: 'start' | 'end') => (e: React.KeyboardEvent) => {
     const cur = which === 'start' ? range[0] : range[1]
     const setter = which === 'start' ? setStart : setEnd
-    const step = e.shiftKey ? 10 : (e.key === 'PageUp' || e.key === 'PageDown' ? 100 : 1)
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); setter(cur - step); onCommitRange(which === 'start' ? [cur - step, range[1]] : [range[0], cur - step]) }
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); setter(cur + step); onCommitRange(which === 'start' ? [cur + step, range[1]] : [range[0], cur + step]) }
-    if (e.key === 'Home') { e.preventDefault(); setter(0) }
-    if (e.key === 'End') { e.preventDefault(); setter(trackPoints.length - 1) }
+    const step = e.shiftKey ? 10 : e.key === 'PageUp' || e.key === 'PageDown' ? 100 : 1
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault()
+      setter(cur - step)
+      onCommitRange(which === 'start' ? [cur - step, range[1]] : [range[0], cur - step])
+    }
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+      e.preventDefault()
+      setter(cur + step)
+      onCommitRange(which === 'start' ? [cur + step, range[1]] : [range[0], cur + step])
+    }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      setter(0)
+    }
+    if (e.key === 'End') {
+      e.preventDefault()
+      setter(trackPoints.length - 1)
+    }
   }
 
   return (
@@ -373,7 +431,9 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
           <div ref={chartRef} className="h-[116px] w-full" />
           {!hasElevation && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="text-xs text-neutral-400 dark:text-neutral-600">{t('segmentEditor.track.noElevation')}</span>
+              <span className="text-xs text-neutral-400 dark:text-neutral-600">
+                {t('segmentEditor.track.noElevation')}
+              </span>
             </div>
           )}
         </div>
@@ -393,7 +453,9 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
           onEndChange={setEnd}
           onCommit={onCommitRange}
         />
-        <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">{endDistance}</span>
+        <span className="w-14 shrink-0 text-right font-mono text-xs text-neutral-500 dark:text-neutral-500">
+          {endDistance}
+        </span>
       </div>
 
       {/* Row 3 — Stepper controls + action buttons */}
@@ -416,7 +478,9 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
           handleRef={endRef}
           onKeyDown={handleKeyDown('end')}
         />
-        <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600">{t('segmentEditor.track.keyboardHint')}</span>
+        <span className="ml-1 text-xs text-neutral-400 dark:text-neutral-600">
+          {t('segmentEditor.track.keyboardHint')}
+        </span>
 
         <div className="flex-1" />
 
@@ -454,10 +518,15 @@ export function TrackModeBottomBar(props: TrackModeBottomBarProps) {
         {/* Reset all: geometry plus form fields, with inline confirmation. */}
         {confirmResetAll ? (
           <span className="flex items-center gap-1 text-xs">
-            <span className="shrink-0 text-neutral-600 dark:text-neutral-300">{t('segmentEditor.track.resetAllConfirm')}</span>
+            <span className="shrink-0 text-neutral-600 dark:text-neutral-300">
+              {t('segmentEditor.track.resetAllConfirm')}
+            </span>
             <button
               type="button"
-              onClick={() => { setConfirmResetAll(false); onResetAll() }}
+              onClick={() => {
+                setConfirmResetAll(false)
+                onResetAll()
+              }}
               className="rounded-md border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/40 px-2 py-1 text-xs font-medium text-red-700 dark:text-red-300 transition-colors hover:bg-red-100 dark:hover:bg-red-900/60"
             >
               {t('common.yes')}
@@ -538,51 +607,60 @@ function DualRangeSlider({ min, max, start, end, onStartChange, onEndChange, onC
   const endPct = ((end - min) / total) * 100
 
   // Convert pixel offset within the track to a clamped integer value.
-  const pxToValue = useCallback((clientX: number): number => {
-    const el = trackRef.current
-    if (!el) return min
-    const rect = el.getBoundingClientRect()
-    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-    return Math.round(min + pct * total)
-  }, [min, total])
+  const pxToValue = useCallback(
+    (clientX: number): number => {
+      const el = trackRef.current
+      if (!el) return min
+      const rect = el.getBoundingClientRect()
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+      return Math.round(min + pct * total)
+    },
+    [min, total],
+  )
 
   // Start thumb pointer handling
-  const handleStartPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const el = e.currentTarget
-    el.setPointerCapture(e.pointerId)
-    const onMove = (ev: PointerEvent) => {
-      const v = pxToValue(ev.clientX)
-      // start must stay < end
-      onStartChange(Math.min(v, endRef.current - 1))
-    }
-    const onUp = () => {
-      el.removeEventListener('pointermove', onMove)
-      el.removeEventListener('pointerup', onUp)
-      onCommit?.([startRef.current, endRef.current])
-    }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
-  }, [onStartChange, onCommit, pxToValue])
+  const handleStartPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      const el = e.currentTarget
+      el.setPointerCapture(e.pointerId)
+      const onMove = (ev: PointerEvent) => {
+        const v = pxToValue(ev.clientX)
+        // start must stay < end
+        onStartChange(Math.min(v, endRef.current - 1))
+      }
+      const onUp = () => {
+        el.removeEventListener('pointermove', onMove)
+        el.removeEventListener('pointerup', onUp)
+        onCommit?.([startRef.current, endRef.current])
+      }
+      el.addEventListener('pointermove', onMove)
+      el.addEventListener('pointerup', onUp)
+    },
+    [onStartChange, onCommit, pxToValue],
+  )
 
   // End thumb pointer handling
-  const handleEndPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const el = e.currentTarget
-    el.setPointerCapture(e.pointerId)
-    const onMove = (ev: PointerEvent) => {
-      const v = pxToValue(ev.clientX)
-      // end must stay > start
-      onEndChange(Math.max(v, startRef.current + 1))
-    }
-    const onUp = () => {
-      el.removeEventListener('pointermove', onMove)
-      el.removeEventListener('pointerup', onUp)
-      onCommit?.([startRef.current, endRef.current])
-    }
-    el.addEventListener('pointermove', onMove)
-    el.addEventListener('pointerup', onUp)
-  }, [onEndChange, onCommit, pxToValue])
+  const handleEndPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      const el = e.currentTarget
+      el.setPointerCapture(e.pointerId)
+      const onMove = (ev: PointerEvent) => {
+        const v = pxToValue(ev.clientX)
+        // end must stay > start
+        onEndChange(Math.max(v, startRef.current + 1))
+      }
+      const onUp = () => {
+        el.removeEventListener('pointermove', onMove)
+        el.removeEventListener('pointerup', onUp)
+        onCommit?.([startRef.current, endRef.current])
+      }
+      el.addEventListener('pointermove', onMove)
+      el.addEventListener('pointerup', onUp)
+    },
+    [onEndChange, onCommit, pxToValue],
+  )
 
   return (
     <div ref={trackRef} className="relative flex-1 h-5 select-none touch-none">
@@ -610,9 +688,19 @@ function DualRangeSlider({ min, max, start, end, onStartChange, onEndChange, onC
         )}
         style={{ left: `${startPct}%`, zIndex: 10 }}
         onPointerDown={handleStartPointerDown}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') { e.preventDefault(); const v = Math.max(min, start - (e.shiftKey ? 10 : 1)); onStartChange(v); onCommit?.([v, endRef.current]) }
-          if (e.key === 'ArrowRight') { e.preventDefault(); const v = Math.min(start + (e.shiftKey ? 10 : 1), end - 1); onStartChange(v); onCommit?.([v, endRef.current]) }
+        onKeyDown={e => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            const v = Math.max(min, start - (e.shiftKey ? 10 : 1))
+            onStartChange(v)
+            onCommit?.([v, endRef.current])
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            const v = Math.min(start + (e.shiftKey ? 10 : 1), end - 1)
+            onStartChange(v)
+            onCommit?.([v, endRef.current])
+          }
         }}
       />
       {/* End thumb */}
@@ -632,16 +720,34 @@ function DualRangeSlider({ min, max, start, end, onStartChange, onEndChange, onC
         )}
         style={{ left: `${endPct}%`, zIndex: 10 }}
         onPointerDown={handleEndPointerDown}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowLeft') { e.preventDefault(); const v = Math.max(start + 1, end - (e.shiftKey ? 10 : 1)); onEndChange(v); onCommit?.([startRef.current, v]) }
-          if (e.key === 'ArrowRight') { e.preventDefault(); const v = Math.min(max, end + (e.shiftKey ? 10 : 1)); onEndChange(v); onCommit?.([startRef.current, v]) }
+        onKeyDown={e => {
+          if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            const v = Math.max(start + 1, end - (e.shiftKey ? 10 : 1))
+            onEndChange(v)
+            onCommit?.([startRef.current, v])
+          }
+          if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            const v = Math.min(max, end + (e.shiftKey ? 10 : 1))
+            onEndChange(v)
+            onCommit?.([startRef.current, v])
+          }
         }}
       />
     </div>
   )
 }
 
-function PillGroup({ label, value, totalPoints, onPrev, onNext, handleRef, onKeyDown }: {
+function PillGroup({
+  label,
+  value,
+  totalPoints,
+  onPrev,
+  onNext,
+  handleRef,
+  onKeyDown,
+}: {
   label: string
   value: number
   totalPoints: number
@@ -685,8 +791,10 @@ function PillGroup({ label, value, totalPoints, onPrev, onNext, handleRef, onKey
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371
-  const dLat = (lat2 - lat1) * Math.PI / 180
-  const dLng = (lng2 - lng1) * Math.PI / 180
-  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLng = ((lng2 - lng1) * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)))
 }

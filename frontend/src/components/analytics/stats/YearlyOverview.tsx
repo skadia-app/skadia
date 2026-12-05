@@ -49,9 +49,7 @@ function groupByYear(rows: YearlyOverviewRow[]): YearGroup[] {
   for (const [year, yearRows] of map) {
     const hasMonths = yearRows.some(r => r.month != null)
     // If rows have month data, sort by month; otherwise keep as-is
-    const sortedRows = hasMonths
-      ? yearRows.sort((a, b) => (a.month ?? 0) - (b.month ?? 0))
-      : yearRows
+    const sortedRows = hasMonths ? yearRows.sort((a, b) => (a.month ?? 0) - (b.month ?? 0)) : yearRows
 
     const totals = sortedRows.reduce(
       (acc, r) => ({
@@ -60,7 +58,7 @@ function groupByYear(rows: YearlyOverviewRow[]): YearGroup[] {
         elevation_m: acc.elevation_m + r.elevation_m,
         duration_s: acc.duration_s + r.duration_s,
       }),
-      { count: 0, distance_m: 0, elevation_m: 0, duration_s: 0 }
+      { count: 0, distance_m: 0, elevation_m: 0, duration_s: 0 },
     )
     groups.push({ year, months: sortedRows, totals, hasMonths })
   }
@@ -87,7 +85,10 @@ export default function YearlyOverview() {
     return (
       <div className="space-y-2 animate-pulse">
         {[2024, 2023, 2022].map(y => (
-          <div key={y} className="h-14 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800" />
+          <div
+            key={y}
+            className="h-14 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-100 dark:bg-neutral-800"
+          />
         ))}
       </div>
     )
@@ -139,24 +140,35 @@ export default function YearlyOverview() {
             <button
               onClick={() => toggleYear(group.year)}
               className={`w-full flex items-center justify-between px-4 py-3 text-left cursor-pointer transition-colors
-                ${isCurrent
-                  ? 'bg-[var(--color-accent-DEFAULT)]/5 hover:bg-[var(--color-accent-DEFAULT)]/10 dark:bg-[var(--color-accent-DEFAULT)]/10'
-                  : 'bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+                ${
+                  isCurrent
+                    ? 'bg-[var(--color-accent-DEFAULT)]/5 hover:bg-[var(--color-accent-DEFAULT)]/10 dark:bg-[var(--color-accent-DEFAULT)]/10'
+                    : 'bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800'
                 }`}
             >
               <div className="flex items-center gap-3">
-                <span className={`text-base font-bold ${isCurrent ? 'text-[var(--color-accent-DEFAULT)]' : 'text-neutral-900 dark:text-neutral-100'}`}>
+                <span
+                  className={`text-base font-bold ${isCurrent ? 'text-[var(--color-accent-DEFAULT)]' : 'text-neutral-900 dark:text-neutral-100'}`}
+                >
                   {group.year}
-                  {isCurrent && <span className="ml-2 text-xs font-normal text-[var(--color-accent-DEFAULT)]/70">{t('analyticsTrainingStats.yearlyOverview.current')}</span>}
+                  {isCurrent && (
+                    <span className="ml-2 text-xs font-normal text-[var(--color-accent-DEFAULT)]/70">
+                      {t('analyticsTrainingStats.yearlyOverview.current')}
+                    </span>
+                  )}
                 </span>
                 <div className="hidden sm:flex items-center gap-4 text-sm text-neutral-600 dark:text-neutral-400">
-                  <span className="font-semibold text-neutral-800 dark:text-neutral-200">{t('analyticsTrainingStats.metrics.activitiesCount', { count: group.totals.count })}</span>
+                  <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                    {t('analyticsTrainingStats.metrics.activitiesCount', { count: group.totals.count })}
+                  </span>
                   <span>{formatDistance(group.totals.distance_m)}</span>
                   <span>{formatElevation(group.totals.elevation_m)}</span>
                   <span>{fmtDuration(group.totals.duration_s, 'compact')}</span>
                 </div>
               </div>
-              <span className={`text-neutral-400 text-sm transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}>
+              <span
+                className={`text-neutral-400 text-sm transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+              >
                 ▼
               </span>
             </button>
@@ -183,11 +195,13 @@ export default function YearlyOverview() {
                           : 'bg-white dark:bg-neutral-900'
                       }`}
                     >
-                      <span className={`w-8 text-xs font-medium shrink-0 ${
-                        isCurrentMonth
-                          ? 'text-[var(--color-accent-DEFAULT)]'
-                          : 'text-neutral-500 dark:text-neutral-400'
-                      }`}>
+                      <span
+                        className={`w-8 text-xs font-medium shrink-0 ${
+                          isCurrentMonth
+                            ? 'text-[var(--color-accent-DEFAULT)]'
+                            : 'text-neutral-500 dark:text-neutral-400'
+                        }`}
+                      >
                         {monthLabel}
                       </span>
                       <span className="w-16 text-right text-neutral-700 dark:text-neutral-300 tabular-nums">
@@ -212,10 +226,30 @@ export default function YearlyOverview() {
             {isOpen && !group.hasMonths && (
               <div className="border-t border-neutral-100 dark:border-neutral-800 px-4 py-3 bg-white dark:bg-neutral-900">
                 <div className="flex items-center gap-6 text-sm text-neutral-600 dark:text-neutral-400">
-                  <span><span className="font-semibold text-neutral-800 dark:text-neutral-200">{fmtNum(group.totals.count, options.locale)}</span> {t('analyticsTrainingStats.metrics.activities')}</span>
-                  <span><span className="font-semibold text-neutral-800 dark:text-neutral-200">{formatDistance(group.totals.distance_m)}</span> {t('analyticsTrainingStats.metrics.distance')}</span>
-                  <span><span className="font-semibold text-neutral-800 dark:text-neutral-200">{formatElevation(group.totals.elevation_m)}</span> {t('analyticsTrainingStats.metrics.elevationGain')}</span>
-                  <span><span className="font-semibold text-neutral-800 dark:text-neutral-200">{fmtDuration(group.totals.duration_s, 'compact')}</span> {t('analyticsTrainingStats.metrics.duration')}</span>
+                  <span>
+                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                      {fmtNum(group.totals.count, options.locale)}
+                    </span>{' '}
+                    {t('analyticsTrainingStats.metrics.activities')}
+                  </span>
+                  <span>
+                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                      {formatDistance(group.totals.distance_m)}
+                    </span>{' '}
+                    {t('analyticsTrainingStats.metrics.distance')}
+                  </span>
+                  <span>
+                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                      {formatElevation(group.totals.elevation_m)}
+                    </span>{' '}
+                    {t('analyticsTrainingStats.metrics.elevationGain')}
+                  </span>
+                  <span>
+                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                      {fmtDuration(group.totals.duration_s, 'compact')}
+                    </span>{' '}
+                    {t('analyticsTrainingStats.metrics.duration')}
+                  </span>
                 </div>
               </div>
             )}

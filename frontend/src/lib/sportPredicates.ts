@@ -36,13 +36,11 @@ export function predicatesMatch(
   })
 }
 
-export function modifiersMatch(
-  filters: ModifierFilters | undefined | null,
-  state: ActivityModifierState,
-): boolean {
+export function modifiersMatch(filters: ModifierFilters | undefined | null, state: ActivityModifierState): boolean {
   if (!filters) return true
-  return modifierKeysForCapability('modifier_filter')
-    .every((key) => boolFilterMatches(filters[key as SportModifierKey], state[key as SportModifierKey]))
+  return modifierKeysForCapability('modifier_filter').every(key =>
+    boolFilterMatches(filters[key as SportModifierKey], state[key as SportModifierKey]),
+  )
 }
 
 function boolFilterMatches(filter: boolean | undefined, state: boolean | undefined): boolean {

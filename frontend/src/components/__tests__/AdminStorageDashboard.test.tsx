@@ -52,7 +52,8 @@ describe('AdminStorageDashboard error fallbacks', () => {
     vi.clearAllMocks()
     apiClientMock.mockImplementation((path: string) => {
       if (path === '/admin/storage') return Promise.resolve(dashboardData)
-      if (path === '/admin/storage/reconcile') return Promise.reject(new Error('API error 500: {"detail":"stack trace"}'))
+      if (path === '/admin/storage/reconcile')
+        return Promise.reject(new Error('API error 500: {"detail":"stack trace"}'))
       return Promise.resolve({})
     })
   })

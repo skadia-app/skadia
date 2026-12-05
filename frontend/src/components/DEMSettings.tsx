@@ -55,42 +55,46 @@ export function DEMSettings() {
               // tiles_needed = -1 means no manifest yet (unknown completeness)
               const hasManifest = r.tiles_needed >= 0
               const statusColor = !hasManifest
-                ? (r.tiles_present > 0
-                    ? 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400'
-                    : 'bg-red-500/10 text-red-600 dark:text-red-400')
+                ? r.tiles_present > 0
+                  ? 'bg-neutral-500/10 text-neutral-600 dark:text-neutral-400'
+                  : 'bg-red-500/10 text-red-600 dark:text-red-400'
                 : r.complete
                   ? 'bg-green-500/10 text-green-600 dark:text-green-400'
                   : 'bg-red-500/10 text-red-600 dark:text-red-400'
               const dotColor = !hasManifest
-                ? (r.tiles_present > 0 ? 'bg-neutral-400' : 'bg-red-500')
-                : r.complete ? 'bg-green-500' : 'bg-red-500'
+                ? r.tiles_present > 0
+                  ? 'bg-neutral-400'
+                  : 'bg-red-500'
+                : r.complete
+                  ? 'bg-green-500'
+                  : 'bg-red-500'
 
               return (
-                <span key={r.id} className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${statusColor}`}>
+                <span
+                  key={r.id}
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${statusColor}`}
+                >
                   <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
                   {r.label}
-                  {hasManifest
-                    ? <span className="opacity-60">({r.tiles_present}/{r.tiles_needed})</span>
-                    : r.tiles_present > 0
-                      ? <span className="opacity-60">({r.tiles_present})</span>
-                      : null
-                  }
+                  {hasManifest ? (
+                    <span className="opacity-60">
+                      ({r.tiles_present}/{r.tiles_needed})
+                    </span>
+                  ) : r.tiles_present > 0 ? (
+                    <span className="opacity-60">({r.tiles_present})</span>
+                  ) : null}
                 </span>
               )
             })}
           </div>
           {!allComplete && (
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {regions.some(r => r.tiles_needed < 0)
-                ? t('map.dem.statusUnknown')
-                : t('map.dem.incomplete')}
+              {regions.some(r => r.tiles_needed < 0) ? t('map.dem.statusUnknown') : t('map.dem.incomplete')}
             </p>
           )}
         </div>
       ) : (
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('map.dem.noImportedRegions')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('map.dem.noImportedRegions')}</p>
       )}
 
       {/* DB raster tiles — secondary info in collapsible */}
@@ -142,7 +146,9 @@ export function DEMSettings() {
         <div className="mt-2 space-y-3 pl-2 border-l-2 border-neutral-200 dark:border-neutral-800">
           <div>
             <p className="font-medium">{t('map.dem.eea10Title')}</p>
-            <p className="text-neutral-500 dark:text-neutral-400">{t('map.dem.requestAccess')}: dataspace.copernicus.eu</p>
+            <p className="text-neutral-500 dark:text-neutral-400">
+              {t('map.dem.requestAccess')}: dataspace.copernicus.eu
+            </p>
             <code className="block bg-neutral-100 dark:bg-neutral-800 px-2 py-1 rounded mt-1">
               ./scripts/dem-import.sh eea10 ./data/dem/eea10/ 10
             </code>
@@ -157,9 +163,15 @@ export function DEMSettings() {
           <div>
             <p className="font-medium">{t('map.dem.sonnyTitle')}</p>
             <p className="text-neutral-500 dark:text-neutral-400">
-              <a href="https://sonny.4lima.de" target="_blank" rel="noopener noreferrer" className="text-accent-DEFAULT hover:underline">
+              <a
+                href="https://sonny.4lima.de"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent-DEFAULT hover:underline"
+              >
                 sonny.4lima.de
-              </a> — {t('map.dem.sonnyDescription')}
+              </a>{' '}
+              — {t('map.dem.sonnyDescription')}
             </p>
           </div>
           <div>
@@ -169,9 +181,7 @@ export function DEMSettings() {
               ./scripts/dem-import.sh copernicus30 ./data/dem/copernicus30/ 30
             </code>
           </div>
-          <p className="text-neutral-500 dark:text-neutral-400 mt-2">
-            {t('map.dem.benefit')}
-          </p>
+          <p className="text-neutral-500 dark:text-neutral-400 mt-2">{t('map.dem.benefit')}</p>
         </div>
       </details>
     </div>

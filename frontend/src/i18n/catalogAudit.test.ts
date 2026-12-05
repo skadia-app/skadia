@@ -181,10 +181,7 @@ describe('auditCatalogResources', () => {
   })
 
   it('ships unknown labels for guarded segment editor and POI codes', () => {
-    const guardedKeys = [
-      'segmentsList.surfaces.unknown',
-      'routePlanner.poiSearch.types.unknown',
-    ]
+    const guardedKeys = ['segmentsList.surfaces.unknown', 'routePlanner.poiSearch.types.unknown']
 
     const issues = (['de', 'en', 'fr', 'it', 'es'] as const).flatMap(locale =>
       guardedKeys.flatMap(path => {

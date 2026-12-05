@@ -20,20 +20,35 @@ export function CheckpointControlsList(props: {
         {props.controls.map((control, index) => {
           const isMultipolygon = control.geometry_shape === 'multipolygon'
           return (
-            <div key={checkpointControlKey(control, index)} className="rounded-md border border-neutral-200 dark:border-neutral-700">
+            <div
+              key={checkpointControlKey(control, index)}
+              className="rounded-md border border-neutral-200 dark:border-neutral-700"
+            >
               <div className="flex items-center gap-2 px-2 py-1.5">
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-orange-100 text-xs font-semibold text-orange-800 dark:bg-orange-950 dark:text-orange-200">
-                  {index === 0 ? t('segmentEditor.checkpoint.startShort') : index === props.controls.length - 1 ? t('segmentEditor.checkpoint.finishShort') : index + 1}
+                  {index === 0
+                    ? t('segmentEditor.checkpoint.startShort')
+                    : index === props.controls.length - 1
+                      ? t('segmentEditor.checkpoint.finishShort')
+                      : index + 1}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-neutral-800 dark:text-neutral-100">
-                    {index === 0 ? t('segmentDetail.controls.start') : index === props.controls.length - 1 ? t('segmentDetail.controls.finish') : t('segmentEditor.checkpoint.numberedCheckpoint', { number: index + 1 })}
+                    {index === 0
+                      ? t('segmentDetail.controls.start')
+                      : index === props.controls.length - 1
+                        ? t('segmentDetail.controls.finish')
+                        : t('segmentEditor.checkpoint.numberedCheckpoint', { number: index + 1 })}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
                     <select
-                      value={isMultipolygon || control.geometry_shape === 'circle' || control.geometry_shape === 'polygon' ? control.geometry_shape : 'point'}
+                      value={
+                        isMultipolygon || control.geometry_shape === 'circle' || control.geometry_shape === 'polygon'
+                          ? control.geometry_shape
+                          : 'point'
+                      }
                       disabled={isMultipolygon}
-                      onChange={(e) => {
+                      onChange={e => {
                         if (isMultipolygon) return
                         const next = e.target.value
                         if (next === 'circle') {
@@ -80,12 +95,19 @@ export function CheckpointControlsList(props: {
                           min={1}
                           max={5000}
                           step={1}
-                          value={Math.round(control.geometry_shape === 'circle' ? control.area_radius_m ?? 30 : control.hit_radius_m ?? 30)}
-                          onChange={(e) => {
+                          value={Math.round(
+                            control.geometry_shape === 'circle'
+                              ? (control.area_radius_m ?? 30)
+                              : (control.hit_radius_m ?? 30),
+                          )}
+                          onChange={e => {
                             const radius = Math.min(5000, Math.max(1, Number(e.target.value) || 1))
-                            props.onUpdate(index, control.geometry_shape === 'circle'
-                              ? { area_radius_m: radius }
-                              : { hit_radius_m: radius })
+                            props.onUpdate(
+                              index,
+                              control.geometry_shape === 'circle'
+                                ? { area_radius_m: radius }
+                                : { hit_radius_m: radius },
+                            )
                           }}
                           className="w-16 rounded border border-neutral-200 bg-white px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-900"
                           aria-label={t('segmentEditor.checkpoint.radiusAria')}
@@ -93,9 +115,7 @@ export function CheckpointControlsList(props: {
                         m
                       </label>
                     )}
-                    {isMultipolygon && (
-                      <span>{t('segmentEditor.checkpoint.multipolygonReadonly')}</span>
-                    )}
+                    {isMultipolygon && <span>{t('segmentEditor.checkpoint.multipolygonReadonly')}</span>}
                   </div>
                 </div>
                 <button
@@ -134,7 +154,7 @@ export function CheckpointControlsList(props: {
                     enableHoles
                     minRadiusM={1}
                     className="h-72"
-                    onChange={(zone) => {
+                    onChange={zone => {
                       if (zone.mode === 'polygon' && zone.polygon) {
                         props.onUpdate(index, {
                           primitive: 'area',
@@ -166,16 +186,18 @@ function polygonAroundControl(control: CheckpointControl): GeoJSON.Polygon {
   const point = controlPoint(control) ?? [10, 47]
   const radiusM = control.area_radius_m ?? control.hit_radius_m ?? 50
   const latDelta = radiusM / 111_320
-  const lngDelta = radiusM / (111_320 * Math.max(Math.cos(point[1] * Math.PI / 180), 0.01))
+  const lngDelta = radiusM / (111_320 * Math.max(Math.cos((point[1] * Math.PI) / 180), 0.01))
   return {
     type: 'Polygon',
-    coordinates: [[
-      [point[0] - lngDelta, point[1] - latDelta],
-      [point[0] + lngDelta, point[1] - latDelta],
-      [point[0] + lngDelta, point[1] + latDelta],
-      [point[0] - lngDelta, point[1] + latDelta],
-      [point[0] - lngDelta, point[1] - latDelta],
-    ]],
+    coordinates: [
+      [
+        [point[0] - lngDelta, point[1] - latDelta],
+        [point[0] + lngDelta, point[1] - latDelta],
+        [point[0] + lngDelta, point[1] + latDelta],
+        [point[0] - lngDelta, point[1] + latDelta],
+        [point[0] - lngDelta, point[1] - latDelta],
+      ],
+    ],
   }
 }
 

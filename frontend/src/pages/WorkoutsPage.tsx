@@ -10,8 +10,7 @@ export default function WorkoutsPage() {
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
     queryKey: ['workouts'],
     queryFn: ({ pageParam = 0 }) => fetchWorkouts(PAGE_SIZE, pageParam as number),
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.length === PAGE_SIZE ? allPages.flat().length : undefined,
+    getNextPageParam: (lastPage, allPages) => (lastPage.length === PAGE_SIZE ? allPages.flat().length : undefined),
     initialPageParam: 0,
   })
 
@@ -25,9 +24,7 @@ export default function WorkoutsPage() {
     <div className="max-w-4xl mx-auto p-6">
       <h1 className="text-2xl font-bold mb-6">{t('workouts.title')}</h1>
       {workouts.length === 0 ? (
-        <p className="text-neutral-500">
-          {t('workouts.empty')}
-        </p>
+        <p className="text-neutral-500">{t('workouts.empty')}</p>
       ) : (
         <div className="space-y-2">
           {workouts.map(w => (
@@ -37,12 +34,8 @@ export default function WorkoutsPage() {
               className="flex items-center gap-3 p-3 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-900 transition-colors"
             >
               <div className="flex-1 min-w-0">
-                <div className="font-medium truncate">
-                  {w.name || t('workouts.untitled')}
-                </div>
-                {w.description && (
-                  <div className="text-sm text-neutral-500 truncate">{w.description}</div>
-                )}
+                <div className="font-medium truncate">{w.name || t('workouts.untitled')}</div>
+                {w.description && <div className="text-sm text-neutral-500 truncate">{w.description}</div>}
               </div>
               <div className="flex items-center gap-3 text-sm text-neutral-400 shrink-0">
                 {(w.activity_count ?? 0) > 0 && (
@@ -60,9 +53,7 @@ export default function WorkoutsPage() {
               disabled={isFetchingNextPage}
               className="w-full py-2 text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 disabled:opacity-50"
             >
-              {isFetchingNextPage
-                ? t('common.loading')
-                : t('workouts.loadMore')}
+              {isFetchingNextPage ? t('common.loading') : t('workouts.loadMore')}
             </button>
           )}
         </div>

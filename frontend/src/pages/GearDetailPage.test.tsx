@@ -224,10 +224,12 @@ describe('GearDetailPage tabs', () => {
   it('uses a generic label for unknown component status values', async () => {
     vi.mocked(fetchGearDetail).mockResolvedValue({
       ...MOCK_GEAR,
-      components: [{
-        ...MOCK_COMPONENT,
-        status: 'backend_private_component_status' as GearComponent['status'],
-      }],
+      components: [
+        {
+          ...MOCK_COMPONENT,
+          status: 'backend_private_component_status' as GearComponent['status'],
+        },
+      ],
     })
 
     renderPage('/gear/g1?tab=components')
@@ -264,9 +266,7 @@ describe('GearDetailPage tabs', () => {
 
     expect(screen.getAllByTestId('components-hierarchy')).toHaveLength(1)
     expect(screen.getAllByTestId('components-crud')).toHaveLength(1)
-    expect(
-      Boolean(crudSection.compareDocumentPosition(hierarchySection) & Node.DOCUMENT_POSITION_FOLLOWING),
-    ).toBe(true)
+    expect(Boolean(crudSection.compareDocumentPosition(hierarchySection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
   })
 
   it('TestSetupsUrlFallsBackToComponentsForNonBikeGear', async () => {
@@ -293,9 +293,7 @@ describe('GearDetailPage tabs', () => {
     const updatedGear: Gear = { ...MOCK_GEAR, components: [renamedComponent] }
 
     // First call returns original data; second call (after invalidation) returns updated.
-    vi.mocked(fetchGearDetail)
-      .mockResolvedValueOnce(MOCK_GEAR)
-      .mockResolvedValueOnce(updatedGear)
+    vi.mocked(fetchGearDetail).mockResolvedValueOnce(MOCK_GEAR).mockResolvedValueOnce(updatedGear)
     vi.mocked(updateComponent).mockResolvedValueOnce(renamedComponent as any)
 
     renderPage('/gear/g1?tab=components')
@@ -352,12 +350,14 @@ describe('GearDetailPage tabs', () => {
     mockUserPrefs.units = 'imperial'
     vi.mocked(fetchGearDetail).mockResolvedValue({
       ...MOCK_GEAR,
-      components: [{
-        ...MOCK_COMPONENT,
-        total_distance_m: 1609.344,
-        total_elevation_gain_m: 25,
-        total_elevation_loss_m: 10,
-      }],
+      components: [
+        {
+          ...MOCK_COMPONENT,
+          total_distance_m: 1609.344,
+          total_elevation_gain_m: 25,
+          total_elevation_loss_m: 10,
+        },
+      ],
     })
 
     renderPage('/gear/g1?tab=components')
@@ -478,10 +478,13 @@ describe('ServiceEventsPanel status gate', () => {
     await user.click(within(crudSection).getByRole('button', { name: 'Speichern' }))
 
     await waitFor(() => {
-      expect(createServiceInterval).toHaveBeenCalledWith('c1', expect.objectContaining({
-        metric_key: 'distance_m',
-        interval_value: 1609.344,
-      }))
+      expect(createServiceInterval).toHaveBeenCalledWith(
+        'c1',
+        expect.objectContaining({
+          metric_key: 'distance_m',
+          interval_value: 1609.344,
+        }),
+      )
     })
   })
 })
@@ -502,7 +505,9 @@ describe('Component transfer', () => {
     await user.click(within(crudSection).getByRole('button', { name: 'Transfer' }))
 
     const select = within(crudSection).getByDisplayValue('Zielausrüstung wählen...')
-    expect(within(select).getByRole('option', { name: 'Zielrad (Fahrrad / Mountainbike / Enduro)' })).toBeInTheDocument()
+    expect(
+      within(select).getByRole('option', { name: 'Zielrad (Fahrrad / Mountainbike / Enduro)' }),
+    ).toBeInTheDocument()
     expect(within(select).getByRole('option', { name: 'Legacy E-Bike (E-Bike)' })).toBeInTheDocument()
     expect(within(select).queryByRole('option', { name: 'Laufschuh (Schuhe / Laufschuhe)' })).not.toBeInTheDocument()
   })
@@ -530,9 +535,7 @@ describe('ChainRotation edit form', () => {
 
     vi.mocked(fetchGearDetail).mockResolvedValue(MOCK_GEAR)
     // First call returns original rotation; after updateChainRotation + invalidation, second call returns updated.
-    vi.mocked(getChainRotation)
-      .mockResolvedValueOnce(MOCK_ROTATION)
-      .mockResolvedValueOnce(UPDATED_ROTATION)
+    vi.mocked(getChainRotation).mockResolvedValueOnce(MOCK_ROTATION).mockResolvedValueOnce(UPDATED_ROTATION)
     vi.mocked(updateChainRotation).mockResolvedValue(undefined as any)
 
     renderPage('/gear/g1?tab=wear')
@@ -599,11 +602,14 @@ describe('ChainRotation edit form', () => {
     await user.click(screen.getByRole('button', { name: 'Rotation anlegen' }))
 
     await waitFor(() => {
-      expect(createChainRotation).toHaveBeenCalledWith('g1', expect.objectContaining({
-        swap_interval_metric_key: 'distance_m',
-        swap_interval_value: 1609.344,
-        component_ids: ['c1', 'c2'],
-      }))
+      expect(createChainRotation).toHaveBeenCalledWith(
+        'g1',
+        expect.objectContaining({
+          swap_interval_metric_key: 'distance_m',
+          swap_interval_value: 1609.344,
+          component_ids: ['c1', 'c2'],
+        }),
+      )
     })
   })
 
@@ -613,9 +619,7 @@ describe('ChainRotation edit form', () => {
 
     const rotationWithNewName: ChainRotationGroup = { ...MOCK_ROTATION, name: 'Neue Bezeichnung' }
     vi.mocked(fetchGearDetail).mockResolvedValue(MOCK_GEAR)
-    vi.mocked(getChainRotation)
-      .mockResolvedValueOnce(MOCK_ROTATION)
-      .mockResolvedValueOnce(rotationWithNewName)
+    vi.mocked(getChainRotation).mockResolvedValueOnce(MOCK_ROTATION).mockResolvedValueOnce(rotationWithNewName)
     vi.mocked(updateChainRotation).mockResolvedValue(undefined as any)
 
     renderPage('/gear/g1?tab=wear')
@@ -638,9 +642,12 @@ describe('ChainRotation edit form', () => {
     await user.click(saveButton)
 
     // The new name must appear in the PATCH payload.
-    expect(updateChainRotation).toHaveBeenCalledWith('rot1', expect.objectContaining({
-      name: 'Neue Bezeichnung',
-    }))
+    expect(updateChainRotation).toHaveBeenCalledWith(
+      'rot1',
+      expect.objectContaining({
+        name: 'Neue Bezeichnung',
+      }),
+    )
 
     // UI must reflect the new name after refetch.
     await waitFor(() => {
@@ -759,9 +766,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     // Open "+ Neu", fill in a name, check "Aktuelle Komponenten mitschreiben", submit.
     const user = userEvent.setup()
     const newSetup: BikeSetup = { ...MOCK_SETUP_1, id: 's10', name: 'Neues Setup', is_active: false }
-    vi.mocked(listBikeSetups)
-      .mockResolvedValueOnce([MOCK_SETUP_1])
-      .mockResolvedValueOnce([MOCK_SETUP_1, newSetup])
+    vi.mocked(listBikeSetups).mockResolvedValueOnce([MOCK_SETUP_1]).mockResolvedValueOnce([MOCK_SETUP_1, newSetup])
     vi.mocked(createBikeSetup).mockResolvedValue(newSetup)
 
     renderPage('/gear/g1?tab=setups')
@@ -788,10 +793,7 @@ describe('BikeSetupsSection — Setup tab', () => {
 
     // createBikeSetup must have been called with capture_components: true.
     await waitFor(() => {
-      expect(createBikeSetup).toHaveBeenCalledWith(
-        'g1',
-        expect.objectContaining({ capture_components: true }),
-      )
+      expect(createBikeSetup).toHaveBeenCalledWith('g1', expect.objectContaining({ capture_components: true }))
     })
   })
 
@@ -867,7 +869,9 @@ describe('BikeSetupsSection — Setup tab', () => {
     await waitFor(() => {
       expect(screen.getByRole('note')).toBeInTheDocument()
     })
-    expect(screen.getByRole('note')).toHaveTextContent('Dieser Snapshot zeigt die beim Speichern montierten Komponenten.')
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Dieser Snapshot zeigt die beim Speichern montierten Komponenten.',
+    )
   })
 
   it('TestBikeSetupActivationDoesNotPromptComponentChange', async () => {
@@ -875,9 +879,7 @@ describe('BikeSetupsSection — Setup tab', () => {
     // and no component-mutation prompt appears.
     const user = userEvent.setup()
     const activatedSetup: BikeSetup = { ...MOCK_SETUP_WITH_SNAPSHOT, is_active: true }
-    vi.mocked(listBikeSetups)
-      .mockResolvedValueOnce([MOCK_SETUP_WITH_SNAPSHOT])
-      .mockResolvedValueOnce([activatedSetup])
+    vi.mocked(listBikeSetups).mockResolvedValueOnce([MOCK_SETUP_WITH_SNAPSHOT]).mockResolvedValueOnce([activatedSetup])
     vi.mocked(activateBikeSetup).mockResolvedValue(activatedSetup)
 
     renderPage('/gear/g1?tab=setups')

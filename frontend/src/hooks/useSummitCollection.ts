@@ -24,12 +24,13 @@ export function useSummitCollection({ countryFilter, elevClass, yearFilter }: Us
 
   const { data: filteredData, isLoading: isLoadingFiltered } = useQuery({
     queryKey: ['summit-collection', userId, countryFilter, elevClass.id, yearFilter],
-    queryFn: () => fetchSummitCollection({
-      country: countryFilter || undefined,
-      min_elevation: elevClass.min ?? undefined,
-      max_elevation: elevClass.max ?? undefined,
-      year: yearFilter ? Number(yearFilter) : undefined,
-    }),
+    queryFn: () =>
+      fetchSummitCollection({
+        country: countryFilter || undefined,
+        min_elevation: elevClass.min ?? undefined,
+        max_elevation: elevClass.max ?? undefined,
+        year: yearFilter ? Number(yearFilter) : undefined,
+      }),
     enabled: isFiltered,
     staleTime: 2 * 60 * 1000,
   })
@@ -37,14 +38,14 @@ export function useSummitCollection({ countryFilter, elevClass, yearFilter }: Us
   const displaySummits = (isFiltered ? filteredData : allSummits) ?? []
   const isLoading = isLoadingAll || (isFiltered && isLoadingFiltered)
 
-  const availableCountries = useMemo(() =>
-    [...new Set((allSummits ?? []).flatMap(s => s.country_codes ?? []).filter(Boolean))].sort(),
-    [allSummits]
+  const availableCountries = useMemo(
+    () => [...new Set((allSummits ?? []).flatMap(s => s.country_codes ?? []).filter(Boolean))].sort(),
+    [allSummits],
   )
 
   const availableYears = useMemo(() => {
     const years = new Set<string>()
-    for (const s of (allSummits ?? [])) {
+    for (const s of allSummits ?? []) {
       if (s.first_visit) years.add(new Date(s.first_visit).getFullYear().toString())
       if (s.last_visit) years.add(new Date(s.last_visit).getFullYear().toString())
     }

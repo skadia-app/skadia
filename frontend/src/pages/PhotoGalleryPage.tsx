@@ -2,8 +2,12 @@ import { useState, useEffect, useRef } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
-  listPhotoFeed, searchPhotos,
-  type PhotoFeedGroup, type PhotoSearchResult, type PhotoSortMode, type PhotoFeedPage
+  listPhotoFeed,
+  searchPhotos,
+  type PhotoFeedGroup,
+  type PhotoSearchResult,
+  type PhotoSortMode,
+  type PhotoFeedPage,
 } from '@/api/photos'
 import { isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import ActivityMiniCard from '@/components/ActivityMiniCard'
@@ -132,11 +136,7 @@ export default function PhotoGalleryPage() {
       )}
 
       {lightbox && (
-        <GalleryLightbox
-          photos={lightbox.photos}
-          initialIndex={lightbox.index}
-          onClose={() => setLightbox(null)}
-        />
+        <GalleryLightbox photos={lightbox.photos} initialIndex={lightbox.index} onClose={() => setLightbox(null)} />
       )}
     </div>
   )
@@ -145,7 +145,13 @@ export default function PhotoGalleryPage() {
 // ─── Feed View ────────────────────────────────────────────────────────────────
 
 function FeedView({
-  groups, sortMode, isLoading, hasNextPage, isFetchingNextPage, onFetchNextPage, onOpen,
+  groups,
+  sortMode,
+  isLoading,
+  hasNextPage,
+  isFetchingNextPage,
+  onFetchNextPage,
+  onOpen,
 }: {
   groups: PhotoFeedGroup[]
   sortMode: PhotoSortMode
@@ -171,12 +177,7 @@ function FeedView({
   return (
     <div className="flex flex-col gap-6">
       {groups.map(group => (
-        <PhotoFeedGroupView
-          key={group.group_key}
-          group={group}
-          sortMode={sortMode}
-          onOpen={onOpen}
-        />
+        <PhotoFeedGroupView key={group.group_key} group={group} sortMode={sortMode} onOpen={onOpen} />
       ))}
 
       {hasNextPage && (
@@ -197,7 +198,9 @@ function FeedView({
 // ─── Group View ───────────────────────────────────────────────────────────────
 
 function PhotoFeedGroupView({
-  group, sortMode, onOpen,
+  group,
+  sortMode,
+  onOpen,
 }: {
   group: PhotoFeedGroup
   sortMode: PhotoSortMode
@@ -212,7 +215,9 @@ function PhotoFeedGroupView({
     // Day-grouped view (sort=added or photos without activity)
     return (
       <div className="flex flex-col gap-3">
-        <DaySeparator label={formatDayLabel(group.group_key, locale, t('photoGallery.today'), t('photoGallery.yesterday'))} />
+        <DaySeparator
+          label={formatDayLabel(group.group_key, locale, t('photoGallery.today'), t('photoGallery.yesterday'))}
+        />
         <PhotoGrid photos={group.photos} onOpen={onOpen} />
       </div>
     )
@@ -225,10 +230,7 @@ function PhotoFeedGroupView({
       <div className="flex gap-4 items-start">
         {/* Left: Activity card (1/3), sticky while scrolling through photos */}
         <div className="w-1/3 shrink-0 sticky top-20 self-start">
-          <ActivityMiniCard
-            activity={group.activity!}
-            photoCount={group.photos.length}
-          />
+          <ActivityMiniCard activity={group.activity!} photoCount={group.photos.length} />
         </div>
 
         {/* Right: Photos (2/3) */}
@@ -244,7 +246,8 @@ function PhotoFeedGroupView({
 // Row 1: up to 2 photos side-by-side; rows 2+: full width
 
 function PhotoGrid({
-  photos, onOpen,
+  photos,
+  onOpen,
 }: {
   photos: ActivityPhoto[]
   onOpen: (photos: ActivityPhoto[], index: number) => void
@@ -266,12 +269,7 @@ function PhotoGrid({
 
       {/* Remaining rows: full width */}
       {photos.slice(2).map((photo, idx) => (
-        <PhotoThumb
-          key={photo.id}
-          photo={photo}
-          onClick={() => onOpen(photos, idx + 2)}
-          fullWidth
-        />
+        <PhotoThumb key={photo.id} photo={photo} onClick={() => onOpen(photos, idx + 2)} fullWidth />
       ))}
     </div>
   )
@@ -280,7 +278,9 @@ function PhotoGrid({
 // ─── Photo Thumbnail ──────────────────────────────────────────────────────────
 
 function PhotoThumb({
-  photo, onClick, fullWidth = false,
+  photo,
+  onClick,
+  fullWidth = false,
 }: {
   photo: ActivityPhoto
   onClick: () => void
@@ -320,7 +320,10 @@ function PhotoThumb({
 // ─── Search Results ───────────────────────────────────────────────────────────
 
 function SearchResultsGrid({
-  results, isLoading, onOpen, query,
+  results,
+  isLoading,
+  onOpen,
+  query,
 }: {
   results: PhotoSearchResult[]
   isLoading: boolean
@@ -334,9 +337,7 @@ function SearchResultsGrid({
     return (
       <div className="text-center py-12 text-neutral-400 dark:text-neutral-500">
         <p className="font-medium">{t('photoGallery.noSearchResults', { query })}</p>
-        <p className="text-xs mt-1 max-w-xs mx-auto">
-          {t('photoGallery.searchTip')}
-        </p>
+        <p className="text-xs mt-1 max-w-xs mx-auto">{t('photoGallery.searchTip')}</p>
       </div>
     )
   }
@@ -353,9 +354,7 @@ function SearchResultsGrid({
           <div key={result.photo.id} className="flex flex-col gap-1">
             <PhotoThumb photo={result.photo} onClick={() => onOpen(photos, idx)} />
             {result.activity && (
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate px-0.5">
-                {result.activity.title}
-              </p>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate px-0.5">{result.activity.title}</p>
             )}
           </div>
         ))}
@@ -367,7 +366,9 @@ function SearchResultsGrid({
 // ─── Lightbox ─────────────────────────────────────────────────────────────────
 
 function GalleryLightbox({
-  photos, initialIndex, onClose,
+  photos,
+  initialIndex,
+  onClose,
 }: {
   photos: ActivityPhoto[]
   initialIndex: number
@@ -388,10 +389,7 @@ function GalleryLightbox({
   }, [photos.length, onClose])
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center" onClick={onClose}>
       <div
         className="relative flex-1 w-full flex items-center justify-center px-14 min-h-0"
         onClick={e => e.stopPropagation()}
@@ -499,12 +497,17 @@ function DaySeparator({ label }: { label: string }) {
 function SearchIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.35-4.35" />
     </svg>
   )
 }
 function PlayIcon({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M8 5v14l11-7z" />
+    </svg>
+  )
 }
 function CameraIcon({ className }: { className?: string }) {
   return (
@@ -515,11 +518,23 @@ function CameraIcon({ className }: { className?: string }) {
   )
 }
 function ChevronLeftIcon({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6" /></svg>
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  )
 }
 function ChevronRightIcon({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  )
 }
 function XIcon({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12" /></svg>
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  )
 }

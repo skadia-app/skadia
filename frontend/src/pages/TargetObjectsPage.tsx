@@ -29,7 +29,10 @@ function asPointGeometry(value: PlaceRegionEditorValue, t: ReturnType<typeof use
   return value.geometry
 }
 
-function asRegionGeometry(value: PlaceRegionEditorValue, t: ReturnType<typeof useTranslation>['t']): PolygonGeometry | MultiPolygonGeometry {
+function asRegionGeometry(
+  value: PlaceRegionEditorValue,
+  t: ReturnType<typeof useTranslation>['t'],
+): PolygonGeometry | MultiPolygonGeometry {
   if (value.geometry.type !== 'Polygon' && value.geometry.type !== 'MultiPolygon') {
     throw new Error(t('targetObjects.invalidRegionGeometry'))
   }
@@ -43,38 +46,58 @@ export default function TargetObjectsPage() {
   const [mode, setMode] = useState<'place' | 'region'>('place')
   const [search, setSearch] = useState('')
   const { data: me } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
-  const places = useQuery({ queryKey: ['target-places', search], queryFn: () => listTargetPlaces({ search, limit: 100 }) })
-  const regions = useQuery({ queryKey: ['target-regions', search], queryFn: () => listTargetRegions({ search, limit: 100 }) })
+  const places = useQuery({
+    queryKey: ['target-places', search],
+    queryFn: () => listTargetPlaces({ search, limit: 100 }),
+  })
+  const regions = useQuery({
+    queryKey: ['target-regions', search],
+    queryFn: () => listTargetRegions({ search, limit: 100 }),
+  })
 
   const createPlaceMutation = useMutation({
-    mutationFn: (value: PlaceRegionEditorValue) => createTargetPlace({
-      name: value.name,
-      place_kind: value.kind as TargetPlaceKind,
-      geometry: asPointGeometry(value, t),
-      visibility: value.visibility,
-      access_scope_id: value.access_scope_id,
-      origin_key: 'manual',
-    }),
+    mutationFn: (value: PlaceRegionEditorValue) =>
+      createTargetPlace({
+        name: value.name,
+        place_kind: value.kind as TargetPlaceKind,
+        geometry: asPointGeometry(value, t),
+        visibility: value.visibility,
+        access_scope_id: value.access_scope_id,
+        origin_key: 'manual',
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['target-places'] })
       addToast({ type: 'success', title: t('targetObjects.placeSaved') })
     },
-    onError: error => addToast({ type: 'error', title: t('targetObjects.placeSaveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: t('targetObjects.placeSaveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
   const createRegionMutation = useMutation({
-    mutationFn: (value: PlaceRegionEditorValue) => createTargetRegion({
-      name: value.name,
-      region_kind: value.kind as TargetRegionKind,
-      geometry: asRegionGeometry(value, t),
-      visibility: value.visibility,
-      access_scope_id: value.access_scope_id,
-      origin_key: 'manual',
-    }),
+    mutationFn: (value: PlaceRegionEditorValue) =>
+      createTargetRegion({
+        name: value.name,
+        region_kind: value.kind as TargetRegionKind,
+        geometry: asRegionGeometry(value, t),
+        visibility: value.visibility,
+        access_scope_id: value.access_scope_id,
+        origin_key: 'manual',
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['target-regions'] })
       addToast({ type: 'success', title: t('targetObjects.regionSaved') })
     },
-    onError: error => addToast({ type: 'error', title: t('targetObjects.regionSaveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: t('targetObjects.regionSaveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
   const archivePlaceMutation = useMutation({
     mutationFn: deleteTargetPlace,
@@ -82,7 +105,13 @@ export default function TargetObjectsPage() {
       queryClient.invalidateQueries({ queryKey: ['target-places'] })
       addToast({ type: 'success', title: t('targetObjects.placeArchived') })
     },
-    onError: error => addToast({ type: 'error', title: t('targetObjects.placeArchiveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: t('targetObjects.placeArchiveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
   const archiveRegionMutation = useMutation({
     mutationFn: deleteTargetRegion,
@@ -90,7 +119,13 @@ export default function TargetObjectsPage() {
       queryClient.invalidateQueries({ queryKey: ['target-regions'] })
       addToast({ type: 'success', title: t('targetObjects.regionArchived') })
     },
-    onError: error => addToast({ type: 'error', title: t('targetObjects.regionArchiveFailed'), message: errorMessage(error, t), duration: 0 }),
+    onError: error =>
+      addToast({
+        type: 'error',
+        title: t('targetObjects.regionArchiveFailed'),
+        message: errorMessage(error, t),
+        duration: 0,
+      }),
   })
 
   return (
@@ -109,15 +144,19 @@ export default function TargetObjectsPage() {
       </div>
 
       <div className="flex gap-2">
-        <button className={tabClass(mode === 'place')} onClick={() => setMode('place')}>{t('targetObjects.place')}</button>
-        <button className={tabClass(mode === 'region')} onClick={() => setMode('region')}>{t('targetObjects.region')}</button>
+        <button className={tabClass(mode === 'place')} onClick={() => setMode('place')}>
+          {t('targetObjects.place')}
+        </button>
+        <button className={tabClass(mode === 'region')} onClick={() => setMode('region')}>
+          {t('targetObjects.region')}
+        </button>
       </div>
 
       <PlaceRegionEditor
         key={mode}
         mode={mode}
         busy={createPlaceMutation.isPending || createRegionMutation.isPending}
-        onSubmit={(value) => {
+        onSubmit={value => {
           if (value.mode === 'place') createPlaceMutation.mutate(value)
           else createRegionMutation.mutate(value)
         }}
@@ -162,18 +201,42 @@ function ObjectList({ title, loading, children }: { title: string; loading: bool
   return (
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">{title}</h2>
-      {loading ? <p className="text-sm text-neutral-500">{t('targetObjects.loading')}</p> : <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">{children}</div>}
+      {loading ? (
+        <p className="text-sm text-neutral-500">{t('targetObjects.loading')}</p>
+      ) : (
+        <div className="divide-y divide-neutral-200 rounded-lg border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+          {children}
+        </div>
+      )}
     </section>
   )
 }
 
-function ObjectRow({ href, name, kind, visibility, canArchive, archiveBusy, onArchive }: { href: string; name: string; kind: string; visibility: string; canArchive: boolean; archiveBusy: boolean; onArchive: () => void }) {
+function ObjectRow({
+  href,
+  name,
+  kind,
+  visibility,
+  canArchive,
+  archiveBusy,
+  onArchive,
+}: {
+  href: string
+  name: string
+  kind: string
+  visibility: string
+  canArchive: boolean
+  archiveBusy: boolean
+  onArchive: () => void
+}) {
   const { t } = useTranslation()
   return (
     <div className="flex items-center justify-between gap-3 p-3">
       <Link to={href} className="min-w-0 hover:text-neutral-900 dark:hover:text-neutral-100">
         <p className="truncate text-sm font-medium">{name}</p>
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">{kind} · {visibility}</p>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {kind} · {visibility}
+        </p>
       </Link>
       {canArchive && (
         <button
@@ -192,7 +255,10 @@ function errorMessage(error: unknown, t: ReturnType<typeof useTranslation>['t'])
   return error instanceof Error ? error.message : t('targetObjects.tryAgain')
 }
 
-function canArchiveObject(object: TargetPlace | TargetRegion, me?: { user_id?: string; is_admin?: boolean } | null): boolean {
+function canArchiveObject(
+  object: TargetPlace | TargetRegion,
+  me?: { user_id?: string; is_admin?: boolean } | null,
+): boolean {
   const permissions = new Set(object.effective_permissions ?? [])
   return Boolean(me?.is_admin || me?.user_id === object.owner_user_id || permissions.has('hide_or_archive'))
 }

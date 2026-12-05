@@ -22,7 +22,6 @@ interface SegmentPerformanceChartProps {
   dateTo?: string
 }
 
-
 export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: SegmentPerformanceChartProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
@@ -31,8 +30,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
 
   const { data } = useQuery({
     queryKey: ['segment-performances', segmentId],
-    queryFn: () =>
-      apiClient<{ performances: any[] }>(`/segments/${segmentId}/performances`),
+    queryFn: () => apiClient<{ performances: any[] }>(`/segments/${segmentId}/performances`),
   })
 
   const performances: any[] = data?.performances ?? []
@@ -60,12 +58,8 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
     return avgRecent < avgOlder ? 'improving' : 'declining'
   }, [sorted])
 
-  const bestTime =
-    sorted.length > 0 ? Math.min(...sorted.map((p: any) => p.elapsed_time_s)) : 0
-  const avgTime =
-    sorted.length > 0
-      ? sorted.reduce((s, p) => s + p.elapsed_time_s, 0) / sorted.length
-      : 0
+  const bestTime = sorted.length > 0 ? Math.min(...sorted.map((p: any) => p.elapsed_time_s)) : 0
+  const avgTime = sorted.length > 0 ? sorted.reduce((s, p) => s + p.elapsed_time_s, 0) / sorted.length : 0
 
   const containerRef = useECharts(
     () => {
@@ -97,8 +91,12 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
             if (params.seriesIndex !== 0) return ''
             const [ts, time] = params.data.value ?? params.data
             const perf = sorted.find((p: any) => new Date(p.started_at).getTime() === ts)
-            const dateStr = new Date(ts).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
-            const title = perf ? (perf.title || sportLabel(perf.sport_type, perf.sub_type, { language })) : ''
+            const dateStr = new Date(ts).toLocaleDateString(locale, {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            })
+            const title = perf ? perf.title || sportLabel(perf.sport_type, perf.sub_type, { language }) : ''
             return `${dateStr}<br/><b>${fmtDuration(time)}</b>${title ? '<br/>' + title : ''}`
           },
         },
@@ -127,12 +125,15 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
           },
           {
             type: 'line',
-            data: [[minTime, Math.round(avgTime)], [maxTime, Math.round(avgTime)]],
+            data: [
+              [minTime, Math.round(avgTime)],
+              [maxTime, Math.round(avgTime)],
+            ],
             lineStyle: {
               type: 'dashed',
-              color: getComputedStyle(document.documentElement)
-                .getPropertyValue('--color-accent-DEFAULT')
-                .trim() || '#f97316',
+              color:
+                getComputedStyle(document.documentElement).getPropertyValue('--color-accent-DEFAULT').trim() ||
+                '#f97316',
               width: 1.5,
             },
             symbol: 'none',
@@ -142,7 +143,7 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
       } as EChartsCoreOption
     },
     [sorted, bestTime, avgTime, locale, language, t],
-    (chart) => {
+    chart => {
       const handler = (params: any) => {
         if (params.seriesIndex === 0) {
           const [ts] = params.data.value ?? params.data
@@ -165,7 +166,9 @@ export function SegmentPerformanceChart({ segmentId, dateFrom, dateTo }: Segment
         </h3>
         <div className="flex items-center gap-4 text-sm text-neutral-500 dark:text-neutral-400">
           {trend === 'improving' && (
-            <span className="text-green-600 dark:text-green-400">&#8599; {t('segmentsList.performance.improving')}</span>
+            <span className="text-green-600 dark:text-green-400">
+              &#8599; {t('segmentsList.performance.improving')}
+            </span>
           )}
           {trend === 'declining' && (
             <span className="text-orange-500">&#8600; {t('segmentsList.performance.declining')}</span>

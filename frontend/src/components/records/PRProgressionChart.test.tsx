@@ -12,7 +12,7 @@ vi.mock('react-router-dom', () => ({
   useNavigate: () => vi.fn(),
 }))
 
-vi.mock('@tanstack/react-query', async (importOriginal) => ({
+vi.mock('@tanstack/react-query', async importOriginal => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   useQuery: () => ({
     data: state.queryData,
@@ -31,24 +31,19 @@ vi.mock('@/hooks/useECharts', () => ({
 describe('PRProgressionChart formatting', () => {
   beforeEach(() => {
     state.option = undefined
-    state.queryData = [{
-      activity_id: 'activity-1',
-      achieved_at: '2026-05-01T12:00:00Z',
-      value_numeric: 1234.6,
-      rank: 1,
-      activity_name: 'Test activity',
-    }]
+    state.queryData = [
+      {
+        activity_id: 'activity-1',
+        achieved_at: '2026-05-01T12:00:00Z',
+        value_numeric: 1234.6,
+        rank: 1,
+        activity_name: 'Test activity',
+      },
+    ]
   })
 
   it('formats tooltip dates, tick dates, and power values with the active locale', () => {
-    render(
-      <PRProgressionChart
-        category="power_5min"
-        sportGroup="cycling"
-        isExpanded
-        language="fr"
-      />,
-    )
+    render(<PRProgressionChart category="power_5min" sportGroup="cycling" isExpanded language="fr" />)
 
     const timestamp = new Date('2026-05-01T12:00:00Z').getTime()
     const entry = state.queryData[0]

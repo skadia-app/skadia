@@ -144,7 +144,9 @@ function AllMetricsTable({ data }: { data: HRVExtendedResponse }) {
       >
         <svg
           className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-90' : ''}`}
-          fill="none" viewBox="0 0 24 24" stroke="currentColor"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
         >
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
         </svg>
@@ -155,8 +157,12 @@ function AllMetricsTable({ data }: { data: HRVExtendedResponse }) {
           <table className="w-full text-xs">
             <thead className="bg-neutral-100 dark:bg-neutral-800">
               <tr>
-                <th className="text-left px-3 py-2 text-neutral-600 dark:text-neutral-300 font-medium">{t('analyticsHealthInsights.common.metric')}</th>
-                <th className="text-right px-3 py-2 text-neutral-600 dark:text-neutral-300 font-medium">{t('analyticsHealthInsights.common.value')}</th>
+                <th className="text-left px-3 py-2 text-neutral-600 dark:text-neutral-300 font-medium">
+                  {t('analyticsHealthInsights.common.metric')}
+                </th>
+                <th className="text-right px-3 py-2 text-neutral-600 dark:text-neutral-300 font-medium">
+                  {t('analyticsHealthInsights.common.value')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -165,7 +171,9 @@ function AllMetricsTable({ data }: { data: HRVExtendedResponse }) {
                   <td className="px-3 py-1.5 text-neutral-600 dark:text-neutral-300 font-mono">{key}</td>
                   <td className="px-3 py-1.5 text-right tabular-nums text-neutral-900 dark:text-neutral-100">
                     {typeof value === 'number'
-                      ? Number.isInteger(value) ? value : (value as number).toFixed(4)
+                      ? Number.isInteger(value)
+                        ? value
+                        : (value as number).toFixed(4)
                       : String(value)}
                   </td>
                 </tr>
@@ -223,11 +231,11 @@ export default function HRVExtendedPanel({ activityId }: Props) {
       </h3>
 
       {!mlAvailable ? (
-        <p className="text-sm text-neutral-400 text-center py-4">
-          {t('analyticsHealthInsights.common.mlRequired')}
-        </p>
+        <p className="text-sm text-neutral-400 text-center py-4">{t('analyticsHealthInsights.common.mlRequired')}</p>
       ) : !activityId ? (
-        <p className="text-sm text-neutral-400 text-center py-4">{t('analyticsHealthInsights.hrvExtended.selectActivity')}</p>
+        <p className="text-sm text-neutral-400 text-center py-4">
+          {t('analyticsHealthInsights.hrvExtended.selectActivity')}
+        </p>
       ) : isLoading ? (
         <div className="space-y-2 animate-pulse">
           <div className="h-8 bg-neutral-100 dark:bg-neutral-800 rounded" />

@@ -20,21 +20,22 @@ import YearComparisonTable from './YearComparisonTable'
 import SportHierarchyPicker from './SportHierarchyPicker'
 import { expandSportSelection } from '@/components/analytics/filters/SportOnlyFilterBar'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import {
-  distanceInputUnit,
-  distanceToDisplayValue,
-  elevationInputUnit,
-  elevationToDisplayValue,
-} from '@/lib/units'
+import { distanceInputUnit, distanceToDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
 import { bindLineXBrushZoom, lineXBrush, lineXBrushToolboxFeature } from './chartBrushZoom'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, ToolboxComponent, BrushComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent,
+  ToolboxComponent,
+  BrushComponent,
+  CanvasRenderer,
+])
 
 // ECharts palette: must be identical to YearProgressionChart and YearComparisonTable.
-const YEAR_COLORS = [
-  '#3b82f6', '#10b981', '#f59e0b', '#ef4444',
-  '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16',
-]
+const YEAR_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#84cc16']
 
 const MONTH_LABEL_KEYS = [
   'analyticsTrainingStats.months.short.jan',
@@ -52,12 +53,12 @@ const MONTH_LABEL_KEYS = [
 ]
 
 const METRIC_LABEL_KEYS: Record<MetricKey, string> = {
-  distance_m:       'analyticsTrainingStats.metrics.distance',
+  distance_m: 'analyticsTrainingStats.metrics.distance',
   elevation_gain_m: 'analyticsTrainingStats.metrics.elevationGain',
   elevation_loss_m: 'analyticsTrainingStats.metrics.elevationLoss',
-  moving_time_s:    'analyticsTrainingStats.metrics.movingTime',
-  tss:              'analyticsTrainingStats.metrics.tss',
-  total_calories:   'analyticsTrainingStats.metrics.calories',
+  moving_time_s: 'analyticsTrainingStats.metrics.movingTime',
+  tss: 'analyticsTrainingStats.metrics.tss',
+  total_calories: 'analyticsTrainingStats.metrics.calories',
 }
 
 // Metrics shown as active toggles in the modal header (TSS and Kalorien are disabled/hidden).
@@ -113,10 +114,7 @@ function fixedMetricDisplay(unit: string, decimals: number, factor: number, loca
 function HelpHint({ text }: { text: string }) {
   return (
     <span className="group relative inline-flex">
-      <HelpCircle
-        className="w-3.5 h-3.5 text-neutral-400 dark:text-neutral-500 cursor-help"
-        aria-label={text}
-      />
+      <HelpCircle className="w-3.5 h-3.5 text-neutral-400 dark:text-neutral-500 cursor-help" aria-label={text} />
       <span
         role="tooltip"
         className="absolute left-1/2 top-full mt-3 z-50 -translate-x-1/2 w-64 rounded-md
@@ -136,9 +134,12 @@ type PeriodUnit = 'day' | 'week' | 'month'
 
 function periodToDays(multiplier: number, unit: PeriodUnit): number {
   switch (unit) {
-    case 'day':   return multiplier
-    case 'week':  return multiplier * 7
-    case 'month': return multiplier * 30
+    case 'day':
+      return multiplier
+    case 'week':
+      return multiplier * 7
+    case 'month':
+      return multiplier * 30
   }
 }
 
@@ -200,13 +201,16 @@ function ModalStateContainer({
   const periodDays = periodToDays(periodMultiplier, periodUnit)
 
   // ── Mode-switch handler ──────────────────────────────────────────────────────
-  const handleModeSwitch = useCallback((next: YearProgressionMode) => {
-    if (next === mode) return
-    // Keep: metric, selectedYears, selectedSports, granularity
-    // Reset: lockedDate (only meaningful in progress mode)
-    setLockedDate(null)
-    setMode(next)
-  }, [mode])
+  const handleModeSwitch = useCallback(
+    (next: YearProgressionMode) => {
+      if (next === mode) return
+      // Keep: metric, selectedYears, selectedSports, granularity
+      // Reset: lockedDate (only meaningful in progress mode)
+      setLockedDate(null)
+      setMode(next)
+    },
+    [mode],
+  )
 
   const sportsExplicitlyEmpty = Array.isArray(selectedSports) && selectedSports.length === 0
 
@@ -239,13 +243,9 @@ function ModalStateContainer({
   // ── Available years (mode-specific, only years that have non-zero data) ─────
   const availableYears = useMemo(() => {
     if (mode === 'progress') {
-      return progressResult.data?.years
-        ?.filter(y => y.total > 0 || y.monthly?.some(v => v > 0))
-        .map(y => y.year) ?? []
+      return progressResult.data?.years?.filter(y => y.total > 0 || y.monthly?.some(v => v > 0)).map(y => y.year) ?? []
     }
-    return rollingResult.data?.years
-      ?.filter(y => y.points?.some(p => p.value > 0))
-      .map(y => y.year) ?? []
+    return rollingResult.data?.years?.filter(y => y.points?.some(p => p.value > 0)).map(y => y.year) ?? []
   }, [mode, progressResult.data?.years, rollingResult.data?.years]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Year-Set-Mismatch rule: trim selectedYears to available years on load / mode switch.
@@ -327,7 +327,8 @@ function ModalStateContainer({
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
       brush: lineXBrush,
       toolbox: {
-        right: 8, top: 2,
+        right: 8,
+        top: 2,
         feature: {
           brush: lineXBrushToolboxFeature(t),
           restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
@@ -421,7 +422,8 @@ function ModalStateContainer({
       grid: { left: 56, right: 24, top: 36, bottom: 48 },
       brush: lineXBrush,
       toolbox: {
-        right: 8, top: 2,
+        right: 8,
+        top: 2,
         feature: {
           brush: lineXBrushToolboxFeature(t),
           restore: { title: t('analyticsTrainingStats.chartBrushZoom.restoreTitle') },
@@ -480,52 +482,50 @@ function ModalStateContainer({
   // Progress-mode click handler: converts the clicked month index (x-axis category index)
   // into a Date in the year of the clicked series, then locks the comparison table.
   // Only active in progress mode; rolling mode has no monthly x-axis.
-  const handleProgressChartClick = useCallback((chart: echarts.ECharts) => {
-    if (mode !== 'progress') return
-    const onClick = (params: unknown) => {
-      const p = params as { dataIndex?: number; seriesName?: string }
-      if (p.dataIndex == null) return
-      const monthIdx = p.dataIndex // 0-based month index from the category x-axis
-      const year = p.seriesName ? Number(p.seriesName) : NaN
-      if (!Number.isFinite(year)) return
-      // Last day of the clicked month in the clicked series' year.
-      const lastDay = new Date(year, monthIdx + 1, 0).getDate()
-      setLockedDate(new Date(year, monthIdx, lastDay))
-    }
-    chart.on('click', onClick)
-    return () => chart.off('click', onClick)
-  }, [mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  const handleProgressChartClick = useCallback(
+    (chart: echarts.ECharts) => {
+      if (mode !== 'progress') return
+      const onClick = (params: unknown) => {
+        const p = params as { dataIndex?: number; seriesName?: string }
+        if (p.dataIndex == null) return
+        const monthIdx = p.dataIndex // 0-based month index from the category x-axis
+        const year = p.seriesName ? Number(p.seriesName) : NaN
+        if (!Number.isFinite(year)) return
+        // Last day of the clicked month in the clicked series' year.
+        const lastDay = new Date(year, monthIdx + 1, 0).getDate()
+        setLockedDate(new Date(year, monthIdx, lastDay))
+      }
+      chart.on('click', onClick)
+      return () => chart.off('click', onClick)
+    },
+    [mode],
+  ) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const chartContainerRef = useECharts(
-    () => activeOption ?? { series: [] },
-    [activeOption],
-    {
-      enabled: !!activeOption,
-      onChart: (chart) => {
-        const cleanupClick = handleProgressChartClick(chart)
-        const maxValue = mode === 'progress'
+  const chartContainerRef = useECharts(() => activeOption ?? { series: [] }, [activeOption], {
+    enabled: !!activeOption,
+    onChart: chart => {
+      const cleanupClick = handleProgressChartClick(chart)
+      const maxValue =
+        mode === 'progress'
           ? monthLabels.length - 1
           : Math.max(
               0,
-              ...((rollingResult.data?.years ?? [])
+              ...(rollingResult.data?.years ?? [])
                 .filter(y => selectedYears.includes(y.year))
-                .map(y => y.points.length - 1)),
+                .map(y => y.points.length - 1),
             )
-        const cleanupBrush = bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue })
-        return () => {
-          cleanupClick?.()
-          cleanupBrush()
-        }
-      },
+      const cleanupBrush = bindLineXBrushZoom(chart, { dataZoomIndexes: [0], maxValue })
+      return () => {
+        cleanupClick?.()
+        cleanupBrush()
+      }
     },
-  )
+  })
 
   // ── Toggle helpers ────────────────────────────────────────────────────────────
   const toggleYear = (year: number) => {
     setSelectedYears(prev =>
-      prev.includes(year)
-        ? prev.length > 1 ? prev.filter(y => y !== year) : prev
-        : [...prev, year],
+      prev.includes(year) ? (prev.length > 1 ? prev.filter(y => y !== year) : prev) : [...prev, year],
     )
   }
 
@@ -558,12 +558,15 @@ function ModalStateContainer({
                 aria-pressed={mode === m}
                 onClick={() => handleModeSwitch(m)}
                 className={`px-3 py-1.5 font-medium cursor-pointer transition-colors
-                  ${mode === m
-                    ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
-                    : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                  ${
+                    mode === m
+                      ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
+                      : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
                   }`}
               >
-                {m === 'progress' ? t('analyticsTrainingStats.yearProgression.modeProgress') : t('analyticsTrainingStats.yearProgression.modeRolling')}
+                {m === 'progress'
+                  ? t('analyticsTrainingStats.yearProgression.modeProgress')
+                  : t('analyticsTrainingStats.yearProgression.modeRolling')}
               </button>
             ))}
           </div>
@@ -579,9 +582,10 @@ function ModalStateContainer({
                 aria-pressed={metric === key}
                 onClick={() => setMetric(key)}
                 className={`px-3 py-1 rounded-full text-xs font-medium border cursor-pointer transition-colors
-                  ${metric === key
-                    ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-transparent'
-                    : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+                  ${
+                    metric === key
+                      ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-transparent'
+                      : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
                   }`}
               >
                 {t(METRIC_LABEL_KEYS[key])}
@@ -593,14 +597,10 @@ function ModalStateContainer({
 
       {/* ── Rolling period selector (only in rolling mode) ── */}
       {mode === 'rolling' && (
-        <div
-          className="flex items-center gap-3 mb-3 flex-wrap text-xs"
-          data-testid="period-selector"
-        >
+        <div className="flex items-center gap-3 mb-3 flex-wrap text-xs" data-testid="period-selector">
           <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400 font-medium">
             {t('analyticsTrainingStats.yearProgression.timeWindow')}
-            <HelpHint text={t('analyticsTrainingStats.yearProgression.timeWindowHelp')} />
-            :
+            <HelpHint text={t('analyticsTrainingStats.yearProgression.timeWindowHelp')} />:
           </span>
           <input
             type="number"
@@ -629,9 +629,10 @@ function ModalStateContainer({
                 aria-pressed={periodUnit === value}
                 onClick={() => setPeriodUnit(value)}
                 className={`px-2.5 py-1 font-medium cursor-pointer transition-colors
-                  ${periodUnit === value
-                    ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
-                    : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                  ${
+                    periodUnit === value
+                      ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
+                      : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
                   }`}
               >
                 {label}
@@ -662,9 +663,10 @@ function ModalStateContainer({
                     aria-pressed={active}
                     onClick={() => toggleYear(year)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer transition-all
-                      ${active
-                        ? 'border-transparent text-white'
-                        : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
+                      ${
+                        active
+                          ? 'border-transparent text-white'
+                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400 bg-transparent'
                       }`}
                     style={active ? { backgroundColor: color } : {}}
                   >
@@ -700,11 +702,7 @@ function ModalStateContainer({
                 {t('analyticsTrainingStats.states.noData')}
               </div>
             )}
-            <div
-              ref={chartContainerRef}
-              className="w-full h-full"
-              data-testid="year-progression-chart"
-            />
+            <div ref={chartContainerRef} className="w-full h-full" data-testid="year-progression-chart" />
           </div>
         </div>
 
@@ -715,11 +713,7 @@ function ModalStateContainer({
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-2">
               {t('analyticsTrainingStats.yearProgression.sports')}
             </p>
-            <SportHierarchyPicker
-              value={selectedSports}
-              onChange={setSelectedSports}
-              dateRange={pickerDateRange}
-            />
+            <SportHierarchyPicker value={selectedSports} onChange={setSelectedSports} dateRange={pickerDateRange} />
           </div>
 
           {/* Year comparison table (progress mode only — rolling has no cumulative data) */}
@@ -738,10 +732,10 @@ function ModalStateContainer({
           {/* Rolling-mode description */}
           {mode === 'rolling' && (
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3 text-xs text-neutral-500 dark:text-neutral-400">
-              <p className="font-medium text-neutral-700 dark:text-neutral-300 mb-1">{t('analyticsTrainingStats.yearProgression.rollingWindow')}</p>
-              <p>
-                {t('analyticsTrainingStats.yearProgression.rollingDescription', { count: periodDays })}
+              <p className="font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                {t('analyticsTrainingStats.yearProgression.rollingWindow')}
               </p>
+              <p>{t('analyticsTrainingStats.yearProgression.rollingDescription', { count: periodDays })}</p>
             </div>
           )}
         </div>

@@ -42,10 +42,14 @@ describe('HealthContextCards', () => {
 
     expect(await screen.findByText('2 h 5 min')).toBeInTheDocument()
     expect(screen.getAllByText('1.234')).toHaveLength(2)
-    expect(screen.getByText(new Date('2026-01-01T14:05:00Z').toLocaleTimeString('de-DE', {
-      hour: '2-digit',
-      minute: '2-digit',
-    }))).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        new Date('2026-01-01T14:05:00Z').toLocaleTimeString('de-DE', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByText('Ruhepuls')).toBeInTheDocument()
     expect(container.querySelector('[title="Tiefschlaf: 35 min"]')).toBeInTheDocument()
   })

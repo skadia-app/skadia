@@ -39,35 +39,32 @@ export default function MultiEnumInput({
 
   const available = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return options.filter(
-      (o) => {
-        const label = optionLabel(o, language)
-        return !selectedSet.has(o.key) &&
-          (needle === '' ||
-            label.toLowerCase().includes(needle) ||
-            o.key.toLowerCase().includes(needle))
-      },
-    )
+    return options.filter(o => {
+      const label = optionLabel(o, language)
+      return (
+        !selectedSet.has(o.key) &&
+        (needle === '' || label.toLowerCase().includes(needle) || o.key.toLowerCase().includes(needle))
+      )
+    })
   }, [options, selectedSet, query, language])
 
   const selectedOptions = useMemo(
-    () => value.map((key) => {
-      const option = options.find(o => o.key === key)
-      return { key, label: option ? schemaOptionLabel(option, language) : key }
-    }),
+    () =>
+      value.map(key => {
+        const option = options.find(o => o.key === key)
+        return { key, label: option ? schemaOptionLabel(option, language) : key }
+      }),
     [options, value, language],
   )
 
   const customValue = query.trim()
   const exactOption = options.some(
-    o => o.key.toLowerCase() === customValue.toLowerCase() ||
+    o =>
+      o.key.toLowerCase() === customValue.toLowerCase() ||
       optionLabel(o, language).toLowerCase() === customValue.toLowerCase() ||
       schemaOptionLabel(o, language).toLowerCase() === customValue.toLowerCase(),
   )
-  const showCustomOption = allowFreeText &&
-    customValue !== '' &&
-    !selectedSet.has(customValue) &&
-    !exactOption
+  const showCustomOption = allowFreeText && customValue !== '' && !selectedSet.has(customValue) && !exactOption
 
   function addOption(key: string) {
     if (selectedSet.has(key)) return // dedupe guard
@@ -76,7 +73,7 @@ export default function MultiEnumInput({
   }
 
   function removeOption(key: string) {
-    onChange(value.filter((k) => k !== key))
+    onChange(value.filter(k => k !== key))
   }
 
   return (
@@ -84,7 +81,7 @@ export default function MultiEnumInput({
       {/* Selected chips */}
       {selectedOptions.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {selectedOptions.map((opt) => (
+          {selectedOptions.map(opt => (
             <span
               key={opt.key}
               className="inline-flex items-center gap-1 rounded-full bg-accent-100 dark:bg-accent-900/40 text-accent-800 dark:text-accent-200 px-2 py-0.5 text-xs font-medium"
@@ -107,7 +104,7 @@ export default function MultiEnumInput({
       {/* Search input + dropdown */}
       <div
         className="relative"
-        onBlur={(e) => {
+        onBlur={e => {
           const next = e.relatedTarget as Node | null
           if (!next || !e.currentTarget.contains(next)) {
             setOpen(false)
@@ -124,7 +121,7 @@ export default function MultiEnumInput({
           value={query}
           placeholder={strings.searchPlaceholder}
           onFocus={() => setOpen(true)}
-          onChange={(e) => {
+          onChange={e => {
             setQuery(e.target.value)
             setOpen(true)
           }}
@@ -138,25 +135,25 @@ export default function MultiEnumInput({
           >
             {available.length > 0 || showCustomOption ? (
               <>
-                {available.map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => addOption(opt.key)}
-                  className="block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
-                >
-                  {optionLabel(opt, language)}
-                </button>
+                {available.map(opt => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onMouseDown={e => e.preventDefault()}
+                    onClick={() => addOption(opt.key)}
+                    className="block w-full px-3 py-2 text-left text-sm text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    {optionLabel(opt, language)}
+                  </button>
                 ))}
                 {showCustomOption && (
                   <button
                     type="button"
                     role="option"
                     aria-selected={false}
-                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => addOption(customValue)}
                     className="block w-full px-3 py-2 text-left text-sm text-accent-700 dark:text-accent-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                   >

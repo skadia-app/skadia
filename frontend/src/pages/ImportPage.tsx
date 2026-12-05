@@ -65,7 +65,15 @@ interface LogEntry {
 
 type WizardPhase = 'scan' | 'config' | 'import'
 const KOMOOT_PHASE_KEYS = new Set(['login', 'scan', 'config', 'import'])
-const IMPORT_CATEGORY_KEYS = new Set(['activities', 'gear', 'profile', 'privacy_zones', 'media', 'health', 'monitoring'])
+const IMPORT_CATEGORY_KEYS = new Set([
+  'activities',
+  'gear',
+  'profile',
+  'privacy_zones',
+  'media',
+  'health',
+  'monitoring',
+])
 
 export interface KomootImportSelection {
   importRecorded: boolean
@@ -92,7 +100,12 @@ function komootSelectionUnit(selection: KomootImportSelection, t?: TFunction): {
   }
 }
 
-export function komootProgressLabel(current: number, total: number, selection: KomootImportSelection, t?: TFunction): string {
+export function komootProgressLabel(
+  current: number,
+  total: number,
+  selection: KomootImportSelection,
+  t?: TFunction,
+): string {
   const unit = komootSelectionUnit(selection, t)
   return `${unit.singular} ${current} / ${total}`
 }
@@ -101,7 +114,10 @@ export function komootCompletionLog(importedCount: number, selection: KomootImpo
   if (!t) {
     if (importedCount <= 0) return DEFAULT_IMPORTS_PAGE_COPY.komoot.log.completedEmpty
     const unit = komootSelectionUnit(selection)
-    return interpolate(DEFAULT_IMPORTS_PAGE_COPY.komoot.log.completedImported, { count: importedCount, unit: unit.plural })
+    return interpolate(DEFAULT_IMPORTS_PAGE_COPY.komoot.log.completedImported, {
+      count: importedCount,
+      unit: unit.plural,
+    })
   }
   if (importedCount <= 0) return t('importsPage.komoot.log.completedEmpty')
   const unit = komootSelectionUnit(selection, t)
@@ -113,9 +129,13 @@ export function komootAvailabilityText(selection: KomootImportSelection, t?: TFu
     return t ? t('importsPage.komoot.availability.routes') : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.routes
   }
   if (selection.importRecorded && !selection.importPlanned && !selection.importPhotos) {
-    return t ? t('importsPage.komoot.availability.activities') : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activities
+    return t
+      ? t('importsPage.komoot.availability.activities')
+      : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activities
   }
-  return t ? t('importsPage.komoot.availability.activitiesAndRoutes') : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activitiesAndRoutes
+  return t
+    ? t('importsPage.komoot.availability.activitiesAndRoutes')
+    : DEFAULT_IMPORTS_PAGE_COPY.komoot.availability.activitiesAndRoutes
 }
 
 export function komootPhaseLabel(phase: string | null | undefined, t: TFunction): string {
@@ -183,7 +203,9 @@ function formatTimestamp(d: Date, language = 'de'): string {
 
 export function importCategoryLabel(cat: string, t: TFunction): string {
   const safeCategory = safeBackendIdentifier(cat)
-  return IMPORT_CATEGORY_KEYS.has(safeCategory) ? t(`importsPage.categories.${safeCategory}`) : t('importsPage.categories.unknown')
+  return IMPORT_CATEGORY_KEYS.has(safeCategory)
+    ? t(`importsPage.categories.${safeCategory}`)
+    : t('importsPage.categories.unknown')
 }
 
 export function importFoundLabel(count: number, t: TFunction): string {
@@ -214,7 +236,9 @@ export function importCurrentModuleLabel(module: string, t: TFunction): string {
   })
 }
 
-export function importConflictStrategyOptions(t: TFunction): Array<{ value: ConflictStrategy; label: string; desc: string }> {
+export function importConflictStrategyOptions(
+  t: TFunction,
+): Array<{ value: ConflictStrategy; label: string; desc: string }> {
   return [
     {
       value: 'enrich_missing',
@@ -273,8 +297,8 @@ function StepIndicator({ phase }: StepIndicatorProps) {
                   isDone
                     ? 'bg-green-500 text-white'
                     : isActive
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400'
+                      ? 'bg-accent-DEFAULT text-white'
+                      : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400'
                 }`}
               >
                 {isDone ? (
@@ -290,8 +314,8 @@ function StepIndicator({ phase }: StepIndicatorProps) {
                   isActive
                     ? 'text-neutral-900 dark:text-neutral-100'
                     : isDone
-                    ? 'text-neutral-600 dark:text-neutral-400'
-                    : 'text-neutral-400 dark:text-neutral-500'
+                      ? 'text-neutral-600 dark:text-neutral-400'
+                      : 'text-neutral-400 dark:text-neutral-500'
                 }`}
               >
                 {step.label}
@@ -324,27 +348,18 @@ function ScanResultsView({ result, onContinue }: ScanResultsProps) {
   const { t } = useTranslation()
   const hasAny = Object.values(result).some(v => v !== undefined)
   if (!hasAny) {
-    return (
-      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-        {t('importsPage.noImportableData')}
-      </p>
-    )
+    return <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.noImportableData')}</p>
   }
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
         {Object.entries(result).map(([cat, stats]) =>
           stats ? (
-            <div
-              key={cat}
-              className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-3"
-            >
+            <div key={cat} className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-3">
               <div className="font-medium text-sm">{importCategoryLabel(cat, t)}</div>
-              <div className="text-xs text-neutral-500 mt-0.5">
-                {importFoundLabel(stats.found, t)}
-              </div>
+              <div className="text-xs text-neutral-500 mt-0.5">{importFoundLabel(stats.found, t)}</div>
             </div>
-          ) : null
+          ) : null,
         )}
       </div>
       <button
@@ -377,16 +392,13 @@ function ConfigPhase({ platform, scanResult, options, onChange, onStart }: Confi
 
   const selectedCategories = options.categories ?? categories
 
-  const showDateRange =
-    options.categories === undefined || options.categories.includes('activities')
+  const showDateRange = options.categories === undefined || options.categories.includes('activities')
 
   return (
     <div className="space-y-6">
       {/* Category toggles */}
       <div className="space-y-2">
-        <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-          {t('importsPage.whatToImport')}
-        </h3>
+        <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('importsPage.whatToImport')}</h3>
         {categories.map(cat => {
           const stats = scanResult[cat]!
           const selected = selectedCategories.includes(cat)
@@ -404,9 +416,7 @@ function ConfigPhase({ platform, scanResult, options, onChange, onStart }: Confi
                 className="w-4 h-4 accent-accent-DEFAULT"
               />
               <span className="flex-1 text-sm">{importCategoryLabel(cat, t)}</span>
-              <span className="text-xs text-neutral-400">
-                {importFoundLabel(stats.found, t)}
-              </span>
+              <span className="text-xs text-neutral-400">{importFoundLabel(stats.found, t)}</span>
             </label>
           )
         })}
@@ -487,16 +497,7 @@ interface ImportPhaseProps {
   fusionCount: number | null
 }
 
-function ImportPhase({
-  jobId,
-  job,
-  importing,
-  importError,
-  log,
-  logEndRef,
-  progress,
-  fusionCount,
-}: ImportPhaseProps) {
+function ImportPhase({ jobId, job, importing, importError, log, logEndRef, progress, fusionCount }: ImportPhaseProps) {
   const { t, i18n } = useTranslation()
   return (
     <div className="space-y-4">
@@ -504,9 +505,7 @@ function ImportPhase({
         <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.startingJob')}</p>
       )}
 
-      {importError && (
-        <p className="text-sm text-red-600 dark:text-red-400">{importError}</p>
-      )}
+      {importError && <p className="text-sm text-red-600 dark:text-red-400">{importError}</p>}
 
       {jobId && (
         <div className="space-y-4">
@@ -516,15 +515,16 @@ function ImportPhase({
                 job?.status === 'completed'
                   ? 'text-green-600 dark:text-green-400'
                   : job?.status === 'failed'
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-neutral-700 dark:text-neutral-300'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-neutral-700 dark:text-neutral-300'
               }`}
             >
               {importJobStatusLabel(job?.status, t)}
             </span>
             <span className="text-xs text-neutral-500 tabular-nums font-mono">
               {t('importsPage.jobShort', { id: jobId.slice(0, 8) })}
-              {job && job.total_modules > 0 &&
+              {job &&
+                job.total_modules > 0 &&
                 t('importsPage.progress.categories', {
                   completed: job.completed_modules,
                   total: job.total_modules,
@@ -540,16 +540,16 @@ function ImportPhase({
                 job?.status === 'completed'
                   ? 'bg-green-500'
                   : job?.status === 'failed'
-                  ? 'bg-red-500'
-                  : 'bg-accent-DEFAULT'
+                    ? 'bg-red-500'
+                    : 'bg-accent-DEFAULT'
               }`}
               style={{
                 width:
                   job?.status === 'completed'
                     ? '100%'
                     : job?.status === 'running' && job.total_modules === 0
-                    ? '10%'
-                    : `${progress}%`,
+                      ? '10%'
+                      : `${progress}%`,
               }}
             />
           </div>
@@ -577,8 +577,8 @@ function ImportPhase({
                       entry.kind === 'error'
                         ? 'text-red-400'
                         : entry.kind === 'completed'
-                        ? 'text-green-400'
-                        : 'text-neutral-200'
+                          ? 'text-green-400'
+                          : 'text-neutral-200'
                     }
                   >
                     {entry.message}
@@ -591,27 +591,35 @@ function ImportPhase({
 
           {/* Completion summary */}
           {job?.status === 'completed' && (
-            <div className={`rounded-lg p-3 border ${
-              job.errors && job.errors.length > 0
-                ? 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800'
-                : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
-            }`}>
-              <p className={`text-sm font-medium ${
+            <div
+              className={`rounded-lg p-3 border ${
                 job.errors && job.errors.length > 0
-                  ? 'text-yellow-800 dark:text-yellow-300'
-                  : 'text-green-800 dark:text-green-300'
-              }`}>
+                  ? 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800'
+                  : 'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800'
+              }`}
+            >
+              <p
+                className={`text-sm font-medium ${
+                  job.errors && job.errors.length > 0
+                    ? 'text-yellow-800 dark:text-yellow-300'
+                    : 'text-green-800 dark:text-green-300'
+                }`}
+              >
                 {t('importsPage.summary.completed', {
                   completed: job.completed_modules,
                   total: job.total_modules,
                 })}
-                {job.errors && job.errors.length > 0 && t('importsPage.summary.errorCount', { count: job.errors.length })}
+                {job.errors &&
+                  job.errors.length > 0 &&
+                  t('importsPage.summary.errorCount', { count: job.errors.length })}
               </p>
-              <p className={`text-xs mt-1 ${
-                job.errors && job.errors.length > 0
-                  ? 'text-yellow-700 dark:text-yellow-400'
-                  : 'text-green-700 dark:text-green-400'
-              }`}>
+              <p
+                className={`text-xs mt-1 ${
+                  job.errors && job.errors.length > 0
+                    ? 'text-yellow-700 dark:text-yellow-400'
+                    : 'text-green-700 dark:text-green-400'
+                }`}
+              >
                 {t('importsPage.summary.activitiesVisible')}
               </p>
               {job.errors && job.errors.length > 0 && (
@@ -640,9 +648,7 @@ function ImportPhase({
                   displayCount: fusionCount >= 5 ? t('importsPage.fusion.several') : fusionCount,
                 })}
               </p>
-              <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">
-                {t('importsPage.fusion.description')}
-              </p>
+              <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">{t('importsPage.fusion.description')}</p>
               <a
                 href="/workshop/fusion"
                 className="inline-block mt-2 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
@@ -655,9 +661,7 @@ function ImportPhase({
           {/* Failure summary */}
           {job?.status === 'failed' && (
             <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3 space-y-1">
-              <p className="text-sm font-medium text-red-800 dark:text-red-300">
-                {t('importsPage.summary.failed')}
-              </p>
+              <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
               {job.errors && job.errors.length > 0 && (
                 <ul className="mt-1 space-y-0.5">
                   {job.errors.map((err, i) => (
@@ -772,7 +776,10 @@ function ImportPanel({
     ;(async () => {
       try {
         const { jobId: savedId } = JSON.parse(saved) as { jobId: string }
-        if (!savedId) { localStorage.removeItem(STORAGE_KEY); return }
+        if (!savedId) {
+          localStorage.removeItem(STORAGE_KEY)
+          return
+        }
 
         const j = await pollFn(savedId)
         if (j.status === 'completed' || j.status === 'failed') {
@@ -792,7 +799,7 @@ function ImportPanel({
         localStorage.removeItem(STORAGE_KEY)
       }
     })()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Auto-scroll log to bottom
@@ -816,7 +823,7 @@ function ImportPanel({
           .catch(() => setFusionCount(null))
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job])
 
   // Cleanup on unmount
@@ -891,9 +898,9 @@ function ImportPanel({
       // (which could fail if a temp dir was cleaned up between scan and start).
       const modulesToRun = scanResult
         ? Object.entries(scanResult)
-            .filter(([cat, stats]) =>
-              stats !== undefined &&
-              (categoriesToImport.length === 0 || categoriesToImport.includes(cat))
+            .filter(
+              ([cat, stats]) =>
+                stats !== undefined && (categoriesToImport.length === 0 || categoriesToImport.includes(cat)),
             )
             .map(([cat]) => cat)
         : categoriesToImport
@@ -914,10 +921,7 @@ function ImportPanel({
     }
   }
 
-  const progress =
-    job && job.total_modules > 0
-      ? Math.round((job.completed_modules / job.total_modules) * 100)
-      : 0
+  const progress = job && job.total_modules > 0 ? Math.round((job.completed_modules / job.total_modules) * 100) : 0
 
   return (
     <div className="space-y-6">
@@ -951,9 +955,7 @@ function ImportPanel({
               {pathImportEnabled ? dirLabel : t('importsPage.uploadExport')}
             </h2>
             <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-              {pathImportEnabled
-                ? dirHint
-                : t('importsPage.uploadExportHint')}
+              {pathImportEnabled ? dirHint : t('importsPage.uploadExportHint')}
             </p>
           </div>
 
@@ -1006,15 +1008,17 @@ function ImportPanel({
                   </div>
                 </>
               )}
-              {scanError && !pathImportEnabled && (
-                <p className="text-sm text-red-600 dark:text-red-400">{scanError}</p>
-              )}
+              {scanError && !pathImportEnabled && <p className="text-sm text-red-600 dark:text-red-400">{scanError}</p>}
               <button
                 onClick={() => fileInputRef.current?.click()}
                 className="cursor-pointer flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
               >
                 <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 12V4m0 0l-3 3m3-3l3 3" />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1M12 12V4m0 0l-3 3m3-3l3 3"
+                  />
                 </svg>
                 {t('importsPage.uploadZip')}
               </button>
@@ -1081,32 +1085,35 @@ function ImportPanel({
         {/* Back navigation */}
         {phase === 'config' && (
           <button
-            onClick={() => { setPhase('scan'); setScanResult(null); setScanError(null); setScanning(false) }}
+            onClick={() => {
+              setPhase('scan')
+              setScanResult(null)
+              setScanError(null)
+              setScanning(false)
+            }}
             className="cursor-pointer mt-4 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
           >
             {t('importsPage.backToAnalysis')}
           </button>
         )}
         {/* New import button — only after import completes */}
-        {phase === 'import' &&
-          job &&
-          (job.status === 'completed' || job.status === 'failed') && (
-            <button
-              onClick={() => {
-                localStorage.removeItem(STORAGE_KEY)
-                setPhase('scan')
-                setScanResult(null)
-                setScanError(null)
-                setJob(null)
-                setJobId(null)
-                setLog([])
-                setImportOptions({ conflict_strategy: 'enrich_missing' })
-              }}
-              className="cursor-pointer mt-4 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
-            >
-              {t('importsPage.startNewImport')}
-            </button>
-          )}
+        {phase === 'import' && job && (job.status === 'completed' || job.status === 'failed') && (
+          <button
+            onClick={() => {
+              localStorage.removeItem(STORAGE_KEY)
+              setPhase('scan')
+              setScanResult(null)
+              setScanError(null)
+              setJob(null)
+              setJobId(null)
+              setLog([])
+              setImportOptions({ conflict_strategy: 'enrich_missing' })
+            }}
+            className="cursor-pointer mt-4 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+          >
+            {t('importsPage.startNewImport')}
+          </button>
+        )}
       </section>
     </div>
   )
@@ -1208,17 +1215,21 @@ function KomootImportPanel() {
   }
 
   // Keep refs in sync for cleanup effect
-  useEffect(() => { saveCredentialsRef.current = saveCredentials }, [saveCredentials])
+  useEffect(() => {
+    saveCredentialsRef.current = saveCredentials
+  }, [saveCredentials])
   useEffect(() => {
     selectionRef.current = { importRecorded, importPlanned, importPhotos }
   }, [importRecorded, importPlanned, importPhotos])
 
   // Check if stored credentials exist
   useEffect(() => {
-    komootCredentialsStatus().then(res => {
-      setHasStoredCredentials(res.has_credentials)
-      if (res.email) setStoredEmail(res.email)
-    }).catch(() => setHasStoredCredentials(false))
+    komootCredentialsStatus()
+      .then(res => {
+        setHasStoredCredentials(res.has_credentials)
+        if (res.email) setStoredEmail(res.email)
+      })
+      .catch(() => setHasStoredCredentials(false))
   }, [])
 
   // Cleanup: delete temp credentials on unmount if user logged in but didn't persist
@@ -1237,7 +1248,10 @@ function KomootImportPanel() {
     ;(async () => {
       try {
         const { jobId: savedId, selection } = JSON.parse(saved) as { jobId: string; selection?: KomootImportSelection }
-        if (!savedId) { localStorage.removeItem(STORAGE_KEY); return }
+        if (!savedId) {
+          localStorage.removeItem(STORAGE_KEY)
+          return
+        }
         if (selection) {
           selectionRef.current = selection
           setImportRecorded(selection.importRecorded)
@@ -1260,7 +1274,7 @@ function KomootImportPanel() {
         localStorage.removeItem(STORAGE_KEY)
       }
     })()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -1395,21 +1409,33 @@ function KomootImportPanel() {
             return (
               <div key={step} className="flex items-center flex-1 last:flex-none">
                 <div className="flex items-center gap-2">
-                  <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
-                    isDone ? 'bg-green-500 text-white' : isActive ? 'bg-accent-DEFAULT text-white' : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400'
-                  }`}>
+                  <div
+                    className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
+                      isDone
+                        ? 'bg-green-500 text-white'
+                        : isActive
+                          ? 'bg-accent-DEFAULT text-white'
+                          : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-500 dark:text-neutral-400'
+                    }`}
+                  >
                     {isDone ? (
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                       </svg>
-                    ) : idx + 1}
+                    ) : (
+                      idx + 1
+                    )}
                   </div>
-                  <span className={`text-sm font-medium whitespace-nowrap ${isActive ? 'text-neutral-900 dark:text-neutral-100' : isDone ? 'text-neutral-600 dark:text-neutral-400' : 'text-neutral-400 dark:text-neutral-500'}`}>
+                  <span
+                    className={`text-sm font-medium whitespace-nowrap ${isActive ? 'text-neutral-900 dark:text-neutral-100' : isDone ? 'text-neutral-600 dark:text-neutral-400' : 'text-neutral-400 dark:text-neutral-500'}`}
+                  >
                     {labels[step]}
                   </span>
                 </div>
                 {idx < 2 && (
-                  <div className={`flex-1 h-px mx-3 transition-colors ${isDone ? 'bg-green-400' : 'bg-neutral-200 dark:bg-neutral-700'}`} />
+                  <div
+                    className={`flex-1 h-px mx-3 transition-colors ${isDone ? 'bg-green-400' : 'bg-neutral-200 dark:bg-neutral-700'}`}
+                  />
                 )}
               </div>
             )
@@ -1419,9 +1445,7 @@ function KomootImportPanel() {
         {/* Phase: Login */}
         {(phase === 'login' || phase === 'scan') && (
           <div className="space-y-4">
-            <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              {t('importsPage.komoot.loginDescription')}
-            </p>
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.komoot.loginDescription')}</p>
             <div className="space-y-3 max-w-sm">
               <div>
                 <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
@@ -1444,7 +1468,9 @@ function KomootImportPanel() {
                   type="password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') handleLogin() }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handleLogin()
+                  }}
                   disabled={loginLoading || scanLoading}
                   className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed"
                 />
@@ -1458,7 +1484,9 @@ function KomootImportPanel() {
                   className="mt-0.5 w-4 h-4 accent-accent-DEFAULT"
                 />
                 <div>
-                  <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('importsPage.komoot.saveCredentials')}</span>
+                  <span className="text-sm text-neutral-700 dark:text-neutral-300">
+                    {t('importsPage.komoot.saveCredentials')}
+                  </span>
                   <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-0.5">
                     {saveCredentials
                       ? t('importsPage.komoot.saveCredentialsOn')
@@ -1483,7 +1511,9 @@ function KomootImportPanel() {
                     </svg>
                     {t('importsPage.komoot.connecting')}
                   </>
-                ) : t('importsPage.komoot.loginAndScan')}
+                ) : (
+                  t('importsPage.komoot.loginAndScan')
+                )}
               </button>
               {hasStoredCredentials && (
                 <button
@@ -1498,7 +1528,8 @@ function KomootImportPanel() {
             {hasStoredCredentials && (
               <div className="flex items-center gap-2 mt-1">
                 <p className="text-xs text-neutral-400 dark:text-neutral-500">
-                  {t('importsPage.komoot.storedCredentials')} <span className="font-medium text-neutral-500 dark:text-neutral-400">{storedEmail}</span>
+                  {t('importsPage.komoot.storedCredentials')}{' '}
+                  <span className="font-medium text-neutral-500 dark:text-neutral-400">{storedEmail}</span>
                 </p>
                 <button
                   onClick={handleDeleteCredentials}
@@ -1531,20 +1562,44 @@ function KomootImportPanel() {
 
             {/* Import options */}
             <div className="space-y-2">
-              <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('importsPage.komoot.whatToImport')}</h3>
+              <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                {t('importsPage.komoot.whatToImport')}
+              </h3>
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={importRecorded} onChange={e => setImportRecorded(e.target.checked)} className="w-4 h-4 accent-accent-DEFAULT" />
+                <input
+                  type="checkbox"
+                  checked={importRecorded}
+                  onChange={e => setImportRecorded(e.target.checked)}
+                  className="w-4 h-4 accent-accent-DEFAULT"
+                />
                 <span className="text-sm">{t('importsPage.komoot.recordedActivities')}</span>
-                <span className="text-xs text-neutral-400">{t('importsPage.komoot.tourCount', { count: scanResult.recorded_count })}</span>
+                <span className="text-xs text-neutral-400">
+                  {t('importsPage.komoot.tourCount', { count: scanResult.recorded_count })}
+                </span>
               </label>
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={importPlanned} onChange={e => setImportPlanned(e.target.checked)} className="w-4 h-4 accent-accent-DEFAULT" />
+                <input
+                  type="checkbox"
+                  checked={importPlanned}
+                  onChange={e => setImportPlanned(e.target.checked)}
+                  className="w-4 h-4 accent-accent-DEFAULT"
+                />
                 <span className="text-sm">{t('importsPage.komoot.plannedRoutes')}</span>
-                <span className="text-xs text-neutral-400">{t('importsPage.komoot.tourCount', { count: scanResult.planned_count })}</span>
+                <span className="text-xs text-neutral-400">
+                  {t('importsPage.komoot.tourCount', { count: scanResult.planned_count })}
+                </span>
               </label>
               <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={importPhotos} onChange={e => setImportPhotos(e.target.checked)} className="w-4 h-4 accent-accent-DEFAULT" disabled={!importRecorded} />
-                <span className={`text-sm ${!importRecorded ? 'text-neutral-400' : ''}`}>{t('importsPage.komoot.importPhotos')}</span>
+                <input
+                  type="checkbox"
+                  checked={importPhotos}
+                  onChange={e => setImportPhotos(e.target.checked)}
+                  className="w-4 h-4 accent-accent-DEFAULT"
+                  disabled={!importRecorded}
+                />
+                <span className={`text-sm ${!importRecorded ? 'text-neutral-400' : ''}`}>
+                  {t('importsPage.komoot.importPhotos')}
+                </span>
               </label>
               {importPhotos && importRecorded && (
                 <p className="text-xs text-neutral-400 pl-7">{t('importsPage.komoot.photoCountHint')}</p>
@@ -1553,10 +1608,19 @@ function KomootImportPanel() {
 
             {/* Conflict strategy */}
             <div className="space-y-2">
-              <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('importsPage.conflict.title')}</h3>
+              <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                {t('importsPage.conflict.title')}
+              </h3>
               {importConflictStrategyOptions(t).map(opt => (
                 <label key={opt.value} className="flex gap-3 cursor-pointer">
-                  <input type="radio" name="komoot-strategy" value={opt.value} checked={conflictStrategy === opt.value} onChange={() => setConflictStrategy(opt.value)} className="mt-0.5 accent-accent-DEFAULT" />
+                  <input
+                    type="radio"
+                    name="komoot-strategy"
+                    value={opt.value}
+                    checked={conflictStrategy === opt.value}
+                    onChange={() => setConflictStrategy(opt.value)}
+                    className="mt-0.5 accent-accent-DEFAULT"
+                  />
                   <div>
                     <div className="text-sm font-medium">{opt.label}</div>
                     <div className="text-xs text-neutral-500">
@@ -1576,7 +1640,12 @@ function KomootImportPanel() {
             </button>
 
             <button
-              onClick={() => { setPhase('login'); setScanResult(null); setLoginError(null); setScanError(null) }}
+              onClick={() => {
+                setPhase('login')
+                setScanResult(null)
+                setLoginError(null)
+                setScanError(null)
+              }}
               className="cursor-pointer block mt-2 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
             >
               {t('importsPage.komoot.loginAgain')}
@@ -1590,39 +1659,50 @@ function KomootImportPanel() {
             {importing && !jobId && (
               <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.startingJob')}</p>
             )}
-            {importError && (
-              <p className="text-sm text-red-600 dark:text-red-400">{importError}</p>
-            )}
+            {importError && <p className="text-sm text-red-600 dark:text-red-400">{importError}</p>}
             {jobId && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between text-sm">
-                  <span className={`font-medium ${
-                    job?.status === 'completed' ? 'text-green-600 dark:text-green-400'
-                    : job?.status === 'failed' ? 'text-red-600 dark:text-red-400'
-                    : 'text-neutral-700 dark:text-neutral-300'
-                  }`}>
+                  <span
+                    className={`font-medium ${
+                      job?.status === 'completed'
+                        ? 'text-green-600 dark:text-green-400'
+                        : job?.status === 'failed'
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-neutral-700 dark:text-neutral-300'
+                    }`}
+                  >
                     {importJobStatusLabel(job?.status, t)}
                   </span>
                   <span className="text-xs text-neutral-500 tabular-nums font-mono">
                     {t('importsPage.jobShort', { id: jobId.slice(0, 8) })}
-                    {job?.progress_total && job.progress_total > 0 && t('importsPage.komoot.progress', {
-                      current: job.progress_current ?? 0,
-                      total: job.progress_total,
-                      unit: komootUnit.plural,
-                      progress,
-                    })}
+                    {job?.progress_total &&
+                      job.progress_total > 0 &&
+                      t('importsPage.komoot.progress', {
+                        current: job.progress_current ?? 0,
+                        total: job.progress_total,
+                        unit: komootUnit.plural,
+                        progress,
+                      })}
                   </span>
                 </div>
 
                 <div className="w-full h-2 bg-neutral-200 dark:bg-neutral-700 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${
-                      job?.status === 'completed' ? 'bg-green-500' : job?.status === 'failed' ? 'bg-red-500' : 'bg-accent-DEFAULT'
+                      job?.status === 'completed'
+                        ? 'bg-green-500'
+                        : job?.status === 'failed'
+                          ? 'bg-red-500'
+                          : 'bg-accent-DEFAULT'
                     }`}
                     style={{
-                      width: job?.status === 'completed' ? '100%'
-                        : job?.status === 'running' && (!job.progress_total || job.progress_total === 0) ? '10%'
-                        : `${progress}%`,
+                      width:
+                        job?.status === 'completed'
+                          ? '100%'
+                          : job?.status === 'running' && (!job.progress_total || job.progress_total === 0)
+                            ? '10%'
+                            : `${progress}%`,
                     }}
                   />
                 </div>
@@ -1634,17 +1714,24 @@ function KomootImportPanel() {
                 )}
 
                 {log.length > 0 && (
-                  <div className="rounded-lg bg-neutral-900 border border-neutral-800 p-3 h-40 overflow-y-auto font-mono text-xs leading-relaxed" aria-label={t('importsPage.log.label')}>
+                  <div
+                    className="rounded-lg bg-neutral-900 border border-neutral-800 p-3 h-40 overflow-y-auto font-mono text-xs leading-relaxed"
+                    aria-label={t('importsPage.log.label')}
+                  >
                     {log.map((entry, i) => (
                       <div key={i} className="flex gap-3">
-                        <span className="shrink-0 text-neutral-500 select-none">{formatTimestamp(entry.timestamp, i18n.resolvedLanguage ?? i18n.language ?? 'de')}</span>
-                        <span className={
-                          entry.kind === 'error'
-                            ? 'text-red-400'
-                            : entry.kind === 'completed'
-                            ? 'text-green-400'
-                            : 'text-neutral-200'
-                        }>
+                        <span className="shrink-0 text-neutral-500 select-none">
+                          {formatTimestamp(entry.timestamp, i18n.resolvedLanguage ?? i18n.language ?? 'de')}
+                        </span>
+                        <span
+                          className={
+                            entry.kind === 'error'
+                              ? 'text-red-400'
+                              : entry.kind === 'completed'
+                                ? 'text-green-400'
+                                : 'text-neutral-200'
+                          }
+                        >
                           {entry.message}
                         </span>
                       </div>
@@ -1671,7 +1758,9 @@ function KomootImportPanel() {
 
                 {job?.status === 'failed' && (
                   <div className="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-3">
-                    <p className="text-sm font-medium text-red-800 dark:text-red-300">{t('importsPage.summary.failed')}</p>
+                    <p className="text-sm font-medium text-red-800 dark:text-red-300">
+                      {t('importsPage.summary.failed')}
+                    </p>
                   </div>
                 )}
               </div>
@@ -1757,7 +1846,7 @@ export default function ImportPage() {
   const [searchParams] = useSearchParams()
   const tabParam = searchParams.get('tab')
   const [activeTab, setActiveTab] = useState<TabId>(
-    (['garmin', 'strava', 'komoot', 'queue'].includes(tabParam ?? '') ? tabParam : 'garmin') as TabId
+    (['garmin', 'strava', 'komoot', 'queue'].includes(tabParam ?? '') ? tabParam : 'garmin') as TabId,
   )
 
   // Sync tab when URL query param changes (e.g. from ImportHub navigation)
@@ -1778,12 +1867,8 @@ export default function ImportPage() {
   return (
     <div className="max-w-3xl mx-auto space-y-8 py-6 px-4">
       <div>
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('importsPage.title')}
-        </h1>
-        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-          {t('importsPage.description')}
-        </p>
+        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('importsPage.title')}</h1>
+        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">{t('importsPage.description')}</p>
       </div>
 
       {/* Tab bar */}
@@ -1829,9 +1914,13 @@ export default function ImportPage() {
       </div>
 
       {activeTab === 'queue' && (
-        <Suspense fallback={
-          <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('importsPage.loading')}</div>
-        }>
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">
+              {t('importsPage.loading')}
+            </div>
+          }
+        >
           <ImportQueueTab />
         </Suspense>
       )}

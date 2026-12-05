@@ -1,9 +1,6 @@
 import type { SegType } from './constants'
 import type { SportPredicate } from '@/lib/sportSelection'
-import {
-  segmentPredicatesForSelection,
-  segmentSportGroupForSelection,
-} from '@/lib/segmentProjection'
+import { segmentPredicatesForSelection, segmentSportGroupForSelection } from '@/lib/segmentProjection'
 
 export interface SegmentSportSavePatch {
   allowed_predicates?: SportPredicate[] | null
@@ -13,7 +10,10 @@ export interface NewSegmentSportSavePatch extends SegmentSportSavePatch {
   sport_group: string
 }
 
-export function buildNewSegmentSportPatch(segType: SegType, selection: readonly string[] | null): NewSegmentSportSavePatch {
+export function buildNewSegmentSportPatch(
+  segType: SegType,
+  selection: readonly string[] | null,
+): NewSegmentSportSavePatch {
   if (segType === 'lift') {
     return { allowed_predicates: null, sport_group: 'generic' }
   }

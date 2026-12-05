@@ -32,20 +32,18 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
     queryFn: fetchTags,
   })
 
-  const filterMap = new Map(value.map((f) => [f.id, f.state]))
+  const filterMap = new Map(value.map(f => [f.id, f.state]))
 
-  const filtered = allTags.filter(
-    (t) => t.name.toLowerCase().includes(search.toLowerCase().trim()),
-  )
+  const filtered = allTags.filter(t => t.name.toLowerCase().includes(search.toLowerCase().trim()))
 
   function cycleTag(tag: { id: string; name: string; color: string }) {
     const current = filterMap.get(tag.id)
     if (!current) {
       onChange([...value, { id: tag.id, name: tag.name, color: tag.color, state: 'include' }])
     } else if (current === 'include') {
-      onChange(value.map((f) => f.id === tag.id ? { ...f, state: 'exclude' as TagFilterState } : f))
+      onChange(value.map(f => (f.id === tag.id ? { ...f, state: 'exclude' as TagFilterState } : f)))
     } else {
-      onChange(value.filter((f) => f.id !== tag.id))
+      onChange(value.filter(f => f.id !== tag.id))
     }
   }
 
@@ -90,7 +88,7 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
         <input
           type="text"
           value={search}
-          onChange={(e) => {
+          onChange={e => {
             setSearch(e.target.value)
             handleOpen()
           }}
@@ -102,7 +100,10 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
         {search && (
           <button
             type="button"
-            onClick={() => { setSearch(''); setListOpen(false) }}
+            onClick={() => {
+              setSearch('')
+              setListOpen(false)
+            }}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
           >
             &#10005;
@@ -113,7 +114,7 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
       {/* Tag list (inline, not absolute — avoids overflow clipping) */}
       {listOpen && filtered.length > 0 && (
         <div ref={listRef} className="mt-1.5 space-y-0.5 max-h-40 overflow-y-auto">
-          {filtered.map((tag) => {
+          {filtered.map(tag => {
             const state = filterMap.get(tag.id)
             return (
               <button
@@ -122,17 +123,12 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
                 onClick={() => cycleTag(tag)}
                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-sm rounded-md border transition-colors cursor-pointer text-left ${stateStyle(state)}`}
               >
-                <span
-                  className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: tag.color }}
-                />
+                <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
                 <span className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}>
                   {displayTagName(tag, t)}
                 </span>
                 {tag.activity_count > 0 && !state && (
-                  <span className="ml-auto text-xs text-neutral-400 dark:text-neutral-500">
-                    {tag.activity_count}
-                  </span>
+                  <span className="ml-auto text-xs text-neutral-400 dark:text-neutral-500">{tag.activity_count}</span>
                 )}
                 {stateIndicator(state)}
               </button>
@@ -142,15 +138,11 @@ export default function TagFilterInput({ value, onChange, placeholder, compact }
       )}
 
       {listOpen && search.trim() !== '' && filtered.length === 0 && (
-        <div className="mt-1.5 px-3 py-2 text-sm text-neutral-400 dark:text-neutral-500">
-          {t('tagFilter.empty')}
-        </div>
+        <div className="mt-1.5 px-3 py-2 text-sm text-neutral-400 dark:text-neutral-500">{t('tagFilter.empty')}</div>
       )}
 
       {hasActive && !compact && (
-        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 mt-1.5">
-          {t('tagFilter.hint')}
-        </p>
+        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 mt-1.5">{t('tagFilter.hint')}</p>
       )}
     </div>
   )

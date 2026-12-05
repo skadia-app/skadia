@@ -48,7 +48,9 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
     if (open && !activity.sport_conflict && activity.sport_conflict_pending) {
       apiFetch(`/api/v1/activities/${activity.id}`, { signal: abortCtrl.signal })
         .then(r => r.json())
-        .then(a => { if (!abortCtrl.signal.aborted) setFullActivity(a) })
+        .then(a => {
+          if (!abortCtrl.signal.aborted) setFullActivity(a)
+        })
         .catch(() => {})
     }
     if (!open) {
@@ -62,8 +64,7 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
   const conflict = effectiveActivity.sport_conflict
   const hasConflictMeta = conflict && conflict.file_sport && conflict.platform_sport
 
-  const bothGeneric = hasConflictMeta &&
-    conflict.file_sport === 'generic' && conflict.platform_sport === 'generic'
+  const bothGeneric = hasConflictMeta && conflict.file_sport === 'generic' && conflict.platform_sport === 'generic'
 
   const allSports = useMemo(() => {
     // Deduplicate top-level entries that share label+category (e.g. strength vs strength_training).
@@ -85,7 +86,13 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
         if (st.selectable) {
           const parentLabel = localizeString(sd.labels, language)
           const subTypeLabel = localizeString(st.labels, language)
-          entries.push({ sportType: sd.sportType, subType: st.subType, label: subTypeLabel, displayLabel: `${parentLabel} › ${subTypeLabel}`, category })
+          entries.push({
+            sportType: sd.sportType,
+            subType: st.subType,
+            label: subTypeLabel,
+            displayLabel: `${parentLabel} › ${subTypeLabel}`,
+            category,
+          })
         }
       }
       return entries
@@ -95,8 +102,12 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
   const filtered = useMemo(() => {
     if (!search) return allSports
     const q = search.toLowerCase()
-    return allSports.filter(s =>
-      s.label.toLowerCase().includes(q) || s.displayLabel.toLowerCase().includes(q) || s.sportType.includes(q) || s.subType.includes(q)
+    return allSports.filter(
+      s =>
+        s.label.toLowerCase().includes(q) ||
+        s.displayLabel.toLowerCase().includes(q) ||
+        s.sportType.includes(q) ||
+        s.subType.includes(q),
     )
   }, [allSports, search])
 
@@ -124,7 +135,13 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
     is_virtual: conflict!.file_is_virtual,
   })
 
-  const conflictLabel = (sportType: string, subType?: string, isElectric?: boolean, isIndoor?: boolean, isVirtual?: boolean) => {
+  const conflictLabel = (
+    sportType: string,
+    subType?: string,
+    isElectric?: boolean,
+    isIndoor?: boolean,
+    isVirtual?: boolean,
+  ) => {
     const modifiers = [
       isElectric ? modifierLabel('is_electric', language) : '',
       isIndoor ? modifierLabel('is_indoor', language) : '',
@@ -157,14 +174,18 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
 
   const sourceLabel = (src: string) => {
     switch (src) {
-      case 'strava': return 'Strava'
-      case 'garmin': return 'Garmin'
-      case 'komoot': return 'Komoot'
+      case 'strava':
+        return 'Strava'
+      case 'garmin':
+        return 'Garmin'
+      case 'komoot':
+        return 'Komoot'
       case 'fit':
       case 'gpx':
       case 'tcx':
         return t(`activityOperations.sportConflict.sources.${src}`)
-      default: return t('activityOperations.sportConflict.sources.unknown')
+      default:
+        return t('activityOperations.sportConflict.sources.unknown')
     }
   }
 
@@ -209,7 +230,13 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
                 {sourceLabel(conflict.platform_source)}
               </div>
               <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {conflictLabel(conflict.platform_sport, conflict.platform_sub_type, conflict.platform_is_electric, conflict.platform_is_indoor, conflict.platform_is_virtual)}
+                {conflictLabel(
+                  conflict.platform_sport,
+                  conflict.platform_sub_type,
+                  conflict.platform_is_electric,
+                  conflict.platform_is_indoor,
+                  conflict.platform_is_virtual,
+                )}
               </div>
             </div>
             <div className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
@@ -217,7 +244,13 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
                 {sourceLabel(conflict.file_source)}
               </div>
               <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {conflictLabel(conflict.file_sport, conflict.file_sub_type, conflict.file_is_electric, conflict.file_is_indoor, conflict.file_is_virtual)}
+                {conflictLabel(
+                  conflict.file_sport,
+                  conflict.file_sub_type,
+                  conflict.file_is_electric,
+                  conflict.file_is_indoor,
+                  conflict.file_is_virtual,
+                )}
               </div>
             </div>
           </div>
@@ -228,25 +261,53 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
           <div className="flex gap-2">
             <button
               disabled={loading}
-              onClick={() => setSelection({
-                key: 'platform',
-                payload: platformPayload(),
-                label: conflictLabel(conflict.platform_sport, conflict.platform_sub_type, conflict.platform_is_electric, conflict.platform_is_indoor, conflict.platform_is_virtual),
-              })}
+              onClick={() =>
+                setSelection({
+                  key: 'platform',
+                  payload: platformPayload(),
+                  label: conflictLabel(
+                    conflict.platform_sport,
+                    conflict.platform_sub_type,
+                    conflict.platform_is_electric,
+                    conflict.platform_is_indoor,
+                    conflict.platform_is_virtual,
+                  ),
+                })
+              }
               className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass('platform')}`}
             >
-              {conflictLabel(conflict.platform_sport, conflict.platform_sub_type, conflict.platform_is_electric, conflict.platform_is_indoor, conflict.platform_is_virtual)}
+              {conflictLabel(
+                conflict.platform_sport,
+                conflict.platform_sub_type,
+                conflict.platform_is_electric,
+                conflict.platform_is_indoor,
+                conflict.platform_is_virtual,
+              )}
             </button>
             <button
               disabled={loading}
-              onClick={() => setSelection({
-                key: 'file',
-                payload: filePayload(),
-                label: conflictLabel(conflict.file_sport, conflict.file_sub_type, conflict.file_is_electric, conflict.file_is_indoor, conflict.file_is_virtual),
-              })}
+              onClick={() =>
+                setSelection({
+                  key: 'file',
+                  payload: filePayload(),
+                  label: conflictLabel(
+                    conflict.file_sport,
+                    conflict.file_sub_type,
+                    conflict.file_is_electric,
+                    conflict.file_is_indoor,
+                    conflict.file_is_virtual,
+                  ),
+                })
+              }
               className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass('file')}`}
             >
-              {conflictLabel(conflict.file_sport, conflict.file_sub_type, conflict.file_is_electric, conflict.file_is_indoor, conflict.file_is_virtual)}
+              {conflictLabel(
+                conflict.file_sport,
+                conflict.file_sub_type,
+                conflict.file_is_electric,
+                conflict.file_is_indoor,
+                conflict.file_is_virtual,
+              )}
             </button>
           </div>
         )}
@@ -268,7 +329,9 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
               <button
                 key={key}
                 disabled={loading}
-                onClick={() => setSelection({ key, payload: payloadForSport(s.sportType, s.subType), label: s.displayLabel })}
+                onClick={() =>
+                  setSelection({ key, payload: payloadForSport(s.sportType, s.subType), label: s.displayLabel })
+                }
                 className={`w-full text-left px-3 py-1.5 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionListClass(key)}`}
               >
                 <span>{s.displayLabel}</span>
@@ -282,7 +345,13 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
         <div className="flex items-center justify-between gap-3 pt-2 border-t border-neutral-200 dark:border-neutral-800">
           <button
             disabled={loading}
-              onClick={() => setSelection({ key: 'keep', payload: undefined, label: t('activityOperations.sportConflict.keepImported') })}
+            onClick={() =>
+              setSelection({
+                key: 'keep',
+                payload: undefined,
+                label: t('activityOperations.sportConflict.keepImported'),
+              })
+            }
             className={`cursor-pointer px-3 py-2 rounded-lg text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed border ${
               selection?.key === 'keep'
                 ? 'ring-2 ring-accent-DEFAULT border-accent-DEFAULT/30 bg-accent-DEFAULT/10 dark:bg-accent-DEFAULT/15 text-neutral-900 dark:text-neutral-100'

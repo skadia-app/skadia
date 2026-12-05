@@ -129,9 +129,7 @@ function resolveApiRequestUrl(path: string): string {
     throw new ApiError(400, 'Invalid API URL')
   }
   const browserOrigin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'http://localhost'
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'http://localhost'
   const apiBase = new URL(API_BASE, browserOrigin)
   const apiBasePath = apiBase.pathname.endsWith('/') ? apiBase.pathname : `${apiBase.pathname}/`
   const candidate = new URL(`${API_BASE}${trimmed}`, browserOrigin)
@@ -184,11 +182,7 @@ function doFetch(path: string, options: RequestOptions): Promise<Response> {
  * Upload FormData via XHR with optional callback when all bytes are sent (before server response).
  * Useful to distinguish "uploading" and "processing/scanning" phases in the UI.
  */
-export function apiUploadWithProgress<T>(
-  path: string,
-  formData: FormData,
-  onUploaded?: () => void,
-): Promise<T> {
+export function apiUploadWithProgress<T>(path: string, formData: FormData, onUploaded?: () => void): Promise<T> {
   return new Promise((resolve, reject) => {
     let url: string
     try {

@@ -37,26 +37,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts(prev => prev.filter(t => t.group !== group))
   }, [])
 
-  const addToast = useCallback((toast: Omit<Toast, 'id'>) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
-    const newToast: Toast = { ...toast, id }
+  const addToast = useCallback(
+    (toast: Omit<Toast, 'id'>) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+      const newToast: Toast = { ...toast, id }
 
-    setToasts(prev => [...prev, newToast])
+      setToasts(prev => [...prev, newToast])
 
-    if (toast.duration !== 0) {
-      setTimeout(() => {
-        removeToast(id)
-      }, toast.duration ?? 4000)
-    }
+      if (toast.duration !== 0) {
+        setTimeout(() => {
+          removeToast(id)
+        }, toast.duration ?? 4000)
+      }
 
-    return id
-  }, [removeToast])
-
-  return (
-    <ToastContext.Provider value={{ toasts, addToast, removeToast, clearGroup }}>
-      {children}
-    </ToastContext.Provider>
+      return id
+    },
+    [removeToast],
   )
+
+  return <ToastContext.Provider value={{ toasts, addToast, removeToast, clearGroup }}>{children}</ToastContext.Provider>
 }
 
 export function useToast() {

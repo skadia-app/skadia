@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CheckpointControl } from '@/api/segments'
-import {
-  buildCheckpointControlPreviewData,
-  createCheckpointControlAtCoordinate,
-} from './SegmentEditorModal'
+import { buildCheckpointControlPreviewData, createCheckpointControlAtCoordinate } from './SegmentEditorModal'
 
 describe('SegmentEditorModal checkpoint geometry helpers', () => {
   it('creates polygon insert controls as editable area polygons instead of points', () => {
@@ -31,13 +28,15 @@ describe('SegmentEditorModal checkpoint geometry helpers', () => {
         geometry_shape: 'polygon',
         geometry: {
           type: 'Polygon',
-          coordinates: [[
-            [8, 49],
-            [8.01, 49],
-            [8.01, 49.01],
-            [8, 49.01],
-            [8, 49],
-          ]],
+          coordinates: [
+            [
+              [8, 49],
+              [8.01, 49],
+              [8.01, 49.01],
+              [8, 49.01],
+              [8, 49],
+            ],
+          ],
         },
         required: true,
       },
@@ -49,13 +48,15 @@ describe('SegmentEditorModal checkpoint geometry helpers', () => {
         geometry: {
           type: 'MultiPolygon',
           coordinates: [
-            [[
-              [9, 50],
-              [9.01, 50],
-              [9.01, 50.01],
-              [9, 50.01],
-              [9, 50],
-            ]],
+            [
+              [
+                [9, 50],
+                [9.01, 50],
+                [9.01, 50.01],
+                [9, 50.01],
+                [9, 50],
+              ],
+            ],
           ],
         },
         required: true,

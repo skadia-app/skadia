@@ -23,8 +23,7 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
   })
 
   const mergeMut = useMutation({
-    mutationFn: ({ primary, from }: { primary: string; from: string }) =>
-      mergeGear(primary, from),
+    mutationFn: ({ primary, from }: { primary: string; from: string }) => mergeGear(primary, from),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['gear'] })
       queryClient.invalidateQueries({ queryKey: ['gear-duplicate-candidates'] })
@@ -41,7 +40,10 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
     return (
       <div className="text-center py-8">
         <p className="text-neutral-500 dark:text-neutral-400 text-sm">{t('gearPages.merge.noneFound')}</p>
-        <button onClick={onClose} className="cursor-pointer mt-4 text-sm text-accent-DEFAULT hover:text-accent-600 font-medium transition-colors">
+        <button
+          onClick={onClose}
+          className="cursor-pointer mt-4 text-sm text-accent-DEFAULT hover:text-accent-600 font-medium transition-colors"
+        >
           {t('common.close')}
         </button>
       </div>
@@ -54,8 +56,8 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
         {t('gearPages.merge.found', { count: visiblePairs.length })}
       </p>
       {visiblePairs.map(([idA, idB]) => {
-        const gA = allGear.find((g) => g.id === idA)
-        const gB = allGear.find((g) => g.id === idB)
+        const gA = allGear.find(g => g.id === idA)
+        const gB = allGear.find(g => g.id === idB)
         if (!gA || !gB) return null
         const key = `${idA}:${idB}`
         const isPending = mergeMut.isPending
@@ -63,15 +65,13 @@ export default function GearMergePanel({ onClose }: { onClose: () => void }) {
         return (
           <div key={key} className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
             <div className="grid grid-cols-2 gap-4 mb-3">
-              {([gA, gB] as Gear[]).map((g) => (
+              {([gA, gB] as Gear[]).map(g => (
                 <div key={g.id} className="space-y-0.5">
                   <div className="font-medium text-sm text-neutral-900 dark:text-neutral-100">{g.name}</div>
                   {(g.brand || g.model) && (
                     <div className="text-xs text-neutral-500">{[g.brand, g.model].filter(Boolean).join(' ')}</div>
                   )}
-                  <div className="text-xs text-neutral-400">
-                    {formatDistanceCompact(g.total_distance_m ?? 0)}
-                  </div>
+                  <div className="text-xs text-neutral-400">{formatDistanceCompact(g.total_distance_m ?? 0)}</div>
                 </div>
               ))}
             </div>

@@ -5,15 +5,34 @@ import { fetchSegments } from '@/api/segments'
 import { listRoutePublications } from '@/api/routes'
 import { listPrivacyZones } from '@/api/privacy'
 import { fetchTags } from '@/api/tags'
-import { listTargetCollections, listTargetPlaces, listTargetRegions, type TargetCollectionMemberKind } from '@/api/targetObjects'
+import {
+  listTargetCollections,
+  listTargetPlaces,
+  listTargetRegions,
+  type TargetCollectionMemberKind,
+} from '@/api/targetObjects'
 import { memberKindLabel } from './targetLabels'
 
 interface CollectionMemberPickerProps {
-  onAdd: (member: { member_kind: TargetCollectionMemberKind; member_id?: string; member_ref?: string; role: string }) => void
+  onAdd: (member: {
+    member_kind: TargetCollectionMemberKind
+    member_id?: string
+    member_ref?: string
+    role: string
+  }) => void
   busy?: boolean
 }
 
-const MEMBER_KIND_OPTIONS: TargetCollectionMemberKind[] = ['course', 'route_publication', 'place', 'region', 'collection', 'privacy_zone', 'tag_zone', 'external_ref']
+const MEMBER_KIND_OPTIONS: TargetCollectionMemberKind[] = [
+  'course',
+  'route_publication',
+  'place',
+  'region',
+  'collection',
+  'privacy_zone',
+  'tag_zone',
+  'external_ref',
+]
 
 export default function CollectionMemberPicker({ onAdd, busy = false }: CollectionMemberPickerProps) {
   const { t } = useTranslation()
@@ -22,12 +41,36 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
   const [memberRef, setMemberRef] = useState('')
   const [role, setRole] = useState('member')
 
-  const segments = useQuery({ queryKey: ['target-member-segments'], queryFn: () => fetchSegments({ limit: 100 }), enabled: memberKind === 'course' })
-  const publications = useQuery({ queryKey: ['target-member-publications'], queryFn: () => listRoutePublications({ limit: 100 }), enabled: memberKind === 'route_publication' })
-  const places = useQuery({ queryKey: ['target-member-places'], queryFn: () => listTargetPlaces({ limit: 100 }), enabled: memberKind === 'place' })
-  const regions = useQuery({ queryKey: ['target-member-regions'], queryFn: () => listTargetRegions({ limit: 100 }), enabled: memberKind === 'region' })
-  const collections = useQuery({ queryKey: ['target-member-collections'], queryFn: () => listTargetCollections({ limit: 100 }), enabled: memberKind === 'collection' })
-  const privacyZones = useQuery({ queryKey: ['target-member-privacy-zones'], queryFn: listPrivacyZones, enabled: memberKind === 'privacy_zone' })
+  const segments = useQuery({
+    queryKey: ['target-member-segments'],
+    queryFn: () => fetchSegments({ limit: 100 }),
+    enabled: memberKind === 'course',
+  })
+  const publications = useQuery({
+    queryKey: ['target-member-publications'],
+    queryFn: () => listRoutePublications({ limit: 100 }),
+    enabled: memberKind === 'route_publication',
+  })
+  const places = useQuery({
+    queryKey: ['target-member-places'],
+    queryFn: () => listTargetPlaces({ limit: 100 }),
+    enabled: memberKind === 'place',
+  })
+  const regions = useQuery({
+    queryKey: ['target-member-regions'],
+    queryFn: () => listTargetRegions({ limit: 100 }),
+    enabled: memberKind === 'region',
+  })
+  const collections = useQuery({
+    queryKey: ['target-member-collections'],
+    queryFn: () => listTargetCollections({ limit: 100 }),
+    enabled: memberKind === 'collection',
+  })
+  const privacyZones = useQuery({
+    queryKey: ['target-member-privacy-zones'],
+    queryFn: listPrivacyZones,
+    enabled: memberKind === 'privacy_zone',
+  })
   const tags = useQuery({ queryKey: ['target-member-tags'], queryFn: fetchTags, enabled: memberKind === 'tag_zone' })
 
   const options = useMemo(() => {
@@ -49,7 +92,16 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
       default:
         return []
     }
-  }, [collections.data, memberKind, places.data, privacyZones.data, publications.data, regions.data, segments.data, tags.data])
+  }, [
+    collections.data,
+    memberKind,
+    places.data,
+    privacyZones.data,
+    publications.data,
+    regions.data,
+    segments.data,
+    tags.data,
+  ])
 
   const isExternal = memberKind === 'external_ref'
   const canSubmit = isExternal ? memberRef.trim() !== '' : memberID.trim() !== ''
@@ -57,7 +109,7 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
   return (
     <form
       className="grid gap-3 rounded-lg border border-neutral-200 p-4 dark:border-neutral-800 md:grid-cols-[180px_minmax(0,1fr)_140px_auto]"
-      onSubmit={(event) => {
+      onSubmit={event => {
         event.preventDefault()
         onAdd({
           member_kind: memberKind,
@@ -71,14 +123,18 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
     >
       <select
         value={memberKind}
-        onChange={(event) => {
+        onChange={event => {
           setMemberKind(event.target.value as TargetCollectionMemberKind)
           setMemberID('')
           setMemberRef('')
         }}
         className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
       >
-        {MEMBER_KIND_OPTIONS.map(option => <option key={option} value={option}>{memberKindLabel(option, t)}</option>)}
+        {MEMBER_KIND_OPTIONS.map(option => (
+          <option key={option} value={option}>
+            {memberKindLabel(option, t)}
+          </option>
+        ))}
       </select>
       {isExternal ? (
         <input
@@ -94,7 +150,11 @@ export default function CollectionMemberPicker({ onAdd, busy = false }: Collecti
           className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-900"
         >
           <option value="">{t('targetCollectionDetail.chooseMember')}</option>
-          {options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+          {options.map(option => (
+            <option key={option.id} value={option.id}>
+              {option.label}
+            </option>
+          ))}
         </select>
       )}
       <input

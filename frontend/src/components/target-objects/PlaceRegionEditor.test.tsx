@@ -39,13 +39,25 @@ describe('PlaceRegionEditor geometry validation', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Bereich speichern' }))
 
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
-      mode: 'region',
-      geometry: {
-        type: 'MultiPolygon',
-        coordinates: [[[[10, 47], [11, 47], [11, 48], [10, 48], [10, 47]]]],
-      },
-    }))
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'region',
+        geometry: {
+          type: 'MultiPolygon',
+          coordinates: [
+            [
+              [
+                [10, 47],
+                [11, 47],
+                [11, 48],
+                [10, 48],
+                [10, 47],
+              ],
+            ],
+          ],
+        },
+      }),
+    )
   })
 
   it('rejects point geometry for regions before submit', () => {
@@ -58,7 +70,9 @@ describe('PlaceRegionEditor geometry validation', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Bereich speichern' }))
 
-    expect(screen.getByText('Bereiche müssen als GeoJSON Polygon oder MultiPolygon gespeichert werden.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Bereiche müssen als GeoJSON Polygon oder MultiPolygon gespeichert werden.'),
+    ).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })

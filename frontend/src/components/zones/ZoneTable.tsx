@@ -48,7 +48,14 @@ function fromDisplay(value: number, convertMpsToSpeed: boolean, unitSystem: Unit
   return Math.round(metersPerSecond * 1000) / 1000
 }
 
-export default function ZoneTable({ rows, onChange, unit, unitSystem, convertMpsToKmh = false, disabled = false }: ZoneTableProps) {
+export default function ZoneTable({
+  rows,
+  onChange,
+  unit,
+  unitSystem,
+  convertMpsToKmh = false,
+  disabled = false,
+}: ZoneTableProps) {
   const idPrefix = useId()
   const { t } = useTranslation()
   const speedUnits = resolveSpeedUnitSystem(unitSystem, unit)
@@ -68,7 +75,14 @@ export default function ZoneTable({ rows, onChange, unit, unitSystem, convertMps
     // Enforce ascending order: nudge subsequent zones if needed
     for (let i = index + 1; i < next.length; i++) {
       if (next[i].high <= next[i - 1].high) {
-        next[i] = { ...next[i], high: fromDisplay(toDisplay(next[i - 1].high, convertMpsToKmh, speedUnits) + (convertMpsToKmh ? 0.1 : 1), convertMpsToKmh, speedUnits) }
+        next[i] = {
+          ...next[i],
+          high: fromDisplay(
+            toDisplay(next[i - 1].high, convertMpsToKmh, speedUnits) + (convertMpsToKmh ? 0.1 : 1),
+            convertMpsToKmh,
+            speedUnits,
+          ),
+        }
       }
     }
     onChange(next)
@@ -77,7 +91,10 @@ export default function ZoneTable({ rows, onChange, unit, unitSystem, convertMps
   function addZone() {
     const lastHigh = rows.length > 0 ? rows[rows.length - 1].high : 0
     const increment = convertMpsToKmh ? fromDisplay(1, true, speedUnits) : 10
-    onChange([...rows, { name: t('activityTables.zoneTable.defaultName', { number: rows.length + 1 }), high: lastHigh + increment }])
+    onChange([
+      ...rows,
+      { name: t('activityTables.zoneTable.defaultName', { number: rows.length + 1 }), high: lastHigh + increment },
+    ])
   }
 
   function removeZone(index: number) {
@@ -97,8 +114,12 @@ export default function ZoneTable({ rows, onChange, unit, unitSystem, convertMps
         <thead>
           <tr className="text-left text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-neutral-700">
             <th className="pb-2 font-medium w-32">{t('activityTables.zoneTable.name')}</th>
-            <th className="pb-2 font-medium w-28 text-right">{t('activityTables.zoneTable.low')} ({unit})</th>
-            <th className="pb-2 font-medium w-28 text-right">{t('activityTables.zoneTable.high')} ({unit})</th>
+            <th className="pb-2 font-medium w-28 text-right">
+              {t('activityTables.zoneTable.low')} ({unit})
+            </th>
+            <th className="pb-2 font-medium w-28 text-right">
+              {t('activityTables.zoneTable.high')} ({unit})
+            </th>
             <th className="pb-2 w-8" />
           </tr>
         </thead>
@@ -124,7 +145,9 @@ export default function ZoneTable({ rows, onChange, unit, unitSystem, convertMps
                 </td>
                 <td className="py-1.5 pr-2 text-right">
                   {isLast ? (
-                    <span className="text-neutral-400 dark:text-neutral-500 tabular-nums">{t('activityTables.zoneTable.max')}</span>
+                    <span className="text-neutral-400 dark:text-neutral-500 tabular-nums">
+                      {t('activityTables.zoneTable.max')}
+                    </span>
                   ) : (
                     <input
                       type="number"

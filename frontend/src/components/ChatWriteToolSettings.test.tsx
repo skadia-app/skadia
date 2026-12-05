@@ -73,12 +73,16 @@ describe('ChatWriteToolSettings', () => {
     renderSettings()
     await screen.findByText('AI-Agent-Berechtigungen')
 
-    expect(screen.queryByRole('switch', {
-      name: 'Dokument-OCR-Text dem AI-Agenten zugänglich machen',
-    })).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', {
-      name: 'AI-Agent darf Änderungen vorschlagen',
-    })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('switch', {
+        name: 'Dokument-OCR-Text dem AI-Agenten zugänglich machen',
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('switch', {
+        name: 'AI-Agent darf Änderungen vorschlagen',
+      }),
+    ).toBeInTheDocument()
   })
 
   it('does not expose sensitive controls while capabilities are unknown', async () => {
@@ -88,12 +92,16 @@ describe('ChatWriteToolSettings', () => {
     renderSettings()
     await screen.findByText('AI-Agent-Berechtigungen')
 
-    expect(screen.queryByRole('switch', {
-      name: 'Dokument-OCR-Text dem AI-Agenten zugänglich machen',
-    })).not.toBeInTheDocument()
-    expect(screen.getByRole('switch', {
-      name: 'AI-Agent darf Änderungen vorschlagen',
-    })).toHaveProperty('disabled', true)
+    expect(
+      screen.queryByRole('switch', {
+        name: 'Dokument-OCR-Text dem AI-Agenten zugänglich machen',
+      }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('switch', {
+        name: 'AI-Agent darf Änderungen vorschlagen',
+      }),
+    ).toHaveProperty('disabled', true)
     expect(screen.queryByLabelText('Aktivität umbenennen')).not.toBeInTheDocument()
   })
 

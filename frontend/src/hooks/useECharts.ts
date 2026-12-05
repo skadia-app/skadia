@@ -47,8 +47,7 @@ export function useECharts(
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Resolve the two call-styles into a unified shape.
-  const onChart =
-    typeof onChartOrOptions === 'function' ? onChartOrOptions : onChartOrOptions?.onChart
+  const onChart = typeof onChartOrOptions === 'function' ? onChartOrOptions : onChartOrOptions?.onChart
   const enabled =
     typeof onChartOrOptions === 'object' && onChartOrOptions !== null && !('call' in onChartOrOptions)
       ? (onChartOrOptions.enabled ?? true)
