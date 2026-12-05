@@ -75,11 +75,44 @@ Skadia is a self-hosted fitness and outdoor activity platform for cycling, runni
 
 ### Prerequisites
 
-- **Linux (primary tested path):** Docker Compose or Podman Compose (rootless Podman is the primary tested runtime), Git, OpenSSL, and standard POSIX shell tools.
-- **Windows 11 (Docker Desktop):** Supported with either the **WSL2** or **Hyper-V** backend. Cloning into a native WSL2 Linux distribution (`~/skadia`) is recommended for best I/O performance, POSIX file modes, and PostgreSQL durability; running directly on Windows NTFS/ReFS drives via **Git Bash** (from Git for Windows, which bundles `openssl`) also works.
-- On **btrfs**, PostgreSQL data directories must have copy-on-write disabled (`chattr +C`) before database initialization. `scripts/setup.sh` applies this automatically for the default local data path.
+Skadia runs as a set of containers. You need a container runtime with Compose, Git, and a Bash shell. Pick your platform:
+
+<details>
+<summary><strong>Linux (primary tested path)</strong></summary>
+
+- Docker with the Compose plugin, or Podman with Podman Compose (rootless Podman is the primary tested runtime).
+- Git, OpenSSL, and standard POSIX shell tools.
+
+Open a terminal in the folder where Skadia should live and continue with [Install and Start](#install-and-start).
+
+</details>
+
+<details>
+<summary><strong>Windows 11 — WSL2 (recommended)</strong></summary>
+
+1. Install WSL2 with a Linux distribution: run `wsl --install` in a PowerShell window opened as administrator, restart Windows, and create the Linux user when the distribution starts for the first time.
+2. Install **Docker Desktop** from <https://www.docker.com/products/docker-desktop/> and keep the default **WSL2** backend enabled.
+3. In Docker Desktop, open **Settings > Resources > WSL integration** and enable your Linux distribution. Without this, `docker` is missing inside the WSL2 shell.
+4. Open a WSL2 Linux shell (for example via the Start menu entry of your Linux distribution) and check that `docker compose version` works.
+5. Clone Skadia inside the Linux home directory (for example `~/skadia`), not under `/mnt/c/...`. The Linux filesystem gives better I/O performance, POSIX file modes, and PostgreSQL durability.
+6. Continue with [Install and Start](#install-and-start) in that WSL2 shell.
+
+</details>
+
+<details>
+<summary><strong>Windows 11 — Git Bash</strong></summary>
+
+1. Install **Docker Desktop** from <https://www.docker.com/products/docker-desktop/> and start it once.
+2. Install **Git for Windows** from <https://git-scm.com/download/win>. It includes **Git Bash** and `openssl`.
+3. In Windows Explorer, open the folder where Skadia should live (preferably on an SSD with NTFS/ReFS; avoid FAT32/exFAT drives).
+4. Hold **Shift**, right-click an empty area of the folder, and choose **Open Git Bash here** (on Windows 11 you may need **Show more options** first).
+5. Continue with [Install and Start](#install-and-start) **in that Git Bash window**.
+
+</details>
 
 ### Install and Start
+
+> **Windows:** run the commands below in a WSL2 shell or in Git Bash, **not in PowerShell or CMD**. They cannot run the `.sh` scripts.
 
 ```bash
 git clone https://github.com/skadia-app/skadia.git
@@ -88,17 +121,21 @@ cd skadia
 ./scripts/compose.sh up -d --build --remove-orphans
 ```
 
-Open `http://localhost:8080`.
+Open the URL shown at the end of `./scripts/setup.sh` (by default `http://localhost:8080`).
 
-- **First build:** Because prebuilt container images are not yet published, the initial `--build` compiles the React frontend and Go API binary locally (plus geospatial tools, and PyTorch if `ml` is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
-- **Setup & runtime:** `./scripts/setup.sh` initializes `.env` (do not copy `.env.example` directly), detects Podman or Docker, generates secrets, and lets you choose between the `core` and `full` profiles. `./scripts/compose.sh` runs Compose with the configured runtime.
-- **Memory defaults:** `./scripts/setup.sh` detects available container-runtime or host RAM and writes matching `POSTGRES_SHARED_BUFFERS` and `POSTGRES_MEM_LIMIT` defaults to `.env` (capped conservatively for the `core` profile). You can still tune those values manually in `.env` at any time. See [Resource Usage](#resource-usage).
-- **Network binding:** Port `8080` binds to `127.0.0.1` by default; if port `8080` is already in use during interactive `./scripts/setup.sh`, the wizard offers a free fallback port and updates `SKADIA_APP_PORT`, `APP_URL`, and `FRONTEND_URL` together. For LAN or internet access, select server mode during `./scripts/setup.sh` (enables the Traefik `proxy` profile) or place an external reverse proxy in front of Skadia.
-- **First account:** The first registered account becomes the administrator unless `BOOTSTRAP_ADMIN_USER` is set in `.env`.
+- **Setup wizard:** `./scripts/setup.sh` creates `.env` (do not copy `.env.example` directly), detects Docker or Podman, generates secrets, and asks for the deployment mode, the `core`/`full` profile, optional ML and local LLM services, storage, email, registration, and an optional admin account. If you stop the wizard early, the next run asks all questions again and keeps already generated secrets.
+- **Local language model:** The `llm` profile includes no model. After the first start, download one with `./scripts/compose.sh exec ollama ollama pull <model>` and select it in the Admin UI.
+- **Local S3 via Garage:** If you choose *Local S3 via Garage* as storage, the wizard offers to initialize Garage at the end. If you skip that, run `./scripts/init-garage.sh --start` before `./scripts/compose.sh up`, otherwise the API cannot start.
+- **Admin account:** When the wizard creates the admin account, sign in with the **email address** you entered, not the username. Without an admin account from the wizard, the first account registered in the browser becomes the administrator. If the admin settings in `.env` are invalid, the API does not start and logs the reason.
+- **First build:** Prebuilt container images are not yet published, so the first `--build` compiles the web app and API locally (plus geospatial tools, and PyTorch if the ML service is enabled). Expect several minutes and multiple GB of downloaded base images and packages.
+- **Access from other machines:** By default Skadia only listens on `127.0.0.1`. For LAN or internet access, choose the server mode in `./scripts/setup.sh`: a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for a trusted local network, or your own reverse proxy in front of Skadia.
+- **Ports and memory:** If port `8080` is taken, the wizard offers a free port and updates the URLs. It also picks PostgreSQL memory defaults from the detected RAM; see [Resource Usage](#resource-usage).
+- `./scripts/compose.sh` runs Compose with the runtime and settings chosen during setup; use it for all later Compose commands.
 
-#### Windows 11 / Docker Desktop Notes
+<details>
+<summary><strong>Advanced / platform notes</strong></summary>
 
-- **Shell & filesystem:** Run `./scripts/setup.sh` and `./scripts/compose.sh` inside a WSL2 Linux shell (recommended, repo under `~/skadia`) or in **Git Bash** on an NTFS/ReFS drive (avoid FAT32/exFAT for PostgreSQL data and `.env`). PowerShell alone cannot execute the `.sh` scripts.
+- **btrfs:** PostgreSQL data directories must have copy-on-write disabled (`chattr +C`) before the database is initialized. `./scripts/setup.sh` applies this automatically for the default data path.
 - **WSL2 memory reclaim (`vmmemWSL`):** During the first local image build, WSL2 caches several GiB of Linux page cache and may keep it allocated in Windows Task Manager even when containers are idle. Add `%USERPROFILE%\.wslconfig` and run `wsl --shutdown` once if you want Windows to reclaim build cache automatically:
 
   ```ini
@@ -107,7 +144,10 @@ Open `http://localhost:8080`.
   autoMemoryReclaim=gradual
   ```
 
-  *(If you use Docker Desktop's **Hyper-V** backend instead of WSL2, configure container memory limits under **Docker Desktop -> Settings -> Resources**.)*
+- **Hyper-V backend:** If Docker Desktop uses the **Hyper-V** backend instead of WSL2, configure container memory limits under **Docker Desktop -> Settings -> Resources**.
+- **Windows drives:** Running directly on NTFS/ReFS drives via Git Bash works, but bind mounts are slower and have no POSIX file modes; a WSL2 Linux filesystem is recommended for production data.
+
+</details>
 
 ---
 
@@ -138,7 +178,7 @@ Configured via `COMPOSE_PROFILES` in `.env` (managed by `scripts/setup.sh`):
 - `s3`: Bundled Garage S3-compatible object storage.
 - `ml`: Python ML worker (daily Readiness score, activity clustering, CLIP photo embeddings, plus PDF receipt/document and vision extraction when an LLM provider is configured).
 - `llm`: Local Ollama and LiteLLM broker containers.
-- `proxy`: Traefik reverse proxy with ACME/TLS support.
+- `proxy`: Traefik reverse proxy (HTTPS via Let's Encrypt, or plain HTTP for trusted local networks); not used when Skadia runs behind your own reverse proxy.
 
 ### Resource Usage
 
@@ -165,6 +205,7 @@ CPU, memory, and disk requirements depend heavily on which profiles and geodata 
 
 # CLI Copernicus GLO-30 DEM download + import (full profile; requires raster2pgsql and psql on host)
 ./scripts/dem-download-glo30.sh
+# Import from the directory the download script prints (DEM_HOST_PATH or <SKADIA_DATA_ROOT>/dem/glo30_tiles)
 ./scripts/dem-import.sh glo30 ./data/dem/glo30_tiles/ 30
 ```
 
@@ -239,7 +280,7 @@ cd frontend && npm ci && npm run dev
 cd services/api && go test ./internal/garmin ./internal/fitimport
 ```
 
-For local ML service development, copy `docker-compose.override.example.yml` to `docker-compose.override.yml` to bind-mount `./services/ml`.
+For local ML service development, copy `docker-compose.override.example.yml` to `docker-compose.override.yml` to bind-mount `./services/ml`, then enable it once with `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh` (setup adds the file to `COMPOSE_FILE`).
 
 ---
 
