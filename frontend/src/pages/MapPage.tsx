@@ -54,6 +54,7 @@ import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
 import { apiClient, apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { fetchSegments, type Segment } from '@/api/segments'
+import { fetchSummitTileVersion } from '@/api/summits'
 import {
   fetchTags,
   updateTag,
@@ -397,8 +398,9 @@ export default function MapPage() {
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Track which user_id was last used for each source so changes
-  // (for example after loading the /me response) trigger a reload.
-  const lastSummitsUserId = useRef<string>('')
+  // (for example after loading the /me response) trigger a reload. The summit
+  // source also tracks the tile version, see the summit layer effect.
+  const lastSummitsSourceKey = useRef<string>('')
   const lastForestsUserId = useRef<string>('')
   const lastPoisUserId = useRef<string>('')
 
@@ -1584,6 +1586,19 @@ export default function MapPage() {
     staleTime: Infinity,
   })
   const currentUserId = meData?.user_id ?? ''
+
+  // The summit tiles carry the user's visited state and are cached by URL, so the
+  // URL includes a version that changes when the user's summit visits change.
+  // The layer waits until the lookup has settled; a failed lookup only means
+  // the URL has no version.
+  const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
+    queryKey: ['summit-tile-version', currentUserId],
+    queryFn: fetchSummitTileVersion,
+    enabled: overlayState.showSummits && currentUserId !== '',
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+  })
 
   const { data: visitedPoisGeoJSON } = useQuery({
     queryKey: ['visited-pois'],
@@ -3143,15 +3158,18 @@ export default function MapPage() {
     if (!map || styleVersion === 0) return
     const martinBase =
       (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
-    const summitTileUrl = `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
+    const summitTileUrl =
+      `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}` +
+      (summitTileVersion ? `&v=${encodeURIComponent(summitTileVersion)}` : '')
+    const summitsSourceKey = `${currentUserId}|${summitTileVersion ?? ''}`
 
     const addSummitsLayer = () => {
       // The tiles are per user: without a known user the source URL would be
       // identical for every user and a shared cache could serve one user's tiles
       // to another. The effect re-runs once the user is known.
-      if (!currentUserId) return
-      // Reload source when user_id changed (render visited flag correctly).
-      if (map.getSource('summits-source') && lastSummitsUserId.current !== currentUserId) {
+      if (!currentUserId || summitTileVersionPending) return
+      // Reload the source when the user or the tile version changed (render the visited flag correctly).
+      if (map.getSource('summits-source') && lastSummitsSourceKey.current !== summitsSourceKey) {
         if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
         map.removeSource('summits-source')
       }
@@ -3162,7 +3180,7 @@ export default function MapPage() {
           minzoom: 0,
           maxzoom: 14,
         })
-        lastSummitsUserId.current = currentUserId
+        lastSummitsSourceKey.current = summitsSourceKey
       }
       if (!map.getLayer('summits-layer')) {
         map.addLayer({
@@ -3233,7 +3251,14 @@ export default function MapPage() {
       if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
       if (map.getSource('summits-source')) map.removeSource('summits-source')
     }
-  }, [overlayState.showSummits, overlayState.summitsOnlyVisited, styleVersion, currentUserId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    overlayState.showSummits,
+    overlayState.summitsOnlyVisited,
+    styleVersion,
+    currentUserId,
+    summitTileVersion,
+    summitTileVersionPending,
+  ]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Water layer ──────────────────────────────────────────────────────────
   useEffect(() => {
