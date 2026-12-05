@@ -13,7 +13,7 @@ for arg in "$@"; do
         --force-layout) FORCE_LAYOUT=true ;;
         -h|--help)
             echo "Usage: $0 [--start] [--force-layout]"
-            echo "  --start  Run '<runtime> compose up -d garage' before initialization."
+            echo "  --start  Run '<runtime> compose --profile s3 up -d garage' before initialization."
             echo "  --force-layout  Re-assign the local Garage node layout even if it already appears in the layout."
             exit 0
             ;;
@@ -29,6 +29,10 @@ cd "$PROJECT_ROOT"
 
 # shellcheck source=scripts/lib/secure_env.sh
 source "$PROJECT_ROOT/scripts/lib/secure_env.sh"
+# shellcheck source=scripts/lib/runtime.sh
+source "$PROJECT_ROOT/scripts/lib/runtime.sh"
+# shellcheck source=scripts/lib/secret_gen.sh
+source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
 
 env_file_get() {
     local key="$1"
@@ -77,48 +81,35 @@ env_default() {
     fi
 }
 
-gen_hex_bytes() {
-    local bytes="$1"
-    local raw=""
-    raw="$(openssl rand -hex "$bytes" 2>/dev/null || head -c "$bytes" /dev/urandom | xxd -p 2>/dev/null || echo "")"
-    printf '%s' "$raw" | tr -d '\r\n'
-}
-
-gen_secret() {
-    gen_hex_bytes 32
-}
-
-gen_garage_access_key() {
-    local suffix
-    suffix="$(gen_hex_bytes 12)"
-    if [ -n "$suffix" ]; then
-        printf 'GK%s\n' "$suffix"
-    fi
-}
-
 detect_compose() {
     local requested
-    requested="$(env_get "SKADIA_CONTAINER_RUNTIME")"
+    local runtime
     if [ -n "${SKADIA_COMPOSE_CMD:-}" ]; then
         # shellcheck disable=SC2206
         COMPOSE=($SKADIA_COMPOSE_CMD)
-    elif [ "$requested" = "docker" ] && command -v docker &>/dev/null && docker compose version &>/dev/null; then
-        COMPOSE=(docker compose)
-    elif [ "$requested" = "podman" ] && command -v podman &>/dev/null && podman compose version &>/dev/null; then
-        COMPOSE=(podman compose)
-    elif command -v docker &>/dev/null && docker compose version &>/dev/null; then
-        COMPOSE=(docker compose)
-    elif command -v podman &>/dev/null && podman compose version &>/dev/null; then
-        COMPOSE=(podman compose)
-    else
-        echo "ERROR: neither 'podman compose' nor 'docker compose' is available." >&2
+        return
+    fi
+    requested="$(env_get "SKADIA_CONTAINER_RUNTIME")"
+    if ! runtime="$(skadia_resolve_runtime "${requested:-auto}" "$(env_get "DOCKER_SOCKET")")"; then
+        echo "ERROR: SKADIA_CONTAINER_RUNTIME must be auto, docker, or podman; got '${requested}'." >&2
         exit 1
     fi
+    if [ -z "$runtime" ]; then
+        echo "ERROR: $(skadia_runtime_unavailable_message "${requested:-auto}")" >&2
+        exit 1
+    fi
+    COMPOSE=("$runtime" compose)
 }
 
 compose() {
     # Prevent Git Bash / MSYS2 from rewriting container paths like /garage into Windows paths.
     MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${COMPOSE[@]}" "$@"
+}
+
+# garage ARGS... — runs the Garage CLI inside the running container without a TTY
+# so the script also works from non-interactive shells, CI, and Git Bash.
+garage() {
+    compose exec -T garage /garage "$@"
 }
 
 append_bucket() {
@@ -139,11 +130,11 @@ ensure_access_key() {
     local info
     local actual_key_id
 
-    if compose exec garage /garage key import --yes -n skadia-dev-key "$S3_ACCESS_KEY" "$S3_SECRET_KEY" 2>/dev/null; then
+    if garage key import --yes -n skadia-dev-key "$S3_ACCESS_KEY" "$S3_SECRET_KEY" 2>/dev/null; then
         return
     fi
 
-    if ! info="$(compose exec garage /garage key info "$S3_ACCESS_KEY" 2>/dev/null)"; then
+    if ! info="$(garage key info "$S3_ACCESS_KEY" 2>/dev/null)"; then
         echo "ERROR: Could not import or find Garage key ${S3_ACCESS_KEY}." >&2
         exit 1
     fi
@@ -202,12 +193,12 @@ esac
 
 if $START_GARAGE; then
     echo "Starting Garage service..."
-    compose up -d garage
+    compose --profile s3 up -d garage
 fi
 
 echo "Waiting for Garage to be ready..."
 for i in $(seq 1 30); do
-    if compose exec garage /garage status &>/dev/null; then
+    if garage status &>/dev/null; then
         echo "Garage is ready."
         break
     fi
@@ -218,26 +209,36 @@ for i in $(seq 1 30); do
     sleep 1
 done
 
-NODE_ID="$(compose exec garage /garage status 2>/dev/null | grep -oE '[a-f0-9]{16}' | head -1)"
+NODE_ID="$(garage status 2>/dev/null | grep -oE '[a-f0-9]{16}' | head -1)"
 if [ -z "$NODE_ID" ]; then
     echo "ERROR: Could not determine Garage node ID." >&2
     exit 1
 fi
 echo "Node ID: $NODE_ID"
 
-LAYOUT_SHOW="$(compose exec garage /garage layout show 2>/dev/null || true)"
+LAYOUT_SHOW="$(garage layout show 2>/dev/null || true)"
 if $FORCE_LAYOUT || ! grep -q "$NODE_ID" <<<"$LAYOUT_SHOW"; then
     echo "Assigning layout..."
-    compose exec garage /garage layout assign -z dc1 -c 1G "$NODE_ID"
-    LAYOUT_SHOW="$(compose exec garage /garage layout show 2>/dev/null || true)"
+    garage layout assign -z dc1 -c 1G "$NODE_ID"
+    LAYOUT_SHOW="$(garage layout show 2>/dev/null || true)"
 else
     echo "Node already appears in Garage layout; leaving layout assignment unchanged."
 fi
 
-LAYOUT_VERSION="$(printf '%s\n' "$LAYOUT_SHOW" | grep -oE 'version [0-9]+' | awk '{print $2}' | head -1 || true)"
-LAYOUT_VERSION="${LAYOUT_VERSION:-1}"
-compose exec garage /garage layout apply --version "$LAYOUT_VERSION"
-echo "Layout applied."
+# Garage only accepts "layout apply" for staged role changes, and the version must
+# be exactly current+1. Prefer the version from Garage's own apply hint; fall back
+# to current+1. Without staged changes (re-run on an initialized node) skip apply.
+if grep -qiE 'staged role changes|layout apply --version' <<<"$LAYOUT_SHOW"; then
+    LAYOUT_VERSION="$(grep -oE 'apply --version [0-9]+' <<<"$LAYOUT_SHOW" | awk '{print $3}' | head -1 || true)"
+    if [ -z "$LAYOUT_VERSION" ]; then
+        _current_layout_version="$(grep -oiE 'layout version:? [0-9]+' <<<"$LAYOUT_SHOW" | grep -oE '[0-9]+$' | head -1 || true)"
+        LAYOUT_VERSION=$(( ${_current_layout_version:-0} + 1 ))
+    fi
+    garage layout apply --version "$LAYOUT_VERSION"
+    echo "Layout applied (version $LAYOUT_VERSION)."
+else
+    echo "No staged Garage layout changes; layout already applied."
+fi
 
 _s3_access_inline="$(env_get S3_ACCESS_KEY)"
 _s3_access_file="$(env_get S3_ACCESS_KEY_FILE)"
@@ -328,7 +329,7 @@ append_bucket "$(env_get S3_BUCKET_MEDIA)"
 
 for bucket in "${BUCKETS[@]}"; do
     echo "Creating bucket ${bucket}..."
-    compose exec garage /garage bucket create "$bucket" 2>/dev/null || echo "Bucket ${bucket} already exists."
+    garage bucket create "$bucket" 2>/dev/null || echo "Bucket ${bucket} already exists."
 done
 
 echo "Importing API key..."
@@ -336,10 +337,10 @@ ensure_access_key
 
 echo "Granting access..."
 for bucket in "${BUCKETS[@]}"; do
-    compose exec garage /garage bucket allow "$bucket" --read --write --key "$S3_ACCESS_KEY"
+    garage bucket allow "$bucket" --read --write --key "$S3_ACCESS_KEY"
 done
 
 echo ""
 echo "Garage initialization complete."
 echo "Key info:"
-compose exec garage /garage key info "$S3_ACCESS_KEY"
+garage key info "$S3_ACCESS_KEY"

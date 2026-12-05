@@ -8,11 +8,13 @@
 #   ./scripts/setup.sh              # interactive
 #   ./scripts/setup.sh --quiet      # non-interactive (CI/automation)
 #   ./scripts/setup.sh --reconfigure  # re-ask all questions (secrets are never overwritten)
+#   ./scripts/setup.sh --quiet --init-garage  # also initialize local Garage S3 without prompting
 
 set -euo pipefail
 
 QUIET=false
 RECONFIG=false
+INIT_GARAGE_FLAG=false
 CLI_TARGET=""
 CLI_RUNTIME=""
 while [ "$#" -gt 0 ]; do
@@ -20,6 +22,7 @@ while [ "$#" -gt 0 ]; do
     case "$arg" in
         --quiet)       QUIET=true ;;
         --reconfigure) RECONFIG=true ;;
+        --init-garage) INIT_GARAGE_FLAG=true ;;
         --target)
             shift
             CLI_TARGET="${1:-}"
@@ -38,11 +41,18 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
+# Optional environment override for quiet server installs.
+SKADIA_SERVER_TLS_MODE_FROM_ENV="${SKADIA_SERVER_TLS_MODE:-}"
+
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
 # shellcheck source=scripts/lib/secure_env.sh
 source "$PROJECT_ROOT/scripts/lib/secure_env.sh"
+# shellcheck source=scripts/lib/runtime.sh
+source "$PROJECT_ROOT/scripts/lib/runtime.sh"
+# shellcheck source=scripts/lib/secret_gen.sh
+source "$PROJECT_ROOT/scripts/lib/secret_gen.sh"
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
@@ -61,6 +71,19 @@ error()   { echo -e "${RED}[ERROR]${NC} $*"; }
 step()    { echo -e "\n${BOLD}${CYAN}══ $* ${NC}"; }
 skipped() { echo -e "${GREEN}[OK]${NC}    $* — already configured, skipping."; }
 
+# When Git Bash was launched from Explorer or PowerShell, its window closes as
+# soon as the script ends, including after an error, and the output would never
+# be seen. Pause on exit in interactive Windows sessions.
+pause_windows_window_on_exit() {
+    local status=$?
+    if ! $QUIET && secure_env_is_windows_bash && [ -t 0 ]; then
+        echo ""
+        read -rp "Press Enter to close this window..." _close_window || true
+    fi
+    return "$status"
+}
+trap pause_windows_window_on_exit EXIT
+
 # ─── Intro ────────────────────────────────────────────────────────────────────
 
 echo ""
@@ -76,6 +99,32 @@ echo "────────────────────────�
 echo ""
 
 # ─── Helper: set or update a key in .env ─────────────────────────────────────
+
+# ascii_matches VALUE REGEX — bash regex match in the C locale, so ranges such
+# as [A-Za-z] never accept non-ASCII letters (the API checks ASCII only).
+ascii_matches() (
+    LC_ALL=C
+    [[ "$1" =~ $2 ]]
+)
+
+# byte_length VALUE — length in bytes, matching Go's len() in the API checks.
+byte_length() (
+    LC_ALL=C
+    printf '%s\n' "${#1}"
+)
+
+# env_value_safe VALUE — false when Compose would change the value while
+# reading .env: "$" starts variable interpolation, "#" can start a comment,
+# quotes and backslashes change quoting, and outer whitespace is trimmed.
+env_value_safe() {
+    local value="$1"
+    case "$value" in
+        *'$'*|*'#'*|*"'"*|*'"'*|*'`'*|*'\'*) return 1 ;;
+        [[:space:]]*|*[[:space:]]) return 1 ;;
+    esac
+    return 0
+}
+ENV_VALUE_SAFE_HINT='Do not use $ # quotes backticks or backslashes, or leading/trailing spaces: .env values are read by Docker/Podman Compose, which would change them.'
 
 # env_set KEY VALUE — sets or replaces KEY=VALUE in .env (also handles commented-out lines)
 env_set() {
@@ -211,24 +260,13 @@ if [ "$DATA_ROOT_CANONICAL" = "$PROJECT_ROOT_CANONICAL" ]; then
     exit 1
 fi
 
-# gen_hex_bytes N — generates N random bytes as lowercase hex without CR/LF
-gen_hex_bytes() {
-    local bytes="$1"
-    local raw=""
-    raw="$(openssl rand -hex "$bytes" 2>/dev/null || head -c "$bytes" /dev/urandom | xxd -p 2>/dev/null || echo "")"
-    printf '%s' "$raw" | tr -d '\r\n'
-}
-
-# gen_secret — generates 32 random bytes as hex (64 chars)
-gen_secret() {
-    gen_hex_bytes 32
-}
-
-gen_garage_access_key() {
-    local suffix
-    suffix="$(gen_hex_bytes 12)"
-    if [ -n "$suffix" ]; then
-        printf 'GK%s\n' "$suffix"
+# require_secret VALUE NAME — aborts when secret generation produced nothing.
+require_secret() {
+    local value="$1"
+    local name="$2"
+    if [ -z "$value" ]; then
+        error "Could not generate $name: no working random generator (openssl, xxd, or od)."
+        exit 1
     fi
 }
 
@@ -341,9 +379,40 @@ render_garage_config() {
     chmod 0600 "$target"
 }
 
+# garage_toml_value FILE KEY — prints the quoted value of KEY = "..." in FILE.
+garage_toml_value() {
+    awk -v key="$2" '$0 ~ "^" key "[[:space:]]*=" { sub(/^[^=]*=[[:space:]]*"/, ""); sub(/"[[:space:]]*$/, ""); print; exit }' "$1"
+}
+
+# render_garage_template TEMPLATE RPC_SECRET ADMIN_TOKEN — prints the rendered config.
+render_garage_template() {
+    local content
+    content="$(< "$1")"
+    content="${content//\$\{GARAGE_RPC_SECRET\}/$2}"
+    content="${content//\$\{GARAGE_ADMIN_TOKEN\}/$3}"
+    printf '%s\n' "$content"
+}
+
 ensure_garage_config() {
+    local file_rpc
+    local file_token
     if [ -f garage/garage.toml ]; then
         secure_env_ensure_private garage/garage.toml "$QUIET" || exit 1
+        file_rpc="$(garage_toml_value garage/garage.toml rpc_secret)"
+        file_token="$(garage_toml_value garage/garage.toml admin_token)"
+        if [ -f garage/garage.toml.template ] \
+            && { [ "$file_rpc" != "$(env_get "GARAGE_RPC_SECRET")" ] || [ "$file_token" != "$(env_get "GARAGE_ADMIN_TOKEN")" ]; }; then
+            # Only an unmodified copy of the template is rewritten; hand-edited
+            # configs are left alone.
+            if [ "$(render_garage_template garage/garage.toml.template "$file_rpc" "$file_token")" = "$(< garage/garage.toml)" ]; then
+                render_garage_config garage/garage.toml.template garage/garage.toml
+                ok "Regenerated garage/garage.toml with GARAGE_RPC_SECRET / GARAGE_ADMIN_TOKEN from .env."
+                info "Restart Garage if it is running: ./scripts/compose.sh restart garage"
+            else
+                warn "garage/garage.toml was edited and does not use GARAGE_RPC_SECRET / GARAGE_ADMIN_TOKEN from .env; leaving it unchanged."
+            fi
+            return
+        fi
         ok "garage/garage.toml already exists."
         return
     fi
@@ -451,40 +520,22 @@ case "$REQUESTED_RUNTIME" in
         ;;
 esac
 
-runtime_has_compose() {
-    local runtime="$1"
-    command -v "$runtime" &>/dev/null && "$runtime" compose version &>/dev/null
-}
-
-if [ "$REQUESTED_RUNTIME" = "docker" ]; then
-    if runtime_has_compose docker; then
-        RUNTIME=docker
-    fi
-elif [ "$REQUESTED_RUNTIME" = "podman" ]; then
-    if runtime_has_compose podman; then
-        RUNTIME=podman
-    fi
-else
-    _existing_socket_hint="$(env_get "DOCKER_SOCKET")"
-    if [[ "$_existing_socket_hint" == *podman* ]] && runtime_has_compose podman; then
-        RUNTIME=podman
-    elif runtime_has_compose docker; then
-        RUNTIME=docker
-    elif runtime_has_compose podman; then
-        RUNTIME=podman
-    fi
-fi
+_existing_socket_hint="$(env_get "DOCKER_SOCKET")"
+RUNTIME="$(skadia_resolve_runtime "$REQUESTED_RUNTIME" "$_existing_socket_hint" || true)"
 
 if [ -z "$RUNTIME" ]; then
-    error "Neither docker nor podman found for runtime '$REQUESTED_RUNTIME'. Install one first."
-    exit 1
-fi
-
-if ! $RUNTIME compose version &>/dev/null; then
-    error "'$RUNTIME compose' not available. Install the compose plugin."
+    error "$(skadia_runtime_unavailable_message "$REQUESTED_RUNTIME")"
     exit 1
 fi
 ok "Using: $RUNTIME compose ($($RUNTIME compose version --short 2>/dev/null || echo 'unknown'))"
+
+if ! skadia_secret_generator_available; then
+    error "No random generator found. Install OpenSSL (recommended) or xxd/coreutils od, then re-run setup."
+    exit 1
+fi
+if ! command -v openssl >/dev/null 2>&1; then
+    warn "openssl not found — using a /dev/urandom fallback for secret generation."
+fi
 
 SKADIA_SELECTED_CONTAINER_RUNTIME="$RUNTIME"
 SKADIA_SELECTED_CONTAINER_USER="$(id -u):$(id -g)"
@@ -836,7 +887,15 @@ esac
 
 step "Step 4: Environment file & secrets"
 
+postgres_cluster_initialized() {
+    [ -d "$DATA_ROOT/postgres/data" ] \
+        || [ -d "$DATA_ROOT/postgres/base" ] \
+        || [ -d "$DATA_ROOT/postgres/global" ]
+}
+
+_env_created_now=false
 if [ ! -f .env ]; then
+    _env_created_now=true
     if [ -f .env.example ]; then
         secure_env_install_from_example .env.example .env
         info "Created .env from .env.example."
@@ -844,9 +903,29 @@ if [ ! -f .env ]; then
         warn ".env.example not found — create .env manually."
         secure_env_install_from_example /dev/null .env
     fi
+    # Marks a setup run that has not reached the summary yet. An aborted first
+    # run (Ctrl+C) leaves this marker behind, so the next run asks every install
+    # decision again instead of treating .env.example defaults as answers.
+    env_set "SKADIA_SETUP_STATE" "incomplete"
 else
     secure_env_ensure_private .env "$QUIET"
     ok ".env already exists."
+fi
+
+# Empty for installs set up before SKADIA_SETUP_STATE existed.
+_setup_state_before="$(env_get "SKADIA_SETUP_STATE")"
+$_env_created_now && _setup_state_before="new"
+SETUP_RESUMED_INCOMPLETE=false
+if { [ "$_setup_state_before" = "incomplete" ] || [ "$_setup_state_before" = "new" ]; } && ! $QUIET && ! $RECONFIG; then
+    SETUP_RESUMED_INCOMPLETE=true
+    if ! $_env_created_now; then
+        warn "The previous setup run did not finish — all install decisions will be asked again (existing secrets are kept)."
+    fi
+fi
+# Every interactive run marks .env as in progress until Step 17, so a run
+# aborted halfway (also with --reconfigure) is detected by the next run.
+if ! $QUIET; then
+    env_set "SKADIA_SETUP_STATE" "incomplete"
 fi
 
 env_matches_example_value() {
@@ -874,26 +953,48 @@ should_prompt_fresh_example_decision() {
     ! $QUIET && ! $RECONFIG && $_env_looks_like_fresh_example && env_matches_example_value "$key"
 }
 
+# A new install has no stored files yet, so a storage choice never needs a
+# migration: either .env still holds the template defaults, or a previous run
+# was aborted before any database was initialized.
+_new_install=false
+if $_env_looks_like_fresh_example || { $SETUP_RESUMED_INCOMPLETE && ! postgres_cluster_initialized; }; then
+    _new_install=true
+fi
+if $SETUP_RESUMED_INCOMPLETE; then
+    RECONFIG=true
+fi
+
 STORAGE_BACKEND_BEFORE="$(storage_effective_backend)"
-if [ -z "$STORAGE_BACKEND_BEFORE" ] && ! $_env_looks_like_fresh_example; then
+if [ -z "$STORAGE_BACKEND_BEFORE" ] && ! $_new_install; then
     STORAGE_BACKEND_BEFORE="local"
 fi
 STORAGE_MIGRATION_REQUIRED=false
 STORAGE_MIGRATION_TARGET=""
 
+COMPOSE_FILE_WITH_OVERRIDE="docker-compose.yml:docker-compose.override.yml"
 _existing_compose_file="$(env_get "COMPOSE_FILE")"
 case "$_existing_compose_file" in
-    ""|"docker-compose.yml"|"docker-compose.yml:docker-compose.core.yml") ;;
+    ""|"docker-compose.yml"|"docker-compose.yml:docker-compose.core.yml"|"$COMPOSE_FILE_WITH_OVERRIDE") ;;
     *)
         error "Custom COMPOSE_FILE is set to '$_existing_compose_file'."
         error "Move custom overrides into a reviewed deployment plan before re-running setup."
         exit 1
         ;;
 esac
-if [ -f docker-compose.override.yml ] && [ "${SKADIA_ALLOW_COMPOSE_OVERRIDE:-false}" != "true" ]; then
-    error "docker-compose.override.yml is present and would be loaded implicitly by Compose."
-    error "Review it, remove it, or set SKADIA_ALLOW_COMPOSE_OVERRIDE=true for this run."
-    exit 1
+# setup.sh always writes COMPOSE_FILE, which disables Compose's implicit loading of
+# docker-compose.override.yml. An override is therefore added to COMPOSE_FILE
+# explicitly, but only after the operator opted in once.
+COMPOSE_FILE_VALUE="docker-compose.yml"
+if [ -f docker-compose.override.yml ]; then
+    if [ "${SKADIA_ALLOW_COMPOSE_OVERRIDE:-false}" = "true" ] || [ "$_existing_compose_file" = "$COMPOSE_FILE_WITH_OVERRIDE" ]; then
+        COMPOSE_FILE_VALUE="$COMPOSE_FILE_WITH_OVERRIDE"
+        env_set "COMPOSE_PATH_SEPARATOR" ":"
+        info "docker-compose.override.yml will be loaded via COMPOSE_FILE."
+    else
+        error "docker-compose.override.yml is present but not enabled."
+        error "Review it, then re-run with SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh to load it, or remove it."
+        exit 1
+    fi
 fi
 
 env_set "SKADIA_DEPLOYMENT_TARGET" "$DEPLOYMENT_TARGET"
@@ -926,12 +1027,6 @@ fi
 # Track which secrets were freshly generated (for summary display)
 declare -A GENERATED_SECRETS=()
 
-postgres_cluster_initialized() {
-    [ -d "$DATA_ROOT/postgres/data" ] \
-        || [ -d "$DATA_ROOT/postgres/base" ] \
-        || [ -d "$DATA_ROOT/postgres/global" ]
-}
-
 # POSTGRES_PASSWORD — generate if still set to hardcoded default or empty
 _pg_val=$(env_get "POSTGRES_PASSWORD")
 if [[ "$_pg_val" == "skadia_dev_password" || -z "$_pg_val" ]]; then
@@ -940,9 +1035,7 @@ if [[ "$_pg_val" == "skadia_dev_password" || -z "$_pg_val" ]]; then
         warn "Leaving POSTGRES_PASSWORD and DATABASE_URL unchanged; rotate the database password explicitly instead."
     else
         _pg_new="$(gen_hex_bytes 16)"
-        if [ -z "$_pg_new" ]; then
-            _pg_new="$(gen_secret | head -c 32)"
-        fi
+        require_secret "$_pg_new" "POSTGRES_PASSWORD"
         env_set "POSTGRES_PASSWORD" "$_pg_new"
         _db_url=$(env_get "DATABASE_URL")
         if [[ "$_db_url" == *"skadia_dev_password"* ]]; then
@@ -955,12 +1048,14 @@ else
     ok "POSTGRES_PASSWORD already set."
 fi
 
+# READONLY_PASSWORD intentionally has no postgres_cluster_initialized() guard:
+# the API refuses the placeholder, and when its read-only connection fails
+# authentication it resets the skadia_readonly role password from .env and
+# retries, so rotating it here cannot leave the DB permanently out of sync.
 _readonly_val=$(env_get "READONLY_PASSWORD")
 if [[ "$_readonly_val" == "skadia_readonly_password" || -z "$_readonly_val" ]]; then
     _readonly_new="$(gen_hex_bytes 16)"
-    if [ -z "$_readonly_new" ]; then
-        _readonly_new="$(gen_secret | head -c 32)"
-    fi
+    require_secret "$_readonly_new" "READONLY_PASSWORD"
     env_set "READONLY_PASSWORD" "$_readonly_new"
     _readonly_url=$(env_get "READONLY_DATABASE_URL")
     if [[ "$_readonly_url" == *"skadia_readonly_password"* ]]; then
@@ -983,13 +1078,10 @@ for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_
     fi
     if ! $_secret_present; then
         _val=$(gen_secret)
-        if [ -n "$_val" ]; then
-            env_set "$key" "$_val"
-            GENERATED_SECRETS["$key"]="$_val"
-            ok "$key generated."
-        else
-            warn "Could not generate $key — set it manually in .env"
-        fi
+        require_secret "$_val" "$key"
+        env_set "$key" "$_val"
+        GENERATED_SECRETS["$key"]="$_val"
+        ok "$key generated."
     else
         ok "$key already set."
     fi
@@ -1017,6 +1109,7 @@ ensure_local_garage_s3_credentials() {
             fi
         else
             _access=$(gen_garage_access_key)
+            require_secret "$_access" "S3_ACCESS_KEY"
             _access_source="generated"
         fi
         if [ "$_access_source" != "garage-file" ]; then
@@ -1044,6 +1137,7 @@ ensure_local_garage_s3_credentials() {
             fi
         else
             _secret=$(gen_secret)
+            require_secret "$_secret" "S3_SECRET_KEY"
             _secret_source="generated"
         fi
         if [ -n "$_secret" ]; then
@@ -1070,6 +1164,7 @@ ensure_local_garage_s3_credentials() {
 
 step "Step 5: Deployment mode"
 
+_previous_deployment_mode="$(env_get "SKADIA_DEPLOYMENT_MODE")"
 _mode_already_set=false
 if ! $RECONFIG && env_is_set "SKADIA_DEPLOYMENT_MODE" && ! should_prompt_fresh_example_decision "SKADIA_DEPLOYMENT_MODE"; then
     DEPLOYMENT_MODE=$(env_get "SKADIA_DEPLOYMENT_MODE")
@@ -1079,15 +1174,20 @@ fi
 
 if ! $_mode_already_set; then
     DEPLOYMENT_MODE="compose-local"
+    case "$_previous_deployment_mode" in
+        compose-server) _mode_default="2" ;;
+        development) _mode_default="3" ;;
+        *) _mode_default="1" ;;
+    esac
     if ! $QUIET; then
         echo ""
         echo "Deployment mode:"
         echo "  1) Private/local Compose install (localhost, built app container)"
-        echo "  2) Private server Compose install (domain + HTTPS)"
+        echo "  2) Server Compose install reachable from other machines (public HTTPS domain, LAN, or your own reverse proxy)"
         echo "  3) Development (Vite frontend on :5173)"
         echo ""
-        read -rp "Deployment mode [1]: " _deployment_choice
-        case "${_deployment_choice:-1}" in
+        read -rp "Deployment mode [$_mode_default]: " _deployment_choice
+        case "${_deployment_choice:-$_mode_default}" in
             2) DEPLOYMENT_MODE="compose-server" ;;
             3) DEPLOYMENT_MODE="development" ;;
             *) DEPLOYMENT_MODE="compose-local" ;;
@@ -1115,6 +1215,112 @@ fi
 _configured_app_port="$(env_get "SKADIA_APP_PORT")"
 _configured_app_port="${_configured_app_port:-8080}"
 
+is_ipv4_address() {
+    local value="$1"
+    local IFS=.
+    local -a parts
+    [[ "$value" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    read -ra parts <<< "$value"
+    for part in "${parts[@]}"; do
+        [ "$part" -le 255 ] || return 1
+    done
+}
+
+# trusted_proxy_cidrs_valid VALUE — empty, or comma-separated IPv4/IPv6
+# addresses or prefixes without /0. The API performs the authoritative check.
+trusted_proxy_cidrs_valid() {
+    local raw="$1"
+    local entry
+    local addr
+    local bits
+    local -a entries
+    [ -n "${raw//[[:space:],]/}" ] || return 0
+    IFS=',' read -ra entries <<< "$raw"
+    for entry in "${entries[@]}"; do
+        entry="${entry//[[:space:]]/}"
+        [ -n "$entry" ] || continue
+        addr="${entry%%/*}"
+        bits=""
+        [ "$addr" = "$entry" ] || bits="${entry#*/}"
+        if [ -n "$bits" ]; then
+            [[ "$bits" =~ ^[0-9]{1,3}$ ]] && [ "$bits" -ge 1 ] || return 1
+        fi
+        if is_ipv4_address "$addr"; then
+            [ -z "$bits" ] || [ "$bits" -le 32 ] || return 1
+        elif [[ "$addr" == *:* ]] && ascii_matches "$addr" '^[0-9A-Fa-f:.]+$'; then
+            [ -z "$bits" ] || [ "$bits" -le 128 ] || return 1
+        else
+            return 1
+        fi
+    done
+}
+
+# SERVER_TLS_MODE (compose-server only):
+#   letsencrypt     public domain, HTTPS via the bundled Traefik proxy + Let's Encrypt
+#   lan-http        local network, plain HTTP via the bundled Traefik proxy on port 80
+#   external-proxy  operator-managed reverse proxy/TLS terminator, bundled proxy disabled
+# infer_server_tls_mode — derives the access mode of a compose-server install
+# created before SKADIA_SERVER_TLS_MODE existed. Earlier setup runs always added
+# the proxy profile, so configured profiles without it mean an external proxy;
+# a disabled TLS flag means plain HTTP; otherwise Let's Encrypt.
+infer_server_tls_mode() {
+    local profiles
+    profiles="$(env_get "COMPOSE_PROFILES")"
+    if [ -n "$profiles" ] && ! profile_list_contains "$profiles" "proxy"; then
+        printf 'external-proxy\n'
+    elif [ "$(env_get "TRAEFIK_TLS_ENABLED")" = "false" ]; then
+        printf 'lan-http\n'
+    else
+        printf 'letsencrypt\n'
+    fi
+}
+
+SERVER_TLS_MODE=""
+_tls_mode_prompted=false
+if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
+    _existing_tls_mode="${SKADIA_SERVER_TLS_MODE_FROM_ENV:-$(env_get "SKADIA_SERVER_TLS_MODE")}"
+    if [ -z "$_existing_tls_mode" ] && [ "$_previous_deployment_mode" = "compose-server" ] && [ -z "$_setup_state_before" ]; then
+        _existing_tls_mode="$(infer_server_tls_mode)"
+        info "Existing server install without SKADIA_SERVER_TLS_MODE: detected '$_existing_tls_mode' from the current configuration."
+    fi
+    if [ -n "$SKADIA_SERVER_TLS_MODE_FROM_ENV" ] || { ! $RECONFIG && env_is_set "SKADIA_SERVER_TLS_MODE"; }; then
+        SERVER_TLS_MODE="$_existing_tls_mode"
+        skipped "Server access mode ($SERVER_TLS_MODE)"
+    elif $QUIET; then
+        SERVER_TLS_MODE="${_existing_tls_mode:-letsencrypt}"
+    else
+        _tls_mode_prompted=true
+        case "$_existing_tls_mode" in
+            lan-http) _tls_default="2" ;;
+            external-proxy) _tls_default="3" ;;
+            *) _tls_default="1" ;;
+        esac
+        echo ""
+        echo "How will users reach this server?"
+        echo "  1) Public domain with HTTPS via Let's Encrypt"
+        echo "     Needs a public DNS name pointing at this host and ports 80/443 reachable from the internet."
+        echo "  2) Local network only, plain HTTP on port 80 (bundled proxy, no TLS)"
+        echo "     Passwords and sessions travel unencrypted — use only in trusted home/office networks."
+        echo "  3) Behind my own reverse proxy / TLS terminator (bundled proxy disabled)"
+        echo "     Skadia listens on SKADIA_APP_PORT; your proxy forwards requests to it."
+        echo ""
+        read -rp "Server access mode [$_tls_default]: " _tls_choice
+        case "${_tls_choice:-$_tls_default}" in
+            2) SERVER_TLS_MODE="lan-http" ;;
+            3) SERVER_TLS_MODE="external-proxy" ;;
+            *) SERVER_TLS_MODE="letsencrypt" ;;
+        esac
+    fi
+    case "$SERVER_TLS_MODE" in
+        letsencrypt|lan-http|external-proxy) ;;
+        *)
+            error "SKADIA_SERVER_TLS_MODE must be letsencrypt, lan-http, or external-proxy; got '$SERVER_TLS_MODE'"
+            exit 1
+            ;;
+    esac
+    env_set "SKADIA_SERVER_TLS_MODE" "$SERVER_TLS_MODE"
+fi
+
 _domain_already_set=false
 if [ "$DEPLOYMENT_MODE" = "compose-server" ] && ! $RECONFIG && env_is_set "DOMAIN"; then
     _existing_domain=$(env_get "DOMAIN")
@@ -1131,6 +1337,7 @@ if [ "$DEPLOYMENT_MODE" = "development" ]; then
     env_set "TRAEFIK_ENTRYPOINT" "web"
     env_set "TRAEFIK_TLS_ENABLED" "false"
     env_set "TRAEFIK_CERTRESOLVER" ""
+    env_set "SKADIA_APP_BIND" "127.0.0.1"
     env_set "APP_URL" "http://localhost:5173"
     env_set "FRONTEND_URL" "http://localhost:5173"
     if ! env_is_set "DEV_AUTH"; then
@@ -1145,6 +1352,7 @@ elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
     env_set "TRAEFIK_ENTRYPOINT" "web"
     env_set "TRAEFIK_TLS_ENABLED" "false"
     env_set "TRAEFIK_CERTRESOLVER" ""
+    env_set "SKADIA_APP_BIND" "127.0.0.1"
     env_set "APP_URL" "http://localhost:${_configured_app_port}"
     env_set "FRONTEND_URL" "http://localhost:${_configured_app_port}"
     env_set "DEV_AUTH" "false"
@@ -1154,49 +1362,149 @@ elif [ "$DEPLOYMENT_MODE" = "compose-local" ]; then
 elif ! $_domain_already_set; then
     CURRENT_DOMAIN=$(env_get "DOMAIN")
     DEFAULT_DOMAIN=${CURRENT_DOMAIN:-}
+    if [ "$DEFAULT_DOMAIN" = "localhost" ]; then
+        DEFAULT_DOMAIN=""
+    fi
+    case "$SERVER_TLS_MODE" in
+        lan-http) _domain_prompt="Host name or IP address clients use on your network (e.g. 192.168.1.20 or skadia.lan)" ;;
+        external-proxy) _domain_prompt="Host name your reverse proxy serves Skadia on (e.g. skadia.example.org)" ;;
+        *) _domain_prompt="Public domain for Skadia (e.g. skadia.example.org)" ;;
+    esac
 
     if $QUIET; then
-        if [ -z "$DEFAULT_DOMAIN" ] || [ "$DEFAULT_DOMAIN" = "localhost" ]; then
+        if [ -z "$DEFAULT_DOMAIN" ]; then
             error "compose-server requires a non-localhost DOMAIN"
             exit 1
         fi
         DOMAIN=$DEFAULT_DOMAIN
     else
         if [ -n "$DEFAULT_DOMAIN" ]; then
-            read -rp "Domain for Skadia [$DEFAULT_DOMAIN]: " DOMAIN
+            read -rp "$_domain_prompt [$DEFAULT_DOMAIN]: " DOMAIN
             DOMAIN=${DOMAIN:-$DEFAULT_DOMAIN}
         else
-            read -rp "Domain for Skadia: " DOMAIN
+            read -rp "$_domain_prompt: " DOMAIN
         fi
     fi
 
-    env_set "DOMAIN" "$DOMAIN"
-
-    if [ "$DOMAIN" = "localhost" ]; then
+    if [ -z "$DOMAIN" ] || [ "$DOMAIN" = "localhost" ]; then
         error "compose-server requires a non-localhost DOMAIN"
         exit 1
     fi
+    env_set "DOMAIN" "$DOMAIN"
 fi
 
 if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
-    if ! $QUIET; then
-        read -rp "ACME email for Let's Encrypt: " ACME_EMAIL
-    fi
-    ACME_EMAIL=${ACME_EMAIL:-}
-    if [ -n "$ACME_EMAIL" ]; then
-        env_set "ACME_EMAIL" "$ACME_EMAIL"
-        ok "ACME_EMAIL set."
-    else
-        warn "No ACME_EMAIL provided — set it manually in .env for TLS."
-    fi
-    env_set "TRAEFIK_ENTRYPOINT" "websecure"
-    env_set "TRAEFIK_TLS_ENABLED" "true"
-    env_set "TRAEFIK_CERTRESOLVER" "letsencrypt"
-    env_set "APP_URL" "https://$DOMAIN"
-    env_set "FRONTEND_URL" "https://$DOMAIN"
     env_set "DEV_AUTH" "false"
-    ok "Server Compose mode: domain=$DOMAIN, HTTPS via Let's Encrypt, DEV_AUTH disabled."
-    write_https_redirect_config
+    case "$SERVER_TLS_MODE" in
+        letsencrypt)
+            ACME_EMAIL="${ACME_EMAIL:-$(env_get "ACME_EMAIL")}"
+            if ! $QUIET && { $RECONFIG || [ -z "$ACME_EMAIL" ]; }; then
+                if [ -n "$ACME_EMAIL" ]; then
+                    read -rp "ACME email for Let's Encrypt [$ACME_EMAIL]: " _acme_input
+                    ACME_EMAIL="${_acme_input:-$ACME_EMAIL}"
+                else
+                    read -rp "ACME email for Let's Encrypt: " ACME_EMAIL
+                fi
+            fi
+            if [ -n "$ACME_EMAIL" ]; then
+                env_set "ACME_EMAIL" "$ACME_EMAIL"
+                ok "ACME_EMAIL set."
+            else
+                warn "No ACME_EMAIL provided — set it manually in .env for TLS."
+            fi
+            env_set "TRAEFIK_ENTRYPOINT" "websecure"
+            env_set "TRAEFIK_TLS_ENABLED" "true"
+            env_set "TRAEFIK_CERTRESOLVER" "letsencrypt"
+            env_set "SKADIA_APP_BIND" "127.0.0.1"
+            env_set "APP_URL" "https://$DOMAIN"
+            env_set "FRONTEND_URL" "https://$DOMAIN"
+            write_https_redirect_config
+            ok "Server Compose mode: domain=$DOMAIN, HTTPS via Let's Encrypt, DEV_AUTH disabled."
+            ;;
+        lan-http)
+            env_set "TRAEFIK_ENTRYPOINT" "web"
+            env_set "TRAEFIK_TLS_ENABLED" "false"
+            env_set "TRAEFIK_CERTRESOLVER" ""
+            env_set "SKADIA_APP_BIND" "127.0.0.1"
+            env_set "APP_URL" "http://$DOMAIN"
+            env_set "FRONTEND_URL" "http://$DOMAIN"
+            mkdir -p traefik/dynamic
+            remove_generated_redirect_config
+            ok "Server Compose mode: http://$DOMAIN on port 80 via the bundled proxy, no TLS, DEV_AUTH disabled."
+            warn "Plain HTTP: logins and sessions are not encrypted. Do not expose port 80 to the internet."
+            ;;
+        external-proxy)
+            env_set "TRAEFIK_ENTRYPOINT" "web"
+            env_set "TRAEFIK_TLS_ENABLED" "false"
+            env_set "TRAEFIK_CERTRESOLVER" ""
+            mkdir -p traefik/dynamic
+            remove_generated_redirect_config
+
+            _existing_app_url="$(env_get "APP_URL")"
+            _proxy_scheme="https"
+            if [[ "$_existing_app_url" == http://* ]] && [ "$_existing_app_url" != "http://localhost:${_configured_app_port}" ]; then
+                _proxy_scheme="http"
+            fi
+            _app_bind="$(env_get "SKADIA_APP_BIND")"
+            _app_bind="${_app_bind:-127.0.0.1}"
+            _trusted_proxies="$(env_get "TRUSTED_PROXY_CIDRS")"
+            if ! $QUIET && { $RECONFIG || $_tls_mode_prompted || ! env_is_set "SKADIA_APP_BIND"; }; then
+                _scheme_default="Y"
+                [ "$_proxy_scheme" = "http" ] && _scheme_default="n"
+                read -rp "Does your reverse proxy serve Skadia over HTTPS? [${_scheme_default}]: " _https_choice
+                case "${_https_choice:-$_scheme_default}" in
+                    [Nn]*) _proxy_scheme="http" ;;
+                    *) _proxy_scheme="https" ;;
+                esac
+                echo "Address the Skadia app port binds to on this host:"
+                echo "  127.0.0.1    — reverse proxy runs on this host (recommended)"
+                echo "  <LAN IP>     — reverse proxy runs on another host; use this host's address on that network"
+                echo "  0.0.0.0      — all interfaces (port ${_configured_app_port} serves plain HTTP on every network)"
+                while true; do
+                    read -rp "Bind address [$_app_bind]: " _bind_input
+                    _bind_input="${_bind_input:-$_app_bind}"
+                    if is_ipv4_address "$_bind_input"; then
+                        _app_bind="$_bind_input"
+                        break
+                    fi
+                    warn "Enter an IPv4 address such as 127.0.0.1, 192.168.1.20, or 0.0.0.0."
+                done
+                echo "Optional: IP addresses/CIDRs of your reverse proxy as seen by Skadia (comma-separated)."
+                echo "Needed so login rate limits and audit logs see real client IPs. Leave empty to skip, '-' to clear."
+                while true; do
+                    read -rp "Trusted proxy CIDRs [${_trusted_proxies}]: " _proxy_input
+                    case "$_proxy_input" in
+                        "") _proxy_input="$_trusted_proxies" ;;
+                        -) _proxy_input="" ;;
+                    esac
+                    if trusted_proxy_cidrs_valid "$_proxy_input"; then
+                        _trusted_proxies="$_proxy_input"
+                        break
+                    fi
+                    warn "Enter IPs or CIDRs such as 172.16.0.0/12 or 10.0.0.5, separated by commas (no /0)."
+                done
+            fi
+            if ! trusted_proxy_cidrs_valid "$_trusted_proxies"; then
+                error "TRUSTED_PROXY_CIDRS contains an invalid entry: '$_trusted_proxies'"
+                exit 1
+            fi
+            if ! is_ipv4_address "$_app_bind"; then
+                error "SKADIA_APP_BIND must be an IPv4 address; got '$_app_bind'"
+                exit 1
+            fi
+            env_set "SKADIA_APP_BIND" "$_app_bind"
+            env_set "TRUSTED_PROXY_CIDRS" "$_trusted_proxies"
+            env_set "APP_URL" "${_proxy_scheme}://$DOMAIN"
+            env_set "FRONTEND_URL" "${_proxy_scheme}://$DOMAIN"
+            ok "Server Compose mode: ${_proxy_scheme}://$DOMAIN via your reverse proxy → ${_app_bind}:${_configured_app_port}, DEV_AUTH disabled."
+            if [ "$_app_bind" != "127.0.0.1" ]; then
+                warn "Port ${_configured_app_port} on ${_app_bind} serves plain HTTP. Ports published by the container runtime usually bypass host firewall rules — allow only your reverse proxy to reach it."
+            fi
+            if [ "$_proxy_scheme" = "http" ]; then
+                warn "Plain HTTP: logins and sessions are not encrypted."
+            fi
+            ;;
+    esac
 fi
 
 # ─── Step 7: Database tuning ──────────────────────────────────────────────────
@@ -1292,8 +1600,10 @@ if ! $_deployment_profile_already_set; then
         echo ""
         profile_summary "core"
         echo ""
-        read -rp "Deployment profile [1]: " _profile_choice
-        case "${_profile_choice:-1}" in
+        _profile_default="1"
+        [ "$(env_get "SKADIA_DEPLOYMENT_PROFILE")" = "core" ] && _profile_default="2"
+        read -rp "Deployment profile [$_profile_default]: " _profile_choice
+        case "${_profile_choice:-$_profile_default}" in
             2) DEPLOYMENT_PROFILE="core" ;;
             *) DEPLOYMENT_PROFILE="full" ;;
         esac
@@ -1303,7 +1613,7 @@ fi
 
 case "$DEPLOYMENT_PROFILE" in
     core)
-        env_set "COMPOSE_FILE" "docker-compose.yml"
+        env_set "COMPOSE_FILE" "$COMPOSE_FILE_VALUE"
         env_set "OSM_DATA_DIR" "/data/disabled/osm"
         env_set "DEM_DATA_DIR" "/data/disabled/dem"
         env_set "ROUTING_GRAPH_PATH" "/data/disabled/routing/graph.bin"
@@ -1319,7 +1629,7 @@ case "$DEPLOYMENT_PROFILE" in
     full|"")
         DEPLOYMENT_PROFILE="full"
         env_set "SKADIA_DEPLOYMENT_PROFILE" "full"
-        env_set "COMPOSE_FILE" "docker-compose.yml"
+        env_set "COMPOSE_FILE" "$COMPOSE_FILE_VALUE"
         env_set "OSM_DATA_DIR" ""
         env_set "DEM_DATA_DIR" ""
         env_set "ROUTING_GRAPH_PATH" ""
@@ -1452,9 +1762,173 @@ else
 fi
 DB_TUNING_LABEL="${DB_TUNING_LABEL:-configured} (shared_buffers=${_pg_sb_effective}, mem_limit=${_pg_ml_effective})"
 
-# ─── Step 9: Storage backend ──────────────────────────────────────────────────
+# ─── Step 9: Optional services (ML / local LLM) ──────────────────────────────
 
-step "Step 9: Storage backend"
+step "Step 9: Optional services"
+
+ML_ENABLED=false
+LLM_ENABLED=false
+_existing_profiles="$(env_get "COMPOSE_PROFILES")"
+if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
+    info "Core profile: the ML service and local LLM containers are not available."
+elif ! $RECONFIG && env_is_set "COMPOSE_PROFILES" && ! should_prompt_fresh_example_decision "COMPOSE_PROFILES"; then
+    profile_list_contains "$_existing_profiles" "ml" && ML_ENABLED=true
+    profile_list_contains "$_existing_profiles" "llm" && LLM_ENABLED=true
+    skipped "Optional services (ML: $($ML_ENABLED && echo yes || echo no), local LLM: $($LLM_ENABLED && echo yes || echo no))"
+elif $QUIET; then
+    # Non-interactive runs never enable the heavy optional services on their own;
+    # they keep whatever COMPOSE_PROFILES already requests.
+    profile_list_contains "$_existing_profiles" "ml" && ML_ENABLED=true
+    profile_list_contains "$_existing_profiles" "llm" && LLM_ENABLED=true
+else
+    # Fresh installs default to yes (Full); a reconfigure keeps the current choice.
+    _ml_default="Y/n"
+    _llm_default="Y/n"
+    if $RECONFIG && env_is_set "COMPOSE_PROFILES" && ! $_env_looks_like_fresh_example && ! $_new_install; then
+        profile_list_contains "$_existing_profiles" "ml" || _ml_default="y/N"
+        profile_list_contains "$_existing_profiles" "llm" || _llm_default="y/N"
+    fi
+    echo ""
+    echo "Optional services for the Full profile:"
+    echo ""
+    echo "  ML service (Compose profile 'ml')"
+    echo "    Daily readiness score, activity clustering, semantic photo search (describe a photo in"
+    echo "    words to find it), and — once an LLM provider is configured — draft gear entries"
+    echo "    extracted from uploaded PDF receipts. Runs on the CPU; no GPU needed. Works with local"
+    echo "    file storage and S3. The first build downloads PyTorch and takes noticeably longer."
+    read -rp "  Enable ML service? [$_ml_default]: " _enable_ml
+    case "${_enable_ml:-$([ "$_ml_default" = "Y/n" ] && echo y || echo n)}" in
+        [Nn]*) ML_ENABLED=false ;;
+        *) ML_ENABLED=true ;;
+    esac
+    echo ""
+    echo "  Local LLM containers (Compose profile 'llm')"
+    echo "    Runs a local language-model server and broker on this machine for the experimental"
+    echo "    AI chat assistant and document extraction, without an external provider. Local"
+    echo "    models need several GB of disk space and RAM; CPU-only inference is slow."
+    echo "    Not needed if you connect an external compatible LLM endpoint in the Admin UI."
+    echo "    No model is included: after the first start, download one with"
+    echo "    ./scripts/compose.sh exec ollama ollama pull <model> and select it in the Admin UI."
+    echo "    Uses host port 127.0.0.1:11434 — stop any other local language-model server on that port."
+    read -rp "  Enable local LLM containers? [$_llm_default]: " _enable_llm
+    case "${_enable_llm:-$([ "$_llm_default" = "Y/n" ] && echo y || echo n)}" in
+        [Nn]*) LLM_ENABLED=false ;;
+        *) LLM_ENABLED=true ;;
+    esac
+fi
+if [ "$DEPLOYMENT_PROFILE" = "full" ]; then
+    ok "Optional services: ML $($ML_ENABLED && echo enabled || echo disabled), local LLM $($LLM_ENABLED && echo enabled || echo disabled)."
+fi
+
+# prompt_value KEY LABEL DEFAULT [required] — asks for a .env value, keeping the
+# current value (or DEFAULT) on Enter. Required values are re-asked until non-empty.
+prompt_value() {
+    local key="$1"
+    local label="$2"
+    local default="$3"
+    local required="${4:-}"
+    local current
+    local input
+    current="$(env_get "$key")"
+    current="${current:-$default}"
+    while true; do
+        if [ -n "$current" ]; then
+            read -rp "  $label [$current]: " input
+            input="${input:-$current}"
+        else
+            read -rp "  $label: " input
+        fi
+        if [ -n "$input" ] || [ "$required" != "required" ]; then
+            env_set "$key" "$input"
+            return 0
+        fi
+        warn "$label is required."
+    done
+}
+
+# prompt_secret_value KEY LABEL — asks for a secret without echo. Keeps an
+# existing value (or a KEY_FILE reference) on Enter.
+prompt_secret_value() {
+    local key="$1"
+    local label="$2"
+    local input
+    while true; do
+        if env_is_set_or_file "$key"; then
+            read -rsp "  $label [keep current]: " input; echo ""
+            [ -z "$input" ] && return 0
+        else
+            read -rsp "  $label: " input; echo ""
+        fi
+        if [ -z "$input" ]; then
+            warn "$label is required."
+        elif ! env_value_safe "$input"; then
+            warn "$ENV_VALUE_SAFE_HINT"
+            warn "Store it in a file and set ${key}_FILE in .env instead."
+        else
+            env_set "$key" "$input"
+            return 0
+        fi
+    done
+}
+
+prompt_external_s3_endpoint() {
+    local current
+    local input
+    current="$(env_get "S3_ENDPOINT")"
+    while true; do
+        if [ -n "$current" ]; then
+            read -rp "  Endpoint URL (e.g. https://s3.example.org) [$current]: " input
+            input="${input:-$current}"
+        else
+            read -rp "  Endpoint URL (e.g. https://s3.example.org): " input
+        fi
+        if ! ascii_matches "$input" '^https?://[^[:space:]/]+'; then
+            warn "Enter a URL starting with https:// or http://."
+        elif is_local_garage_endpoint "$input"; then
+            warn "The bundled Garage endpoint is not an external S3 endpoint. Enter your provider's endpoint, or re-run setup and choose 'Local S3 via Garage'."
+        else
+            env_set "S3_ENDPOINT" "$input"
+            return 0
+        fi
+        current=""
+    done
+}
+
+prompt_external_s3_path_style() {
+    local current
+    local input
+    current="$(env_get "S3_FORCE_PATH_STYLE")"
+    current="${current:-true}"
+    while true; do
+        read -rp "  Use path-style URLs? true for most self-hosted S3 servers (true/false) [$current]: " input
+        input="$(printf '%s' "${input:-$current}" | tr '[:upper:]' '[:lower:]')"
+        case "$input" in
+            true|false)
+                env_set "S3_FORCE_PATH_STYLE" "$input"
+                return 0
+                ;;
+        esac
+        warn "Enter true or false."
+    done
+}
+
+prompt_external_s3_settings() {
+    echo ""
+    echo "External S3 settings (buckets must already exist on the endpoint):"
+    prompt_external_s3_endpoint
+    prompt_value "S3_REGION" "Region" "us-east-1" required
+    prompt_value "S3_BUCKET" "Bucket for originals and media" "skadia-originals" required
+    prompt_value "S3_BUCKET_EXPORTS" "Bucket for account exports" "skadia-exports" required
+    prompt_value "S3_BUCKET_IMPORTS" "Bucket for account imports" "skadia-imports" required
+    prompt_external_s3_path_style
+    prompt_secret_value "S3_ACCESS_KEY" "Access key"
+    prompt_secret_value "S3_SECRET_KEY" "Secret key"
+    ok "External S3 settings saved to .env."
+}
+
+# ─── Step 10: Storage backend ─────────────────────────────────────────────────
+
+step "Step 10: Storage backend"
 
 GARAGE_INIT_REQUIRED=false
 _storage_already_set=false
@@ -1487,20 +1961,19 @@ fi
 
 if ! $_storage_already_set; then
     STORAGE="local"
-    if [ "$(env_get "SKADIA_DEPLOYMENT_MODE")" = "compose-server" ]; then
-        STORAGE="s3-external"
-    fi
     if ! $QUIET; then
         echo ""
-        echo "What storage backend do you want to use?"
-        echo "  1) Local filesystem (simplest, recommended for single-server)"
-        echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia)"
-        echo "  3) External S3-compatible endpoint"
+        echo "What storage backend do you want to use for uploaded files, photos, and exports?"
+        echo "  1) Local filesystem (simplest, recommended for a single server; all features incl. ML work)"
+        echo "  2) Local S3 via Garage (S3 API on this machine, included in Skadia; initialized at the end of setup)"
+        echo "  3) External S3-compatible endpoint (you provide endpoint, buckets, and credentials)"
         echo ""
-        _storage_default="1"
-        if [ "$(env_get "SKADIA_DEPLOYMENT_MODE")" = "compose-server" ]; then
-            _storage_default="3"
-        fi
+        case "$(storage_effective_backend):$(env_get "SKADIA_S3_PROVIDER"):$(env_get "SKADIA_STORAGE_MODE")" in
+            *:*:s3-local-garage|s3:local-garage:*) _storage_default="2" ;;
+            *:*:s3-external|s3:external:*) _storage_default="3" ;;
+            *) _storage_default="1" ;;
+        esac
+        $_new_install && _storage_default="1"
         read -rp "Storage backend [$_storage_default]: " _storage_choice
         case "${_storage_choice:-$_storage_default}" in
             2) STORAGE="s3-garage" ;;
@@ -1541,11 +2014,9 @@ if ! $_storage_already_set; then
             if ! env_is_set "S3_BUCKET_IMPORTS"; then env_set "S3_BUCKET_IMPORTS" "skadia-imports"; fi
             if ! env_is_set "S3_EXPORTS_PREFIX"; then env_set "S3_EXPORTS_PREFIX" "gdpr/exports"; fi
             if ! env_is_set "S3_IMPORTS_PREFIX"; then env_set "S3_IMPORTS_PREFIX" "gdpr/imports"; fi
-            echo ""
-            info "Set the following S3 variables in .env:"
-            info "  S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY, S3_BUCKET"
-            info "  S3_BUCKET_ACTIVITY, S3_BUCKET_MEDIA, S3_REGION, S3_FORCE_PATH_STYLE"
-            info "  S3_BUCKET_EXPORTS, S3_BUCKET_IMPORTS, S3_EXPORTS_PREFIX, S3_IMPORTS_PREFIX"
+            if ! $QUIET; then
+                prompt_external_s3_settings
+            fi
             STORAGE_LABEL="External S3"
             ;;
         *)
@@ -1609,7 +2080,8 @@ else
     esac
 fi
 
-if [ "$(env_get "STORAGE_BACKEND")" = "s3" ] && ! $GARAGE_INIT_REQUIRED; then
+external_s3_missing_settings() {
+    local key
     missing_s3=()
     for key in S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY S3_BUCKET S3_BUCKET_EXPORTS S3_BUCKET_IMPORTS S3_REGION; do
         if [[ "$key" == "S3_ACCESS_KEY" || "$key" == "S3_SECRET_KEY" ]]; then
@@ -1618,18 +2090,23 @@ if [ "$(env_get "STORAGE_BACKEND")" = "s3" ] && ! $GARAGE_INIT_REQUIRED; then
             missing_s3+=("$key")
         fi
     done
-    if [ "${#missing_s3[@]}" -gt 0 ]; then
-        if $QUIET; then
-            error "External S3 requires ${missing_s3[*]}"
-            exit 1
-        fi
+    [ "${#missing_s3[@]}" -gt 0 ]
+}
+
+if [ "$(env_get "STORAGE_BACKEND")" = "s3" ] && ! $GARAGE_INIT_REQUIRED; then
+    if external_s3_missing_settings && ! $QUIET; then
         warn "External S3 is missing: ${missing_s3[*]}"
-        warn "Set these values in .env before starting the API."
+        prompt_external_s3_settings
+    fi
+    if external_s3_missing_settings; then
+        error "External S3 requires ${missing_s3[*]}"
+        error "Set these values in .env (or re-run setup interactively) before starting Skadia."
+        exit 1
     fi
 fi
 
 STORAGE_BACKEND_AFTER="$(storage_effective_backend)"
-if ! $_env_looks_like_fresh_example \
+if ! $_new_install \
     && [ -n "$STORAGE_BACKEND_BEFORE" ] \
     && [ -n "$STORAGE_BACKEND_AFTER" ] \
     && [ "$STORAGE_BACKEND_BEFORE" != "$STORAGE_BACKEND_AFTER" ]; then
@@ -1640,9 +2117,51 @@ if ! $_env_looks_like_fresh_example \
     warn "Keep the API stopped, back up the database and storage, then run migrate-storage before the next start."
 fi
 
-# ─── Step 10: SMTP ────────────────────────────────────────────────────────────
+# ─── Compose profiles (derived from Steps 6, 8, 9, and 10) ───────────────────
+# Setup-managed profiles: full-local-data, s3, ml, llm, proxy. Any other profile
+# an operator added to COMPOSE_PROFILES is preserved unchanged.
 
-step "Step 10: SMTP (optional)"
+_profiles="$(env_get "COMPOSE_PROFILES")"
+if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
+    for _blocked_profile in full-local-data s3 ml llm; do
+        _profiles="$(profile_list_remove "$_profiles" "$_blocked_profile")"
+    done
+else
+    _profiles="$(profile_list_prepend_missing "$_profiles" "full-local-data")"
+    if $GARAGE_INIT_REQUIRED; then
+        _profiles="$(profile_list_append_missing "$_profiles" "s3")"
+    else
+        _profiles="$(profile_list_remove "$_profiles" "s3")"
+    fi
+    if $ML_ENABLED; then
+        _profiles="$(profile_list_append_missing "$_profiles" "ml")"
+    else
+        _profiles="$(profile_list_remove "$_profiles" "ml")"
+    fi
+    if $LLM_ENABLED; then
+        _profiles="$(profile_list_append_missing "$_profiles" "llm")"
+    else
+        _profiles="$(profile_list_remove "$_profiles" "llm")"
+    fi
+fi
+if [ "$DEPLOYMENT_MODE" = "compose-server" ] && [ "$SERVER_TLS_MODE" != "external-proxy" ]; then
+    _profiles="$(profile_list_append_missing "$_profiles" "proxy")"
+else
+    _profiles="$(profile_list_remove "$_profiles" "proxy")"
+fi
+# Leave COMPOSE_PROFILES absent when nothing is enabled and it was never set.
+if [ -n "$_profiles" ] || env_key_exists "COMPOSE_PROFILES"; then
+    env_set "COMPOSE_PROFILES" "$_profiles"
+fi
+PROFILES_LABEL="${_profiles:-none (core only)}"
+ok "Compose profiles: ${PROFILES_LABEL}."
+
+prepare_optional_runtime_dirs
+ok "Profile-specific data directories ready."
+
+# ─── Step 11: SMTP ────────────────────────────────────────────────────────────
+
+step "Step 11: SMTP (optional)"
 
 SMTP_CONFIGURED=false
 if ! $RECONFIG && env_is_set "SMTP_HOST"; then
@@ -1666,7 +2185,15 @@ if ! $SMTP_CONFIGURED; then
             read -rp "SMTP port [587]: " _smtp_port
             _smtp_port=${_smtp_port:-587}
             read -rp "SMTP username: " _smtp_user
-            read -rsp "SMTP password: " _smtp_pass; echo ""
+            while true; do
+                read -rsp "SMTP password: " _smtp_pass; echo ""
+                env_value_safe "$_smtp_pass" && break
+                warn "$ENV_VALUE_SAFE_HINT"
+                warn "Leave it empty and set the password in Admin UI > System > Email if it needs these characters."
+                _smtp_pass=""
+                read -rp "Leave SMTP password empty? [y/N]: " _smtp_pass_empty
+                case "$_smtp_pass_empty" in [Yy]*) break ;; esac
+            done
             read -rp "SMTP from address: " _smtp_from
             echo "TLS mode:"
             echo "  1) starttls (default, port 587)"
@@ -1699,9 +2226,9 @@ if ! $SMTP_CONFIGURED; then
     fi
 fi
 
-# ─── Step 11: Registration mode ───────────────────────────────────────────────
+# ─── Step 12: Registration mode ───────────────────────────────────────────────
 
-step "Step 11: Registration mode"
+step "Step 12: Registration mode"
 
 _reg_already_set=false
 if ! $RECONFIG && env_is_set "REGISTRATION_MODE"; then
@@ -1725,86 +2252,24 @@ if ! $_reg_already_set; then
             3) REG_MODE="approval" ;;
             *) REG_MODE="invite" ;;
         esac
+        if [ "$REG_MODE" = "open" ] && ! env_is_set "SMTP_HOST"; then
+            echo ""
+            warn "Open registration sends verification emails, but SMTP is not configured."
+            warn "Sign-ups are rejected until SMTP is set up in .env or in Admin UI > System > Email."
+            read -rp "Use approval mode instead (admin approves new accounts, no email needed)? [Y/n]: " _reg_switch
+            case "${_reg_switch:-y}" in
+                [Nn]*) warn "Keeping open registration — configure SMTP before inviting users." ;;
+                *) REG_MODE="approval" ;;
+            esac
+        fi
     fi
     env_set "REGISTRATION_MODE" "$REG_MODE"
     ok "Registration mode: $REG_MODE"
     REG_LABEL="$REG_MODE"
 fi
-
-# ─── Step 12: Optional service profiles ───────────────────────────────────────
-
-step "Step 12: Optional service profiles"
-
-_profiles_already_set=false
-if ! $RECONFIG && env_is_set "COMPOSE_PROFILES" && ! should_prompt_fresh_example_decision "COMPOSE_PROFILES"; then
-    skipped "Compose profiles ($(env_get COMPOSE_PROFILES))"
-    _profiles_already_set=true
-    PROFILES_LABEL=$(env_get "COMPOSE_PROFILES")
+if { $_reg_already_set || $QUIET; } && [ "$(env_get "REGISTRATION_MODE")" = "open" ] && ! env_is_set "SMTP_HOST"; then
+    warn "REGISTRATION_MODE=open without SMTP in .env: sign-ups fail until SMTP is configured (Admin UI > System > Email)."
 fi
-
-if ! $_profiles_already_set; then
-    PROFILES=""
-    if [ "$DEPLOYMENT_PROFILE" = "full" ]; then
-        PROFILES="full-local-data"
-    fi
-    # Carry over local Garage only. External S3 must not start the bundled Garage service.
-    if $GARAGE_INIT_REQUIRED; then
-        PROFILES="$(profile_list_append_missing "$PROFILES" "s3")"
-    fi
-    if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
-        PROFILES="$(profile_list_append_missing "$PROFILES" "proxy")"
-    fi
-
-    if ! $QUIET && [ "$DEPLOYMENT_PROFILE" = "full" ]; then
-        read -rp "Enable ML service (analytics/document jobs; photo embeddings require S3 media)? [y/N]: " _enable_ml
-        if [[ "${_enable_ml:-}" =~ ^[Yy] ]]; then
-            PROFILES="$(profile_list_append_missing "$PROFILES" "ml")"
-        fi
-        read -rp "Enable local LLM containers? External LLM providers do not need this profile. [y/N]: " _enable_llm
-        if [[ "${_enable_llm:-}" =~ ^[Yy] ]]; then
-            PROFILES="$(profile_list_append_missing "$PROFILES" "llm")"
-        fi
-    fi
-
-    if [ -n "$PROFILES" ]; then
-        env_set "COMPOSE_PROFILES" "$PROFILES"
-        ok "Compose profiles: $PROFILES"
-        PROFILES_LABEL="$PROFILES"
-    else
-        ok "No optional profiles enabled (core services only)."
-        PROFILES_LABEL="none (core only)"
-        if $RECONFIG; then
-            env_set "COMPOSE_PROFILES" ""
-        fi
-    fi
-fi
-
-if $_profiles_already_set; then
-    _profiles="$(env_get "COMPOSE_PROFILES")"
-    if [ "$DEPLOYMENT_PROFILE" = "core" ]; then
-        for _blocked_profile in full-local-data s3 ml llm; do
-            _profiles="$(profile_list_remove "$_profiles" "$_blocked_profile")"
-        done
-    else
-        _profiles="$(profile_list_prepend_missing "$_profiles" "full-local-data")"
-        if $GARAGE_INIT_REQUIRED; then
-            _profiles="$(profile_list_append_missing "$_profiles" "s3")"
-        else
-            _profiles="$(profile_list_remove "$_profiles" "s3")"
-        fi
-    fi
-    if [ "$DEPLOYMENT_MODE" = "compose-server" ]; then
-        _profiles="$(profile_list_append_missing "$_profiles" "proxy")"
-    else
-        _profiles="$(profile_list_remove "$_profiles" "proxy")"
-    fi
-    env_set "COMPOSE_PROFILES" "$_profiles"
-    PROFILES_LABEL="${_profiles:-none (core only)}"
-    ok "Compose profiles normalized: ${PROFILES_LABEL}."
-fi
-
-prepare_optional_runtime_dirs
-ok "Profile-specific data directories ready."
 
 # ─── Step 13: TimescaleDB compression ─────────────────────────────────────────
 
@@ -1819,11 +2284,73 @@ step "Step 14: Admin account"
 
 ADMIN_LABEL="create in browser (first user becomes admin)"
 
+# Mirrors the API rules (services/api/internal/auth/validation.go and the
+# bootstrap checks in services/api/cmd/api/bootstrap_admin.go). The API refuses
+# to start with a bootstrap admin it cannot create, so setup rejects early.
+admin_username_valid() {
+    local name="$1"
+    local len
+    len="$(byte_length "$name")"
+    [ "$len" -ge 3 ] && [ "$len" -le 30 ] && ascii_matches "$name" '^[A-Za-z0-9][A-Za-z0-9_]*$'
+}
+
+# A conservative subset of the addresses the API accepts (net/mail dot-atoms).
+admin_email_valid() {
+    local email="$1"
+    ascii_matches "$email" '^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$'
+}
+
+admin_password_problem() {
+    local password="$1"
+    local len
+    len="$(byte_length "$password")"
+    if [ "$len" -lt 10 ]; then
+        echo "Password must be at least 10 characters."
+    elif [ "$len" -gt 1000 ]; then
+        echo "Password must be at most 1000 bytes."
+    elif ! env_value_safe "$password"; then
+        echo "$ENV_VALUE_SAFE_HINT"
+    fi
+}
+
 _admin_already_set=false
-if ! $RECONFIG && env_is_set "BOOTSTRAP_ADMIN_USER"; then
-    skipped "Admin account ($(env_get BOOTSTRAP_ADMIN_USER))"
+if ! $RECONFIG && { env_is_set "BOOTSTRAP_ADMIN_USER" || env_is_set "BOOTSTRAP_ADMIN_EMAIL"; }; then
     _admin_already_set=true
-    ADMIN_LABEL=$(env_get "BOOTSTRAP_ADMIN_USER")
+    _existing_admin_email="$(env_get "BOOTSTRAP_ADMIN_EMAIL")"
+    _existing_admin_user="$(env_get "BOOTSTRAP_ADMIN_USER")"
+    if [ -z "$_existing_admin_email" ] && [[ "$_existing_admin_user" == *@* ]]; then
+        _existing_admin_email="$_existing_admin_user"
+    fi
+    if [ -n "$_existing_admin_email" ]; then
+        skipped "Admin account (${_existing_admin_user:-derived from email}, login: $_existing_admin_email)"
+        ADMIN_LABEL="login with $_existing_admin_email${_existing_admin_user:+ (username $_existing_admin_user)}"
+    elif postgres_cluster_initialized; then
+        info "BOOTSTRAP_ADMIN_* only applies while no user exists and is ignored afterwards."
+        info "An admin created from BOOTSTRAP_ADMIN_USER by an earlier version signs in with ${_existing_admin_user}@localhost."
+        ADMIN_LABEL="existing install — an earlier bootstrap admin signs in with ${_existing_admin_user}@localhost"
+    else
+        warn "BOOTSTRAP_ADMIN_USER is set without BOOTSTRAP_ADMIN_EMAIL — the API will refuse to start until this is fixed."
+        warn "Add BOOTSTRAP_ADMIN_EMAIL to .env (the admin signs in with this address), remove BOOTSTRAP_ADMIN_USER, or re-run with --reconfigure."
+        ADMIN_LABEL="incomplete: BOOTSTRAP_ADMIN_EMAIL missing"
+    fi
+    if [ -n "$_existing_admin_email" ] && ! postgres_cluster_initialized; then
+        _bootstrap_password="$(env_get_secret_or_file "BOOTSTRAP_ADMIN_PASSWORD")"
+        _bootstrap_problem=""
+        if [ -n "$_existing_admin_user" ] && [[ "$_existing_admin_user" != *@* ]] && ! admin_username_valid "$_existing_admin_user"; then
+            _bootstrap_problem="BOOTSTRAP_ADMIN_USER must be 3-30 letters, digits, or underscores."
+        elif ! admin_email_valid "$(printf '%s' "$_existing_admin_email" | tr '[:upper:]' '[:lower:]')"; then
+            _bootstrap_problem="BOOTSTRAP_ADMIN_EMAIL is not a valid email address."
+        elif [ -z "$_bootstrap_password" ]; then
+            _bootstrap_problem="BOOTSTRAP_ADMIN_PASSWORD is empty."
+        else
+            _bootstrap_problem="$(admin_password_problem "$_bootstrap_password")"
+        fi
+        if [ -n "$_bootstrap_problem" ]; then
+            warn "Bootstrap admin settings are invalid: $_bootstrap_problem"
+            warn "The API refuses to start until BOOTSTRAP_ADMIN_* is fixed or removed (or re-run with --reconfigure)."
+            ADMIN_LABEL="invalid: fix BOOTSTRAP_ADMIN_* in .env"
+        fi
+    fi
 fi
 
 if ! $_admin_already_set; then
@@ -1836,9 +2363,27 @@ if ! $_admin_already_set; then
         echo ""
         read -rp "Admin account [2]: " _admin_choice
         if [[ "${_admin_choice:-2}" == "1" ]]; then
-            read -rp "Admin username: " _admin_user
+            echo "Username: 3-30 characters, letters, digits, and underscores; must start with a letter or digit."
+            while true; do
+                read -rp "Admin username: " _admin_user
+                admin_username_valid "$_admin_user" && break
+                warn "Invalid username — use 3-30 letters, digits, or underscores."
+            done
+            echo "You sign in with this email address (not the username)."
+            while true; do
+                read -rp "Admin email (used for login): " _admin_email
+                _admin_email="$(printf '%s' "$_admin_email" | tr '[:upper:]' '[:lower:]')"
+                admin_email_valid "$_admin_email" && break
+                warn "Enter a valid email address such as admin@example.org."
+            done
+            echo "Password: at least 10 characters; no \$ # quotes, backticks, or backslashes."
             while true; do
                 read -rsp "Admin password: " _admin_pass; echo ""
+                _pw_problem="$(admin_password_problem "$_admin_pass")"
+                if [ -n "$_pw_problem" ]; then
+                    warn "$_pw_problem Try again."
+                    continue
+                fi
                 read -rsp "Confirm password: " _admin_pass2; echo ""
                 if [ "$_admin_pass" = "$_admin_pass2" ]; then
                     break
@@ -1846,22 +2391,19 @@ if ! $_admin_already_set; then
                 warn "Passwords do not match — try again."
             done
 
-            if [ -n "$_admin_user" ] && [ -n "$_admin_pass" ]; then
-                # Ensure the block is present in .env
-                if ! grep -q "^# Bootstrap admin" .env 2>/dev/null && \
-                   ! grep -q "BOOTSTRAP_ADMIN_USER" .env 2>/dev/null; then
-                    echo "" >> .env
-                    echo "# Bootstrap admin (optional, consumed on first start when no users exist)" >> .env
-                    echo "# SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD after first start" >> .env
-                fi
-                env_set "BOOTSTRAP_ADMIN_USER"     "$_admin_user"
-                env_set "BOOTSTRAP_ADMIN_PASSWORD"  "$_admin_pass"
-                ok "Admin account set: $_admin_user"
-                warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
-                ADMIN_LABEL="$_admin_user (bootstrap)"
-            else
-                warn "Username or password empty — skipping admin account creation."
+            # Ensure the block is present in .env
+            if ! grep -q "^# Bootstrap admin" .env 2>/dev/null && \
+               ! grep -q "BOOTSTRAP_ADMIN_USER" .env 2>/dev/null; then
+                echo "" >> .env
+                echo "# Bootstrap admin (optional, consumed on first start when no users exist)" >> .env
+                echo "# SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD after first start" >> .env
             fi
+            env_set "BOOTSTRAP_ADMIN_USER"     "$_admin_user"
+            env_set "BOOTSTRAP_ADMIN_EMAIL"    "$_admin_email"
+            env_set "BOOTSTRAP_ADMIN_PASSWORD" "$_admin_pass"
+            ok "Admin account set: $_admin_user — sign in with $_admin_email."
+            warn "SECURITY: Remove BOOTSTRAP_ADMIN_PASSWORD from .env after first start."
+            ADMIN_LABEL="login with $_admin_email (username $_admin_user)"
         else
             info "Admin account skipped — first user registered in browser becomes admin."
         fi
@@ -1960,7 +2502,11 @@ case "$_app_port" in
         fi
         case "$DEPLOYMENT_MODE" in
             compose-server)
-                _ports_to_check=(80 443 "$_app_port")
+                case "$SERVER_TLS_MODE" in
+                    lan-http) _ports_to_check=(80 "$_app_port") ;;
+                    external-proxy) _ports_to_check=("$_app_port") ;;
+                    *) _ports_to_check=(80 443 "$_app_port") ;;
+                esac
                 ;;
             development)
                 _ports_to_check=(5173 "$_app_port")
@@ -1971,6 +2517,23 @@ case "$_app_port" in
         esac
         ;;
 esac
+
+if $LLM_ENABLED; then
+    _ports_to_check+=(11434)
+fi
+
+# Rootless Podman can only publish ports at or above
+# net.ipv4.ip_unprivileged_port_start; the bundled proxy needs 80 (and 443).
+if [ "$RUNTIME" = "podman" ] && [ "$(id -u)" != "0" ] && [ -r /proc/sys/net/ipv4/ip_unprivileged_port_start ]; then
+    _unpriv_start="$(tr -d '[:space:]' < /proc/sys/net/ipv4/ip_unprivileged_port_start)"
+    for port in "${_ports_to_check[@]}"; do
+        if [[ "$_unpriv_start" =~ ^[0-9]+$ ]] && [ "$port" -lt "$_unpriv_start" ]; then
+            warn "Rootless Podman cannot publish port $port (unprivileged ports start at $_unpriv_start)."
+            warn "Allow it with: sudo sysctl net.ipv4.ip_unprivileged_port_start=80 (persist it in /etc/sysctl.d/)."
+            break
+        fi
+    done
+fi
 
 _port_ok=true
 for port in "${_ports_to_check[@]}"; do
@@ -1997,8 +2560,10 @@ step "Step 16: Compose render check"
 
 _compose_file_for_check="$(env_get "COMPOSE_FILE")"
 _compose_profiles_for_check="$(env_get "COMPOSE_PROFILES")"
+_compose_separator_for_check="$(env_get "COMPOSE_PATH_SEPARATOR")"
 if COMPOSE_FILE="${_compose_file_for_check:-docker-compose.yml}" \
    COMPOSE_PROFILES="${_compose_profiles_for_check:-}" \
+   COMPOSE_PATH_SEPARATOR="${_compose_separator_for_check:-:}" \
    "$RUNTIME" compose config >/dev/null; then
     ok "Compose configuration renders successfully."
 else
@@ -2006,9 +2571,66 @@ else
     exit 1
 fi
 
-# ─── Step 17: Summary ─────────────────────────────────────────────────────────
+# ─── Step 17: Local Garage initialization ─────────────────────────────────────
 
-step "Step 17: Summary"
+step "Step 17: Local Garage initialization"
+
+# .env is final at this point; later steps only start containers.
+env_set "SKADIA_SETUP_STATE" "complete"
+
+GARAGE_INIT_DONE=false
+if ! $GARAGE_INIT_REQUIRED; then
+    skipped "Garage initialization (local Garage S3 not selected)"
+else
+    _run_garage_init=false
+    if $QUIET; then
+        if $INIT_GARAGE_FLAG; then
+            _run_garage_init=true
+        else
+            info "Quiet mode: run ./scripts/init-garage.sh --start (or pass --init-garage) before starting Skadia."
+        fi
+    else
+        echo ""
+        if [ -f "$DATA_ROOT/garage/meta/cluster_layout" ]; then
+            echo "Local Garage already has data. Initialization is safe to repeat (completed steps are skipped);"
+            echo "run it again only if buckets or the access key changed."
+            _garage_default="n"
+            _garage_hint="[y/N]"
+        else
+            echo "Local Garage S3 needs a one-time initialization (node layout, buckets, access key)."
+            echo "This starts only the garage container; the API will fail to start until this is done."
+            _garage_default="y"
+            _garage_hint="[Y/n]"
+        fi
+        read -rp "Initialize Garage now? $_garage_hint: " _garage_choice
+        case "${_garage_choice:-$_garage_default}" in
+            [Yy]*) _run_garage_init=true ;;
+            *)
+                if [ "$_garage_default" = "y" ]; then
+                    info "Skipped — run ./scripts/init-garage.sh --start before starting Skadia."
+                else
+                    GARAGE_INIT_DONE=true
+                    info "Skipped — Garage was initialized before."
+                fi
+                ;;
+        esac
+    fi
+    if $_run_garage_init; then
+        if SKADIA_CONTAINER_RUNTIME="$RUNTIME" "$PROJECT_ROOT/scripts/init-garage.sh" --start; then
+            GARAGE_INIT_DONE=true
+            ok "Garage initialized."
+        elif $QUIET; then
+            error "Garage initialization failed — fix the error above, then run ./scripts/init-garage.sh --start."
+            exit 1
+        else
+            warn "Garage initialization failed — fix the error above, then run ./scripts/init-garage.sh --start."
+        fi
+    fi
+fi
+
+# ─── Step 18: Summary ─────────────────────────────────────────────────────────
+
+step "Step 18: Summary"
 
 DOMAIN_DISPLAY=$(env_get "DOMAIN")
 DOMAIN_URL=$(env_get "APP_URL")
@@ -2051,7 +2673,7 @@ echo "  Next steps:"
 echo "    1. Review .env for additional settings"
 if $STORAGE_MIGRATION_REQUIRED; then
     _next_step=2
-    if $GARAGE_INIT_REQUIRED; then
+    if $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
         echo "    $_next_step. Initialize Garage:      ./scripts/init-garage.sh --start"
         _next_step=$((_next_step + 1))
     fi
@@ -2066,8 +2688,7 @@ if $STORAGE_MIGRATION_REQUIRED; then
     echo "    $_next_step. Open in browser:        $DOMAIN_URL"
     _next_step=$((_next_step + 1))
     echo "    $_next_step. Verify SMTP:            Admin UI > System > Email > Send Test Email"
-    echo "    Storage migration guide: docs/documentation/user/how-to/howto-storage-backend-migration.md"
-elif $GARAGE_INIT_REQUIRED; then
+elif $GARAGE_INIT_REQUIRED && ! $GARAGE_INIT_DONE; then
     echo "    2. Initialize Garage: ./scripts/init-garage.sh --start"
     echo "    3. Start services:    ./scripts/compose.sh up -d --build --remove-orphans"
     echo "    4. Open in browser:   $DOMAIN_URL"
@@ -2077,9 +2698,17 @@ else
     echo "    3. Open in browser: $DOMAIN_URL"
     echo "    4. Verify SMTP:     Admin UI > System > Email > Send Test Email"
 fi
-echo ""
-echo "  For Kubernetes deployments, see:"
-echo "  docs/documentation/dev/subsystems/kubernetes-deployment.md"
+if $LLM_ENABLED; then
+    echo ""
+    echo "  Local LLM: no model is included. After the first start, download one with"
+    echo "    ./scripts/compose.sh exec ollama ollama pull <model>"
+    echo "  and select it in the Admin UI."
+fi
+if profile_list_contains "$_existing_profiles" "proxy" && ! profile_list_contains "$(env_get "COMPOSE_PROFILES")" "proxy"; then
+    echo ""
+    echo "  The bundled proxy is no longer used. Stop a running proxy container so it frees ports 80/443:"
+    echo "    ./scripts/compose.sh stop proxy"
+fi
 echo ""
 echo -e "${BOLD}${CYAN}===============================================================${NC}"
 echo ""

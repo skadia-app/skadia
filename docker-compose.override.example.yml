@@ -1,5 +1,9 @@
 # Development overrides — copy to docker-compose.override.yml for local development.
-# docker-compose.override.yml is automatically loaded by Compose and .gitignored.
+# docker-compose.override.yml is .gitignored. Because setup.sh writes COMPOSE_FILE to
+# .env, Compose does not load the override implicitly. Enable it once with:
+#   SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh
+# which sets COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml and
+# COMPOSE_PATH_SEPARATOR=: in .env.
 services:
   ml:
     volumes:

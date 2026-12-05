@@ -330,6 +330,15 @@ func (db *DB) CreateBootstrapAdmin(ctx context.Context, email, username, passwor
 	return db.CreateBootstrapAdminSeeded(ctx, email, username, passwordHash, ipAddress, nil)
 }
 
+// HasActiveUsers reports whether at least one non-deleted user exists.
+func (db *DB) HasActiveUsers(ctx context.Context) (bool, error) {
+	var exists bool
+	if err := db.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE deleted_at IS NULL)").Scan(&exists); err != nil {
+		return false, fmt.Errorf("check users: %w", err)
+	}
+	return exists, nil
+}
+
 // CreateBootstrapAdminSeeded creates the first admin and seed data in one transaction.
 func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder) (*model.User, error) {
 	tx, err := db.Pool.Begin(ctx)
