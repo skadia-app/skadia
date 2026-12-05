@@ -1,127 +1,179 @@
 # Contributing to Skadia
 
 Thanks for considering a contribution. This document covers the workflow,
-local setup, and conventions specific to this project. If you maintain a
-fork or self-hosted instance, the same rules apply.
+local setup, and conventions specific to this project. It applies to people
+and to AI coding agents working on their behalf.
 
 ## Reporting issues
 
 - **Security vulnerabilities:** see [SECURITY.md](SECURITY.md). Do not file
   public issues for security reports.
 - **Bugs:** use the bug-report issue template; include reproduction steps,
-  expected vs. actual behaviour, your version (commit SHA or release tag),
-  and the runtime context (Docker Compose, bare-metal, etc.).
-- **Feature requests:** use the feature-request template. Link any relevant
-  prior discussion or upstream tracker.
-- **Questions:** prefer GitHub Discussions over issues so the bug tracker
-  stays focused.
+  expected vs. actual behaviour, your version (commit SHA or release date),
+  and the runtime context (Docker or Podman, Linux, WSL2, Git Bash).
+- **Feature requests:** use the feature-request template and link any
+  relevant prior discussion.
+- **Questions:** use GitHub Discussions so the issue tracker stays focused.
 
 ## Pull requests
 
 1. Fork the repository and create a topic branch from `main`.
-2. Install the local pre-commit hook before your first commit:
+2. Activate the repository hooks before your first commit:
    ```bash
    git config core.hooksPath .githooks
    ```
-   The hook scans for personal data, secrets, large binaries, and TypeScript
-   regressions. Recommended companion tools (all optional, hook skips when
-   absent): `gitleaks`, `actionlint`, `zizmor`. Install via your package
-   manager or `go install` / `pip install`.
-3. Make your changes. Keep commits focused; one logical change per commit.
-4. Push your branch and open a PR. The PR template is mandatory — every
-   section is checked by reviewers, including the AI-tooling-disclosure
-   section if any AI assistance was involved (see "AI assistance" below).
-5. CI runs gitleaks, CodeQL, actionlint, zizmor, the size gate, and the
-   pre-commit hook in server-side replay. All must pass before review.
-6. Address automation flags before requesting human review.
+   - `pre-commit` scans staged changes for personal data (activity and GPS
+     files, email addresses), secrets and key files, `.env` files, large
+     binaries, and new TypeScript errors beyond `frontend/.tsc-baseline`.
+     Optional tools are used when installed: `gitleaks`, `actionlint`,
+     `zizmor`, `hadolint`.
+   - `commit-msg` checks the commit message (see
+     [Commit messages](#commit-messages)).
+3. Keep commits focused: one logical change per commit, each one building
+   and passing its tests.
+4. Run the relevant checks locally (see [Tests](#tests)).
+5. Push your branch and open a PR. Fill in every section of the PR template,
+   including the AI tooling disclosure if any AI assistance was involved.
+6. CI must be green before review. It runs the hooks again with the versions
+   from `main` (a PR cannot loosen its own checks), gitleaks, CodeQL,
+   actionlint, zizmor, hadolint, shellcheck, a file-size gate, and the Go,
+   frontend, ML, migration, and generator tests.
+7. Resolve every automated review comment before asking for human review.
 
-### Branch protection on `main`
+### Branch protection and merging
 
-`main` is protected. Required status checks, code-owner review, and
-linear history are enforced — see `.github/BRANCH_PROTECTION.md` for the
-full configuration.
+`main` accepts changes only through pull requests with all required status
+checks passing, the branch up to date with `main`, and all review
+conversations resolved. See [`.github/BRANCH_PROTECTION.md`](.github/BRANCH_PROTECTION.md)
+for the full configuration.
 
-## Local setup (summary)
+The maintainer chooses the merge method:
 
-Full setup notes are in `docs/documentation/dev/`. The short version:
+- **Squash:** the default for small and medium PRs.
+- **Merge commit:** for large features with many commits; the commits stay as
+  they are and the merge commit groups them.
+- **Rebase:** for a few self-contained commits.
 
-- The project assumes Linux + Podman or Docker. macOS users may need
-  workarounds for the bind-mount conventions documented in `setup.sh`.
-- Database lives on btrfs with `chattr +C` (see ADR-0024) — `setup.sh`
-  applies this automatically on first run.
-- Vite dev server (frontend): `cd frontend && npm ci && npm run dev`
-  (`npm ci` is the reproducible install path — uses `package-lock.json`
-  unmodified. Use `npm install` only when you intentionally want lockfile
-  updates.)
-- Backend: `distrobox-host-exec podman compose up -d` (or your equivalent)
+For a merge commit or rebase every commit must build and pass its tests on
+its own. Fold corrections into the commit they fix (`git commit --fixup` and
+`git rebase -i --autosquash`) before asking for review. State the method you
+intend in the PR description.
+
+## Commit messages
+
+Commit messages and PR titles are part of the public history.
+
+- Use [Conventional Commits](https://www.conventionalcommits.org/):
+  `type(scope): summary`, for example `fix(setup): keep existing server
+  settings`. Common types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`,
+  `build`, `ci`, `chore`, `style`.
+- Describe the change and why it was needed, not how the work was organised.
+  The `commit-msg` hook rejects:
+  - internal project-management and review jargon,
+  - AI tool or model names outside the `Assisted-by` trailer,
+  - local paths, coordinates, hashtag-style tags, and file names of
+    personal data (`.fit`, `.gpx`, images, documents, archives).
+- Reference issues as `(#123)` or `Closes #123`.
+
+### AI attribution
+
+AI-assisted commits end with one trailer per tool that contributed, naming
+the tool and the model that actually ran:
+
+```text
+Assisted-by: <Tool> (<Model>)
+```
+
+For example `Assisted-by: ExampleAgent CLI (Example Model 2.1)`: both the
+tool and the model in parentheses are required.
+
+Use this instead of `Co-authored-by` lines for AI tools; not every tool has
+an address for them. End the PR description with the same lines.
+
+## Local setup
+
+Follow the Quick Start in [README.md](README.md#quick-start) for Linux,
+Windows WSL2, or Git Bash:
+
+```bash
+./scripts/setup.sh          # interactive; re-run any time to change settings
+./scripts/compose.sh up -d  # wrapper around docker/podman compose
+```
+
+For development (see [README.md](README.md#local-development)):
+
+- **Versions:** Go as in `services/api/go.mod`, Node.js 22.12+ (CI uses 26),
+  Python 3.13 for the ML service.
+- **Frontend dev server:** `cd frontend && npm ci && npm run dev`. Use
+  `npm ci` for reproducible installs; `npm install` only when you intend to
+  change `package-lock.json`.
+- **Backend:** rebuild the API container with
+  `./scripts/compose.sh up -d --build api`.
+- **ML service:** copy `docker-compose.override.example.yml` to
+  `docker-compose.override.yml` and opt in once with
+  `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh`.
+
+## Tests
+
+Run what your change touches; CI runs everything.
+
+| Area | Command |
+| --- | --- |
+| Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` |
+| Frontend | `cd frontend && npm test && npm run build` |
+| ML service | `cd services/ml && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
+| Setup and helper scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
+| Hooks | `scripts/commit_msg_guard_internal/test.sh`, `scripts/public_content_guard_internal/test.sh` |
+| Migrations | `./scripts/test_db.sh ensure` (needs PostgreSQL) |
+| Generated files | `scripts/generate-sport-taxonomy.sh --check` and the other `scripts/generate-*.sh --check` |
 
 ## Coding conventions
 
-- **Comments in English.** UI strings stay in German until the i18n sprint
-  flips them — do not preemptively translate.
-- **No comments unless the WHY is non-obvious.** Don't describe what the
-  code does (the code does that); describe why a non-obvious choice was
-  made, what hidden constraint applies, or which bug a workaround papers
-  over.
-- **No third-party-platform name-dropping in code/UI/comments** unless an
-  ATTRIBUTIONS/THIRD_PARTY_NOTICES file, upstream LICENSE, or package metadata
-  in the repo already names the source.
-- **Verify before claiming.** API names, struct field names, config keys —
-  read the actual source, never quote from memory or generated docs.
-- **Database migrations are append-only.** Never edit a migration that has
-  shipped; add a new one that supersedes it.
-
-### Doc-Sync
-
-Every implementation plan ends with a Doc-Sync task — even when no
-triggers fire (in which case it is a 30-second no-op, still included).
-The Doc-Sync task reads `git log` for the plan's commits and updates
-`docs/documentation/` for any of these triggers:
-
-- New migrations → `dev/subsystems/database-migrations.md`
-- New env vars → `dev/reference/environment-variables.md`
-- REST changes → `dev/reference/rest-api-catalog.md`
-- ADRs → `dev/adr/` + `feature-inventory.md`
-- User-visible features → `user/features/X.md` + `feature-inventory.md` + `keyword-index.md`
-
-If none of those fire, the task is a no-op — still include it so the
-discipline is uniform across plans. Commit separately as `docs: sync for
-<feature>` to keep doc updates auditable independently of code commits.
-
-The internal `docs/_internal/WRITING_RULES.md` describes what content
-goes where (style, tone, no platform-name-dropping rules, etc.).
+- **Comments in English.** Explain why a non-obvious choice was made, which
+  constraint applies, or which bug a workaround covers; do not restate what
+  the code does.
+- **User interface text is translated.** The frontend ships `de`, `en`,
+  `es`, `fr`, and `it` under `frontend/src/i18n/locales/`. Add every new
+  string to all five locales and follow the glossaries in
+  `frontend/src/i18n/glossary.*.md`.
+- **No third-party product names** in code, UI text, or comments unless
+  `THIRD_PARTY_NOTICES.md`, an upstream license, or package metadata already
+  names the source.
+- **Verify before claiming.** Check API names, struct fields, and config
+  keys against the source, not against memory or generated docs.
+- **Migrations are append-only.** Never edit a migration that is on `main`;
+  add a new one. Branches may use provisional numbers;
+  `scripts/finalize-migration.sh` renumbers them before merge and CI checks
+  the numbering.
+- **Configuration:** document new environment variables in `.env.example`.
+- **Synthetic test data only:** use made-up names, coordinates, IDs, and
+  file names in tests and fixtures.
 
 ### CHANGELOG
 
-The `CHANGELOG.md` file follows a date-as-version format:
+`CHANGELOG.md` uses dates instead of version numbers:
 
-- New entries land at the top under a `## YYYY-MM-DD — <feature title>`
-  heading. There is no `[Unreleased]` section — releases are continuous.
-- Sections within an entry: `### Added`, `### Changed`, `### Fixed`,
-  `### Removed`, `### Deprecated`, `### Security`.
-- One bullet per user-visible change. Phrase it from the user's
-  perspective, not the implementation's. Link the relevant PR.
-- Internal-only refactors do not need a CHANGELOG entry.
-- User-facing changelog entries take priority over implementation
-  jargon — first bullet should name the visible feature, not the
-  technical change.
+- New entries go at the top under a `## YYYY-MM-DD` heading; there is no
+  `[Unreleased]` section.
+- Sections: `### Added`, `### Changed`, `### Fixed`, `### Removed`,
+  `### Deprecated`, `### Security`.
+- One bullet per user-, administrator-, or API-visible change, written from
+  the reader's perspective; name the visible behaviour first, implementation
+  details after. Reference the PR or issue, for example `(#133)`.
+- Internal refactors need no entry.
 
 ## AI assistance
 
-This project accepts AI-assisted contributions alongside human-written
-changes. AI-authored PRs are welcome under three conditions:
+AI-assisted contributions are welcome under three conditions:
 
-1. **Disclose the tool used** in the PR template's "AI tooling disclosure"
-   section. We do not use this to filter PRs; we use it to interpret the
-   diff (e.g. an agent's verbose comments tell us where to push back).
-2. **Resolve all automation flags before requesting human review.** Do
-   not stack human reviewer time on top of unaddressed automation flags.
-3. **State the level of human verification.** "Tests pass and I spot-
-   checked the diff" is fine; "the agent said it works" is not. Human
-   accountability for the change does not transfer to the AI tool.
-
-Project-internal agent rules are separate from this contributor guide.
-External contributors are not expected to follow them.
+1. **Disclose the tool and the model** in the PR template and with
+   `Assisted-by` trailers (see [AI attribution](#ai-attribution)). We use it
+   to read the diff, not to filter PRs.
+2. **Address every automated review comment before requesting human
+   review.**
+3. **State what you verified yourself.** "Tests pass and I read the diff" is
+   fine; "the agent said it works" is not. You remain accountable for the
+   change.
 
 ## License
 
