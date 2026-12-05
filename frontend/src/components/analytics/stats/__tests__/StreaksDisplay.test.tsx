@@ -146,9 +146,7 @@ describe('StreaksDisplay — global filter', () => {
       max_streak: 30,
       current_week_streak: 3,
       max_week_streak: 12,
-      streak_history: [
-        { count: 5, from: '2024-01-02', to: '2024-01-06' },
-      ],
+      streak_history: [{ count: 5, from: '2024-01-02', to: '2024-01-06' }],
     })
     renderWithProviders()
 

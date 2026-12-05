@@ -239,14 +239,15 @@ export default function FusionFieldTable({
       renderedDividers.add(field.category)
       const isExpandable = field.category === 'running' || field.category === 'pedal'
       rows.push(
-        <tr key={`divider-${field.category}`} className="border-b border-neutral-100 dark:border-neutral-800 bg-blue-50/30 dark:bg-blue-900/10">
-          <td className="py-2.5 font-medium text-blue-700 dark:text-blue-400 text-xs">
-            {t(catLabelKey)}
-          </td>
+        <tr
+          key={`divider-${field.category}`}
+          className="border-b border-neutral-100 dark:border-neutral-800 bg-blue-50/30 dark:bg-blue-900/10"
+        >
+          <td className="py-2.5 font-medium text-blue-700 dark:text-blue-400 text-xs">{t(catLabelKey)}</td>
           <td colSpan={activities.length + 1} className="py-2.5 text-xs text-blue-600 dark:text-blue-500 text-center">
             {isExpandable ? t('workshopOperations.fusion.fieldTable.advancedFields') : ''}
           </td>
-        </tr>
+        </tr>,
       )
     }
 
@@ -258,13 +259,13 @@ export default function FusionFieldTable({
         key={field.key}
         className="border-b border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/30 transition-colors"
       >
-        <td className={`py-2 pr-4 font-medium text-xs ${isCategoryField ? 'pl-4 text-neutral-500 dark:text-neutral-400' : 'text-neutral-700 dark:text-neutral-300'}`}>
+        <td
+          className={`py-2 pr-4 font-medium text-xs ${isCategoryField ? 'pl-4 text-neutral-500 dark:text-neutral-400' : 'text-neutral-700 dark:text-neutral-300'}`}
+        >
           {t(field.labelKey)}
         </td>
         {activities.map(a => {
-          const hasData = field.hasKey != null
-            ? (a[field.hasKey] as boolean | undefined) ?? false
-            : true
+          const hasData = field.hasKey != null ? ((a[field.hasKey] as boolean | undefined) ?? false) : true
           const isSelected = selected === a.id
           return (
             <td key={a.id} className="text-center py-2 px-2">
@@ -303,13 +304,15 @@ export default function FusionFieldTable({
                 onChange={() => onChange('fuse')}
                 className="accent-accent-DEFAULT"
               />
-              <span className="text-xs text-accent-DEFAULT font-medium">{t('workshopOperations.fusion.fieldTable.fuseOption')}</span>
+              <span className="text-xs text-accent-DEFAULT font-medium">
+                {t('workshopOperations.fusion.fieldTable.fuseOption')}
+              </span>
             </label>
           ) : (
             <span className="text-neutral-200 dark:text-neutral-700 text-xs">—</span>
           )}
         </td>
-      </tr>
+      </tr>,
     )
   }
 
@@ -343,9 +346,7 @@ export default function FusionFieldTable({
             </th>
           </tr>
         </thead>
-        <tbody>
-          {rows}
-        </tbody>
+        <tbody>{rows}</tbody>
       </table>
     </div>
   )

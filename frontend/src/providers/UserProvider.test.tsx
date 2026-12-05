@@ -54,8 +54,20 @@ function PreferenceConsumer() {
     <div>
       <p data-testid="locale">{locale}</p>
       <p data-testid="units">{units}</p>
-      <button onClick={() => { void setLocale('en') }}>English</button>
-      <button onClick={() => { void setUnits('imperial') }}>Imperial</button>
+      <button
+        onClick={() => {
+          void setLocale('en')
+        }}
+      >
+        English
+      </button>
+      <button
+        onClick={() => {
+          void setUnits('imperial')
+        }}
+      >
+        Imperial
+      </button>
     </div>
   )
 }

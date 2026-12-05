@@ -52,7 +52,7 @@ export function computeScaleBreakdown(
       pct: totalKm > 0 ? km / totalKm : 0,
       km,
     })
-    maxLevel = level  // ascending order; last present = hardest
+    maxLevel = level // ascending order; last present = hardest
   }
 
   return { maxLevel, breakdown }

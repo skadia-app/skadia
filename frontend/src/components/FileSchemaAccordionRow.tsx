@@ -108,9 +108,7 @@ export function FileSchemaAccordionRow({
         aria-expanded={expanded}
         aria-controls={`schema-body-${fileType}`}
       >
-        <span className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
-          {label}
-        </span>
+        <span className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{label}</span>
         <div className="flex items-center gap-3">
           {!expanded && currentValue && (
             <span className="text-xs font-mono text-neutral-400 dark:text-neutral-500 truncate max-w-60">
@@ -126,10 +124,7 @@ export function FileSchemaAccordionRow({
 
       {/* ── Body ─────────────────────────────────────────────────────────── */}
       {expanded && (
-        <div
-          id={`schema-body-${fileType}`}
-          className="px-4 py-4 space-y-3 bg-white dark:bg-neutral-900/30"
-        >
+        <div id={`schema-body-${fileType}`} className="px-4 py-4 space-y-3 bg-white dark:bg-neutral-900/30">
           {/* Input + Save */}
           <div>
             <label
@@ -167,9 +162,7 @@ export function FileSchemaAccordionRow({
             </div>
 
             {disabled && disabledHint && (
-              <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">
-                {disabledHint}
-              </p>
+              <p className="mt-1.5 text-xs text-neutral-500 dark:text-neutral-400">{disabledHint}</p>
             )}
 
             {!disabled && adminDefaultHint && (
@@ -183,17 +176,11 @@ export function FileSchemaAccordionRow({
           </div>
 
           {/* Extra actions slot (e.g. Bulk-Rename in admin tab) */}
-          {extraActions && (
-            <div>
-              {extraActions}
-            </div>
-          )}
+          {extraActions && <div>{extraActions}</div>}
 
           {/* Variable chips */}
           <div className="space-y-1.5">
-            <span className="text-xs text-neutral-500 dark:text-neutral-500">
-              {LIB_LABELS.fileSchemaAvailableVars}
-            </span>
+            <span className="text-xs text-neutral-500 dark:text-neutral-500">{LIB_LABELS.fileSchemaAvailableVars}</span>
             <div className="flex flex-wrap gap-1.5">
               {vars.map(v => (
                 <button
@@ -225,16 +212,16 @@ export function FileSchemaAccordionRow({
             <span className="text-xs text-neutral-500 dark:text-neutral-500 block mb-1">
               {LIB_LABELS.fileSchemaPreview}
             </span>
-            <span className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">
-              {preview}
-            </span>
+            <span className="text-sm font-mono text-neutral-800 dark:text-neutral-200 break-all">{preview}</span>
           </div>
 
           {/* API warnings */}
           {warnings && warnings.length > 0 && (
             <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3 space-y-1">
               {warnings.map(w => (
-                <p key={w} className="text-xs text-amber-700 dark:text-amber-400">{w}</p>
+                <p key={w} className="text-xs text-amber-700 dark:text-amber-400">
+                  {w}
+                </p>
               ))}
             </div>
           )}

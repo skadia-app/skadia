@@ -68,7 +68,11 @@ describe('routes API', () => {
   })
 
   it('posts route publication privacy review requests', async () => {
-    apiClientMock.mockResolvedValueOnce({ route_snapshot_id: 'snap-1', audience_class: 'shared', review_hash: 'hash-1' })
+    apiClientMock.mockResolvedValueOnce({
+      route_snapshot_id: 'snap-1',
+      audience_class: 'shared',
+      review_hash: 'hash-1',
+    })
 
     await createRoutePublicationPrivacyReview('route-1', {
       route_snapshot_id: 'snap-1',
@@ -126,14 +130,22 @@ describe('routes API', () => {
     })
 
     apiClientMock.mockResolvedValueOnce({ relationship_id: 'rel-2' })
-    await createRouteRelationship('route-1', { target_route_id: 'route-2', relation_type: 'variant_of', operation_id: 'op-route-rel' })
+    await createRouteRelationship('route-1', {
+      target_route_id: 'route-2',
+      relation_type: 'variant_of',
+      operation_id: 'op-route-rel',
+    })
     expect(apiClientMock).toHaveBeenLastCalledWith('/routes/route-1/relationships', {
       method: 'POST',
       body: { target_route_id: 'route-2', relation_type: 'variant_of', operation_id: 'op-route-rel' },
     })
 
     apiClientMock.mockResolvedValueOnce({ relationship_id: 'rel-3' })
-    await createRouteCourseRelationship('pub-1', { target_publication_id: 'pub-2', relation_type: 'variant_of', operation_id: 'op-course-rel' })
+    await createRouteCourseRelationship('pub-1', {
+      target_publication_id: 'pub-2',
+      relation_type: 'variant_of',
+      operation_id: 'op-course-rel',
+    })
     expect(apiClientMock).toHaveBeenLastCalledWith('/route-publications/pub-1/relationships', {
       method: 'POST',
       body: { target_publication_id: 'pub-2', relation_type: 'variant_of', operation_id: 'op-course-rel' },
@@ -164,7 +176,10 @@ describe('routes API', () => {
   })
 
   it('wraps access-scope create list and revoke without edit permissions', async () => {
-    apiClientMock.mockResolvedValueOnce({ scope: { id: 'scope-1' }, link_tokens: [{ grant_id: 'grant-1', token: 'raw' }] })
+    apiClientMock.mockResolvedValueOnce({
+      scope: { id: 'scope-1' },
+      link_tokens: [{ grant_id: 'grant-1', token: 'raw' }],
+    })
 
     await createObjectAccessScope({
       scope_kind: 'mixed',

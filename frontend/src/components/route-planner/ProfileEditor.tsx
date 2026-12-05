@@ -8,10 +8,7 @@ import {
   type FieldSection,
 } from '@/lib/routingProfiles'
 import { PROFILE_ORDER } from '@/lib/profileLabels'
-import {
-  getProfileDefaults as fetchProfileDefaults,
-  type ProfileDefaultsResponse,
-} from '@/api/routes'
+import { getProfileDefaults as fetchProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
 import { routeSportOptions } from '@/lib/sportTaxonomy'
 import { ROUTE_MODIFIER_LABELS } from '@/lib/routeModifierLabels'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
@@ -70,7 +67,7 @@ const HIGHWAY_COST_DEFS: HighwayCostDef[] = [
 
 const VISIBLE_MODIFIER_FILTER_KEYS = ['is_electric'] as const satisfies readonly (keyof ModifierFilters)[]
 const MODIFIER_FILTER_OPTIONS: { key: keyof ModifierFilters; label: string }[] = [
-  ...VISIBLE_MODIFIER_FILTER_KEYS.map((key) => ({
+  ...VISIBLE_MODIFIER_FILTER_KEYS.map(key => ({
     key,
     label: ROUTE_MODIFIER_LABELS[key],
   })),
@@ -97,7 +94,23 @@ interface SliderFieldProps {
   onCancelEdit: () => void
 }
 
-function SliderField({ label, value, min, max, step, unit, hint, onChange, fieldKey, editingField, editValue, onStartEdit, onEditChange, onCommitEdit, onCancelEdit }: SliderFieldProps) {
+function SliderField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit,
+  hint,
+  onChange,
+  fieldKey,
+  editingField,
+  editValue,
+  onStartEdit,
+  onEditChange,
+  onCommitEdit,
+  onCancelEdit,
+}: SliderFieldProps) {
   const { t } = useTranslation()
   const display = step < 0.1 ? value.toFixed(2) : step < 1 ? value.toFixed(2) : String(Math.round(value))
   const isEditing = editingField === fieldKey
@@ -127,12 +140,11 @@ function SliderField({ label, value, min, max, step, unit, hint, onChange, field
             onClick={() => onStartEdit(fieldKey, value)}
             title={t('routePlanner.profileEditor.editValue')}
             className={`text-xs font-mono tabular-nums cursor-pointer hover:opacity-70 transition-opacity ${
-              isOverMax
-                ? 'text-orange-500'
-                : 'text-neutral-500 dark:text-neutral-400'
+              isOverMax ? 'text-orange-500' : 'text-neutral-500 dark:text-neutral-400'
             }`}
           >
-            {display}{unit ? ` ${unit}` : ''}
+            {display}
+            {unit ? ` ${unit}` : ''}
           </button>
         )}
       </div>
@@ -145,9 +157,7 @@ function SliderField({ label, value, min, max, step, unit, hint, onChange, field
         onChange={e => onChange(parseFloat(e.target.value))}
         className="w-full h-1.5 rounded-full appearance-none cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700"
       />
-      {hint && (
-        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>
-      )}
+      {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
     </div>
   )
 }
@@ -164,9 +174,7 @@ function SwitchField({ label, value, hint, onChange }: SwitchFieldProps) {
     <div className="flex items-start justify-between gap-2">
       <div className="flex-1 min-w-0">
         <span className="text-xs text-neutral-700 dark:text-neutral-300">{label}</span>
-        {hint && (
-          <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>
-        )}
+        {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
       </div>
       <button
         role="switch"
@@ -216,9 +224,7 @@ function IntSegmented({ label, value, min, max, hint, onChange }: IntSegmentedPr
           </button>
         ))}
       </div>
-      {hint && (
-        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>
-      )}
+      {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
     </div>
   )
 }
@@ -270,9 +276,7 @@ function HighwayCostSlider({
   return (
     <div className={`space-y-1 ${blocked ? 'opacity-40' : ''}`}>
       <div className="flex items-center justify-between gap-1">
-        <span className="text-xs text-neutral-700 dark:text-neutral-300 flex-1 min-w-0 truncate">
-          {label}
-        </span>
+        <span className="text-xs text-neutral-700 dark:text-neutral-300 flex-1 min-w-0 truncate">{label}</span>
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {isModified && !blocked && (
             <button
@@ -281,7 +285,11 @@ function HighwayCostSlider({
               title={t('routePlanner.profileEditor.resetToDefaultWithValue', { value: defaultDisplay })}
             >
               <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M15.312 11.424a5.5 5.5 0 01-9.201 2.466l-.312-.311h2.433a.75.75 0 000-1.5H4.28a.75.75 0 00-.75.75v3.955a.75.75 0 001.5 0v-2.146l.312.31a7 7 0 0011.712-3.138.75.75 0 00-1.449-.386zm-10.624-2.85a5.5 5.5 0 019.201-2.466l.312.311h-2.433a.75.75 0 000 1.5h3.952a.75.75 0 00.75-.75V3.214a.75.75 0 00-1.5 0v2.146l-.312-.31A7 7 0 003.244 8.188a.75.75 0 001.449.386z" clipRule="evenodd" />
+                <path
+                  fillRule="evenodd"
+                  d="M15.312 11.424a5.5 5.5 0 01-9.201 2.466l-.312-.311h2.433a.75.75 0 000-1.5H4.28a.75.75 0 00-.75.75v3.955a.75.75 0 001.5 0v-2.146l.312.31a7 7 0 0011.712-3.138.75.75 0 00-1.449-.386zm-10.624-2.85a5.5 5.5 0 019.201-2.466l.312.311h-2.433a.75.75 0 000 1.5h3.952a.75.75 0 00.75-.75V3.214a.75.75 0 00-1.5 0v2.146l-.312-.31A7 7 0 003.244 8.188a.75.75 0 001.449.386z"
+                  clipRule="evenodd"
+                />
               </svg>
             </button>
           )}
@@ -309,9 +317,7 @@ function HighwayCostSlider({
               onClick={() => onStartEdit(fieldKey, value)}
               title={t('routePlanner.profileEditor.editValue')}
               className={`text-xs font-mono tabular-nums w-8 text-right cursor-pointer hover:opacity-70 transition-opacity ${
-                isOverMax
-                  ? 'text-orange-500'
-                  : 'text-neutral-500 dark:text-neutral-400'
+                isOverMax ? 'text-orange-500' : 'text-neutral-500 dark:text-neutral-400'
               }`}
             >
               {displayVal}
@@ -334,9 +340,7 @@ function HighwayCostSlider({
             : 'cursor-pointer accent-[var(--color-accent-DEFAULT,#F97316)] bg-neutral-200 dark:bg-neutral-700'
         }`}
       />
-      {hint && (
-        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>
-      )}
+      {hint && <p className="text-[10px] text-neutral-400 dark:text-neutral-500 leading-snug">{hint}</p>}
     </div>
   )
 }
@@ -357,16 +361,17 @@ function Section({ title, children, onReset, defaultOpen = false }: SectionProps
   return (
     <div className="border-b border-neutral-100 dark:border-neutral-800 last:border-0">
       <div className="flex items-center justify-between px-3 py-2">
-        <button
-          onClick={() => setOpen(o => !o)}
-          className="flex items-center gap-1.5 flex-1 text-left cursor-pointer"
-        >
+        <button onClick={() => setOpen(o => !o)} className="flex items-center gap-1.5 flex-1 text-left cursor-pointer">
           <svg
             className={`w-3 h-3 text-neutral-400 transition-transform flex-shrink-0 ${open ? 'rotate-90' : ''}`}
             viewBox="0 0 20 20"
             fill="currentColor"
           >
-            <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+            <path
+              fillRule="evenodd"
+              d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+              clipRule="evenodd"
+            />
           </svg>
           <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
             {title}
@@ -380,11 +385,7 @@ function Section({ title, children, onReset, defaultOpen = false }: SectionProps
           {t('routePlanner.profileEditor.reset')}
         </button>
       </div>
-      {open && (
-        <div className="px-3 pb-3 space-y-3">
-          {children}
-        </div>
-      )}
+      {open && <div className="px-3 pb-3 space-y-3">{children}</div>}
     </div>
   )
 }
@@ -604,7 +605,9 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
         </div>
         <div className="space-y-1.5">
           {predicates.length === 0 && (
-            <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('routePlanner.profileEditor.notSet')}</div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('routePlanner.profileEditor.notSet')}
+            </div>
           )}
           {predicates.map((predicate, idx) => (
             <div key={`${idx}-${predicateValue(predicate)}`} className="flex items-center gap-1.5">
@@ -615,7 +618,10 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                 aria-label={t('routePlanner.profileEditor.sportMappingNumber', { number: idx + 1 })}
               >
                 {routeSportOptionsForLocale.map(option => (
-                  <option key={`${option.sportType}/${option.subType ?? ''}`} value={`${option.sportType}/${option.subType ?? ''}`}>
+                  <option
+                    key={`${option.sportType}/${option.subType ?? ''}`}
+                    value={`${option.sportType}/${option.subType ?? ''}`}
+                  >
                     {option.label}
                   </option>
                 ))}
@@ -672,7 +678,8 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
               const rawValue = config[field.key]
 
               if (field.type === 'boolean') {
-                const boolVal = rawValue !== undefined ? Boolean(rawValue) : (defaults?.[field.key] as boolean | undefined) ?? false
+                const boolVal =
+                  rawValue !== undefined ? Boolean(rawValue) : ((defaults?.[field.key] as boolean | undefined) ?? false)
                 return (
                   <SwitchField
                     key={field.key}
@@ -684,10 +691,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                 )
               }
 
-              const numVal =
-                rawValue !== undefined
-                  ? Number(rawValue)
-                  : Number(defaults?.[field.key] ?? field.min ?? 0)
+              const numVal = rawValue !== undefined ? Number(rawValue) : Number(defaults?.[field.key] ?? field.min ?? 0)
 
               if (field.type === 'int') {
                 if (field.key === 'max_via_ferrata') {
@@ -770,11 +774,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
 
       {/* Highway cost section */}
       {serverDefaults && (
-        <Section
-          title={t('routePlanner.profileEditor.highway.title')}
-          onReset={resetHighwayCosts}
-          defaultOpen={false}
-        >
+        <Section title={t('routePlanner.profileEditor.highway.title')} onReset={resetHighwayCosts} defaultOpen={false}>
           {(['trails', 'roads'] as const).map(group => {
             const groupDefs = HIGHWAY_COST_DEFS.filter(d => d.group === group)
             return (
@@ -786,7 +786,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
                   const serverDefault = getServerDefault(def.key)
                   const blocked = serverDefault === null
                   const currentValue = config[def.key]
-                  const displayValue = currentValue ?? (blocked ? 1 : serverDefault ?? 1)
+                  const displayValue = currentValue ?? (blocked ? 1 : (serverDefault ?? 1))
                   const isModified = currentValue !== undefined && !blocked
 
                   return (

@@ -112,7 +112,11 @@ function makeWrapper() {
     },
   })
   function Wrapper({ children }: { children: ReactNode }) {
-    return <I18nProvider><QueryClientProvider client={qc}>{children}</QueryClientProvider></I18nProvider>
+    return (
+      <I18nProvider>
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      </I18nProvider>
+    )
   }
   return Wrapper
 }
@@ -227,7 +231,7 @@ describe('ReadinessCardFull', () => {
     const responseWithMultiSource: ReadinessResponse = {
       ...BASE_RESPONSE,
       factors: [
-        FACTOR_GARMIN,       // available_sources: ['garmin'] — single source
+        FACTOR_GARMIN, // available_sources: ['garmin'] — single source
         FACTOR_MULTI_SOURCE, // available_sources: ['garmin', 'skadia'] — multi, active=garmin
       ],
     }
@@ -276,10 +280,10 @@ describe('ReadinessCardFull', () => {
       level: null,
       factors: [],
       missing_factors: [
-        { key: 'hrv_status',    reason: 'no_data',       last_seen_at: null },
-        { key: 'sleep',         reason: 'no_data_today',  last_seen_at: null },
-        { key: 'training_load', reason: 'stale',          last_seen_at: '2026-04-28T08:00:00Z' },
-        { key: 'dfa_alpha1',    reason: 'no_baseline',    last_seen_at: null },
+        { key: 'hrv_status', reason: 'no_data', last_seen_at: null },
+        { key: 'sleep', reason: 'no_data_today', last_seen_at: null },
+        { key: 'training_load', reason: 'stale', last_seen_at: '2026-04-28T08:00:00Z' },
+        { key: 'dfa_alpha1', reason: 'no_baseline', last_seen_at: null },
       ],
     }
     mockFetchReadiness.mockResolvedValue(responseWithMissing)
@@ -315,9 +319,7 @@ describe('ReadinessCardFull', () => {
           missing: false,
         },
       ],
-      missing_factors: [
-        { key: 'mystery_missing_factor', reason: 'backend_code_without_label', last_seen_at: null },
-      ],
+      missing_factors: [{ key: 'mystery_missing_factor', reason: 'backend_code_without_label', last_seen_at: null }],
     }
     mockFetchReadiness.mockResolvedValue(responseWithUnknownCodes)
     render(<ReadinessCardFull />, { wrapper: makeWrapper() })
@@ -385,11 +387,56 @@ describe('ReadinessCardFull — detail overlay snapshot', () => {
 
   it('snapshot: fully-expanded detail with visible toggle, rhr_changepoint_recent, all 5 factors', async () => {
     const allFiveFactors: ReadinessFactor[] = [
-      { key: 'hrv_status',      value: 75, raw_value: 52.3, raw_unit: 'ms', source: 'garmin',        available_sources: ['garmin', 'skadia'],        stale_hours: null, missing: false },
-      { key: 'sleep',           value: 62, raw_value: null,  raw_unit: null, source: 'garmin_fit',    available_sources: ['garmin_fit', 'skadia'],    stale_hours: null, missing: false },
-      { key: 'training_load',   value: 48, raw_value: null,  raw_unit: null, source: 'garmin',        available_sources: ['garmin'],                   stale_hours: null, missing: false },
-      { key: 'dfa_alpha1',      value: 35, raw_value: 0.72,  raw_unit: null, source: 'skadia',       available_sources: ['skadia'],                  stale_hours: 3,    missing: false },
-      { key: 'rhr_changepoint', value: 40, raw_value: null,  raw_unit: null, source: 'skadia',       available_sources: ['skadia'],                  stale_hours: null, missing: false },
+      {
+        key: 'hrv_status',
+        value: 75,
+        raw_value: 52.3,
+        raw_unit: 'ms',
+        source: 'garmin',
+        available_sources: ['garmin', 'skadia'],
+        stale_hours: null,
+        missing: false,
+      },
+      {
+        key: 'sleep',
+        value: 62,
+        raw_value: null,
+        raw_unit: null,
+        source: 'garmin_fit',
+        available_sources: ['garmin_fit', 'skadia'],
+        stale_hours: null,
+        missing: false,
+      },
+      {
+        key: 'training_load',
+        value: 48,
+        raw_value: null,
+        raw_unit: null,
+        source: 'garmin',
+        available_sources: ['garmin'],
+        stale_hours: null,
+        missing: false,
+      },
+      {
+        key: 'dfa_alpha1',
+        value: 35,
+        raw_value: 0.72,
+        raw_unit: null,
+        source: 'skadia',
+        available_sources: ['skadia'],
+        stale_hours: 3,
+        missing: false,
+      },
+      {
+        key: 'rhr_changepoint',
+        value: 40,
+        raw_value: null,
+        raw_unit: null,
+        source: 'skadia',
+        available_sources: ['skadia'],
+        stale_hours: null,
+        missing: false,
+      },
     ]
 
     const detailResponse: ReadinessResponse = {

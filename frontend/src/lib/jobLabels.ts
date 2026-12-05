@@ -129,15 +129,20 @@ export function getJobNotificationTitle(
   }
 
   const label = getJobTypeLabel(job.job_type)
-  const subject = job.entity_name ? i18n.t('jobs.notification.subjectWithEntity', { label, entity: job.entity_name }) : label
+  const subject = job.entity_name
+    ? i18n.t('jobs.notification.subjectWithEntity', { label, entity: job.entity_name })
+    : label
   if (!JOB_STATUS_LABEL_KEYS.has(job.status)) {
     return i18n.t('jobs.notification.unknownStatus', { subject, status: getJobStatusLabel(job.status) })
   }
   return i18n.t(`jobs.notification.${job.status}`, { subject })
 }
 
-export const JOB_TYPE_LABELS: Record<string, string> = new Proxy({}, {
-  get(_target, prop) {
-    return typeof prop === 'string' && prop in JOB_TYPE_LABEL_KEYS ? getJobTypeLabel(prop) : undefined
+export const JOB_TYPE_LABELS: Record<string, string> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      return typeof prop === 'string' && prop in JOB_TYPE_LABEL_KEYS ? getJobTypeLabel(prop) : undefined
+    },
   },
-}) as Record<string, string>
+) as Record<string, string>

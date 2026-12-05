@@ -86,7 +86,12 @@ const OBSERVATION_TYPE_LABEL_KEYS: Record<TargetActivityObservation['observation
   completion: 'targetOverlays.observations.types.completion',
 }
 
-function labelForKnownValue<T extends string>(value: string, t: Translate, keys: Record<T, string>, unknownKey: string): string {
+function labelForKnownValue<T extends string>(
+  value: string,
+  t: Translate,
+  keys: Record<T, string>,
+  unknownKey: string,
+): string {
   const key = keys[value as T]
   return t(key ?? unknownKey)
 }

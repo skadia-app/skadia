@@ -35,7 +35,9 @@ function ZoneListItem({
         className={`relative w-10 h-6 rounded-full transition-colors flex-shrink-0 overflow-hidden p-0 cursor-pointer ${zone.is_active ? 'bg-accent-DEFAULT' : 'bg-neutral-300 dark:bg-neutral-600'}`}
         title={zone.is_active ? t('privacyZones.deactivate') : t('privacyZones.activate')}
       >
-        <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-[left] duration-200 ${zone.is_active ? 'left-[18px]' : 'left-0.5'}`} />
+        <span
+          className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-[left] duration-200 ${zone.is_active ? 'left-[18px]' : 'left-0.5'}`}
+        />
       </button>
 
       {/* Info */}
@@ -50,7 +52,9 @@ function ZoneListItem({
         </div>
         <div className="text-xs text-neutral-400 dark:text-neutral-500 tabular-nums mt-0.5 flex items-center gap-2 flex-wrap">
           {zone.zone_type !== 'polygon' && (
-            <span>{zone.lat.toFixed(5)}, {zone.lng.toFixed(5)}</span>
+            <span>
+              {zone.lat.toFixed(5)}, {zone.lng.toFixed(5)}
+            </span>
           )}
         </div>
       </div>
@@ -72,7 +76,11 @@ function ZoneListItem({
           title={t('common.delete')}
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
-            <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 01.78.72l.5 6.5a.75.75 0 01-1.49.12l-.5-6.5a.75.75 0 01.71-.84zm3.62.72a.75.75 0 10-1.49-.12l-.5 6.5a.75.75 0 101.49.12l.5-6.5z" clipRule="evenodd" />
+            <path
+              fillRule="evenodd"
+              d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.519.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 01.78.72l.5 6.5a.75.75 0 01-1.49.12l-.5-6.5a.75.75 0 01.71-.84zm3.62.72a.75.75 0 10-1.49-.12l-.5 6.5a.75.75 0 101.49.12l.5-6.5z"
+              clipRule="evenodd"
+            />
           </svg>
         </button>
       </div>
@@ -119,7 +127,10 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     mapRef.current = map
-    return () => { map.remove(); mapRef.current = null }
+    return () => {
+      map.remove()
+      mapRef.current = null
+    }
   }, [])
 
   // Update circles + markers whenever zones change
@@ -210,13 +221,17 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
         `
         el.addEventListener('click', () => onZoneClick(zone))
 
-        const zoneInfo = zone.zone_type === 'polygon'
-          ? `${t('privacyZones.editor.polygon')} · ${zone.is_active ? t('common.active') : t('common.inactive')}`
-          : `${formatDistanceCompact(zone.radius_m)} · ${zone.is_active ? t('common.active') : t('common.inactive')}`
+        const zoneInfo =
+          zone.zone_type === 'polygon'
+            ? `${t('privacyZones.editor.polygon')} · ${zone.is_active ? t('common.active') : t('common.inactive')}`
+            : `${formatDistanceCompact(zone.radius_m)} · ${zone.is_active ? t('common.active') : t('common.inactive')}`
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([zone.lng, zone.lat])
-          .setPopup(new maplibregl.Popup({ offset: 18, closeButton: false })
-            .setHTML(`<span style="font-size:12px;font-weight:500">${zone.name}</span><br/><span style="font-size:11px;color:#9ca3af">${zoneInfo}</span>`))
+          .setPopup(
+            new maplibregl.Popup({ offset: 18, closeButton: false }).setHTML(
+              `<span style="font-size:12px;font-weight:500">${zone.name}</span><br/><span style="font-size:11px;color:#9ca3af">${zoneInfo}</span>`,
+            ),
+          )
           .addTo(map)
 
         markersRef.current.push(marker)
@@ -274,7 +289,7 @@ export default function PrivacySettingsPage() {
 
   const commuteRuleMut = useMutation({
     mutationFn: () => createCommuteRuleFromZones(commuteZones!.start, commuteZones!.end),
-    onSuccess: (result) => {
+    onSuccess: result => {
       addToast({
         type: 'success',
         title: result.created ? t('privacyZones.commute.createdRule') : t('privacyZones.commute.addedRoute'),
@@ -302,14 +317,22 @@ export default function PrivacySettingsPage() {
   })
 
   const toggleMutation = useMutation({
-    mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
-      updatePrivacyZone(id, { is_active }),
+    mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) => updatePrivacyZone(id, { is_active }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['privacy-zones'] }),
   })
 
-  function handleEdit(zone: PrivacyZone) { setEditingZone(zone); setShowEditor(true) }
-  function handleNew() { setEditingZone(null); setShowEditor(true) }
-  function handleEditorClose() { setShowEditor(false); setEditingZone(null) }
+  function handleEdit(zone: PrivacyZone) {
+    setEditingZone(zone)
+    setShowEditor(true)
+  }
+  function handleNew() {
+    setEditingZone(null)
+    setShowEditor(true)
+  }
+  function handleEditorClose() {
+    setShowEditor(false)
+    setEditingZone(null)
+  }
   function handleDelete(zone: PrivacyZone) {
     openModal({
       title: t('privacyZones.deleteTitle', { name: zone.name }),
@@ -344,19 +367,13 @@ export default function PrivacySettingsPage() {
         </button>
       </div>
 
-      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-        {t('privacyZones.description')}
-      </p>
+      <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('privacyZones.description')}</p>
 
       {/* Overview map */}
       {!isLoading && (
         <div className="relative">
           <OverviewMap zones={zones} onZoneClick={handleEdit} />
-          {zones.length > 0 && (
-            <p className="text-xs text-neutral-400 mt-1">
-              {t('privacyZones.overview.markerHint')}
-            </p>
-          )}
+          {zones.length > 0 && <p className="text-xs text-neutral-400 mt-1">{t('privacyZones.overview.markerHint')}</p>}
         </div>
       )}
 
@@ -366,7 +383,10 @@ export default function PrivacySettingsPage() {
       ) : zones.length === 0 ? (
         <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-8 text-center">
           <p className="text-neutral-500 dark:text-neutral-400 mb-4">{t('privacyZones.empty')}</p>
-          <button onClick={handleNew} className="cursor-pointer text-sm text-accent-DEFAULT hover:text-accent-600 font-medium transition-colors">
+          <button
+            onClick={handleNew}
+            className="cursor-pointer text-sm text-accent-DEFAULT hover:text-accent-600 font-medium transition-colors"
+          >
             {t('privacyZones.createFirst')}
           </button>
         </div>
@@ -378,7 +398,7 @@ export default function PrivacySettingsPage() {
               zone={zone}
               onEdit={handleEdit}
               onDelete={handleDelete}
-              onToggle={(z) => toggleMutation.mutate({ id: z.id, is_active: !z.is_active })}
+              onToggle={z => toggleMutation.mutate({ id: z.id, is_active: !z.is_active })}
             />
           ))}
         </div>
@@ -395,35 +415,52 @@ export default function PrivacySettingsPage() {
 
       {commuteZones !== null && (
         <ModalShell onClose={() => setCommuteZones(null)} maxWidth="max-w-md">
-          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('privacyZones.commute.modalTitle')}</h3>
+          <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+            {t('privacyZones.commute.modalTitle')}
+          </h3>
           <div className="space-y-3 mt-4">
             <label className="block text-sm">
               <span className="text-neutral-600 dark:text-neutral-400">{t('privacyZones.commute.startZone')}</span>
-              <select value={commuteZones.start} onChange={(e) => setCommuteZones(prev => prev ? { ...prev, start: e.target.value } : null)}
-                className="mt-1 w-full rounded border border-neutral-300 dark:border-neutral-600 bg-transparent px-3 py-2 text-sm">
-                {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+              <select
+                value={commuteZones.start}
+                onChange={e => setCommuteZones(prev => (prev ? { ...prev, start: e.target.value } : null))}
+                className="mt-1 w-full rounded border border-neutral-300 dark:border-neutral-600 bg-transparent px-3 py-2 text-sm"
+              >
+                {zones.map(z => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="block text-sm">
               <span className="text-neutral-600 dark:text-neutral-400">{t('privacyZones.commute.endZone')}</span>
-              <select value={commuteZones.end} onChange={(e) => setCommuteZones(prev => prev ? { ...prev, end: e.target.value } : null)}
-                className="mt-1 w-full rounded border border-neutral-300 dark:border-neutral-600 bg-transparent px-3 py-2 text-sm">
-                {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+              <select
+                value={commuteZones.end}
+                onChange={e => setCommuteZones(prev => (prev ? { ...prev, end: e.target.value } : null))}
+                className="mt-1 w-full rounded border border-neutral-300 dark:border-neutral-600 bg-transparent px-3 py-2 text-sm"
+              >
+                {zones.map(z => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
-          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-3">
-            {t('privacyZones.commute.description')}
-          </p>
+          <p className="text-xs text-neutral-400 dark:text-neutral-500 mt-3">{t('privacyZones.commute.description')}</p>
           <div className="flex gap-3 mt-4">
             <button
               onClick={() => commuteRuleMut.mutate()}
               disabled={commuteZones.start === commuteZones.end || commuteRuleMut.isPending}
-              className="flex-1 px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 rounded-lg cursor-pointer transition-colors disabled:opacity-50">
+              className="flex-1 px-4 py-2 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 rounded-lg cursor-pointer transition-colors disabled:opacity-50"
+            >
               {commuteRuleMut.isPending ? t('privacyZones.commute.creating') : t('privacyZones.commute.createRule')}
             </button>
-            <button onClick={() => setCommuteZones(null)}
-              className="flex-1 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 rounded-lg cursor-pointer transition-colors">
+            <button
+              onClick={() => setCommuteZones(null)}
+              className="flex-1 px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-800 rounded-lg cursor-pointer transition-colors"
+            >
               {t('common.cancel')}
             </button>
           </div>

@@ -67,10 +67,7 @@ export function evaluateCondition(condition: Condition, ctx: EvalContext): boole
 
 // evaluateAllAnd returns true when conditions is undefined or empty (no
 // constraint = always visible). All provided entries must pass (AND semantics).
-export function evaluateAllAnd(
-  conditions: Condition[] | undefined,
-  ctx: EvalContext,
-): boolean {
+export function evaluateAllAnd(conditions: Condition[] | undefined, ctx: EvalContext): boolean {
   if (!conditions || conditions.length === 0) return true
   return conditions.every(c => evaluateCondition(c, ctx))
 }

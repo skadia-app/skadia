@@ -19,8 +19,7 @@ export function useLiftDetectionConfig(activityId: string) {
 export function usePutLiftDetectionConfig(activityId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { osm?: boolean; heuristic?: boolean }) =>
-      putLiftDetectionConfig(activityId, body),
+    mutationFn: (body: { osm?: boolean; heuristic?: boolean }) => putLiftDetectionConfig(activityId, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lift-detection-config', activityId] })
     },

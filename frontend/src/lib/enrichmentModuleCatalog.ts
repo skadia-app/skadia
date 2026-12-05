@@ -180,11 +180,13 @@ export const ANALYSIS_MODULES: readonly AnalysisModule[] = [
   },
 ] as const
 
-export const MODULE_API_FIELD: Partial<Record<string, keyof EnrichmentSettings>> =
-  Object.fromEntries(ANALYSIS_MODULES.map(module => [module.name, module.field]))
+export const MODULE_API_FIELD: Partial<Record<string, keyof EnrichmentSettings>> = Object.fromEntries(
+  ANALYSIS_MODULES.map(module => [module.name, module.field]),
+)
 
-export const MODULE_META: Record<string, { labelKey: EnrichmentModuleLabelKey; icon: string }> =
-  Object.fromEntries(ANALYSIS_MODULES.map(module => [module.name, { labelKey: module.labelKey, icon: module.icon }]))
+export const MODULE_META: Record<string, { labelKey: EnrichmentModuleLabelKey; icon: string }> = Object.fromEntries(
+  ANALYSIS_MODULES.map(module => [module.name, { labelKey: module.labelKey, icon: module.icon }]),
+)
 
 export function reprocessScopeForModule(moduleName: string): string[] | null {
   const module = ANALYSIS_MODULES.find(item => item.name === moduleName)
@@ -202,8 +204,7 @@ export function reprocessScopeForModule(moduleName: string): string[] | null {
 }
 
 export function scopeRequiresML(scope: string): boolean {
-  return ANALYSIS_MODULES.some(module =>
-    module.requiresML &&
-    module.reprocess.type === 'standalone' &&
-    module.reprocess.scope === scope)
+  return ANALYSIS_MODULES.some(
+    module => module.requiresML && module.reprocess.type === 'standalone' && module.reprocess.scope === scope,
+  )
 }

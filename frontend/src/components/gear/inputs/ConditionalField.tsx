@@ -17,11 +17,7 @@ function isVisible(attribute: Attribute, siblingValues: Record<string, unknown>)
   return String(siblingValues[sw.field] ?? '') === sw.value
 }
 
-export default function ConditionalField({
-  attribute,
-  siblingValues,
-  children,
-}: ConditionalFieldProps) {
+export default function ConditionalField({ attribute, siblingValues, children }: ConditionalFieldProps) {
   if (!isVisible(attribute, siblingValues)) return null
   return <>{children}</>
 }

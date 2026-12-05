@@ -36,26 +36,20 @@ export default function ComponentSlotList({
 
   // Free components are ones the user hasn't pinned to a schema slot.
   // useMemo (not useState) keeps the derivation pure on every render.
-  const freeComponents = useMemo(
-    () => components.filter((c) => !c.slot_key),
-    [components],
-  )
-  const freeIdsKey = useMemo(
-    () => freeComponents.map((c) => c.id).join(','),
-    [freeComponents],
-  )
+  const freeComponents = useMemo(() => components.filter(c => !c.slot_key), [components])
+  const freeIdsKey = useMemo(() => freeComponents.map(c => c.id).join(','), [freeComponents])
 
   // freeOrder is the locally-tracked ordering of free-component IDs. It seeds
   // from the props' order and resets whenever the set of ids changes (set
   // identity, not array reference) — that way StrictMode's double-effect-fire
   // does not clobber a mid-drag reorder, and a save round-trip that returns
   // the same ids in a different order doesn't fight the user.
-  const [freeOrder, setFreeOrder] = useState<string[]>(() => freeComponents.map((c) => c.id))
+  const [freeOrder, setFreeOrder] = useState<string[]>(() => freeComponents.map(c => c.id))
   useEffect(() => {
-    setFreeOrder((prev) => {
+    setFreeOrder(prev => {
       const prevKey = prev.join(',')
       if (prevKey === freeIdsKey) return prev
-      return freeComponents.map((c) => c.id)
+      return freeComponents.map(c => c.id)
     })
     // freeIdsKey is the set-identity signal; freeComponents is the value source.
   }, [freeIdsKey, freeComponents])
@@ -65,14 +59,12 @@ export default function ComponentSlotList({
   const slots = gearType.slots ?? []
 
   // Build ordered free-component list from local order state
-  const freeById = new Map(freeComponents.map((c) => [c.id, c]))
-  const orderedFreeComponents = freeOrder
-    .map((id) => freeById.get(id))
-    .filter((c): c is GearComponent => !!c)
+  const freeById = new Map(freeComponents.map(c => [c.id, c]))
+  const orderedFreeComponents = freeOrder.map(id => freeById.get(id)).filter((c): c is GearComponent => !!c)
 
   // Find the component that matches a slot key
   function componentForSlot(slotKey: string): GearComponent | undefined {
-    return components.find((c) => c.slot_key === slotKey)
+    return components.find(c => c.slot_key === slotKey)
   }
 
   // Brief one-line summary for a component (e.g. brand + model or just type)
@@ -135,7 +127,7 @@ export default function ComponentSlotList({
 
   return (
     <div className="space-y-1">
-      {slots.map((slot) => {
+      {slots.map(slot => {
         const existing = componentForSlot(slot.key)
         return (
           <button
@@ -150,9 +142,7 @@ export default function ComponentSlotList({
                 {gearSchemaLabel(slot, language)}
               </span>
               {slot.optional && (
-                <span className="text-xs text-neutral-400 dark:text-neutral-500 shrink-0">
-                  {strings.optional}
-                </span>
+                <span className="text-xs text-neutral-400 dark:text-neutral-500 shrink-0">{strings.optional}</span>
               )}
             </span>
             <span className="flex items-center gap-1 shrink-0 text-sm text-neutral-500 dark:text-neutral-400">
@@ -166,7 +156,7 @@ export default function ComponentSlotList({
       })}
 
       {/* Free components (not tied to a slot) — draggable for reordering */}
-      {orderedFreeComponents.map((comp) => (
+      {orderedFreeComponents.map(comp => (
         <button
           key={comp.id}
           type="button"
@@ -182,9 +172,7 @@ export default function ComponentSlotList({
           }}
           className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-left cursor-grab active:cursor-grabbing transition-colors"
         >
-          <span className="text-sm font-medium text-neutral-800 dark:text-neutral-100 truncate">
-            {comp.name}
-          </span>
+          <span className="text-sm font-medium text-neutral-800 dark:text-neutral-100 truncate">{comp.name}</span>
           <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-600">
             {strings.componentArrow}
           </span>

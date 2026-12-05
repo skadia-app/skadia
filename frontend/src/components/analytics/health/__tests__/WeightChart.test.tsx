@@ -68,9 +68,7 @@ describe('WeightChart unit preferences', () => {
     mockUserPrefs.units = 'imperial'
     void i18n.changeLanguage('en')
     mockFetchWeightAnalysis.mockResolvedValue({
-      points: [
-        { date: '2024-01-01', weight_kg: 70, body_fat_pct: null },
-      ],
+      points: [{ date: '2024-01-01', weight_kg: 70, body_fat_pct: null }],
       current_kg: 70,
       change_30d: -1,
     })

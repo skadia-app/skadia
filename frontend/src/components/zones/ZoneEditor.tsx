@@ -25,7 +25,13 @@ function sourceLabel(sourceType: string, strings: { deviceImport: string; manual
   return sourceType
 }
 
-function SourceBadge({ sourceType, strings }: { sourceType: string; strings: { deviceImport: string; manual: string } }) {
+function SourceBadge({
+  sourceType,
+  strings,
+}: {
+  sourceType: string
+  strings: { deviceImport: string; manual: string }
+}) {
   const label = sourceLabel(sourceType, strings)
   const lower = sourceType.toLowerCase()
   const isDevice = lower.includes('fit') || lower.includes('garmin')
@@ -110,13 +116,16 @@ interface ZoneEditorStrings {
     deviceImport: string
     manual: string
   }
-  sections: Record<ZoneSectionKey, {
-    heading: string
-    thresholdPlaceholder: string
-    saveLabel: string
-    successTitle: string
-    errorTitle: string
-  }>
+  sections: Record<
+    ZoneSectionKey,
+    {
+      heading: string
+      thresholdPlaceholder: string
+      saveLabel: string
+      successTitle: string
+      errorTitle: string
+    }
+  >
 }
 
 // ── ZoneSection ───────────────────────────────────────────────────────────────
@@ -137,8 +146,12 @@ function ZoneSection({
   units: UnitSystem
 }) {
   const displayUnit = config.copyKey === 'speed' ? speedDisplayUnit(units) : config.unit
-  const thresholdMin = config.convertMps ? roundDisplaySpeed(speedToDisplayValue(config.thresholdMin, units)) : config.thresholdMin
-  const thresholdMax = config.convertMps ? roundDisplaySpeed(speedToDisplayValue(config.thresholdMax, units)) : config.thresholdMax
+  const thresholdMin = config.convertMps
+    ? roundDisplaySpeed(speedToDisplayValue(config.thresholdMin, units))
+    : config.thresholdMin
+  const thresholdMax = config.convertMps
+    ? roundDisplaySpeed(speedToDisplayValue(config.thresholdMax, units))
+    : config.thresholdMax
   const [state, setState] = useState<ZoneState>({
     threshold: config.readThreshold(detail, units),
     rows: zoneDetailToRows(detail),
@@ -160,7 +173,9 @@ function ZoneSection({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{strings.sections[config.copyKey].heading}</h4>
+        <h4 className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          {strings.sections[config.copyKey].heading}
+        </h4>
         <SourceBadge sourceType={detail.source_type} strings={strings.source} />
       </div>
 
@@ -336,30 +351,47 @@ export default function ZoneEditorCard({ sportZones, disabled = false }: ZoneEdi
   const hasAny = hr != null || power != null || speed != null
 
   if (!hasAny) {
-    return (
-      <div className="text-sm text-neutral-500 dark:text-neutral-400 py-4">
-        {strings.empty}
-      </div>
-    )
+    return <div className="text-sm text-neutral-500 dark:text-neutral-400 py-4">{strings.empty}</div>
   }
 
   return (
     <div className="space-y-6">
       {hr && (
-        <ZoneSection sport={sportZones.sport} detail={hr} disabled={disabled} config={HR_CONFIG} strings={strings} units={units} />
+        <ZoneSection
+          sport={sportZones.sport}
+          detail={hr}
+          disabled={disabled}
+          config={HR_CONFIG}
+          strings={strings}
+          units={units}
+        />
       )}
 
       {power && (
         <>
           {hr && <div className="border-t border-neutral-200 dark:border-neutral-700" />}
-          <ZoneSection sport={sportZones.sport} detail={power} disabled={disabled} config={POWER_CONFIG} strings={strings} units={units} />
+          <ZoneSection
+            sport={sportZones.sport}
+            detail={power}
+            disabled={disabled}
+            config={POWER_CONFIG}
+            strings={strings}
+            units={units}
+          />
         </>
       )}
 
       {speed && (
         <>
           {(hr || power) && <div className="border-t border-neutral-200 dark:border-neutral-700" />}
-          <ZoneSection sport={sportZones.sport} detail={speed} disabled={disabled} config={SPEED_CONFIG} strings={strings} units={units} />
+          <ZoneSection
+            sport={sportZones.sport}
+            detail={speed}
+            disabled={disabled}
+            config={SPEED_CONFIG}
+            strings={strings}
+            units={units}
+          />
         </>
       )}
     </div>

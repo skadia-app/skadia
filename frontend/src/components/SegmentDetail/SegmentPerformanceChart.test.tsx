@@ -20,7 +20,7 @@ vi.mock('echarts/charts', () => ({ LineChart: {}, ScatterChart: {} }))
 vi.mock('echarts/components', () => ({ GridComponent: {}, TooltipComponent: {} }))
 vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
-vi.mock('@tanstack/react-query', async (importOriginal) => ({
+vi.mock('@tanstack/react-query', async importOriginal => ({
   ...(await importOriginal<typeof import('@tanstack/react-query')>()),
   useQuery: () => ({
     data: { performances: state.performances },

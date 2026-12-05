@@ -1,6 +1,6 @@
 export const SUPPORTED_LANGUAGES = ['de', 'en', 'fr', 'it', 'es'] as const
 
-export type SupportedLanguage = typeof SUPPORTED_LANGUAGES[number]
+export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]
 
 export interface LanguageOption {
   code: SupportedLanguage

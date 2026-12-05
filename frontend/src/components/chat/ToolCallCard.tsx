@@ -40,14 +40,20 @@ export default function ToolCallCard({ toolName, args, result }: ToolCallCardPro
         <div className="px-3 py-2 space-y-2 bg-neutral-50 dark:bg-neutral-900/50 border-t border-neutral-200 dark:border-neutral-700">
           {args && (
             <div>
-              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">{t('chatPage.toolCard.args')}</div>
+              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">
+                {t('chatPage.toolCard.args')}
+              </div>
               <pre className="text-xs text-neutral-500 whitespace-pre-wrap break-all">{formatJson(args)}</pre>
             </div>
           )}
           {result && (
             <div>
-              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">{t('chatPage.toolCard.result')}</div>
-              <pre className="text-xs text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap break-all">{formatJson(result)}</pre>
+              <div className="text-xs font-semibold text-neutral-400 dark:text-neutral-500 mb-0.5">
+                {t('chatPage.toolCard.result')}
+              </div>
+              <pre className="text-xs text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap break-all">
+                {formatJson(result)}
+              </pre>
             </div>
           )}
         </div>

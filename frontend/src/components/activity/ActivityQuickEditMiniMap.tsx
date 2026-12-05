@@ -14,9 +14,7 @@ interface ActivityQuickEditMiniMapProps {
 }
 
 export function trackCoordsFromStreams(streams: StreamPoint[]): [number, number][] {
-  return streams
-    .filter(s => s.lat != null && s.lng != null)
-    .map(s => [s.lng!, s.lat!] as [number, number])
+  return streams.filter(s => s.lat != null && s.lng != null).map(s => [s.lng!, s.lat!] as [number, number])
 }
 
 function fallbackSvgPoints(coords: [number, number][]): string | null {
@@ -41,10 +39,7 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
     const initStyle = buildLayerStyle(selectedLayer, caps ?? {})
     if (!initStyle) return
 
-    const bounds = coords.reduce(
-      (b, c) => b.extend(c),
-      new maplibregl.LngLatBounds(coords[0], coords[0]),
-    )
+    const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]))
 
     let fitDone = false
     const map = new maplibregl.Map({
@@ -97,11 +92,19 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
   }, [caps, coords, selectedLayer])
 
   if (loading) {
-    return <div className="flex h-full w-full items-center justify-center text-sm text-neutral-400">{t('activityQuickEditMiniMap.loadingTrack')}</div>
+    return (
+      <div className="flex h-full w-full items-center justify-center text-sm text-neutral-400">
+        {t('activityQuickEditMiniMap.loadingTrack')}
+      </div>
+    )
   }
 
   if (coords.length < 2) {
-    return <div className="flex h-full w-full items-center justify-center text-sm text-neutral-400">{t('activityQuickEditMiniMap.noTrack')}</div>
+    return (
+      <div className="flex h-full w-full items-center justify-center text-sm text-neutral-400">
+        {t('activityQuickEditMiniMap.noTrack')}
+      </div>
+    )
   }
 
   return (
@@ -110,7 +113,15 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
         <div ref={mapContainerRef} className="h-full w-full" />
       ) : fallbackPoints ? (
         <svg viewBox="0 0 200 200" className="h-full w-full bg-neutral-100 dark:bg-neutral-800">
-          <polyline points={fallbackPoints} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" className="text-accent-DEFAULT" />
+          <polyline
+            points={fallbackPoints}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="text-accent-DEFAULT"
+          />
         </svg>
       ) : null}
     </>

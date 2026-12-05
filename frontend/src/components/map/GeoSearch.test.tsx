@@ -13,17 +13,22 @@ const mockedApiFetch = vi.mocked(apiFetch)
 describe('GeoSearch', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    mockedApiFetch.mockResolvedValue(new Response(JSON.stringify({
-      results: [
-        {
-          name: 'Synthetic Place',
-          type: 'settlement',
-          lat: 1.2,
-          lng: 3.4,
-          source: 'local',
-        },
-      ],
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    mockedApiFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          results: [
+            {
+              name: 'Synthetic Place',
+              type: 'settlement',
+              lat: 1.2,
+              lng: 3.4,
+              source: 'local',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
   })
 
   afterEach(() => {

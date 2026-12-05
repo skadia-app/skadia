@@ -11,28 +11,52 @@ import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 
 interface BPCategory {
   labelKey: string
-  color: string        // Tailwind text class
-  bg: string           // Tailwind background/border classes
+  color: string // Tailwind text class
+  bg: string // Tailwind background/border classes
 }
 
 function classifyBloodPressure(systolic: number, diastolic: number): BPCategory {
   // Category is determined by the higher of the two values
   if (systolic < 120 && diastolic < 80) {
-    return { labelKey: 'optimal', color: 'text-emerald-600 dark:text-emerald-400', bg: 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/40' }
+    return {
+      labelKey: 'optimal',
+      color: 'text-emerald-600 dark:text-emerald-400',
+      bg: 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/40',
+    }
   }
   if (systolic < 130 && diastolic < 85) {
-    return { labelKey: 'normal', color: 'text-teal-600 dark:text-teal-400', bg: 'bg-teal-50 dark:bg-teal-950/20 border-teal-200 dark:border-teal-800/40' }
+    return {
+      labelKey: 'normal',
+      color: 'text-teal-600 dark:text-teal-400',
+      bg: 'bg-teal-50 dark:bg-teal-950/20 border-teal-200 dark:border-teal-800/40',
+    }
   }
   if (systolic < 140 && diastolic < 90) {
-    return { labelKey: 'highNormal', color: 'text-yellow-600 dark:text-yellow-400', bg: 'bg-yellow-50 dark:bg-yellow-950/20 border-yellow-200 dark:border-yellow-800/40' }
+    return {
+      labelKey: 'highNormal',
+      color: 'text-yellow-600 dark:text-yellow-400',
+      bg: 'bg-yellow-50 dark:bg-yellow-950/20 border-yellow-200 dark:border-yellow-800/40',
+    }
   }
   if (systolic < 160 && diastolic < 100) {
-    return { labelKey: 'hypertensionGrade1', color: 'text-orange-600 dark:text-orange-400', bg: 'bg-orange-50 dark:bg-orange-950/20 border-orange-200 dark:border-orange-800/40' }
+    return {
+      labelKey: 'hypertensionGrade1',
+      color: 'text-orange-600 dark:text-orange-400',
+      bg: 'bg-orange-50 dark:bg-orange-950/20 border-orange-200 dark:border-orange-800/40',
+    }
   }
   if (systolic < 180 && diastolic < 110) {
-    return { labelKey: 'hypertensionGrade2', color: 'text-red-600 dark:text-red-400', bg: 'bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800/40' }
+    return {
+      labelKey: 'hypertensionGrade2',
+      color: 'text-red-600 dark:text-red-400',
+      bg: 'bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800/40',
+    }
   }
-  return { labelKey: 'hypertensionGrade3', color: 'text-rose-700 dark:text-rose-400', bg: 'bg-rose-100 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/50' }
+  return {
+    labelKey: 'hypertensionGrade3',
+    color: 'text-rose-700 dark:text-rose-400',
+    bg: 'bg-rose-100 dark:bg-rose-950/30 border-rose-300 dark:border-rose-700/50',
+  }
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -78,7 +102,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
       addToast({ type: 'success', title: t('healthDialogs.bloodPressure.saved') })
       onClose()
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: t('healthDialogs.saveFailed'), message: String(err), duration: 0 })
     },
   })
@@ -88,9 +112,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-50 mb-1">
         {t('healthDialogs.bloodPressure.title')}
       </h2>
-      <p className="text-xs text-neutral-400 dark:text-neutral-500 mb-5">
-        {t('healthDialogs.manualMeasurement')}
-      </p>
+      <p className="text-xs text-neutral-400 dark:text-neutral-500 mb-5">{t('healthDialogs.manualMeasurement')}</p>
 
       <div className="space-y-4">
         {/* Date/time */}
@@ -126,9 +148,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
                 mmHg
               </span>
             </div>
-            {systolicStr !== '' && !isSystolicValid && (
-              <p className="mt-1 text-xs text-red-500">60–300 mmHg</p>
-            )}
+            {systolicStr !== '' && !isSystolicValid && <p className="mt-1 text-xs text-red-500">60–300 mmHg</p>}
           </div>
 
           <div>
@@ -149,9 +169,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
                 mmHg
               </span>
             </div>
-            {diastolicStr !== '' && !isDiastolicValid && (
-              <p className="mt-1 text-xs text-red-500">30–200 mmHg</p>
-            )}
+            {diastolicStr !== '' && !isDiastolicValid && <p className="mt-1 text-xs text-red-500">30–200 mmHg</p>}
           </div>
         </div>
 
@@ -174,9 +192,7 @@ export default function BloodPressureEntryDialog({ onClose }: Props) {
               bpm
             </span>
           </div>
-          {pulseStr !== '' && !isPulseValid && (
-            <p className="mt-1 text-xs text-red-500">30–250 bpm</p>
-          )}
+          {pulseStr !== '' && !isPulseValid && <p className="mt-1 text-xs text-red-500">30–250 bpm</p>}
         </div>
 
         {/* Category badge */}

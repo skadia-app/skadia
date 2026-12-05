@@ -39,29 +39,28 @@ export default function SportConflictBanner({
       </p>
       <div className="flex gap-3">
         {choices.map(choice => {
-          const suffix = sportModifierSuffix({
-            isElectric: choice.isElectric,
-            isIndoor: choice.isIndoor,
-            isVirtual: choice.isVirtual,
-          }, language)
+          const suffix = sportModifierSuffix(
+            {
+              isElectric: choice.isElectric,
+              isIndoor: choice.isIndoor,
+              isVirtual: choice.isVirtual,
+            },
+            language,
+          )
           return (
-          <button
-            key={choice.key}
-            onClick={() => onSelect(choice)}
-            disabled={isSaving}
-            className={`flex-1 rounded-lg py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-              selectedKey === choice.key
-                ? 'border-amber-400 bg-amber-100 dark:bg-amber-800/40 text-amber-800 dark:text-amber-300 font-medium'
-                : 'border-transparent bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-amber-300'
-            }`}
-          >
-            {sportDetailLabel(choice.sportType, choice.subType, language)}
-            {suffix && (
-              <span className="ml-1 text-[10px] uppercase tracking-wide opacity-70">
-                {suffix}
-              </span>
-            )}
-          </button>
+            <button
+              key={choice.key}
+              onClick={() => onSelect(choice)}
+              disabled={isSaving}
+              className={`flex-1 rounded-lg py-2 text-sm text-center transition-colors border-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                selectedKey === choice.key
+                  ? 'border-amber-400 bg-amber-100 dark:bg-amber-800/40 text-amber-800 dark:text-amber-300 font-medium'
+                  : 'border-transparent bg-white dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-amber-300'
+              }`}
+            >
+              {sportDetailLabel(choice.sportType, choice.subType, language)}
+              {suffix && <span className="ml-1 text-[10px] uppercase tracking-wide opacity-70">{suffix}</span>}
+            </button>
           )
         })}
       </div>

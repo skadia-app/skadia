@@ -18,7 +18,17 @@ import { toLocalISO } from '@/lib/dateUtils'
 import type { PMCDataPoint } from '@/api/stats'
 import { useECharts } from '@/hooks/useECharts'
 
-echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, BrushComponent, ToolboxComponent, CanvasRenderer])
+echarts.use([
+  LineChart,
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  DataZoomComponent,
+  BrushComponent,
+  ToolboxComponent,
+  CanvasRenderer,
+])
 
 type TimeRange = '1m' | '3m' | '6m' | '1y' | 'ly' | 'all'
 
@@ -27,8 +37,8 @@ const rangeLabels: Record<TimeRange, string> = {
   '3m': 'analyticsPmc.rangeLabels.3m',
   '6m': 'analyticsPmc.rangeLabels.6m',
   '1y': 'analyticsPmc.rangeLabels.1y',
-  'ly': 'analyticsPmc.rangeLabels.ly',
-  'all': 'analyticsPmc.rangeLabels.all',
+  ly: 'analyticsPmc.rangeLabels.ly',
+  all: 'analyticsPmc.rangeLabels.all',
 }
 
 function getDateRange(range: TimeRange): { from: string; to: string } {
@@ -39,11 +49,20 @@ function getDateRange(range: TimeRange): { from: string; to: string } {
   const to = new Date()
   const from = new Date()
   switch (range) {
-    case '1m': from.setMonth(from.getMonth() - 1); break
-    case '3m': from.setMonth(from.getMonth() - 3); break
-    case '6m': from.setMonth(from.getMonth() - 6); break
-    case '1y': from.setFullYear(from.getFullYear() - 1); break
-    case 'all': return { from: '0001-01-01', to: toLocalISO(to) }
+    case '1m':
+      from.setMonth(from.getMonth() - 1)
+      break
+    case '3m':
+      from.setMonth(from.getMonth() - 3)
+      break
+    case '6m':
+      from.setMonth(from.getMonth() - 6)
+      break
+    case '1y':
+      from.setFullYear(from.getFullYear() - 1)
+      break
+    case 'all':
+      return { from: '0001-01-01', to: toLocalISO(to) }
   }
   return {
     from: toLocalISO(from),
@@ -55,7 +74,11 @@ export default function PMCChart() {
   const { t } = useTranslation()
   const [range, setRange] = useState<TimeRange | null>('3m')
   const today = toLocalISO(new Date())
-  const threeMonthsAgo = (() => { const d = new Date(); d.setMonth(d.getMonth() - 3); return toLocalISO(d) })()
+  const threeMonthsAgo = (() => {
+    const d = new Date()
+    d.setMonth(d.getMonth() - 3)
+    return toLocalISO(d)
+  })()
   const [dateFrom, setDateFrom] = useState(threeMonthsAgo)
   const [dateTo, setDateTo] = useState(today)
   const [isZoomed, setIsZoomed] = useState(false)
@@ -87,7 +110,11 @@ export default function PMCChart() {
     return { from: dateFrom, to: dateTo }
   }, [range, dateFrom, dateTo])
 
-  const { data: pmcData, isError, isLoading } = useQuery({
+  const {
+    data: pmcData,
+    isError,
+    isLoading,
+  } = useQuery({
     queryKey: ['pmc', from, to],
     queryFn: () => fetchPMC(from, to),
     retry: 1,
@@ -200,7 +227,7 @@ export default function PMCChart() {
       } as EChartsCoreOption
     },
     [data, t],
-    (chart) => {
+    chart => {
       chartInstanceRef.current = chart
 
       // Activate brush cursor so click-drag draws a range selection
@@ -226,25 +253,35 @@ export default function PMCChart() {
           batch?: Array<{ areas?: BrushArea[] }>
         }
         const areas = p.areas ?? p.batch?.[0]?.areas
-        if (!areas || areas.length === 0) { brushZoomLock = false; return }
+        if (!areas || areas.length === 0) {
+          brushZoomLock = false
+          return
+        }
 
         const area = areas[0]
         let startIdx: number
         let endIdx: number
 
         if (area.coordRange) {
-          [startIdx, endIdx] = area.coordRange
+          ;[startIdx, endIdx] = area.coordRange
         } else if (area.range) {
           const s = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0])
           const e = chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1])
-          if (s == null || e == null) { brushZoomLock = false; return }
+          if (s == null || e == null) {
+            brushZoomLock = false
+            return
+          }
           startIdx = Math.round(s as number)
           endIdx = Math.round(e as number)
         } else {
-          brushZoomLock = false; return
+          brushZoomLock = false
+          return
         }
 
-        if (endIdx <= startIdx) { brushZoomLock = false; return }
+        if (endIdx <= startIdx) {
+          brushZoomLock = false
+          return
+        }
         startIdx = Math.max(0, startIdx)
         endIdx = Math.min(dates.length - 1, endIdx)
 
@@ -263,10 +300,14 @@ export default function PMCChart() {
         })
 
         setIsZoomed(true)
-        requestAnimationFrame(() => { brushZoomLock = false })
+        requestAnimationFrame(() => {
+          brushZoomLock = false
+        })
       })
 
-      return () => { chartInstanceRef.current = null }
+      return () => {
+        chartInstanceRef.current = null
+      }
     },
   )
 
@@ -293,9 +334,11 @@ export default function PMCChart() {
         <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('analyticsPmc.title')}</h2>
         <div className="flex items-center gap-2">
           {isZoomed && (
-            <button onClick={handleResetZoom}
+            <button
+              onClick={handleResetZoom}
               className="cursor-pointer text-sm px-3 py-1 rounded-md bg-accent-100 text-orange-700 hover:bg-orange-200
-                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors">
+                         dark:bg-orange-900/30 dark:text-orange-300 dark:hover:bg-orange-900/50 transition-colors"
+            >
               {t('analyticsPmc.zoomReset')}
             </button>
           )}
@@ -342,17 +385,26 @@ export default function PMCChart() {
       {latest && (
         <div className="grid grid-cols-3 gap-3">
           <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('analyticsPmc.series.ctlFitness')}</div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              {t('analyticsPmc.series.ctlFitness')}
+            </div>
             <div className="text-xl font-semibold text-blue-500 tabular-nums">{latest.ctl.toFixed(1)}</div>
           </div>
           <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('analyticsPmc.series.atlFatigue')}</div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              {t('analyticsPmc.series.atlFatigue')}
+            </div>
             <div className="text-xl font-semibold text-accent-DEFAULT tabular-nums">{latest.atl.toFixed(1)}</div>
           </div>
           <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('analyticsPmc.series.tsbForm')}</div>
-            <div className={`text-xl font-semibold tabular-nums ${latest.tsb >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-              {latest.tsb >= 0 ? '+' : ''}{latest.tsb.toFixed(1)}
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              {t('analyticsPmc.series.tsbForm')}
+            </div>
+            <div
+              className={`text-xl font-semibold tabular-nums ${latest.tsb >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}
+            >
+              {latest.tsb >= 0 ? '+' : ''}
+              {latest.tsb.toFixed(1)}
             </div>
           </div>
         </div>

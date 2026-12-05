@@ -18,7 +18,11 @@ vi.mock('echarts/core', () => ({
     off: vi.fn(),
     dispatchAction: vi.fn(),
   })),
-  graphic: { LinearGradient: class { constructor() {} } },
+  graphic: {
+    LinearGradient: class {
+      constructor() {}
+    },
+  },
 }))
 vi.mock('echarts/charts', () => ({ LineChart: {}, ScatterChart: {} }))
 vi.mock('echarts/components', () => ({
@@ -118,8 +122,6 @@ describe('HRVAnalysis — pure-aggregate filter isolation', () => {
     // The component must render without a global analytics filter context.
     // If it still called useAnalyticsFilters it would throw (no provider).
     // This test passes if render does not throw.
-    expect(() =>
-      renderWithProviders('/analytics/health'),
-    ).not.toThrow()
+    expect(() => renderWithProviders('/analytics/health')).not.toThrow()
   })
 })

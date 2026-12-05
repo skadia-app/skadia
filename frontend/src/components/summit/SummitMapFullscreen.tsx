@@ -22,11 +22,7 @@ interface SummitMapFullscreenProps {
   onClose: () => void
 }
 
-function formatElevationClassLabel(
-  cls: ElevClass,
-  defaultLabel: string,
-  options: UnitFormatOptions,
-): string {
+function formatElevationClassLabel(cls: ElevClass, defaultLabel: string, options: UnitFormatOptions): string {
   if (cls.min == null) return defaultLabel
   const formatter = new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 })
   const unit = elevationInputUnit(options.units)
@@ -56,7 +52,11 @@ export default function SummitMapFullscreen({
 
   useEscapeKey(onClose)
 
-  const { displaySummits, availableCountries, availableYears } = useSummitCollection({ countryFilter, elevClass, yearFilter })
+  const { displaySummits, availableCountries, availableYears } = useSummitCollection({
+    countryFilter,
+    elevClass,
+    yearFilter,
+  })
 
   const { base } = useMapLayers()
   const { data: caps } = useCapabilities()
@@ -91,7 +91,10 @@ export default function SummitMapFullscreen({
     const map = mapRef.current
     if (!map) return
     const update = () => {
-      markersRef.current.forEach(m => { m.abort(); m.marker.remove() })
+      markersRef.current.forEach(m => {
+        m.abort()
+        m.marker.remove()
+      })
       markersRef.current = displaySummits
         .filter(s => s.lat != null && s.lng != null)
         .map(s => {
@@ -105,7 +108,9 @@ export default function SummitMapFullscreen({
       update()
     } else {
       map.on('load', update)
-      return () => { map.off('load', update) }
+      return () => {
+        map.off('load', update)
+      }
     }
   }, [displaySummits, selectedSummit])
 
@@ -122,9 +127,11 @@ export default function SummitMapFullscreen({
       <div ref={mapContainer} className="flex-1 h-[60vh] md:h-full" />
 
       {/* Panel: horizontal bottom strip on mobile, right side on desktop */}
-      <div className="w-full md:w-80 md:flex-none h-[40vh] md:h-full bg-white dark:bg-neutral-900
+      <div
+        className="w-full md:w-80 md:flex-none h-[40vh] md:h-full bg-white dark:bg-neutral-900
                       border-t md:border-t-0 md:border-l border-neutral-200 dark:border-neutral-800
-                      flex flex-col overflow-hidden">
+                      flex flex-col overflow-hidden"
+      >
         {/* Panel header */}
         <div className="flex items-center justify-between p-4 border-b border-neutral-200 dark:border-neutral-800">
           <span className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
@@ -170,7 +177,11 @@ export default function SummitMapFullscreen({
                          text-neutral-700 dark:text-neutral-300 focus:outline-none"
             >
               <option value="">{t('summitCollection.filters.allCountries')}</option>
-              {availableCountries.map(c => <option key={c} value={c}>{c}</option>)}
+              {availableCountries.map(c => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
             </select>
           )}
 
@@ -184,7 +195,11 @@ export default function SummitMapFullscreen({
                          text-neutral-700 dark:text-neutral-300 focus:outline-none"
             >
               <option value="">{t('summitCollection.filters.allYears')}</option>
-              {availableYears.map(y => <option key={y} value={y}>{y}</option>)}
+              {availableYears.map(y => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
             </select>
           )}
 
@@ -200,7 +215,13 @@ export default function SummitMapFullscreen({
               {/* Summit header */}
               <div>
                 <div className="flex items-center gap-2">
-                  <svg className="w-5 h-5 text-accent-DEFAULT shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                  <svg
+                    className="w-5 h-5 text-accent-DEFAULT shrink-0"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
                   </svg>
                   <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
@@ -208,9 +229,7 @@ export default function SummitMapFullscreen({
                   </h3>
                 </div>
                 <div className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 pl-7 flex gap-3">
-                  {selectedSummit.elevation_m != null && (
-                    <span>{formatElevation(selectedSummit.elevation_m)}</span>
-                  )}
+                  {selectedSummit.elevation_m != null && <span>{formatElevation(selectedSummit.elevation_m)}</span>}
                   <span>{t('summitCollection.map.visitedTimes', { count: selectedSummit.visit_count })}</span>
                 </div>
               </div>
@@ -224,9 +243,7 @@ export default function SummitMapFullscreen({
               </div>
             </div>
           ) : (
-            <div className="text-sm text-neutral-400 text-center mt-8">
-              {t('summitCollection.map.clickForDetails')}
-            </div>
+            <div className="text-sm text-neutral-400 text-center mt-8">{t('summitCollection.map.clickForDetails')}</div>
           )}
         </div>
       </div>

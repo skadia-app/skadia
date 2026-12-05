@@ -81,7 +81,9 @@ function loadState(): CoverageOverlayState {
         trafficUrban: mergeComposite(defaultState.trafficUrban, saved.trafficUrban),
       }
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return defaultState
 }
 
@@ -93,11 +95,7 @@ async function fetchCoverageInfo(): Promise<{ buildTimestamp: string }> {
   return apiClient<{ buildTimestamp: string }>('/coverage/info')
 }
 
-function syncLayerVisibility(
-  map: MaplibreMap,
-  state: CoverageOverlayState,
-  adminEnabled: (key: string) => boolean,
-) {
+function syncLayerVisibility(map: MaplibreMap, state: CoverageOverlayState, adminEnabled: (key: string) => boolean) {
   const compositeKeys = Object.keys(COMPOSITE_LAYERS) as (keyof CoverageOverlayState)[]
   for (const compositeKey of compositeKeys) {
     const compositeState = state[compositeKey]
@@ -107,7 +105,7 @@ function syncLayerVisibility(
       if (!map.getLayer(layerId)) continue
 
       const subLayerKey = Object.entries(LAYER_KEY_TO_API).find(([, v]) => v === apiLayer)?.[0]
-      const subLayerEnabled = subLayerKey ? compositeState.layers[subLayerKey] ?? true : true
+      const subLayerEnabled = subLayerKey ? (compositeState.layers[subLayerKey] ?? true) : true
       // Respect admin system_layer_visibility: if the operator has disabled this
       // sublayer globally, force it off regardless of the user's composite toggle.
       const adminAllows = adminEnabled(`coverage_${apiLayer}`)
@@ -200,28 +198,22 @@ export function useCoverageOverlays(mapInstance: MaplibreMap | null, styleVersio
     syncLayerVisibility(mapInstance, state, adminEnabled)
   }, [enabled, mapInstance, state, styleVersion, adminEnabled])
 
-  const updateComposite = useCallback(
-    (key: keyof CoverageOverlayState, update: Partial<CoverageCompositeState>) => {
-      setState((prev) => ({
-        ...prev,
-        [key]: { ...prev[key], ...update },
-      }))
-    },
-    [],
-  )
+  const updateComposite = useCallback((key: keyof CoverageOverlayState, update: Partial<CoverageCompositeState>) => {
+    setState(prev => ({
+      ...prev,
+      [key]: { ...prev[key], ...update },
+    }))
+  }, [])
 
-  const toggleLayer = useCallback(
-    (composite: keyof CoverageOverlayState, layer: string, enabled: boolean) => {
-      setState((prev) => ({
-        ...prev,
-        [composite]: {
-          ...prev[composite],
-          layers: { ...prev[composite].layers, [layer]: enabled },
-        },
-      }))
-    },
-    [],
-  )
+  const toggleLayer = useCallback((composite: keyof CoverageOverlayState, layer: string, enabled: boolean) => {
+    setState(prev => ({
+      ...prev,
+      [composite]: {
+        ...prev[composite],
+        layers: { ...prev[composite].layers, [layer]: enabled },
+      },
+    }))
+  }, [])
 
   return { coverageState: state, updateComposite, toggleLayer }
 }

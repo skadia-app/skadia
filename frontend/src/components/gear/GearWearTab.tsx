@@ -33,19 +33,24 @@ export default function GearWearTab({ item }: GearWearTabProps) {
     })),
   })
 
-  const intervalRows = components.flatMap((component, index) => {
-    const intervals = (intervalQueries[index]?.data ?? []) as GearServiceInterval[]
-    return intervals.map(interval => {
-      const currentValue = intervalCurrentValue(component, interval)
-      const ratio = interval.interval_value > 0 ? currentValue / interval.interval_value : 0
-      return { component, interval, currentValue, ratio }
+  const intervalRows = components
+    .flatMap((component, index) => {
+      const intervals = (intervalQueries[index]?.data ?? []) as GearServiceInterval[]
+      return intervals.map(interval => {
+        const currentValue = intervalCurrentValue(component, interval)
+        const ratio = interval.interval_value > 0 ? currentValue / interval.interval_value : 0
+        return { component, interval, currentValue, ratio }
+      })
     })
-  }).sort((a, b) => b.ratio - a.ratio)
+    .sort((a, b) => b.ratio - a.ratio)
 
-  const recentEvents = components.flatMap((component, index) => {
-    const events = (eventQueries[index]?.data ?? []) as GearServiceEvent[]
-    return events.map(event => ({ component, event }))
-  }).sort((a, b) => Date.parse(b.event.performed_at) - Date.parse(a.event.performed_at)).slice(0, 8)
+  const recentEvents = components
+    .flatMap((component, index) => {
+      const events = (eventQueries[index]?.data ?? []) as GearServiceEvent[]
+      return events.map(event => ({ component, event }))
+    })
+    .sort((a, b) => Date.parse(b.event.performed_at) - Date.parse(a.event.performed_at))
+    .slice(0, 8)
 
   const intervalsLoading = intervalQueries.some(query => query.isLoading)
   const eventsLoading = eventQueries.some(query => query.isLoading)
@@ -59,7 +64,10 @@ export default function GearWearTab({ item }: GearWearTabProps) {
           {t('gearPages.wear.totalUsage')}
         </h3>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <WearCard label={t('gearPages.metrics.distance')} value={unitFormatters.formatDistance(item.total_distance_m)} />
+          <WearCard
+            label={t('gearPages.metrics.distance')}
+            value={unitFormatters.formatDistance(item.total_distance_m)}
+          />
           <WearCard
             label={t('gearPages.metrics.elevationGain')}
             value={unitFormatters.formatElevationGain(item.total_elevation_gain_m) ?? '—'}
@@ -73,7 +81,12 @@ export default function GearWearTab({ item }: GearWearTabProps) {
         </div>
       </section>
 
-      <ServiceIntervalOverview itemId={item.id} rows={intervalRows} isLoading={intervalsLoading} unitOptions={unitFormatters.options} />
+      <ServiceIntervalOverview
+        itemId={item.id}
+        rows={intervalRows}
+        isLoading={intervalsLoading}
+        unitOptions={unitFormatters.options}
+      />
       <RecentServiceEvents itemId={item.id} rows={recentEvents} isLoading={eventsLoading} locale={i18n.language} />
     </div>
   )
@@ -105,16 +118,12 @@ function ServiceIntervalOverview({
         <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
           {t('gearPages.wear.activeIntervals')}
         </h3>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('gearPages.wear.intervalDescription')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('gearPages.wear.intervalDescription')}</p>
       </div>
 
       {isLoading && <p className="text-sm text-neutral-400">{t('gearPages.wear.loadingIntervals')}</p>}
 
-      {!isLoading && rows.length === 0 && (
-        <p className="text-sm text-neutral-400">{t('gearPages.wear.noIntervals')}</p>
-      )}
+      {!isLoading && rows.length === 0 && <p className="text-sm text-neutral-400">{t('gearPages.wear.noIntervals')}</p>}
 
       {rows.length > 0 && (
         <div className="space-y-2">
@@ -133,10 +142,13 @@ function ServiceIntervalOverview({
                       {row.component.name} - {displayServiceIntervalName(row.interval.name, t)}
                     </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {formatUsageMetricValue(row.interval.metric_key, row.currentValue, unitOptions)} / {formatUsageMetricValue(row.interval.metric_key, row.interval.interval_value, unitOptions)}
+                      {formatUsageMetricValue(row.interval.metric_key, row.currentValue, unitOptions)} /{' '}
+                      {formatUsageMetricValue(row.interval.metric_key, row.interval.interval_value, unitOptions)}
                     </div>
                   </div>
-                  <span className={`rounded px-2 py-0.5 text-xs font-medium ${row.ratio >= 1 ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'}`}>
+                  <span
+                    className={`rounded px-2 py-0.5 text-xs font-medium ${row.ratio >= 1 ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'}`}
+                  >
                     {percent}%
                   </span>
                 </div>
@@ -191,9 +203,7 @@ function RecentServiceEvents({
               className="flex items-center justify-between gap-3 py-2 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-900"
             >
               <div>
-                <div className="font-medium text-neutral-800 dark:text-neutral-100">
-                  {component.name}
-                </div>
+                <div className="font-medium text-neutral-800 dark:text-neutral-100">{component.name}</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {event.description || t('gearPages.wear.serviceRecorded')}
                   {event.cost != null && ` - ${event.cost.toFixed(2)} EUR`}
@@ -212,7 +222,8 @@ function RecentServiceEvents({
 
 function intervalCurrentValue(component: GearComponent, interval: GearServiceInterval): number {
   const metric = interval.metric_key || interval.interval_type
-  const lastValue = interval.last_service_metric_value ?? (metric === 'distance_m' ? interval.last_service_distance_m ?? 0 : 0)
+  const lastValue =
+    interval.last_service_metric_value ?? (metric === 'distance_m' ? (interval.last_service_distance_m ?? 0) : 0)
   switch (metric) {
     case 'distance_m':
       return Math.max(0, component.total_distance_m - lastValue)
@@ -250,9 +261,7 @@ function WearCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
       <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{label}</div>
-      <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
-        {value}
-      </div>
+      <div className="text-base font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">{value}</div>
     </div>
   )
 }

@@ -11,23 +11,27 @@ describe('segment sport save helpers', () => {
   })
 
   it('preserves legacy null on unrelated existing segment edits', () => {
-    expect(buildExistingSegmentSportPatch({
-      segType: 'standard',
-      initialSegType: 'standard',
-      selection: null,
-      initialAllowedPredicates: null,
-      touched: false,
-    })).toEqual({})
+    expect(
+      buildExistingSegmentSportPatch({
+        segType: 'standard',
+        initialSegType: 'standard',
+        selection: null,
+        initialAllowedPredicates: null,
+        touched: false,
+      }),
+    ).toEqual({})
   })
 
   it('preserves explicit predicates on unrelated existing segment edits', () => {
-    expect(buildExistingSegmentSportPatch({
-      segType: 'standard',
-      initialSegType: 'standard',
-      selection: ['running'],
-      initialAllowedPredicates: [{ sport: 'running' }],
-      touched: false,
-    })).toEqual({})
+    expect(
+      buildExistingSegmentSportPatch({
+        segType: 'standard',
+        initialSegType: 'standard',
+        selection: ['running'],
+        initialAllowedPredicates: [{ sport: 'running' }],
+        touched: false,
+      }),
+    ).toEqual({})
   })
 
   it('converts touched existing all selection to explicit predicates', () => {

@@ -16,7 +16,7 @@ const SYSTEM_TAG_KEYS: Record<string, string> = {
   Frost: 'tags.system.frost.label',
   frost: 'tags.system.frost.label',
   bewölkt: 'tags.system.weather_cloudy.label',
-  'Bewölkt': 'tags.system.weather_cloudy.label',
+  Bewölkt: 'tags.system.weather_cloudy.label',
   sonnig: 'tags.system.weather_sunny.label',
   Sonnig: 'tags.system.weather_sunny.label',
   Regen: 'tags.system.weather_rain.label',

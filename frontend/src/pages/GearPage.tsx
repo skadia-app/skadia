@@ -2,18 +2,25 @@ import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Bike, CircleGauge, Footprints, Mountain, Package, Radio, Shirt, Smartphone, Snowflake, Waves } from 'lucide-react'
+import {
+  Bike,
+  CircleGauge,
+  Footprints,
+  Mountain,
+  Package,
+  Radio,
+  Shirt,
+  Smartphone,
+  Snowflake,
+  Waves,
+} from 'lucide-react'
 import { fetchGear, createGear, fetchGearDocuments, downloadGearDocumentBlob } from '@/api/gear'
 import { fetchDevices } from '@/api/hardware'
 import type { Gear, GearStatus } from '@/api/types'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearMatchesCategoryScope, gearTypeLabel } from '@/lib/gearSchemaHelpers'
-import {
-  gearCategoryLabel,
-  isGearCategoryScope,
-  type GearCategoryScope,
-} from '@/lib/gearSchemaTypes'
+import { gearCategoryLabel, isGearCategoryScope, type GearCategoryScope } from '@/lib/gearSchemaTypes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import type { SupportedLanguage } from '@/i18n/languages'
 import GearForm from '@/components/GearForm'
@@ -71,17 +78,20 @@ export default function GearPage() {
   // Filtered view — when ?type= is set in the URL
   if (typeFilter) {
     const categoryScope = parseGearScope(typeFilter)
-    const filtered = gear?.filter(g => {
-      if (categoryScope) return gearMatchesCategoryScope(g, categoryScope, schema)
-      return true
-    }) ?? []
+    const filtered =
+      gear?.filter(g => {
+        if (categoryScope) return gearMatchesCategoryScope(g, categoryScope, schema)
+        return true
+      }) ?? []
 
-    const titleLabel = categoryScope
-      ? gearCategoryLabel(categoryScope, language)
-      : typeFilter
+    const titleLabel = categoryScope ? gearCategoryLabel(categoryScope, language) : typeFilter
 
     if (gearLoading) {
-      return <div className="flex items-center justify-center h-64 text-neutral-400">{t('gearPages.common.loadingGear')}</div>
+      return (
+        <div className="flex items-center justify-center h-64 text-neutral-400">
+          {t('gearPages.common.loadingGear')}
+        </div>
+      )
     }
 
     return (
@@ -94,9 +104,7 @@ export default function GearPage() {
             >
               {t('gearPages.common.backToGear')}
             </Link>
-            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-              {titleLabel}
-            </h1>
+            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{titleLabel}</h1>
           </div>
           <div className="flex items-center gap-3">
             <div className="flex rounded-lg overflow-hidden border border-neutral-200 dark:border-neutral-700">
@@ -134,7 +142,9 @@ export default function GearPage() {
         {showMerge && (
           <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-medium text-neutral-900 dark:text-neutral-100">{t('gearPages.gearPage.duplicateTitle')}</h2>
+              <h2 className="text-base font-medium text-neutral-900 dark:text-neutral-100">
+                {t('gearPages.gearPage.duplicateTitle')}
+              </h2>
             </div>
             <GearMergePanel onClose={() => setShowMerge(false)} />
           </div>
@@ -142,16 +152,23 @@ export default function GearPage() {
 
         {showForm && (
           <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-            <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">{t('gearPages.gearPage.newGear')}</h2>
+            <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+              {t('gearPages.gearPage.newGear')}
+            </h2>
             <GearForm
               categoryScope={categoryScope ?? 'other'}
-              onSave={(data) => createMutation.mutate(data)}
+              onSave={data => createMutation.mutate(data)}
               onCancel={() => setShowForm(false)}
               isSaving={createMutation.isPending}
             />
             {createMutation.isError && (
               <p className="text-sm text-rose-500 mt-2">
-                {t('gearPages.errors.createFailed', { message: createMutation.error instanceof Error ? createMutation.error.message : t('gearPages.common.unknown') })}
+                {t('gearPages.errors.createFailed', {
+                  message:
+                    createMutation.error instanceof Error
+                      ? createMutation.error.message
+                      : t('gearPages.common.unknown'),
+                })}
               </p>
             )}
           </div>
@@ -159,14 +176,12 @@ export default function GearPage() {
 
         {filtered.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filtered.map((item) => (
+            {filtered.map(item => (
               <GearCard key={item.id} gear={item} language={language} />
             ))}
           </div>
         ) : (
-          <div className="text-center py-16 text-neutral-400">
-            {t('gearPages.gearPage.emptyCategory')}
-          </div>
+          <div className="text-center py-16 text-neutral-400">{t('gearPages.gearPage.emptyCategory')}</div>
         )}
       </div>
     )
@@ -257,10 +272,10 @@ export default function GearPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{t('gearPages.gearPage.title')}</h1>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
-          {t('gearPages.gearPage.subtitle')}
-        </p>
+        <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('gearPages.gearPage.title')}
+        </h1>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">{t('gearPages.gearPage.subtitle')}</p>
       </div>
 
       <MaintenanceAlerts />
@@ -283,9 +298,7 @@ export default function GearPage() {
                 </h2>
               </div>
               {count > 0 && (
-                <span className="text-sm font-medium text-neutral-500 dark:text-neutral-400 tabular-nums">
-                  {count}
-                </span>
+                <span className="text-sm font-medium text-neutral-500 dark:text-neutral-400 tabular-nums">{count}</span>
               )}
             </div>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">{description}</p>
@@ -314,7 +327,7 @@ function GearCardImage({ gearId }: { gearId: string }) {
     let url: string | null = null
     let cancelled = false
     downloadGearDocumentBlob(firstPhoto.id)
-      .then((nextUrl) => {
+      .then(nextUrl => {
         if (cancelled) {
           URL.revokeObjectURL(nextUrl)
           return
@@ -336,8 +349,18 @@ function GearCardImage({ gearId }: { gearId: string }) {
     return (
       <div className="w-full h-full flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-400">
         <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z" />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth={1.5}
+            d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z"
+          />
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth={1.5}
+            d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z"
+          />
         </svg>
       </div>
     )
@@ -358,14 +381,7 @@ function GearCardImage({ gearId }: { gearId: string }) {
     )
   }
 
-  return (
-    <img
-      src={blobUrl}
-      alt=""
-      className="w-full h-full object-cover"
-      loading="lazy"
-    />
-  )
+  return <img src={blobUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
 }
 
 function GearCard({ gear, language }: { gear: Gear; language?: SupportedLanguage }) {
@@ -391,9 +407,7 @@ function GearCard({ gear, language }: { gear: Gear; language?: SupportedLanguage
       <div className="p-4">
         <div className="flex items-start justify-between mb-2">
           <div className="min-w-0">
-            <h3 className="text-base font-medium text-neutral-900 dark:text-neutral-100 truncate">
-              {gear.name}
-            </h3>
+            <h3 className="text-base font-medium text-neutral-900 dark:text-neutral-100 truncate">{gear.name}</h3>
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
               {typeDisplay}
               {gear.brand && ` - ${gear.brand}`}
@@ -411,7 +425,9 @@ function GearCard({ gear, language }: { gear: Gear; language?: SupportedLanguage
             </div>
           </div>
           <div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('gearPages.metrics.elevationShort')}</div>
+            <div className="text-xs text-neutral-500 dark:text-neutral-400">
+              {t('gearPages.metrics.elevationShort')}
+            </div>
             <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 tabular-nums">
               {elevGain ?? '—'}
             </div>
@@ -437,7 +453,13 @@ function GearCard({ gear, language }: { gear: Gear; language?: SupportedLanguage
 }
 
 // Schema covers all legacy gear type keys (bike, shoes, goggles, ski, paddle, other) — no fallback needed.
-function SportBadges({ predicates, language }: { predicates: import('@/api/types').GearDefaultSportPredicate[]; language?: SupportedLanguage }) {
+function SportBadges({
+  predicates,
+  language,
+}: {
+  predicates: import('@/api/types').GearDefaultSportPredicate[]
+  language?: SupportedLanguage
+}) {
   if (!predicates || predicates.length === 0) return null
 
   // Deduplicate by sport_type; preserve insertion order.
@@ -457,7 +479,7 @@ function SportBadges({ predicates, language }: { predicates: import('@/api/types
 
   return (
     <div className="flex flex-wrap gap-1 mt-3">
-      {visible.map((s) => (
+      {visible.map(s => (
         <span
           key={s}
           className="px-1.5 py-0.5 rounded text-xs bg-orange-50 text-accent-600 dark:bg-orange-900/20 dark:text-orange-400"
@@ -492,7 +514,9 @@ function StatusBadge({ status }: { status: GearStatus }) {
     retired: t('gearPages.status.retired'),
   }
   return (
-    <span className={`flex-shrink-0 px-2 py-0.5 rounded text-xs font-medium ${styles[status] ?? 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'}`}>
+    <span
+      className={`flex-shrink-0 px-2 py-0.5 rounded text-xs font-medium ${styles[status] ?? 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'}`}
+    >
       {labels[status] ?? t('gearPages.status.unknown')}
     </span>
   )

@@ -13,9 +13,8 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
   const queryClient = useQueryClient()
 
   const visibilityMut = useMutation({
-    mutationFn: (visibility: Activity['visibility']) =>
-      updateActivity(activity.id, { visibility }),
-    onSuccess: (updated) => {
+    mutationFn: (visibility: Activity['visibility']) => updateActivity(activity.id, { visibility }),
+    onSuccess: updated => {
       queryClient.setQueryData(['activity', activity.id], updated)
     },
   })
@@ -32,7 +31,7 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
   })
 
   function toggleDataVis(key: keyof typeof dataVis) {
-    setDataVis((prev) => ({ ...prev, [key]: !prev[key] }))
+    setDataVis(prev => ({ ...prev, [key]: !prev[key] }))
   }
 
   const dataVisOptions: { key: keyof typeof dataVis; label: string }[] = [
@@ -54,7 +53,9 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('activityDetail.visibility.title')}</h2>
+      <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('activityDetail.visibility.title')}
+      </h2>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Visibility dropdown */}
@@ -64,11 +65,13 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
           </label>
           <select
             value={activity.visibility}
-            onChange={(e) => visibilityMut.mutate(e.target.value as Activity['visibility'])}
+            onChange={e => visibilityMut.mutate(e.target.value as Activity['visibility'])}
             className="w-full border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
           >
             {visibilityOptions.map(({ value, label }) => (
-              <option key={value} value={value}>{label}</option>
+              <option key={value} value={value}>
+                {label}
+              </option>
             ))}
           </select>
         </div>
@@ -86,9 +89,7 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
               {t('activityDetail.visibility.hideMap')}
             </span>
           </label>
-          <p className="text-xs text-neutral-400 mt-1 ml-7">
-            {t('activityDetail.visibility.hideMapHint')}
-          </p>
+          <p className="text-xs text-neutral-400 mt-1 ml-7">{t('activityDetail.visibility.hideMapHint')}</p>
         </div>
       </div>
 
@@ -110,9 +111,7 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
             </label>
           ))}
         </div>
-        <p className="text-xs text-neutral-400 mt-2">
-          {t('activityDetail.visibility.dataHint')}
-        </p>
+        <p className="text-xs text-neutral-400 mt-2">{t('activityDetail.visibility.dataHint')}</p>
       </div>
     </div>
   )

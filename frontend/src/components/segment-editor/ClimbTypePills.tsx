@@ -12,11 +12,15 @@ interface ClimbTypePillsProps {
 export function ClimbTypePills({ segType, value, onChange, disabled }: ClimbTypePillsProps) {
   const { t } = useTranslation()
   if (segType !== 'standard' && segType !== 'trail') return null
-  
+
   const types: ClimbType[] = ['standard', 'bergauf', 'bergab']
-  
+
   return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('segmentEditor.sidebar.fields.elevationProfile')}>
+    <div
+      className="flex flex-wrap gap-1.5"
+      role="radiogroup"
+      aria-label={t('segmentEditor.sidebar.fields.elevationProfile')}
+    >
       {types.map(climbType => (
         <Pill
           key={climbType}

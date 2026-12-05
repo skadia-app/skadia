@@ -3,14 +3,24 @@ import { useTranslation } from 'react-i18next'
 import type { TargetActivityObservation } from '@/api/targetOverlays'
 import { observationTypeLabel } from '@/components/target-objects/targetLabels'
 
-export default function ObservationList({ observations, loading }: { observations: TargetActivityObservation[]; loading?: boolean }) {
+export default function ObservationList({
+  observations,
+  loading,
+}: {
+  observations: TargetActivityObservation[]
+  loading?: boolean
+}) {
   const { i18n, t } = useTranslation()
   if (loading) {
-    return <p className="py-4 text-sm text-neutral-500 dark:text-neutral-400">{t('targetOverlays.observations.loading')}</p>
+    return (
+      <p className="py-4 text-sm text-neutral-500 dark:text-neutral-400">{t('targetOverlays.observations.loading')}</p>
+    )
   }
 
   if (observations.length === 0) {
-    return <p className="py-4 text-sm text-neutral-500 dark:text-neutral-400">{t('targetOverlays.observations.empty')}</p>
+    return (
+      <p className="py-4 text-sm text-neutral-500 dark:text-neutral-400">{t('targetOverlays.observations.empty')}</p>
+    )
   }
 
   return (
@@ -24,7 +34,9 @@ export default function ObservationList({ observations, loading }: { observation
             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
               {observationTypeLabel(observation.observation_type, t)}
             </p>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">{formatDateTime(observation.occurred_at, i18n.language)}</p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+              {formatDateTime(observation.occurred_at, i18n.language)}
+            </p>
           </div>
         </div>
       ))}

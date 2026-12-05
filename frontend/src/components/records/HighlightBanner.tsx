@@ -29,7 +29,12 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
     if (newest) {
       result.push({
         label: t('records.highlights.currentPr'),
-        value: formatBestEffortValue(newest.category, newest.elapsed_time_s, newest.value_numeric, unitFormatters.options),
+        value: formatBestEffortValue(
+          newest.category,
+          newest.elapsed_time_s,
+          newest.value_numeric,
+          unitFormatters.options,
+        ),
         sub: `${getSportGroupLabel(newest.sport_group, language)} · ${fmtDateMedium(newest.achieved_at)}`,
         activityId: newest.activity_id,
         gradient: 'from-yellow-500/10 to-yellow-600/5 border-yellow-500/20',
@@ -37,12 +42,18 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
     }
 
     // 2. Longest distance
-    const longestDist = rank1.filter((r) => r.category === 'sup_longest_distance')
+    const longestDist = rank1
+      .filter(r => r.category === 'sup_longest_distance')
       .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))[0]
     if (longestDist) {
       result.push({
         label: categoryLabel('sup_longest_distance', language),
-        value: formatBestEffortValue(longestDist.category, longestDist.elapsed_time_s, longestDist.value_numeric, unitFormatters.options),
+        value: formatBestEffortValue(
+          longestDist.category,
+          longestDist.elapsed_time_s,
+          longestDist.value_numeric,
+          unitFormatters.options,
+        ),
         sub: `${getSportGroupLabel(longestDist.sport_group, language)} · ${fmtDateMedium(longestDist.achieved_at)}`,
         activityId: longestDist.activity_id,
         gradient: 'from-purple-500/10 to-purple-600/5 border-purple-500/20',
@@ -50,12 +61,18 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
     }
 
     // 3. Most elevation
-    const mostElev = rank1.filter((r) => r.category === 'sup_most_elevation')
+    const mostElev = rank1
+      .filter(r => r.category === 'sup_most_elevation')
       .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))[0]
     if (mostElev) {
       result.push({
         label: categoryLabel('sup_most_elevation', language),
-        value: formatBestEffortValue(mostElev.category, mostElev.elapsed_time_s, mostElev.value_numeric, unitFormatters.options),
+        value: formatBestEffortValue(
+          mostElev.category,
+          mostElev.elapsed_time_s,
+          mostElev.value_numeric,
+          unitFormatters.options,
+        ),
         sub: `${getSportGroupLabel(mostElev.sport_group, language)} · ${fmtDateMedium(mostElev.achieved_at)}`,
         activityId: mostElev.activity_id,
         gradient: 'from-green-500/10 to-green-600/5 border-green-500/20',
@@ -63,12 +80,18 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
     }
 
     // 4. Best 20min power (only if data exists)
-    const bestPower = rank1.filter((r) => r.category === 'power_20min')
+    const bestPower = rank1
+      .filter(r => r.category === 'power_20min')
       .sort((a, b) => (b.value_numeric ?? 0) - (a.value_numeric ?? 0))[0]
     if (bestPower) {
       result.push({
         label: categoryLabel('power_20min', language),
-        value: formatBestEffortValue(bestPower.category, bestPower.elapsed_time_s, bestPower.value_numeric, unitFormatters.options),
+        value: formatBestEffortValue(
+          bestPower.category,
+          bestPower.elapsed_time_s,
+          bestPower.value_numeric,
+          unitFormatters.options,
+        ),
         sub: `${getSportGroupLabel(bestPower.sport_group, language)} · ${fmtDateMedium(bestPower.achieved_at)}`,
         activityId: bestPower.activity_id,
         gradient: 'from-orange-500/10 to-orange-600/5 border-orange-500/20',
@@ -82,7 +105,7 @@ export function HighlightBanner({ records, language }: HighlightBannerProps) {
 
   return (
     <div className="grid gap-3 mb-6 grid-cols-2 md:grid-cols-4">
-      {cards.map((card) => (
+      {cards.map(card => (
         <Link
           key={card.label}
           to={`/activities/${card.activityId}`}

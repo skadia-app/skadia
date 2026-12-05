@@ -3,8 +3,8 @@
 export interface RouteSubSegment {
   from_idx: number
   to_idx: number
-  from_dist_m?: number   // NEW — optional for backward-compat with pre-Phase-1 DB entries
-  to_dist_m?: number     // NEW — required for Phase 4 chart hover (surface/highway tooltip via dist-axis lookup)
+  from_dist_m?: number // NEW — optional for backward-compat with pre-Phase-1 DB entries
+  to_dist_m?: number // NEW — required for Phase 4 chart hover (surface/highway tooltip via dist-axis lookup)
   highway: string
   surface: string
   sac_scale?: string
@@ -27,13 +27,11 @@ export interface RouteSurfaceData {
 /** Haversine distance in meters between two GeoJSON [lon, lat] points. */
 function haversineM(a: number[], b: number[]): number {
   const R = 6371000
-  const dLat = (b[1] - a[1]) * Math.PI / 180
-  const dLon = (b[0] - a[0]) * Math.PI / 180
+  const dLat = ((b[1] - a[1]) * Math.PI) / 180
+  const dLon = ((b[0] - a[0]) * Math.PI) / 180
   const sinDLat = Math.sin(dLat / 2)
   const sinDLon = Math.sin(dLon / 2)
-  const h =
-    sinDLat * sinDLat +
-    Math.cos(a[1] * Math.PI / 180) * Math.cos(b[1] * Math.PI / 180) * sinDLon * sinDLon
+  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
   return 2 * R * Math.asin(Math.sqrt(h))
 }
 

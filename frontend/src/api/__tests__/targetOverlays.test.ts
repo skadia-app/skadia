@@ -29,10 +29,22 @@ describe('target overlay api', () => {
     apiClientMock.mockResolvedValueOnce({ summary: null }).mockResolvedValueOnce({ observations: [] })
 
     await getTargetOverlaySummary({ subject_kind: 'course', subject_id: 'seg-1', target_version_id: 'v1' })
-    await listTargetObservations({ subject_kind: 'course', subject_id: 'seg-1', target_version_id: 'v1', limit: 10, offset: 20 })
+    await listTargetObservations({
+      subject_kind: 'course',
+      subject_id: 'seg-1',
+      target_version_id: 'v1',
+      limit: 10,
+      offset: 20,
+    })
 
-    expect(apiClientMock).toHaveBeenNthCalledWith(1, '/target-overlays/summary?subject_kind=course&subject_id=seg-1&target_version_id=v1')
-    expect(apiClientMock).toHaveBeenNthCalledWith(2, '/target-overlays/observations?subject_kind=course&subject_id=seg-1&target_version_id=v1&limit=10&offset=20')
+    expect(apiClientMock).toHaveBeenNthCalledWith(
+      1,
+      '/target-overlays/summary?subject_kind=course&subject_id=seg-1&target_version_id=v1',
+    )
+    expect(apiClientMock).toHaveBeenNthCalledWith(
+      2,
+      '/target-overlays/observations?subject_kind=course&subject_id=seg-1&target_version_id=v1&limit=10&offset=20',
+    )
   })
 
   it('serializes report list filters and report writes', async () => {
@@ -48,7 +60,10 @@ describe('target overlay api', () => {
       description: 'Nass',
     })
 
-    expect(apiClientMock).toHaveBeenNthCalledWith(1, '/target-overlays/reports?subject_kind=place&subject_id=place-1&limit=25&type=condition')
+    expect(apiClientMock).toHaveBeenNthCalledWith(
+      1,
+      '/target-overlays/reports?subject_kind=place&subject_id=place-1&limit=25&type=condition',
+    )
     expect(apiClientMock).toHaveBeenNthCalledWith(2, '/target-overlays/reports', {
       method: 'POST',
       body: {
@@ -73,7 +88,13 @@ describe('target overlay api', () => {
     await getTargetReport('report-1')
     await addTargetReportStatus('report-1', { status: 'resolved', reason: 'erledigt' })
     await listTargetUserContent({ subject_kind: 'collection', subject_id: 'collection-1', kind: 'comment' })
-    await createTargetUserContent({ subject_kind: 'collection', subject_id: 'collection-1', content_kind: 'comment', visibility: 'public', payload: { text: 'Passt' } })
+    await createTargetUserContent({
+      subject_kind: 'collection',
+      subject_id: 'collection-1',
+      content_kind: 'comment',
+      visibility: 'public',
+      payload: { text: 'Passt' },
+    })
     await deleteTargetUserContent('content-1')
 
     expect(apiClientMock).toHaveBeenNthCalledWith(1, '/target-overlays/reports/report-1')
@@ -81,10 +102,19 @@ describe('target overlay api', () => {
       method: 'POST',
       body: { status: 'resolved', reason: 'erledigt' },
     })
-    expect(apiClientMock).toHaveBeenNthCalledWith(3, '/target-overlays/content?subject_kind=collection&subject_id=collection-1&kind=comment')
+    expect(apiClientMock).toHaveBeenNthCalledWith(
+      3,
+      '/target-overlays/content?subject_kind=collection&subject_id=collection-1&kind=comment',
+    )
     expect(apiClientMock).toHaveBeenNthCalledWith(4, '/target-overlays/content', {
       method: 'POST',
-      body: { subject_kind: 'collection', subject_id: 'collection-1', content_kind: 'comment', visibility: 'public', payload: { text: 'Passt' } },
+      body: {
+        subject_kind: 'collection',
+        subject_id: 'collection-1',
+        content_kind: 'comment',
+        visibility: 'public',
+        payload: { text: 'Passt' },
+      },
     })
     expect(apiClientMock).toHaveBeenNthCalledWith(5, '/target-overlays/content/content-1', { method: 'DELETE' })
   })

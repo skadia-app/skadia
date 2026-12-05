@@ -20,8 +20,20 @@ export default function MapColorLegend({ scale }: Props) {
       }`}
       aria-hidden={hidden}
     >
-      {scale && scale.type === 'linear' && <LinearLegend scale={scale} metricLabel={metricName(scale.metric, t)} formatValue={v => formatScaleValue(scale, v, unitFormatters)} />}
-      {scale && scale.type === 'zones' && <ZonesLegend scale={scale} metricLabel={metricName(scale.metric, t)} formatValue={v => formatScaleValue(scale, v, unitFormatters)} />}
+      {scale && scale.type === 'linear' && (
+        <LinearLegend
+          scale={scale}
+          metricLabel={metricName(scale.metric, t)}
+          formatValue={v => formatScaleValue(scale, v, unitFormatters)}
+        />
+      )}
+      {scale && scale.type === 'zones' && (
+        <ZonesLegend
+          scale={scale}
+          metricLabel={metricName(scale.metric, t)}
+          formatValue={v => formatScaleValue(scale, v, unitFormatters)}
+        />
+      )}
     </div>
   )
 }
@@ -35,19 +47,14 @@ function LinearLegend({
   metricLabel: string
   formatValue: (value: number) => string
 }) {
-  const gradient = scale.stops
-    .map(s => s.color)
-    .join(', ')
+  const gradient = scale.stops.map(s => s.color).join(', ')
   const min = scale.stops[0].value
   const max = scale.stops[scale.stops.length - 1].value
 
   return (
     <div className="min-w-[140px]">
       <div className="font-medium mb-1">{metricLabel}</div>
-      <div
-        className="h-2 rounded-full mb-1"
-        style={{ background: `linear-gradient(to right, ${gradient})` }}
-      />
+      <div className="h-2 rounded-full mb-1" style={{ background: `linear-gradient(to right, ${gradient})` }} />
       <div className="flex justify-between items-baseline gap-3 text-[10px] tabular-nums">
         <span>{formatValue(min)}</span>
         <span>{formatValue(max)}</span>
@@ -74,9 +81,11 @@ function ZonesLegend({
             <span className="inline-block w-3 h-3 rounded-sm" style={{ background: color }} />
             <span className="tabular-nums">
               Z{i + 1}:{' '}
-              {i === scale.zoneColors.length - 1 || scale.zoneHighs[i] >= 9999
-                ? <>&gt; {formatValue(i > 0 ? scale.zoneHighs[i - 1] : 0)}</>
-                : <>≤ {formatValue(scale.zoneHighs[i])}</>}
+              {i === scale.zoneColors.length - 1 || scale.zoneHighs[i] >= 9999 ? (
+                <>&gt; {formatValue(i > 0 ? scale.zoneHighs[i - 1] : 0)}</>
+              ) : (
+                <>≤ {formatValue(scale.zoneHighs[i])}</>
+              )}
             </span>
           </li>
         ))}

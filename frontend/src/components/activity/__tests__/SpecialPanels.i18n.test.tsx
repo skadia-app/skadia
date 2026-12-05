@@ -152,13 +152,15 @@ describe('special activity panels i18n and units', () => {
     mockUserPrefs.locale = 'en'
     mockUserPrefs.units = 'imperial'
 
-    const jumps = [{
-      timestamp: 'jump-1',
-      height_m: 2,
-      hang_time_s: 0.8,
-      speed_ms: 10,
-      score: 91,
-    }] as ActivityJump[]
+    const jumps = [
+      {
+        timestamp: 'jump-1',
+        height_m: 2,
+        hang_time_s: 0.8,
+        speed_ms: 10,
+        score: 91,
+      },
+    ] as ActivityJump[]
 
     render(<JumpSection jumpCount={1} jumps={jumps} />)
     fireEvent.click(screen.getByRole('button', { name: /Jumps: 1/ }))
@@ -176,12 +178,14 @@ describe('special activity panels i18n and units', () => {
     const workout = {
       id: 'workout-1',
       name: 'Tempo',
-      steps: [{
-        message_index: 0,
-        intensity: 0,
-        duration_type: 1,
-        duration_value: 1609.344,
-      }],
+      steps: [
+        {
+          message_index: 0,
+          intensity: 0,
+          duration_type: 1,
+          duration_value: 1609.344,
+        },
+      ],
     } as Workout
 
     render(<WorkoutOverview workout={workout} />)

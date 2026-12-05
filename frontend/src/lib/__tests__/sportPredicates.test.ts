@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  modifiersMatch,
-  predicatesMatch,
-  type ModifierFilters,
-  type SportPredicate,
-} from '../sportPredicates'
+import { modifiersMatch, predicatesMatch, type ModifierFilters, type SportPredicate } from '../sportPredicates'
 
 describe('sport predicate helpers', () => {
   it('matches open sport predicates across subtypes', () => {

@@ -54,24 +54,19 @@ export function ToastItem({ toast }: ToastItemProps) {
       className={`${styles.bg} ${styles.border} border rounded-lg p-4 flex items-start gap-3 min-w-[320px] max-w-[400px] shadow-lg animate-in slide-in-from-bottom-2 fade-in`}
       role="alert"
     >
-      <span className={`${styles.iconColor} text-lg font-bold flex-shrink-0`}>
-        {styles.icon}
-      </span>
+      <span className={`${styles.iconColor} text-lg font-bold flex-shrink-0`}>{styles.icon}</span>
       <div className="flex-1 flex items-start gap-3 min-w-0">
         <div className="min-w-0 flex-1">
-          <div className={`${styles.text} font-semibold text-sm`}>
-            {toast.title}
-          </div>
-          {toast.message && (
-            <div className={`${styles.text} text-xs mt-1 opacity-90`}>
-              {toast.message}
-            </div>
-          )}
+          <div className={`${styles.text} font-semibold text-sm`}>{toast.title}</div>
+          {toast.message && <div className={`${styles.text} text-xs mt-1 opacity-90`}>{toast.message}</div>}
         </div>
         {toast.action && (
           <button
             type="button"
-            onClick={() => { toast.action!.onClick(); removeToast(toast.id) }}
+            onClick={() => {
+              toast.action!.onClick()
+              removeToast(toast.id)
+            }}
             className={`${styles.text} text-xs font-semibold underline underline-offset-2 hover:opacity-70 cursor-pointer whitespace-nowrap flex-shrink-0`}
           >
             {toast.action.label}

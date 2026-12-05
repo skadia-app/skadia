@@ -78,14 +78,16 @@ export function makeFakeSuggestion(overrides: Partial<RouteSuggestion> = {}): Ro
     protected_pct: 0,
     geojson: {
       type: 'FeatureCollection',
-      features: [{
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: DEFAULT_COORDS,
+      features: [
+        {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: DEFAULT_COORDS,
+          },
+          properties: {},
         },
-        properties: {},
-      }],
+      ],
     },
     ...overrides,
   }

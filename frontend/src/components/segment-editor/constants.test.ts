@@ -1,8 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  BIDIRECTIONAL_DEFAULT, SAC_COLOR_MAP, MTB_COLOR_MAP,
-  deriveTrailDifficultyColor,
-} from './constants'
+import { BIDIRECTIONAL_DEFAULT, SAC_COLOR_MAP, MTB_COLOR_MAP, deriveTrailDifficultyColor } from './constants'
 import { segmentEligibleSelectionKeys } from '@/lib/segmentProjection'
 
 describe('deriveTrailDifficultyColor', () => {
@@ -18,7 +15,7 @@ describe('deriveTrailDifficultyColor', () => {
     expect(deriveTrailDifficultyColor(null, 'S3')).toBe('black')
   })
   it('both → max color', () => {
-    expect(deriveTrailDifficultyColor('T3', 'S1')).toBe('red')  // red > blue
+    expect(deriveTrailDifficultyColor('T3', 'S1')).toBe('red') // red > blue
     expect(deriveTrailDifficultyColor('T1', 'S3')).toBe('black') // black > blue
     expect(deriveTrailDifficultyColor('T3', 'S3')).toBe('black') // black > red
   })

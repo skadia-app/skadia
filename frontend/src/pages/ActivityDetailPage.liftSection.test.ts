@@ -28,11 +28,16 @@ describe('shouldRenderLiftSection', () => {
   })
 
   it('renders when activity-specific lift detection is disabled', () => {
-    expect(shouldRenderLiftSection(makeActivity({
-      lift_count: 0,
-      lift_detection_osm_override: false,
-      lift_detection_heuristic_override: false,
-    }), 0)).toBe(true)
+    expect(
+      shouldRenderLiftSection(
+        makeActivity({
+          lift_count: 0,
+          lift_detection_osm_override: false,
+          lift_detection_heuristic_override: false,
+        }),
+        0,
+      ),
+    ).toBe(true)
   })
 
   it('stays hidden when neither confirmed lifts nor unreviewed candidates exist', () => {

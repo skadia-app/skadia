@@ -8,34 +8,34 @@ import { fmtBytes } from '@/lib/format'
 import { ModalShell } from '@/components/ui/ModalShell'
 
 const ALL_CATEGORIES = [
-  { id: 'summits',        labelKey: 'summits',        group: 'pois' },
-  { id: 'passes',         labelKey: 'passes',         group: 'pois' },
-  { id: 'settlements',    labelKey: 'settlements',    group: 'pois' },
-  { id: 'gastronomy',     labelKey: 'gastronomy',     group: 'pois' },
-  { id: 'accommodation',  labelKey: 'accommodation',  group: 'pois' },
+  { id: 'summits', labelKey: 'summits', group: 'pois' },
+  { id: 'passes', labelKey: 'passes', group: 'pois' },
+  { id: 'settlements', labelKey: 'settlements', group: 'pois' },
+  { id: 'gastronomy', labelKey: 'gastronomy', group: 'pois' },
+  { id: 'accommodation', labelKey: 'accommodation', group: 'pois' },
   { id: 'infrastructure', labelKey: 'infrastructure', group: 'pois' },
-  { id: 'transport',      labelKey: 'transport',      group: 'pois' },
-  { id: 'viewpoints',     labelKey: 'viewpoints',     group: 'pois' },
-  { id: 'shops',          labelKey: 'shops',          group: 'pois' },
-  { id: 'sport',          labelKey: 'sport',          group: 'pois' },
-  { id: 'camping',        labelKey: 'camping',        group: 'pois' },
-  { id: 'information',    labelKey: 'information',    group: 'pois' },
-  { id: 'landmarks',      labelKey: 'landmarks',      group: 'pois' },
-  { id: 'religion',       labelKey: 'religion',       group: 'pois' },
-  { id: 'wind_turbines',  labelKey: 'windTurbines',   group: 'pois' },
-  { id: 'ways',           labelKey: 'ways',           group: 'ways' },
-  { id: 'lifts',          labelKey: 'lifts',          group: 'ways' },
-  { id: 'pistes',         labelKey: 'pistes',         group: 'ways' },
-  { id: 'climbing',       labelKey: 'climbing',       group: 'ways' },
-  { id: 'ferries',        labelKey: 'ferries',        group: 'ways' },
-  { id: 'routes',         labelKey: 'routes',         group: 'ways' },
-  { id: 'waterways',      labelKey: 'waterways',      group: 'areas' },
-  { id: 'forests',        labelKey: 'forests',        group: 'areas' },
-  { id: 'glaciers',       labelKey: 'glaciers',       group: 'areas' },
-  { id: 'wetlands',       labelKey: 'wetlands',       group: 'areas' },
-  { id: 'boundaries',     labelKey: 'boundaries',     group: 'areas' },
-  { id: 'landuse',        labelKey: 'landuse',        group: 'areas' },
-  { id: 'railways',       labelKey: 'railways',       group: 'ways' },
+  { id: 'transport', labelKey: 'transport', group: 'pois' },
+  { id: 'viewpoints', labelKey: 'viewpoints', group: 'pois' },
+  { id: 'shops', labelKey: 'shops', group: 'pois' },
+  { id: 'sport', labelKey: 'sport', group: 'pois' },
+  { id: 'camping', labelKey: 'camping', group: 'pois' },
+  { id: 'information', labelKey: 'information', group: 'pois' },
+  { id: 'landmarks', labelKey: 'landmarks', group: 'pois' },
+  { id: 'religion', labelKey: 'religion', group: 'pois' },
+  { id: 'wind_turbines', labelKey: 'windTurbines', group: 'pois' },
+  { id: 'ways', labelKey: 'ways', group: 'ways' },
+  { id: 'lifts', labelKey: 'lifts', group: 'ways' },
+  { id: 'pistes', labelKey: 'pistes', group: 'ways' },
+  { id: 'climbing', labelKey: 'climbing', group: 'ways' },
+  { id: 'ferries', labelKey: 'ferries', group: 'ways' },
+  { id: 'routes', labelKey: 'routes', group: 'ways' },
+  { id: 'waterways', labelKey: 'waterways', group: 'areas' },
+  { id: 'forests', labelKey: 'forests', group: 'areas' },
+  { id: 'glaciers', labelKey: 'glaciers', group: 'areas' },
+  { id: 'wetlands', labelKey: 'wetlands', group: 'areas' },
+  { id: 'boundaries', labelKey: 'boundaries', group: 'areas' },
+  { id: 'landuse', labelKey: 'landuse', group: 'areas' },
+  { id: 'railways', labelKey: 'railways', group: 'ways' },
 ] as const
 
 type CategoryId = (typeof ALL_CATEGORIES)[number]['id']
@@ -55,13 +55,11 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
   const { addToast } = useToast()
   const queryClient = useQueryClient()
 
-  const [selectedRegions, setSelectedRegions] = useState<string[]>(
-    initialRegionId ? [initialRegionId] : []
-  )
+  const [selectedRegions, setSelectedRegions] = useState<string[]>(initialRegionId ? [initialRegionId] : [])
   const [selectedCategories, setSelectedCategories] = useState<CategoryId[]>(
     initialCategories
       ? (initialCategories.filter(c => ALL_CATEGORIES.some(a => a.id === c)) as CategoryId[])
-      : ALL_CATEGORIES.map(c => c.id)
+      : ALL_CATEGORIES.map(c => c.id),
   )
   const [activeContinent, setActiveContinent] = useState(initialContinent ?? 'Europa')
   const [buildBRouter, setBuildBRouter] = useState(true)
@@ -76,15 +74,17 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
     queryFn: getDEMRegionStatus,
   })
   // Check if ALL selected regions have complete DEM coverage (not just any region globally)
-  const hasDEM = selectedRegions.length > 0 && selectedRegions.every(id => {
-    const reg = demStatus?.regions?.find(r => r.id === id)
-    return reg != null && reg.complete
-  })
+  const hasDEM =
+    selectedRegions.length > 0 &&
+    selectedRegions.every(id => {
+      const reg = demStatus?.regions?.find(r => r.id === id)
+      return reg != null && reg.complete
+    })
 
   const tilesDisabled = !runEnrichment || (!hasDEM && !downloadDEM)
   const tilesDisabledReason = !runEnrichment
     ? t('osm.import.dependencies.requiresEnrichment')
-    : (!hasDEM && !downloadDEM)
+    : !hasDEM && !downloadDEM
       ? t('osm.import.dependencies.requiresDemDownload')
       : ''
   const coverageDisabled = !runEnrichment
@@ -111,15 +111,11 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
   const visibleRegions = regionsData?.regions.filter(r => r.continent === activeContinent) ?? []
 
   function toggleRegion(id: string) {
-    setSelectedRegions(prev =>
-      prev.includes(id) ? prev.filter(r => r !== id) : [...prev, id]
-    )
+    setSelectedRegions(prev => (prev.includes(id) ? prev.filter(r => r !== id) : [...prev, id]))
   }
 
   function toggleCategory(id: CategoryId) {
-    setSelectedCategories(prev =>
-      prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]
-    )
+    setSelectedCategories(prev => (prev.includes(id) ? prev.filter(c => c !== id) : [...prev, id]))
   }
 
   function selectGroup(group: CategoryGroup) {
@@ -156,7 +152,7 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
     })()
     const demMB = downloadDEM ? demTiles * 25 : 0
     const pgMB = pbfMB * 4
-    const routingMB = (buildTiles || buildCoverage) ? pbfMB * 4 : 0
+    const routingMB = buildTiles || buildCoverage ? pbfMB * 4 : 0
     const totalMB = pbfMB + demMB + pgMB + routingMB
     const freeMB = (demStatus?.disk_free_bytes ?? 0) / 1024 / 1024
     return { pbfMB, demMB, demTiles, pgMB, routingMB, totalMB, freeMB }
@@ -168,7 +164,10 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-200 dark:border-neutral-800">
           <h2 className="text-base font-semibold">{t('osm.import.title')}</h2>
-          <button onClick={onClose} className="cursor-pointer text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200">
+          <button
+            onClick={onClose}
+            className="cursor-pointer text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
+          >
             <X size={18} />
           </button>
         </div>
@@ -229,9 +228,7 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
               <h3 className="text-sm font-medium">{t('osm.import.dataCategories')}</h3>
               <button
                 onClick={() =>
-                  allSelected
-                    ? setSelectedCategories([])
-                    : setSelectedCategories(ALL_CATEGORIES.map(c => c.id))
+                  allSelected ? setSelectedCategories([]) : setSelectedCategories(ALL_CATEGORIES.map(c => c.id))
                 }
                 className="cursor-pointer text-xs text-accent-DEFAULT hover:underline"
               >
@@ -245,7 +242,9 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
               return (
                 <div key={group}>
                   <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-xs font-semibold text-neutral-400 uppercase tracking-wide">{t(`osm.import.groups.${group}`)}</h4>
+                    <h4 className="text-xs font-semibold text-neutral-400 uppercase tracking-wide">
+                      {t(`osm.import.groups.${group}`)}
+                    </h4>
                     <button
                       type="button"
                       className="cursor-pointer text-xs text-accent-DEFAULT hover:text-accent-700"
@@ -263,7 +262,9 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
                           onChange={() => toggleCategory(cat.id)}
                           className="accent-accent-DEFAULT"
                         />
-                        <span className="text-neutral-700 dark:text-neutral-300">{t(`osm.import.categories.${cat.labelKey}`)}</span>
+                        <span className="text-neutral-700 dark:text-neutral-300">
+                          {t(`osm.import.categories.${cat.labelKey}`)}
+                        </span>
                       </label>
                     ))}
                   </div>
@@ -289,7 +290,9 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
                   }}
                   className="accent-accent-DEFAULT"
                 />
-                <span className="text-neutral-700 dark:text-neutral-300">{t('osm.import.options.routeMembership')}</span>
+                <span className="text-neutral-700 dark:text-neutral-300">
+                  {t('osm.import.options.routeMembership')}
+                </span>
                 <span className="text-xs text-neutral-400">{t('osm.import.options.routeMembershipHint')}</span>
               </label>
               <label className="flex items-center gap-2 text-sm">
@@ -313,7 +316,9 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
                 />
                 <span className="text-neutral-700 dark:text-neutral-300">{t('osm.import.options.buildCoverage')}</span>
                 <span className="text-xs text-neutral-400">{t('osm.import.options.buildCoverageHint')}</span>
-                {coverageDisabled && <span className="text-xs text-red-500">{t('osm.import.dependencies.requiresEnrichment')}</span>}
+                {coverageDisabled && (
+                  <span className="text-xs text-red-500">{t('osm.import.dependencies.requiresEnrichment')}</span>
+                )}
               </label>
               <label className={`flex items-center gap-2 text-sm ${tilesDisabled ? 'opacity-40' : ''}`}>
                 <input
@@ -323,7 +328,9 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
                   onChange={e => setBuildTiles(e.target.checked)}
                   className="accent-accent-DEFAULT"
                 />
-                <span className="text-neutral-700 dark:text-neutral-300">{t('osm.import.options.buildRoutingTiles')}</span>
+                <span className="text-neutral-700 dark:text-neutral-300">
+                  {t('osm.import.options.buildRoutingTiles')}
+                </span>
                 <span className="text-xs text-neutral-400">{t('osm.import.options.buildRoutingTilesHint')}</span>
                 {tilesDisabled && <span className="text-xs text-red-500">{tilesDisabledReason}</span>}
               </label>
@@ -349,8 +356,12 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
               </p>
               {downloadDEM && (
                 <p className="text-neutral-500 dark:text-neutral-400">
-                  {t('osm.import.storage.demElevation')}: <span className="font-mono">~{fmtMB(storageSummary.demMB)}</span>
-                  <span className="text-neutral-400"> {t('osm.import.storage.tileEstimate', { count: storageSummary.demTiles })}</span>
+                  {t('osm.import.storage.demElevation')}:{' '}
+                  <span className="font-mono">~{fmtMB(storageSummary.demMB)}</span>
+                  <span className="text-neutral-400">
+                    {' '}
+                    {t('osm.import.storage.tileEstimate', { count: storageSummary.demTiles })}
+                  </span>
                 </p>
               )}
               <p className="text-neutral-500 dark:text-neutral-400">
@@ -358,21 +369,22 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
               </p>
               {(buildTiles || buildCoverage) && (
                 <p className="text-neutral-500 dark:text-neutral-400">
-                  {t('osm.import.storage.routingCoverage')}: <span className="font-mono">~{fmtMB(storageSummary.routingMB)}</span>
+                  {t('osm.import.storage.routingCoverage')}:{' '}
+                  <span className="font-mono">~{fmtMB(storageSummary.routingMB)}</span>
                 </p>
               )}
               <div className="border-t border-neutral-200 dark:border-neutral-700 mt-1 pt-1 flex justify-between">
                 <span className="font-medium text-neutral-600 dark:text-neutral-300">
                   {t('osm.import.storage.total')}: ~{fmtMB(storageSummary.totalMB)}
                 </span>
-                <span className={`font-medium ${storageSummary.freeMB < storageSummary.totalMB ? 'text-red-500' : 'text-neutral-500 dark:text-neutral-400'}`}>
+                <span
+                  className={`font-medium ${storageSummary.freeMB < storageSummary.totalMB ? 'text-red-500' : 'text-neutral-500 dark:text-neutral-400'}`}
+                >
                   {t('osm.import.storage.available')}: {fmtMB(storageSummary.freeMB)}
                 </span>
               </div>
               {storageSummary.totalMB > 0 && (
-                <p className="text-neutral-400 mt-1">
-                  {t('osm.import.storage.multiplierHint')}
-                </p>
+                <p className="text-neutral-400 mt-1">{t('osm.import.storage.multiplierHint')}</p>
               )}
             </div>
           )}
@@ -388,7 +400,10 @@ export default function OSMImportModal({ onClose, initialRegionId, initialContin
         {/* Footer */}
         <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
           <span className="text-xs text-neutral-400">
-            {t('osm.import.selectionSummary', { regions: selectedRegions.length, categories: selectedCategories.length })}
+            {t('osm.import.selectionSummary', {
+              regions: selectedRegions.length,
+              categories: selectedCategories.length,
+            })}
           </span>
           <div className="flex gap-3">
             <button

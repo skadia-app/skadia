@@ -32,18 +32,23 @@ export function useTabLeader(channelName: string) {
     leaderRef.current = isLeader
   }, [isLeader])
 
-  const broadcast = useCallback((data: unknown) => {
-    channelRef.current?.postMessage({
-      type: 'event',
-      tabId,
-      ts: Date.now(),
-      data,
-    } satisfies ChannelMessage)
-  }, [tabId])
+  const broadcast = useCallback(
+    (data: unknown) => {
+      channelRef.current?.postMessage({
+        type: 'event',
+        tabId,
+        ts: Date.now(),
+        data,
+      } satisfies ChannelMessage)
+    },
+    [tabId],
+  )
 
   const onMessage = useCallback((handler: (data: unknown) => void) => {
     handlersRef.current.add(handler)
-    return () => { handlersRef.current.delete(handler) }
+    return () => {
+      handlersRef.current.delete(handler)
+    }
   }, [])
 
   useEffect(() => {

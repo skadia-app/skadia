@@ -19,27 +19,26 @@ const HEIGHT_CLASSES = [
   { min: 4000, max: null, color: '#EF4444' },
 ]
 
-const MILESTONES = [
-  { count: 10 },
-  { count: 25 },
-  { count: 50 },
-  { count: 100 },
-  { count: 250 },
-]
+const MILESTONES = [{ count: 10 }, { count: 25 }, { count: 50 }, { count: 100 }, { count: 250 }]
 
 function MountainIcon({ color }: { color: string }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
       <path d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
     </svg>
   )
 }
 
-function formatHeightClassLabel(
-  min: number,
-  max: number | null,
-  options: UnitFormatOptions,
-): string {
+function formatHeightClassLabel(min: number, max: number | null, options: UnitFormatOptions): string {
   const formatter = new Intl.NumberFormat(options.locale, { maximumFractionDigits: 0 })
   const unit = elevationInputUnit(options.units)
   const minDisplay = formatter.format(Math.round(elevationToDisplayValue(min, options.units)))
@@ -65,7 +64,7 @@ export default function SummitBadges({ summits }: SummitBadgesProps) {
         <div className="flex flex-wrap gap-3">
           {HEIGHT_CLASSES.map(cls => {
             const count = summits.filter(
-              s => s.elevation_m != null && s.elevation_m >= cls.min && (cls.max == null || s.elevation_m <= cls.max)
+              s => s.elevation_m != null && s.elevation_m >= cls.min && (cls.max == null || s.elevation_m <= cls.max),
             ).length
             const achieved = count > 0
             const label = formatHeightClassLabel(cls.min, cls.max, options)
@@ -76,9 +75,7 @@ export default function SummitBadges({ summits }: SummitBadgesProps) {
                   achieved ? '' : 'opacity-40'
                 }`}
                 style={
-                  achieved
-                    ? { borderColor: cls.color, backgroundColor: cls.color + '18' }
-                    : { borderColor: '#d1d5db' }
+                  achieved ? { borderColor: cls.color, backgroundColor: cls.color + '18' } : { borderColor: '#d1d5db' }
                 }
               >
                 <MountainIcon color={achieved ? cls.color : '#9ca3af'} />
@@ -89,9 +86,7 @@ export default function SummitBadges({ summits }: SummitBadgesProps) {
                   >
                     {label}
                   </p>
-                  <p className="text-xs text-neutral-500">
-                    {t('summitCollection.badges.summitCount', { count })}
-                  </p>
+                  <p className="text-xs text-neutral-500">{t('summitCollection.badges.summitCount', { count })}</p>
                 </div>
               </div>
             )
@@ -117,11 +112,29 @@ export default function SummitBadges({ summits }: SummitBadgesProps) {
                 }`}
               >
                 {achieved ? (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
                 ) : (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
                     <circle cx="12" cy="12" r="9" />
                   </svg>
                 )}

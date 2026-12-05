@@ -6,7 +6,9 @@ describe('localizedClusterLabel', () => {
   it('uses stable cluster label keys instead of cached raw labels', async () => {
     await i18n.changeLanguage('en')
 
-    expect(localizedClusterLabel({ label: 'Berg', label_key: 'mountain' }, i18n.t.bind(i18n), 'Cluster 1')).toBe('Climb')
+    expect(localizedClusterLabel({ label: 'Berg', label_key: 'mountain' }, i18n.t.bind(i18n), 'Cluster 1')).toBe(
+      'Climb',
+    )
   })
 
   it('maps legacy cached labels to the active language', async () => {

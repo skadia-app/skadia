@@ -3,12 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { reprocessAllActivities } from '@/api/activities'
 import { ModalShell } from '@/components/ui/ModalShell'
-import {
-  DEFAULT_SCOPES,
-  toBackendScope,
-  toggleScopeKey,
-  type AnyReprocessKey,
-} from '@/lib/reprocessScopes'
+import { DEFAULT_SCOPES, toBackendScope, toggleScopeKey, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 
 interface Props {
@@ -49,7 +44,10 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
       })
       setState('success')
       onSuccess?.()
-      setTimeout(() => { setState('idle'); onClose() }, 1500)
+      setTimeout(() => {
+        setState('idle')
+        onClose()
+      }, 1500)
     },
     onError: () => {
       setState('error')
@@ -66,76 +64,72 @@ export default function RecomputeModal({ activityIds, onClose, onSuccess }: Prop
   const reprocessesTags = mode === 'all' || selected.has('tags')
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-sm" className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl border border-neutral-200 dark:border-neutral-800 space-y-5">
-        <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
-          {t('reprocessModal.recomputeTitle', { label })}
-        </h2>
+    <ModalShell
+      onClose={onClose}
+      maxWidth="max-w-sm"
+      className="bg-white dark:bg-neutral-900 rounded-2xl shadow-2xl border border-neutral-200 dark:border-neutral-800 space-y-5"
+    >
+      <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+        {t('reprocessModal.recomputeTitle', { label })}
+      </h2>
 
-        {/* Mode selector */}
-        <div className="space-y-2">
-          <label className="flex items-center gap-3 cursor-pointer group">
-            <input
-              type="radio"
-              checked={mode === 'all'}
-              onChange={() => setMode('all')}
-              className="accent-accent-DEFAULT"
-            />
-            <span className="text-sm text-neutral-700 dark:text-neutral-300">
-              {t('activityActions.recomputeAll')}
-            </span>
-          </label>
-          <label className="flex items-center gap-3 cursor-pointer group">
-            <input
-              type="radio"
-              checked={mode === 'scoped'}
-              onChange={() => setMode('scoped')}
-              className="accent-accent-DEFAULT"
-            />
-            <span className="text-sm text-neutral-700 dark:text-neutral-300">
-              {t('activityActions.selectDetails')}
-            </span>
-          </label>
+      {/* Mode selector */}
+      <div className="space-y-2">
+        <label className="flex items-center gap-3 cursor-pointer group">
+          <input
+            type="radio"
+            checked={mode === 'all'}
+            onChange={() => setMode('all')}
+            className="accent-accent-DEFAULT"
+          />
+          <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('activityActions.recomputeAll')}</span>
+        </label>
+        <label className="flex items-center gap-3 cursor-pointer group">
+          <input
+            type="radio"
+            checked={mode === 'scoped'}
+            onChange={() => setMode('scoped')}
+            className="accent-accent-DEFAULT"
+          />
+          <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('activityActions.selectDetails')}</span>
+        </label>
+      </div>
+
+      {/* Scope checkboxes */}
+      {mode === 'scoped' && (
+        <div className="ml-7 border-l-2 border-neutral-100 dark:border-neutral-800 pl-4">
+          <ScopeCheckboxList selected={selected} onToggle={toggleScope} layout="vertical" />
         </div>
+      )}
 
-        {/* Scope checkboxes */}
-        {mode === 'scoped' && (
-          <div className="ml-7 border-l-2 border-neutral-100 dark:border-neutral-800 pl-4">
-            <ScopeCheckboxList selected={selected} onToggle={toggleScope} layout="vertical" />
-          </div>
-        )}
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        {t('reprocessModal.preservation')}
+        {reprocessesTags ? t('reprocessModal.tagsReprocessed') : t('reprocessModal.tagsPreserved')}
+      </p>
 
-        <p className="text-xs text-neutral-500 dark:text-neutral-400">
-          {t('reprocessModal.preservation')}
-          {reprocessesTags
-            ? t('reprocessModal.tagsReprocessed')
-            : t('reprocessModal.tagsPreserved')}
-        </p>
+      {/* State feedback */}
+      {state === 'error' && <p className="text-sm text-red-500">{t('reprocessModal.recomputeError')}</p>}
+      {state === 'success' && (
+        <p className="text-sm text-green-600 dark:text-green-400">{t('reprocessModal.started')}</p>
+      )}
 
-        {/* State feedback */}
-        {state === 'error' && (
-          <p className="text-sm text-red-500">{t('reprocessModal.recomputeError')}</p>
-        )}
-        {state === 'success' && (
-          <p className="text-sm text-green-600 dark:text-green-400">{t('reprocessModal.started')}</p>
-        )}
-
-        {/* Buttons */}
-        <div className="flex justify-end gap-3 pt-1">
-          <button
-            onClick={onClose}
-            disabled={state === 'loading'}
-            className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            onClick={() => mutation.mutate()}
-            disabled={state === 'loading' || (mode === 'scoped' && selected.size === 0)}
-            className="px-4 py-2 text-sm rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-          >
-            {state === 'loading' ? t('reprocessModal.running') : t('reprocessModal.recompute')}
-          </button>
-        </div>
+      {/* Buttons */}
+      <div className="flex justify-end gap-3 pt-1">
+        <button
+          onClick={onClose}
+          disabled={state === 'loading'}
+          className="px-4 py-2 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {t('common.cancel')}
+        </button>
+        <button
+          onClick={() => mutation.mutate()}
+          disabled={state === 'loading' || (mode === 'scoped' && selected.size === 0)}
+          className="px-4 py-2 text-sm rounded-lg bg-accent-DEFAULT hover:bg-accent-600 text-white font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {state === 'loading' ? t('reprocessModal.running') : t('reprocessModal.recompute')}
+        </button>
+      </div>
     </ModalShell>
   )
 }

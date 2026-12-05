@@ -7,13 +7,7 @@ import type { Gear } from '@/api/types'
 
 describe('GearForm', () => {
   it('hides custom subtype input until a type is selected in scoped create forms', () => {
-    render(
-      <GearForm
-        categoryScope="diving"
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="diving" onSave={vi.fn()} onCancel={() => {}} />)
 
     expect(screen.getByPlaceholderText('z. B. Tauchcomputer')).toBeInTheDocument()
     expect(screen.queryByLabelText('Untertyp')).not.toBeInTheDocument()
@@ -22,13 +16,7 @@ describe('GearForm', () => {
 
   it('submits a manually entered type under the current scope', () => {
     const onSave = vi.fn()
-    render(
-      <GearForm
-        categoryScope="diving"
-        onSave={onSave}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="diving" onSave={onSave} onCancel={() => {}} />)
 
     fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Backup-Dose' } })
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
@@ -38,12 +26,14 @@ describe('GearForm', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'Backup-Dose',
-      type: 'other',
-      scope: 'diving',
-      sub_type: 'dos',
-    }))
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Backup-Dose',
+        type: 'other',
+        scope: 'diving',
+        sub_type: 'dos',
+      }),
+    )
   })
 
   it('derives predicate defaults from stored predicates when saving', () => {
@@ -51,10 +41,7 @@ describe('GearForm', () => {
     render(
       <GearForm
         gear={gearFixture({
-          applicable_sport_predicates: [
-            { sport_type: 'fitness_equipment' },
-            { sport_type: 'cycling' },
-          ],
+          applicable_sport_predicates: [{ sport_type: 'fitness_equipment' }, { sport_type: 'cycling' }],
         })}
         onSave={onSave}
         onCancel={() => {}}
@@ -165,13 +152,7 @@ describe('GearForm', () => {
   })
 
   it('labels broad sport defaults as all subtypes and hides duplicate standalone air sports', () => {
-    render(
-      <GearForm
-        categoryScope="bike"
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="bike" onSave={vi.fn()} onCancel={() => {}} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Standard-Sportart hinzufügen' }))
 
@@ -185,13 +166,7 @@ describe('GearForm', () => {
   })
 
   it('hides consumables from the bike type picker', () => {
-    render(
-      <GearForm
-        categoryScope="bike"
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="bike" onSave={vi.fn()} onCancel={() => {}} />)
 
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
     fireEvent.focus(typeInput)
@@ -202,13 +177,7 @@ describe('GearForm', () => {
   })
 
   it('hides legacy duplicate climbing harness and keeps current climbing types', () => {
-    render(
-      <GearForm
-        categoryScope="climb"
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="climb" onSave={vi.fn()} onCancel={() => {}} />)
 
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
     fireEvent.focus(typeInput)
@@ -218,13 +187,7 @@ describe('GearForm', () => {
   })
 
   it('shows mountaineering shoe categories and crampon compatibility', () => {
-    render(
-      <GearForm
-        categoryScope="shoes"
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm categoryScope="shoes" onSave={vi.fn()} onCancel={() => {}} />)
 
     const typeInput = screen.getByRole('combobox', { name: 'Typ' })
     fireEvent.focus(typeInput)
@@ -240,13 +203,7 @@ describe('GearForm', () => {
 
   it('renders bike modifiers prominently and saves checked modifiers', () => {
     const onSave = vi.fn()
-    render(
-      <GearForm
-        gear={gearFixture({ type: 'bike', name: 'Mein Bike' })}
-        onSave={onSave}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm gear={gearFixture({ type: 'bike', name: 'Mein Bike' })} onSave={onSave} onCancel={() => {}} />)
 
     const fieldset = screen.getByRole('group', { name: 'Merkmale' })
     const electric = screen.getByRole('checkbox', { name: 'E-Antrieb' })
@@ -255,9 +212,11 @@ describe('GearForm', () => {
     fireEvent.click(electric)
     fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(onSave.mock.calls[0][0]).toEqual(expect.objectContaining({
-      modifiers: { is_electric: true },
-    }))
+    expect(onSave.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        modifiers: { is_electric: true },
+      }),
+    )
     expect(onSave.mock.calls[0][0].attributes).not.toHaveProperty('bike.modifier')
   })
 })
@@ -285,13 +244,7 @@ function gearFixture(overrides: Partial<Gear> = {}): Gear {
 // Task 2.7 tests: slot-aware integration
 describe('GearForm — slot integration', () => {
   it('TestRendersInlineAttributesForHelmet', () => {
-    render(
-      <GearForm
-        gear={gearFixture({ type: 'helmet', name: 'Testhelm' })}
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm gear={gearFixture({ type: 'helmet', name: 'Testhelm' })} onSave={vi.fn()} onCancel={() => {}} />)
     // Helmet has attributeKeys → should render its attributes inline (no slots)
     // The attributes section renders attribute labels from the schema
     expect(screen.queryByTestId('slot-')).toBeNull()
@@ -302,13 +255,7 @@ describe('GearForm — slot integration', () => {
   it('TestRendersInlineAttributesForBikeWithoutSlots', () => {
     // The current generated schema has no gear types with slots (Phase 3 pending).
     // Verify the inline attribute renderer works for 'bike' type normally.
-    render(
-      <GearForm
-        gear={gearFixture({ type: 'bike', name: 'Mein Rad' })}
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm gear={gearFixture({ type: 'bike', name: 'Mein Rad' })} onSave={vi.fn()} onCancel={() => {}} />)
     // 'bike' type has attributeKeys (frame_material, wheel_size, etc.)
     // but no slots in current schema — inline rendering should show attribute labels
     expect(screen.queryByTestId('add-component-button')).not.toBeInTheDocument()
@@ -364,20 +311,34 @@ describe('GearForm — slot integration', () => {
           name: 'Road bike',
           components: [
             {
-              id: 'free-a', gear_id: 'gear-1', name: 'Lampe A',
-              type: 'bike.accessory', slot_key: null,
-              total_distance_m: 0, total_elevation_gain_m: 0,
-              total_elevation_loss_m: 0, total_moving_time_s: 0,
-              total_time_s: 0, total_activities: 0,
-              is_retired: false, status: 'active',
+              id: 'free-a',
+              gear_id: 'gear-1',
+              name: 'Lampe A',
+              type: 'bike.accessory',
+              slot_key: null,
+              total_distance_m: 0,
+              total_elevation_gain_m: 0,
+              total_elevation_loss_m: 0,
+              total_moving_time_s: 0,
+              total_time_s: 0,
+              total_activities: 0,
+              is_retired: false,
+              status: 'active',
             },
             {
-              id: 'free-b', gear_id: 'gear-1', name: 'Lampe B',
-              type: 'bike.accessory', slot_key: null,
-              total_distance_m: 0, total_elevation_gain_m: 0,
-              total_elevation_loss_m: 0, total_moving_time_s: 0,
-              total_time_s: 0, total_activities: 0,
-              is_retired: false, status: 'active',
+              id: 'free-b',
+              gear_id: 'gear-1',
+              name: 'Lampe B',
+              type: 'bike.accessory',
+              slot_key: null,
+              total_distance_m: 0,
+              total_elevation_gain_m: 0,
+              total_elevation_loss_m: 0,
+              total_moving_time_s: 0,
+              total_time_s: 0,
+              total_activities: 0,
+              is_retired: false,
+              status: 'active',
             },
           ],
         })}
@@ -413,7 +374,7 @@ describe('GearForm — slot integration', () => {
 // rendering logic, we mock gearSchemaHelpers to inject a two-attribute kombi
 // group at the gear level for a known gear type.
 
-vi.mock('@/lib/gearSchemaHelpers', async (importOriginal) => {
+vi.mock('@/lib/gearSchemaHelpers', async importOriginal => {
   const original = await importOriginal<typeof import('@/lib/gearSchemaHelpers')>()
   return {
     ...original,
@@ -475,11 +436,7 @@ describe('GearForm — recommended values + custom dropdown + mullet', () => {
   it('TestRecommendedValuesShownFirst — empfohlen tag appears at the top of the dropdown', () => {
     // bike.mtb.enduro has recommended wheel_size: ["29", "27_5"]
     render(
-      <GearForm
-        gear={gearFixture({ type: 'bike.mtb.enduro', name: 'Enduro' })}
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
+      <GearForm gear={gearFixture({ type: 'bike.mtb.enduro', name: 'Enduro' })} onSave={vi.fn()} onCancel={() => {}} />,
     )
     const wheelInput = document.querySelector('#gear-attr-bike\\.wheel_size') as HTMLInputElement | null
     expect(wheelInput).not.toBeNull()
@@ -494,11 +451,7 @@ describe('GearForm — recommended values + custom dropdown + mullet', () => {
 
   it('TestCustomDropdownEntryEnablesTextInput — free text option is accepted inline', () => {
     render(
-      <GearForm
-        gear={gearFixture({ type: 'bike.mtb.enduro', name: 'Enduro' })}
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
+      <GearForm gear={gearFixture({ type: 'bike.mtb.enduro', name: 'Enduro' })} onSave={vi.fn()} onCancel={() => {}} />,
     )
     const wheelInput = document.querySelector('#gear-attr-bike\\.wheel_size') as HTMLInputElement | null
     expect(wheelInput).not.toBeNull()
@@ -514,13 +467,7 @@ describe('GearForm — recommended values + custom dropdown + mullet', () => {
   })
 
   it('TestMulletWheelSizeSelectionRevealsFrontAndRearPickers', () => {
-    render(
-      <GearForm
-        gear={gearFixture({ type: 'bike', name: 'Mein Bike' })}
-        onSave={vi.fn()}
-        onCancel={() => {}}
-      />,
-    )
+    render(<GearForm gear={gearFixture({ type: 'bike', name: 'Mein Bike' })} onSave={vi.fn()} onCancel={() => {}} />)
     // Before selecting Mullet: unified wheel_size picker visible, front/rear hidden
     const wheelInput = document.querySelector('#gear-attr-bike\\.wheel_size') as HTMLInputElement | null
     expect(wheelInput).not.toBeNull()

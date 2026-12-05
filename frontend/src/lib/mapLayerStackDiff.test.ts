@@ -79,7 +79,7 @@ describe('mapLayerStackDiff', () => {
     const b2 = { ...b, url_template: 'https://b2.example.org/{z}/{x}/{y}' }
     const c = L('c', 'https://c.example.org/{z}/{x}/{y}')
     const ops = mapLayerStackDiff([a, b], [b2, c])
-    const opsByKey = Object.fromEntries(ops.map((o) => [o.layer.key, o.op]))
+    const opsByKey = Object.fromEntries(ops.map(o => [o.layer.key, o.op]))
     expect(opsByKey['a']).toBe('remove')
     expect(opsByKey['b']).toBe('replace')
     expect(opsByKey['c']).toBe('add')

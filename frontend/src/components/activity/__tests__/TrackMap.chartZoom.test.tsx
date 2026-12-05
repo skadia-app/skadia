@@ -221,16 +221,18 @@ describe('TrackMap chart zoom coupling', () => {
           hasGps
           zoomRange={null}
           onMaximize={vi.fn()}
-          highlightedPois={[{
-            id: 'poi-1',
-            category: 'summit',
-            name: 'Example summit',
-            lat: 47.1,
-            lng: 11.1,
-            trackPos: null,
-            distM: 1609.344,
-            eleM: 100,
-          }]}
+          highlightedPois={[
+            {
+              id: 'poi-1',
+              category: 'summit',
+              name: 'Example summit',
+              lat: 47.1,
+              lng: 11.1,
+              trackPos: null,
+              distM: 1609.344,
+              eleM: 100,
+            },
+          ]}
         />
       </QueryClientProvider>,
     )

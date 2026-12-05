@@ -2,12 +2,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  LegendComponent,
-  VisualMapComponent,
-} from 'echarts/components'
+import { GridComponent, TooltipComponent, LegendComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useECharts } from '@/hooks/useECharts'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -25,10 +20,7 @@ interface Props {
 export function RadarDensityChart({ streams }: Props) {
   const { t } = useTranslation()
   const { options, formatDistanceCompact } = useUnitFormatters()
-  const hasRadarData = useMemo(
-    () => streams.some(s => s.radar_vehicle_count != null),
-    [streams],
-  )
+  const hasRadarData = useMemo(() => streams.some(s => s.radar_vehicle_count != null), [streams])
 
   const [xMode, setXMode] = useState<XMode>('distance')
 
@@ -65,16 +57,17 @@ export function RadarDensityChart({ streams }: Props) {
   }, [streams, xMode, options.units])
 
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       if (xData.length === 0) return { series: [] }
 
       const vehicleSeriesName = t('activityDetail.radarDensity.series.vehicles')
       const nearestVehicleSeriesName = t('activityDetail.radarDensity.series.nearestVehicle')
       const distanceUnit = distanceInputUnit(options.units)
-      const formatAxisNumber = (value: number, digits: number) => new Intl.NumberFormat(options.locale, {
-        minimumFractionDigits: digits,
-        maximumFractionDigits: digits,
-      }).format(value)
+      const formatAxisNumber = (value: number, digits: number) =>
+        new Intl.NumberFormat(options.locale, {
+          minimumFractionDigits: digits,
+          maximumFractionDigits: digits,
+        }).format(value)
 
       // Build range series data as [x, y] pairs to support visualMap on the line
       const rangeSeriesData = xData.map((x, i) => [x, rangeData[i]] as [number, number | null])
@@ -109,22 +102,39 @@ export function RadarDensityChart({ streams }: Props) {
         })
       }
 
-      const xFormatter = xMode === 'distance'
-        ? (v: number) => `${formatAxisNumber(v, 2)} ${distanceUnit}`
-        : (v: number) => {
-            const h = Math.floor(v / 60)
-            const m = Math.floor(v % 60)
-            return h > 0
-              ? t('activityDetail.radarDensity.time.hoursMinutes', { hours: h, minutes: m })
-              : t('activityDetail.radarDensity.time.minutes', { minutes: m })
-          }
+      const xFormatter =
+        xMode === 'distance'
+          ? (v: number) => `${formatAxisNumber(v, 2)} ${distanceUnit}`
+          : (v: number) => {
+              const h = Math.floor(v / 60)
+              const m = Math.floor(v % 60)
+              return h > 0
+                ? t('activityDetail.radarDensity.time.hoursMinutes', { hours: h, minutes: m })
+                : t('activityDetail.radarDensity.time.minutes', { minutes: m })
+            }
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const visualMapPieces: any[] = hasRange
         ? [
-            { lte: 10, color: '#ef4444', label: t('activityDetail.radarDensity.range.lt', { value: formatDistanceCompact(10) }) },
-            { gt: 10, lte: 30, color: '#eab308', label: t('activityDetail.radarDensity.range.between', { min: formatDistanceCompact(10), max: formatDistanceCompact(30) }) },
-            { gt: 30, color: '#22c55e', label: t('activityDetail.radarDensity.range.gt', { value: formatDistanceCompact(30) }) },
+            {
+              lte: 10,
+              color: '#ef4444',
+              label: t('activityDetail.radarDensity.range.lt', { value: formatDistanceCompact(10) }),
+            },
+            {
+              gt: 10,
+              lte: 30,
+              color: '#eab308',
+              label: t('activityDetail.radarDensity.range.between', {
+                min: formatDistanceCompact(10),
+                max: formatDistanceCompact(30),
+              }),
+            },
+            {
+              gt: 30,
+              color: '#22c55e',
+              label: t('activityDetail.radarDensity.range.gt', { value: formatDistanceCompact(30) }),
+            },
           ]
         : []
 
@@ -162,9 +172,8 @@ export function RadarDensityChart({ streams }: Props) {
             let html = `<div style="font-size:11px;color:${theme.textColor};margin-bottom:4px">${xLabel}</div>`
             for (const p of items) {
               if (p.value[1] == null) continue
-              const value = p.seriesName === nearestVehicleSeriesName
-                ? formatDistanceCompact(p.value[1])
-                : String(p.value[1])
+              const value =
+                p.seriesName === nearestVehicleSeriesName ? formatDistanceCompact(p.value[1]) : String(p.value[1])
               html += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
                 <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${p.color}"></span>
                 <span>${p.seriesName}:</span>
@@ -206,7 +215,7 @@ export function RadarDensityChart({ streams }: Props) {
                     formatter: (v: number) => formatDistanceCompact(v),
                   },
                   splitLine: { show: false },
-                  inverse: true,  // closer = higher on screen (smaller = more dangerous)
+                  inverse: true, // closer = higher on screen (smaller = more dangerous)
                 },
               ]
             : []),
@@ -273,7 +282,10 @@ export function RadarDensityChart({ streams }: Props) {
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block w-3 h-1.5 rounded-sm bg-yellow-500" />
-            {t('activityDetail.radarDensity.range.between', { min: formatDistanceCompact(10), max: formatDistanceCompact(30) })}
+            {t('activityDetail.radarDensity.range.between', {
+              min: formatDistanceCompact(10),
+              max: formatDistanceCompact(30),
+            })}
           </span>
           <span className="flex items-center gap-1">
             <span className="inline-block w-3 h-1.5 rounded-sm bg-green-500" />

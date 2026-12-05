@@ -25,7 +25,7 @@ export async function exchangeAuthCode(code: string): Promise<{ token: string }>
     body: JSON.stringify({ code }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Exchange failed')
   }
   return res.json() as Promise<{ token: string }>
@@ -39,7 +39,7 @@ export async function loginWithEmail(email: string, password: string): Promise<{
     body: JSON.stringify({ email, password }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Login failed')
   }
   return res.json() as Promise<{ token: string }>
@@ -52,7 +52,7 @@ export async function register(email: string, username: string, password: string
     body: JSON.stringify({ email, username, password }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Registration failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -65,7 +65,7 @@ export async function forgotPassword(email: string): Promise<void> {
     body: JSON.stringify({ email }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Request failed')
   }
 }
@@ -77,7 +77,7 @@ export async function resetPassword(token: string, newPassword: string): Promise
     body: JSON.stringify({ token, new_password: newPassword }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Reset failed')
   }
 }
@@ -89,7 +89,7 @@ export async function verifyEmail(token: string): Promise<void> {
     body: JSON.stringify({ token }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Verification failed')
   }
 }
@@ -133,7 +133,7 @@ export async function resendVerificationEmail(email: string): Promise<{ status: 
     body: JSON.stringify({ email }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Request failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -146,7 +146,7 @@ export async function changePassword(currentPassword: string, newPassword: strin
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
 }
@@ -235,7 +235,7 @@ export async function getAdminUsers(params: {
   sp.set('offset', String(params.offset ?? 0))
   const res = await apiFetch(`/api/v1/admin/users?${sp}`)
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to fetch users')
   }
   return res.json() as Promise<AdminUsersResponse>
@@ -244,7 +244,7 @@ export async function getAdminUsers(params: {
 export async function adminActivateUser(id: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/admin/users/${id}/activate`, { method: 'POST' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Activation failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -253,7 +253,7 @@ export async function adminActivateUser(id: string): Promise<{ status: string }>
 export async function adminDeactivateUser(id: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/admin/users/${id}/deactivate`, { method: 'POST' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Deactivation failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -269,7 +269,7 @@ export async function adminResetPassword(
     body: JSON.stringify(data),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Password reset failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -286,7 +286,7 @@ export async function adminCreateUser(data: {
     body: JSON.stringify(data),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'User creation failed')
   }
   return res.json() as Promise<{ status?: string; invite_sent?: boolean; user?: unknown }>
@@ -295,7 +295,7 @@ export async function adminCreateUser(data: {
 export async function getAdminUserSessions(id: string): Promise<{ sessions: AdminUserSession[] }> {
   const res = await apiFetch(`/api/v1/admin/users/${id}/sessions`)
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to fetch sessions')
   }
   return res.json() as Promise<{ sessions: AdminUserSession[] }>
@@ -304,7 +304,7 @@ export async function getAdminUserSessions(id: string): Promise<{ sessions: Admi
 export async function adminRevokeUserSessions(id: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/admin/users/${id}/revoke-sessions`, { method: 'POST' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Session revocation failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -358,7 +358,7 @@ export interface AdminUserAPIKeysResponse {
 export async function getMyAPIKeys(): Promise<MyAPIKeysResponse> {
   const res = await apiFetch('/api/v1/auth/api-keys')
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<MyAPIKeysResponse>
@@ -371,7 +371,7 @@ export async function createMyAPIKey(payload: CreateAPIKeyPayload): Promise<Crea
     body: JSON.stringify(payload),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<CreateAPIKeyResponse>
@@ -380,7 +380,7 @@ export async function createMyAPIKey(payload: CreateAPIKeyPayload): Promise<Crea
 export async function revokeMyAPIKey(id: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/auth/api-keys/${id}`, { method: 'DELETE' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<{ status: string }>
@@ -396,7 +396,7 @@ export async function getAdminUserAPIKeys(
   const qs = sp.toString()
   const res = await apiFetch(`/api/v1/admin/users/${userId}/api-keys${qs ? `?${qs}` : ''}`)
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<AdminUserAPIKeysResponse>
@@ -405,7 +405,7 @@ export async function getAdminUserAPIKeys(
 export async function adminRevokeUserAPIKey(userId: string, keyId: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/admin/users/${userId}/api-keys/${keyId}`, { method: 'DELETE' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<{ status: string }>
@@ -414,7 +414,7 @@ export async function adminRevokeUserAPIKey(userId: string, keyId: string): Prom
 export async function adminRevokeAllUserAPIKeys(userId: string): Promise<{ status: string; revoked_count: number }> {
   const res = await apiFetch(`/api/v1/admin/users/${userId}/revoke-api-keys`, { method: 'POST' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'internal_error')
   }
   return res.json() as Promise<{ status: string; revoked_count: number }>
@@ -427,7 +427,7 @@ export async function adminSetUserAdmin(id: string, isAdmin: boolean): Promise<{
     body: JSON.stringify({ is_admin: isAdmin }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Set admin failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -440,7 +440,7 @@ export async function adminDeleteUser(id: string, confirm: string): Promise<{ st
     body: JSON.stringify({ confirm }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'User deletion failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -453,7 +453,7 @@ export async function adminSetUserHotfolder(id: string, enabled: boolean): Promi
     body: JSON.stringify({ enabled }),
   })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Hotfolder toggle failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -473,7 +473,7 @@ export interface UserSession {
 export async function getSessions(): Promise<{ sessions: UserSession[] }> {
   const res = await apiFetch('/api/v1/auth/sessions')
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to fetch sessions')
   }
   return res.json() as Promise<{ sessions: UserSession[] }>
@@ -482,7 +482,7 @@ export async function getSessions(): Promise<{ sessions: UserSession[] }> {
 export async function revokeSession(familyId: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/auth/sessions/${familyId}/revoke`, { method: 'POST' })
   if (!res.ok) {
-    const data = await res.json().catch(() => ({})) as { error?: string }
+    const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Session revocation failed')
   }
   return res.json() as Promise<{ status: string }>
@@ -502,7 +502,7 @@ export async function updateMe(data: UpdateMeData): Promise<MeData> {
     body: JSON.stringify(data),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'internal_error')
   }
   return res.json() as Promise<MeData>
@@ -515,7 +515,7 @@ export async function changeEmail(data: { new_email: string; password?: string }
     body: JSON.stringify(data),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'internal_error')
   }
   return res.json() as Promise<{ status: string }>
@@ -528,7 +528,7 @@ export async function deleteAccount(data: { password?: string; confirmation?: st
     body: JSON.stringify(data),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'internal_error')
   }
   return res.json() as Promise<{ status: string }>
@@ -578,7 +578,7 @@ export interface DataExportDownloadObject {
 export async function startDataExport(): Promise<{ job_id: string; status: string }> {
   const res = await apiFetch('/api/v1/auth/data-export', { method: 'POST' })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Export start failed')
   }
   return res.json()
@@ -588,7 +588,7 @@ export async function getLatestDataExport(): Promise<DataExportStatus | null> {
   const res = await apiFetch('/api/v1/auth/data-export/latest')
   if (res.status === 404) return null
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Latest export lookup failed')
   }
   return res.json()
@@ -597,7 +597,7 @@ export async function getLatestDataExport(): Promise<DataExportStatus | null> {
 export async function getDataExportStatus(jobId: string): Promise<DataExportStatus> {
   const res = await apiFetch(`/api/v1/auth/data-export/${jobId}`)
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Export status check failed')
   }
   return res.json()
@@ -613,7 +613,7 @@ export async function createDataExportDownloadSession(
     body: JSON.stringify(body),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Download session failed')
   }
   return res.json()
@@ -672,7 +672,7 @@ export async function startDataImport(file: File): Promise<{ job_id: string; sta
   form.append('file', file)
   const res = await apiFetch('/api/v1/auth/data-import', { method: 'POST', body: form })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Import start failed')
   }
   return res.json()
@@ -685,7 +685,7 @@ export async function createMultipartDataImport(manifest: unknown): Promise<Mult
     body: JSON.stringify(manifest),
   })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Multipart import session failed')
   }
   return res.json()
@@ -697,7 +697,7 @@ export async function uploadMultipartDataImportPart(jobId: string, file: File): 
     method: 'POST',
     body: file,
   })
-  if (res.status === 401 && await refreshToken()) {
+  if (res.status === 401 && (await refreshToken())) {
     const headers = new Headers()
     const token = getToken()
     if (token) headers.set('Authorization', `Bearer ${token}`)
@@ -709,7 +709,7 @@ export async function uploadMultipartDataImportPart(jobId: string, file: File): 
     })
   }
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Multipart import part upload failed')
   }
   return res.json()
@@ -718,7 +718,7 @@ export async function uploadMultipartDataImportPart(jobId: string, file: File): 
 export async function startMultipartDataImport(jobId: string): Promise<{ job_id: string; status: string }> {
   const res = await apiFetch(`/api/v1/auth/data-import/${jobId}/start`, { method: 'POST' })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Multipart import start failed')
   }
   return res.json()
@@ -727,7 +727,7 @@ export async function startMultipartDataImport(jobId: string): Promise<{ job_id:
 export async function cancelMultipartDataImport(jobId: string): Promise<{ status: string }> {
   const res = await apiFetch(`/api/v1/auth/data-import/${jobId}/cancel`, { method: 'POST' })
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Multipart import cancel failed')
   }
   return res.json()
@@ -736,7 +736,7 @@ export async function cancelMultipartDataImport(jobId: string): Promise<{ status
 export async function getDataImportStatus(jobId: string): Promise<DataImportStatus> {
   const res = await apiFetch(`/api/v1/auth/data-import/${jobId}`)
   if (!res.ok) {
-    const d = await res.json().catch(() => ({})) as { error?: string }
+    const d = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(d.error ?? 'Import status check failed')
   }
   return res.json()

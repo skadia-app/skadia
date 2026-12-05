@@ -18,10 +18,7 @@ export interface NightlyJobSettings {
   description: string
 }
 
-export type NightlyJobKey =
-  | 'nightly_feature_engineering'
-  | 'nightly_tsfm_analysis'
-  | 'nightly_changepoint_detection'
+export type NightlyJobKey = 'nightly_feature_engineering' | 'nightly_tsfm_analysis' | 'nightly_changepoint_detection'
 
 export type NightlyJobsSettings = Record<NightlyJobKey, NightlyJobSettings>
 
@@ -29,10 +26,7 @@ export async function getMLSystemSettings(): Promise<NightlyJobsSettings> {
   return apiClient<NightlyJobsSettings>('/admin/settings/ml')
 }
 
-export async function updateNightlyJob(
-  key: NightlyJobKey,
-  settings: NightlyJobSettings,
-): Promise<void> {
+export async function updateNightlyJob(key: NightlyJobKey, settings: NightlyJobSettings): Promise<void> {
   await apiClient<void>(`/admin/settings/ml/${key}`, {
     method: 'PUT',
     body: settings,
@@ -41,11 +35,7 @@ export async function updateNightlyJob(
 
 // ─── Notification / User Settings ────────────────────────────────────────────
 
-export type NotifyKey =
-  | 'notify_enrichment'
-  | 'notify_anomaly'
-  | 'notify_gear'
-  | 'notify_chat'
+export type NotifyKey = 'notify_enrichment' | 'notify_anomaly' | 'notify_gear' | 'notify_chat'
 
 export type UserMLSettings = Record<NotifyKey, boolean>
 

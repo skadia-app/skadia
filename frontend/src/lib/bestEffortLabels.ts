@@ -74,11 +74,13 @@ export function formatBestEffortValue(
     return '—'
   }
   if (category === 'sup_longest_distance') {
-    if (value_numeric != null) return unitOptions ? formatUnitDistance(value_numeric, unitOptions) : fmtDist(value_numeric)
+    if (value_numeric != null)
+      return unitOptions ? formatUnitDistance(value_numeric, unitOptions) : fmtDist(value_numeric)
     return '—'
   }
   if (category === 'sup_most_elevation' || category === 'sup_biggest_climb') {
-    if (value_numeric != null) return unitOptions ? formatUnitElevation(value_numeric, unitOptions) : `${Math.round(value_numeric)} m`
+    if (value_numeric != null)
+      return unitOptions ? formatUnitElevation(value_numeric, unitOptions) : `${Math.round(value_numeric)} m`
     return '—'
   }
   if (category === 'sup_longest_duration') {
@@ -94,9 +96,7 @@ export function formatBestEffortValue(
 // ── Distance lookup for speed calculation ─────────────────────────────────────
 
 export const DIST_METERS: Record<string, number> = Object.fromEntries(
-  CATEGORY_METADATA
-    .filter(category => 'distanceM' in category)
-    .map(category => [category.key, category.distanceM]),
+  CATEGORY_METADATA.filter(category => 'distanceM' in category).map(category => [category.key, category.distanceM]),
 )
 
 export interface BestEffortDisplay {
@@ -127,7 +127,10 @@ export function formatBestEffortDisplay(
       return {
         primary: unitOptions
           ? formatUnitSpeed(distM / elapsed_time_s, unitOptions)
-          : ((distM / 1000) / (elapsed_time_s / 3600)).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km/h',
+          : (distM / 1000 / (elapsed_time_s / 3600)).toLocaleString(undefined, {
+              minimumFractionDigits: 1,
+              maximumFractionDigits: 1,
+            }) + ' km/h',
         secondary: fmtDuration(elapsed_time_s),
       }
     }

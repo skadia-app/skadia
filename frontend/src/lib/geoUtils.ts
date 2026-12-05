@@ -7,7 +7,9 @@ export function haversineM(lat1: number, lng1: number, lat2: number, lng2: numbe
   const R = 6_371_000
   const dLat = (lat2 - lat1) * (Math.PI / 180)
   const dLng = (lng2 - lng1) * (Math.PI / 180)
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * Math.sin(dLng / 2) ** 2
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * Math.sin(dLng / 2) ** 2
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
@@ -17,7 +19,10 @@ export function findNearbyLocationTag(lat: number, lng: number, tags: Tag[], thr
   for (const tag of tags) {
     if (tag.lat == null || tag.lng == null) continue
     const d = haversineM(lat, lng, tag.lat, tag.lng)
-    if (d <= thresholdM && d < nearestDist) { nearest = tag; nearestDist = d }
+    if (d <= thresholdM && d < nearestDist) {
+      nearest = tag
+      nearestDist = d
+    }
   }
   return nearest
 }
@@ -25,11 +30,7 @@ export function findNearbyLocationTag(lat: number, lng: number, tags: Tag[], thr
 // ── Geo shape helpers ─────────────────────────────────────────────────────
 
 /** Approximate circle as a 64-vertex GeoJSON Polygon */
-export function circlePolygon(
-  center: [number, number],
-  radiusM: number,
-  steps = 64,
-): GeoJSON.Feature<GeoJSON.Polygon> {
+export function circlePolygon(center: [number, number], radiusM: number, steps = 64): GeoJSON.Feature<GeoJSON.Polygon> {
   const coords: [number, number][] = []
   const [lng, lat] = center
   for (let i = 0; i <= steps; i++) {
@@ -55,11 +56,7 @@ export function formatRadius(m: number, unitOptions?: UnitFormatOptions): string
 }
 
 /** Clamp a point to within radiusM of center (0.95 shrink factor) */
-export function clampToCircle(
-  point: [number, number],
-  center: [number, number],
-  radiusM: number,
-): [number, number] {
+export function clampToCircle(point: [number, number], center: [number, number], radiusM: number): [number, number] {
   const [plng, plat] = point
   const [clng, clat] = center
   const dx = (plng - clng) * 111320 * Math.cos((clat * Math.PI) / 180)
@@ -77,8 +74,7 @@ export function pointInPolygon(pt: [number, number], ring: [number, number][]): 
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i]
     const [xj, yj] = ring[j]
-    const intersect =
-      yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi
     if (intersect) inside = !inside
   }
   return inside
@@ -94,16 +90,11 @@ export function pointInPolygon(pt: [number, number], ring: [number, number][]): 
  * @param neLat  North-east corner latitude
  * @param neLng  North-east corner longitude
  */
-export function pickMaxZoomForBounds(
-  swLat: number,
-  swLng: number,
-  neLat: number,
-  neLng: number,
-): number {
+export function pickMaxZoomForBounds(swLat: number, swLng: number, neLat: number, neLng: number): number {
   const diagM = haversineM(swLat, swLng, neLat, neLng)
-  if (diagM < 500) return 17      // Walking-route — allow zooming in tighter
-  if (diagM > 50_000) return 14   // Long tour — cap lower so full route fits
-  return 15                       // Mid-range: preserves existing behaviour
+  if (diagM < 500) return 17 // Walking-route — allow zooming in tighter
+  if (diagM > 50_000) return 14 // Long tour — cap lower so full route fits
+  return 15 // Mid-range: preserves existing behaviour
 }
 
 /** Centroid of a point array */

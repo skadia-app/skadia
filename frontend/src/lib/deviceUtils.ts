@@ -11,25 +11,19 @@ export function deviceLabel(device?: string | null, source?: string | null, form
 
 export function connectionTypeLabel(sourceType?: string | null): string | null {
   switch (sourceType) {
-    case 'antplus': return 'ANT+'
-    case 'bluetooth': return 'Bluetooth LE'
-    default: return null  // no badge for recorders or unknown values
+    case 'antplus':
+      return 'ANT+'
+    case 'bluetooth':
+      return 'Bluetooth LE'
+    default:
+      return null // no badge for recorders or unknown values
   }
 }
 
-const knownBatteryStatuses = new Set([
-  'new',
-  'good',
-  'ok',
-  'low',
-  'critical',
-  'charging',
-])
+const knownBatteryStatuses = new Set(['new', 'good', 'ok', 'low', 'critical', 'charging'])
 
 export function batteryStatusLabel(status: string, t: TFunction): string {
-  return knownBatteryStatuses.has(status)
-    ? t(`activityTables.sensors.batteryStatuses.${status}`)
-    : status
+  return knownBatteryStatuses.has(status) ? t(`activityTables.sensors.batteryStatuses.${status}`) : status
 }
 
 const knownDeviceTypes = new Set([
@@ -66,9 +60,7 @@ const knownDeviceTypes = new Set([
 
 export function deviceTypeBadgeLabel(type: string, t?: TFunction): string {
   if (!t) return 'Unknown'
-  return knownDeviceTypes.has(type)
-    ? t(`devicePages.deviceTypes.${type}`)
-    : t('devicePages.deviceTypes.unknown')
+  return knownDeviceTypes.has(type) ? t(`devicePages.deviceTypes.${type}`) : t('devicePages.deviceTypes.unknown')
 }
 
 /** Filter raw ManufacturerInvalid/GarminProductInvalid strings out of display labels. */

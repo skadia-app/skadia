@@ -18,10 +18,10 @@ function normalizeHex(raw: string): string | null {
   const full = /^#([0-9a-fA-F]{6})$/.test(trimmed)
     ? trimmed
     : /^([0-9a-fA-F]{6})$/.test(trimmed)
-    ? `#${trimmed}`
-    : /^#([0-9a-fA-F]{3})$/.test(trimmed)
-    ? `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`
-    : null
+      ? `#${trimmed}`
+      : /^#([0-9a-fA-F]{3})$/.test(trimmed)
+        ? `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`
+        : null
   return full ? full.toUpperCase() : null
 }
 
@@ -90,8 +90,10 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
     if (!open) return
     function handle(e: MouseEvent) {
       if (
-        popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
-        swatchRef.current && !swatchRef.current.contains(e.target as Node)
+        popoverRef.current &&
+        !popoverRef.current.contains(e.target as Node) &&
+        swatchRef.current &&
+        !swatchRef.current.contains(e.target as Node)
       ) {
         setOpen(false)
         if (confirmMode) onCancel?.()
@@ -170,113 +172,152 @@ function ColorPicker({ value, onChange, onConfirm, onCancel, className }: ColorP
         title={value}
       />
 
-      {open && createPortal(
-        <div
-          ref={popoverRef}
-          style={{ position: 'fixed', top: popoverPos.top, left: popoverPos.left, zIndex: 9999 }}
-          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-xl p-2 space-y-2"
-        >
-          {/* Saturation / Value gradient */}
+      {open &&
+        createPortal(
           <div
-            ref={gradientRef}
-            style={{ width: GW, height: GH, background: hueColor, position: 'relative', borderRadius: 4, cursor: 'crosshair', userSelect: 'none' }}
-            onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); handleGradientPointer(e) }}
-            onPointerMove={handleGradientPointer}
+            ref={popoverRef}
+            style={{ position: 'fixed', top: popoverPos.top, left: popoverPos.left, zIndex: 9999 }}
+            className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-xl p-2 space-y-2"
           >
-            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to right, #fff, transparent)', borderRadius: 4 }} />
-            <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(to bottom, transparent, #000)', borderRadius: 4 }} />
-            {/* Crosshair cursor */}
-            <div style={{
-              position: 'absolute',
-              left: `${s * 100}%`,
-              top: `${(1 - v) * 100}%`,
-              width: 12, height: 12,
-              borderRadius: '50%',
-              border: '2px solid #fff',
-              boxShadow: '0 0 0 1px rgba(0,0,0,0.4)',
-              transform: 'translate(-50%,-50%)',
-              pointerEvents: 'none',
-            }} />
-          </div>
-
-          {/* Hue slider */}
-          <div
-            ref={hueRef}
-            style={{
-              width: GW, height: 12, borderRadius: 6,
-              background: 'linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)',
-              position: 'relative', cursor: 'pointer', userSelect: 'none',
-            }}
-            onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); handleHuePointer(e) }}
-            onPointerMove={handleHuePointer}
-          >
-            <div style={{
-              position: 'absolute',
-              left: `${(h / 360) * 100}%`,
-              top: '50%',
-              width: 14, height: 14,
-              borderRadius: '50%',
-              border: '2px solid #fff',
-              boxShadow: '0 0 0 1px rgba(0,0,0,0.4)',
-              background: hueColor,
-              transform: 'translate(-50%,-50%)',
-              pointerEvents: 'none',
-            }} />
-          </div>
-
-          {/* Hex input */}
-          <input
-            type="text"
-            value={textValue}
-            onChange={handleTextChange}
-            onBlur={handleTextBlur}
-            onKeyDown={e => {
-              if (e.key === 'Enter') {
-                handleTextBlur()
-                if (confirmMode) {
-                  onConfirm?.(normalizeHex(textValue) ?? value)
-                }
-                setOpen(false)
-              }
-              if (e.key === 'Escape') {
-                setOpen(false)
-                if (confirmMode) onCancel?.()
-              }
-            }}
-            maxLength={7}
-            spellCheck={false}
-            className="w-full px-2 py-1 text-xs font-mono rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 outline-none focus:border-accent-400 dark:focus:border-accent-DEFAULT uppercase"
-            placeholder="#RRGGBB"
-          />
-
-          {/* Confirm mode: save/cancel buttons */}
-          {confirmMode && (
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onConfirm?.(normalizeHex(textValue) ?? hsvToHex(h, s, v))
-                  setOpen(false)
+            {/* Saturation / Value gradient */}
+            <div
+              ref={gradientRef}
+              style={{
+                width: GW,
+                height: GH,
+                background: hueColor,
+                position: 'relative',
+                borderRadius: 4,
+                cursor: 'crosshair',
+                userSelect: 'none',
+              }}
+              onPointerDown={e => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                handleGradientPointer(e)
+              }}
+              onPointerMove={handleGradientPointer}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'linear-gradient(to right, #fff, transparent)',
+                  borderRadius: 4,
                 }}
-                className="flex-1 py-1 text-xs rounded bg-[color:var(--color-accent-DEFAULT,#F97316)] text-white font-medium hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                {t('common.save')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false)
-                  onCancel?.()
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'linear-gradient(to bottom, transparent, #000)',
+                  borderRadius: 4,
                 }}
-                className="flex-1 py-1 text-xs rounded border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-              >
-                {t('common.cancel')}
-              </button>
+              />
+              {/* Crosshair cursor */}
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${s * 100}%`,
+                  top: `${(1 - v) * 100}%`,
+                  width: 12,
+                  height: 12,
+                  borderRadius: '50%',
+                  border: '2px solid #fff',
+                  boxShadow: '0 0 0 1px rgba(0,0,0,0.4)',
+                  transform: 'translate(-50%,-50%)',
+                  pointerEvents: 'none',
+                }}
+              />
             </div>
-          )}
-        </div>,
-        document.body,
-      )}
+
+            {/* Hue slider */}
+            <div
+              ref={hueRef}
+              style={{
+                width: GW,
+                height: 12,
+                borderRadius: 6,
+                background: 'linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)',
+                position: 'relative',
+                cursor: 'pointer',
+                userSelect: 'none',
+              }}
+              onPointerDown={e => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                handleHuePointer(e)
+              }}
+              onPointerMove={handleHuePointer}
+            >
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${(h / 360) * 100}%`,
+                  top: '50%',
+                  width: 14,
+                  height: 14,
+                  borderRadius: '50%',
+                  border: '2px solid #fff',
+                  boxShadow: '0 0 0 1px rgba(0,0,0,0.4)',
+                  background: hueColor,
+                  transform: 'translate(-50%,-50%)',
+                  pointerEvents: 'none',
+                }}
+              />
+            </div>
+
+            {/* Hex input */}
+            <input
+              type="text"
+              value={textValue}
+              onChange={handleTextChange}
+              onBlur={handleTextBlur}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  handleTextBlur()
+                  if (confirmMode) {
+                    onConfirm?.(normalizeHex(textValue) ?? value)
+                  }
+                  setOpen(false)
+                }
+                if (e.key === 'Escape') {
+                  setOpen(false)
+                  if (confirmMode) onCancel?.()
+                }
+              }}
+              maxLength={7}
+              spellCheck={false}
+              className="w-full px-2 py-1 text-xs font-mono rounded border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-200 outline-none focus:border-accent-400 dark:focus:border-accent-DEFAULT uppercase"
+              placeholder="#RRGGBB"
+            />
+
+            {/* Confirm mode: save/cancel buttons */}
+            {confirmMode && (
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onConfirm?.(normalizeHex(textValue) ?? hsvToHex(h, s, v))
+                    setOpen(false)
+                  }}
+                  className="flex-1 py-1 text-xs rounded bg-[color:var(--color-accent-DEFAULT,#F97316)] text-white font-medium hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  {t('common.save')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false)
+                    onCancel?.()
+                  }}
+                  className="flex-1 py-1 text-xs rounded border border-neutral-300 dark:border-neutral-600 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                >
+                  {t('common.cancel')}
+                </button>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

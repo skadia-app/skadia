@@ -12,10 +12,10 @@ import type { CoordRange } from '@/api/routes'
 
 describe('aggregateScaleLevels', () => {
   const coords: number[][] = [
-    [0, 0],    // idx 0
-    [0, 1],    // idx 1  — ~111 km from idx 0
-    [0, 2],    // idx 2  — ~111 km from idx 1
-    [0, 3],    // idx 3  — ~111 km from idx 2
+    [0, 0], // idx 0
+    [0, 1], // idx 1  — ~111 km from idx 0
+    [0, 2], // idx 2  — ~111 km from idx 1
+    [0, 3], // idx 3  — ~111 km from idx 2
   ]
 
   it('returns empty breakdown for undefined ranges', () => {
@@ -87,7 +87,7 @@ describe('aggregateScaleLevels (vf)', () => {
     const coords = Array.from({ length: 10 }, (_, i) => [i * 0.001, 0]) as [number, number][]
     const got = aggregateScaleLevels(ranges, coords, 'vf')
     expect(got.maxLevel).toBe('K3')
-    expect(got.breakdown.map((b) => b.level)).toEqual(['K1', 'K3'])
+    expect(got.breakdown.map(b => b.level)).toEqual(['K1', 'K3'])
   })
 
   it('returns null maxLevel for empty VF ranges', () => {

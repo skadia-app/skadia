@@ -78,9 +78,7 @@ function buildProfileFromCoordZ(coords: number[][]): RouteElevationPoint[] {
  *
  * Returns a Map keyed by segKey(seg) with updated segments.
  */
-async function fillSegmentsViaConcatHop(
-  segs: RouteSegment[],
-): Promise<Map<string, RouteSegment>> {
+async function fillSegmentsViaConcatHop(segs: RouteSegment[]): Promise<Map<string, RouteSegment>> {
   const allCoords: number[][] = []
   const segVertexRanges: { key: string; seg: RouteSegment; start: number; end: number }[] = []
 
@@ -177,9 +175,7 @@ function tryFillSegmentFromLocalSources(
       // Without this, IsT0FormCompliant rejects the profile and the route stays
       // at version=0 indefinitely → silent migration loop.
       const profile: RouteElevationPoint[] =
-        converted[0].dist_m > 0
-          ? [{ dist_m: 0, ele_m: converted[0].ele_m }, ...converted]
-          : converted
+        converted[0].dist_m > 0 ? [{ dist_m: 0, ele_m: converted[0].ele_m }, ...converted] : converted
       return { ...seg, elevation_profile: profile }
     }
   }
@@ -199,9 +195,7 @@ function tryFillSegmentFromLocalSources(
  * every tab-switch for the same route.
  */
 export async function migrateRoute(route: PlannedRoute): Promise<RouteSegment[]> {
-  const segsNeedingFill = route.segments.filter(
-    s => !s.elevation_profile || s.elevation_profile.length === 0,
-  )
+  const segsNeedingFill = route.segments.filter(s => !s.elevation_profile || s.elevation_profile.length === 0)
 
   if (segsNeedingFill.length === 0) return route.segments
 

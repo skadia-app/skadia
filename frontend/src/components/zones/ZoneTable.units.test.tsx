@@ -59,8 +59,22 @@ describe('ZoneTable unit preferences', () => {
   it('keeps heart-rate and power units fixed instead of converting them', () => {
     render(
       <>
-        <ZoneTable rows={[{ name: 'Z1', high: 140 }, { name: 'Z2', high: 9999 }]} onChange={vi.fn()} unit="bpm" />
-        <ZoneTable rows={[{ name: 'Z1', high: 250 }, { name: 'Z2', high: 9999 }]} onChange={vi.fn()} unit="W" />
+        <ZoneTable
+          rows={[
+            { name: 'Z1', high: 140 },
+            { name: 'Z2', high: 9999 },
+          ]}
+          onChange={vi.fn()}
+          unit="bpm"
+        />
+        <ZoneTable
+          rows={[
+            { name: 'Z1', high: 250 },
+            { name: 'Z2', high: 9999 },
+          ]}
+          onChange={vi.fn()}
+          unit="W"
+        />
       </>,
     )
 

@@ -21,9 +21,7 @@ describe('RecursiveSubfieldRenderer', () => {
   })
 
   it('TestRendersSimpleStringSubfield', () => {
-    const subfields: Attribute[] = [
-      { key: 'kartusche', labelDe: 'Kartusche', valueType: 'string' },
-    ]
+    const subfields: Attribute[] = [{ key: 'kartusche', labelDe: 'Kartusche', valueType: 'string' }]
     render(
       <RecursiveSubfieldRenderer
         subfields={subfields}
@@ -38,9 +36,7 @@ describe('RecursiveSubfieldRenderer', () => {
   })
 
   it('TestRendersNumberSubfield', () => {
-    const subfields: Attribute[] = [
-      { key: 'lsc', labelDe: 'LSC (Clicks)', valueType: 'number' },
-    ]
+    const subfields: Attribute[] = [{ key: 'lsc', labelDe: 'LSC (Clicks)', valueType: 'number' }]
     render(
       <RecursiveSubfieldRenderer
         subfields={subfields}
@@ -55,9 +51,7 @@ describe('RecursiveSubfieldRenderer', () => {
   })
 
   it('TestRendersBooleanSubfieldAsCheckbox', () => {
-    const subfields: Attribute[] = [
-      { key: 'lockout', labelDe: 'Lockout', valueType: 'boolean' },
-    ]
+    const subfields: Attribute[] = [{ key: 'lockout', labelDe: 'Lockout', valueType: 'boolean' }]
     render(
       <RecursiveSubfieldRenderer
         subfields={subfields}
@@ -78,9 +72,7 @@ describe('RecursiveSubfieldRenderer', () => {
         key: 'chassis',
         labelDe: 'Chassis',
         valueType: 'geometry',
-        subfields: [
-          { key: 'material', labelDe: 'Material', valueType: 'string' },
-        ],
+        subfields: [{ key: 'material', labelDe: 'Material', valueType: 'string' }],
       },
     ]
     render(
@@ -107,7 +99,12 @@ describe('RecursiveSubfieldRenderer', () => {
         labels: { de: 'Fahrwerk', en: 'Chassis' },
         valueType: 'geometry',
         subfields: [
-          { key: 'material', labelDe: 'Material', labels: { de: 'Material', en: 'Frame material' }, valueType: 'string' },
+          {
+            key: 'material',
+            labelDe: 'Material',
+            labels: { de: 'Material', en: 'Frame material' },
+            valueType: 'string',
+          },
         ],
       },
     ]
@@ -198,9 +195,7 @@ describe('RecursiveSubfieldRenderer', () => {
 
   it('TestFiresOnChangeForLeafInput', () => {
     const onChange = vi.fn()
-    const subfields: Attribute[] = [
-      { key: 'kartusche', labelDe: 'Kartusche', valueType: 'string' },
-    ]
+    const subfields: Attribute[] = [{ key: 'kartusche', labelDe: 'Kartusche', valueType: 'string' }]
     render(
       <RecursiveSubfieldRenderer
         subfields={subfields}
@@ -217,9 +212,7 @@ describe('RecursiveSubfieldRenderer', () => {
 
   it('TestDepthGuardPreventsInfiniteRecursion', () => {
     // Depth 6 should render nothing
-    const subfields: Attribute[] = [
-      { key: 'deep', labelDe: 'Deep', valueType: 'string' },
-    ]
+    const subfields: Attribute[] = [{ key: 'deep', labelDe: 'Deep', valueType: 'string' }]
     const { container } = render(
       <RecursiveSubfieldRenderer
         subfields={subfields}
@@ -284,9 +277,7 @@ describe('RecursiveSubfieldRenderer', () => {
   })
 
   it('TestSubfieldWithoutVisibleWhenAlwaysShows — no evalCtx condition means always visible', () => {
-    const subfields: Attribute[] = [
-      { key: 'name_field', labelDe: 'Name', valueType: 'string' },
-    ]
+    const subfields: Attribute[] = [{ key: 'name_field', labelDe: 'Name', valueType: 'string' }]
     const evalCtx: EvalContext = { self: {}, gear: { bauart_typ: 'Fully' } }
     render(
       <RecursiveSubfieldRenderer

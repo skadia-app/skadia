@@ -19,7 +19,11 @@ vi.mock('echarts/core', () => ({
     off: vi.fn(),
     dispatchAction: vi.fn(),
   })),
-  graphic: { LinearGradient: class { constructor() {} } },
+  graphic: {
+    LinearGradient: class {
+      constructor() {}
+    },
+  },
 }))
 vi.mock('echarts/charts', () => ({ LineChart: {}, BarChart: {} }))
 vi.mock('echarts/components', () => ({

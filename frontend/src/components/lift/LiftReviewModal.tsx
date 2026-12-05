@@ -9,10 +9,7 @@ import { fetchActivityStreams } from '@/api/activities'
 import { useToast } from '@/lib/toast'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { Activity, LiftCandidate, StreamPoint } from '@/api/types'
-import LiftInspectorMap, {
-  splitTrackAtGaps,
-  getConfidenceKey,
-} from './LiftInspectorMap'
+import LiftInspectorMap, { splitTrackAtGaps, getConfidenceKey } from './LiftInspectorMap'
 import LiftHelpModal from './LiftHelpModal'
 import { liftDisplayLabel } from './liftLabel'
 import LiftDetectionHeader from './LiftDetectionHeader'
@@ -50,9 +47,7 @@ export function nextLiftJobPhase(phase: JobPhase, liftJobRunning: boolean | unde
 function useIsDesktop(): boolean {
   // Guard against SSR / environments without window (e.g. test runners using jsdom
   // with a narrow viewport) — default false so mobile layout is the safe fallback.
-  const [isDesktop, setIsDesktop] = useState(
-    () => typeof window !== 'undefined' ? window.innerWidth >= 1024 : false,
-  )
+  const [isDesktop, setIsDesktop] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : false))
   useEffect(() => {
     if (typeof window === 'undefined') return
     const mq = window.matchMedia('(min-width: 1024px)')
@@ -73,10 +68,10 @@ function sourceConfidenceBadge(c: LiftCandidate, t: (key: string) => string) {
 
   const styleMap: Record<typeof key, { bg: string; text: string; dot: string; border?: string }> = {
     rejected: { bg: '#fef2f2', text: '#dc2626', dot: '#ef4444', border: '1px dashed #ef4444' },
-    osm:      { bg: '#eff6ff', text: '#1d4ed8', dot: '#3b82f6' },
-    high:     { bg: '#f0fdf4', text: '#15803d', dot: '#22c55e' },
-    bidir:    { bg: '#f5f3ff', text: '#7c3aed', dot: '#8b5cf6' },
-    medium:   { bg: '#fff7ed', text: '#c2410c', dot: '#f97316' },
+    osm: { bg: '#eff6ff', text: '#1d4ed8', dot: '#3b82f6' },
+    high: { bg: '#f0fdf4', text: '#15803d', dot: '#22c55e' },
+    bidir: { bg: '#f5f3ff', text: '#7c3aed', dot: '#8b5cf6' },
+    medium: { bg: '#fff7ed', text: '#c2410c', dot: '#f97316' },
   }
   const meta = styleMap[key]
 
@@ -86,7 +81,10 @@ function sourceConfidenceBadge(c: LiftCandidate, t: (key: string) => string) {
       style={{ backgroundColor: meta.bg, color: meta.text, border: meta.border }}
       title={description}
     >
-      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: meta.dot, display: 'inline-block' }} />
+      <span
+        aria-hidden="true"
+        style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: meta.dot, display: 'inline-block' }}
+      />
       {label}
     </span>
   )
@@ -110,12 +108,18 @@ function apiErrorStatus(err: unknown): number | undefined {
 function apiErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     const detail = err.json?.detail ?? err.json?.message
-    return typeof detail === 'string' ? detail : (err.body || err.message)
+    return typeof detail === 'string' ? detail : err.body || err.message
   }
   return err instanceof Error ? err.message : ''
 }
 
-export default function LiftReviewModal({ open, onClose, activity, candidates, osmSnapAvailable = true }: LiftReviewModalProps) {
+export default function LiftReviewModal({
+  open,
+  onClose,
+  activity,
+  candidates,
+  osmSnapAvailable = true,
+}: LiftReviewModalProps) {
   const { t } = useTranslation()
   const { formatDistanceCompact, formatElevation } = useUnitFormatters()
   const activityId = activity.id
@@ -146,7 +150,7 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
     queryKey: ['lift-recompute-poll', activityId],
     queryFn: async () => {
       const res = await apiFetch(`/api/v1/jobs/active`)
-      const body = await res.json() as { jobs: Array<{ job_type: string; entity_id?: string; status: string }> }
+      const body = (await res.json()) as { jobs: Array<{ job_type: string; entity_id?: string; status: string }> }
       return body.jobs.some(
         j => j.job_type === 'lift_recompute' && j.entity_id === activityId && j.status === 'running',
       )
@@ -277,18 +281,23 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
 
   const confirmMutation = useMutation({
     mutationFn: (cid: string) =>
-      throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/confirm`, { method: 'POST' })),
+      throwOnApiResponse(
+        apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/confirm`, { method: 'POST' }),
+      ),
     onSuccess: () => invalidateAfterBulk(),
   })
 
   const unconfirmMutation = useMutation({
     mutationFn: (cid: string) =>
-      throwOnApiResponse(apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/unconfirm`, { method: 'PATCH' })),
+      throwOnApiResponse(
+        apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${cid}/unconfirm`, { method: 'PATCH' }),
+      ),
     onSuccess: () => invalidateAfterBulk(),
     onError: (err: unknown) => {
-      const msg = apiErrorCode(err) === 'ALREADY_REJECTED'
-        ? t('lift.review.toasts.alreadyRejected')
-        : (apiErrorMessage(err) || t('common.viewLoadError'))
+      const msg =
+        apiErrorCode(err) === 'ALREADY_REJECTED'
+          ? t('lift.review.toasts.alreadyRejected')
+          : apiErrorMessage(err) || t('common.viewLoadError')
       addToast({ type: 'error', title: msg })
       // Re-fetch so the modal reflects the actual server-side state.
       invalidateAfterBulk()
@@ -348,7 +357,11 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
   const toggleMultiSelect = (id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev)
-      if (next.has(id)) { next.delete(id) } else { next.add(id) }
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
       return next
     })
   }
@@ -363,9 +376,7 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
   })
 
   const handleBulkConfirm = async () => {
-    const results = await Promise.allSettled(
-      bulkConfirmIds.map(id => confirmMutation.mutateAsync(id)),
-    )
+    const results = await Promise.allSettled(bulkConfirmIds.map(id => confirmMutation.mutateAsync(id)))
     const failed = results.filter(r => r.status === 'rejected').length
     const succeeded = results.length - failed
     if (failed === 0) {
@@ -389,9 +400,7 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
   }
 
   const handleBulkReject = async () => {
-    const results = await Promise.allSettled(
-      bulkRejectIds.map(id => rejectMutation.mutateAsync(id)),
-    )
+    const results = await Promise.allSettled(bulkRejectIds.map(id => rejectMutation.mutateAsync(id)))
     const failed = results.filter(r => r.status === 'rejected').length
     const succeeded = results.length - failed
     if (failed === 0) {
@@ -427,9 +436,7 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
         <div className="space-y-5">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                {compactTitle}
-              </h2>
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{compactTitle}</h2>
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
                 {t('lift.review.compactDescription')}
               </p>
@@ -450,11 +457,15 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
             </div>
             <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-950/50">
               <dt className="text-xs text-neutral-500 dark:text-neutral-500">{t('lift.review.ascent')}</dt>
-              <dd className="mt-0.5 font-medium text-neutral-900 dark:text-neutral-100">+{formatElevation(totalAscent)}</dd>
+              <dd className="mt-0.5 font-medium text-neutral-900 dark:text-neutral-100">
+                +{formatElevation(totalAscent)}
+              </dd>
             </div>
             <div className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-800 dark:bg-neutral-950/50">
               <dt className="text-xs text-neutral-500 dark:text-neutral-500">{t('lift.review.descent')}</dt>
-              <dd className="mt-0.5 font-medium text-neutral-900 dark:text-neutral-100">{formatElevation(totalDescent)}</dd>
+              <dd className="mt-0.5 font-medium text-neutral-900 dark:text-neutral-100">
+                {formatElevation(totalDescent)}
+              </dd>
             </div>
           </dl>
 
@@ -523,32 +534,33 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
                   <input
                     type="checkbox"
                     checked={selectedIds.has(c.id)}
-                    onChange={e => { e.stopPropagation(); toggleMultiSelect(c.id) }}
+                    onChange={e => {
+                      e.stopPropagation()
+                      toggleMultiSelect(c.id)
+                    }}
                     onClick={e => e.stopPropagation()}
                     aria-label={t('lift.review.selectLift', { index: idx + 1 })}
                     className="mt-0.5 rounded border-neutral-300 dark:border-neutral-600 cursor-pointer"
                   />
                 )}
                 <div className="flex-1 min-w-0 flex items-baseline gap-1.5 flex-wrap">
-                  <span className="font-medium text-neutral-700 dark:text-neutral-300 shrink-0">
-                    {idLabel}
-                  </span>
+                  <span className="font-medium text-neutral-700 dark:text-neutral-300 shrink-0">{idLabel}</span>
                   {label.name && (
                     <>
-                      <span className="text-neutral-400 dark:text-neutral-600" aria-hidden="true">·</span>
-                      <span className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                        {label.name}
+                      <span className="text-neutral-400 dark:text-neutral-600" aria-hidden="true">
+                        ·
                       </span>
+                      <span className="font-medium text-neutral-900 dark:text-neutral-100 truncate">{label.name}</span>
                     </>
                   )}
                   {label.type && (
                     <>
                       {label.name && (
-                        <span className="text-neutral-400 dark:text-neutral-600" aria-hidden="true">·</span>
+                        <span className="text-neutral-400 dark:text-neutral-600" aria-hidden="true">
+                          ·
+                        </span>
                       )}
-                      <span className="text-neutral-500 dark:text-neutral-400 truncate">
-                        {label.type}
-                      </span>
+                      <span className="text-neutral-500 dark:text-neutral-400 truncate">{label.type}</span>
                     </>
                   )}
                 </div>
@@ -604,9 +616,11 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
               <div className="mt-0.5 flex items-center gap-2 text-xs flex-wrap">
                 {sourceConfidenceBadge(c, t)}
                 {!c.rejected_by_user && (
-                  <span className={`shrink-0 ${
-                    c.confirmed ? 'text-green-600 dark:text-green-400' : 'text-neutral-400 dark:text-neutral-500'
-                  }`}>
+                  <span
+                    className={`shrink-0 ${
+                      c.confirmed ? 'text-green-600 dark:text-green-400' : 'text-neutral-400 dark:text-neutral-500'
+                    }`}
+                  >
                     · {c.confirmed ? t('lift.review.status.confirmed') : t('lift.review.status.open')}
                   </span>
                 )}
@@ -661,9 +675,10 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
               if (multiSelectMode) setSelectedIds(new Set())
             }}
             className={`w-full cursor-pointer rounded-lg border px-3 py-2 text-sm font-medium transition-colors
-              ${multiSelectMode
-                ? 'bg-neutral-200 dark:bg-neutral-700 border-neutral-400 dark:border-neutral-500 text-neutral-800 dark:text-neutral-200'
-                : 'border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+              ${
+                multiSelectMode
+                  ? 'bg-neutral-200 dark:bg-neutral-700 border-neutral-400 dark:border-neutral-500 text-neutral-800 dark:text-neutral-200'
+                  : 'border-neutral-300 dark:border-neutral-600 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
               }`}
           >
             {multiSelectMode ? t('lift.review.actions.endMultiSelect') : t('lift.review.actions.multiSelect')}
@@ -716,9 +731,7 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
         <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
           {t('lift.review.recalculate.title')}
         </h3>
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          {t('lift.review.recalculate.message')}
-        </p>
+        <p className="text-sm text-neutral-600 dark:text-neutral-400">{t('lift.review.recalculate.message')}</p>
         <div className="flex gap-2 justify-end">
           <button
             onClick={() => setShowRecalcConfirm(false)}
@@ -747,85 +760,162 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
 
   return (
     <>
-    <ModalShell onClose={handleClose} maxWidth="!max-w-[95vw] w-[95vw]">
-      <div className="relative flex flex-col" style={{ height: 'calc(90dvh - 48px)', minHeight: '480px' }}>
-        {recalcDialog}
+      <ModalShell onClose={handleClose} maxWidth="!max-w-[95vw] w-[95vw]">
+        <div className="relative flex flex-col" style={{ height: 'calc(90dvh - 48px)', minHeight: '480px' }}>
+          {recalcDialog}
 
-        {/* Header — HelpCircle (Position 3) opens LiftHelpModal */}
-        <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-              {t('lift.review.title')}
-            </h2>
+          {/* Header — HelpCircle (Position 3) opens LiftHelpModal */}
+          <div className="flex items-center justify-between gap-3 mb-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('lift.review.title')}</h2>
+              <button
+                onClick={() => setHelpOpen(true)}
+                aria-label={t('lift.review.openHelp')}
+                className="text-neutral-400 dark:text-neutral-500 hover:text-accent-DEFAULT dark:hover:text-accent-DEFAULT cursor-pointer transition-colors"
+              >
+                <HelpCircle className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
             <button
-              onClick={() => setHelpOpen(true)}
-              aria-label={t('lift.review.openHelp')}
-              className="text-neutral-400 dark:text-neutral-500 hover:text-accent-DEFAULT dark:hover:text-accent-DEFAULT cursor-pointer transition-colors"
+              onClick={handleClose}
+              aria-label={t('common.close')}
+              className="cursor-pointer rounded-md p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
             >
-              <HelpCircle className="w-5 h-5" aria-hidden="true" />
+              <XIcon className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <button
-            onClick={handleClose}
-            aria-label={t('common.close')}
-            className="cursor-pointer rounded-md p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-          >
-            <XIcon className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
 
-        {isDesktop ? (
-          // Desktop: Fix 3 — 70/30 split map/list (map gets more, list narrower).
-          <>
-            <div className="flex flex-1 gap-3 min-h-0">
-              {/* Map — gets the lion's share. min-h-0 so flex doesn't refuse to
+          {isDesktop ? (
+            // Desktop: Fix 3 — 70/30 split map/list (map gets more, list narrower).
+            <>
+              <div className="flex flex-1 gap-3 min-h-0">
+                {/* Map — gets the lion's share. min-h-0 so flex doesn't refuse to
                   shrink, h-full propagates the column height to the map container. */}
-              <div className="relative flex-[8] min-h-0 h-full">
-                {/* Pause-gap banner — informative two-line note centred above
+                <div className="relative flex-[8] min-h-0 h-full">
+                  {/* Pause-gap banner — informative two-line note centred above
                     the map. max-w keeps it from overlapping the legend
                     (top-left) or the layer-picker / heatmap card (top-right).
                     z-20 keeps it above the map's z-10 legend/controls. */}
-                {pauseGapCount > 0 && (
-                  <div
-                    className="absolute top-2 left-1/2 -translate-x-1/2 z-20 max-w-xl w-[min(38rem,calc(100%-18rem))] rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/95 dark:bg-amber-900/90 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 shadow-md"
-                    role="note"
+                  {pauseGapCount > 0 && (
+                    <div
+                      className="absolute top-2 left-1/2 -translate-x-1/2 z-20 max-w-xl w-[min(38rem,calc(100%-18rem))] rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/95 dark:bg-amber-900/90 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 shadow-md"
+                      role="note"
+                      data-testid="pause-gap-banner"
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className="shrink-0 text-base leading-none mt-0.5" aria-hidden="true">
+                          ⚠
+                        </span>
+                        <div className="flex-1 space-y-1 leading-snug">
+                          <p>
+                            <span className="font-semibold">
+                              {t('lift.review.pauseGapBanner.title', {
+                                count: pauseGapCount,
+                                seconds: PAUSE_GAP_THRESHOLD_S,
+                              })}
+                            </span>
+                          </p>
+                          <p>
+                            {t('lift.review.pauseGapBanner.messagePrefix')}{' '}
+                            <span className="font-semibold">{t('lift.review.pauseGapBanner.not')}</span>{' '}
+                            {t('lift.review.pauseGapBanner.messageSuffix')}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHelpOpen(true)}
+                          aria-label={t('lift.review.openHelp')}
+                          className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-100 cursor-pointer transition-colors"
+                        >
+                          <HelpCircle className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {mapPanel}
+                </div>
+                {/* List — narrower (≈22%); the panel owns its own scrolling and footer. */}
+                <div className="flex-[2.5] min-h-0 border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">
+                  {listPanel}
+                </div>
+              </div>
+              {/* Footer */}
+              <div className="mt-3 shrink-0 flex gap-3">
+                <div className="flex-[8] min-w-0 flex items-center gap-2">
+                  <LiftDetectionHeader
+                    activityId={activityId}
+                    jobRunning={jobRunning}
+                    onJobStarted={() => setJobPhase('starting')}
+                    compact
+                    osmSnapAvailable={osmSnapAvailable}
+                  />
+                  <button
+                    onClick={() => setMode('compact')}
+                    className="ml-auto cursor-pointer whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
+                  >
+                    {t('lift.review.actions.backToOverview')}
+                  </button>
+                </div>
+                <div className="flex-[2.5] min-w-0 flex items-center justify-end">{bulkFooter}</div>
+              </div>
+            </>
+          ) : (
+            // Mobile: tab layout — Header / Tabs / Content / Footer
+            <>
+              {/* Tab bar */}
+              <div className="flex shrink-0 border-b border-neutral-200 dark:border-neutral-700 mb-2">
+                {(['list', 'map'] as const).map(tab => (
+                  <button
+                    key={tab}
+                    onClick={() => setMobileTab(tab)}
+                    className={`flex-1 py-2 text-sm font-medium cursor-pointer transition-colors border-b-2 -mb-px
+                    ${
+                      mobileTab === tab
+                        ? 'border-accent-DEFAULT text-accent-DEFAULT'
+                        : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
+                    }`}
+                  >
+                    {tab === 'list' ? t('lift.review.tabs.list') : t('lift.review.tabs.map')}
+                  </button>
+                ))}
+              </div>
+              {/* Active tab content — banner shown above map on mobile when map tab is active */}
+              <div className="flex flex-col flex-1 min-h-0 gap-2">
+                {mobileTab === 'map' && pauseGapCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setHelpOpen(true)}
+                    className="animate-fade-in shrink-0 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 text-left flex items-center gap-2 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer transition-colors"
+                    aria-label={t('lift.review.pauseGapBanner.openHelp')}
                     data-testid="pause-gap-banner"
                   >
-                    <div className="flex items-start gap-2">
-                      <span className="shrink-0 text-base leading-none mt-0.5" aria-hidden="true">⚠</span>
-                      <div className="flex-1 space-y-1 leading-snug">
-                        <p>
-                          <span className="font-semibold">
-                            {t('lift.review.pauseGapBanner.title', { count: pauseGapCount, seconds: PAUSE_GAP_THRESHOLD_S })}
-                          </span>
-                        </p>
-                        <p>
-                          {t('lift.review.pauseGapBanner.messagePrefix')}{' '}
-                          <span className="font-semibold">{t('lift.review.pauseGapBanner.not')}</span>{' '}
-                          {t('lift.review.pauseGapBanner.messageSuffix')}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setHelpOpen(true)}
-                        aria-label={t('lift.review.openHelp')}
-                        className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-100 cursor-pointer transition-colors"
-                      >
-                        <HelpCircle className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
+                    <span className="shrink-0 text-base leading-none" aria-hidden="true">
+                      ⚠
+                    </span>
+                    <span className="flex-1 leading-tight">
+                      <span className="font-semibold">
+                        {t('lift.review.pauseGapBanner.shortTitle', {
+                          count: pauseGapCount,
+                          seconds: PAUSE_GAP_THRESHOLD_S,
+                        })}
+                      </span>{' '}
+                      <span className="opacity-90">{t('lift.review.pauseGapBanner.shortMessage')}</span>
+                    </span>
+                    <HelpCircle className="w-4 h-4 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
                 )}
-                {mapPanel}
+                <div className="flex-1 min-h-0">
+                  {mobileTab === 'list' ? (
+                    <div className="h-full border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">
+                      {listPanel}
+                    </div>
+                  ) : (
+                    mapPanel
+                  )}
+                </div>
               </div>
-              {/* List — narrower (≈22%); the panel owns its own scrolling and footer. */}
-              <div className="flex-[2.5] min-h-0 border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">
-                {listPanel}
-              </div>
-            </div>
-            {/* Footer */}
-            <div className="mt-3 shrink-0 flex gap-3">
-              <div className="flex-[8] min-w-0 flex items-center gap-2">
+              {/* Sticky footer */}
+              <div className="mt-3 shrink-0 flex flex-wrap items-center gap-2">
                 <LiftDetectionHeader
                   activityId={activityId}
                   jobRunning={jobRunning}
@@ -833,85 +923,18 @@ export default function LiftReviewModal({ open, onClose, activity, candidates, o
                   compact
                   osmSnapAvailable={osmSnapAvailable}
                 />
+                {bulkFooter}
                 <button
                   onClick={() => setMode('compact')}
-                  className="ml-auto cursor-pointer whitespace-nowrap text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
+                  className="ml-auto cursor-pointer text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
                 >
                   {t('lift.review.actions.backToOverview')}
                 </button>
               </div>
-              <div className="flex-[2.5] min-w-0 flex items-center justify-end">
-                {bulkFooter}
-              </div>
-            </div>
-          </>
-        ) : (
-          // Mobile: tab layout — Header / Tabs / Content / Footer
-          <>
-            {/* Tab bar */}
-            <div className="flex shrink-0 border-b border-neutral-200 dark:border-neutral-700 mb-2">
-              {(['list', 'map'] as const).map(tab => (
-                <button
-                  key={tab}
-                  onClick={() => setMobileTab(tab)}
-                  className={`flex-1 py-2 text-sm font-medium cursor-pointer transition-colors border-b-2 -mb-px
-                    ${mobileTab === tab
-                      ? 'border-accent-DEFAULT text-accent-DEFAULT'
-                      : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200'
-                    }`}
-                >
-                  {tab === 'list' ? t('lift.review.tabs.list') : t('lift.review.tabs.map')}
-                </button>
-              ))}
-            </div>
-            {/* Active tab content — banner shown above map on mobile when map tab is active */}
-            <div className="flex flex-col flex-1 min-h-0 gap-2">
-              {mobileTab === 'map' && pauseGapCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setHelpOpen(true)}
-                  className="animate-fade-in shrink-0 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 text-left flex items-center gap-2 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer transition-colors"
-                  aria-label={t('lift.review.pauseGapBanner.openHelp')}
-                  data-testid="pause-gap-banner"
-                >
-                  <span className="shrink-0 text-base leading-none" aria-hidden="true">⚠</span>
-                  <span className="flex-1 leading-tight">
-                    <span className="font-semibold">
-                      {t('lift.review.pauseGapBanner.shortTitle', { count: pauseGapCount, seconds: PAUSE_GAP_THRESHOLD_S })}
-                    </span>{' '}
-                    <span className="opacity-90">{t('lift.review.pauseGapBanner.shortMessage')}</span>
-                  </span>
-                  <HelpCircle className="w-4 h-4 shrink-0 opacity-70" aria-hidden="true" />
-                </button>
-              )}
-              <div className="flex-1 min-h-0">
-                {mobileTab === 'list'
-                  ? <div className="h-full border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">{listPanel}</div>
-                  : mapPanel
-                }
-              </div>
-            </div>
-            {/* Sticky footer */}
-            <div className="mt-3 shrink-0 flex flex-wrap items-center gap-2">
-              <LiftDetectionHeader
-                activityId={activityId}
-                jobRunning={jobRunning}
-                onJobStarted={() => setJobPhase('starting')}
-                compact
-                osmSnapAvailable={osmSnapAvailable}
-              />
-              {bulkFooter}
-              <button
-                onClick={() => setMode('compact')}
-                className="ml-auto cursor-pointer text-sm text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 transition-colors"
-              >
-                {t('lift.review.actions.backToOverview')}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </ModalShell>
+            </>
+          )}
+        </div>
+      </ModalShell>
       {/* Phase 11.9 / Fix 6: LiftHelpModal rendered AFTER ModalShell so its z-50
           fixed overlay wins over the review modal's z-50 via DOM order. */}
       <LiftHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />

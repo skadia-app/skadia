@@ -95,7 +95,11 @@ describe('useHoverPopover', () => {
       return (
         <div {...popoverProps}>
           <button {...triggerProps}>Hover me</button>
-          {open && <div {...popoverProps} data-testid="content">Content</div>}
+          {open && (
+            <div {...popoverProps} data-testid="content">
+              Content
+            </div>
+          )}
         </div>
       )
     }

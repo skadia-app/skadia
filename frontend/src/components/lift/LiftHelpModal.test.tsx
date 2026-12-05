@@ -20,9 +20,7 @@ describe('LiftHelpModal', () => {
   })
 
   it('renders nothing when open=false', () => {
-    const { container } = render(
-      <LiftHelpModal open={false} onClose={() => {}} />,
-    )
+    const { container } = render(<LiftHelpModal open={false} onClose={() => {}} />)
     // ModalShell is not rendered — no dialog role in DOM
     expect(container.querySelector('[role="dialog"]')).toBeNull()
   })

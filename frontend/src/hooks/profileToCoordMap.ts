@@ -14,13 +14,11 @@ export type ProfileToCoordMap = number[]
 
 function haversineM(a: [number, number], b: [number, number]): number {
   const R = 6371000
-  const dLat = (b[1] - a[1]) * Math.PI / 180
-  const dLon = (b[0] - a[0]) * Math.PI / 180
+  const dLat = ((b[1] - a[1]) * Math.PI) / 180
+  const dLon = ((b[0] - a[0]) * Math.PI) / 180
   const sinDLat = Math.sin(dLat / 2)
   const sinDLon = Math.sin(dLon / 2)
-  const h =
-    sinDLat * sinDLat +
-    Math.cos(a[1] * Math.PI / 180) * Math.cos(b[1] * Math.PI / 180) * sinDLon * sinDLon
+  const h = sinDLat * sinDLat + Math.cos((a[1] * Math.PI) / 180) * Math.cos((b[1] * Math.PI) / 180) * sinDLon * sinDLon
   return 2 * R * Math.asin(Math.sqrt(h))
 }
 
@@ -43,9 +41,7 @@ function nearestDistanceIndex(cumulative: number[], target: number): number {
 
   const nextIdx = lo
   const prevIdx = lo - 1
-  return Math.abs(target - cumulative[prevIdx]) <= Math.abs(cumulative[nextIdx] - target)
-    ? prevIdx
-    : nextIdx
+  return Math.abs(target - cumulative[prevIdx]) <= Math.abs(cumulative[nextIdx] - target) ? prevIdx : nextIdx
 }
 
 /**
@@ -71,9 +67,7 @@ export function buildProfileToCoordMap(
   // Sort by waypoint order (defensive, mirrors buildCombinedProfileFromSegments).
   const wpOrder = new Map(waypoints.map((wp, i) => [wp.id, i]))
   const sorted = [...segments].sort(
-    (a, b) =>
-      (wpOrder.get(a.from_waypoint) ?? Infinity) -
-      (wpOrder.get(b.from_waypoint) ?? Infinity),
+    (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
   )
 
   const profile: RouteElevationPoint[] = []

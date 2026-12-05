@@ -45,10 +45,10 @@ function DragHandle({ dragging }: { dragging?: boolean }) {
       aria-hidden="true"
     >
       <svg className="w-3 h-4" viewBox="0 0 8 14" fill="currentColor">
-        <circle cx="2" cy="2"  r="1.2" />
-        <circle cx="6" cy="2"  r="1.2" />
-        <circle cx="2" cy="7"  r="1.2" />
-        <circle cx="6" cy="7"  r="1.2" />
+        <circle cx="2" cy="2" r="1.2" />
+        <circle cx="6" cy="2" r="1.2" />
+        <circle cx="2" cy="7" r="1.2" />
+        <circle cx="6" cy="7" r="1.2" />
         <circle cx="2" cy="12" r="1.2" />
         <circle cx="6" cy="12" r="1.2" />
       </svg>
@@ -57,12 +57,7 @@ function DragHandle({ dragging }: { dragging?: boolean }) {
 }
 
 function ColorDot({ className }: { className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`flex-shrink-0 w-2 h-2 rounded-full ${className ?? 'bg-transparent'}`}
-    />
-  )
+  return <span aria-hidden="true" className={`flex-shrink-0 w-2 h-2 rounded-full ${className ?? 'bg-transparent'}`} />
 }
 
 function Chevron({ expanded }: { expanded: boolean }) {
@@ -104,7 +99,9 @@ function OpacityRow({
   const { t } = useTranslation()
   return (
     <div className="flex items-center gap-2 pl-7 pr-2 py-1 text-[10px] text-neutral-500 dark:text-neutral-400">
-      <span id={labelId} className="whitespace-nowrap">{t('map.layers.opacity')}</span>
+      <span id={labelId} className="whitespace-nowrap">
+        {t('map.layers.opacity')}
+      </span>
       <input
         type="range"
         min={0}
@@ -151,28 +148,34 @@ function useLayerDrag(onMoveTo: LayerPanelProps['onMoveTo']) {
     setState({ draggingKey: null, overKey: null })
   }, [])
 
-  const onDrop = useCallback((e: React.DragEvent, targetKey: string) => {
-    e.preventDefault()
-    const fromKey = e.dataTransfer.getData('text/plain') || state.draggingKey
-    if (!fromKey || fromKey === targetKey) {
+  const onDrop = useCallback(
+    (e: React.DragEvent, targetKey: string) => {
+      e.preventDefault()
+      const fromKey = e.dataTransfer.getData('text/plain') || state.draggingKey
+      if (!fromKey || fromKey === targetKey) {
+        setState({ draggingKey: null, overKey: null })
+        return
+      }
+      onMoveTo(fromKey, targetKey)
       setState({ draggingKey: null, overKey: null })
-      return
-    }
-    onMoveTo(fromKey, targetKey)
-    setState({ draggingKey: null, overKey: null })
-  }, [onMoveTo, state.draggingKey])
+    },
+    [onMoveTo, state.draggingKey],
+  )
 
   // Drop on an empty zone area → append to that zone.
-  const onDropZone = useCallback((e: React.DragEvent, zone: 'above' | 'below') => {
-    e.preventDefault()
-    const fromKey = e.dataTransfer.getData('text/plain') || state.draggingKey
-    if (!fromKey) {
+  const onDropZone = useCallback(
+    (e: React.DragEvent, zone: 'above' | 'below') => {
+      e.preventDefault()
+      const fromKey = e.dataTransfer.getData('text/plain') || state.draggingKey
+      if (!fromKey) {
+        setState({ draggingKey: null, overKey: null })
+        return
+      }
+      onMoveTo(fromKey, null, zone)
       setState({ draggingKey: null, overKey: null })
-      return
-    }
-    onMoveTo(fromKey, null, zone)
-    setState({ draggingKey: null, overKey: null })
-  }, [onMoveTo, state.draggingKey])
+    },
+    [onMoveTo, state.draggingKey],
+  )
 
   const onDragOverZone = useCallback((e: React.DragEvent, zone: 'above' | 'below') => {
     e.preventDefault()
@@ -201,9 +204,9 @@ function rowDragHandlers(p: RowDragProps) {
   return {
     draggable: p.draggable,
     onDragStart: (e: React.DragEvent) => p.onDragStart(e, p.entryKey),
-    onDragOver:  (e: React.DragEvent) => p.onDragOver(e, p.entryKey),
-    onDragEnd:   p.onDragEnd,
-    onDrop:      (e: React.DragEvent) => p.onDrop(e, p.entryKey),
+    onDragOver: (e: React.DragEvent) => p.onDragOver(e, p.entryKey),
+    onDragEnd: p.onDragEnd,
+    onDrop: (e: React.DragEvent) => p.onDrop(e, p.entryKey),
   }
 }
 
@@ -211,7 +214,9 @@ function rowClasses(p: RowDragProps): string {
   return [
     'group relative flex items-center gap-2 pl-2 pr-2 py-1.5 rounded transition-colors',
     p.isDragging ? 'opacity-40' : '',
-    p.isOver && !p.isDragging ? 'before:absolute before:inset-x-1 before:top-0 before:h-px before:bg-accent-DEFAULT' : '',
+    p.isOver && !p.isDragging
+      ? 'before:absolute before:inset-x-1 before:top-0 before:h-px before:bg-accent-DEFAULT'
+      : '',
     'hover:bg-neutral-100 dark:hover:bg-neutral-700/40',
   ].join(' ')
 }
@@ -308,16 +313,19 @@ function SummitsRow({
 }
 
 const COVERAGE_ENTRY_MAP: Record<string, keyof CoverageOverlayState> = {
-  'coverage-nature':  'nature',
-  'coverage-noise':   'noise',
+  'coverage-nature': 'nature',
+  'coverage-noise': 'noise',
   'coverage-traffic': 'trafficUrban',
 }
 
-const COVERAGE_META: Record<keyof CoverageOverlayState, {
-  labelKey: string
-  dot: string
-  layerLabelKeys: Record<string, string>
-}> = {
+const COVERAGE_META: Record<
+  keyof CoverageOverlayState,
+  {
+    labelKey: string
+    dot: string
+    layerLabelKeys: Record<string, string>
+  }
+> = {
   nature: {
     labelKey: 'map.layers.coverage.nature',
     dot: 'bg-green-500',
@@ -385,9 +393,7 @@ function CoverageRow({
             )}
           </span>
         </label>
-        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">
-          {state.opacity}%
-        </span>
+        <span className="text-[10px] text-neutral-400 tabular-nums w-7 text-right">{state.opacity}%</span>
         <button
           onClick={() => setExpanded(e => !e)}
           aria-label={expanded ? t('map.layers.collapseOptions') : t('map.layers.expandOptions')}
@@ -408,7 +414,10 @@ function CoverageRow({
           {sublayerKeys.length > 0 && (
             <div className="ml-9 mr-2 border-l border-neutral-200 dark:border-neutral-700 pl-3 py-1 space-y-1">
               {Object.entries(meta.layerLabelKeys).map(([key, labelKey]) => (
-                <label key={key} className="flex items-center gap-2 text-[11px] cursor-pointer text-neutral-600 dark:text-neutral-300">
+                <label
+                  key={key}
+                  className="flex items-center gap-2 text-[11px] cursor-pointer text-neutral-600 dark:text-neutral-300"
+                >
                   <input
                     type="checkbox"
                     checked={state.layers[key] ?? true}
@@ -593,12 +602,13 @@ function SystemRasterRow({
 function ZoneHeader({ icon, label }: { icon: 'above' | 'below'; label: string }) {
   return (
     <div className="flex items-center gap-1.5 px-2 pt-1 pb-0.5">
-      <svg className="w-3 h-3 text-neutral-400 dark:text-neutral-500" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        {icon === 'above' ? (
-          <path d="M6 2L1.5 7h3v3h3V7h3z" />
-        ) : (
-          <path d="M6 10L1.5 5h3V2h3v3h3z" />
-        )}
+      <svg
+        className="w-3 h-3 text-neutral-400 dark:text-neutral-500"
+        viewBox="0 0 12 12"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        {icon === 'above' ? <path d="M6 2L1.5 7h3v3h3V7h3z" /> : <path d="M6 10L1.5 5h3V2h3v3h3z" />}
       </svg>
       <span className="text-[10px] font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wider">
         {label}
@@ -610,23 +620,30 @@ function ZoneHeader({ icon, label }: { icon: 'above' | 'below'; label: string })
 // ---------- Zones ----------
 
 const SYSTEM_ABOVE_KEYS = ['summits', 'waters', 'forests', 'visitedPois', 'amenities'] as const
-type SystemAboveKey = typeof SYSTEM_ABOVE_KEYS[number]
+type SystemAboveKey = (typeof SYSTEM_ABOVE_KEYS)[number]
 
-const SYSTEM_ABOVE_META: Record<SystemAboveKey, { fallbackKey: string; visKey: string; flag: keyof MapOverlayState }> = {
-  summits:     { fallbackKey: 'map.layers.system.summits',     visKey: 'summits',         flag: 'showSummits' },
-  waters:      { fallbackKey: 'map.layers.system.waters',      visKey: 'waters',          flag: 'showWaters' },
-  forests:     { fallbackKey: 'map.layers.system.forests',     visKey: 'forests',         flag: 'showForests' },
-  visitedPois: { fallbackKey: 'map.layers.system.visitedPois', visKey: 'visited_pois',    flag: 'showVisitedPois' },
-  amenities:   { fallbackKey: 'map.layers.system.amenities',   visKey: 'amenities_tiles', flag: 'showAmenities' },
-}
+const SYSTEM_ABOVE_META: Record<SystemAboveKey, { fallbackKey: string; visKey: string; flag: keyof MapOverlayState }> =
+  {
+    summits: { fallbackKey: 'map.layers.system.summits', visKey: 'summits', flag: 'showSummits' },
+    waters: { fallbackKey: 'map.layers.system.waters', visKey: 'waters', flag: 'showWaters' },
+    forests: { fallbackKey: 'map.layers.system.forests', visKey: 'forests', flag: 'showForests' },
+    visitedPois: { fallbackKey: 'map.layers.system.visitedPois', visKey: 'visited_pois', flag: 'showVisitedPois' },
+    amenities: { fallbackKey: 'map.layers.system.amenities', visKey: 'amenities_tiles', flag: 'showAmenities' },
+  }
 
 type LayerDragApi = ReturnType<typeof useLayerDrag>
 
 const COVERAGE_KEYS = ['coverage-nature', 'coverage-noise', 'coverage-traffic'] as const
 
 const COVERAGE_SUBLAYERS_BY_ENTRY: Record<string, string[]> = {
-  'coverage-nature':  ['coverage_landuse', 'coverage_forest', 'coverage_water', 'coverage_river_proximity', 'coverage_protected'],
-  'coverage-noise':   ['coverage_noise'],
+  'coverage-nature': [
+    'coverage_landuse',
+    'coverage_forest',
+    'coverage_water',
+    'coverage_river_proximity',
+    'coverage_protected',
+  ],
+  'coverage-noise': ['coverage_noise'],
   'coverage-traffic': ['coverage_urbanization', 'coverage_traffic'],
 }
 
@@ -636,10 +653,16 @@ const COVERAGE_SUBLAYERS_BY_ENTRY: Record<string, string[]> = {
 function renderLayerRow(
   entry: LayerEntry,
   drag: RowDragProps,
-  rest: Pick<LayerPanelProps,
-    'overlayState' | 'onOverlayChange' |
-    'coverageState' | 'onCoverageUpdate' | 'onCoverageToggleLayer' |
-    'userOverlays' | 'onPatchUserLayer' | 'onLiveOpacityPreview'
+  rest: Pick<
+    LayerPanelProps,
+    | 'overlayState'
+    | 'onOverlayChange'
+    | 'coverageState'
+    | 'onCoverageUpdate'
+    | 'onCoverageToggleLayer'
+    | 'userOverlays'
+    | 'onPatchUserLayer'
+    | 'onLiveOpacityPreview'
   >,
   visibility: (key: string) => { enabled: boolean; label: string | null },
   t: (key: string) => string,
@@ -713,17 +736,26 @@ function buildRowDrag(entryKey: string, dnd: LayerDragApi): RowDragProps {
     isDragging: dnd.state.draggingKey === entryKey,
     isOver: dnd.state.overKey === entryKey && dnd.state.draggingKey !== null && dnd.state.draggingKey !== entryKey,
     onDragStart: dnd.onDragStart,
-    onDragOver:  dnd.onDragOver,
-    onDragEnd:   dnd.onDragEnd,
-    onDrop:      dnd.onDrop,
+    onDragOver: dnd.onDragOver,
+    onDragEnd: dnd.onDragEnd,
+    onDrop: dnd.onDrop,
   }
 }
 
-function AboveZone(props: Pick<LayerPanelProps,
-  'overlayState' | 'onOverlayChange' | 'layerEntries' |
-  'coverageState' | 'onCoverageUpdate' | 'onCoverageToggleLayer' |
-  'userOverlays' | 'onPatchUserLayer' | 'onLiveOpacityPreview'
-> & { dnd: LayerDragApi }) {
+function AboveZone(
+  props: Pick<
+    LayerPanelProps,
+    | 'overlayState'
+    | 'onOverlayChange'
+    | 'layerEntries'
+    | 'coverageState'
+    | 'onCoverageUpdate'
+    | 'onCoverageToggleLayer'
+    | 'userOverlays'
+    | 'onPatchUserLayer'
+    | 'onLiveOpacityPreview'
+  > & { dnd: LayerDragApi },
+) {
   const { visibility } = useSystemLayerVisibility()
   const { t } = useTranslation()
   const dnd = props.dnd
@@ -748,14 +780,25 @@ function AboveZone(props: Pick<LayerPanelProps,
   )
 }
 
-function BelowZone(props: Pick<LayerPanelProps,
-  'overlayState' | 'onOverlayChange' |
-  'coverageState' | 'onCoverageUpdate' | 'onCoverageToggleLayer' |
-  'layerEntries' |
-  'userOverlays' | 'onPatchUserLayer' | 'onLiveOpacityPreview' |
-  'systemOverlays' | 'systemOverlayEnabled' | 'systemOverlayOpacity' |
-  'onToggleSystemOverlay' | 'onSetSystemOverlayOpacity'
-> & { dnd: LayerDragApi }) {
+function BelowZone(
+  props: Pick<
+    LayerPanelProps,
+    | 'overlayState'
+    | 'onOverlayChange'
+    | 'coverageState'
+    | 'onCoverageUpdate'
+    | 'onCoverageToggleLayer'
+    | 'layerEntries'
+    | 'userOverlays'
+    | 'onPatchUserLayer'
+    | 'onLiveOpacityPreview'
+    | 'systemOverlays'
+    | 'systemOverlayEnabled'
+    | 'systemOverlayOpacity'
+    | 'onToggleSystemOverlay'
+    | 'onSetSystemOverlayOpacity'
+  > & { dnd: LayerDragApi },
+) {
   const { visibility } = useSystemLayerVisibility()
   const { t } = useTranslation()
   const dnd = props.dnd
@@ -827,7 +870,10 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
           className={`absolute bottom-full mb-1 ${align === 'right' ? 'right-0' : 'left-0'} w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-xl overflow-hidden`}
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-neutral-200 dark:border-neutral-700">
-            <span id={titleId} className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wide">
+            <span
+              id={titleId}
+              className="text-xs font-semibold text-neutral-600 dark:text-neutral-300 uppercase tracking-wide"
+            >
               {t('map.layers.title')}
             </span>
             <button
@@ -897,7 +943,16 @@ export function LayerPanel(props: LayerPanelProps & { panelAlign?: 'left' | 'rig
             : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
         }`}
       >
-        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg
+          className="w-3.5 h-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
           <polygon points="12 2 2 7 12 12 22 7 12 2" />
           <polyline points="2 17 12 22 22 17" />
           <polyline points="2 12 12 17 22 12" />

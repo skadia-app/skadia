@@ -65,63 +65,69 @@ function DetailPanel({
 
   return (
     <div className="flex flex-wrap gap-1 pl-3">
-      {catSports.flatMap(s => {
-        const entries = [{ key: s.sportType, label: sportLabel(s.sportType, undefined, { language }) }]
-        for (const st of s.subTypes) {
-          entries.push({ key: `${s.sportType}:${st.subType}`, label: sportLabel(s.sportType, st.subType, { language }) })
-        }
-        return entries.map(entry => ({ sport: s, entry }))
-      }).filter(({ entry }) => {
-        if (!allowedSelectionKeys) return true
-        if (allowedSelectionKeys.includes(entry.key)) return true
-        const [parent, subType] = entry.key.split(':', 2)
-        return subType != null && allowedSelectionKeys.includes(parent)
-      }).map(({ sport, entry }) => {
-        const isActive = selectedSportTypes?.includes(entry.key) ?? false
-        const badges = enrichmentSources?.[sport.sportType]
+      {catSports
+        .flatMap(s => {
+          const entries = [{ key: s.sportType, label: sportLabel(s.sportType, undefined, { language }) }]
+          for (const st of s.subTypes) {
+            entries.push({
+              key: `${s.sportType}:${st.subType}`,
+              label: sportLabel(s.sportType, st.subType, { language }),
+            })
+          }
+          return entries.map(entry => ({ sport: s, entry }))
+        })
+        .filter(({ entry }) => {
+          if (!allowedSelectionKeys) return true
+          if (allowedSelectionKeys.includes(entry.key)) return true
+          const [parent, subType] = entry.key.split(':', 2)
+          return subType != null && allowedSelectionKeys.includes(parent)
+        })
+        .map(({ sport, entry }) => {
+          const isActive = selectedSportTypes?.includes(entry.key) ?? false
+          const badges = enrichmentSources?.[sport.sportType]
 
-        return (
-          <div key={entry.key} className="flex items-center gap-0.5">
-            <Pill
-              size="sm"
-              role="checkbox"
-              ariaChecked={isActive}
-              active={isActive}
-              onClick={() => onToggleSportType(entry.key)}
-              leftSlot={isActive ? <Check className="h-3 w-3 shrink-0" /> : undefined}
-            >
-              {entry.label}
-            </Pill>
+          return (
+            <div key={entry.key} className="flex items-center gap-0.5">
+              <Pill
+                size="sm"
+                role="checkbox"
+                ariaChecked={isActive}
+                active={isActive}
+                onClick={() => onToggleSportType(entry.key)}
+                leftSlot={isActive ? <Check className="h-3 w-3 shrink-0" /> : undefined}
+              >
+                {entry.label}
+              </Pill>
 
-            {/* Enrichment source badges — shown only when enrichmentSources provided */}
-            {badges && badges.length > 0 && onClearEnrichmentSource && (
-              <div className="flex gap-0.5">
-                {badges.map((src, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => onClearEnrichmentSource(sport.sportType, src)}
-                    title={t('segmentEditor.sportChips.removeEnrichmentSource', {
-                      label: src.label,
-                      pct: src.coverage != null ? ` (${Math.round(src.coverage * 100)}%)` : '',
-                    })}
-                    className={cn(
-                      'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0 text-[10px] font-medium',
-                      'border-blue-300 bg-blue-50 text-blue-700',
-                      'dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-                      'hover:border-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50',
-                      'transition-colors duration-150',
-                    )}
-                  >
-                    {src.label}
-                    <X className="h-2.5 w-2.5 shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )
-      })}
+              {/* Enrichment source badges — shown only when enrichmentSources provided */}
+              {badges && badges.length > 0 && onClearEnrichmentSource && (
+                <div className="flex gap-0.5">
+                  {badges.map((src, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => onClearEnrichmentSource(sport.sportType, src)}
+                      title={t('segmentEditor.sportChips.removeEnrichmentSource', {
+                        label: src.label,
+                        pct: src.coverage != null ? ` (${Math.round(src.coverage * 100)}%)` : '',
+                      })}
+                      className={cn(
+                        'inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0 text-[10px] font-medium',
+                        'border-blue-300 bg-blue-50 text-blue-700',
+                        'dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+                        'hover:border-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50',
+                        'transition-colors duration-150',
+                      )}
+                    >
+                      {src.label}
+                      <X className="h-2.5 w-2.5 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
     </div>
   )
 }
@@ -178,12 +184,11 @@ export function SportCategoryChips({
     availableSportTypes ??
     visible.flatMap(cat =>
       cat.taxonomyKeys.flatMap(tk =>
-        sportsInCategory(tk).map(s => ({ key: s.sportType, label: s.label, category: tk }))
-      )
+        sportsInCategory(tk).map(s => ({ key: s.sportType, label: s.label, category: tk })),
+      ),
     )
 
-  const toggleDetail = (key: string) =>
-    setOpenCategoryKey(prev => (prev === key ? null : key))
+  const toggleDetail = (key: string) => setOpenCategoryKey(prev => (prev === key ? null : key))
 
   // #MINOR-9: Hide "Alle" when only 1 category is visible (e.g. Wintersport = 1 category).
   // A single visible category makes "Alle" semantically identical to that category chip.
@@ -220,7 +225,7 @@ export function SportCategoryChips({
               <div key={cat.key} className="relative inline-flex">
                 <Pill
                   role="checkbox"
-                  ariaChecked={isActive ? true : (isPartial ? 'mixed' : false)}
+                  ariaChecked={isActive ? true : isPartial ? 'mixed' : false}
                   active={isActive || isOpen}
                   onClick={() => onToggleCategory(cat.key)}
                   leftSlot={isActive ? <Check className="h-3.5 w-3.5 shrink-0" /> : undefined}
@@ -236,8 +241,15 @@ export function SportCategoryChips({
                 {/* Chevron as its own focusable button — stopPropagation keeps it independent */}
                 <button
                   type="button"
-                  aria-label={isOpen ? t('segmentEditor.sportChips.collapseCategory', { label: cat.label }) : t('segmentEditor.sportChips.expandCategory', { label: cat.label })}
-                  onClick={e => { e.stopPropagation(); toggleDetail(cat.key) }}
+                  aria-label={
+                    isOpen
+                      ? t('segmentEditor.sportChips.collapseCategory', { label: cat.label })
+                      : t('segmentEditor.sportChips.expandCategory', { label: cat.label })
+                  }
+                  onClick={e => {
+                    e.stopPropagation()
+                    toggleDetail(cat.key)
+                  }}
                   className={cn(
                     'absolute inset-y-0 right-0 flex items-center justify-center w-7 rounded-r-lg',
                     'text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200',
@@ -245,10 +257,11 @@ export function SportCategoryChips({
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT focus-visible:ring-offset-1',
                   )}
                 >
-                  {isOpen
-                    ? <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                    : <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                  }
+                  {isOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                  )}
                 </button>
               </div>
             )
@@ -259,7 +272,7 @@ export function SportCategoryChips({
             <Pill
               key={cat.key}
               role="checkbox"
-              ariaChecked={isActive ? true : (isPartial ? 'mixed' : false)}
+              ariaChecked={isActive ? true : isPartial ? 'mixed' : false}
               active={isActive}
               onClick={() => onToggleCategory(cat.key)}
               leftSlot={isActive ? <Check className="h-3.5 w-3.5 shrink-0" /> : undefined}
@@ -291,14 +304,16 @@ export function SportCategoryChips({
                       onClick={() => onToggleCategory(cat.key)}
                       className="text-[10px] text-neutral-400 hover:text-accent-DEFAULT dark:hover:text-accent-300 transition-colors"
                     >
-                      {isCategoryFullyActive(cat.key, activeTypes, whitelist) ? t('segmentEditor.sportChips.allOff') : t('segmentEditor.sportChips.allOn')}
+                      {isCategoryFullyActive(cat.key, activeTypes, whitelist)
+                        ? t('segmentEditor.sportChips.allOff')
+                        : t('segmentEditor.sportChips.allOn')}
                     </button>
                   </div>
-	                  <DetailPanel
-	                    category={cat}
-	                    availableSportTypes={resolvedAvailableSportTypes}
-	                    allowedSelectionKeys={whitelist}
-	                    selectedSportTypes={activeTypes}
+                  <DetailPanel
+                    category={cat}
+                    availableSportTypes={resolvedAvailableSportTypes}
+                    allowedSelectionKeys={whitelist}
+                    selectedSportTypes={activeTypes}
                     onToggleSportType={onToggleSportType ?? (() => {})}
                     enrichmentSources={enrichmentSources}
                     onClearEnrichmentSource={onClearEnrichmentSource}
@@ -307,8 +322,7 @@ export function SportCategoryChips({
                   />
                 </div>
               )
-            })
-          }
+            })}
         </div>
       )}
 

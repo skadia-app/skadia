@@ -34,8 +34,12 @@ Object.defineProperty(window, 'matchMedia', {
 // Mock maplibre-gl so the inspector map doesn't crash in jsdom.
 const maplibreMock = vi.hoisted(() => {
   class LngLatBoundsMock {
-    extend() { return this }
-    isEmpty() { return true }
+    extend() {
+      return this
+    }
+    isEmpty() {
+      return true
+    }
   }
   class MapMock {
     addControl = vi.fn()
@@ -52,8 +56,12 @@ const maplibreMock = vi.hoisted(() => {
     setPaintProperty = vi.fn()
   }
   class MarkerMock {
-    setLngLat(_ll: unknown) { return this }
-    addTo(_m: unknown) { return this }
+    setLngLat(_ll: unknown) {
+      return this
+    }
+    addTo(_m: unknown) {
+      return this
+    }
     remove() {}
   }
   return { MapMock, LngLatBoundsMock, MarkerMock, maps: [] as MapMock[] }
@@ -169,12 +177,7 @@ describe('LiftReviewModal', () => {
 
   it('shows compact mode by default with confirm/reject/inspect buttons', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -268,12 +271,7 @@ describe('LiftReviewModal', () => {
 
   it('uses compact plural title as Liftfahrten erkannt', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -283,12 +281,7 @@ describe('LiftReviewModal', () => {
   it('clicking confirm-all calls POST /confirm-all and closes modal', async () => {
     const onClose = vi.fn()
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -312,12 +305,7 @@ describe('LiftReviewModal', () => {
   it('clicking reject-all calls POST /reject-all and closes modal', async () => {
     const onClose = vi.fn()
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -340,12 +328,7 @@ describe('LiftReviewModal', () => {
 
   it('clicking inspect switches to expanded mode showing inspector header', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -360,12 +343,7 @@ describe('LiftReviewModal', () => {
 
   it('clicking back from expanded returns to compact', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -381,12 +359,7 @@ describe('LiftReviewModal', () => {
 
   it('orders expanded footer controls with recompute first and multi-select below the list', async () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -405,12 +378,7 @@ describe('LiftReviewModal', () => {
   it('closing via X calls POST /acknowledge', async () => {
     const onClose = vi.fn()
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -462,12 +430,7 @@ describe('LiftReviewModal', () => {
 
   it('expanded mode: per-item Confirm button calls confirm endpoint', async () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -495,12 +458,7 @@ describe('LiftReviewModal', () => {
 
   it('expanded mode: per-item Reject button calls DELETE endpoint', async () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -531,12 +489,7 @@ describe('LiftReviewModal', () => {
     ])
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={confirmedCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={confirmedCandidates} />,
       { wrapper },
     )
 
@@ -565,12 +518,7 @@ describe('LiftReviewModal', () => {
     ])
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={confirmedOSMCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={confirmedOSMCandidates} />,
       { wrapper },
     )
 
@@ -598,12 +546,7 @@ describe('LiftReviewModal', () => {
     ])
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={rejectedCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={rejectedCandidates} />,
       { wrapper },
     )
 
@@ -629,12 +572,7 @@ describe('LiftReviewModal', () => {
   it('recalculate confirm dialog triggers POST /recalculate-all', async () => {
     const onClose = vi.fn()
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -665,12 +603,7 @@ describe('LiftReviewModal', () => {
 
   it('expanded mode: map container is rendered', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -711,12 +644,7 @@ describe('LiftInspectorMap', () => {
     const { container } = render(
       <ToastProvider>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <LiftInspectorMap
-            candidates={[]}
-            streams={[]}
-            highlightedCandidateId={null}
-            onCandidateClick={() => {}}
-          />
+          <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />
         </QueryClientProvider>
       </ToastProvider>,
     )
@@ -732,12 +660,7 @@ describe('LiftInspectorMap', () => {
     render(
       <ToastProvider>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <LiftInspectorMap
-            candidates={[]}
-            streams={[]}
-            highlightedCandidateId={null}
-            onCandidateClick={() => {}}
-          />
+          <LiftInspectorMap candidates={[]} streams={[]} highlightedCandidateId={null} onCandidateClick={() => {}} />
         </QueryClientProvider>
       </ToastProvider>,
     )
@@ -761,12 +684,7 @@ describe('LiftReviewModal — Critic fix regressions', () => {
   // F8: expanded mode must have "Alle ablehnen" in the footer
   it('F8: expanded mode footer contains Alle ablehnen button', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -780,12 +698,7 @@ describe('LiftReviewModal — Critic fix regressions', () => {
   it('F8: expanded mode Alle ablehnen calls reject-all and closes', async () => {
     const onClose = vi.fn()
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -822,12 +735,7 @@ describe('LiftReviewModal — Critic fix regressions', () => {
     })
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -851,20 +759,18 @@ describe('LiftReviewModal — Critic fix regressions', () => {
     fireEvent.click(screen.getByText(/^Bestätigen$/))
 
     // Error toast must mention "fehlgeschlagen"
-    await waitFor(() => {
-      expect(screen.getByText(/fehlgeschlagen/)).toBeTruthy()
-    }, { timeout: 3000 })
+    await waitFor(
+      () => {
+        expect(screen.getByText(/fehlgeschlagen/)).toBeTruthy()
+      },
+      { timeout: 3000 },
+    )
   })
 
   // F15: expanded modal uses dvh height unit
   it('F15: expanded modal uses dvh height unit', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -877,19 +783,11 @@ describe('LiftReviewModal — Critic fix regressions', () => {
 
   // F16: list rows show source/confidence badge with color-redundant text label
   it('F16: list rows display source+confidence badge text for accessibility', async () => {
-    const osmCandidate = makeCandidates([
-      { id: 'osm-1', source: 'osm' as const, confidence: 'high' },
-    ])
+    const osmCandidate = makeCandidates([{ id: 'osm-1', source: 'osm' as const, confidence: 'high' }])
 
-    render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={osmCandidate}
-      />,
-      { wrapper },
-    )
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={osmCandidate} />, {
+      wrapper,
+    })
 
     fireEvent.click(screen.getByText(/Prüfen/))
 
@@ -920,12 +818,7 @@ describe('LiftReviewModal — Critic fix regressions', () => {
   // F11: list row shows "(keine Karten-Spur)" when stream doesn't cover lift time range
   it('F11: list row shows no-map-track marker when stream is empty', async () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -957,12 +850,7 @@ describe('LiftReviewModal — D.2: pause-gap banner', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -987,12 +875,7 @@ describe('LiftReviewModal — D.2: pause-gap banner', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1015,12 +898,7 @@ describe('LiftReviewModal — D.2: pause-gap banner', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1050,12 +928,7 @@ describe('LiftReviewModal — banner wording (Phase 11.11+)', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1080,12 +953,7 @@ describe('LiftReviewModal — banner wording (Phase 11.11+)', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     const { container } = render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1116,21 +984,13 @@ describe('LiftReviewModal — Fix 6a: badge title tooltips', () => {
   })
 
   it('OSM candidate badge has title matching CONFIDENCE_DESCRIPTIONS', async () => {
-    const osmCandidates = makeCandidates([
-      { id: 'osm-x', source: 'osm' as const, confidence: 'high', confirmed: true },
-    ])
+    const osmCandidates = makeCandidates([{ id: 'osm-x', source: 'osm' as const, confidence: 'high', confirmed: true }])
     mockApiFetch.mockResolvedValue({ ok: true, json: async () => osmCandidates })
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
-    render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={osmCandidates}
-      />,
-      { wrapper },
-    )
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={osmCandidates} />, {
+      wrapper,
+    })
 
     fireEvent.click(screen.getByText(/Prüfen/))
 
@@ -1142,9 +1002,7 @@ describe('LiftReviewModal — Fix 6a: badge title tooltips', () => {
 
     // Find the badge span with the title attribute
     const badgesWithTitle = document.querySelectorAll('[title]')
-    const osmBadge = Array.from(badgesWithTitle).find(
-      el => el.textContent?.includes('OSM-Treffer'),
-    )
+    const osmBadge = Array.from(badgesWithTitle).find(el => el.textContent?.includes('OSM-Treffer'))
     expect(osmBadge).toBeTruthy()
     expect(osmBadge!.getAttribute('title')).toContain('Geometrie-Match')
   })
@@ -1169,12 +1027,7 @@ describe('LiftReviewModal — F5: JobPhase state-machine', () => {
 
   it('F5: modal renders in compact mode without polling active', () => {
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
     // In compact mode the polling is inactive (jobPhase=idle) — no jobs/active call.
@@ -1231,12 +1084,7 @@ describe('LiftReviewModal — F9: recalcMutation 409 error handling', () => {
     })
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={onClose}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={onClose} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1267,12 +1115,7 @@ describe('LiftReviewModal — F9: recalcMutation 409 error handling', () => {
     })
 
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1302,15 +1145,9 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
     mockApiFetch.mockResolvedValue({ ok: true, json: async () => bidirCandidates })
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
-    render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={bidirCandidates}
-      />,
-      { wrapper },
-    )
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={bidirCandidates} />, {
+      wrapper,
+    })
 
     fireEvent.click(screen.getByText(/Prüfen/))
 
@@ -1328,23 +1165,15 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
     mockApiFetch.mockResolvedValue({ ok: true, json: async () => bidirCandidates })
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
-    render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={bidirCandidates}
-      />,
-      { wrapper },
-    )
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={bidirCandidates} />, {
+      wrapper,
+    })
 
     fireEvent.click(screen.getByText(/Prüfen/))
 
     await waitFor(() => {
       const badgesWithTitle = document.querySelectorAll('[title]')
-      const bidirBadge = Array.from(badgesWithTitle).find(
-        el => el.textContent?.includes('Heuristik (bidirektional)'),
-      )
+      const bidirBadge = Array.from(badgesWithTitle).find(el => el.textContent?.includes('Heuristik (bidirektional)'))
       expect(bidirBadge).toBeTruthy()
       expect(bidirBadge!.getAttribute('title')).toContain('Höhenbewegung der Cable')
     })
@@ -1355,12 +1184,7 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1383,12 +1207,7 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 
@@ -1411,12 +1230,7 @@ describe('LiftReviewModal — Phase 11.9: signal-based badge labels', () => {
 
     const { default: LiftReviewModal } = await import('./LiftReviewModal')
     const { container } = render(
-      <LiftReviewModal
-        open={true}
-        onClose={() => {}}
-        activity={makeActivity()}
-        candidates={twoHeuristicCandidates}
-      />,
+      <LiftReviewModal open={true} onClose={() => {}} activity={makeActivity()} candidates={twoHeuristicCandidates} />,
       { wrapper },
     )
 

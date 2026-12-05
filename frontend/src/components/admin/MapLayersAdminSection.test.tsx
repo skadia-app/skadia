@@ -203,9 +203,7 @@ describe('MapLayersAdminSection', () => {
     // Find the one that's in the Mein Overlay row
     const rows = screen.getAllByRole('listitem')
     const customRow = rows.find(r => r.textContent?.includes('Mein Overlay'))!
-    const editBtn = Array.from(customRow.querySelectorAll('button')).find(
-      b => b.textContent?.trim() === 'Bearbeiten',
-    )!
+    const editBtn = Array.from(customRow.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Bearbeiten')!
     fireEvent.click(editBtn)
 
     await waitFor(() => expect(screen.getByText('Layer bearbeiten')).toBeInTheDocument())
@@ -238,9 +236,7 @@ describe('MapLayersAdminSection', () => {
 
     const rows = screen.getAllByRole('listitem')
     const customRow = rows.find(r => r.textContent?.includes('Mein Overlay'))!
-    const editBtn = Array.from(customRow.querySelectorAll('button')).find(
-      b => b.textContent?.trim() === 'Bearbeiten',
-    )!
+    const editBtn = Array.from(customRow.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Bearbeiten')!
     fireEvent.click(editBtn)
 
     await waitFor(() => expect(screen.getByText('Layer bearbeiten')).toBeInTheDocument())
@@ -266,9 +262,7 @@ describe('MapLayersAdminSection', () => {
 
     const rows = screen.getAllByRole('listitem')
     const customRow = rows.find(r => r.textContent?.includes('Mein Overlay'))!
-    const editBtn = Array.from(customRow.querySelectorAll('button')).find(
-      b => b.textContent?.trim() === 'Bearbeiten',
-    )!
+    const editBtn = Array.from(customRow.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Bearbeiten')!
     fireEvent.click(editBtn)
 
     await waitFor(() => expect(screen.getByText('Layer bearbeiten')).toBeInTheDocument())

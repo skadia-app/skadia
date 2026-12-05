@@ -21,9 +21,7 @@ export function modifierLabel(key: SportModifierKey, language?: SupportedLanguag
 }
 
 export function modifierKeysForCapability(capability: SportModifierCapability): SportModifierKey[] {
-  return GENERATED_SPORT_MODIFIERS
-    .filter((modifier) => modifier.capabilities[capability])
-    .map((modifier) => modifier.key)
+  return GENERATED_SPORT_MODIFIERS.filter(modifier => modifier.capabilities[capability]).map(modifier => modifier.key)
 }
 
 export function modifierTagSync(key: SportModifierKey) {
@@ -58,8 +56,8 @@ export function modifierFromTSField(field: string): SportModifierKey | null {
 
 export function sportModifierSuffix(state: SportModifierState, language?: SupportedLanguage): string {
   return modifierKeysForCapability('activity_state')
-    .filter((key) => Boolean(state[modifierTSField(key)]))
-    .map((key) => modifierLabel(key, language).slice(0, 1).toUpperCase())
+    .filter(key => Boolean(state[modifierTSField(key)]))
+    .map(key => modifierLabel(key, language).slice(0, 1).toUpperCase())
     .join('/')
 }
 
@@ -67,8 +65,10 @@ export function modifierByKey(key: SportModifierKey) {
   return modifierByKeyMap.get(key)
 }
 
-const modifierByKeyMap = new Map(GENERATED_SPORT_MODIFIERS.map((modifier) => [modifier.key, modifier]))
-const modifierByTSField = new Map<string, SportModifierKey>(GENERATED_SPORT_MODIFIERS.map((modifier) => [modifier.tsField, modifier.key]))
+const modifierByKeyMap = new Map(GENERATED_SPORT_MODIFIERS.map(modifier => [modifier.key, modifier]))
+const modifierByTSField = new Map<string, SportModifierKey>(
+  GENERATED_SPORT_MODIFIERS.map(modifier => [modifier.tsField, modifier.key]),
+)
 
 function requireModifier(key: SportModifierKey) {
   const modifier = modifierByKey(key)

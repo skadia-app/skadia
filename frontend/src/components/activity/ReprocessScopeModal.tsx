@@ -34,12 +34,8 @@ function ReprocessScopeModal({
           {t('reprocessModal.selectDetailsTitle')}
         </h3>
         <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('reprocessModal.selectDetailsDescription')}
-          {' '}
-          {t('reprocessModal.preservation')}
-          {reprocessesTags
-            ? t('reprocessModal.tagsReprocessed')
-            : t('reprocessModal.tagsPreserved')}
+          {t('reprocessModal.selectDetailsDescription')} {t('reprocessModal.preservation')}
+          {reprocessesTags ? t('reprocessModal.tagsReprocessed') : t('reprocessModal.tagsPreserved')}
         </p>
 
         <ScopeCheckboxList

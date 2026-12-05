@@ -67,7 +67,8 @@ function mapLayerLabels(t: TFunction) {
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
     loading: t('mapLayersAdmin.loading'),
     systemDeleteDisabled: t('mapLayersAdmin.systemDeleteDisabled'),
-    requiresCapabilityTitle: (capability: string | null | undefined) => t('mapLayersAdmin.requiresCapabilityTitle', { capability: capability ?? '' }),
+    requiresCapabilityTitle: (capability: string | null | undefined) =>
+      t('mapLayersAdmin.requiresCapabilityTitle', { capability: capability ?? '' }),
   }
 }
 
@@ -84,9 +85,9 @@ interface LayerFormState {
   attribution: string
   min_zoom: string
   max_zoom: string
-  default_opacity_pct: string  // 0–100, converted on submit
+  default_opacity_pct: string // 0–100, converted on submit
   enabled: boolean
-  requires_capability: string  // empty = none
+  requires_capability: string // empty = none
 }
 
 function emptyForm(): LayerFormState {
@@ -148,7 +149,7 @@ function formToBody(f: LayerFormState): Partial<MapLayer> {
 // ── Layer modal ───────────────────────────────────────────────────────────────
 
 interface LayerModalProps {
-  layer: MapLayer | null  // null = create mode
+  layer: MapLayer | null // null = create mode
   capabilityKeys: string[]
   labels: MapLayerLabels
   onClose: () => void
@@ -158,9 +159,7 @@ interface LayerModalProps {
 function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerModalProps) {
   const { addToast } = useToast()
   const qc = useQueryClient()
-  const [form, setForm] = useState<LayerFormState>(() =>
-    layer ? layerToForm(layer) : emptyForm(),
-  )
+  const [form, setForm] = useState<LayerFormState>(() => (layer ? layerToForm(layer) : emptyForm()))
 
   function patch(update: Partial<LayerFormState>) {
     setForm(prev => ({ ...prev, ...update }))
@@ -182,12 +181,12 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         if (form.max_zoom !== original.max_zoom) patch.max_zoom = full.max_zoom
         if (form.default_opacity_pct !== original.default_opacity_pct) patch.default_opacity = full.default_opacity
         if (form.enabled !== original.enabled) patch.enabled = full.enabled
-        if (form.requires_capability !== original.requires_capability) patch.requires_capability = full.requires_capability
+        if (form.requires_capability !== original.requires_capability)
+          patch.requires_capability = full.requires_capability
 
         // URL fields require the If-Match header on change
         const urlChanged =
-          form.url_template.trim() !== (layer.url_template ?? '') ||
-          form.style_url.trim() !== (layer.style_url ?? '')
+          form.url_template.trim() !== (layer.url_template ?? '') || form.style_url.trim() !== (layer.style_url ?? '')
         if (urlChanged) {
           patch.url_template = full.url_template
           patch.style_url = full.style_url
@@ -252,7 +251,10 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
         {/* Name */}
         <div className="space-y-1">
-          <label htmlFor="layer-modal-name" className="block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+          <label
+            htmlFor="layer-modal-name"
+            className="block text-sm font-medium text-neutral-700 dark:text-neutral-300"
+          >
             {labels.fieldName}
           </label>
           <input
@@ -266,9 +268,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
 
         {/* Role */}
         <fieldset className="space-y-1">
-          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-            {labels.fieldRole}
-          </legend>
+          <legend className="text-sm font-medium text-neutral-700 dark:text-neutral-300">{labels.fieldRole}</legend>
           <div className="flex gap-4">
             {(['base', 'overlay'] as MapLayerRole[]).map(r => (
               <label key={r} className="flex items-center gap-2 cursor-pointer">
@@ -405,7 +405,9 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
           >
             <option value="">{labels.fieldCapNone}</option>
             {capabilityKeys.map(k => (
-              <option key={k} value={k}>{k}</option>
+              <option key={k} value={k}>
+                {k}
+              </option>
             ))}
           </select>
         </div>
@@ -463,10 +465,9 @@ export function MapLayersAdminSection() {
   const sorted = [...layers].sort((a, b) => a.sort_order - b.sort_order)
 
   const capabilityKeys = caps
-    ? Array.from(new Set([
-        ...Object.keys(caps.features ?? {}),
-        ...Object.keys(caps).filter(k => typeof caps[k] === 'boolean'),
-      ])).sort()
+    ? Array.from(
+        new Set([...Object.keys(caps.features ?? {}), ...Object.keys(caps).filter(k => typeof caps[k] === 'boolean')]),
+      ).sort()
     : []
 
   const deleteMut = useMutation({
@@ -538,7 +539,10 @@ export function MapLayersAdminSection() {
         </div>
         <button
           type="button"
-          onClick={() => { setModalLayer(null); setShowModal(true) }}
+          onClick={() => {
+            setModalLayer(null)
+            setShowModal(true)
+          }}
           className="shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 transition-colors"
         >
           {labels.addButton}
@@ -615,7 +619,10 @@ export function MapLayersAdminSection() {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => { setModalLayer(layer); setShowModal(true) }}
+                  onClick={() => {
+                    setModalLayer(layer)
+                    setShowModal(true)
+                  }}
                   className="cursor-pointer rounded px-2 py-1 text-xs font-medium text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
                 >
                   {labels.editButton}

@@ -9,12 +9,7 @@ import { CATEGORIES, SPORT_DEFS, manualActivitySportOptions } from '@/lib/sportT
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 import { useUser } from '@/providers/UserProvider'
 import { useToast } from '@/lib/toast'
-import {
-  distanceFromDisplayValue,
-  distanceInputUnit,
-  elevationFromDisplayValue,
-  elevationInputUnit,
-} from '@/lib/units'
+import { distanceFromDisplayValue, distanceInputUnit, elevationFromDisplayValue, elevationInputUnit } from '@/lib/units'
 import Toggle from '@/components/Toggle'
 import type { Gear } from '@/api/types'
 import type { Tag } from '@/api/tags'
@@ -26,15 +21,15 @@ function parseDuration(h: string, m: string, s: string): number {
 }
 
 const RPE_COLORS: Record<number, string> = {
-  1:  '#22c55e',
-  2:  '#4ade80',
-  3:  '#86efac',
-  4:  '#fde047',
-  5:  '#facc15',
-  6:  '#fb923c',
-  7:  '#f97316',
-  8:  '#ef4444',
-  9:  '#dc2626',
+  1: '#22c55e',
+  2: '#4ade80',
+  3: '#86efac',
+  4: '#fde047',
+  5: '#facc15',
+  6: '#fb923c',
+  7: '#f97316',
+  8: '#ef4444',
+  9: '#dc2626',
   10: '#991b1b',
 }
 
@@ -116,9 +111,7 @@ export default function ManualActivityPage() {
   }
 
   function toggleTag(tagId: string) {
-    setSelectedTags(prev =>
-      prev.includes(tagId) ? prev.filter(id => id !== tagId) : [...prev, tagId],
-    )
+    setSelectedTags(prev => (prev.includes(tagId) ? prev.filter(id => id !== tagId) : [...prev, tagId]))
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -126,11 +119,19 @@ export default function ManualActivityPage() {
 
     const elapsedTimeS = parseDuration(durH, durM, durS)
     if (elapsedTimeS <= 0) {
-      addToast({ type: 'error', title: t('manualActivity.toasts.durationMissingTitle'), message: t('manualActivity.toasts.durationMissingMessage') })
+      addToast({
+        type: 'error',
+        title: t('manualActivity.toasts.durationMissingTitle'),
+        message: t('manualActivity.toasts.durationMissingMessage'),
+      })
       return
     }
     if (selectedSportDef?.selectable === false && !subType) {
-      addToast({ type: 'error', title: t('manualActivity.toasts.subTypeMissingTitle'), message: t('manualActivity.toasts.subTypeMissingMessage') })
+      addToast({
+        type: 'error',
+        title: t('manualActivity.toasts.subTypeMissingTitle'),
+        message: t('manualActivity.toasts.subTypeMissingMessage'),
+      })
       return
     }
 
@@ -188,13 +189,13 @@ export default function ManualActivityPage() {
       {/* Form */}
       <form onSubmit={handleSubmit} className="mx-auto max-w-5xl px-4 py-6">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-
           {/* ── Linke Spalte ─────────────────────────────────────────────────── */}
           <div className="flex flex-col gap-5">
-
             {/* Sport — category picker */}
             <fieldset>
-              <legend className="mb-2 text-sm font-medium text-neutral-700 dark:text-neutral-300">{t('manualActivity.fields.sport')}</legend>
+              <legend className="mb-2 text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                {t('manualActivity.fields.sport')}
+              </legend>
               <div className="overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900">
                 {CATEGORIES.map(cat => {
                   const sports = manualSports.filter(s => s.categoryKey === cat.key)
@@ -206,7 +207,13 @@ export default function ManualActivityPage() {
                         style={{ borderLeft: `3px solid ${cat.color}` }}
                       >
                         <span className="flex-1">{localizeString(cat.labels, language) || cat.label}</span>
-                        <svg className="h-4 w-4 text-neutral-400 transition-transform group-open:rotate-180 dark:text-neutral-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                        <svg
+                          className="h-4 w-4 text-neutral-400 transition-transform group-open:rotate-180 dark:text-neutral-500"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
                           <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                         </svg>
                       </summary>
@@ -245,9 +252,13 @@ export default function ManualActivityPage() {
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                 >
                   {selectedSportDef.selectable && <option value="">{t('manualActivity.none')}</option>}
-                  {selectedSportDef.subTypes.filter(st => st.selectable).map(st => (
-                    <option key={st.subType} value={st.subType}>{localizeString(st.labels, language) || st.label}</option>
-                  ))}
+                  {selectedSportDef.subTypes
+                    .filter(st => st.selectable)
+                    .map(st => (
+                      <option key={st.subType} value={st.subType}>
+                        {localizeString(st.labels, language) || st.label}
+                      </option>
+                    ))}
                 </select>
               </div>
             )}
@@ -255,7 +266,9 @@ export default function ManualActivityPage() {
             {/* Datum + Uhrzeit */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">{t('manualActivity.fields.date')}</label>
+                <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                  {t('manualActivity.fields.date')}
+                </label>
                 <input
                   type="date"
                   value={date}
@@ -265,7 +278,9 @@ export default function ManualActivityPage() {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">{t('manualActivity.fields.time')}</label>
+                <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                  {t('manualActivity.fields.time')}
+                </label>
                 <input
                   type="time"
                   value={time}
@@ -278,7 +293,9 @@ export default function ManualActivityPage() {
 
             {/* Duration */}
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">{t('manualActivity.fields.duration')}</label>
+              <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                {t('manualActivity.fields.duration')}
+              </label>
               <div className="flex items-center gap-2">
                 <div className="flex-1">
                   <input
@@ -315,7 +332,9 @@ export default function ManualActivityPage() {
                     placeholder="0"
                     className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                   />
-                  <p className="mt-0.5 text-center text-xs text-neutral-500">{t('manualActivity.units.secondsShort')}</p>
+                  <p className="mt-0.5 text-center text-xs text-neutral-500">
+                    {t('manualActivity.units.secondsShort')}
+                  </p>
                 </div>
               </div>
             </div>
@@ -323,7 +342,8 @@ export default function ManualActivityPage() {
             {/* Distance */}
             <div>
               <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.distance')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.distance')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <div className="relative">
                 <input
@@ -335,7 +355,9 @@ export default function ManualActivityPage() {
                   placeholder="0.0"
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 pr-12 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">{distanceUnit}</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-neutral-500">
+                  {distanceUnit}
+                </span>
               </div>
             </div>
 
@@ -343,7 +365,8 @@ export default function ManualActivityPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                  {t('manualActivity.fields.ascent')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                  {t('manualActivity.fields.ascent')}{' '}
+                  <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
                 </label>
                 <div className="relative">
                   <input
@@ -355,12 +378,15 @@ export default function ManualActivityPage() {
                     placeholder="0"
                     className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 pr-8 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-500">{elevationUnit}</span>
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-500">
+                    {elevationUnit}
+                  </span>
                 </div>
               </div>
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                  {t('manualActivity.fields.descent')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                  {t('manualActivity.fields.descent')}{' '}
+                  <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
                 </label>
                 <div className="relative">
                   <input
@@ -372,7 +398,9 @@ export default function ManualActivityPage() {
                     placeholder="0"
                     className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 pr-8 text-sm text-neutral-900 focus:border-accent-DEFAULT focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-500">{elevationUnit}</span>
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-neutral-500">
+                    {elevationUnit}
+                  </span>
                 </div>
               </div>
             </div>
@@ -380,7 +408,8 @@ export default function ManualActivityPage() {
             {/* Titel */}
             <div>
               <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.activityTitle')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.activityTitle')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <input
                 type="text"
@@ -395,7 +424,8 @@ export default function ManualActivityPage() {
             {/* Beschreibung */}
             <div>
               <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.description')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.description')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <textarea
                 value={description}
@@ -409,11 +439,11 @@ export default function ManualActivityPage() {
 
           {/* ── Rechte Spalte ────────────────────────────────────────────────── */}
           <div className="flex flex-col gap-5">
-
             {/* Tags */}
             <div>
               <label className="mb-2 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.tags')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.tags')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               {tagList.length === 0 ? (
                 <p className="text-sm text-neutral-500">{t('manualActivity.emptyTags')}</p>
@@ -448,7 +478,8 @@ export default function ManualActivityPage() {
             {/* Gear */}
             <div>
               <label className="mb-1.5 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.gear')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.gear')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <select
                 value={gearId}
@@ -457,7 +488,9 @@ export default function ManualActivityPage() {
               >
                 <option value="">{t('manualActivity.none')}</option>
                 {gearList.map(gear => (
-                  <option key={gear.id} value={gear.id}>{gear.name}</option>
+                  <option key={gear.id} value={gear.id}>
+                    {gear.name}
+                  </option>
                 ))}
               </select>
             </div>
@@ -466,12 +499,14 @@ export default function ManualActivityPage() {
             {hasElectricAssistToggle && (
               <div className="flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-700 dark:bg-neutral-900">
                 <div>
-                  <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{t('manualActivity.fields.electricAssist')}</p>
+                  <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                    {t('manualActivity.fields.electricAssist')}
+                  </p>
                   <p className="text-xs text-neutral-500">{t('manualActivity.hints.electricAssist')}</p>
                 </div>
                 <Toggle
                   checked={isElectric}
-                  onChange={(v) => setIsElectric(v)}
+                  onChange={v => setIsElectric(v)}
                   aria-label={t('manualActivity.fields.electricAssist')}
                 />
               </div>
@@ -480,12 +515,14 @@ export default function ManualActivityPage() {
             {/* Virtuell Toggle */}
             <div className="flex items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-700 dark:bg-neutral-900">
               <div>
-                <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">{t('manualActivity.fields.virtual')}</p>
+                <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                  {t('manualActivity.fields.virtual')}
+                </p>
                 <p className="text-xs text-neutral-500">{t('manualActivity.hints.virtual')}</p>
               </div>
               <Toggle
                 checked={isVirtual}
-                onChange={(v) => setIsVirtual(v)}
+                onChange={v => setIsVirtual(v)}
                 aria-label={t('manualActivity.fields.virtual')}
               />
             </div>
@@ -494,13 +531,11 @@ export default function ManualActivityPage() {
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <label className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                  {t('manualActivity.fields.rpe')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                  {t('manualActivity.fields.rpe')}{' '}
+                  <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
                 </label>
                 {rpe !== null && (
-                  <span
-                    className="text-sm font-bold tabular-nums"
-                    style={{ color: RPE_COLORS[rpe] }}
-                  >
+                  <span className="text-sm font-bold tabular-nums" style={{ color: RPE_COLORS[rpe] }}>
                     {rpe} / 10
                   </span>
                 )}
@@ -546,7 +581,8 @@ export default function ManualActivityPage() {
             {/* Feel Emoji-Buttons */}
             <div>
               <label className="mb-2 block text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                {t('manualActivity.fields.feel')} <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
+                {t('manualActivity.fields.feel')}{' '}
+                <span className="text-neutral-500 font-normal">{t('manualActivity.optional')}</span>
               </label>
               <div className="flex gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-3 dark:border-neutral-700 dark:bg-neutral-900">
                 {FEEL_OPTIONS.map(opt => (

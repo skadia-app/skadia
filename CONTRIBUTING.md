@@ -122,7 +122,7 @@ Run what your change touches; CI runs everything.
 | Area | Command |
 | --- | --- |
 | Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` |
-| Frontend | `cd frontend && npm run lint && npm test && npm run build` |
+| Frontend | `cd frontend && npm run lint && npm run format:check && npm test && npm run build` |
 | ML service | `cd services/ml && ruff check . && ruff format --check . && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
 | Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (Podman works the same way) |
 | Setup and helper scripts | `scripts/setup_internal/test.sh`, `scripts/init_garage_internal/test.sh` |
@@ -133,7 +133,9 @@ Run what your change touches; CI runs everything.
 Linting starts from a baseline. `frontend/biome.json` turns off the rules
 the existing code does not satisfy yet; remove a rule from that list once
 the code passes it. `services/ml/ruff.toml` selects the enabled rule groups,
-and `ruff format` defines the Python formatting.
+and `ruff format` defines the Python formatting. The frontend formatting is
+defined in `frontend/biome.json`; `npm run format` applies it. Generated
+files under `frontend/src/lib/` are excluded from formatting.
 
 ## Coding conventions
 

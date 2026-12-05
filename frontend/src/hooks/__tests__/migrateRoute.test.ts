@@ -19,12 +19,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { PlannedRoute, RouteSegment, RouteWaypoint } from '@/api/routes'
-import {
-  needsMigration,
-  migrateRoute,
-  migrateRouteCached,
-  clearMigrationCache,
-} from '../migrateRoute'
+import { needsMigration, migrateRoute, migrateRouteCached, clearMigrationCache } from '../migrateRoute'
 
 // ─── Mock getElevationAtVerticesChunked ───────────────────────────────────────
 const getElevationAtVerticesChunkedMock = vi.hoisted(() => vi.fn())
@@ -100,9 +95,7 @@ function makeSegment2D(
 
 function makeRoute(overrides: Partial<PlannedRoute> & { segments: RouteSegment[] }): PlannedRoute {
   const wps = makeWaypoints(
-    overrides.segments.flatMap(s => [s.from_waypoint, s.to_waypoint]).filter(
-      (id, i, arr) => arr.indexOf(id) === i,
-    ),
+    overrides.segments.flatMap(s => [s.from_waypoint, s.to_waypoint]).filter((id, i, arr) => arr.indexOf(id) === i),
   )
   return {
     id: 'test-route',
@@ -138,7 +131,10 @@ describe('needsMigration', () => {
     const route = makeRoute({
       route_schema_version: 1,
       segments: [
-        makeSegment3D('w1', 'w2', 'routed', [{ dist_m: 0, ele_m: 500 }, { dist_m: 100, ele_m: 510 }]),
+        makeSegment3D('w1', 'w2', 'routed', [
+          { dist_m: 0, ele_m: 500 },
+          { dist_m: 100, ele_m: 510 },
+        ]),
       ],
     })
     expect(needsMigration(route)).toBe(false)
@@ -147,9 +143,7 @@ describe('needsMigration', () => {
   it('M4: route_schema_version===0 → true even if segment has a profile', () => {
     const route = makeRoute({
       route_schema_version: 0,
-      segments: [
-        makeSegment3D('w1', 'w2', 'routed', [{ dist_m: 0, ele_m: 500 }]),
-      ],
+      segments: [makeSegment3D('w1', 'w2', 'routed', [{ dist_m: 0, ele_m: 500 }])],
     })
     expect(needsMigration(route)).toBe(true)
   })
@@ -164,7 +158,7 @@ describe('needsMigration', () => {
   it('version=1 but segment without profile → true (partial T0 save)', () => {
     const route = makeRoute({
       route_schema_version: 1,
-      segments: [makeSegment3D('w1', 'w2')],  // no elevation_profile
+      segments: [makeSegment3D('w1', 'w2')], // no elevation_profile
     })
     expect(needsMigration(route)).toBe(true)
   })
@@ -184,7 +178,7 @@ describe('needsMigration', () => {
     const route = makeRoute({
       route_schema_version: 1,
       segments: [
-        makeSegment3D('w1', 'w2', 'routed', undefined),  // no elevation_profile
+        makeSegment3D('w1', 'w2', 'routed', undefined), // no elevation_profile
       ],
     })
     expect(needsMigration(route)).toBe(true)
@@ -225,7 +219,10 @@ describe('migrateRoute — Stage 1 (coord-Z fill)', () => {
   })
 
   it('segment already has a profile → returned unchanged', async () => {
-    const existingProfile = [{ dist_m: 0, ele_m: 400 }, { dist_m: 1000, ele_m: 450 }]
+    const existingProfile = [
+      { dist_m: 0, ele_m: 400 },
+      { dist_m: 1000, ele_m: 450 },
+    ]
     const seg = makeSegment3D('w1', 'w2', 'routed', existingProfile)
     const route = makeRoute({ segments: [seg] })
 
@@ -242,7 +239,7 @@ describe('migrateRoute — Stage 1 (coord-Z fill)', () => {
 
     const result = await migrateRoute(route)
 
-    expect(result).toBe(route.segments)  // same reference — no copy needed
+    expect(result).toBe(route.segments) // same reference — no copy needed
     expect(getElevationAtVerticesChunkedMock).not.toHaveBeenCalled()
   })
 })
@@ -312,8 +309,8 @@ describe('migrateRoute — Stage 3 (DEM concat-hop)', () => {
     ]
     getElevationAtVerticesChunkedMock.mockResolvedValue(demProfile3)
 
-    const seg3d = makeSegment3D('w1', 'w2')  // Stage 1 fills this
-    const seg2d = makeSegment2D('w2', 'w3')  // Stage 3 fills this
+    const seg3d = makeSegment3D('w1', 'w2') // Stage 1 fills this
+    const seg2d = makeSegment2D('w2', 'w3') // Stage 3 fills this
     const route = makeRoute({ segments: [seg3d, seg2d] })
 
     const result = await migrateRoute(route)
@@ -340,8 +337,8 @@ describe('fillSegmentsViaConcatHop — per-segment independence', () => {
     const demProfile = [
       { dist_m: 0, ele_m: 500 },
       { dist_m: 5000, ele_m: 510 },
-      { dist_m: 10000, ele_m: 520 },  // seg1 last coord (junction physical position)
-      { dist_m: 10000, ele_m: 520 },  // seg2 first coord (same physical position — independent)
+      { dist_m: 10000, ele_m: 520 }, // seg1 last coord (junction physical position)
+      { dist_m: 10000, ele_m: 520 }, // seg2 first coord (same physical position — independent)
       { dist_m: 15000, ele_m: 530 },
       { dist_m: 20000, ele_m: 540 },
     ]
@@ -395,7 +392,7 @@ describe('migrateRouteCached — session cache', () => {
 
     // Second call with same id+updated_at — hits cache, no second DEM hop
     const result2 = await migrateRouteCached(route)
-    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(1)  // still 1
+    expect(getElevationAtVerticesChunkedMock).toHaveBeenCalledTimes(1) // still 1
 
     // Same result returned from cache
     expect(result2).toBe(result1)
@@ -416,7 +413,7 @@ describe('migrateRouteCached — session cache', () => {
     const routeV2 = makeRoute({
       id: 'same-id',
       segments: [seg],
-      updated_at: '2026-01-01T11:00:00Z',  // different timestamp → cache miss
+      updated_at: '2026-01-01T11:00:00Z', // different timestamp → cache miss
     })
 
     await migrateRouteCached(routeV1)
@@ -515,8 +512,9 @@ it('TestMigration_TwoTabsSameRoute_NoConflict — second tab observes 412 with c
   // Server-side bookkeeping: row starts at v=1; first PATCH bumps to v=2.
   let serverVersion = 1
   let serverName = 'orig'
-  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
-    (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const fetchSpy = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (!url.endsWith('/routes/r1')) {
@@ -552,8 +550,7 @@ it('TestMigration_TwoTabsSameRoute_NoConflict — second tab observes 412 with c
         )
       }
       return Promise.reject(new Error(`unexpected method: ${method}`))
-    },
-  )
+    })
 
   try {
     // Tab A and Tab B both load the route — both observe v=1 in the cache.
@@ -608,10 +605,10 @@ it('TestMigration_ApproachEndEqualsNextSplineStart_NoDoubleDrop', async () => {
   // This prevents silent vertex loss when the stillNeedsDem batch is non-contiguous
   // in the original route (e.g. positions [1, 2, 4] of a 5-segment route).
   const demProfile = [
-    { dist_m: 0, ele_m: 500 },      // seg1 coord 0
-    { dist_m: 7000, ele_m: 510 },   // seg1 coord 1 (junction, included in seg1)
-    { dist_m: 7000, ele_m: 510 },   // seg2 coord 0 (junction repeated — seg2 is independent)
-    { dist_m: 14000, ele_m: 520 },  // seg2 coord 1
+    { dist_m: 0, ele_m: 500 }, // seg1 coord 0
+    { dist_m: 7000, ele_m: 510 }, // seg1 coord 1 (junction, included in seg1)
+    { dist_m: 7000, ele_m: 510 }, // seg2 coord 0 (junction repeated — seg2 is independent)
+    { dist_m: 14000, ele_m: 520 }, // seg2 coord 1
   ]
   getElevationAtVerticesChunkedMock.mockResolvedValue(demProfile)
 
@@ -622,7 +619,10 @@ it('TestMigration_ApproachEndEqualsNextSplineStart_NoDoubleDrop', async () => {
     mode: 'routed',
     geometry: {
       type: 'LineString',
-      coordinates: [[11.0, 47.0], [11.1, 47.1]],  // 2D — needs DEM
+      coordinates: [
+        [11.0, 47.0],
+        [11.1, 47.1],
+      ], // 2D — needs DEM
     },
     control_points: [],
     smooth: true,
@@ -636,7 +636,10 @@ it('TestMigration_ApproachEndEqualsNextSplineStart_NoDoubleDrop', async () => {
     mode: 'routed',
     geometry: {
       type: 'LineString',
-      coordinates: [[11.1, 47.1], [11.2, 47.2]],  // starts at same coord as seg1 end
+      coordinates: [
+        [11.1, 47.1],
+        [11.2, 47.2],
+      ], // starts at same coord as seg1 end
     },
     control_points: [],
     smooth: true,

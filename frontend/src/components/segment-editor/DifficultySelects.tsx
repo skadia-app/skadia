@@ -30,13 +30,10 @@ export function DifficultySelects({ segType, sacScale, mtbScale, onChange, disab
   return (
     <div className="grid grid-cols-1 gap-4">
       <div className="space-y-1.5">
-        <label className="text-xs font-medium text-neutral-500 tracking-wide">{t('segmentEditor.sidebar.sacScale')}</label>
-        <ColoredSelect
-          value={sacScale}
-          onChange={v => onChange('sac', v)}
-          options={sacOptions}
-          disabled={disabled}
-        />
+        <label className="text-xs font-medium text-neutral-500 tracking-wide">
+          {t('segmentEditor.sidebar.sacScale')}
+        </label>
+        <ColoredSelect value={sacScale} onChange={v => onChange('sac', v)} options={sacOptions} disabled={disabled} />
       </div>
 
       <div className="space-y-1.5">
@@ -52,12 +49,7 @@ export function DifficultySelects({ segType, sacScale, mtbScale, onChange, disab
             {t('segmentEditor.sidebar.detailsLink')}
           </a>
         </label>
-        <ColoredSelect
-          value={mtbScale}
-          onChange={v => onChange('mtb', v)}
-          options={mtbOptions}
-          disabled={disabled}
-        />
+        <ColoredSelect value={mtbScale} onChange={v => onChange('mtb', v)} options={mtbOptions} disabled={disabled} />
       </div>
     </div>
   )

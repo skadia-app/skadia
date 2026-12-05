@@ -87,13 +87,11 @@ export default function GearFilterInput({
   // Only show active (non-retired) gear
   const activeGear = allGear.filter((g: Gear) => !g.is_retired)
 
-  const filterMap = new Map(value.map((f) => [f.id, f]))
-  const deviceFilterMap = new Map(deviceValue.map((f) => [f.id, f]))
+  const filterMap = new Map(value.map(f => [f.id, f]))
+  const deviceFilterMap = new Map(deviceValue.map(f => [f.id, f]))
 
   const searchLower = search.toLowerCase().trim()
-  const filteredGear = activeGear.filter(
-    (g: Gear) => g.name.toLowerCase().includes(searchLower),
-  )
+  const filteredGear = activeGear.filter((g: Gear) => g.name.toLowerCase().includes(searchLower))
   const filteredDevices = onDeviceChange
     ? allDevices.filter((d: Device) => deviceLabel(d).toLowerCase().includes(searchLower))
     : []
@@ -103,9 +101,9 @@ export default function GearFilterInput({
     if (!current) {
       onChange([...value, { id: gear.id, name: gear.name, type: gear.type, state: 'include' }])
     } else if (current.state === 'include') {
-      onChange(value.map((f) => f.id === gear.id ? { ...f, state: 'exclude' as GearFilterState } : f))
+      onChange(value.map(f => (f.id === gear.id ? { ...f, state: 'exclude' as GearFilterState } : f)))
     } else {
-      onChange(value.filter((f) => f.id !== gear.id))
+      onChange(value.filter(f => f.id !== gear.id))
     }
   }
 
@@ -113,16 +111,19 @@ export default function GearFilterInput({
     if (!onDeviceChange) return
     const current = deviceFilterMap.get(device.id)
     if (!current) {
-      onDeviceChange([...deviceValue, {
-        id: device.id,
-        name: deviceLabel(device),
-        deviceType: device.type,
-        state: 'include',
-      }])
+      onDeviceChange([
+        ...deviceValue,
+        {
+          id: device.id,
+          name: deviceLabel(device),
+          deviceType: device.type,
+          state: 'include',
+        },
+      ])
     } else if (current.state === 'include') {
-      onDeviceChange(deviceValue.map((f) => f.id === device.id ? { ...f, state: 'exclude' as GearFilterState } : f))
+      onDeviceChange(deviceValue.map(f => (f.id === device.id ? { ...f, state: 'exclude' as GearFilterState } : f)))
     } else {
-      onDeviceChange(deviceValue.filter((f) => f.id !== device.id))
+      onDeviceChange(deviceValue.filter(f => f.id !== device.id))
     }
   }
 
@@ -161,7 +162,10 @@ export default function GearFilterInput({
         {hasActive && !compact && (
           <button
             type="button"
-            onClick={() => { onChange([]); onDeviceChange?.([]) }}
+            onClick={() => {
+              onChange([])
+              onDeviceChange?.([])
+            }}
             className="text-xs text-accent-DEFAULT hover:text-accent-600 cursor-pointer"
           >
             {t('gearPages.actions.reset')}
@@ -174,7 +178,7 @@ export default function GearFilterInput({
         <input
           type="text"
           value={search}
-          onChange={(e) => {
+          onChange={e => {
             setSearch(e.target.value)
             handleOpen()
           }}
@@ -186,7 +190,10 @@ export default function GearFilterInput({
         {search && (
           <button
             type="button"
-            onClick={() => { setSearch(''); setListOpen(false) }}
+            onClick={() => {
+              setSearch('')
+              setListOpen(false)
+            }}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
           >
             &#10005;
@@ -219,7 +226,9 @@ export default function GearFilterInput({
                     <span className="flex-shrink-0" aria-hidden="true">
                       {gearTypeIcon(gear.type, gear.scope)}
                     </span>
-                    <span className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}>
+                    <span
+                      className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}
+                    >
                       {gear.name}
                     </span>
                     {!state && (
@@ -261,11 +270,15 @@ export default function GearFilterInput({
                     className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-sm rounded-md border transition-colors cursor-pointer text-left ${stateStyle(state)}`}
                   >
                     <span className="flex-shrink-0 text-neutral-400" aria-hidden="true">
-                      {device.type === 'recorder'
-                        ? <Smartphone className="w-3.5 h-3.5 inline" />
-                        : <Radio className="w-3.5 h-3.5 inline" />}
+                      {device.type === 'recorder' ? (
+                        <Smartphone className="w-3.5 h-3.5 inline" />
+                      ) : (
+                        <Radio className="w-3.5 h-3.5 inline" />
+                      )}
                     </span>
-                    <span className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}>
+                    <span
+                      className={`text-neutral-800 dark:text-neutral-200 ${state === 'exclude' ? 'line-through' : ''}`}
+                    >
                       {deviceLabel(device)}
                     </span>
                     {!state && (
@@ -289,9 +302,7 @@ export default function GearFilterInput({
       )}
 
       {hasActive && !compact && (
-        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 mt-1.5">
-          {t('gearPages.filter.hint')}
-        </p>
+        <p className="text-[10px] text-neutral-400 dark:text-neutral-500 mt-1.5">{t('gearPages.filter.hint')}</p>
       )}
     </div>
   )

@@ -11,22 +11,13 @@ vi.mock('@/providers/UserProvider', () => ({
 
 const SUMMITS: SummaryItem[] = [
   { osm_id: 1, name: 'Großglockner', track_pos: 5, ele_m: 3798 },
-  { osm_id: 2, name: 'Watzmann',     track_pos: 10, ele_m: 2713 },
+  { osm_id: 2, name: 'Watzmann', track_pos: 10, ele_m: 2713 },
 ]
 
-const WATERS: SummaryItem[] = [
-  { osm_id: 10, name: 'Gosausee', track_pos: 3, ele_m: 933 },
-]
+const WATERS: SummaryItem[] = [{ osm_id: 10, name: 'Gosausee', track_pos: 3, ele_m: 933 }]
 
 function summit(label = '2 Gipfel') {
-  return render(
-    <SymbolListPopover
-      kind="summit"
-      icon={<span>⛰</span>}
-      label={label}
-      items={SUMMITS}
-    />,
-  )
+  return render(<SymbolListPopover kind="summit" icon={<span>⛰</span>} label={label} items={SUMMITS} />)
 }
 
 describe('SymbolListPopover', () => {
@@ -76,13 +67,7 @@ describe('SymbolListPopover', () => {
   it('onHover fires only for kind=summit, not for water', () => {
     const onHover = vi.fn()
     render(
-      <SymbolListPopover
-        kind="water"
-        icon={<span>💧</span>}
-        label="1 Gewässer"
-        items={WATERS}
-        onHover={onHover}
-      />,
+      <SymbolListPopover kind="water" icon={<span>💧</span>} label="1 Gewässer" items={WATERS} onHover={onHover} />,
     )
     fireEvent.mouseEnter(screen.getByRole('button'))
     expect(onHover).not.toHaveBeenCalled()
@@ -90,15 +75,7 @@ describe('SymbolListPopover', () => {
 
   it('onHover fires for kind=summit with correct args', () => {
     const onHover = vi.fn()
-    render(
-      <SymbolListPopover
-        kind="summit"
-        icon={<span>⛰</span>}
-        label="2 Gipfel"
-        items={SUMMITS}
-        onHover={onHover}
-      />,
-    )
+    render(<SymbolListPopover kind="summit" icon={<span>⛰</span>} label="2 Gipfel" items={SUMMITS} onHover={onHover} />)
     fireEvent.mouseEnter(screen.getByRole('button'))
     expect(onHover).toHaveBeenCalledTimes(1)
     expect(onHover).toHaveBeenCalledWith('summit', SUMMITS)
@@ -120,14 +97,7 @@ describe('SymbolListPopover', () => {
   })
 
   it('empty items → popover content not rendered after open', () => {
-    render(
-      <SymbolListPopover
-        kind="summit"
-        icon={<span>⛰</span>}
-        label="0 Gipfel"
-        items={[]}
-      />,
-    )
+    render(<SymbolListPopover kind="summit" icon={<span>⛰</span>} label="0 Gipfel" items={[]} />)
     fireEvent.mouseEnter(screen.getByRole('button'))
     // No tooltip because items is empty
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()

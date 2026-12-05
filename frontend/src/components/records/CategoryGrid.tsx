@@ -33,9 +33,9 @@ const SECTION_ICONS: Record<string, React.ReactElement> = {
 }
 
 const SECTIONS: SectionDef[] = [
-  { prefix: CATEGORY_PREFIXES.dist,  labelKey: 'records.sections.distance',  color: 'blue' },
-  { prefix: CATEGORY_PREFIXES.power, labelKey: 'records.sections.power',     color: 'orange' },
-  { prefix: CATEGORY_PREFIXES.elev,  labelKey: 'records.sections.elevation', color: 'green' },
+  { prefix: CATEGORY_PREFIXES.dist, labelKey: 'records.sections.distance', color: 'blue' },
+  { prefix: CATEGORY_PREFIXES.power, labelKey: 'records.sections.power', color: 'orange' },
+  { prefix: CATEGORY_PREFIXES.elev, labelKey: 'records.sections.elevation', color: 'green' },
 ]
 
 interface CategoryGridProps {
@@ -49,16 +49,16 @@ export function CategoryGrid({ records, sportGroup, language }: CategoryGridProp
   const rank1 = useMemo(() => pickBestPerCategory(records), [records])
 
   const sections = useMemo(() => {
-    return SECTIONS.map((sec) => {
+    return SECTIONS.map(sec => {
       const items = rank1
-        .filter((r) => r.category.startsWith(sec.prefix))
+        .filter(r => r.category.startsWith(sec.prefix))
         .sort((a, b) => {
           const ia = CATEGORY_KEYS.indexOf(a.category)
           const ib = CATEGORY_KEYS.indexOf(b.category)
           return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib)
         })
       return { ...sec, items }
-    }).filter((sec) => sec.items.length > 0)
+    }).filter(sec => sec.items.length > 0)
   }, [rank1])
 
   if (sections.length === 0) return null
@@ -76,14 +76,16 @@ export function CategoryGrid({ records, sportGroup, language }: CategoryGridProp
 
   return (
     <div className="space-y-3">
-      {sections.map((sec) => (
+      {sections.map(sec => (
         <div key={sec.prefix} className={`border-l-[3px] ${borderClass[sec.color]} pl-3`}>
-          <div className={`text-[10px] font-semibold uppercase tracking-wider mb-2 flex items-center gap-1.5 ${textClass[sec.color]}`}>
+          <div
+            className={`text-[10px] font-semibold uppercase tracking-wider mb-2 flex items-center gap-1.5 ${textClass[sec.color]}`}
+          >
             {SECTION_ICONS[sec.color]}
             {t(sec.labelKey)}
           </div>
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 gap-1.5">
-            {sec.items.map((record) => (
+            {sec.items.map(record => (
               <PRCell
                 key={record.id}
                 record={record}

@@ -114,10 +114,13 @@ describe('RoutePlannerMapHandle', () => {
   beforeEach(() => {
     maplibreMock.maps.length = 0
     maplibreMock.markers.length = 0
-    vi.stubGlobal('ResizeObserver', class {
-      observe = vi.fn()
-      disconnect = vi.fn()
-    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn()
+        disconnect = vi.fn()
+      },
+    )
   })
 
   it('RoutePlannerMapHandle.setHoverPoint creates+positions marker', () => {

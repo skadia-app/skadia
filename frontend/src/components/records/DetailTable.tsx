@@ -48,7 +48,7 @@ export function DetailTable({
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const toggle = useCallback((category: string) => {
-    setExpanded((prev) => {
+    setExpanded(prev => {
       const next = new Set(prev)
       if (next.has(category)) next.delete(category)
       else next.add(category)
@@ -87,17 +87,23 @@ export function DetailTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/50">
-          {categories.map((cat) => {
+          {categories.map(cat => {
             const rank1 = rank1ByCategory.get(cat)
             if (!rank1) return null
             // Ranks 2/3 are taken from the same sport_group as the picked rank-1
             // (otherwise we'd mix groups and the deltas would compare apples and oranges).
             const catRecords = records
-              .filter((r) => r.category === cat && r.sport_group === rank1.sport_group)
+              .filter(r => r.category === cat && r.sport_group === rank1.sport_group)
               .sort((a, b) => a.rank - b.rank)
             const hasMore = catRecords.length > 1
             const isExpanded = expanded.has(cat)
-            const display = formatBestEffortDisplay(cat, rank1.elapsed_time_s, rank1.value_numeric, sportGroup, unitFormatters.options)
+            const display = formatBestEffortDisplay(
+              cat,
+              rank1.elapsed_time_s,
+              rank1.value_numeric,
+              sportGroup,
+              unitFormatters.options,
+            )
             const valueColor = categoryColorHint(cat)
 
             const isChartExpanded = chartExpandedCategory === cat
@@ -111,7 +117,13 @@ export function DetailTable({
                 onClick={hasMore ? () => toggle(cat) : undefined}
               >
                 <td className="px-4 py-2.5">
-                  <span className={cn('w-5 h-5 inline-flex items-center justify-center rounded-full text-[9px] font-bold', RANK_STYLES[1].bg, RANK_STYLES[1].text)}>
+                  <span
+                    className={cn(
+                      'w-5 h-5 inline-flex items-center justify-center rounded-full text-[9px] font-bold',
+                      RANK_STYLES[1].bg,
+                      RANK_STYLES[1].text,
+                    )}
+                  >
                     #1
                   </span>
                 </td>
@@ -128,26 +140,36 @@ export function DetailTable({
                 </td>
                 <td className="text-right px-4 font-bold tabular-nums">
                   <span className={cn(valueColor)}>{display.primary}</span>
-                  {display.secondary && <div className="text-[9px] text-neutral-500 font-normal">{display.secondary}</div>}
+                  {display.secondary && (
+                    <div className="text-[9px] text-neutral-500 font-normal">{display.secondary}</div>
+                  )}
                 </td>
                 <td className="px-4 text-xs">
                   <Link
                     to={`/activities/${rank1.activity_id}`}
                     className="text-neutral-500 dark:text-neutral-400 hover:text-blue-500 dark:hover:text-blue-400"
-                    onClick={(e) => e.stopPropagation()}
+                    onClick={e => e.stopPropagation()}
                   >
                     {fmtDateMedium(rank1.achieved_at)}
                   </Link>
                 </td>
                 <td className="px-2">
                   {hasMore && (
-                    <ChevronDown className={cn('w-3.5 h-3.5 text-neutral-400 dark:text-neutral-600 transition-transform', isExpanded && 'rotate-180')} />
+                    <ChevronDown
+                      className={cn(
+                        'w-3.5 h-3.5 text-neutral-400 dark:text-neutral-600 transition-transform',
+                        isExpanded && 'rotate-180',
+                      )}
+                    />
                   )}
                 </td>
                 {renderChart && onChartToggle && (
                   <td className="px-2">
                     <button
-                      onClick={(e) => { e.stopPropagation(); onChartToggle(cat) }}
+                      onClick={e => {
+                        e.stopPropagation()
+                        onChartToggle(cat)
+                      }}
                       title={isChartExpanded ? t('records.chart.hide') : t('records.chart.show')}
                       className={cn(
                         'p-1 rounded transition-colors',
@@ -162,7 +184,7 @@ export function DetailTable({
                 )}
               </tr>,
               ...(isExpanded
-                ? catRecords.slice(1).map((r) => {
+                ? catRecords.slice(1).map(r => {
                     const rank1Time = rank1.elapsed_time_s
                     const rank1Val = rank1.value_numeric
                     let delta = ''
@@ -183,19 +205,38 @@ export function DetailTable({
                         delta = `−${new Intl.NumberFormat(unitFormatters.options.locale, { maximumFractionDigits: 0 }).format(Math.round(diff))}`
                       }
                     }
-                    const d = formatBestEffortDisplay(cat, r.elapsed_time_s, r.value_numeric, sportGroup, unitFormatters.options)
+                    const d = formatBestEffortDisplay(
+                      cat,
+                      r.elapsed_time_s,
+                      r.value_numeric,
+                      sportGroup,
+                      unitFormatters.options,
+                    )
                     const style = RANK_STYLES[r.rank] ?? RANK_STYLES[3]
                     return (
                       <tr key={r.id} className="bg-neutral-50/50 dark:bg-neutral-800/10">
                         <td className="px-4 py-1.5">
-                          <span className={cn('w-4 h-4 inline-flex items-center justify-center rounded-full text-[8px] font-bold', style.bg, style.text)}>
+                          <span
+                            className={cn(
+                              'w-4 h-4 inline-flex items-center justify-center rounded-full text-[8px] font-bold',
+                              style.bg,
+                              style.text,
+                            )}
+                          >
                             #{r.rank}
                           </span>
                         </td>
-                        <td className="px-3 text-neutral-400 dark:text-neutral-500 text-xs">{categoryLabel(cat, language)}</td>
-                        <td className="text-right px-4 tabular-nums text-neutral-500 dark:text-neutral-400 text-xs">{d.primary}</td>
+                        <td className="px-3 text-neutral-400 dark:text-neutral-500 text-xs">
+                          {categoryLabel(cat, language)}
+                        </td>
+                        <td className="text-right px-4 tabular-nums text-neutral-500 dark:text-neutral-400 text-xs">
+                          {d.primary}
+                        </td>
                         <td className="px-4 text-neutral-500 dark:text-neutral-600 text-[10px]">
-                          <Link to={`/activities/${r.activity_id}`} className="hover:text-blue-500 dark:hover:text-blue-400">
+                          <Link
+                            to={`/activities/${r.activity_id}`}
+                            className="hover:text-blue-500 dark:hover:text-blue-400"
+                          >
                             {fmtDateMedium(r.achieved_at)}
                           </Link>
                           {delta && <span className="text-neutral-400 dark:text-neutral-600 ml-2">{delta}</span>}
@@ -209,7 +250,10 @@ export function DetailTable({
               // Chart expansion row
               ...(isChartExpanded && renderChart && rank1.sport_group
                 ? [
-                    <tr key={`chart-${cat}`} className="bg-neutral-50/30 dark:bg-neutral-800/10 border-t border-neutral-100 dark:border-neutral-800/50">
+                    <tr
+                      key={`chart-${cat}`}
+                      className="bg-neutral-50/30 dark:bg-neutral-800/10 border-t border-neutral-100 dark:border-neutral-800/50"
+                    >
                       <td colSpan={colCount} className="p-0">
                         {renderChart(cat, rank1.sport_group)}
                       </td>

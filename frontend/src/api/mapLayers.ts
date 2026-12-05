@@ -94,11 +94,7 @@ export async function createMapLayer(body: Partial<MapLayer>): Promise<MapLayer>
  *   required when patching url_template or style_url (server returns 428 otherwise).
  *   Uses X-If-Match-Updated-At to avoid RFC 7232 quoting issues with raw If-Match.
  */
-export async function patchMapLayer(
-  id: number,
-  body: Partial<MapLayer>,
-  ifMatchUpdatedAt?: string,
-): Promise<void> {
+export async function patchMapLayer(id: number, body: Partial<MapLayer>, ifMatchUpdatedAt?: string): Promise<void> {
   const headers: Record<string, string> = {}
   if (ifMatchUpdatedAt) headers['X-If-Match-Updated-At'] = ifMatchUpdatedAt
   await apiClient(`/admin/map-layers/${id}`, { method: 'PATCH', body, headers })
@@ -112,10 +108,7 @@ export async function bulkSortMapLayers(items: { id: number; sort_order: number 
   await apiClient('/admin/map-layers/sort', { method: 'POST', body: items })
 }
 
-export async function patchSystemLayerVisibility(
-  key: string,
-  body: Partial<SystemLayerVisibility>,
-): Promise<void> {
+export async function patchSystemLayerVisibility(key: string, body: Partial<SystemLayerVisibility>): Promise<void> {
   await apiClient(`/admin/system-layer-visibility/${key}`, { method: 'PATCH', body })
 }
 
@@ -139,8 +132,6 @@ export async function deleteUserMapLayer(id: number): Promise<void> {
   await apiClient(`/map-layers/user/${id}`, { method: 'DELETE' })
 }
 
-export async function bulkSortUserMapLayers(
-  items: { id: number; sort_order: number }[],
-): Promise<void> {
+export async function bulkSortUserMapLayers(items: { id: number; sort_order: number }[]): Promise<void> {
   await apiClient('/map-layers/user/sort', { method: 'POST', body: items })
 }

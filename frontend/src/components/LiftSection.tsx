@@ -33,7 +33,7 @@ interface LiftSectionProps {
 
 async function throwOnError(res: Response): Promise<Response> {
   if (res.ok) return res
-  const body = await res.json().catch(() => ({})) as Record<string, unknown>
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
   const msg = typeof body.message === 'string' ? body.message : `HTTP ${res.status}`
   throw new Error(msg)
 }
@@ -79,7 +79,9 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
 
   const unconfirm = useMutation({
     mutationFn: (id: string) =>
-      apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}/unconfirm`, { method: 'PATCH' }).then(throwOnError),
+      apiFetch(`/api/v1/activities/${activityId}/lift-candidates/${id}/unconfirm`, { method: 'PATCH' }).then(
+        throwOnError,
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['lift-candidates', activityId] })
       qc.invalidateQueries({ queryKey: ['activity', activityId] })
@@ -89,20 +91,13 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
   const net = getNetActivityTotals(activity as Activity)
 
   // Heuristic candidates not rejected by user — shown for confirmation/unconfirmation
-  const heuristicCandidates = candidates.filter(
-    c => c.source === 'heuristic' && !c.rejected_by_user,
-  )
+  const heuristicCandidates = candidates.filter(c => c.source === 'heuristic' && !c.rejected_by_user)
   const unconfirmed = heuristicCandidates.filter(c => !c.confirmed)
 
-  const unreviewedCandidateCount = candidates.filter(
-    c => !c.confirmed && !c.rejected_by_user,
-  ).length
+  const unreviewedCandidateCount = candidates.filter(c => !c.confirmed && !c.rejected_by_user).length
   const detectionDisabledForActivity =
-    activity.lift_detection_osm_override === false &&
-    activity.lift_detection_heuristic_override === false
-  const showReviewBanner =
-    detectionDisabledForActivity ||
-    unreviewedCandidateCount > 0
+    activity.lift_detection_osm_override === false && activity.lift_detection_heuristic_override === false
+  const showReviewBanner = detectionDisabledForActivity || unreviewedCandidateCount > 0
 
   if (liftCount === 0 && unconfirmed.length === 0 && !showReviewBanner) return null
 
@@ -140,16 +135,24 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
           </div>
 
           <div className="flex justify-between">
-            <span className="text-neutral-500 dark:text-neutral-400">{t('liftSection.tripCount', { count: liftCount })}</span>
-            <span>{formatDistance(liftDistanceM ?? 0)} · {Math.round(liftDurationS ? liftDurationS / 60 : 0)} min</span>
+            <span className="text-neutral-500 dark:text-neutral-400">
+              {t('liftSection.tripCount', { count: liftCount })}
+            </span>
+            <span>
+              {formatDistance(liftDistanceM ?? 0)} · {Math.round(liftDurationS ? liftDurationS / 60 : 0)} min
+            </span>
           </div>
           <div className="flex justify-between">
             <span className="text-neutral-500 dark:text-neutral-400">{t('liftSection.liftElevation')}</span>
-            <span>{formatElevation(liftAscentM ?? 0)} / {formatElevation(liftDescentM ?? 0)}</span>
+            <span>
+              {formatElevation(liftAscentM ?? 0)} / {formatElevation(liftDescentM ?? 0)}
+            </span>
           </div>
           <div className="border-t border-neutral-200 dark:border-neutral-800 pt-2 flex justify-between font-medium">
             <span>{t('liftSection.net')}</span>
-            <span>{formatDistance(net.distanceM)} · {formatElevation(net.elevationGainM)}↑</span>
+            <span>
+              {formatDistance(net.distanceM)} · {formatElevation(net.elevationGainM)}↑
+            </span>
           </div>
           <label className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 cursor-pointer">
             <input
@@ -167,17 +170,26 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
               {heuristicCandidates.map(c => {
                 const start = new Date(c.started_at)
                 const hhmm = `${start.getHours().toString().padStart(2, '0')}:${start.getMinutes().toString().padStart(2, '0')}`
-                const ascentDesc = c.descent_m && c.descent_m > 0
-                  ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
-                  : `+${formatElevation(c.ascent_m)}`
+                const ascentDesc =
+                  c.descent_m && c.descent_m > 0
+                    ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
+                    : `+${formatElevation(c.ascent_m)}`
 
                 return (
-                  <div key={c.id} className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm">
+                  <div
+                    key={c.id}
+                    className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm"
+                  >
                     <span className="flex-1">
                       {hhmm} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
-                      {c.confidence === 'high' && <span className="ml-1 text-xs text-green-600 dark:text-green-400">{t('liftSection.highConfidence')}</span>}
-                      {' '}
-                      <span className={`text-xs font-medium ${c.confirmed ? 'text-green-700 dark:text-green-400' : 'text-neutral-400'}`}>
+                      {c.confidence === 'high' && (
+                        <span className="ml-1 text-xs text-green-600 dark:text-green-400">
+                          {t('liftSection.highConfidence')}
+                        </span>
+                      )}{' '}
+                      <span
+                        className={`text-xs font-medium ${c.confirmed ? 'text-green-700 dark:text-green-400' : 'text-neutral-400'}`}
+                      >
                         {c.confirmed ? t('liftSection.confirmed') : t('liftSection.open')}
                       </span>
                     </span>
@@ -224,14 +236,22 @@ export default function LiftSection({ activity, onToggleExclude, onOpenReview }:
           {unconfirmed.map(c => {
             const start = new Date(c.started_at)
             const hhmm = `${start.getHours().toString().padStart(2, '0')}:${start.getMinutes().toString().padStart(2, '0')}`
-            const ascentDesc = c.descent_m && c.descent_m > 0
-              ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
-              : `+${formatElevation(c.ascent_m)}`
+            const ascentDesc =
+              c.descent_m && c.descent_m > 0
+                ? `+${formatElevation(c.ascent_m)} / −${formatElevation(c.descent_m)}`
+                : `+${formatElevation(c.ascent_m)}`
             return (
-              <div key={c.id} className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm">
+              <div
+                key={c.id}
+                className="flex items-center gap-2 rounded border border-neutral-200 dark:border-neutral-800 p-2 text-sm"
+              >
                 <span className="flex-1">
                   {hhmm} · {ascentDesc} · {Math.round(c.duration_s / 60)} min
-                  {c.confidence === 'high' && <span className="ml-1 text-xs text-green-600 dark:text-green-400">{t('liftSection.highConfidence')}</span>}
+                  {c.confidence === 'high' && (
+                    <span className="ml-1 text-xs text-green-600 dark:text-green-400">
+                      {t('liftSection.highConfidence')}
+                    </span>
+                  )}
                 </span>
                 <button
                   onClick={() => confirm.mutate(c.id)}

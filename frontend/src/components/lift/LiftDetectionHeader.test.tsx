@@ -184,10 +184,7 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
 
     await waitFor(() => {
       expect(mockPut).toHaveBeenCalledWith('act-1', { osm: false, heuristic: true })
-      expect(mockApiFetch).toHaveBeenCalledWith(
-        '/api/v1/activities/act-1/lifts/recalculate-all',
-        { method: 'POST' },
-      )
+      expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/activities/act-1/lifts/recalculate-all', { method: 'POST' })
       expect(onJobStarted).toHaveBeenCalled()
     })
   })
@@ -210,10 +207,7 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
 
     await waitFor(() => {
       expect(mockPut).toHaveBeenCalledWith('act-1', { osm: false, heuristic: false })
-      expect(mockApiFetch).toHaveBeenCalledWith(
-        '/api/v1/activities/act-1/lifts/recalculate-all',
-        { method: 'POST' },
-      )
+      expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/activities/act-1/lifts/recalculate-all', { method: 'POST' })
       expect(onJobStarted).not.toHaveBeenCalled()
     })
   })
@@ -221,10 +215,12 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
   it('409 from recalculate-all shows "Job läuft bereits" toast and still calls onJobStarted', async () => {
     const onJobStarted = vi.fn()
     mockPut.mockResolvedValue(undefined)
-    mockApiFetch.mockResolvedValue(new Response('{}', {
-      status: 409,
-      headers: { 'Content-Type': 'application/json' },
-    }))
+    mockApiFetch.mockResolvedValue(
+      new Response('{}', {
+        status: 409,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
 
     await renderHeader({ onJobStarted })
 
@@ -272,13 +268,18 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
     const invalidateSpy = vi.spyOn(QueryClient.prototype, 'invalidateQueries')
     try {
       mockPut.mockResolvedValue(undefined)
-      mockApiFetch.mockResolvedValue(new Response(JSON.stringify({
-        detail: 'sport cycling hat keine Lift-Erkennung',
-        code: 'NOT_LIFT_ELIGIBLE',
-      }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/problem+json' },
-      }))
+      mockApiFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: 'sport cycling hat keine Lift-Erkennung',
+            code: 'NOT_LIFT_ELIGIBLE',
+          }),
+          {
+            status: 400,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
+        ),
+      )
 
       await renderHeader({})
 
@@ -291,9 +292,11 @@ describe('LiftDetectionHeader — automatic recompute on toggle', () => {
 
       const successInvalidations = invalidateSpy.mock.calls.filter(([arg]) => {
         const key = (arg as { queryKey?: unknown[] } | undefined)?.queryKey
-        return Array.isArray(key) &&
+        return (
+          Array.isArray(key) &&
           key[1] === 'act-1' &&
           (key[0] === 'lift-candidates' || key[0] === 'lift-candidates-inspector' || key[0] === 'activity')
+        )
       })
       expect(successInvalidations).toEqual([])
     } finally {
@@ -326,10 +329,7 @@ describe('LiftDetectionHeader — Reset control', () => {
 
     await waitFor(() => {
       expect(mockDelete).toHaveBeenCalledWith('act-1')
-      expect(mockApiFetch).toHaveBeenCalledWith(
-        '/api/v1/activities/act-1/lifts/recalculate-all',
-        { method: 'POST' },
-      )
+      expect(mockApiFetch).toHaveBeenCalledWith('/api/v1/activities/act-1/lifts/recalculate-all', { method: 'POST' })
     })
   })
 

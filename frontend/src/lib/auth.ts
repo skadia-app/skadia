@@ -20,7 +20,7 @@ const DEV_TOKEN = 'eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkZXYtdXNlciIs
 if (DEV_AUTH && !import.meta.env.DEV) {
   console.error(
     '[auth] CRITICAL: VITE_DEV_AUTH is enabled in a non-dev build. ' +
-    'This bypasses all authentication. Remove VITE_DEV_AUTH from your production environment.',
+      'This bypasses all authentication. Remove VITE_DEV_AUTH from your production environment.',
   )
 }
 
@@ -185,8 +185,14 @@ export async function apiFetch(input: string, init?: RequestInit): Promise<Respo
 }
 
 const PUBLIC_PATHS = [
-  '/login', '/register', '/forgot-password', '/reset-password',
-  '/verify-email', '/callback', '/confirm-email-change', '/cancel-deletion',
+  '/login',
+  '/register',
+  '/forgot-password',
+  '/reset-password',
+  '/verify-email',
+  '/callback',
+  '/confirm-email-change',
+  '/cancel-deletion',
 ]
 
 /** Redirect to login, preserving the current URL as returnTo parameter. */

@@ -18,7 +18,7 @@ export function useEnrichmentSettings() {
 
   const mutation = useMutation({
     mutationFn: (patch: Partial<EnrichmentSettings>) => updateEnrichmentSettings(patch),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(QUERY_KEY, updated)
     },
     onError: () => {

@@ -6,7 +6,10 @@ import RouteSuggestionDialog from '../RouteSuggestionDialog'
 import { ToastProvider } from '@/lib/toast'
 import { suggestRoute } from '@/api/routes'
 
-const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({ locale: 'de', units: 'metric' }))
+const mockUserPrefs = vi.hoisted((): { locale: string; units: 'metric' | 'imperial' } => ({
+  locale: 'de',
+  units: 'metric',
+}))
 
 vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
@@ -43,11 +46,7 @@ function renderDialog() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <RouteSuggestionDialog
-          start={[10, 48]}
-          onClose={vi.fn()}
-          onResult={vi.fn()}
-        />
+        <RouteSuggestionDialog start={[10, 48]} onClose={vi.fn()} onResult={vi.fn()} />
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -122,13 +121,11 @@ describe('RouteSuggestionDialog modifier controls', () => {
 
     mockSuggestRoute.mockClear()
     rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}
+      >
         <ToastProvider>
-          <RouteSuggestionDialog
-            start={[10, 48]}
-            onClose={vi.fn()}
-            onResult={vi.fn()}
-          />
+          <RouteSuggestionDialog start={[10, 48]} onClose={vi.fn()} onResult={vi.fn()} />
         </ToastProvider>
       </QueryClientProvider>,
     )

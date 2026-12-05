@@ -11,7 +11,9 @@ import ActivityContextCard from './ActivityContextCard'
 vi.mock('@/components/activity/TagsBadges', () => ({
   default: ({ tags }: { tags: string[] }) => (
     <div aria-label="Tags">
-      {tags.map(tag => <span key={tag}>{tag}</span>)}
+      {tags.map(tag => (
+        <span key={tag}>{tag}</span>
+      ))}
     </div>
   ),
 }))
@@ -107,11 +109,7 @@ const bestEffort: BestEffortRanked = {
 describe('ActivityContextCard', () => {
   it('keeps the compact context order and visible activity metadata', () => {
     const { container } = render(
-      <ActivityContextCard
-        activity={activity()}
-        bestEfforts={[bestEffort]}
-        nearMisses={[]}
-      />,
+      <ActivityContextCard activity={activity()} bestEfforts={[bestEffort]} nearMisses={[]} />,
       { wrapper },
     )
 

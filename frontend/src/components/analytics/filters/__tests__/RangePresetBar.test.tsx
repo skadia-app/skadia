@@ -7,10 +7,7 @@ import RangePresetBar, { type Preset, type DateRange, type PresetValue } from '.
 vi.mock('@/components/DateRangePicker', () => ({
   default: ({ onChange }: { onChange: (from: string, to: string) => void }) => (
     <div data-testid="date-range-picker">
-      <button
-        data-testid="mock-picker-apply"
-        onClick={() => onChange('2024-01-01', '2024-03-31')}
-      >
+      <button data-testid="mock-picker-apply" onClick={() => onChange('2024-01-01', '2024-03-31')}>
         Anwenden
       </button>
     </div>
@@ -18,9 +15,9 @@ vi.mock('@/components/DateRangePicker', () => ({
 }))
 
 const PRESETS: Preset[] = [
-  { value: '7d',     label: '7 Tage' },
-  { value: '30d',    label: '30 Tage' },
-  { value: '90d',    label: '90 Tage' },
+  { value: '7d', label: '7 Tage' },
+  { value: '30d', label: '30 Tage' },
+  { value: '90d', label: '90 Tage' },
   { value: 'custom', label: 'Benutzerdefiniert' },
 ]
 
@@ -73,10 +70,7 @@ describe('RangePresetBar', () => {
   })
 
   it('falls back to the localized custom label when a custom label is not provided', () => {
-    const unlabeledPresets = [
-      { value: '30d', label: '30d' },
-      { value: 'custom' },
-    ] as Preset[]
+    const unlabeledPresets = [{ value: '30d', label: '30d' }, { value: 'custom' }] as Preset[]
 
     render(<RangePresetBar presets={unlabeledPresets} value="30d" onChange={onChange} />)
 

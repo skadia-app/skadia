@@ -2,11 +2,7 @@ import { useState, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import {
-  GridComponent,
-  TooltipComponent,
-  DataZoomComponent,
-} from 'echarts/components'
+import { GridComponent, TooltipComponent, DataZoomComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { useTranslation } from 'react-i18next'
 import { fetchHealthFitnessAge } from '@/api/analytics'
@@ -36,64 +32,61 @@ export default function FitnessAgeChart() {
 
   const latestAge = validEntries.length > 0 ? validEntries[validEntries.length - 1].fitness_age : null
 
-  const containerRef = useECharts(
-    () => {
-      if (validEntries.length === 0) return { series: [] }
+  const containerRef = useECharts(() => {
+    if (validEntries.length === 0) return { series: [] }
 
-      const dates = validEntries.map(e => e.calendar_date)
-      const values = validEntries.map(e => e.fitness_age!)
+    const dates = validEntries.map(e => e.calendar_date)
+    const values = validEntries.map(e => e.fitness_age!)
 
-      return {
-        backgroundColor: 'transparent',
-        grid: { left: 52, right: 20, top: 20, bottom: 40 },
-        tooltip: {
-          confine: true,
-          trigger: 'axis',
-          axisPointer: { type: 'cross' },
-          backgroundColor: 'rgba(17,24,39,0.92)',
-          borderColor: '#374151',
-          textStyle: { color: '#f3f4f6', fontSize: 12 },
-          formatter: (params: unknown) => {
-            const items = params as Array<{ value: number; axisValueLabel: string }>
-            if (!Array.isArray(items) || items.length === 0) return ''
-            return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>
+    return {
+      backgroundColor: 'transparent',
+      grid: { left: 52, right: 20, top: 20, bottom: 40 },
+      tooltip: {
+        confine: true,
+        trigger: 'axis',
+        axisPointer: { type: 'cross' },
+        backgroundColor: 'rgba(17,24,39,0.92)',
+        borderColor: '#374151',
+        textStyle: { color: '#f3f4f6', fontSize: 12 },
+        formatter: (params: unknown) => {
+          const items = params as Array<{ value: number; axisValueLabel: string }>
+          if (!Array.isArray(items) || items.length === 0) return ''
+          return `<div style="font-size:11px;color:#9ca3af;margin-bottom:4px">${items[0].axisValueLabel}</div>
               <div><strong style="color:#f9fafb">${items[0].value}</strong> <span style="color:#9ca3af">${yearsLabel}</span></div>`
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLabel: { fontSize: 10, color: '#6b7280' },
+        splitLine: { show: false },
+        axisLine: { lineStyle: { color: '#374151' } },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { fontSize: 10, color: '#6b7280', formatter: (v: number) => `${v}J` },
+        splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
+      },
+      dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
+      series: [
+        {
+          type: 'line',
+          data: values,
+          showSymbol: true,
+          symbolSize: 6,
+          smooth: 0.3,
+          lineStyle: { width: 2, color: '#22c55e' },
+          itemStyle: { color: '#22c55e' },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: 'rgba(34,197,94,0.25)' },
+              { offset: 1, color: 'rgba(34,197,94,0.02)' },
+            ]),
           },
         },
-        xAxis: {
-          type: 'category',
-          data: dates,
-          axisLabel: { fontSize: 10, color: '#6b7280' },
-          splitLine: { show: false },
-          axisLine: { lineStyle: { color: '#374151' } },
-        },
-        yAxis: {
-          type: 'value',
-          axisLabel: { fontSize: 10, color: '#6b7280', formatter: (v: number) => `${v}J` },
-          splitLine: { lineStyle: { color: '#1f2937', type: 'dashed' } },
-        },
-        dataZoom: [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }],
-        series: [
-          {
-            type: 'line',
-            data: values,
-            showSymbol: true,
-            symbolSize: 6,
-            smooth: 0.3,
-            lineStyle: { width: 2, color: '#22c55e' },
-            itemStyle: { color: '#22c55e' },
-            areaStyle: {
-              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                { offset: 0, color: 'rgba(34,197,94,0.25)' },
-                { offset: 1, color: 'rgba(34,197,94,0.02)' },
-              ]),
-            },
-          },
-        ],
-      }
-    },
-    [validEntries, yearsLabel],
-  )
+      ],
+    }
+  }, [validEntries, yearsLabel])
 
   return (
     <div className="space-y-3">
@@ -123,8 +116,12 @@ export default function FitnessAgeChart() {
         ) : validEntries.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-[240px] gap-3 text-neutral-400">
             <svg className="w-8 h-8 opacity-40" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.5}
+                d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+              />
             </svg>
             <span className="text-sm">{t('analyticsHealthInsights.fitnessAge.noData')}</span>
           </div>

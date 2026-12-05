@@ -13,7 +13,7 @@ export interface ActivityPhoto {
   location_source?: 'exif' | 'activity_track' | 'manual'
   created_at: string
   thumb_url: string
-  preview_url: string  // large preview (2048/4K) — same as full_url when no preview was generated
+  preview_url: string // large preview (2048/4K) — same as full_url when no preview was generated
   full_url: string
   // Video fields (optional, only present for video files)
   is_video?: boolean
@@ -90,7 +90,12 @@ export async function recomputePhotoEmbeddings(): Promise<{ job_id: string; queu
   return apiClient('/admin/photos/recompute-embeddings', { method: 'POST' })
 }
 
-export async function recomputePhotoThumbnails(): Promise<{ job_id?: string; queued?: number; fixed?: number; status?: string }> {
+export async function recomputePhotoThumbnails(): Promise<{
+  job_id?: string
+  queued?: number
+  fixed?: number
+  status?: string
+}> {
   return apiClient('/admin/photos/recompute-thumbnails', { method: 'POST' })
 }
 

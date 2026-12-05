@@ -114,11 +114,20 @@ describe('activity quick edit helpers', () => {
     const activityWithLegacyVisibility = {
       ...baseActivity,
       hide_map: false,
-      data_visibility: { speed: false, heart_rate: true, power: true, cadence: false, temperature: false, altitude: false } as unknown as Activity['data_visibility'],
+      data_visibility: {
+        speed: false,
+        heart_rate: true,
+        power: true,
+        cadence: false,
+        temperature: false,
+        altitude: false,
+      } as unknown as Activity['data_visibility'],
     }
     const initial = activityQuickEditDraftFromActivity(activityWithLegacyVisibility)
 
-    expect(buildActivityQuickEditPatch(activityWithLegacyVisibility, { ...initial })).not.toHaveProperty('data_visibility')
+    expect(buildActivityQuickEditPatch(activityWithLegacyVisibility, { ...initial })).not.toHaveProperty(
+      'data_visibility',
+    )
 
     const patch = buildActivityQuickEditPatch(activityWithLegacyVisibility, {
       ...initial,
@@ -133,10 +142,18 @@ describe('activity quick edit helpers', () => {
   })
 
   it('keeps virtual activities heatmap-excluded in the draft', () => {
-    const initial = activityQuickEditDraftFromActivity({ ...baseActivity, is_virtual: true, exclude_from_heatmap: false })
+    const initial = activityQuickEditDraftFromActivity({
+      ...baseActivity,
+      is_virtual: true,
+      exclude_from_heatmap: false,
+    })
     expect(initial.excludeFromHeatmap).toBe(true)
 
-    const virtual = quickEditTagDraftAfterModifier(draft({ modifiers: { isVirtual: false }, excludeFromHeatmap: false, tags: [] }), 'isVirtual', true)
+    const virtual = quickEditTagDraftAfterModifier(
+      draft({ modifiers: { isVirtual: false }, excludeFromHeatmap: false, tags: [] }),
+      'isVirtual',
+      true,
+    )
     expect(quickEditModifierSelected(virtual, 'is_virtual')).toBe(true)
     expect(virtual.excludeFromHeatmap).toBe(true)
 
@@ -159,11 +176,19 @@ describe('activity quick edit helpers', () => {
     expect(quickEditModifierSelected(nextIndoor, 'is_indoor')).toBe(true)
     expect(nextIndoor.tags).toContain('Indoor')
 
-    const stillVirtual = quickEditTagDraftAfterToggle(draft({ modifiers: { isVirtual: true }, tags: ['virtuell'] }), 'virtuell', false)
+    const stillVirtual = quickEditTagDraftAfterToggle(
+      draft({ modifiers: { isVirtual: true }, tags: ['virtuell'] }),
+      'virtuell',
+      false,
+    )
     expect(quickEditModifierSelected(stillVirtual, 'is_virtual')).toBe(true)
     expect(stillVirtual.tags).toContain('virtuell')
 
-    const noElectric = quickEditTagDraftAfterToggle(draft({ modifiers: { isElectric: true }, tags: ['E-Bike'] }), 'E-Bike', false)
+    const noElectric = quickEditTagDraftAfterToggle(
+      draft({ modifiers: { isElectric: true }, tags: ['E-Bike'] }),
+      'E-Bike',
+      false,
+    )
     expect(quickEditModifierSelected(noElectric, 'is_electric')).toBe(false)
     expect(noElectric.tags).not.toContain('E-Bike')
   })

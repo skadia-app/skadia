@@ -3,7 +3,14 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Pencil, Check, X, Trash2, Merge } from 'lucide-react'
-import { fetchDevice, fetchDevices, fetchDeviceActivities, updateDeviceCustomName, deleteDevice, mergeDevices } from '@/api/hardware'
+import {
+  fetchDevice,
+  fetchDevices,
+  fetchDeviceActivities,
+  updateDeviceCustomName,
+  deleteDevice,
+  mergeDevices,
+} from '@/api/hardware'
 import type { DeviceActivity } from '@/api/hardware'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useModal } from '@/lib/modal'
@@ -59,7 +66,11 @@ export default function DeviceDetailPage() {
     enabled: !!id,
   })
 
-  const { data: activities, isLoading: activitiesLoading, isFetching } = useQuery({
+  const {
+    data: activities,
+    isLoading: activitiesLoading,
+    isFetching,
+  } = useQuery({
     queryKey: ['device-activities', id, cursor],
     queryFn: async () => {
       const result = await fetchDeviceActivities(id!, cursor)
@@ -111,15 +122,13 @@ export default function DeviceDetailPage() {
   })
 
   if (deviceLoading) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('devicePages.loadingDevice')}</div>
+    return (
+      <div className="flex items-center justify-center h-64 text-neutral-400">{t('devicePages.loadingDevice')}</div>
+    )
   }
 
   if (!device) {
-    return (
-      <div className="text-center py-16 text-neutral-400">
-        {t('devicePages.deviceNotFound')}
-      </div>
-    )
+    return <div className="text-center py-16 text-neutral-400">{t('devicePages.deviceNotFound')}</div>
   }
 
   const displayName = device.custom_name || device.product_name || device.manufacturer || t('devicePages.unknown')
@@ -127,16 +136,25 @@ export default function DeviceDetailPage() {
   const backLabel = backType === 'recorder' ? t('devicePages.recorders') : t('devicePages.sensors')
 
   const firstSeen = device.first_seen_at
-    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })
+    ? new Date(device.first_seen_at).toLocaleDateString(i18n.language, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
     : null
   const lastSeen = device.last_seen_at
-    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, { year: 'numeric', month: 'short', day: 'numeric' })
+    ? new Date(device.last_seen_at).toLocaleDateString(i18n.language, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
     : null
 
   const connType = connectionTypeLabel(device.source_type)
-  const connBadgeStyle = device.source_type === 'antplus'
-    ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
-    : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
+  const connBadgeStyle =
+    device.source_type === 'antplus'
+      ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
+      : 'bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-400'
 
   const pageSize = 50
   const hasMore = (activities?.length ?? 0) >= pageSize
@@ -187,9 +205,7 @@ export default function DeviceDetailPage() {
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">
-              {displayName}
-            </h1>
+            <h1 className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100">{displayName}</h1>
             <button
               onClick={() => {
                 setNameInput(device.custom_name ?? '')
@@ -238,26 +254,20 @@ export default function DeviceDetailPage() {
             <div>
               <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('devicePages.connection')}</div>
               <div className="mt-0.5">
-                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${connBadgeStyle}`}>
-                  {connType}
-                </span>
+                <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${connBadgeStyle}`}>{connType}</span>
               </div>
             </div>
           )}
           {firstSeen && (
             <div>
               <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('devicePages.firstSeen')}</div>
-              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 mt-0.5">
-                {firstSeen}
-              </div>
+              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 mt-0.5">{firstSeen}</div>
             </div>
           )}
           {lastSeen && (
             <div>
               <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('devicePages.lastSeen')}</div>
-              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 mt-0.5">
-                {lastSeen}
-              </div>
+              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100 mt-0.5">{lastSeen}</div>
             </div>
           )}
         </div>
@@ -318,9 +328,7 @@ export default function DeviceDetailPage() {
           <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
             {t('devicePages.mergeWithOther')}
           </h3>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {t('devicePages.mergeDescription')}
-          </p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('devicePages.mergeDescription')}</p>
           <div className="flex items-center gap-3">
             <select
               value={mergeTargetId}
@@ -329,12 +337,14 @@ export default function DeviceDetailPage() {
                          text-neutral-900 dark:text-neutral-100 px-3 py-2"
             >
               <option value="">{t('devicePages.selectTargetDevice')}</option>
-              {mergeTargets?.filter(d => d.id !== id).map(d => (
-                <option key={d.id} value={d.id}>
-                  {d.custom_name || d.product_name || d.manufacturer || t('devicePages.unknown')}
-                  {d.serial_number ? ` (S/N: ${d.serial_number})` : ''}
-                </option>
-              ))}
+              {mergeTargets
+                ?.filter(d => d.id !== id)
+                .map(d => (
+                  <option key={d.id} value={d.id}>
+                    {d.custom_name || d.product_name || d.manufacturer || t('devicePages.unknown')}
+                    {d.serial_number ? ` (S/N: ${d.serial_number})` : ''}
+                  </option>
+                ))}
             </select>
             <button
               onClick={() => {
@@ -344,7 +354,11 @@ export default function DeviceDetailPage() {
                   message: t('devicePages.irreversibleAction'),
                   buttons: [
                     { label: t('common.cancel'), variant: 'default', onClick: () => {} },
-                    { label: t('devicePages.merge'), variant: 'destructive', onClick: () => mergeMutation.mutate(mergeTargetId) },
+                    {
+                      label: t('devicePages.merge'),
+                      variant: 'destructive',
+                      onClick: () => mergeMutation.mutate(mergeTargetId),
+                    },
                   ],
                 })
               }}
@@ -355,7 +369,10 @@ export default function DeviceDetailPage() {
               {mergeMutation.isPending ? t('devicePages.merging') : t('devicePages.merge')}
             </button>
             <button
-              onClick={() => { setShowMerge(false); setMergeTargetId('') }}
+              onClick={() => {
+                setShowMerge(false)
+                setMergeTargetId('')
+              }}
               className="px-3 py-2 rounded-lg text-sm text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 cursor-pointer"
             >
               {t('common.cancel')}
@@ -404,9 +421,7 @@ export default function DeviceDetailPage() {
             )}
           </>
         ) : (
-          <div className="text-center py-8 text-neutral-400">
-            {t('devicePages.noActivitiesForDevice')}
-          </div>
+          <div className="text-center py-8 text-neutral-400">{t('devicePages.noActivitiesForDevice')}</div>
         )}
       </div>
     </div>

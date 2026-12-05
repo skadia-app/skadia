@@ -2,10 +2,43 @@ import { apiClient } from './client'
 import type { TargetOverlaySummary } from './targetOverlays'
 
 export type TargetVisibility = 'private' | 'shared' | 'public'
-export type TargetPlaceKind = 'custom' | 'private_place' | 'poi' | 'entrance' | 'parking' | 'summit' | 'pass' | 'water' | 'settlement' | 'amenity'
-export type TargetRegionKind = 'custom' | 'private_area' | 'public_pool' | 'venue_area' | 'privacy_zone_mirror' | 'admin_area' | 'protected_area'
-export type TargetCollectionKind = 'private_map' | 'public_pool' | 'venue_pool' | 'route_set' | 'course_set' | 'rule_set' | 'privacy_set' | 'custom'
-export type TargetCollectionMemberKind = 'course' | 'route_publication' | 'place' | 'region' | 'collection' | 'privacy_zone' | 'tag_zone' | 'external_ref'
+export type TargetPlaceKind =
+  | 'custom'
+  | 'private_place'
+  | 'poi'
+  | 'entrance'
+  | 'parking'
+  | 'summit'
+  | 'pass'
+  | 'water'
+  | 'settlement'
+  | 'amenity'
+export type TargetRegionKind =
+  | 'custom'
+  | 'private_area'
+  | 'public_pool'
+  | 'venue_area'
+  | 'privacy_zone_mirror'
+  | 'admin_area'
+  | 'protected_area'
+export type TargetCollectionKind =
+  | 'private_map'
+  | 'public_pool'
+  | 'venue_pool'
+  | 'route_set'
+  | 'course_set'
+  | 'rule_set'
+  | 'privacy_set'
+  | 'custom'
+export type TargetCollectionMemberKind =
+  | 'course'
+  | 'route_publication'
+  | 'place'
+  | 'region'
+  | 'collection'
+  | 'privacy_zone'
+  | 'tag_zone'
+  | 'external_ref'
 
 export type PointGeometry = { type: 'Point'; coordinates: [number, number] }
 export type PolygonGeometry = { type: 'Polygon'; coordinates: number[][][] }
@@ -108,7 +141,10 @@ export type TargetPlaceCreateRequest = Omit<Partial<TargetPlace>, 'id' | 'geomet
   visibility: TargetVisibility
 }
 export type TargetPlaceUpdateRequest = Partial<TargetPlaceCreateRequest>
-export type TargetRegionCreateRequest = Omit<Partial<TargetRegion>, 'id' | 'geometry' | 'region_kind' | 'visibility'> & {
+export type TargetRegionCreateRequest = Omit<
+  Partial<TargetRegion>,
+  'id' | 'geometry' | 'region_kind' | 'visibility'
+> & {
   name: string
   region_kind: TargetRegionKind
   geometry: PolygonGeometry | MultiPolygonGeometry | string
@@ -126,7 +162,12 @@ export type TargetCollectionMemberCreateRequest = Partial<TargetCollectionMember
   member_id?: string
   member_ref?: string
 }
-export type TargetCollectionMemberUpdateRequest = Partial<Omit<TargetCollectionMember, 'id' | 'collection_id' | 'member_kind' | 'member_id' | 'member_ref' | 'added_at' | 'removed_at'>>
+export type TargetCollectionMemberUpdateRequest = Partial<
+  Omit<
+    TargetCollectionMember,
+    'id' | 'collection_id' | 'member_kind' | 'member_id' | 'member_ref' | 'added_at' | 'removed_at'
+  >
+>
 
 export interface GovernanceScopeCreateRequest {
   kind: 'user_space' | 'organization' | 'region_scope' | 'collection_scope' | 'system_scope'
@@ -167,18 +208,42 @@ export interface GovernanceEffectiveTargetParams {
   offset?: number
 }
 
-export interface GovernanceScopeResponse { scope: unknown }
-export interface GovernanceActorRoleResponse { role: unknown }
-export interface GovernanceBindingResponse { binding: unknown }
-export interface GovernanceEffectiveTargetsResponse { targets: unknown[] }
-export interface TargetPlaceResponse { place: TargetPlace }
-export interface TargetRegionResponse { region: TargetRegion }
-export interface TargetCollectionResponse { collection: TargetCollection }
-export interface TargetCollectionDetailResponse { collection: TargetCollectionDetail }
-export interface TargetCollectionMemberResponse { member: TargetCollectionMember }
-export interface TargetPlaceListResponse { places: TargetPlace[] }
-export interface TargetRegionListResponse { regions: TargetRegion[] }
-export interface TargetCollectionListResponse { collections: TargetCollectionSummary[] }
+export interface GovernanceScopeResponse {
+  scope: unknown
+}
+export interface GovernanceActorRoleResponse {
+  role: unknown
+}
+export interface GovernanceBindingResponse {
+  binding: unknown
+}
+export interface GovernanceEffectiveTargetsResponse {
+  targets: unknown[]
+}
+export interface TargetPlaceResponse {
+  place: TargetPlace
+}
+export interface TargetRegionResponse {
+  region: TargetRegion
+}
+export interface TargetCollectionResponse {
+  collection: TargetCollection
+}
+export interface TargetCollectionDetailResponse {
+  collection: TargetCollectionDetail
+}
+export interface TargetCollectionMemberResponse {
+  member: TargetCollectionMember
+}
+export interface TargetPlaceListResponse {
+  places: TargetPlace[]
+}
+export interface TargetRegionListResponse {
+  regions: TargetRegion[]
+}
+export interface TargetCollectionListResponse {
+  collections: TargetCollectionSummary[]
+}
 
 export type TargetObjectDetailOptions = {
   include_overlay_summary?: boolean
@@ -193,7 +258,10 @@ export function createTargetPlace(request: TargetPlaceCreateRequest): Promise<Ta
 }
 
 export function updateTargetPlace(id: string, request: TargetPlaceUpdateRequest): Promise<TargetPlaceResponse> {
-  return apiClient<TargetPlaceResponse>(`/target-places/${id}`, { method: 'PATCH', body: serializePlaceRequest(request) })
+  return apiClient<TargetPlaceResponse>(`/target-places/${id}`, {
+    method: 'PATCH',
+    body: serializePlaceRequest(request),
+  })
 }
 
 export function deleteTargetPlace(id: string): Promise<{ ok: boolean }> {
@@ -201,7 +269,9 @@ export function deleteTargetPlace(id: string): Promise<{ ok: boolean }> {
 }
 
 export function getTargetPlace(id: string, options: TargetObjectDetailOptions = {}): Promise<TargetPlaceResponse> {
-  return apiClient<TargetPlaceResponse>(withQuery(`/target-places/${id}`, cleanQuery({ include_overlay_summary: options.include_overlay_summary })))
+  return apiClient<TargetPlaceResponse>(
+    withQuery(`/target-places/${id}`, cleanQuery({ include_overlay_summary: options.include_overlay_summary })),
+  )
 }
 
 export function listTargetRegions(params: TargetObjectListParams = {}): Promise<TargetRegionListResponse> {
@@ -213,7 +283,10 @@ export function createTargetRegion(request: TargetRegionCreateRequest): Promise<
 }
 
 export function updateTargetRegion(id: string, request: TargetRegionUpdateRequest): Promise<TargetRegionResponse> {
-  return apiClient<TargetRegionResponse>(`/target-regions/${id}`, { method: 'PATCH', body: serializeRegionRequest(request) })
+  return apiClient<TargetRegionResponse>(`/target-regions/${id}`, {
+    method: 'PATCH',
+    body: serializeRegionRequest(request),
+  })
 }
 
 export function deleteTargetRegion(id: string): Promise<{ ok: boolean }> {
@@ -221,7 +294,9 @@ export function deleteTargetRegion(id: string): Promise<{ ok: boolean }> {
 }
 
 export function getTargetRegion(id: string, options: TargetObjectDetailOptions = {}): Promise<TargetRegionResponse> {
-  return apiClient<TargetRegionResponse>(withQuery(`/target-regions/${id}`, cleanQuery({ include_overlay_summary: options.include_overlay_summary })))
+  return apiClient<TargetRegionResponse>(
+    withQuery(`/target-regions/${id}`, cleanQuery({ include_overlay_summary: options.include_overlay_summary })),
+  )
 }
 
 export function listTargetCollections(params: TargetCollectionListParams = {}): Promise<TargetCollectionListResponse> {
@@ -232,7 +307,10 @@ export function createTargetCollection(request: TargetCollectionCreateRequest): 
   return apiClient<TargetCollectionResponse>('/target-collections', { method: 'POST', body: request })
 }
 
-export function updateTargetCollection(id: string, request: TargetCollectionUpdateRequest): Promise<TargetCollectionResponse> {
+export function updateTargetCollection(
+  id: string,
+  request: TargetCollectionUpdateRequest,
+): Promise<TargetCollectionResponse> {
   return apiClient<TargetCollectionResponse>(`/target-collections/${id}`, { method: 'PATCH', body: request })
 }
 
@@ -240,38 +318,76 @@ export function deleteTargetCollection(id: string): Promise<{ ok: boolean }> {
   return apiClient<{ ok: boolean }>(`/target-collections/${id}`, { method: 'DELETE' })
 }
 
-export function getTargetCollection(id: string, options: { include_members?: boolean; include_overlay_summary?: boolean } = {}): Promise<TargetCollectionDetailResponse> {
-  return apiClient<TargetCollectionDetailResponse>(withQuery(`/target-collections/${id}`, cleanQuery({
-    include_members: options.include_members,
-    include_overlay_summary: options.include_overlay_summary,
-  })))
+export function getTargetCollection(
+  id: string,
+  options: { include_members?: boolean; include_overlay_summary?: boolean } = {},
+): Promise<TargetCollectionDetailResponse> {
+  return apiClient<TargetCollectionDetailResponse>(
+    withQuery(
+      `/target-collections/${id}`,
+      cleanQuery({
+        include_members: options.include_members,
+        include_overlay_summary: options.include_overlay_summary,
+      }),
+    ),
+  )
 }
 
-export function addTargetCollectionMember(collectionId: string, request: TargetCollectionMemberCreateRequest): Promise<TargetCollectionMemberResponse> {
-  return apiClient<TargetCollectionMemberResponse>(`/target-collections/${collectionId}/members`, { method: 'POST', body: request })
+export function addTargetCollectionMember(
+  collectionId: string,
+  request: TargetCollectionMemberCreateRequest,
+): Promise<TargetCollectionMemberResponse> {
+  return apiClient<TargetCollectionMemberResponse>(`/target-collections/${collectionId}/members`, {
+    method: 'POST',
+    body: request,
+  })
 }
 
 export function removeTargetCollectionMember(collectionId: string, memberId: string): Promise<{ ok: boolean }> {
   return apiClient<{ ok: boolean }>(`/target-collections/${collectionId}/members/${memberId}`, { method: 'DELETE' })
 }
 
-export function updateTargetCollectionMember(collectionId: string, memberId: string, request: TargetCollectionMemberUpdateRequest): Promise<TargetCollectionMemberResponse> {
-  return apiClient<TargetCollectionMemberResponse>(`/target-collections/${collectionId}/members/${memberId}`, { method: 'PATCH', body: request })
+export function updateTargetCollectionMember(
+  collectionId: string,
+  memberId: string,
+  request: TargetCollectionMemberUpdateRequest,
+): Promise<TargetCollectionMemberResponse> {
+  return apiClient<TargetCollectionMemberResponse>(`/target-collections/${collectionId}/members/${memberId}`, {
+    method: 'PATCH',
+    body: request,
+  })
 }
 
 export function createGovernanceScope(request: GovernanceScopeCreateRequest): Promise<GovernanceScopeResponse> {
-  return apiClient<GovernanceScopeResponse>('/governance-scopes', { method: 'POST', body: { origin_key: 'manual', ...request } })
+  return apiClient<GovernanceScopeResponse>('/governance-scopes', {
+    method: 'POST',
+    body: { origin_key: 'manual', ...request },
+  })
 }
 
-export function addGovernanceRole(scopeId: string, request: GovernanceActorRoleCreateRequest): Promise<GovernanceActorRoleResponse> {
-  return apiClient<GovernanceActorRoleResponse>(`/governance-scopes/${scopeId}/roles`, { method: 'POST', body: request })
+export function addGovernanceRole(
+  scopeId: string,
+  request: GovernanceActorRoleCreateRequest,
+): Promise<GovernanceActorRoleResponse> {
+  return apiClient<GovernanceActorRoleResponse>(`/governance-scopes/${scopeId}/roles`, {
+    method: 'POST',
+    body: request,
+  })
 }
 
-export function addGovernanceBinding(scopeId: string, request: GovernanceBindingCreateRequest): Promise<GovernanceBindingResponse> {
-  return apiClient<GovernanceBindingResponse>(`/governance-scopes/${scopeId}/bindings`, { method: 'POST', body: request })
+export function addGovernanceBinding(
+  scopeId: string,
+  request: GovernanceBindingCreateRequest,
+): Promise<GovernanceBindingResponse> {
+  return apiClient<GovernanceBindingResponse>(`/governance-scopes/${scopeId}/bindings`, {
+    method: 'POST',
+    body: request,
+  })
 }
 
-export function listGovernanceEffectiveTargets(params: GovernanceEffectiveTargetParams = {}): Promise<GovernanceEffectiveTargetsResponse> {
+export function listGovernanceEffectiveTargets(
+  params: GovernanceEffectiveTargetParams = {},
+): Promise<GovernanceEffectiveTargetsResponse> {
   return apiClient<GovernanceEffectiveTargetsResponse>(withQuery('/governance/effective-targets', cleanQuery(params)))
 }
 

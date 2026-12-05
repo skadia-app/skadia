@@ -16,11 +16,16 @@ import {
   getSessions,
   revokeSession,
   deleteAccount,
-  startDataExport, getLatestDataExport, getDataExportStatus,
+  startDataExport,
+  getLatestDataExport,
+  getDataExportStatus,
   createDataExportDownloadSession,
-  startDataImport, getDataImportStatus,
-  createMultipartDataImport, uploadMultipartDataImportPart,
-  startMultipartDataImport, cancelMultipartDataImport,
+  startDataImport,
+  getDataImportStatus,
+  createMultipartDataImport,
+  uploadMultipartDataImportPart,
+  startMultipartDataImport,
+  cancelMultipartDataImport,
   type UserSession,
   type DataExportStatus,
   type DataImportStatus,
@@ -53,7 +58,7 @@ function ProfileSection() {
       queryClient.invalidateQueries({ queryKey: ['me'] })
       addToast({ type: 'success', title: t('account.profile.updated') })
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
     },
   })
@@ -158,7 +163,9 @@ function PreferencesSection() {
                 aria-label={getLanguageAccessibleName(option)}
                 aria-pressed={selected}
                 disabled={savingLocale !== null}
-                onClick={() => { void handleLocaleChange(option.code) }}
+                onClick={() => {
+                  void handleLocaleChange(option.code)
+                }}
                 className={[
                   'flex min-h-12 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors disabled:opacity-60 disabled:cursor-wait',
                   selected
@@ -166,7 +173,9 @@ function PreferencesSection() {
                     : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800',
                 ].join(' ')}
               >
-                <span aria-hidden="true" className="text-lg leading-none">{option.flag}</span>
+                <span aria-hidden="true" className="text-lg leading-none">
+                  {option.flag}
+                </span>
                 <span className="min-w-0 flex-1 truncate">{option.nativeLabel}</span>
                 {selected && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
               </button>
@@ -188,7 +197,9 @@ function PreferencesSection() {
                 type="button"
                 aria-pressed={selected}
                 disabled={savingUnits !== null}
-                onClick={() => { void handleUnitChange(option) }}
+                onClick={() => {
+                  void handleUnitChange(option)
+                }}
                 className={[
                   'rounded-lg border px-4 py-3 text-left text-sm transition-colors disabled:opacity-60 disabled:cursor-wait',
                   selected
@@ -197,7 +208,12 @@ function PreferencesSection() {
                 ].join(' ')}
               >
                 <span className="block font-medium">{t(`units.${option}`)}</span>
-                <span className={['mt-1 block text-xs leading-5', selected ? 'text-white/85' : 'text-neutral-500 dark:text-neutral-400'].join(' ')}>
+                <span
+                  className={[
+                    'mt-1 block text-xs leading-5',
+                    selected ? 'text-white/85' : 'text-neutral-500 dark:text-neutral-400',
+                  ].join(' ')}
+                >
                   {unitDetailKeys.map(key => (
                     <span key={key} className="block">
                       {t(`units.${option}Details.${key}`)}
@@ -225,7 +241,7 @@ function EmailSection() {
 
   const mutation = useMutation({
     mutationFn: changeEmail,
-    onSuccess: (data) => {
+    onSuccess: data => {
       setDialogOpen(false)
       setNewEmail('')
       setPassword('')
@@ -239,7 +255,7 @@ function EmailSection() {
         addToast({ type: 'success', title: t('account.email.changed') })
       }
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
     },
   })
@@ -339,7 +355,7 @@ function PasswordSection() {
       clearToken()
       navigate('/login?message=password_changed', { replace: true })
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
     },
   })
@@ -357,9 +373,7 @@ function PasswordSection() {
   if (!hasPassword && !mustChangePassword) {
     return (
       <Section title={t('account.password.title')}>
-        <p className="text-sm text-neutral-500 dark:text-neutral-400">
-          {t('account.password.oauthOnly')}
-        </p>
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('account.password.oauthOnly')}</p>
       </Section>
     )
   }
@@ -368,18 +382,19 @@ function PasswordSection() {
   const isForceChange = mustChangePassword
 
   return (
-    <Section title={t('account.password.title')} description={
-      isForceChange && hasPassword
-        ? undefined
-        : isForceChange && !hasPassword
-          ? t('account.password.setDescription')
-          : t('account.password.description')
-    }>
+    <Section
+      title={t('account.password.title')}
+      description={
+        isForceChange && hasPassword
+          ? undefined
+          : isForceChange && !hasPassword
+            ? t('account.password.setDescription')
+            : t('account.password.description')
+      }
+    >
       {isForceChange && hasPassword && (
         <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
-          <p className="text-sm text-amber-700 dark:text-amber-400">
-            {t('account.password.mustChange')}
-          </p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">{t('account.password.mustChange')}</p>
         </div>
       )}
 
@@ -460,7 +475,7 @@ function SessionsSection() {
       addToast({ type: 'success', title: t('account.sessions.ended') })
       setRevokeTarget(null)
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
       setRevokeTarget(null)
     },
@@ -523,7 +538,9 @@ function SessionsSection() {
                         </span>
                       )}
                     </td>
-                    <td className="py-2 pr-4 text-neutral-500 dark:text-neutral-400 font-mono text-xs">{s.ip_address}</td>
+                    <td className="py-2 pr-4 text-neutral-500 dark:text-neutral-400 font-mono text-xs">
+                      {s.ip_address}
+                    </td>
                     <td className="py-2 pr-4 text-neutral-500 dark:text-neutral-400">{fmtDateTime(s.created_at)}</td>
                     <td className="py-2 pr-4 text-neutral-500 dark:text-neutral-400">{fmtDateTime(s.expires_at)}</td>
                     <td className="py-2">
@@ -559,9 +576,7 @@ function SessionsSection() {
           <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
             {t('account.sessions.revokeTitle')}
           </h3>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">
-            {t('account.sessions.revokeMessage')}
-          </p>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-4">{t('account.sessions.revokeMessage')}</p>
           <div className="flex gap-3 justify-end">
             <button
               onClick={() => setRevokeTarget(null)}
@@ -678,7 +693,11 @@ export function formatDataImportProgressMessage(status: DataImportStatus, t: Tra
     }
   }
 
-  if (typeof status.entities_imported === 'number' || typeof status.entities_skipped === 'number' || typeof status.entities_failed === 'number') {
+  if (
+    typeof status.entities_imported === 'number' ||
+    typeof status.entities_skipped === 'number' ||
+    typeof status.entities_failed === 'number'
+  ) {
     return t('account.dataImport.progress.data')
   }
 
@@ -706,7 +725,11 @@ function formatBytes(bytes: number): string {
 function parseImportResult(status: DataImportStatus): ImportResult {
   // The backend encodes final counts in metadata.message as JSON or
   // falls back to a plain message. We attempt a best-effort parse.
-  if (typeof status.entities_imported === 'number' || typeof status.entities_skipped === 'number' || typeof status.entities_failed === 'number') {
+  if (
+    typeof status.entities_imported === 'number' ||
+    typeof status.entities_skipped === 'number' ||
+    typeof status.entities_failed === 'number'
+  ) {
     return {
       imported: status.entities_imported ?? 0,
       skipped: status.entities_skipped ?? 0,
@@ -750,7 +773,9 @@ function DataImportSection() {
   const multipartInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    return () => { importAbortRef.current?.abort() }
+    return () => {
+      importAbortRef.current?.abort()
+    }
   }, [])
 
   // Auto-scroll log to bottom whenever new lines arrive
@@ -806,7 +831,12 @@ function DataImportSection() {
         return
       }
     }
-    addToast({ type: 'error', title: t('account.dataImport.timeoutTitle'), message: t('account.dataImport.timeoutMessage'), duration: 0 })
+    addToast({
+      type: 'error',
+      title: t('account.dataImport.timeoutTitle'),
+      message: t('account.dataImport.timeoutMessage'),
+      duration: 0,
+    })
     setPhase('upload')
   }
 
@@ -932,19 +962,21 @@ function DataImportSection() {
   }
 
   const multipartFileByName = new Map(multipartFiles.map(file => [file.name, file]))
-  const multipartMissingNames = multipartParts
-    .map(part => part.name)
-    .filter(name => !multipartFileByName.has(name))
+  const multipartMissingNames = multipartParts.map(part => part.name).filter(name => !multipartFileByName.has(name))
   const multipartOversizedFiles = multipartParts
     .map(part => multipartFileByName.get(part.name))
     .filter((file): file is File => Boolean(file && file.size > webImportPartLimitBytes))
-  const canStartImport = importMode === 'single'
-    ? Boolean(selectedFile)
-    : Boolean(multipartManifest && multipartMissingNames.length === 0 && multipartOversizedFiles.length === 0 && !multipartError)
+  const canStartImport =
+    importMode === 'single'
+      ? Boolean(selectedFile)
+      : Boolean(
+          multipartManifest &&
+            multipartMissingNames.length === 0 &&
+            multipartOversizedFiles.length === 0 &&
+            !multipartError,
+        )
 
-  const progressPct = progressTotal > 0
-    ? Math.round((progressCurrent / progressTotal) * 100)
-    : 0
+  const progressPct = progressTotal > 0 ? Math.round((progressCurrent / progressTotal) * 100) : 0
 
   return (
     <Section title={t('account.dataImport.title')} description={t('account.dataImport.description')}>
@@ -1025,7 +1057,9 @@ function DataImportSection() {
                   {t('account.dataImport.selectMultipartFiles')}
                 </button>
                 <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                  {multipartFiles.length > 0 ? t('account.dataImport.fileCountSelected', { count: multipartFiles.length }) : t('account.dataImport.noFileSelected')}
+                  {multipartFiles.length > 0
+                    ? t('account.dataImport.fileCountSelected', { count: multipartFiles.length })
+                    : t('account.dataImport.noFileSelected')}
                 </span>
               </div>
               {multipartError && <p className="text-xs text-red-600 dark:text-red-400">{multipartError}</p>}
@@ -1038,12 +1072,22 @@ function DataImportSection() {
                       <div key={part.name} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
                         <div className="min-w-0">
                           <p className="truncate font-medium text-neutral-700 dark:text-neutral-300">{part.name}</p>
-                          <p className={tooLarge ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-500'}>
+                          <p
+                            className={
+                              tooLarge ? 'text-red-600 dark:text-red-400' : 'text-neutral-500 dark:text-neutral-500'
+                            }
+                          >
                             {file ? formatBytes(file.size) : t('account.dataImport.missing')}
                             {tooLarge ? t('account.dataImport.webUploadLimitExceededSuffix') : ''}
                           </p>
                         </div>
-                        <span className={file && !tooLarge ? 'text-green-600 dark:text-green-400' : 'text-neutral-400 dark:text-neutral-500'}>
+                        <span
+                          className={
+                            file && !tooLarge
+                              ? 'text-green-600 dark:text-green-400'
+                              : 'text-neutral-400 dark:text-neutral-500'
+                          }
+                        >
                           {file && !tooLarge ? t('account.dataImport.ready') : t('account.dataImport.open')}
                         </span>
                       </div>
@@ -1057,9 +1101,7 @@ function DataImportSection() {
                 </p>
               )}
               {multipartOversizedFiles.length > 0 && (
-                <p className="text-xs text-red-600 dark:text-red-400">
-                  {t('account.dataImport.oversizedPartsHint')}
-                </p>
+                <p className="text-xs text-red-600 dark:text-red-400">{t('account.dataImport.oversizedPartsHint')}</p>
               )}
             </div>
           )}
@@ -1076,7 +1118,9 @@ function DataImportSection() {
             {activeUploadJobID && (
               <button
                 type="button"
-                onClick={() => { void handleCancelMultipartUpload() }}
+                onClick={() => {
+                  void handleCancelMultipartUpload()
+                }}
                 className="px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
               >
                 {t('account.actions.cancel')}
@@ -1091,7 +1135,9 @@ function DataImportSection() {
           {/* Progress bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs text-neutral-500 dark:text-neutral-400">
-              <span>{progressTotal > 0 ? `${progressCurrent} / ${progressTotal}` : t('account.dataImport.processing')}</span>
+              <span>
+                {progressTotal > 0 ? `${progressCurrent} / ${progressTotal}` : t('account.dataImport.processing')}
+              </span>
               {progressTotal > 0 && <span>{progressPct} %</span>}
             </div>
             <div className="h-2 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
@@ -1108,7 +1154,10 @@ function DataImportSection() {
               <p className="text-neutral-400 dark:text-neutral-500">{t('account.dataImport.waitingForStatus')}</p>
             )}
             {logLines.map((line, idx) => (
-              <p key={idx} className={line.startsWith('●') ? 'text-accent-DEFAULT' : 'text-green-600 dark:text-green-400'}>
+              <p
+                key={idx}
+                className={line.startsWith('●') ? 'text-accent-DEFAULT' : 'text-green-600 dark:text-green-400'}
+              >
                 {line}
               </p>
             ))}
@@ -1150,7 +1199,9 @@ function DataImportSection() {
               {errorsExpanded && (
                 <ul className="px-3 py-2 space-y-1 font-mono text-xs text-neutral-700 dark:text-neutral-300 max-h-40 overflow-y-auto">
                   {result.errors.map((err, idx) => (
-                    <li key={idx} className="text-red-600 dark:text-red-400">{err}</li>
+                    <li key={idx} className="text-red-600 dark:text-red-400">
+                      {err}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -1158,7 +1209,9 @@ function DataImportSection() {
           )}
 
           {/* Hint: enrichment */}
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.dataImport.resultEnrichmentHint')}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('account.dataImport.resultEnrichmentHint')}
+          </p>
 
           {/* Hint: OAuth */}
           <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.dataImport.resultOAuthHint')}</p>
@@ -1224,7 +1277,9 @@ function DangerZoneSection() {
 
   // Cleanup polling on unmount
   useEffect(() => {
-    return () => { exportAbortRef.current?.abort() }
+    return () => {
+      exportAbortRef.current?.abort()
+    }
   }, [])
 
   const { data: latestExport } = useQuery({
@@ -1240,7 +1295,7 @@ function DangerZoneSection() {
       clearToken()
       navigate('/login?message=deletion_scheduled', { replace: true })
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: getAccountErrorMessage(err), duration: 0 })
     },
   })
@@ -1316,12 +1371,19 @@ function DangerZoneSection() {
         if (abort.signal.aborted) return
         await abortableSleep(5000, abort.signal)
         const status = await getDataExportStatus(job_id)
-        if (status.status === 'completed' && (status.download_session_url || (status.parts && status.parts.length > 0))) {
+        if (
+          status.status === 'completed' &&
+          (status.download_session_url || (status.parts && status.parts.length > 0))
+        ) {
           await downloadDataExport(status)
           queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
           return
         }
-        if (status.status === 'failed' && status.partial && (status.download_session_url || (status.parts && status.parts.length > 0))) {
+        if (
+          status.status === 'failed' &&
+          status.partial &&
+          (status.download_session_url || (status.parts && status.parts.length > 0))
+        ) {
           await downloadDataExport(status)
           queryClient.invalidateQueries({ queryKey: ['data-export-latest'] })
           addToast({
@@ -1379,10 +1441,13 @@ function DangerZoneSection() {
 
   const deleteConfirmationPhrase = t('account.delete.confirmationPhrase')
   const latestExportExpiry = formatExportExpiry(latestExport?.expires_at, i18n.language || 'de')
-  const latestVisibleExport = latestExport && (latestExport.status === 'completed' || latestExport.partial) ? latestExport : null
+  const latestVisibleExport =
+    latestExport && (latestExport.status === 'completed' || latestExport.partial) ? latestExport : null
   const latestExportAvailable = latestVisibleExport
     ? !latestVisibleExport.unavailable_reason &&
-      Boolean(latestVisibleExport.download_session_url || (latestVisibleExport.parts && latestVisibleExport.parts.length > 0)) &&
+      Boolean(
+        latestVisibleExport.download_session_url || (latestVisibleExport.parts && latestVisibleExport.parts.length > 0),
+      ) &&
       (!latestVisibleExport.expires_at || new Date(latestVisibleExport.expires_at).getTime() > Date.now())
     : false
 
@@ -1395,9 +1460,7 @@ function DangerZoneSection() {
             <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
               {t('account.dataExport.title')}
             </p>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('account.dataExport.description')}
-            </p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.dataExport.description')}</p>
           </div>
           <button
             onClick={handleExport}
@@ -1423,7 +1486,9 @@ function DangerZoneSection() {
               {latestExportAvailable && (
                 <button
                   type="button"
-                  onClick={() => { void downloadDataExport(latestVisibleExport) }}
+                  onClick={() => {
+                    void downloadDataExport(latestVisibleExport)
+                  }}
                   className="flex-shrink-0 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-sm text-neutral-700 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                 >
                   {latestVisibleExport.artifact_format === 'multipart'
@@ -1450,7 +1515,13 @@ function DangerZoneSection() {
                         onClick={() => {
                           void createDataExportDownloadSession(latestVisibleExport.job_id, { part: part.name })
                             .then(session => triggerNativeDownload(session.url, part.name))
-                            .catch(() => addToast({ type: 'error', title: t('account.dataExport.downloadFailedTitle'), duration: 0 }))
+                            .catch(() =>
+                              addToast({
+                                type: 'error',
+                                title: t('account.dataExport.downloadFailedTitle'),
+                                duration: 0,
+                              }),
+                            )
                         }}
                         className="flex-shrink-0 px-2 py-1 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-800 transition-colors cursor-pointer"
                       >
@@ -1469,12 +1540,8 @@ function DangerZoneSection() {
         {/* Delete Account */}
         <div className="flex items-center justify-between">
           <div>
-            <p className="text-sm font-medium text-red-700 dark:text-red-400">
-              {t('account.delete.title')}
-            </p>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('account.delete.description')}
-            </p>
+            <p className="text-sm font-medium text-red-700 dark:text-red-400">{t('account.delete.title')}</p>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('account.delete.description')}</p>
           </div>
           <button
             onClick={() => setDeleteDialogOpen(true)}
@@ -1487,13 +1554,9 @@ function DangerZoneSection() {
 
       {deleteDialogOpen && (
         <ModalShell onClose={() => setDeleteDialogOpen(false)}>
-          <h3 className="text-lg font-semibold text-red-700 dark:text-red-400 mb-2">
-            {t('account.delete.title')}
-          </h3>
+          <h3 className="text-lg font-semibold text-red-700 dark:text-red-400 mb-2">{t('account.delete.title')}</h3>
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 mb-4">
-            <p className="text-sm text-red-700 dark:text-red-400">
-              {t('account.delete.warning')}
-            </p>
+            <p className="text-sm text-red-700 dark:text-red-400">{t('account.delete.warning')}</p>
           </div>
           <form onSubmit={handleDeleteSubmit} className="space-y-4">
             {hasPassword ? (
@@ -1515,9 +1578,7 @@ function DangerZoneSection() {
               <div className="space-y-1">
                 <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   {t('account.delete.typeConfirmationPrefix')}{' '}
-                  <span className="font-mono font-bold">
-                    {deleteConfirmationPhrase}
-                  </span>{' '}
+                  <span className="font-mono font-bold">{deleteConfirmationPhrase}</span>{' '}
                   {t('account.delete.typeConfirmationSuffix')}
                 </label>
                 <input

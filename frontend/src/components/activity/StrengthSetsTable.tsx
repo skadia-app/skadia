@@ -5,17 +5,42 @@ import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
 import { formatWeight as formatUnitWeight, type UnitSystem } from '@/lib/units'
 
 const EXERCISE_LABEL_KEYS: Record<number, string> = {
-  0: 'benchPress', 1: 'calfRaise', 2: 'cardio', 3: 'carry',
+  0: 'benchPress',
+  1: 'calfRaise',
+  2: 'cardio',
+  3: 'carry',
   4: 'chopper',
-  5: 'core', 6: 'crunches', 7: 'curls', 8: 'deadlift',
-  9: 'flye', 10: 'hipRaise', 11: 'hipStability', 12: 'hipSwing',
-  13: 'hyperextension', 14: 'lateralRaise',
-  15: 'legCurl', 16: 'legRaise', 17: 'lunge',
-  18: 'olympicLift', 19: 'plank', 20: 'plyometrics',
-  21: 'pullUp', 22: 'pushUp', 23: 'rowExercise',
-  24: 'shoulderPress', 25: 'shoulderStability', 26: 'shrug', 27: 'sitUps',
-  28: 'squat', 29: 'totalBody', 30: 'tricepsPress', 31: 'warmUp',
-  32: 'suspension', 33: 'kettlebell', 34: 'barbell', 35: 'dumbbell',
+  5: 'core',
+  6: 'crunches',
+  7: 'curls',
+  8: 'deadlift',
+  9: 'flye',
+  10: 'hipRaise',
+  11: 'hipStability',
+  12: 'hipSwing',
+  13: 'hyperextension',
+  14: 'lateralRaise',
+  15: 'legCurl',
+  16: 'legRaise',
+  17: 'lunge',
+  18: 'olympicLift',
+  19: 'plank',
+  20: 'plyometrics',
+  21: 'pullUp',
+  22: 'pushUp',
+  23: 'rowExercise',
+  24: 'shoulderPress',
+  25: 'shoulderStability',
+  26: 'shrug',
+  27: 'sitUps',
+  28: 'squat',
+  29: 'totalBody',
+  30: 'tricepsPress',
+  31: 'warmUp',
+  32: 'suspension',
+  33: 'kettlebell',
+  34: 'barbell',
+  35: 'dumbbell',
 }
 
 interface StrengthSetTranslator {
@@ -26,7 +51,9 @@ interface StrengthSetTranslator {
 function exerciseLabel(categories: number[] | undefined, t: StrengthSetTranslator): string {
   if (!categories?.length) return t('activityDetail.strengthSets.unknown')
   const key = EXERCISE_LABEL_KEYS[categories[0]]
-  return key ? t(`activityDetail.strengthSets.exercises.${key}`) : t('activityDetail.strengthSets.exerciseNumber', { number: categories[0] })
+  return key
+    ? t(`activityDetail.strengthSets.exercises.${key}`)
+    : t('activityDetail.strengthSets.exerciseNumber', { number: categories[0] })
 }
 
 function setTypeLabel(type: number | undefined, t: StrengthSetTranslator): string {
@@ -41,12 +68,18 @@ function importedWeightUnit(weightDisplayUnit: number | undefined): UnitSystem {
   return weightDisplayUnit === FIT_BASE_UNIT_POUND ? 'imperial' : 'metric'
 }
 
-function formatImportedWeight(weightKg: number | null | undefined, weightDisplayUnit: number | undefined, locale: string): string {
+function formatImportedWeight(
+  weightKg: number | null | undefined,
+  weightDisplayUnit: number | undefined,
+  locale: string,
+): string {
   if (weightKg == null) return '—'
   return formatUnitWeight(weightKg, { locale, units: importedWeightUnit(weightDisplayUnit) })
 }
 
-interface Props { sets: ActivitySet[] }
+interface Props {
+  sets: ActivitySet[]
+}
 
 export function StrengthSetsTable({ sets }: Props) {
   const { t, i18n } = useTranslation()
@@ -73,7 +106,9 @@ export function StrengthSetsTable({ sets }: Props) {
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div className="px-4 py-3 bg-neutral-50 dark:bg-neutral-900/60 border-b border-neutral-200 dark:border-neutral-800">
-        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">{t('activityDetail.strengthSets.title')}</h3>
+        <h3 className="text-sm font-semibold text-neutral-700 dark:text-neutral-300">
+          {t('activityDetail.strengthSets.title')}
+        </h3>
       </div>
       <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
         {groups.map(g => (
@@ -98,7 +133,9 @@ export function StrengthSetsTable({ sets }: Props) {
                     <td className="text-right tabular-nums">
                       {formatImportedWeight(s.weight_kg, s.weight_display_unit, locale)}
                     </td>
-                    <td className="text-right tabular-nums">{s.duration_s != null ? fmtDuration(s.duration_s, 'short') : '—'}</td>
+                    <td className="text-right tabular-nums">
+                      {s.duration_s != null ? fmtDuration(s.duration_s, 'short') : '—'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

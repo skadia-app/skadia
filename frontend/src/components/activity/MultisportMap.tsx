@@ -33,32 +33,36 @@ interface Props {
   hoveredActivityId?: string | null
 }
 
-export const MultisportMap = forwardRef<MultisportMapHandle, Props>(
-function MultisportMap({ activityId, className, hoveredActivityId }, ref) {
+export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function MultisportMap(
+  { activityId, className, hoveredActivityId },
+  ref,
+) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const featureIdsRef = useRef<{ sourceId: string; activityId: string }[]>([])
   const hoverMarkerRef = useRef<maplibregl.Marker | null>(null)
 
-  useImperativeHandle(ref, () => ({
-    setHoverPoint(point) {
-      hoverMarkerRef.current?.remove()
-      hoverMarkerRef.current = null
-      if (!point) return
-      const map = mapRef.current
-      if (!map) return
-      const el = document.createElement('div')
-      el.style.width = '10px'
-      el.style.height = '10px'
-      el.style.borderRadius = '50%'
-      el.style.backgroundColor = 'white'
-      el.style.border = '2px solid #f97316'
-      el.style.boxShadow = '0 0 4px #f97316'
-      hoverMarkerRef.current = new maplibregl.Marker({ element: el })
-        .setLngLat([point.lng, point.lat])
-        .addTo(map)
-    },
-  }), [])
+  useImperativeHandle(
+    ref,
+    () => ({
+      setHoverPoint(point) {
+        hoverMarkerRef.current?.remove()
+        hoverMarkerRef.current = null
+        if (!point) return
+        const map = mapRef.current
+        if (!map) return
+        const el = document.createElement('div')
+        el.style.width = '10px'
+        el.style.height = '10px'
+        el.style.borderRadius = '50%'
+        el.style.backgroundColor = 'white'
+        el.style.border = '2px solid #f97316'
+        el.style.boxShadow = '0 0 4px #f97316'
+        hoverMarkerRef.current = new maplibregl.Marker({ element: el }).setLngLat([point.lng, point.lat]).addTo(map)
+      },
+    }),
+    [],
+  )
 
   useEffect(() => {
     const el = containerRef.current
@@ -93,7 +97,7 @@ function MultisportMap({ activityId, className, hoveredActivityId }, ref) {
       try {
         const res = await apiFetch(`/api/v1/activities/${activityId}/combined-track`)
         if (!res.ok) return
-        data = await res.json() as FeatureCollection
+        data = (await res.json()) as FeatureCollection
       } catch {
         return
       }
@@ -109,9 +113,7 @@ function MultisportMap({ activityId, className, hoveredActivityId }, ref) {
         if (f.geometry.type === 'LineString') {
           ;(coords as number[][]).forEach(([lng, lat]) => bounds.extend([lng, lat]))
         } else if (f.geometry.type === 'MultiLineString') {
-          ;(coords as number[][][]).forEach(line =>
-            line.forEach(([lng, lat]) => bounds.extend([lng, lat]))
-          )
+          ;(coords as number[][][]).forEach(line => line.forEach(([lng, lat]) => bounds.extend([lng, lat])))
         }
       })
 
@@ -181,7 +183,5 @@ function MultisportMap({ activityId, className, hoveredActivityId }, ref) {
     })
   }, [hoveredActivityId])
 
-  return (
-    <div ref={containerRef} className={className ?? 'h-80 w-full rounded-lg overflow-hidden'} />
-  )
+  return <div ref={containerRef} className={className ?? 'h-80 w-full rounded-lg overflow-hidden'} />
 })

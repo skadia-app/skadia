@@ -21,4 +21,4 @@ export const PROTECTED_TERMS = [
   'TCX',
 ] as const
 
-export type ProtectedTerm = typeof PROTECTED_TERMS[number]
+export type ProtectedTerm = (typeof PROTECTED_TERMS)[number]

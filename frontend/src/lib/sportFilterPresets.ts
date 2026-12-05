@@ -6,9 +6,9 @@ export type SportFilterPreset = 'MAP_PANEL_GPS' | 'ACTIVITY_ALL' | 'RECORDS_RECO
 const RECORDABLE_SPORT_TYPES = new Set(['running', 'cycling', 'hiking', 'swimming'])
 
 function filterRecordable(options: SportOption[]): SportOption[] {
-  return options.flatMap((opt) => {
+  return options.flatMap(opt => {
     if (opt.children) {
-      const children = opt.children.filter((child) => RECORDABLE_SPORT_TYPES.has(child.value))
+      const children = opt.children.filter(child => RECORDABLE_SPORT_TYPES.has(child.value))
       return children.length > 0 ? [{ ...opt, children }] : []
     }
     return RECORDABLE_SPORT_TYPES.has(opt.value) ? [opt] : []

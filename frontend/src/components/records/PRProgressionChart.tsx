@@ -22,10 +22,10 @@ echarts.use([ScatterChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 /** Color per rank: gold / silver / bronze / gray. */
 function rankColor(rank: number): string {
-  if (rank === 1) return '#f59e0b'   // gold
-  if (rank === 2) return '#94a3b8'   // silver
-  if (rank === 3) return '#d97706'   // bronze
-  return '#6b7280'                   // rest
+  if (rank === 1) return '#f59e0b' // gold
+  if (rank === 2) return '#94a3b8' // silver
+  if (rank === 3) return '#d97706' // bronze
+  return '#6b7280' // rest
 }
 
 // ── Value formatting ───────────────────────────────────────────────────────
@@ -62,7 +62,11 @@ export function PRProgressionChart({
   const { i18n, t } = useTranslation()
   const locale = localeForLanguage(language ?? supportedLanguageFrom(i18n.language))
 
-  const { data: history = [], isLoading, isError } = useQuery({
+  const {
+    data: history = [],
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey: ['pr-history', category, sportGroup],
     queryFn: () => fetchPRHistory(category, sportGroup),
     enabled: isExpanded,
@@ -83,7 +87,7 @@ export function PRProgressionChart({
   }, [history, category])
 
   const containerRef = useECharts(
-    (theme) => ({
+    theme => ({
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item' as const,
@@ -93,13 +97,16 @@ export function PRProgressionChart({
         formatter: (params: { data: [number, number, PRHistoryEntry] }) => {
           const [ts, yVal, entry] = params.data
           const date = new Date(ts).toLocaleDateString(locale, {
-            day: '2-digit', month: 'short', year: 'numeric',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
           })
           const val = formatYValue(category, yVal, locale)
           const name = entry.activity_name ? `<br/><span style="opacity:0.7">${entry.activity_name}</span>` : ''
-          const rankBadge = entry.rank <= 3
-            ? `<span style="color:${rankColor(entry.rank)};font-weight:600"> #${entry.rank}</span>`
-            : ` #${entry.rank}`
+          const rankBadge =
+            entry.rank <= 3
+              ? `<span style="color:${rankColor(entry.rank)};font-weight:600"> #${entry.rank}</span>`
+              : ` #${entry.rank}`
           return `${date}${rankBadge}<br/><b>${val}</b>${name}`
         },
       },
@@ -109,8 +116,7 @@ export function PRProgressionChart({
         axisLabel: {
           color: theme.textColor,
           fontSize: 10,
-          formatter: (val: number) =>
-            new Date(val).toLocaleDateString(locale, { month: 'short', year: '2-digit' }),
+          formatter: (val: number) => new Date(val).toLocaleDateString(locale, { month: 'short', year: '2-digit' }),
         },
         axisLine: { lineStyle: { color: '#374151' } },
         splitLine: { show: false },
@@ -133,17 +139,16 @@ export function PRProgressionChart({
           data: scatterData,
           symbolSize: (data: [number, number, PRHistoryEntry]) => (data[2].rank <= 3 ? 10 : 7),
           itemStyle: {
-            color: (params: { data: [number, number, PRHistoryEntry] }) =>
-              rankColor(params.data[2].rank),
+            color: (params: { data: [number, number, PRHistoryEntry] }) => rankColor(params.data[2].rank),
             opacity: 0.9,
           },
         },
       ],
     }),
     [scatterData, category, locale],
-    (chart) => {
+    chart => {
       const handler = (params: ECElementEvent) => {
-        const data = (params.data as [number, number, PRHistoryEntry] | undefined)
+        const data = params.data as [number, number, PRHistoryEntry] | undefined
         const activityId = data?.[2]?.activity_id
         if (activityId) navigate(`/activities/${activityId}`)
       }
@@ -192,10 +197,7 @@ export function PRProgressionChart({
           { rank: 4, label: t('records.chart.rest') },
         ].map(({ rank, label }) => (
           <span key={rank} className="flex items-center gap-1 text-[10px] text-neutral-500 dark:text-neutral-500">
-            <span
-              className="w-2 h-2 rounded-full inline-block"
-              style={{ backgroundColor: rankColor(rank) }}
-            />
+            <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: rankColor(rank) }} />
             {label}
           </span>
         ))}

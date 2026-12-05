@@ -32,9 +32,18 @@ const rules: AutomationRule[] = [
     name: 'MTB virtuell',
     is_system: false,
     system_type: null,
-    condition_groups: [{ logic: 'and', conditions: [
-      { field: 'sport_tuple', op: 'in', value: [{ sport_type: 'cycling', sub_type: 'mountain', is_electric: true }] },
-    ] }],
+    condition_groups: [
+      {
+        logic: 'and',
+        conditions: [
+          {
+            field: 'sport_tuple',
+            op: 'in',
+            value: [{ sport_type: 'cycling', sub_type: 'mountain', is_electric: true }],
+          },
+        ],
+      },
+    ],
     actions: [{ action: 'set_virtual', params: { virtual: true } }],
   }),
 ]
@@ -148,15 +157,17 @@ describe('AutomationRulesPage rule summaries', () => {
   })
 
   it('uses localized unknown labels for unsupported summary fields and actions', async () => {
-    rules.push(rule({
-      id: 'unknown-summary-labels',
-      name: 'Unknown summary labels',
-      conditions: [{ field: 'backend_private_token', op: 'eq', value: '42' }],
-      actions: [
-        { action: 'backend_private_action', params: {} },
-        { action: 'set_field', params: { field: 'backend_private_field', value: 'x' } },
-      ],
-    }))
+    rules.push(
+      rule({
+        id: 'unknown-summary-labels',
+        name: 'Unknown summary labels',
+        conditions: [{ field: 'backend_private_token', op: 'eq', value: '42' }],
+        actions: [
+          { action: 'backend_private_action', params: {} },
+          { action: 'set_field', params: { field: 'backend_private_field', value: 'x' } },
+        ],
+      }),
+    )
 
     renderPage()
 
@@ -164,23 +175,27 @@ describe('AutomationRulesPage rule summaries', () => {
     expect(screen.getByText(/Unbekanntes Feld = 42/)).toBeInTheDocument()
     expect(screen.getByText(/Unbekannte Aktion\(\)/)).toBeInTheDocument()
     expect(screen.getByText(/Feld setzen\(Unbekanntes Feld = x\)/)).toBeInTheDocument()
-    expect(screen.queryByText(/backend_private_token|backend_private_action|backend_private_field/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/backend_private_token|backend_private_action|backend_private_field/),
+    ).not.toBeInTheDocument()
   })
 
   it('formats numeric rule summaries with the user unit preference', async () => {
     userPrefs.locale = 'en'
     userPrefs.units = 'imperial'
     await i18n.changeLanguage('en')
-    rules.push(rule({
-      id: 'imperial-summary',
-      name: 'Imperial summary',
-      conditions: [
-        { field: 'distance_m', op: 'gt', value: 1609.344 },
-        { field: 'avg_speed_ms', op: 'gt', value: 10 },
-        { field: 'avg_pace_min_km', op: 'lt', value: 5 },
-        { field: 'avg_temperature_c', op: 'gt', value: 20 },
-      ],
-    }))
+    rules.push(
+      rule({
+        id: 'imperial-summary',
+        name: 'Imperial summary',
+        conditions: [
+          { field: 'distance_m', op: 'gt', value: 1609.344 },
+          { field: 'avg_speed_ms', op: 'gt', value: 10 },
+          { field: 'avg_pace_min_km', op: 'lt', value: 5 },
+          { field: 'avg_temperature_c', op: 'gt', value: 20 },
+        ],
+      }),
+    )
 
     renderPage()
 

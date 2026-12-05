@@ -11,10 +11,7 @@ import {
   recalcBestEfforts,
   type BestEffortExclusion,
 } from '@/api/bestEfforts'
-import {
-  fetchSegmentPRs,
-  fetchGlobalTopSegmentPRs,
-} from '@/api/segments'
+import { fetchSegmentPRs, fetchGlobalTopSegmentPRs } from '@/api/segments'
 import { categoryLabel as getCategoryLabel } from '@/lib/bestEffortLabels'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -71,7 +68,7 @@ function ExcludedList({ excluded, onReinclude, reincludingKey }: ExcludedListPro
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-hidden divide-y divide-neutral-50 dark:divide-neutral-800/50">
-      {excluded.map((entry) => {
+      {excluded.map(entry => {
         const key = `${entry.activity_id}-${entry.category}`
         const isProcessing = reincludingKey === key
         return (
@@ -117,7 +114,7 @@ export default function PersonalRecordsTab() {
   const [chartExpandedCategory, setChartExpandedCategory] = useState<string | null>(null)
 
   const handleChartToggle = (category: string) => {
-    setChartExpandedCategory((prev) => (prev === category ? null : category))
+    setChartExpandedCategory(prev => (prev === category ? null : category))
   }
 
   // ── URL state ────────────────────────────────────────────────────────────
@@ -141,39 +138,58 @@ export default function PersonalRecordsTab() {
   )
 
   const setMainCategory = (cat: MainCategory | null) => {
-    setSearchParams(prev => {
-      if (cat) prev.set('sport', cat); else prev.delete('sport')
-      prev.delete('sub')
-      prev.delete('tab')
-      return prev
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        if (cat) prev.set('sport', cat)
+        else prev.delete('sport')
+        prev.delete('sub')
+        prev.delete('tab')
+        return prev
+      },
+      { replace: true },
+    )
   }
 
   const setSubFilter = (key: string | null) => {
-    setSearchParams(prev => {
-      if (key) prev.set('sub', key); else prev.delete('sub')
-      return prev
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        if (key) prev.set('sub', key)
+        else prev.delete('sub')
+        return prev
+      },
+      { replace: true },
+    )
   }
 
   const setYear = (y: string) => {
-    setSearchParams(prev => {
-      if (y) prev.set('year', y); else prev.delete('year')
-      return prev
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        if (y) prev.set('year', y)
+        else prev.delete('year')
+        return prev
+      },
+      { replace: true },
+    )
   }
 
   const setCategoryTab = (tab: string) => {
-    setSearchParams(prev => {
-      prev.set('tab', tab)
-      return prev
-    }, { replace: true })
+    setSearchParams(
+      prev => {
+        prev.set('tab', tab)
+        return prev
+      },
+      { replace: true },
+    )
   }
 
   // ── Queries ───────────────────────────────────────────────────────────────
   const queryKey = ['personal-records', year]
 
-  const { data: allRecords = [], isLoading, isError } = useQuery({
+  const {
+    data: allRecords = [],
+    isLoading,
+    isError,
+  } = useQuery({
     queryKey,
     queryFn: () => fetchPersonalRecords({ year: year || undefined }),
     staleTime: 2 * 60 * 1000,
@@ -209,17 +225,25 @@ export default function PersonalRecordsTab() {
       addToast({ type: 'success', title: t('records.toasts.reincluded') })
     },
     onError: () => {
-      addToast({ type: 'error', title: t('records.toasts.reincludeErrorTitle'), message: t('records.toasts.reincludeErrorMessage') })
+      addToast({
+        type: 'error',
+        title: t('records.toasts.reincludeErrorTitle'),
+        message: t('records.toasts.reincludeErrorMessage'),
+      })
     },
   })
 
   const recalcMutation = useMutation({
     mutationFn: recalcBestEfforts,
-    onSuccess: (data) => {
+    onSuccess: data => {
       if (data.status === 'already_running') {
         addToast({ type: 'info', title: t('records.toasts.recalcAlreadyRunning') })
       } else {
-        addToast({ type: 'success', title: t('records.toasts.recalcStarted'), message: t('records.toasts.recalcStartedMessage') })
+        addToast({
+          type: 'success',
+          title: t('records.toasts.recalcStarted'),
+          message: t('records.toasts.recalcStartedMessage'),
+        })
         queryClient.invalidateQueries({ queryKey: ['personal-records'] })
       }
     },
@@ -243,10 +267,22 @@ export default function PersonalRecordsTab() {
   }, [allRecords, mainCategory, subFilter])
 
   // Category tab splits
-  const distRecords = useMemo(() => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.dist)), [filteredRecords])
-  const elevRecords = useMemo(() => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.elev)), [filteredRecords])
-  const powerRecords = useMemo(() => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.power)), [filteredRecords])
-  const supRecords = useMemo(() => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.sup)), [filteredRecords])
+  const distRecords = useMemo(
+    () => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.dist)),
+    [filteredRecords],
+  )
+  const elevRecords = useMemo(
+    () => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.elev)),
+    [filteredRecords],
+  )
+  const powerRecords = useMemo(
+    () => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.power)),
+    [filteredRecords],
+  )
+  const supRecords = useMemo(
+    () => filteredRecords.filter(r => r.category.startsWith(CATEGORY_PREFIXES.sup)),
+    [filteredRecords],
+  )
 
   const handleReinclude = (activityId: string, category: string) => {
     reincludeMutation.mutate({ activityId, category })
@@ -257,10 +293,9 @@ export default function PersonalRecordsTab() {
   const segmentEffortFilter = useMemo(() => {
     if (!mainCategory) return undefined
     const groups = subFilter
-      ? SUB_FILTERS[mainCategory].find(f => f.key === subFilter)?.sportGroups ?? MAIN_CATEGORIES[mainCategory]
+      ? (SUB_FILTERS[mainCategory].find(f => f.key === subFilter)?.sportGroups ?? MAIN_CATEGORIES[mainCategory])
       : MAIN_CATEGORIES[mainCategory]
-    return (effort: { sport_type: string; sub_type?: string }) =>
-      groups.some(g => matchesSportGroup(g, effort))
+    return (effort: { sport_type: string; sub_type?: string }) => groups.some(g => matchesSportGroup(g, effort))
   }, [mainCategory, subFilter])
 
   // Power series for detail mode
@@ -268,17 +303,21 @@ export default function PersonalRecordsTab() {
     if (!mainCategory) return []
     const groups = POWER_CURVE_GROUPS[mainCategory]
     if (!groups) return []
-    return [{ name: getMainCategoryLabel(mainCategory, language), color: MAIN_CATEGORY_COLORS[mainCategory], sportGroups: groups }]
+    return [
+      {
+        name: getMainCategoryLabel(mainCategory, language),
+        color: MAIN_CATEGORY_COLORS[mainCategory],
+        sportGroups: groups,
+      },
+    ]
   }, [mainCategory, language])
 
   const overviewPowerSeries = useMemo(() => {
-    return MAIN_CATEGORY_ORDER
-      .filter((category) => POWER_CURVE_GROUPS[category]?.length)
-      .map((category) => ({
-        name: getMainCategoryLabel(category, language),
-        color: MAIN_CATEGORY_COLORS[category],
-        sportGroups: POWER_CURVE_GROUPS[category]!,
-      }))
+    return MAIN_CATEGORY_ORDER.filter(category => POWER_CURVE_GROUPS[category]?.length).map(category => ({
+      name: getMainCategoryLabel(category, language),
+      color: MAIN_CATEGORY_COLORS[category],
+      sportGroups: POWER_CURVE_GROUPS[category]!,
+    }))
   }, [language])
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -327,9 +366,8 @@ export default function PersonalRecordsTab() {
         </button>
 
         {/* Per-sport tabs */}
-        {MAIN_CATEGORY_ORDER
-          .filter(cat => allRecords.some(r => MAIN_CATEGORIES[cat].includes(r.sport_group)))
-          .map(cat => (
+        {MAIN_CATEGORY_ORDER.filter(cat => allRecords.some(r => MAIN_CATEGORIES[cat].includes(r.sport_group))).map(
+          cat => (
             <button
               key={cat}
               onClick={() => setMainCategory(cat)}
@@ -346,13 +384,13 @@ export default function PersonalRecordsTab() {
               />
               {getMainCategoryLabel(cat, language)}
             </button>
-          ))
-        }
+          ),
+        )}
 
         {/* Year dropdown — pushed to right */}
         <select
           value={year}
-          onChange={(e) => setYear(e.target.value)}
+          onChange={e => setYear(e.target.value)}
           className={cn(
             'ml-auto px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors cursor-pointer',
             'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900',
@@ -360,8 +398,10 @@ export default function PersonalRecordsTab() {
             'focus:outline-none focus:ring-2 focus:ring-orange-500/30',
           )}
         >
-          {YEAR_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>{opt.value || t('analyticsTrainingStats.records.allYears')}</option>
+          {YEAR_OPTIONS.map(opt => (
+            <option key={opt.value} value={opt.value}>
+              {opt.value || t('analyticsTrainingStats.records.allYears')}
+            </option>
           ))}
         </select>
       </div>
@@ -396,9 +436,8 @@ export default function PersonalRecordsTab() {
 
           <PowerDurationChart records={allRecords} series={overviewPowerSeries} language={language} />
 
-          {MAIN_CATEGORY_ORDER
-            .filter(cat => allRecords.some(r => MAIN_CATEGORIES[cat].includes(r.sport_group)))
-            .map(cat => {
+          {MAIN_CATEGORY_ORDER.filter(cat => allRecords.some(r => MAIN_CATEGORIES[cat].includes(r.sport_group))).map(
+            cat => {
               const catRecords = allRecords.filter(r => MAIN_CATEGORIES[cat].includes(r.sport_group))
               return (
                 <SportCard
@@ -410,13 +449,10 @@ export default function PersonalRecordsTab() {
                   language={language}
                 />
               )
-            })
-          }
+            },
+          )}
 
-          <SegmentSection
-            personalPRs={segmentPRs}
-            globalTop={globalTopEfforts}
-          />
+          <SegmentSection personalPRs={segmentPRs} globalTop={globalTopEfforts} />
         </div>
       )}
 
@@ -425,11 +461,7 @@ export default function PersonalRecordsTab() {
         <div className="space-y-5">
           {/* Sub-filter pills */}
           {subFilters.length > 0 && (
-            <SubFilterPills
-              filters={subFilters}
-              activeKey={subFilter}
-              onChange={setSubFilter}
-            />
+            <SubFilterPills filters={subFilters} activeKey={subFilter} onChange={setSubFilter} />
           )}
 
           {/* Superlative banner for this category */}
@@ -456,14 +488,10 @@ export default function PersonalRecordsTab() {
                   <span className="ml-1.5 text-xs opacity-60">({new Set(powerRecords.map(r => r.category)).size})</span>
                 )}
               </TabsTrigger>
-              <TabsTrigger value="segmente">
-                {t('records.tabs.segments')}
-              </TabsTrigger>
+              <TabsTrigger value="segmente">{t('records.tabs.segments')}</TabsTrigger>
               <TabsTrigger value="ausgeschlossen">
                 {t('records.tabs.excluded')}
-                {excluded.length > 0 && (
-                  <span className="ml-1.5 text-xs opacity-60">({excluded.length})</span>
-                )}
+                {excluded.length > 0 && <span className="ml-1.5 text-xs opacity-60">({excluded.length})</span>}
               </TabsTrigger>
             </TabsList>
 
@@ -542,11 +570,7 @@ export default function PersonalRecordsTab() {
                     language={language}
                   />
                   {detailPowerSeries.length > 0 && (
-                    <PowerDurationChart
-                      records={filteredRecords}
-                      series={detailPowerSeries}
-                      language={language}
-                    />
+                    <PowerDurationChart records={filteredRecords} series={detailPowerSeries} language={language} />
                   )}
                 </>
               )}
@@ -567,15 +591,15 @@ export default function PersonalRecordsTab() {
             {/* Ausgeschlossen tab */}
             <TabsContent value="ausgeschlossen" className="mt-5">
               <div className="space-y-3">
-                <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                  {t('records.excluded.description')}
-                </p>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('records.excluded.description')}</p>
                 <ExcludedList
                   excluded={excluded}
                   onReinclude={handleReinclude}
-                  reincludingKey={reincludeMutation.isPending
-                    ? `${reincludeMutation.variables?.activityId}-${reincludeMutation.variables?.category}`
-                    : null}
+                  reincludingKey={
+                    reincludeMutation.isPending
+                      ? `${reincludeMutation.variables?.activityId}-${reincludeMutation.variables?.category}`
+                      : null
+                  }
                 />
               </div>
             </TabsContent>
@@ -584,27 +608,21 @@ export default function PersonalRecordsTab() {
           {/* Superlative tab — shown below tabs when viewing dist/elev/leistung */}
           {(categoryTab === 'distanz' || categoryTab === 'hoehenmeter') && supRecords.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-600">{t('records.sections.superlatives')}</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-600">
+                {t('records.sections.superlatives')}
+              </h3>
               <DetailTable records={supRecords} language={language} />
             </div>
           )}
 
           {/* Power duration curve for this sport */}
           {detailPowerSeries.length > 0 && categoryTab !== 'leistung' && (
-            <PowerDurationChart
-              records={filteredRecords}
-              series={detailPowerSeries}
-              language={language}
-            />
+            <PowerDurationChart records={filteredRecords} series={detailPowerSeries} language={language} />
           )}
 
           {/* Segment top performances for this sport */}
           {categoryTab !== 'segmente' && (
-            <SegmentSection
-              personalPRs={segmentPRs}
-              globalTop={globalTopEfforts}
-              effortFilter={segmentEffortFilter}
-            />
+            <SegmentSection personalPRs={segmentPRs} globalTop={globalTopEfforts} effortFilter={segmentEffortFilter} />
           )}
         </div>
       )}

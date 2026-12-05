@@ -7,15 +7,7 @@ import type { SupportedLanguage } from '@/i18n/languages'
 
 export type { GearType, Attribute, OptionValue }
 
-export type GearCategoryScope =
-  | 'bike'
-  | 'shoes'
-  | 'winter'
-  | 'water'
-  | 'diving'
-  | 'climb'
-  | 'apparel'
-  | 'other'
+export type GearCategoryScope = 'bike' | 'shoes' | 'winter' | 'water' | 'diving' | 'climb' | 'apparel' | 'other'
 
 export const GEAR_CATEGORY_SCOPES: GearCategoryScope[] = [
   'bike',
@@ -42,8 +34,20 @@ export const GEAR_CATEGORY_LABELS: Record<GearCategoryScope, string> = {
 const GEAR_CATEGORY_LABEL_MAPS: Record<GearCategoryScope, LocalizedString> = {
   bike: { de: 'Räder', en: 'Bikes', fr: 'Vélos', it: 'Bici', es: 'Bicicletas' },
   shoes: { de: 'Schuhe', en: 'Shoes', fr: 'Chaussures', it: 'Scarpe', es: 'Zapatillas' },
-  winter: { de: 'Wintersport', en: 'Winter sports', fr: 'Sports d’hiver', it: 'Sport invernali', es: 'Deportes de invierno' },
-  water: { de: 'Wassersport', en: 'Water sports', fr: 'Sports nautiques', it: 'Sport acquatici', es: 'Deportes acuáticos' },
+  winter: {
+    de: 'Wintersport',
+    en: 'Winter sports',
+    fr: 'Sports d’hiver',
+    it: 'Sport invernali',
+    es: 'Deportes de invierno',
+  },
+  water: {
+    de: 'Wassersport',
+    en: 'Water sports',
+    fr: 'Sports nautiques',
+    it: 'Sport acquatici',
+    es: 'Deportes acuáticos',
+  },
   diving: { de: 'Tauchen', en: 'Diving', fr: 'Plongée', it: 'Immersioni', es: 'Buceo' },
   climb: { de: 'Klettern', en: 'Climbing', fr: 'Escalade', it: 'Arrampicata', es: 'Escalada' },
   apparel: { de: 'Bekleidung', en: 'Apparel', fr: 'Vêtements', it: 'Abbigliamento', es: 'Ropa' },

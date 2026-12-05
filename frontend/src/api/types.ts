@@ -303,7 +303,7 @@ export interface Activity {
   computed_if?: number | null
 
   // ── Timezone ──
-  timezone?: string | null  // IANA timezone or UTC offset (e.g., "Europe/Berlin", "UTC+02:00")
+  timezone?: string | null // IANA timezone or UTC offset (e.g., "Europe/Berlin", "UTC+02:00")
 
   // ── VO2max (from FIT max_met_data message) ──
   vo2max_ml_kg_min?: number
@@ -465,17 +465,17 @@ export interface StreamPoint {
   developer_fields?: Record<string, unknown>
 
   // ── Heading ──
-  heading?: number  // GPS heading in degrees (0-360)
+  heading?: number // GPS heading in degrees (0-360)
 
   // ── Radar (Garmin Varia) ──
-  radar_vehicle_count?: number  // number of detected vehicles at this point
-  radar_nearest_range_m?: number  // distance to nearest detected vehicle in metres
+  radar_vehicle_count?: number // number of detected vehicles at this point
+  radar_nearest_range_m?: number // distance to nearest detected vehicle in metres
 
   // ── Glucose (Dexcom CGM via ANT+) ──
-  glucose_mg_dl?: number  // blood glucose in mg/dL
+  glucose_mg_dl?: number // blood glucose in mg/dL
 
   // ── Running Smoothness ──
-  running_smoothness_pct?: number  // 0–100 %
+  running_smoothness_pct?: number // 0–100 %
 }
 
 export type LiftCandidateSource = 'heuristic' | 'osm'
@@ -518,7 +518,7 @@ export interface Sensor {
   manufacturer?: string
   product_name?: string
   serial_number?: number
-  serial_text?: string   // Developer Apps (TEXT, z.B. FORM)
+  serial_text?: string // Developer Apps (TEXT, z.B. FORM)
   ant_device_number?: number
   software_version?: string
   battery_status?: string
@@ -548,7 +548,7 @@ export interface GeoTag {
   length_m?: number
   ele_m?: number
   created_at: string
-  source?: string | null      // poi, boundary
+  source?: string | null // poi, boundary
   admin_level?: number | null // OSM administrative level; country-specific
 }
 
@@ -609,7 +609,7 @@ export interface Climb {
   avg_gradient_pct: number
   max_gradient_pct: number
   category: string
-  sport_class?: string | null  // S1-S5 (hiking), leicht/mittel/schwer (generic), null (cycling)
+  sport_class?: string | null // S1-S5 (hiking), leicht/mittel/schwer (generic), null (cycling)
 }
 
 export interface ActivityInterval {
@@ -637,8 +637,8 @@ export interface ActivityStop {
   poi_type?: string
   poi_name?: string
   poi_osm_id?: number
-  poi_category?: string | null  // gastronomy, summit, viewpoint, landmark, etc.
-  confidence?: string | null    // poi_matched, speed_fallback
+  poi_category?: string | null // gastronomy, summit, viewpoint, landmark, etc.
+  confidence?: string | null // poi_matched, speed_fallback
 }
 
 export interface DetectedLap {
@@ -954,7 +954,19 @@ export interface RuleCondition {
 }
 
 export interface RuleAction {
-  action: 'set_gear' | 'add_tag' | 'remove_tag' | 'set_visibility' | 'set_sport_type' | 'set_name' | 'set_intensity' | 'set_indoor' | 'set_electric' | 'set_virtual' | 'set_commute' | string
+  action:
+    | 'set_gear'
+    | 'add_tag'
+    | 'remove_tag'
+    | 'set_visibility'
+    | 'set_sport_type'
+    | 'set_name'
+    | 'set_intensity'
+    | 'set_indoor'
+    | 'set_electric'
+    | 'set_virtual'
+    | 'set_commute'
+    | string
   params: Record<string, any>
 }
 
@@ -1321,7 +1333,7 @@ export interface FusionMergeRequest {
   }
   title_source?: string
   tags_merge: boolean
-  tags_source?: string  // if set and !tags_merge: take tags from this source only
+  tags_source?: string // if set and !tags_merge: take tags from this source only
   gear_source?: string
   fit_level: boolean
   group_id?: string

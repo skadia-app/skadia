@@ -68,7 +68,7 @@ export default function WeightEntryDialog({ onClose }: Props) {
   const heightCm = profile?.height_cm ?? null
   const computedBmi =
     bmiStr.trim() === '' && isWeightValid && heightCm != null && heightCm > 0
-      ? parseFloat(((weightKg / Math.pow(heightCm / 100, 2))).toFixed(1))
+      ? parseFloat((weightKg / Math.pow(heightCm / 100, 2)).toFixed(1))
       : null
 
   const bmiDisplay = bmiStr.trim() !== '' ? parseOptionalFloat(bmiStr) : computedBmi
@@ -109,7 +109,7 @@ export default function WeightEntryDialog({ onClose }: Props) {
       addToast({ type: 'success', title: t('healthDialogs.weight.saved') })
       onClose()
     },
-    onError: (err) => {
+    onError: err => {
       addToast({ type: 'error', title: t('healthDialogs.saveFailed'), message: String(err), duration: 0 })
     },
   })
@@ -119,9 +119,7 @@ export default function WeightEntryDialog({ onClose }: Props) {
       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-50 mb-1">
         {t('healthDialogs.weight.title')}
       </h2>
-      <p className="text-xs text-neutral-400 dark:text-neutral-500 mb-5">
-        {t('healthDialogs.manualMeasurement')}
-      </p>
+      <p className="text-xs text-neutral-400 dark:text-neutral-500 mb-5">{t('healthDialogs.manualMeasurement')}</p>
 
       <div className="space-y-4">
         {/* Date/time */}
@@ -165,9 +163,7 @@ export default function WeightEntryDialog({ onClose }: Props) {
         {/* Basic section — BMI + Body Fat */}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              BMI
-            </label>
+            <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">BMI</label>
             <div className="relative">
               <input
                 type="number"
@@ -187,10 +183,13 @@ export default function WeightEntryDialog({ onClose }: Props) {
             )}
             {bmiDisplay != null && (
               <p className="mt-1 text-xs text-neutral-500">
-                {bmiDisplay < 18.5 ? t('healthDialogs.weight.bmiClasses.underweight') :
-                 bmiDisplay < 25 ? t('healthDialogs.weight.bmiClasses.normal') :
-                 bmiDisplay < 30 ? t('healthDialogs.weight.bmiClasses.overweight') :
-                 t('healthDialogs.weight.bmiClasses.obesity')}
+                {bmiDisplay < 18.5
+                  ? t('healthDialogs.weight.bmiClasses.underweight')
+                  : bmiDisplay < 25
+                    ? t('healthDialogs.weight.bmiClasses.normal')
+                    : bmiDisplay < 30
+                      ? t('healthDialogs.weight.bmiClasses.overweight')
+                      : t('healthDialogs.weight.bmiClasses.obesity')}
               </p>
             )}
           </div>

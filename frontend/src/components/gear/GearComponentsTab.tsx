@@ -37,7 +37,7 @@ function buildTree(components: GearComponent[]): TreeNode[] {
   walk(null, 0)
 
   // Any components not reachable from null (orphans) are appended at depth 0.
-  const rendered = new Set(result.map((n) => n.component.id))
+  const rendered = new Set(result.map(n => n.component.id))
   for (const comp of components) {
     if (!rendered.has(comp.id)) {
       result.push({ component: comp, depth: 0 })
@@ -61,11 +61,7 @@ export default function GearComponentsTab({ components }: GearComponentsTabProps
   }
 
   if (components.length === 0) {
-    return (
-      <p className="text-sm text-neutral-500 dark:text-neutral-400">
-        {strings.empty}
-      </p>
-    )
+    return <p className="text-sm text-neutral-500 dark:text-neutral-400">{strings.empty}</p>
   }
 
   const tree = buildTree(components)

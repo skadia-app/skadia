@@ -28,7 +28,9 @@ export async function backfillWeather(): Promise<{ job_id: string; status: strin
 }
 
 export async function backfillEnrichment(): Promise<{ processed: number; errors: number; error_details?: string }> {
-  return apiClient<{ processed: number; errors: number; error_details?: string }>('/admin/backfill-enrichment', { method: 'POST' })
+  return apiClient<{ processed: number; errors: number; error_details?: string }>('/admin/backfill-enrichment', {
+    method: 'POST',
+  })
 }
 
 /**

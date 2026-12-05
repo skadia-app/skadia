@@ -14,29 +14,63 @@ import {
 } from '@/lib/gearSchemaHelpers'
 import { type GearCategoryScope } from '@/lib/gearSchemaTypes'
 import {
-  fetchGearDetail, updateGear, updateGearStatus,
-  createComponent, updateComponent, deleteComponent,
-  transferComponent, getComponentHistory, fetchGear,
-  getChainRotation, createChainRotation, updateChainRotation, swapChain, deleteChainRotation,
-  listServiceEvents, createServiceEvent, deleteServiceEvent,
-  listServiceIntervals, createServiceInterval, deleteServiceInterval,
+  fetchGearDetail,
+  updateGear,
+  updateGearStatus,
+  createComponent,
+  updateComponent,
+  deleteComponent,
+  transferComponent,
+  getComponentHistory,
+  fetchGear,
+  getChainRotation,
+  createChainRotation,
+  updateChainRotation,
+  swapChain,
+  deleteChainRotation,
+  listServiceEvents,
+  createServiceEvent,
+  deleteServiceEvent,
+  listServiceIntervals,
+  createServiceInterval,
+  deleteServiceInterval,
   fetchComponentPresets,
-  listBikeSetups, createBikeSetup, updateBikeSetup, deleteBikeSetup, activateBikeSetup,
-  type BikeSetupCreatePayload, type BikeSetupUpdatePayload,
-  fetchGearDocuments, uploadGearDocument, deleteGearDocument,
+  listBikeSetups,
+  createBikeSetup,
+  updateBikeSetup,
+  deleteBikeSetup,
+  activateBikeSetup,
+  type BikeSetupCreatePayload,
+  type BikeSetupUpdatePayload,
+  fetchGearDocuments,
+  uploadGearDocument,
+  deleteGearDocument,
   downloadGearDocumentBlob,
-  uploadComponentDocument, listComponentDocuments,
+  uploadComponentDocument,
+  listComponentDocuments,
   getGearCosts,
 } from '@/api/gear'
 import type {
-  Gear, GearComponent, GearStatus,
-  ComponentAssignment, ChainRotationMember,
-  GearServiceEvent, GearServiceInterval, ComponentTypePreset,
-  BikeSetup, GearDocument,
-  GearCostSummary, GearDefaultSportPredicate,
+  Gear,
+  GearComponent,
+  GearStatus,
+  ComponentAssignment,
+  ChainRotationMember,
+  GearServiceEvent,
+  GearServiceInterval,
+  ComponentTypePreset,
+  BikeSetup,
+  GearDocument,
+  GearCostSummary,
+  GearDefaultSportPredicate,
 } from '@/api/types'
 import { formatDuration } from '@/lib/utils'
-import { PRODUCTIVE_SERVICE_METRICS, USAGE_METRIC_LABELS, formatUsageMetricValue, type ServiceMetricKey } from '@/lib/gearUsageMetrics'
+import {
+  PRODUCTIVE_SERVICE_METRICS,
+  USAGE_METRIC_LABELS,
+  formatUsageMetricValue,
+  type ServiceMetricKey,
+} from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { useModal } from '@/lib/modal'
@@ -79,7 +113,7 @@ export default function GearDetailPage() {
   const activeTab: GearDetailTab = isValidTab(rawTab) ? rawTab : 'stammdaten'
 
   function switchTab(tab: GearDetailTab) {
-    setSearchParams((prev) => {
+    setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       if (tab === 'stammdaten') {
         next.delete('tab')
@@ -104,7 +138,7 @@ export default function GearDetailPage() {
 
   const updateMutation = useMutation({
     mutationFn: (data: Partial<Gear>) => updateGear(id!, data),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(['gear-detail', id], updated)
       queryClient.invalidateQueries({ queryKey: ['gear'] })
       setEditing(false)
@@ -113,21 +147,25 @@ export default function GearDetailPage() {
 
   const statusMutation = useMutation({
     mutationFn: (status: GearStatus) => updateGearStatus(id!, status),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(['gear-detail', id], updated)
       queryClient.invalidateQueries({ queryKey: ['gear'] })
     },
   })
 
   if (isLoading) {
-    return <div className="flex items-center justify-center h-64 text-neutral-400">{t('gearPages.common.loadingGear')}</div>
+    return (
+      <div className="flex items-center justify-center h-64 text-neutral-400">{t('gearPages.common.loadingGear')}</div>
+    )
   }
 
   if (!gear) {
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-4">
         <span className="text-neutral-400">{t('gearPages.detail.notFound')}</span>
-        <Link to="/gear" className="text-sm text-accent-DEFAULT hover:text-accent-600">{t('gearPages.common.backToOverview')}</Link>
+        <Link to="/gear" className="text-sm text-accent-DEFAULT hover:text-accent-600">
+          {t('gearPages.common.backToOverview')}
+        </Link>
       </div>
     )
   }
@@ -143,11 +181,13 @@ export default function GearDetailPage() {
 
       {editing ? (
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
-          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">{t('gearPages.actions.edit')}</h2>
+          <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100 mb-4">
+            {t('gearPages.actions.edit')}
+          </h2>
           <GearForm
             gear={gear}
             categoryScope={categoryScopeForGear(gear)}
-            onSave={(data) => updateMutation.mutate(data)}
+            onSave={data => updateMutation.mutate(data)}
             onCancel={() => setEditing(false)}
             isSaving={updateMutation.isPending}
           />
@@ -180,7 +220,7 @@ export default function GearDetailPage() {
               </button>
               <StatusMenu
                 current={gear.status}
-                onSelect={(s) => statusMutation.mutate(s)}
+                onSelect={s => statusMutation.mutate(s)}
                 disabled={statusMutation.isPending}
               />
             </div>
@@ -191,9 +231,7 @@ export default function GearDetailPage() {
             activeTab={activeTab}
             focusComponentId={searchParams.get('component')}
             onTabChange={switchTab}
-            onSportsSave={(predicates) =>
-              updateMutation.mutate({ applicable_sport_predicates: predicates })
-            }
+            onSportsSave={predicates => updateMutation.mutate({ applicable_sport_predicates: predicates })}
           />
         </>
       )}
@@ -212,21 +250,26 @@ interface GearDetailTabsProps {
   onSportsSave: (predicates: GearDefaultSportPredicate[]) => void
 }
 
-function GearDetailTabs({ gear, costSummary, activeTab, focusComponentId, onTabChange, onSportsSave }: GearDetailTabsProps) {
+function GearDetailTabs({
+  gear,
+  costSummary,
+  activeTab,
+  focusComponentId,
+  onTabChange,
+  onSportsSave,
+}: GearDetailTabsProps) {
   const { t } = useTranslation()
   const { formatDistance, formatElevationGain, formatElevationLoss, options: unitOptions } = useUnitFormatters()
   const schema = getActiveSchema()
   const attrs = gearTypeAttributes(schema, gear.type)
-  const hasGeometry = attrs.some(
-    (a) => a.valueType === 'geometry' && a.subfields && a.subfields.length > 0,
-  )
+  const hasGeometry = attrs.some(a => a.valueType === 'geometry' && a.subfields && a.subfields.length > 0)
   const isBike = gearTypeScope(schema, gear.type, gear.scope) === 'bike'
   const components = gear.components ?? []
-  const hasComponentHierarchy = components.some((component) => component.parent_component_id)
+  const hasComponentHierarchy = components.some(component => component.parent_component_id)
   const displayedTab = activeTab === 'setups' && !isBike ? 'components' : activeTab
 
   return (
-    <Tabs value={displayedTab} onValueChange={(v) => onTabChange(v as GearDetailTab)}>
+    <Tabs value={displayedTab} onValueChange={v => onTabChange(v as GearDetailTab)}>
       <TabsList className="flex-wrap h-auto">
         <TabsTrigger value="stammdaten">{t('gearPages.detail.tabs.data')}</TabsTrigger>
         {hasGeometry && <TabsTrigger value="geometry">{t('gearPages.detail.tabs.geometry')}</TabsTrigger>}
@@ -242,22 +285,32 @@ function GearDetailTabs({ gear, costSummary, activeTab, focusComponentId, onTabC
             visible at the same level as ascent so neither hides in a sub-tab. */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           <StatCard label={t('gearPages.metrics.distance')} value={formatDistance(gear.total_distance_m)} />
-          <StatCard label={t('gearPages.metrics.elevationGain')} value={formatElevationGain(gear.total_elevation_gain_m) ?? '—'} />
-          <StatCard label={t('gearPages.metrics.elevationLoss')} value={formatElevationLoss(gear.total_elevation_loss_m) ?? '—'} />
+          <StatCard
+            label={t('gearPages.metrics.elevationGain')}
+            value={formatElevationGain(gear.total_elevation_gain_m) ?? '—'}
+          />
+          <StatCard
+            label={t('gearPages.metrics.elevationLoss')}
+            value={formatElevationLoss(gear.total_elevation_loss_m) ?? '—'}
+          />
           <StatCard label={t('gearPages.metrics.time')} value={formatDuration(gear.total_time_s)} />
           <StatCard label={t('gearPages.metrics.activities')} value={String(gear.total_activities)} />
         </div>
 
         {gear.weight_g != null && (
           <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">{t('gearPages.form.weight')}</h3>
+            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              {t('gearPages.form.weight')}
+            </h3>
             <p className="text-sm text-neutral-600 dark:text-neutral-400">{gear.weight_g} g</p>
           </div>
         )}
 
         {gear.notes && (
           <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">{t('gearPages.form.notes')}</h3>
+            <h3 className="text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+              {t('gearPages.form.notes')}
+            </h3>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 whitespace-pre-wrap">{gear.notes}</p>
           </div>
         )}
@@ -281,13 +334,19 @@ function GearDetailTabs({ gear, costSummary, activeTab, focusComponentId, onTabC
                     {t('gearPages.costs.perDistanceUnit', { unit: distanceInputUnit(unitOptions.units) })}
                   </div>
                   <div className="text-lg font-semibold text-neutral-700 dark:text-neutral-300">
-                    {(unitOptions.units === 'imperial' ? costSummary.cost_per_km * 1.609344 : costSummary.cost_per_km).toFixed(3)} {costSummary.currency}/{distanceInputUnit(unitOptions.units)}
+                    {(unitOptions.units === 'imperial'
+                      ? costSummary.cost_per_km * 1.609344
+                      : costSummary.cost_per_km
+                    ).toFixed(3)}{' '}
+                    {costSummary.currency}/{distanceInputUnit(unitOptions.units)}
                   </div>
                 </div>
               )}
               {costSummary.cost_per_hour != null && (
                 <div>
-                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{t('gearPages.costs.perHour')}</div>
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                    {t('gearPages.costs.perHour')}
+                  </div>
                   <div className="text-lg font-semibold text-neutral-700 dark:text-neutral-300">
                     {costSummary.cost_per_hour.toFixed(2)} {costSummary.currency}/h
                   </div>
@@ -339,9 +398,7 @@ function GearDetailTabs({ gear, costSummary, activeTab, focusComponentId, onTabC
 
       {/* Wear tab: usage aggregates and service events placeholder */}
       <TabsContent value="wear" className="space-y-6">
-        {isBike && (
-          <ChainRotationSection gearId={gear.id} components={components} />
-        )}
+        {isBike && <ChainRotationSection gearId={gear.id} components={components} />}
         <GearWearTab item={gear} />
       </TabsContent>
     </Tabs>
@@ -364,7 +421,11 @@ function GearStatusBadge({ status }: { status: GearStatus }) {
   )
 }
 
-function StatusMenu({ current, onSelect, disabled }: {
+function StatusMenu({
+  current,
+  onSelect,
+  disabled,
+}: {
   current: GearStatus
   onSelect: (s: GearStatus) => void
   disabled: boolean
@@ -394,7 +455,10 @@ function StatusMenu({ current, onSelect, disabled }: {
             {options.map(o => (
               <button
                 key={o.value}
-                onClick={() => { onSelect(o.value); setOpen(false) }}
+                onClick={() => {
+                  onSelect(o.value)
+                  setOpen(false)
+                }}
                 className={`w-full text-left px-3 py-1.5 text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer ${o.color}`}
               >
                 {o.label}
@@ -413,14 +477,21 @@ function StatCard({ label, value }: { label: string; value: string | null }) {
   return (
     <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
       <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">{label}</div>
-      <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">{value ?? '\u2014'}</div>
+      <div className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 tabular-nums">
+        {value ?? '\u2014'}
+      </div>
     </div>
   )
 }
 
 // ── Components ──────────────────────────────────────────────────────────────────
 
-function ComponentsList({ gearId, gearType, components, focusComponentId }: {
+function ComponentsList({
+  gearId,
+  gearType,
+  components,
+  focusComponentId,
+}: {
   gearId: string
   gearType: string
   components: GearComponent[]
@@ -474,7 +545,9 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
   return (
     <div>
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('gearPages.components.title')}</h2>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('gearPages.components.title')}
+        </h2>
         <button
           onClick={() => setAdding(true)}
           className="px-3 py-1.5 rounded-lg text-sm font-medium text-accent-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors cursor-pointer"
@@ -487,7 +560,7 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
         <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 mb-4">
           <ComponentForm
             gearType={gearType}
-            onSave={(data) => addMutation.mutate(data)}
+            onSave={data => addMutation.mutate(data)}
             onCancel={() => setAdding(false)}
             isSaving={addMutation.isPending}
           />
@@ -496,7 +569,7 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
 
       {components.length > 0 ? (
         <div className="space-y-2">
-          {components.map((comp) => (
+          {components.map(comp => (
             <div
               key={comp.id}
               data-component-row={comp.id}
@@ -506,7 +579,7 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
                 <ComponentForm
                   component={comp}
                   gearType={gearType}
-                  onSave={(data) => editMutation.mutate({ id: comp.id, data })}
+                  onSave={data => editMutation.mutate({ id: comp.id, data })}
                   onCancel={() => setEditingId(null)}
                   isSaving={editMutation.isPending}
                 />
@@ -520,7 +593,10 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
                       <div className="flex items-center gap-2">
                         <svg
                           className={`w-3.5 h-3.5 text-neutral-400 transition-transform flex-shrink-0 ${expandedId === comp.id ? 'rotate-90' : ''}`}
-                          fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2.5}
                         >
                           <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
                         </svg>
@@ -538,9 +614,11 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
                           comp.total_elevation_gain_m > 0 ? formatElevationGain(comp.total_elevation_gain_m) : '',
                           comp.total_elevation_loss_m > 0 ? formatElevationLoss(comp.total_elevation_loss_m) : '',
                           comp.weight_g != null ? `${comp.weight_g} g` : '',
-                        ].filter(Boolean).map((part, index) => (
-                          <span key={`${part}-${index}`}>{part}</span>
-                        ))}
+                        ]
+                          .filter(Boolean)
+                          .map((part, index) => (
+                            <span key={`${part}-${index}`}>{part}</span>
+                          ))}
                       </div>
                     </button>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -599,22 +677,16 @@ function ComponentsList({ gearId, gearType, components, focusComponentId }: {
                     />
                   )}
 
-                  {historyId === comp.id && (
-                    <ComponentHistoryPanel componentId={comp.id} />
-                  )}
+                  {historyId === comp.id && <ComponentHistoryPanel componentId={comp.id} />}
 
-                  {serviceId === comp.id && (
-                    <ServiceEventsPanel componentId={comp.id} status={comp.status} />
-                  )}
+                  {serviceId === comp.id && <ServiceEventsPanel componentId={comp.id} status={comp.status} />}
                 </div>
               )}
             </div>
           ))}
         </div>
       ) : (
-        !adding && (
-          <p className="text-sm text-neutral-400 py-4 text-center">{t('gearPages.components.empty')}</p>
-        )
+        !adding && <p className="text-sm text-neutral-400 py-4 text-center">{t('gearPages.components.empty')}</p>
       )}
     </div>
   )
@@ -661,27 +733,41 @@ function formatGearUsageMetricValue(
   }
 }
 
-function gearMetricInputUnit(metric: ServiceMetricKey | ChainRotationMetricKey, units: UnitSystem, t: ReturnType<typeof useTranslation>['t']): string {
+function gearMetricInputUnit(
+  metric: ServiceMetricKey | ChainRotationMetricKey,
+  units: UnitSystem,
+  t: ReturnType<typeof useTranslation>['t'],
+): string {
   switch (metric) {
-    case 'distance_m': return distanceInputUnit(units)
+    case 'distance_m':
+      return distanceInputUnit(units)
     case 'moving_time_s':
-    case 'elapsed_time_s': return 'h'
-    case 'activity_count': return t('gearPages.service.units.count')
-    case 'elapsed_days': return t('gearPages.service.units.days')
+    case 'elapsed_time_s':
+      return 'h'
+    case 'activity_count':
+      return t('gearPages.service.units.count')
+    case 'elapsed_days':
+      return t('gearPages.service.units.days')
     case 'elevation_gain_m':
-    case 'elevation_loss_m': return elevationInputUnit(units)
+    case 'elevation_loss_m':
+      return elevationInputUnit(units)
   }
 }
 
 function gearMetricInputPlaceholder(metric: ServiceMetricKey | ChainRotationMetricKey, units: UnitSystem): string {
   switch (metric) {
-    case 'distance_m': return units === 'imperial' ? '300' : '500'
+    case 'distance_m':
+      return units === 'imperial' ? '300' : '500'
     case 'moving_time_s':
-    case 'elapsed_time_s': return '50'
-    case 'activity_count': return '20'
-    case 'elapsed_days': return '90'
+    case 'elapsed_time_s':
+      return '50'
+    case 'activity_count':
+      return '20'
+    case 'elapsed_days':
+      return '90'
     case 'elevation_gain_m':
-    case 'elevation_loss_m': return units === 'imperial' ? '16000' : '5000'
+    case 'elevation_loss_m':
+      return units === 'imperial' ? '16000' : '5000'
   }
 }
 
@@ -697,7 +783,11 @@ function serviceMetricInputStep(metric: ServiceMetricKey): string {
   }
 }
 
-function gearMetricInputToBase(metric: ServiceMetricKey | ChainRotationMetricKey, value: string, units: UnitSystem): number {
+function gearMetricInputToBase(
+  metric: ServiceMetricKey | ChainRotationMetricKey,
+  value: string,
+  units: UnitSystem,
+): number {
   const parsed = parseFloat(value)
   if (!Number.isFinite(parsed) || parsed <= 0) return 0
   if (metric === 'distance_m') return distanceFromDisplayValue(parsed, units)
@@ -706,7 +796,11 @@ function gearMetricInputToBase(metric: ServiceMetricKey | ChainRotationMetricKey
   return parsed
 }
 
-function gearMetricBaseToInputValue(metric: ServiceMetricKey | ChainRotationMetricKey, value: number, units: UnitSystem): number {
+function gearMetricBaseToInputValue(
+  metric: ServiceMetricKey | ChainRotationMetricKey,
+  value: number,
+  units: UnitSystem,
+): number {
   if (metric === 'distance_m') return distanceToDisplayValue(value, units)
   if (metric === 'moving_time_s' || metric === 'elapsed_time_s') return value / 3600
   if (metric === 'elevation_gain_m' || metric === 'elevation_loss_m') return elevationToDisplayValue(value, units)
@@ -722,7 +816,13 @@ function cssEscapeIdentifier(value: string): string {
 
 // ── Transfer Dialog ─────────────────────────────────────────────────────────────
 
-function TransferDialog({ component, componentId, currentGearId, currentGearType, onClose }: {
+function TransferDialog({
+  component,
+  componentId,
+  currentGearId,
+  currentGearType,
+  onClose,
+}: {
   component: GearComponent
   componentId: string
   currentGearId: string
@@ -749,23 +849,26 @@ function TransferDialog({ component, componentId, currentGearId, currentGearType
   })
 
   const schema = getActiveSchema()
-  const targets = allGear?.filter(g =>
-    g.id !== currentGearId &&
-    isTransferTargetCompatible(component, currentGearType, g, schema)
-  ) ?? []
+  const targets =
+    allGear?.filter(g => g.id !== currentGearId && isTransferTargetCompatible(component, currentGearType, g, schema)) ??
+    []
 
   return (
     <div className="mt-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-      <div className="text-sm font-medium text-blue-900 dark:text-blue-300 mb-2">{t('gearPages.components.transferComponent')}</div>
+      <div className="text-sm font-medium text-blue-900 dark:text-blue-300 mb-2">
+        {t('gearPages.components.transferComponent')}
+      </div>
       <div className="flex items-center gap-2">
         <select
           value={targetId}
-          onChange={(e) => setTargetId(e.target.value)}
+          onChange={e => setTargetId(e.target.value)}
           className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
         >
           <option value="">{t('gearPages.components.chooseTarget')}</option>
           {targets.map(g => (
-            <option key={g.id} value={g.id}>{g.name} ({schemaGearTypeLabel(schema, g.type, language)})</option>
+            <option key={g.id} value={g.id}>
+              {g.name} ({schemaGearTypeLabel(schema, g.type, language)})
+            </option>
           ))}
         </select>
         <button
@@ -782,9 +885,7 @@ function TransferDialog({ component, componentId, currentGearId, currentGearType
           {t('gearPages.actions.cancel')}
         </button>
       </div>
-      {mutation.isError && (
-        <p className="text-xs text-rose-500 mt-1">{t('gearPages.components.transferFailed')}</p>
-      )}
+      {mutation.isError && <p className="text-xs text-rose-500 mt-1">{t('gearPages.components.transferFailed')}</p>}
       {allGear && targets.length === 0 && (
         <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-2">
           {t('gearPages.components.noCompatibleTarget')}
@@ -832,8 +933,7 @@ function ComponentHistoryPanel({ componentId }: { componentId: string }) {
     staleTime: 60_000,
   })
 
-  const gearName = (gearId: string) =>
-    gearList?.find((g) => g.id === gearId)?.name ?? gearId.slice(0, 8)
+  const gearName = (gearId: string) => gearList?.find(g => g.id === gearId)?.name ?? gearId.slice(0, 8)
 
   if (isLoading) return <div className="text-xs text-neutral-400 mt-2">{t('gearPages.components.loadingHistory')}</div>
 
@@ -843,14 +943,18 @@ function ComponentHistoryPanel({ componentId }: { componentId: string }) {
 
   return (
     <div className="mt-3 space-y-1">
-      <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('gearPages.components.transferHistory')}</div>
+      <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+        {t('gearPages.components.transferHistory')}
+      </div>
       {history.map((a: ComponentAssignment) => (
         <div key={a.id} className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
           <span className="w-2 h-2 rounded-full bg-accent-400 flex-shrink-0" />
           <span className="font-medium text-neutral-700 dark:text-neutral-300">{gearName(a.gear_id)}</span>
           <span>
             {formatDateShort(a.installed_at, i18n.language)}
-            {a.removed_at ? ` \u2013 ${formatDateShort(a.removed_at, i18n.language)}` : ` \u2013 ${t('gearPages.common.now')}`}
+            {a.removed_at
+              ? ` \u2013 ${formatDateShort(a.removed_at, i18n.language)}`
+              : ` \u2013 ${t('gearPages.common.now')}`}
           </span>
         </div>
       ))}
@@ -887,13 +991,14 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
   })
 
   const addMut = useMutation({
-    mutationFn: () => createServiceEvent(componentId, {
-      performed_at: new Date(performedAt).toISOString(),
-      interval_id: selectedIntervalId || null,
-      description: description.trim() || null,
-      cost: cost ? parseFloat(cost) : null,
-      notes: notes.trim() || null,
-    }),
+    mutationFn: () =>
+      createServiceEvent(componentId, {
+        performed_at: new Date(performedAt).toISOString(),
+        interval_id: selectedIntervalId || null,
+        description: description.trim() || null,
+        cost: cost ? parseFloat(cost) : null,
+        notes: notes.trim() || null,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['service-events', componentId] })
       queryClient.invalidateQueries({ queryKey: ['service-intervals', componentId] })
@@ -918,13 +1023,14 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
   })
 
   const addIntervalMut = useMutation({
-    mutationFn: () => createServiceInterval(componentId, {
-      name: intervalName.trim() || USAGE_METRIC_LABELS[intervalMetric],
-      metric_key: intervalMetric,
-      interval_type: intervalMetric,
-      interval_value: gearMetricInputToBase(intervalMetric, intervalValue, unitFormatters.options.units),
-      is_recurring: true,
-    }),
+    mutationFn: () =>
+      createServiceInterval(componentId, {
+        name: intervalName.trim() || USAGE_METRIC_LABELS[intervalMetric],
+        metric_key: intervalMetric,
+        interval_type: intervalMetric,
+        interval_value: gearMetricInputToBase(intervalMetric, intervalValue, unitFormatters.options.units),
+        is_recurring: true,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['service-intervals', componentId] })
       queryClient.invalidateQueries({ queryKey: ['maintenance-alerts'] })
@@ -945,7 +1051,9 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
   return (
     <div className="mt-3 space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{t('gearPages.service.history')}</div>
+        <div className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+          {t('gearPages.service.history')}
+        </div>
         {isActive && (
           <div className="flex items-center gap-3">
             <button
@@ -967,8 +1075,12 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
       {intervals && intervals.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {intervals.map((interval: GearServiceInterval) => (
-            <span key={interval.id} className="inline-flex items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-300">
-              {displayServiceIntervalName(interval.name, t)}: {formatGearUsageMetricValue(interval.metric_key, interval.interval_value, unitFormatters)}
+            <span
+              key={interval.id}
+              className="inline-flex items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-600 dark:text-neutral-300"
+            >
+              {displayServiceIntervalName(interval.name, t)}:{' '}
+              {formatGearUsageMetricValue(interval.metric_key, interval.interval_value, unitFormatters)}
               <button
                 onClick={() => deleteIntervalMut.mutate(interval.id)}
                 disabled={deleteIntervalMut.isPending}
@@ -990,31 +1102,37 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
               <input
                 type="text"
                 value={intervalName}
-                onChange={(e) => setIntervalName(e.target.value)}
+                onChange={e => setIntervalName(e.target.value)}
                 placeholder={t('gearPages.service.intervalNamePlaceholder')}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-xs text-neutral-500 dark:text-neutral-400">{t('gearPages.service.metric')}</span>
+              <span className="block text-xs text-neutral-500 dark:text-neutral-400">
+                {t('gearPages.service.metric')}
+              </span>
               <select
                 value={intervalMetric}
-                onChange={(e) => setIntervalMetric(e.target.value as ServiceMetricKey)}
+                onChange={e => setIntervalMetric(e.target.value as ServiceMetricKey)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               >
                 {PRODUCTIVE_SERVICE_METRICS.map(metric => (
-                  <option key={metric} value={metric}>{USAGE_METRIC_LABELS[metric]}</option>
+                  <option key={metric} value={metric}>
+                    {USAGE_METRIC_LABELS[metric]}
+                  </option>
                 ))}
               </select>
             </label>
             <label className="space-y-1">
               <span className="block text-xs text-neutral-500 dark:text-neutral-400">
-                {t('gearPages.service.valueWithUnit', { unit: gearMetricInputUnit(intervalMetric, unitFormatters.options.units, t) })}
+                {t('gearPages.service.valueWithUnit', {
+                  unit: gearMetricInputUnit(intervalMetric, unitFormatters.options.units, t),
+                })}
               </span>
               <input
                 type="number"
                 value={intervalValue}
-                onChange={(e) => setIntervalValue(e.target.value)}
+                onChange={e => setIntervalValue(e.target.value)}
                 placeholder={gearMetricInputPlaceholder(intervalMetric, unitFormatters.options.units)}
                 step={serviceMetricInputStep(intervalMetric)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
@@ -1045,13 +1163,13 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
             <input
               type="date"
               value={performedAt}
-              onChange={(e) => setPerformedAt(e.target.value)}
+              onChange={e => setPerformedAt(e.target.value)}
               className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
             />
             {intervals && intervals.length > 0 && (
               <select
                 value={selectedIntervalId}
-                onChange={(e) => setSelectedIntervalId(e.target.value)}
+                onChange={e => setSelectedIntervalId(e.target.value)}
                 className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               >
                 <option value="">{t('gearPages.service.noIntervalReset')}</option>
@@ -1065,7 +1183,7 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
             <input
               type="number"
               value={cost}
-              onChange={(e) => setCost(e.target.value)}
+              onChange={e => setCost(e.target.value)}
               placeholder={t('gearPages.service.costPlaceholder')}
               step="0.01"
               className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
@@ -1074,14 +1192,14 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
           <input
             type="text"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={e => setDescription(e.target.value)}
             placeholder={t('gearPages.form.description')}
             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
           />
           <input
             type="text"
             value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            onChange={e => setNotes(e.target.value)}
             placeholder={t('gearPages.form.notes')}
             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
           />
@@ -1114,7 +1232,9 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
                   {formatDateShort(e.performed_at, i18n.language)}
                 </span>
                 {e.description && <span>{e.description}</span>}
-                {e.cost != null && <span className="text-emerald-600 dark:text-emerald-400">{e.cost.toFixed(2)} EUR</span>}
+                {e.cost != null && (
+                  <span className="text-emerald-600 dark:text-emerald-400">{e.cost.toFixed(2)} EUR</span>
+                )}
               </div>
               <button
                 onClick={() => deleteMut.mutate(e.id)}
@@ -1137,7 +1257,12 @@ function ServiceEventsPanel({ componentId, status }: { componentId: string; stat
 
 // ── Chain-rotation metric helpers ──────────────────────────────────────────────
 
-type ChainRotationMetricKey = 'distance_m' | 'moving_time_s' | 'elapsed_time_s' | 'elevation_gain_m' | 'elevation_loss_m'
+type ChainRotationMetricKey =
+  | 'distance_m'
+  | 'moving_time_s'
+  | 'elapsed_time_s'
+  | 'elevation_gain_m'
+  | 'elevation_loss_m'
 
 const CHAIN_ROTATION_METRICS: ChainRotationMetricKey[] = [
   'distance_m',
@@ -1157,25 +1282,29 @@ function chainMetricInputToBase(metric: ChainRotationMetricKey, value: string, u
 /** Return the member's accumulated value for the given metric. */
 function chainRotationMemberValue(member: ChainRotationMember, metric: ChainRotationMetricKey): number {
   switch (metric) {
-    case 'distance_m':      return member.total_distance_m ?? 0
-    case 'moving_time_s':   return member.total_moving_time_s ?? 0
-    case 'elapsed_time_s':  return member.total_time_s ?? 0
-    case 'elevation_gain_m': return member.total_elevation_gain_m ?? 0
-    case 'elevation_loss_m': return member.total_elevation_loss_m ?? 0
+    case 'distance_m':
+      return member.total_distance_m ?? 0
+    case 'moving_time_s':
+      return member.total_moving_time_s ?? 0
+    case 'elapsed_time_s':
+      return member.total_time_s ?? 0
+    case 'elevation_gain_m':
+      return member.total_elevation_gain_m ?? 0
+    case 'elevation_loss_m':
+      return member.total_elevation_loss_m ?? 0
   }
 }
 
-function ChainRotationSection({ gearId, components }: {
-  gearId: string
-  components: GearComponent[]
-}) {
+function ChainRotationSection({ gearId, components }: { gearId: string; components: GearComponent[] }) {
   const { t } = useTranslation()
   const unitFormatters = useUnitFormatters()
   const queryClient = useQueryClient()
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState(() => t('gearPages.chainRotation.defaultName'))
   const [rotationMetric, setRotationMetric] = useState<ChainRotationMetricKey>('distance_m')
-  const [rotationIntervalValue, setRotationIntervalValue] = useState(() => String(distanceToDisplayValue(500000, unitFormatters.options.units)))
+  const [rotationIntervalValue, setRotationIntervalValue] = useState(() =>
+    String(distanceToDisplayValue(500000, unitFormatters.options.units)),
+  )
   const [sortMetric, setSortMetric] = useState<ChainRotationMetricKey>('distance_m')
   const [selectedComps, setSelectedComps] = useState<Set<string>>(new Set())
 
@@ -1192,12 +1321,17 @@ function ChainRotationSection({ gearId, components }: {
   })
 
   const createMut = useMutation({
-    mutationFn: () => createChainRotation(gearId, {
-      name,
-      swap_interval_metric_key: rotationMetric,
-      swap_interval_value: chainMetricInputToBase(rotationMetric, rotationIntervalValue, unitFormatters.options.units),
-      component_ids: Array.from(selectedComps),
-    }),
+    mutationFn: () =>
+      createChainRotation(gearId, {
+        name,
+        swap_interval_metric_key: rotationMetric,
+        swap_interval_value: chainMetricInputToBase(
+          rotationMetric,
+          rotationIntervalValue,
+          unitFormatters.options.units,
+        ),
+        component_ids: Array.from(selectedComps),
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['chain-rotation', gearId] })
       setCreating(false)
@@ -1244,7 +1378,7 @@ function ChainRotationSection({ gearId, components }: {
   function openEdit() {
     if (!rotation) return
     const metric = (rotation.swap_interval_metric_key || 'distance_m') as ChainRotationMetricKey
-    const baseValue = rotation.swap_interval_value ?? ((rotation.swap_interval_km ?? 500) * 1000)
+    const baseValue = rotation.swap_interval_value ?? (rotation.swap_interval_km ?? 500) * 1000
     const displayValue = String(gearMetricBaseToInputValue(metric, baseValue, unitFormatters.options.units))
     setEditName(rotation.name)
     setEditMetric(metric)
@@ -1279,7 +1413,9 @@ function ChainRotationSection({ gearId, components }: {
   return (
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
       <div className="flex items-center justify-between mb-3">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{t('gearPages.chainRotation.title')}</h2>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
+          {t('gearPages.chainRotation.title')}
+        </h2>
         {!rotation && !creating && (
           <button
             onClick={() => setCreating(true)}
@@ -1298,7 +1434,7 @@ function ChainRotationSection({ gearId, components }: {
               <input
                 type="text"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={e => setName(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               />
             </div>
@@ -1306,22 +1442,26 @@ function ChainRotationSection({ gearId, components }: {
               <label className="block text-xs text-neutral-500 mb-1">{t('gearPages.service.metric')}</label>
               <select
                 value={rotationMetric}
-                onChange={(e) => setRotationMetric(e.target.value as ChainRotationMetricKey)}
+                onChange={e => setRotationMetric(e.target.value as ChainRotationMetricKey)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               >
                 {CHAIN_ROTATION_METRICS.map(metric => (
-                  <option key={metric} value={metric}>{USAGE_METRIC_LABELS[metric]}</option>
+                  <option key={metric} value={metric}>
+                    {USAGE_METRIC_LABELS[metric]}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
               <label className="block text-xs text-neutral-500 mb-1">
-                {t('gearPages.chainRotation.swapIntervalWithUnit', { unit: gearMetricInputUnit(rotationMetric, unitFormatters.options.units, t) })}
+                {t('gearPages.chainRotation.swapIntervalWithUnit', {
+                  unit: gearMetricInputUnit(rotationMetric, unitFormatters.options.units, t),
+                })}
               </label>
               <input
                 type="number"
                 value={rotationIntervalValue}
-                onChange={(e) => setRotationIntervalValue(e.target.value)}
+                onChange={e => setRotationIntervalValue(e.target.value)}
                 className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
               />
             </div>
@@ -1331,9 +1471,7 @@ function ChainRotationSection({ gearId, components }: {
             <label className="block text-xs text-neutral-500 mb-1">
               {t('gearPages.chainRotation.selectChains')}
               {usingFallback && (
-                <span className="ml-1.5 text-accent-DEFAULT">
-                  {t('gearPages.chainRotation.fallbackComponents')}
-                </span>
+                <span className="ml-1.5 text-accent-DEFAULT">{t('gearPages.chainRotation.fallbackComponents')}</span>
               )}
             </label>
             {selectableComponents.length > 0 ? (
@@ -1347,17 +1485,15 @@ function ChainRotationSection({ gearId, components }: {
                       className="rounded"
                     />
                     <span className="text-neutral-700 dark:text-neutral-300">{c.name}</span>
-                    {c.type && (
-                      <span className="text-xs text-neutral-400">({c.type})</span>
-                    )}
-                    <span className="text-xs text-neutral-400">{unitFormatters.formatDistance(c.total_distance_m)}</span>
+                    {c.type && <span className="text-xs text-neutral-400">({c.type})</span>}
+                    <span className="text-xs text-neutral-400">
+                      {unitFormatters.formatDistance(c.total_distance_m)}
+                    </span>
                   </label>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-neutral-400">
-                {t('gearPages.chainRotation.noComponents')}
-              </p>
+              <p className="text-xs text-neutral-400">{t('gearPages.chainRotation.noComponents')}</p>
             )}
           </div>
 
@@ -1385,10 +1521,12 @@ function ChainRotationSection({ gearId, components }: {
         <div className="space-y-3">
           {(() => {
             const metric = (rotation.swap_interval_metric_key || 'distance_m') as ChainRotationMetricKey
-            const intervalValue = rotation.swap_interval_value ?? ((rotation.swap_interval_km ?? 500) * 1000)
+            const intervalValue = rotation.swap_interval_value ?? (rotation.swap_interval_km ?? 500) * 1000
             // Sort members by their value for the selected sort metric (descending)
             const sortedMembers = rotation.members
-              ? [...rotation.members].sort((a, b) => chainRotationMemberValue(b, sortMetric) - chainRotationMemberValue(a, sortMetric))
+              ? [...rotation.members].sort(
+                  (a, b) => chainRotationMemberValue(b, sortMetric) - chainRotationMemberValue(a, sortMetric),
+                )
               : []
             return (
               <>
@@ -1397,10 +1535,14 @@ function ChainRotationSection({ gearId, components }: {
                   <span className="text-neutral-700 dark:text-neutral-300 font-medium">{rotation.name}</span>
                   <div className="flex items-center gap-2">
                     {editSuccess && (
-                      <span className="text-xs text-emerald-600 dark:text-emerald-400">{t('gearPages.common.saved')}</span>
+                      <span className="text-xs text-emerald-600 dark:text-emerald-400">
+                        {t('gearPages.common.saved')}
+                      </span>
                     )}
                     <span className="text-xs text-neutral-500">
-                      {t('gearPages.chainRotation.swapEvery', { value: formatGearUsageMetricValue(metric, intervalValue, unitFormatters) })}
+                      {t('gearPages.chainRotation.swapEvery', {
+                        value: formatGearUsageMetricValue(metric, intervalValue, unitFormatters),
+                      })}
                     </span>
                     {!editing && (
                       <button
@@ -1410,8 +1552,19 @@ function ChainRotationSection({ gearId, components }: {
                         className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
                       >
                         {/* Pencil icon */}
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 112.828 2.828L11.828 15.828A4 4 0 019 17H7v-2a4 4 0 012.172-2.828z" />
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          className="w-3.5 h-3.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M15.232 5.232l3.536 3.536M9 13l6.586-6.586a2 2 0 112.828 2.828L11.828 15.828A4 4 0 019 17H7v-2a4 4 0 012.172-2.828z"
+                          />
                         </svg>
                       </button>
                     )}
@@ -1423,35 +1576,43 @@ function ChainRotationSection({ gearId, components }: {
                   <div className="p-3 bg-neutral-50 dark:bg-neutral-800/50 rounded-lg space-y-2">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-xs text-neutral-500 mb-1">{t('gearPages.chainRotation.label')}</label>
+                        <label className="block text-xs text-neutral-500 mb-1">
+                          {t('gearPages.chainRotation.label')}
+                        </label>
                         <input
                           type="text"
                           value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
+                          onChange={e => setEditName(e.target.value)}
                           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
                         />
                       </div>
                       <div>
-                        <label htmlFor="edit-chain-metric" className="block text-xs text-neutral-500 mb-1">{t('gearPages.service.metric')}</label>
+                        <label htmlFor="edit-chain-metric" className="block text-xs text-neutral-500 mb-1">
+                          {t('gearPages.service.metric')}
+                        </label>
                         <select
                           id="edit-chain-metric"
                           value={editMetric}
-                          onChange={(e) => setEditMetric(e.target.value as ChainRotationMetricKey)}
+                          onChange={e => setEditMetric(e.target.value as ChainRotationMetricKey)}
                           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
                         >
                           {CHAIN_ROTATION_METRICS.map(m => (
-                            <option key={m} value={m}>{USAGE_METRIC_LABELS[m]}</option>
+                            <option key={m} value={m}>
+                              {USAGE_METRIC_LABELS[m]}
+                            </option>
                           ))}
                         </select>
                       </div>
                       <div>
                         <label className="block text-xs text-neutral-500 mb-1">
-                          {t('gearPages.chainRotation.swapIntervalWithUnit', { unit: gearMetricInputUnit(editMetric, unitFormatters.options.units, t) })}
+                          {t('gearPages.chainRotation.swapIntervalWithUnit', {
+                            unit: gearMetricInputUnit(editMetric, unitFormatters.options.units, t),
+                          })}
                         </label>
                         <input
                           type="number"
                           value={editIntervalValue}
-                          onChange={(e) => setEditIntervalValue(e.target.value)}
+                          onChange={e => setEditIntervalValue(e.target.value)}
                           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
                         />
                       </div>
@@ -1474,9 +1635,7 @@ function ChainRotationSection({ gearId, components }: {
                     {editName.trim() === '' && (
                       <p className="text-xs text-rose-500">{t('gearPages.form.nameRequiredError')}</p>
                     )}
-                    {updateMut.isError && (
-                      <p className="text-xs text-rose-500">{t('gearPages.errors.saveFailed')}</p>
-                    )}
+                    {updateMut.isError && <p className="text-xs text-rose-500">{t('gearPages.errors.saveFailed')}</p>}
                   </div>
                 )}
 
@@ -1486,11 +1645,13 @@ function ChainRotationSection({ gearId, components }: {
                       <span className="text-xs text-neutral-400">{t('gearPages.chainRotation.sorting')}</span>
                       <select
                         value={sortMetric}
-                        onChange={(e) => setSortMetric(e.target.value as ChainRotationMetricKey)}
+                        onChange={e => setSortMetric(e.target.value as ChainRotationMetricKey)}
                         className="text-xs rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-neutral-700 dark:text-neutral-300"
                       >
                         {CHAIN_ROTATION_METRICS.map(m => (
-                          <option key={m} value={m}>{USAGE_METRIC_LABELS[m]}</option>
+                          <option key={m} value={m}>
+                            {USAGE_METRIC_LABELS[m]}
+                          </option>
                         ))}
                       </select>
                     </div>
@@ -1501,15 +1662,24 @@ function ChainRotationSection({ gearId, components }: {
 
                       return (
                         <div key={m.id} className="flex items-center gap-3">
-                          <div className={`w-2 h-2 rounded-full flex-shrink-0 ${m.is_active ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-600'}`} />
+                          <div
+                            className={`w-2 h-2 rounded-full flex-shrink-0 ${m.is_active ? 'bg-emerald-500' : 'bg-neutral-300 dark:bg-neutral-600'}`}
+                          />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between text-xs">
-                              <span className={`font-medium ${m.is_active ? 'text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400'}`}>
+                              <span
+                                className={`font-medium ${m.is_active ? 'text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400'}`}
+                              >
                                 {m.component_name}
-                                {m.is_active && <span className="ml-1 text-emerald-600 dark:text-emerald-400">({t('gearPages.chainRotation.installed')})</span>}
+                                {m.is_active && (
+                                  <span className="ml-1 text-emerald-600 dark:text-emerald-400">
+                                    ({t('gearPages.chainRotation.installed')})
+                                  </span>
+                                )}
                               </span>
                               <span className={isDue ? 'text-rose-500 font-medium' : 'text-neutral-500'}>
-                                {formatGearUsageMetricValue(metric, currentValue, unitFormatters)} / {formatGearUsageMetricValue(metric, intervalValue, unitFormatters)}
+                                {formatGearUsageMetricValue(metric, currentValue, unitFormatters)} /{' '}
+                                {formatGearUsageMetricValue(metric, intervalValue, unitFormatters)}
                               </span>
                             </div>
                             <div className="w-full h-1 rounded-full bg-neutral-200 dark:bg-neutral-700 mt-0.5">
@@ -1547,11 +1717,7 @@ function ChainRotationSection({ gearId, components }: {
         </div>
       )}
 
-      {!rotation && !creating && (
-        <p className="text-sm text-neutral-400">
-          {t('gearPages.chainRotation.empty')}
-        </p>
-      )}
+      {!rotation && !creating && <p className="text-sm text-neutral-400">{t('gearPages.chainRotation.empty')}</p>}
     </div>
   )
 }
@@ -1636,12 +1802,15 @@ function ComponentForm({
   }
 
   const filteredPresets = (presets ?? []).filter(p => isUsefulComponentPreset(schema, gearType, p.name))
-  const groupedPresets = filteredPresets.reduce((acc, p) => {
-    const cat = p.category
-    if (!acc[cat]) acc[cat] = []
-    acc[cat].push(p)
-    return acc
-  }, {} as Record<string, ComponentTypePreset[]>)
+  const groupedPresets = filteredPresets.reduce(
+    (acc, p) => {
+      const cat = p.category
+      if (!acc[cat]) acc[cat] = []
+      acc[cat].push(p)
+      return acc
+    },
+    {} as Record<string, ComponentTypePreset[]>,
+  )
 
   const categoryLabels: Record<string, string> = {
     antrieb: t('gearPages.componentCategories.drivetrain'),
@@ -1693,14 +1862,16 @@ function ComponentForm({
           {usePreset && (
             <select
               value={presetId}
-              onChange={(e) => selectPreset(e.target.value)}
+              onChange={e => selectPreset(e.target.value)}
               className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
             >
               <option value="">{t('gearPages.components.choosePreset')}</option>
               {Object.entries(groupedPresets).map(([cat, items]) => (
                 <optgroup key={cat} label={categoryLabels[cat] ?? cat}>
                   {items.map(p => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
                   ))}
                 </optgroup>
               ))}
@@ -1713,14 +1884,14 @@ function ComponentForm({
         <input
           type="text"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={e => setName(e.target.value)}
           placeholder={t('gearPages.form.name')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         <input
           type="text"
           value={type}
-          onChange={(e) => setType(e.target.value)}
+          onChange={e => setType(e.target.value)}
           required
           placeholder={t('gearPages.components.typeRequired')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
@@ -1728,28 +1899,28 @@ function ComponentForm({
         <input
           type="text"
           value={brand}
-          onChange={(e) => setBrand(e.target.value)}
+          onChange={e => setBrand(e.target.value)}
           placeholder={t('gearPages.form.brand')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         <input
           type="text"
           value={model}
-          onChange={(e) => setModel(e.target.value)}
+          onChange={e => setModel(e.target.value)}
           placeholder={t('gearPages.form.model')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         <input
           type="number"
           value={weightG}
-          onChange={(e) => setWeightG(e.target.value)}
+          onChange={e => setWeightG(e.target.value)}
           placeholder={t('gearPages.form.weightG')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         <input
           type="number"
           value={purchasePrice}
-          onChange={(e) => setPurchasePrice(e.target.value)}
+          onChange={e => setPurchasePrice(e.target.value)}
           placeholder={t('gearPages.form.purchasePriceEur')}
           step="0.01"
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
@@ -1757,13 +1928,13 @@ function ComponentForm({
         <input
           type="date"
           value={purchaseDate}
-          onChange={(e) => setPurchaseDate(e.target.value)}
+          onChange={e => setPurchaseDate(e.target.value)}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         <input
           type="text"
           value={serialNumber}
-          onChange={(e) => setSerialNumber(e.target.value)}
+          onChange={e => setSerialNumber(e.target.value)}
           placeholder={t('gearPages.components.serialNumber')}
           className="border border-neutral-300 dark:border-neutral-700 rounded-lg px-3 py-2 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 text-sm focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
@@ -1806,8 +1977,16 @@ function SetupSection({ label, defaultOpen = false, children }: SetupSectionProp
         className="w-full flex items-center justify-between px-3 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer"
       >
         {label}
-        <svg className={`w-4 h-4 text-neutral-400 transition-transform ${open ? '' : '-rotate-90'}`} viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
+        <svg
+          className={`w-4 h-4 text-neutral-400 transition-transform ${open ? '' : '-rotate-90'}`}
+          viewBox="0 0 20 20"
+          fill="currentColor"
+        >
+          <path
+            fillRule="evenodd"
+            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+            clipRule="evenodd"
+          />
         </svg>
       </button>
       {open && <div className="px-3 pb-3 space-y-2">{children}</div>}
@@ -1815,7 +1994,12 @@ function SetupSection({ label, defaultOpen = false, children }: SetupSectionProp
   )
 }
 
-function JsonField({ label, value, onChange, placeholder }: {
+function JsonField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
   label: string
   value: string
   onChange: (v: string) => void
@@ -1827,7 +2011,7 @@ function JsonField({ label, value, onChange, placeholder }: {
       <input
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
         className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
       />
@@ -1835,7 +2019,12 @@ function JsonField({ label, value, onChange, placeholder }: {
   )
 }
 
-function SelectField({ label, value, onChange, options }: {
+function SelectField({
+  label,
+  value,
+  onChange,
+  options,
+}: {
   label: string
   value: string
   onChange: (v: string) => void
@@ -1846,11 +2035,13 @@ function SelectField({ label, value, onChange, options }: {
       <span className="block text-xs text-neutral-500 mb-1">{label}</span>
       <select
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={e => onChange(e.target.value)}
         className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
       >
         {options.map(option => (
-          <option key={option.value} value={option.value}>{option.label}</option>
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
         ))}
       </select>
     </label>
@@ -1907,7 +2098,7 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
 
   const createMut = useMutation({
     mutationFn: (data: BikeSetupCreatePayload) => createBikeSetup(gearId, data),
-    onSuccess: (created) => {
+    onSuccess: created => {
       queryClient.invalidateQueries({ queryKey: ['bike-setups', gearId] })
       setCreating(false)
       setSelectedId(created.id)
@@ -1936,17 +2127,17 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['bike-setups', gearId] }),
   })
 
-  const canDelete = selectedSetup != null &&
-    (setups?.length ?? 0) > 1 &&
-    !selectedSetup.is_active
+  const canDelete = selectedSetup != null && (setups?.length ?? 0) > 1 && !selectedSetup.is_active
 
   if (!setups || setups.length === 0) {
     return (
       <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">{t('gearPages.setups.title')}</h2>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+          {t('gearPages.setups.title')}
+        </h2>
         {creating ? (
           <BikeSetupForm
-            onSave={(data) => createMut.mutate(data)}
+            onSave={data => createMut.mutate(data)}
             onCancel={() => setCreating(false)}
             isSaving={createMut.isPending}
           />
@@ -1969,12 +2160,14 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
     <div className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-4">
       {/* Header row: dropdown + action buttons */}
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mr-1">{t('gearPages.setups.title')}</h2>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100 mr-1">
+          {t('gearPages.setups.title')}
+        </h2>
 
         {/* Setup selector dropdown */}
         <select
           value={resolvedSelectedId ?? ''}
-          onChange={(e) => {
+          onChange={e => {
             setSelectedId(e.target.value)
             setEditingId(null)
             setSnapshotOpen(false)
@@ -2002,7 +2195,10 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
         {/* + Neu */}
         {!creating && (
           <button
-            onClick={() => { setCreating(true); setEditingId(null) }}
+            onClick={() => {
+              setCreating(true)
+              setEditingId(null)
+            }}
             className="text-xs text-accent-DEFAULT hover:text-accent-600 cursor-pointer"
           >
             {t('gearPages.setups.newShort')}
@@ -2042,7 +2238,13 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
           <button
             onClick={() => canDelete && setDeleteConfirmId(resolvedSelectedId)}
             disabled={!canDelete}
-            title={!canDelete ? (selectedSetup?.is_active ? t('gearPages.setups.activeDeleteDisabled') : t('gearPages.setups.minimumOne')) : undefined}
+            title={
+              !canDelete
+                ? selectedSetup?.is_active
+                  ? t('gearPages.setups.activeDeleteDisabled')
+                  : t('gearPages.setups.minimumOne')
+                : undefined
+            }
             className="text-xs text-rose-500 hover:text-rose-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {t('gearPages.actions.delete')}
@@ -2054,7 +2256,7 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
       {creating && (
         <div className="mb-4 rounded-lg border border-neutral-200 dark:border-neutral-800 p-3">
           <BikeSetupForm
-            onSave={(data) => createMut.mutate(data)}
+            onSave={data => createMut.mutate(data)}
             onCancel={() => setCreating(false)}
             isSaving={createMut.isPending}
           />
@@ -2067,7 +2269,7 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
           {editingId === selectedSetup.id ? (
             <BikeSetupForm
               setup={selectedSetup}
-              onSave={(data) => updateMut.mutate({ id: selectedSetup.id, data })}
+              onSave={data => updateMut.mutate({ id: selectedSetup.id, data })}
               onCancel={() => setEditingId(null)}
               isSaving={updateMut.isPending}
             />
@@ -2084,9 +2286,15 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
 
               {(selectedSetup.intended_use || selectedSetup.rider_weight_kg) && (
                 <div className="text-xs text-neutral-500 dark:text-neutral-400 flex gap-3">
-                  {selectedSetup.intended_use && <span>{t('gearPages.setups.intendedUseValue', { value: selectedSetup.intended_use })}</span>}
+                  {selectedSetup.intended_use && (
+                    <span>{t('gearPages.setups.intendedUseValue', { value: selectedSetup.intended_use })}</span>
+                  )}
                   {selectedSetup.rider_weight_kg && (
-                    <span>{t('gearPages.setups.riderWeightValue', { value: formatWeight(selectedSetup.rider_weight_kg, unitOptions) })}</span>
+                    <span>
+                      {t('gearPages.setups.riderWeightValue', {
+                        value: formatWeight(selectedSetup.rider_weight_kg, unitOptions),
+                      })}
+                    </span>
                   )}
                 </div>
               )}
@@ -2112,7 +2320,9 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
                   >
                     <span>{snapshotOpen ? '▼' : '▶'}</span>
                     <span>
-                      {t('gearPages.setups.snapshotComponents', { count: selectedSetup.component_snapshot.components.length })}
+                      {t('gearPages.setups.snapshotComponents', {
+                        count: selectedSetup.component_snapshot.components.length,
+                      })}
                     </span>
                   </button>
                   {snapshotOpen && (
@@ -2132,7 +2342,8 @@ function BikeSetupsSection({ gearId }: { gearId: string }) {
                             <span className="text-neutral-500 dark:text-neutral-500"> · {c.type}</span>
                             {(c.brand || c.model) && (
                               <span className="text-neutral-500 dark:text-neutral-500">
-                                {' · '}{[c.brand, c.model].filter(Boolean).join(' ')}
+                                {' · '}
+                                {[c.brand, c.model].filter(Boolean).join(' ')}
                               </span>
                             )}
                           </li>
@@ -2162,7 +2373,12 @@ function SetupTag({ label }: { label: string }) {
   )
 }
 
-function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
+function BikeSetupForm({
+  setup,
+  onSave,
+  onCancel,
+  isSaving,
+}: {
   setup?: BikeSetup
   onSave: (data: BikeSetupCreatePayload | BikeSetupUpdatePayload) => void
   onCancel: () => void
@@ -2201,8 +2417,12 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
   const tiresJson = setup?.tires ?? {}
   const [tireFront, setTireFront] = useState(tiresJson.front_model ?? '')
   const [tireRear, setTireRear] = useState(tiresJson.rear_model ?? '')
-  const [tireFrontBar, setTireFrontBar] = useState(tirePressureBarValue(tiresJson, 'front_pressure_bar', 'front_pressure_psi'))
-  const [tireRearBar, setTireRearBar] = useState(tirePressureBarValue(tiresJson, 'rear_pressure_bar', 'rear_pressure_psi'))
+  const [tireFrontBar, setTireFrontBar] = useState(
+    tirePressureBarValue(tiresJson, 'front_pressure_bar', 'front_pressure_psi'),
+  )
+  const [tireRearBar, setTireRearBar] = useState(
+    tirePressureBarValue(tiresJson, 'rear_pressure_bar', 'rear_pressure_psi'),
+  )
   const [tireFrontWidth, setTireFrontWidth] = useState(jsonValue(tiresJson, 'front_width_in', 'front_width_mm'))
   const [tireRearWidth, setTireRearWidth] = useState(jsonValue(tiresJson, 'rear_width_in', 'rear_width_mm'))
 
@@ -2251,32 +2471,48 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
       is_active: isActive,
       capture_components: captureComponents,
       suspension_front: buildJson([
-        ['travel_mm', sfTravel], ['pressure_psi', sfPressure],
-        ['lsr', sfLsr], ['hsr', sfHsr],
-        ['lsc', sfLsc], ['hsc', sfHsc],
+        ['travel_mm', sfTravel],
+        ['pressure_psi', sfPressure],
+        ['lsr', sfLsr],
+        ['hsr', sfHsr],
+        ['lsc', sfLsc],
+        ['hsc', sfHsc],
         ['sag_pct', sfSag],
       ]),
       suspension_rear: buildJson([
-        ['travel_mm', srTravel], ['pressure_psi', srPressure],
-        ['lsr', srLsr], ['hsr', srHsr],
-        ['lsc', srLsc], ['hsc', srHsc],
-        ['sag_pct', srSag], ['flipchip_position', flipchipPosition],
+        ['travel_mm', srTravel],
+        ['pressure_psi', srPressure],
+        ['lsr', srLsr],
+        ['hsr', srHsr],
+        ['lsc', srLsc],
+        ['hsc', srHsc],
+        ['sag_pct', srSag],
+        ['flipchip_position', flipchipPosition],
       ]),
       tires: buildJson([
-        ['front_model', tireFront], ['rear_model', tireRear],
-        ['front_pressure_bar', tireFrontBar], ['rear_pressure_bar', tireRearBar],
-        ['front_width_in', tireFrontWidth], ['rear_width_in', tireRearWidth],
+        ['front_model', tireFront],
+        ['rear_model', tireRear],
+        ['front_pressure_bar', tireFrontBar],
+        ['rear_pressure_bar', tireRearBar],
+        ['front_width_in', tireFrontWidth],
+        ['rear_width_in', tireRearWidth],
       ]),
       contact_points: buildJson([
-        ['saddle_height_mm', saddleHeight], ['saddle_model', saddleModel],
-        ['stem_length_mm', stemLength], ['handlebar_width_mm', handlebarWidth],
+        ['saddle_height_mm', saddleHeight],
+        ['saddle_model', saddleModel],
+        ['stem_length_mm', stemLength],
+        ['handlebar_width_mm', handlebarWidth],
       ]),
       brakes: buildJson([
-        ['front_pad_type', brakeFrontPad], ['rear_pad_type', brakeRearPad],
-        ['front_rotor_mm', brakeFrontRotor], ['rear_rotor_mm', brakeRearRotor],
+        ['front_pad_type', brakeFrontPad],
+        ['rear_pad_type', brakeRearPad],
+        ['front_rotor_mm', brakeFrontRotor],
+        ['rear_rotor_mm', brakeRearRotor],
       ]),
       drivetrain: buildJson([
-        ['chainring', chainring], ['cassette', cassette], ['chain_length', chainLength],
+        ['chainring', chainring],
+        ['cassette', cassette],
+        ['chain_length', chainLength],
       ]),
     })
   }
@@ -2289,20 +2525,35 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
           <input
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={e => setName(e.target.value)}
             required
             placeholder={t('gearPages.setups.placeholders.name')}
             className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
           />
         </div>
-        <JsonField label={t('gearPages.setups.riderWeightKg')} value={riderWeight} onChange={setRiderWeight} placeholder="75" />
-        <JsonField label={t('gearPages.setups.intendedUse')} value={intendedUse} onChange={setIntendedUse} placeholder={t('gearPages.setups.placeholders.intendedUse')} />
+        <JsonField
+          label={t('gearPages.setups.riderWeightKg')}
+          value={riderWeight}
+          onChange={setRiderWeight}
+          placeholder="75"
+        />
+        <JsonField
+          label={t('gearPages.setups.intendedUse')}
+          value={intendedUse}
+          onChange={setIntendedUse}
+          placeholder={t('gearPages.setups.placeholders.intendedUse')}
+        />
       </div>
 
       <SetupSection label={t('gearPages.setups.frontSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <JsonField label={t('gearPages.setups.travelMm')} value={sfTravel} onChange={setSfTravel} placeholder="150" />
-          <JsonField label={t('gearPages.setups.pressurePsi')} value={sfPressure} onChange={setSfPressure} placeholder="65" />
+          <JsonField
+            label={t('gearPages.setups.pressurePsi')}
+            value={sfPressure}
+            onChange={setSfPressure}
+            placeholder="65"
+          />
           <JsonField label={t('gearPages.setups.sagPercent')} value={sfSag} onChange={setSfSag} placeholder="25" />
           <JsonField label={t('gearPages.setups.lsrClicks')} value={sfLsr} onChange={setSfLsr} placeholder="8" />
           <JsonField label={t('gearPages.setups.hsrClicks')} value={sfHsr} onChange={setSfHsr} placeholder="3" />
@@ -2314,7 +2565,12 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
       <SetupSection label={t('gearPages.setups.rearSuspension')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <JsonField label={t('gearPages.setups.travelMm')} value={srTravel} onChange={setSrTravel} placeholder="140" />
-          <JsonField label={t('gearPages.setups.pressurePsi')} value={srPressure} onChange={setSrPressure} placeholder="180" />
+          <JsonField
+            label={t('gearPages.setups.pressurePsi')}
+            value={srPressure}
+            onChange={setSrPressure}
+            placeholder="180"
+          />
           <JsonField label={t('gearPages.setups.sagPercent')} value={srSag} onChange={setSrSag} placeholder="30" />
           <JsonField label={t('gearPages.setups.lsrClicks')} value={srLsr} onChange={setSrLsr} placeholder="6" />
           <JsonField label={t('gearPages.setups.hsrClicks')} value={srHsr} onChange={setSrHsr} placeholder="2" />
@@ -2335,38 +2591,123 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
 
       <SetupSection label={t('gearPages.setups.tires')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField label={t('gearPages.setups.frontModel')} value={tireFront} onChange={setTireFront} placeholder="Maxxis Minion DHF" />
-          <JsonField label={t('gearPages.setups.frontWidthIn')} value={tireFrontWidth} onChange={setTireFrontWidth} placeholder="2.5" />
-          <JsonField label={t('gearPages.setups.frontPressureBar')} value={tireFrontBar} onChange={setTireFrontBar} placeholder="1.7" />
-          <JsonField label={t('gearPages.setups.rearModel')} value={tireRear} onChange={setTireRear} placeholder="Maxxis Dissector" />
-          <JsonField label={t('gearPages.setups.rearWidthIn')} value={tireRearWidth} onChange={setTireRearWidth} placeholder="2.4" />
-          <JsonField label={t('gearPages.setups.rearPressureBar')} value={tireRearBar} onChange={setTireRearBar} placeholder="1.8" />
+          <JsonField
+            label={t('gearPages.setups.frontModel')}
+            value={tireFront}
+            onChange={setTireFront}
+            placeholder="Maxxis Minion DHF"
+          />
+          <JsonField
+            label={t('gearPages.setups.frontWidthIn')}
+            value={tireFrontWidth}
+            onChange={setTireFrontWidth}
+            placeholder="2.5"
+          />
+          <JsonField
+            label={t('gearPages.setups.frontPressureBar')}
+            value={tireFrontBar}
+            onChange={setTireFrontBar}
+            placeholder="1.7"
+          />
+          <JsonField
+            label={t('gearPages.setups.rearModel')}
+            value={tireRear}
+            onChange={setTireRear}
+            placeholder="Maxxis Dissector"
+          />
+          <JsonField
+            label={t('gearPages.setups.rearWidthIn')}
+            value={tireRearWidth}
+            onChange={setTireRearWidth}
+            placeholder="2.4"
+          />
+          <JsonField
+            label={t('gearPages.setups.rearPressureBar')}
+            value={tireRearBar}
+            onChange={setTireRearBar}
+            placeholder="1.8"
+          />
         </div>
       </SetupSection>
 
       <SetupSection label={t('gearPages.setups.contactPoints')}>
         <div className="grid grid-cols-2 gap-2">
-          <JsonField label={t('gearPages.setups.saddleHeightMm')} value={saddleHeight} onChange={setSaddleHeight} placeholder="720" />
-          <JsonField label={t('gearPages.setups.saddleModel')} value={saddleModel} onChange={setSaddleModel} placeholder="Ergon SM Sport" />
-          <JsonField label={t('gearPages.setups.stemLengthMm')} value={stemLength} onChange={setStemLength} placeholder="50" />
-          <JsonField label={t('gearPages.setups.handlebarWidthMm')} value={handlebarWidth} onChange={setHandlebarWidth} placeholder="780" />
+          <JsonField
+            label={t('gearPages.setups.saddleHeightMm')}
+            value={saddleHeight}
+            onChange={setSaddleHeight}
+            placeholder="720"
+          />
+          <JsonField
+            label={t('gearPages.setups.saddleModel')}
+            value={saddleModel}
+            onChange={setSaddleModel}
+            placeholder="Ergon SM Sport"
+          />
+          <JsonField
+            label={t('gearPages.setups.stemLengthMm')}
+            value={stemLength}
+            onChange={setStemLength}
+            placeholder="50"
+          />
+          <JsonField
+            label={t('gearPages.setups.handlebarWidthMm')}
+            value={handlebarWidth}
+            onChange={setHandlebarWidth}
+            placeholder="780"
+          />
         </div>
       </SetupSection>
 
       <SetupSection label={t('gearPages.setups.brakes')}>
         <div className="grid grid-cols-2 gap-2">
-          <JsonField label={t('gearPages.setups.frontPadType')} value={brakeFrontPad} onChange={setBrakeFrontPad} placeholder={t('gearPages.setups.placeholders.padType')} />
-          <JsonField label={t('gearPages.setups.frontRotorMm')} value={brakeFrontRotor} onChange={setBrakeFrontRotor} placeholder="203" />
-          <JsonField label={t('gearPages.setups.rearPadType')} value={brakeRearPad} onChange={setBrakeRearPad} placeholder={t('gearPages.setups.placeholders.padType')} />
-          <JsonField label={t('gearPages.setups.rearRotorMm')} value={brakeRearRotor} onChange={setBrakeRearRotor} placeholder="180" />
+          <JsonField
+            label={t('gearPages.setups.frontPadType')}
+            value={brakeFrontPad}
+            onChange={setBrakeFrontPad}
+            placeholder={t('gearPages.setups.placeholders.padType')}
+          />
+          <JsonField
+            label={t('gearPages.setups.frontRotorMm')}
+            value={brakeFrontRotor}
+            onChange={setBrakeFrontRotor}
+            placeholder="203"
+          />
+          <JsonField
+            label={t('gearPages.setups.rearPadType')}
+            value={brakeRearPad}
+            onChange={setBrakeRearPad}
+            placeholder={t('gearPages.setups.placeholders.padType')}
+          />
+          <JsonField
+            label={t('gearPages.setups.rearRotorMm')}
+            value={brakeRearRotor}
+            onChange={setBrakeRearRotor}
+            placeholder="180"
+          />
         </div>
       </SetupSection>
 
       <SetupSection label={t('gearPages.setups.drivetrain')}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <JsonField label={t('gearPages.setups.chainring')} value={chainring} onChange={setChainring} placeholder="32T" />
-          <JsonField label={t('gearPages.setups.cassette')} value={cassette} onChange={setCassette} placeholder="10-52T" />
-          <JsonField label={t('gearPages.setups.chainLengthLinks')} value={chainLength} onChange={setChainLength} placeholder="116" />
+          <JsonField
+            label={t('gearPages.setups.chainring')}
+            value={chainring}
+            onChange={setChainring}
+            placeholder="32T"
+          />
+          <JsonField
+            label={t('gearPages.setups.cassette')}
+            value={cassette}
+            onChange={setCassette}
+            placeholder="10-52T"
+          />
+          <JsonField
+            label={t('gearPages.setups.chainLengthLinks')}
+            value={chainLength}
+            onChange={setChainLength}
+            placeholder="116"
+          />
         </div>
       </SetupSection>
 
@@ -2375,7 +2716,7 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
         <input
           type="text"
           value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={e => setNotes(e.target.value)}
           placeholder={t('gearPages.setups.placeholders.notes')}
           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-sm px-2.5 py-1.5 text-neutral-900 dark:text-neutral-100"
         />
@@ -2385,7 +2726,7 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
         <input
           type="checkbox"
           checked={isActive}
-          onChange={(e) => setIsActive(e.target.checked)}
+          onChange={e => setIsActive(e.target.checked)}
           className="w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 text-accent-DEFAULT focus:ring-accent-DEFAULT"
         />
         <span className="text-sm text-neutral-700 dark:text-neutral-300">{t('gearPages.setups.setActive')}</span>
@@ -2395,7 +2736,7 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
         <input
           type="checkbox"
           checked={captureComponents}
-          onChange={(e) => setCaptureComponents(e.target.checked)}
+          onChange={e => setCaptureComponents(e.target.checked)}
           className="mt-0.5 w-3.5 h-3.5 rounded border-neutral-300 dark:border-neutral-600 text-accent-DEFAULT focus:ring-accent-DEFAULT"
         />
         <span className="text-sm text-neutral-700 dark:text-neutral-300">
@@ -2445,7 +2786,11 @@ function BikeSetupForm({ setup, onSave, onCancel, isSaving }: {
 
 function formatDateShort(dateStr: string, locale: string): string {
   try {
-    return new Date(dateStr).toLocaleDateString(locale || undefined, { day: '2-digit', month: '2-digit', year: '2-digit' })
+    return new Date(dateStr).toLocaleDateString(locale || undefined, {
+      day: '2-digit',
+      month: '2-digit',
+      year: '2-digit',
+    })
   } catch {
     return dateStr
   }
@@ -2491,15 +2836,7 @@ function subTypeLabel(subType: string, t: ReturnType<typeof useTranslation>['t']
 // ── Authenticated Image ──────────────────────────────────────────────────────────
 
 /** Renders a gear document image using an authenticated fetch (Blob URL). */
-function AuthenticatedGearImage({
-  docId,
-  className,
-  alt,
-}: {
-  docId: string
-  className?: string
-  alt?: string
-}) {
+function AuthenticatedGearImage({ docId, className, alt }: { docId: string; className?: string; alt?: string }) {
   const { t } = useTranslation()
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
   const [error, setError] = useState(false)
@@ -2507,7 +2844,10 @@ function AuthenticatedGearImage({
   useEffect(() => {
     let url: string | null = null
     downloadGearDocumentBlob(docId)
-      .then(u => { url = u; setBlobUrl(u) })
+      .then(u => {
+        url = u
+        setBlobUrl(u)
+      })
       .catch(() => setError(true))
     return () => {
       if (url) URL.revokeObjectURL(url)
@@ -2516,7 +2856,9 @@ function AuthenticatedGearImage({
 
   if (error) {
     return (
-      <div className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-400 text-xs ${className ?? ''}`}>
+      <div
+        className={`flex items-center justify-center bg-neutral-100 dark:bg-neutral-800 text-neutral-400 text-xs ${className ?? ''}`}
+      >
         {t('gearPages.common.error')}
       </div>
     )
@@ -2573,7 +2915,7 @@ function ComponentImagesSection({ componentId }: { componentId: string }) {
           type="file"
           accept="image/*"
           className="hidden"
-          onChange={(e) => {
+          onChange={e => {
             const file = e.target.files?.[0]
             if (!file) return
             setUploading(true)
@@ -2601,19 +2943,30 @@ function ComponentImagesSection({ componentId }: { componentId: string }) {
             {/* Zoom-Indikator */}
             <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30">
               <svg className="w-5 h-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z"
+                />
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 8v6M8 11h6" />
               </svg>
             </div>
             <button
-              onClick={(e) => { e.stopPropagation(); openModal({
-                title: t('gearPages.images.deleteTitle'),
-                message: t('gearPages.images.deleteMessage'),
-                buttons: [
-                  { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
-                  { label: t('gearPages.actions.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate(doc.id) },
-                ],
-              }) }}
+              onClick={e => {
+                e.stopPropagation()
+                openModal({
+                  title: t('gearPages.images.deleteTitle'),
+                  message: t('gearPages.images.deleteMessage'),
+                  buttons: [
+                    { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
+                    {
+                      label: t('gearPages.actions.delete'),
+                      variant: 'destructive',
+                      onClick: () => deleteMutation.mutate(doc.id),
+                    },
+                  ],
+                })
+              }}
               className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
             >
               ×
@@ -2633,7 +2986,7 @@ function ComponentImagesSection({ componentId }: { componentId: string }) {
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => {
+            onChange={e => {
               const file = e.target.files?.[0]
               if (!file) return
               setUploading(true)
@@ -2688,29 +3041,38 @@ function GearImagesSection({ gearId }: { gearId: string }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['gear-documents', gearId] }),
   })
 
-  const handleFiles = useCallback((files: FileList | null) => {
-    if (!files || files.length === 0) return
-    setUploading(true)
-    uploadMutation.mutate(files[0])
-  }, [uploadMutation])
+  const handleFiles = useCallback(
+    (files: FileList | null) => {
+      if (!files || files.length === 0) return
+      setUploading(true)
+      uploadMutation.mutate(files[0])
+    },
+    [uploadMutation],
+  )
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault()
-    setDragOver(false)
-    handleFiles(e.dataTransfer.files)
-  }, [handleFiles])
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault()
+      setDragOver(false)
+      handleFiles(e.dataTransfer.files)
+    },
+    [handleFiles],
+  )
 
-  const handleDelete = useCallback((docId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    openModal({
-      title: t('gearPages.images.deleteTitle'),
-      message: t('gearPages.images.deleteMessage'),
-      buttons: [
-        { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
-        { label: t('gearPages.actions.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate(docId) },
-      ],
-    })
-  }, [deleteMutation, openModal])
+  const handleDelete = useCallback(
+    (docId: string, e: React.MouseEvent) => {
+      e.stopPropagation()
+      openModal({
+        title: t('gearPages.images.deleteTitle'),
+        message: t('gearPages.images.deleteMessage'),
+        buttons: [
+          { label: t('gearPages.actions.cancel'), variant: 'default', onClick: () => {} },
+          { label: t('gearPages.actions.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate(docId) },
+        ],
+      })
+    },
+    [deleteMutation, openModal],
+  )
 
   return (
     <div>
@@ -2722,7 +3084,7 @@ function GearImagesSection({ gearId }: { gearId: string }) {
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={e => handleFiles(e.target.files)}
             disabled={uploading}
           />
         </label>
@@ -2730,7 +3092,10 @@ function GearImagesSection({ gearId }: { gearId: string }) {
 
       {/* Drop zone + gallery */}
       <div
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+        onDragOver={e => {
+          e.preventDefault()
+          setDragOver(true)
+        }}
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
         className={`rounded-xl border-2 border-dashed transition-colors p-3 ${
@@ -2763,7 +3128,7 @@ function GearImagesSection({ gearId }: { gearId: string }) {
                   alt={doc.title ?? doc.original_filename}
                 />
                 <button
-                  onClick={(e) => handleDelete(doc.id, e)}
+                  onClick={e => handleDelete(doc.id, e)}
                   className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                 >
                   X
@@ -2772,15 +3137,16 @@ function GearImagesSection({ gearId }: { gearId: string }) {
             ))}
           </div>
         ) : !uploading ? (
-          <div className="text-center py-8 text-sm text-neutral-400">
-            {t('gearPages.images.empty')}
-          </div>
+          <div className="text-center py-8 text-sm text-neutral-400">{t('gearPages.images.empty')}</div>
         ) : null}
       </div>
 
       {uploadMutation.isError && (
         <p className="text-sm text-rose-500 mt-2">
-          {t('gearPages.images.uploadFailed', { message: uploadMutation.error instanceof Error ? uploadMutation.error.message : t('gearPages.common.unknown') })}
+          {t('gearPages.images.uploadFailed', {
+            message:
+              uploadMutation.error instanceof Error ? uploadMutation.error.message : t('gearPages.common.unknown'),
+          })}
         </p>
       )}
 
@@ -2797,7 +3163,12 @@ function GearImagesSection({ gearId }: { gearId: string }) {
   )
 }
 
-function ImageLightbox({ images, currentIndex, onClose, onChange }: {
+function ImageLightbox({
+  images,
+  currentIndex,
+  onClose,
+  onChange,
+}: {
   images: GearDocument[]
   currentIndex: number
   onClose: () => void
@@ -2816,10 +3187,7 @@ function ImageLightbox({ images, currentIndex, onClose, onChange }: {
   }, [currentIndex, images.length, onClose, onChange])
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80"
-      onClick={onClose}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80" onClick={onClose}>
       <button
         onClick={onClose}
         className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
@@ -2829,7 +3197,10 @@ function ImageLightbox({ images, currentIndex, onClose, onChange }: {
 
       {currentIndex > 0 && (
         <button
-          onClick={(e) => { e.stopPropagation(); onChange(currentIndex - 1) }}
+          onClick={e => {
+            e.stopPropagation()
+            onChange(currentIndex - 1)
+          }}
           className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
         >
           &#8249;
@@ -2838,7 +3209,10 @@ function ImageLightbox({ images, currentIndex, onClose, onChange }: {
 
       {currentIndex < images.length - 1 && (
         <button
-          onClick={(e) => { e.stopPropagation(); onChange(currentIndex + 1) }}
+          onClick={e => {
+            e.stopPropagation()
+            onChange(currentIndex + 1)
+          }}
           className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 text-white text-xl flex items-center justify-center hover:bg-white/20 transition-colors cursor-pointer z-10"
         >
           &#8250;

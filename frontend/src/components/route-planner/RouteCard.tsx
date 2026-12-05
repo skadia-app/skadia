@@ -71,10 +71,18 @@ function RoutePreviewSVG({ segments, color }: RoutePreviewProps) {
   const polylines = segments
     .filter(seg => seg.geometry?.coordinates && seg.geometry.coordinates.length >= 2)
     .map((seg, i) => {
-      const pts = seg.geometry!.coordinates
-        .map(c => toSVG(c[0] as number, c[1] as number).join(','))
-        .join(' ')
-      return <polyline key={i} points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      const pts = seg.geometry!.coordinates.map(c => toSVG(c[0] as number, c[1] as number).join(',')).join(' ')
+      return (
+        <polyline
+          key={i}
+          points={pts}
+          fill="none"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )
     })
 
   // Start and end markers
@@ -95,10 +103,22 @@ function RoutePreviewSVG({ segments, color }: RoutePreviewProps) {
 // ── Difficulty Badge ──────────────────────────────────────────────────────────
 
 const DIFFICULTY_CONFIG: Record<string, { labelKey: string; className: string }> = {
-  easy:     { labelKey: 'routePlanner.routeCard.difficulty.easy',       className: 'bg-green-500/15 text-green-400 border border-green-500/30' },
-  moderate: { labelKey: 'routePlanner.routeCard.difficulty.moderate',   className: 'bg-yellow-500/15 text-yellow-400 border border-yellow-500/30' },
-  hard:     { labelKey: 'routePlanner.routeCard.difficulty.hard',       className: 'bg-orange-500/15 text-orange-400 border border-orange-500/30' },
-  expert:   { labelKey: 'routePlanner.routeCard.difficulty.expert',     className: 'bg-red-500/15 text-red-400 border border-red-500/30' },
+  easy: {
+    labelKey: 'routePlanner.routeCard.difficulty.easy',
+    className: 'bg-green-500/15 text-green-400 border border-green-500/30',
+  },
+  moderate: {
+    labelKey: 'routePlanner.routeCard.difficulty.moderate',
+    className: 'bg-yellow-500/15 text-yellow-400 border border-yellow-500/30',
+  },
+  hard: {
+    labelKey: 'routePlanner.routeCard.difficulty.hard',
+    className: 'bg-orange-500/15 text-orange-400 border border-orange-500/30',
+  },
+  expert: {
+    labelKey: 'routePlanner.routeCard.difficulty.expert',
+    className: 'bg-red-500/15 text-red-400 border border-red-500/30',
+  },
 }
 
 function RouteDifficultyBadge({ difficulty }: { difficulty?: string }) {
@@ -109,7 +129,9 @@ function RouteDifficultyBadge({ difficulty }: { difficulty?: string }) {
   const className = cfg?.className ?? 'bg-neutral-500/15 text-neutral-400 border border-neutral-500/30'
 
   return (
-    <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${className}`}>
+    <span
+      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none ${className}`}
+    >
       {label}
     </span>
   )
@@ -174,34 +196,43 @@ export default function RouteCard({ route, onDeleted }: RouteCardProps) {
   })
 
   // GPX export
-  const handleExport = useCallback(async (e: React.MouseEvent) => {
-    e.stopPropagation()
-    setMenuOpen(false)
-    try {
-      const { blob, filename } = await exportRouteGPX(route.id)
-      triggerBlobDownload(blob, filename ?? `route-${route.id}.gpx`)
-    } catch {
-      addToast({ type: 'error', title: t('routePlanner.routeCard.gpxExportFailed'), duration: 0 })
-    }
-  }, [route.id, addToast, t])
+  const handleExport = useCallback(
+    async (e: React.MouseEvent) => {
+      e.stopPropagation()
+      setMenuOpen(false)
+      try {
+        const { blob, filename } = await exportRouteGPX(route.id)
+        triggerBlobDownload(blob, filename ?? `route-${route.id}.gpx`)
+      } catch {
+        addToast({ type: 'error', title: t('routePlanner.routeCard.gpxExportFailed'), duration: 0 })
+      }
+    },
+    [route.id, addToast, t],
+  )
 
-  const handleDelete = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
-    setMenuOpen(false)
-    openModal({
-      title: t('routePlanner.routeCard.deleteConfirmTitle'),
-      message: t('routePlanner.routeCard.deleteConfirmMessage', { name: route.name }),
-      buttons: [
-        { label: t('routePlanner.routeCard.cancel'), variant: 'default', onClick: () => {} },
-        { label: t('routePlanner.routeCard.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate() },
-      ],
-    })
-  }, [route.name, deleteMutation, openModal, t])
+  const handleDelete = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation()
+      setMenuOpen(false)
+      openModal({
+        title: t('routePlanner.routeCard.deleteConfirmTitle'),
+        message: t('routePlanner.routeCard.deleteConfirmMessage', { name: route.name }),
+        buttons: [
+          { label: t('routePlanner.routeCard.cancel'), variant: 'default', onClick: () => {} },
+          { label: t('routePlanner.routeCard.delete'), variant: 'destructive', onClick: () => deleteMutation.mutate() },
+        ],
+      })
+    },
+    [route.name, deleteMutation, openModal, t],
+  )
 
-  const handleOpenPlanner = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation()
-    navigate('/map', { state: { editRouteId: route.id } })
-  }, [navigate, route.id])
+  const handleOpenPlanner = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation()
+      navigate('/map', { state: { editRouteId: route.id } })
+    },
+    [navigate, route.id],
+  )
 
   return (
     <div
@@ -221,10 +252,7 @@ export default function RouteCard({ route, onDeleted }: RouteCardProps) {
         <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white/80 dark:from-neutral-900/80 to-transparent pointer-events-none" />
 
         {/* Sport color bar top */}
-        <div
-          className="absolute top-0 left-0 right-0 h-0.5"
-          style={{ backgroundColor: color }}
-        />
+        <div className="absolute top-0 left-0 right-0 h-0.5" style={{ backgroundColor: color }} />
 
         {/* Difficulty badge — top-right */}
         <div className="absolute top-2 right-2">
@@ -262,13 +290,8 @@ export default function RouteCard({ route, onDeleted }: RouteCardProps) {
             </h3>
             <div className="flex items-center gap-1.5 mt-0.5">
               {/* Sport type indicator */}
-              <span
-                className="inline-block w-2 h-2 rounded-full flex-shrink-0"
-                style={{ backgroundColor: color }}
-              />
-              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                {label}
-              </span>
+              <span className="inline-block w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
+              <span className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">{label}</span>
               <span className="text-[11px] text-neutral-400 dark:text-neutral-600">·</span>
               <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
                 {fmtRelative(route.updated_at, t)}
@@ -279,7 +302,10 @@ export default function RouteCard({ route, onDeleted }: RouteCardProps) {
           {/* Context menu */}
           <div className="relative flex-shrink-0" ref={menuRef}>
             <button
-              onClick={e => { e.stopPropagation(); setMenuOpen(v => !v) }}
+              onClick={e => {
+                e.stopPropagation()
+                setMenuOpen(v => !v)
+              }}
               className="p-1 rounded-md text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100 cursor-pointer"
               aria-label={t('routePlanner.routeCard.moreOptions')}
             >

@@ -1,10 +1,16 @@
 import { apiClient, apiUpload, API_BASE } from './client'
 import { getToken } from '@/lib/auth'
 import type {
-  Gear, MaintenanceAlert, GearStatus,
-  ComponentAssignment, ChainRotationGroup,
-  GearServiceEvent, GearServiceInterval, ComponentTypePreset,
-  BikeSetup, GearDocument,
+  Gear,
+  MaintenanceAlert,
+  GearStatus,
+  ComponentAssignment,
+  ChainRotationGroup,
+  GearServiceEvent,
+  GearServiceInterval,
+  ComponentTypePreset,
+  BikeSetup,
+  GearDocument,
   GearCostSummary,
 } from './types'
 
@@ -70,7 +76,10 @@ export interface UpdateComponentPayload {
   preset_gear_type_key?: string | null
 }
 
-export async function updateComponent(id: string, data: UpdateComponentPayload | Record<string, unknown>): Promise<any> {
+export async function updateComponent(
+  id: string,
+  data: UpdateComponentPayload | Record<string, unknown>,
+): Promise<any> {
   // Translate preset_gear_type_key: null → "" so the backend clears the
   // column. The server treats a nil Go pointer (JSON null) as "unchanged"
   // and an empty-string pointer as "clear to NULL".
@@ -89,10 +98,7 @@ export async function removeComponent(id: string): Promise<void> {
   return apiClient(`/gear/components/${id}/remove`, { method: 'POST' })
 }
 
-export async function updateComponentStatus(
-  id: string,
-  status: 'active' | 'stored' | 'retired',
-): Promise<void> {
+export async function updateComponentStatus(id: string, status: 'active' | 'stored' | 'retired'): Promise<void> {
   return apiClient(`/gear/components/${id}/status`, { method: 'PATCH', body: { status } })
 }
 
@@ -111,13 +117,16 @@ export async function getChainRotation(gearId: string): Promise<ChainRotationGro
   return apiClient<ChainRotationGroup | null>(`/gear/${gearId}/chain-rotation`)
 }
 
-export async function createChainRotation(gearId: string, data: {
-  name: string
-  swap_interval_km?: number
-  swap_interval_metric_key?: string
-  swap_interval_value?: number
-  component_ids: string[]
-}): Promise<ChainRotationGroup> {
+export async function createChainRotation(
+  gearId: string,
+  data: {
+    name: string
+    swap_interval_km?: number
+    swap_interval_metric_key?: string
+    swap_interval_value?: number
+    component_ids: string[]
+  },
+): Promise<ChainRotationGroup> {
   return apiClient<ChainRotationGroup>(`/gear/${gearId}/chain-rotation`, {
     method: 'POST',
     body: data,
@@ -130,13 +139,16 @@ export async function swapChain(gearId: string): Promise<ChainRotationGroup> {
   })
 }
 
-export async function updateChainRotation(groupId: string, data: Partial<{
-  name: string
-  swap_interval_km: number
-  swap_interval_hm: number
-  swap_interval_metric_key: string
-  swap_interval_value: number
-}>): Promise<void> {
+export async function updateChainRotation(
+  groupId: string,
+  data: Partial<{
+    name: string
+    swap_interval_km: number
+    swap_interval_hm: number
+    swap_interval_metric_key: string
+    swap_interval_value: number
+  }>,
+): Promise<void> {
   return apiClient(`/gear/chain-rotation/${groupId}`, {
     method: 'PUT',
     body: data,
@@ -151,13 +163,16 @@ export async function listServiceEvents(componentId: string): Promise<GearServic
   return apiClient<GearServiceEvent[]>(`/gear/components/${componentId}/services`)
 }
 
-export async function createServiceEvent(componentId: string, data: {
-  performed_at: string
-  interval_id?: string | null
-  description?: string | null
-  cost?: number | null
-  notes?: string | null
-}): Promise<GearServiceEvent> {
+export async function createServiceEvent(
+  componentId: string,
+  data: {
+    performed_at: string
+    interval_id?: string | null
+    description?: string | null
+    cost?: number | null
+    notes?: string | null
+  },
+): Promise<GearServiceEvent> {
   return apiClient<GearServiceEvent>(`/gear/components/${componentId}/services`, {
     method: 'POST',
     body: data,
@@ -168,11 +183,20 @@ export async function listServiceIntervals(componentId: string): Promise<GearSer
   return apiClient<GearServiceInterval[]>(`/gear/components/${componentId}/service-intervals`)
 }
 
-export async function createServiceInterval(componentId: string, data: Partial<GearServiceInterval>): Promise<GearServiceInterval> {
-  return apiClient<GearServiceInterval>(`/gear/components/${componentId}/service-intervals`, { method: 'POST', body: data })
+export async function createServiceInterval(
+  componentId: string,
+  data: Partial<GearServiceInterval>,
+): Promise<GearServiceInterval> {
+  return apiClient<GearServiceInterval>(`/gear/components/${componentId}/service-intervals`, {
+    method: 'POST',
+    body: data,
+  })
 }
 
-export async function updateServiceInterval(id: string, data: Partial<GearServiceInterval>): Promise<GearServiceInterval> {
+export async function updateServiceInterval(
+  id: string,
+  data: Partial<GearServiceInterval>,
+): Promise<GearServiceInterval> {
   return apiClient<GearServiceInterval>(`/gear/service-intervals/${id}`, { method: 'PUT', body: data })
 }
 
@@ -227,13 +251,17 @@ export async function activateBikeSetup(id: string): Promise<BikeSetup> {
 
 // --- Gear Documents ---
 
-export async function uploadGearDocument(gearId: string, file: File, opts?: {
-  doc_type?: string
-  title?: string
-  document_date?: string
-  document_amount?: number
-  document_currency?: string
-}): Promise<GearDocument> {
+export async function uploadGearDocument(
+  gearId: string,
+  file: File,
+  opts?: {
+    doc_type?: string
+    title?: string
+    document_date?: string
+    document_amount?: number
+    document_currency?: string
+  },
+): Promise<GearDocument> {
   const formData = new FormData()
   formData.append('file', file)
   if (opts?.doc_type) formData.append('doc_type', opts.doc_type)
@@ -261,7 +289,7 @@ export async function downloadGearDocumentBlob(docId: string): Promise<string> {
   const token = getToken()
   const url = `${API_BASE}/gear/documents/${docId}/download`
   const res = await fetch(url, {
-    headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
     credentials: 'include',
   })
   if (!res.ok) throw new Error(`Download failed: ${res.status}`)

@@ -51,10 +51,15 @@ export default function StackedBar({
 
   return (
     <div className={compact ? 'space-y-0.5' : 'space-y-2'}>
-      <h3 className={compact
-        ? 'text-[10px] font-medium text-neutral-500 dark:text-neutral-400'
-        : 'text-sm font-medium text-neutral-500 dark:text-neutral-400'
-      }>{title}</h3>
+      <h3
+        className={
+          compact
+            ? 'text-[10px] font-medium text-neutral-500 dark:text-neutral-400'
+            : 'text-sm font-medium text-neutral-500 dark:text-neutral-400'
+        }
+      >
+        {title}
+      </h3>
       {/* Stacked bar — skeleton-pulse overlay when streams are loading */}
       <div
         className={[
@@ -80,23 +85,27 @@ export default function StackedBar({
       </div>
 
       {/* Legend */}
-      <div className={compact
-        ? 'flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-neutral-600 dark:text-neutral-400'
-        : 'flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-neutral-600 dark:text-neutral-400'
-      }>
+      <div
+        className={
+          compact
+            ? 'flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-neutral-600 dark:text-neutral-400'
+            : 'flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-neutral-600 dark:text-neutral-400'
+        }
+      >
         {aggregated.map(s => (
           <span
             key={s.surface_type}
-            className={[
-              compact ? 'flex items-center gap-1' : 'flex items-center gap-1.5',
-              segmentCursor(),
-            ].join(' ')}
+            className={[compact ? 'flex items-center gap-1' : 'flex items-center gap-1.5', segmentCursor()].join(' ')}
             onMouseEnter={!streamsLoading && onHover ? () => onHover(s.surface_type) : undefined}
             onMouseLeave={!streamsLoading && onHover ? () => onHover(null) : undefined}
             onClick={!streamsLoading && onPin ? () => onPin(s.surface_type) : undefined}
           >
             <span
-              className={compact ? 'w-2 h-2 rounded-full inline-block shrink-0' : 'w-2.5 h-2.5 rounded-full inline-block shrink-0'}
+              className={
+                compact
+                  ? 'w-2 h-2 rounded-full inline-block shrink-0'
+                  : 'w-2.5 h-2.5 rounded-full inline-block shrink-0'
+              }
               style={{
                 backgroundColor: color(s.surface_type),
                 opacity: activeKey != null && activeKey !== s.surface_type ? 0.4 : 1,

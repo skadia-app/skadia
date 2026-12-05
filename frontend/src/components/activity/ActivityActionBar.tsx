@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertTriangle, Download, Edit3, Map as MapIcon, MoreHorizontal, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import {
+  AlertTriangle,
+  Download,
+  Edit3,
+  Map as MapIcon,
+  MoreHorizontal,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
@@ -46,7 +54,9 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
   const { isJobActiveForEntity } = useActiveJobs()
   const availableScopeKeys = availableReprocessScopeKeys(capabilities)
   const sourceIds = activity.fusion_memberships
-    ? Array.from(new Set(activity.fusion_memberships.map(m => m.source_id))).filter(id => id !== activity.id && id !== 'fuse')
+    ? Array.from(new Set(activity.fusion_memberships.map(m => m.source_id))).filter(
+        id => id !== activity.id && id !== 'fuse',
+      )
     : []
   const isReprocessing = reprocessState === 'loading'
   const hasActiveRecomputeJob = isJobActiveForEntity(activity.id)
@@ -57,21 +67,33 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
     </svg>
   ) : reprocessState === 'success' ? (
     <svg className="h-4 w-4 text-green-500" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-      <path fillRule="evenodd" d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143z"
+        clipRule="evenodd"
+      />
     </svg>
   ) : reprocessState === 'error' ? (
     <svg className="h-4 w-4 text-red-500" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-      <path fillRule="evenodd" d="M18 10A8 8 0 1 1 2 10a8 8 0 0 1 16 0ZM9.25 5.75a.75.75 0 0 1 1.5 0v4.5a.75.75 0 0 1-1.5 0v-4.5ZM10 15a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clipRule="evenodd" />
+      <path
+        fillRule="evenodd"
+        d="M18 10A8 8 0 1 1 2 10a8 8 0 0 1 16 0ZM9.25 5.75a.75.75 0 0 1 1.5 0v4.5a.75.75 0 0 1-1.5 0v-4.5ZM10 15a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"
+        clipRule="evenodd"
+      />
     </svg>
   ) : (
     <MoreHorizontal className="h-4 w-4" />
   )
 
-  useClickOutside(menuRef, () => {
-    setMenuOpen(false)
-    setSmoothOpen(false)
-    setUngroupConfirm(false)
-  }, menuOpen)
+  useClickOutside(
+    menuRef,
+    () => {
+      setMenuOpen(false)
+      setSmoothOpen(false)
+      setUngroupConfirm(false)
+    },
+    menuOpen,
+  )
 
   useEffect(() => {
     if (hasActiveRecomputeJob) {
@@ -94,7 +116,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
   const reprocessMutation = useMutation({
     mutationFn: (scope?: string[]) => reprocessActivity(activity.id, scope),
     onMutate: () => setReprocessState('loading'),
-    onSuccess: (result) => {
+    onSuccess: result => {
       if (result && 'job_id' in result) return
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
@@ -114,7 +136,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
       setReprocessState('loading')
       setReprocessScopeOpen(false)
     },
-    onSuccess: (result) => {
+    onSuccess: result => {
       if (result && 'job_id' in result) return
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
@@ -154,8 +176,13 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       navigate('/activities')
     },
-    onError: (err) => {
-      addToast({ type: 'error', title: t('activityActions.toasts.ungroupFailed'), message: err instanceof Error ? err.message : t('activityActions.toasts.unknownError'), duration: 0 })
+    onError: err => {
+      addToast({
+        type: 'error',
+        title: t('activityActions.toasts.ungroupFailed'),
+        message: err instanceof Error ? err.message : t('activityActions.toasts.unknownError'),
+        duration: 0,
+      })
     },
   })
 
@@ -222,7 +249,11 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
         {exportOpen && (
           <div className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
             {(['original', 'fit', 'gpx', 'tcx', 'zip'] as ExportFormat[]).map(format => (
-              <button key={format} onClick={() => void handleExport(format)} className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800">
+              <button
+                key={format}
+                onClick={() => void handleExport(format)}
+                className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
                 {format.toUpperCase()}
               </button>
             ))}
@@ -243,9 +274,15 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
           {menuButtonIcon}
         </button>
         {menuOpen && (
-          <div ref={menuRef} className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
+          <div
+            ref={menuRef}
+            className="absolute right-0 z-20 mt-1 w-72 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
+          >
             {activity.sport_type !== 'multisport' && (
-              <Link to={`/activities/${activity.id}/edit`} className="block rounded px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800">
+              <Link
+                to={`/activities/${activity.id}/edit`}
+                className="block rounded px-2 py-1.5 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
                 {t('activityActions.editTrack')}
               </Link>
             )}
@@ -261,8 +298,8 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
                 {t('activityActions.revertFusion')}
               </button>
             )}
-            {activity.sport_type === 'multisport' && (
-              ungroupConfirm ? (
+            {activity.sport_type === 'multisport' &&
+              (ungroupConfirm ? (
                 <div className="m-1 rounded-lg border border-red-200 bg-red-50 p-2 text-xs dark:border-red-900 dark:bg-red-950/30">
                   <div className="mb-2 flex items-center gap-1.5 text-red-700 dark:text-red-300">
                     <AlertTriangle className="h-3.5 w-3.5" />
@@ -291,8 +328,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
                 >
                   {t('activityActions.ungroup')}
                 </button>
-              )
-            )}
+              ))}
             {activity.has_gps && activity.sport_type !== 'multisport' && (
               <>
                 <button
@@ -307,7 +343,9 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
                   <div className="mx-2 my-1 space-y-3 rounded-lg border border-neutral-200 p-3 text-xs dark:border-neutral-800">
                     <div className="flex items-center justify-between text-neutral-500 dark:text-neutral-400">
                       <span>{t('activityActions.light')}</span>
-                      <span className="font-medium text-neutral-800 dark:text-neutral-100">{t('activityActions.windowSeconds', { seconds: smoothWindow * 2 + 1 })}</span>
+                      <span className="font-medium text-neutral-800 dark:text-neutral-100">
+                        {t('activityActions.windowSeconds', { seconds: smoothWindow * 2 + 1 })}
+                      </span>
                       <span>{t('activityActions.strong')}</span>
                     </div>
                     <input
@@ -327,7 +365,10 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
                           await reprocessActivity(activity.id, ['speed_smooth'], smoothWindow)
                           queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
                           queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
-                          addToast({ type: 'success', title: t('activityActions.toasts.smoothed', { seconds: smoothWindow * 2 + 1 }) })
+                          addToast({
+                            type: 'success',
+                            title: t('activityActions.toasts.smoothed', { seconds: smoothWindow * 2 + 1 }),
+                          })
                           setMenuOpen(false)
                           setSmoothOpen(false)
                         } catch {
@@ -395,16 +436,21 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
         activity={activity}
         open={quickEditOpen}
         onClose={() => setQuickEditOpen(false)}
-        onSaved={(updated) => {
+        onSaved={updated => {
           queryClient.setQueryData(['activity', activity.id], updated)
           setQuickEditOpen(false)
         }}
       />
       {showRevertFusionModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowRevertFusionModal(false)} />
+          <div
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            onClick={() => setShowRevertFusionModal(false)}
+          />
           <div className="relative w-full max-w-sm space-y-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
-            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">{t('activityActions.revertFusionTitle')}</h2>
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              {t('activityActions.revertFusionTitle')}
+            </h2>
             <p className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-400">
               {t('activityActions.revertFusionWarning')}
             </p>
@@ -432,7 +478,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
       )}
       {reprocessScopeOpen && (
         <ReprocessScopeModal
-          onConfirm={(scope) => reprocessScopedMutation.mutate(scope)}
+          onConfirm={scope => reprocessScopedMutation.mutate(scope)}
           onClose={() => setReprocessScopeOpen(false)}
           isPending={reprocessScopedMutation.isPending}
           capabilities={capabilities}

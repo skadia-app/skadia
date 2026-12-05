@@ -78,10 +78,7 @@ export async function getFileSchemas(): Promise<FileSchema[]> {
   return apiClient<FileSchema[]>('/settings/file-schemas')
 }
 
-export async function updateFileSchema(
-  fileType: FileType,
-  schema: string,
-): Promise<FileSchemaUpdateResponse> {
+export async function updateFileSchema(fileType: FileType, schema: string): Promise<FileSchemaUpdateResponse> {
   return apiClient<FileSchemaUpdateResponse>(`/settings/file-schemas/${fileType}`, {
     method: 'PUT',
     body: { schema },
@@ -107,9 +104,7 @@ export async function getAdminLibrarySettings(): Promise<AdminLibrarySettings> {
   return apiClient<AdminLibrarySettings>('/admin/library-settings')
 }
 
-export async function updateAdminLibrarySettings(
-  body: AdminLibrarySettings,
-): Promise<{ status: string }> {
+export async function updateAdminLibrarySettings(body: AdminLibrarySettings): Promise<{ status: string }> {
   return apiClient<{ status: string }>('/admin/library-settings', {
     method: 'PUT',
     body,
@@ -139,10 +134,7 @@ export async function getAdminUserLibraryDir(userId: string): Promise<AdminUserL
   return apiClient<AdminUserLibraryDir>(`/admin/users/${userId}/library-dir`)
 }
 
-export async function adminSetUserLibraryDir(
-  userId: string,
-  name: string | null,
-): Promise<{ status: string }> {
+export async function adminSetUserLibraryDir(userId: string, name: string | null): Promise<{ status: string }> {
   return apiClient<{ status: string }>(`/admin/users/${userId}/library-dir`, {
     method: 'PUT',
     body: { library_dir_name: name },

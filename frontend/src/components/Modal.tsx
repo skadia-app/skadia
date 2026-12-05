@@ -70,16 +70,17 @@ function ModalItem({ modal }: ModalItemProps) {
 
         {/* Message */}
         {modal.message && (
-          <p id={`modal-message-${modal.id}`} className="mt-3 text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
+          <p
+            id={`modal-message-${modal.id}`}
+            className="mt-3 text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed"
+          >
             {modal.message}
           </p>
         )}
 
         {/* Error Code */}
         {modal.errorCode && (
-          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 font-mono">
-            ({modal.errorCode})
-          </p>
+          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 font-mono">({modal.errorCode})</p>
         )}
 
         {/* Buttons Container */}
@@ -164,15 +165,11 @@ function PromptModalItem({ config }: PromptModalItemProps) {
         aria-modal="true"
       >
         {/* Title */}
-        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-50">
-          {config.title}
-        </h2>
+        <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-50">{config.title}</h2>
 
         {/* Message */}
         {config.message && (
-          <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">
-            {config.message}
-          </p>
+          <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-400 leading-relaxed">{config.message}</p>
         )}
 
         {/* Input Field */}

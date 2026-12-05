@@ -20,8 +20,8 @@ export interface ProfileConfig {
   max_mtb_scale?: number
   max_via_ferrata?: number
   allow_unscaled_via_ferrata?: boolean
-  max_trail_visibility?: number         // NEW
-  trail_visibility_penalty?: number     // NEW
+  max_trail_visibility?: number // NEW
+  trail_visibility_penalty?: number // NEW
   allow_steps?: boolean
   allow_ferries?: boolean
   forest_bonus?: number
@@ -350,18 +350,46 @@ export function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileCo
 
   // Map all numeric/boolean fields — skip nulls (leave undefined → fallback to TS defaults)
   const numericKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
-    'uphill_cost', 'downhill_cost', 'uphill_cutoff_pct', 'downhill_cutoff_pct',
-    'elev_penalty_buffer_m', 'elev_max_buffer_m', 'elev_buffer_reduce',
-    'max_sac_scale', 'sac_preferred', 'max_mtb_scale', 'max_via_ferrata',
-    'max_trail_visibility', 'trail_visibility_penalty',
-    'forest_bonus', 'noise_penalty', 'traffic_penalty', 'protected_bonus',
-    'cycleroute_boost', 'hikeroute_boost',
-    'path_preference', 'turn_cost', 'initial_cost_road', 'pass0_coefficient',
-    'path_cost', 'track_cost', 'track_grade1_cost', 'track_grade2_cost',
-    'track_grade3_cost', 'track_grade4_cost', 'track_grade5_cost',
-    'footway_cost', 'cycleway_cost', 'bridleway_cost',
-    'pedestrian_cost', 'residential_cost', 'service_cost', 'unclassified_cost',
-    'tertiary_cost', 'secondary_cost', 'primary_cost',
+    'uphill_cost',
+    'downhill_cost',
+    'uphill_cutoff_pct',
+    'downhill_cutoff_pct',
+    'elev_penalty_buffer_m',
+    'elev_max_buffer_m',
+    'elev_buffer_reduce',
+    'max_sac_scale',
+    'sac_preferred',
+    'max_mtb_scale',
+    'max_via_ferrata',
+    'max_trail_visibility',
+    'trail_visibility_penalty',
+    'forest_bonus',
+    'noise_penalty',
+    'traffic_penalty',
+    'protected_bonus',
+    'cycleroute_boost',
+    'hikeroute_boost',
+    'path_preference',
+    'turn_cost',
+    'initial_cost_road',
+    'pass0_coefficient',
+    'path_cost',
+    'track_cost',
+    'track_grade1_cost',
+    'track_grade2_cost',
+    'track_grade3_cost',
+    'track_grade4_cost',
+    'track_grade5_cost',
+    'footway_cost',
+    'cycleway_cost',
+    'bridleway_cost',
+    'pedestrian_cost',
+    'residential_cost',
+    'service_cost',
+    'unclassified_cost',
+    'tertiary_cost',
+    'secondary_cost',
+    'primary_cost',
   ]
   for (const k of numericKeys) {
     const val = resp[k]
@@ -371,7 +399,10 @@ export function serverResponseToConfig(resp: ProfileDefaultsResponse): ProfileCo
   }
 
   const boolKeys: (keyof ProfileDefaultsResponse & keyof ProfileConfig)[] = [
-    'allow_steps', 'allow_ferries', 'wet_weather', 'allow_unscaled_via_ferrata',
+    'allow_steps',
+    'allow_ferries',
+    'wet_weather',
+    'allow_unscaled_via_ferrata',
   ]
   for (const k of boolKeys) {
     const val = resp[k]

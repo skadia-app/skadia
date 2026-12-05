@@ -31,22 +31,43 @@ const base = {
 
 describe('activityTitle', () => {
   it('uses manual title before auto title', () => {
-    const activity = { ...base, title: 'Mein Titel', title_auto: 'Hochplatte ab Marquartstein', title_is_manual: true } as Activity
+    const activity = {
+      ...base,
+      title: 'Mein Titel',
+      title_auto: 'Hochplatte ab Marquartstein',
+      title_is_manual: true,
+    } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe('Mein Titel')
   })
 
   it('keeps non-manual source title before auto title', () => {
-    const activity = { ...base, title: 'Morning Ride', title_auto: 'Hochplatte ab Marquartstein', title_is_manual: false } as Activity
+    const activity = {
+      ...base,
+      title: 'Morning Ride',
+      title_auto: 'Hochplatte ab Marquartstein',
+      title_is_manual: false,
+    } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe('Morning Ride')
   })
 
   it('keeps a non-generic server-resolved title even when title_auto is present', () => {
-    const activity = { ...base, title: 'Kampenwand mit Max', title_auto: 'Hochplatte ab Marquartstein', title_is_manual: false } as Activity
+    const activity = {
+      ...base,
+      title: 'Kampenwand mit Max',
+      title_auto: 'Hochplatte ab Marquartstein',
+      title_is_manual: false,
+    } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe('Kampenwand mit Max')
   })
 
   it('uses server-resolved display title before local fallback fields', () => {
-    const activity = { ...base, title: 'Morning Ride', display_title: 'Hochplatte ab Marquartstein', title_auto: 'Hochplatte ab Marquartstein', title_is_manual: false } as Activity
+    const activity = {
+      ...base,
+      title: 'Morning Ride',
+      display_title: 'Hochplatte ab Marquartstein',
+      title_auto: 'Hochplatte ab Marquartstein',
+      title_is_manual: false,
+    } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe('Hochplatte ab Marquartstein')
   })
 
@@ -60,7 +81,7 @@ describe('activityTitle', () => {
     'Mittagslauf',
     'Morning Mountain Bike Ride',
     'Afternoon Ride',
-  ])('keeps provider source title %s when falling back locally', (title) => {
+  ])('keeps provider source title %s when falling back locally', title => {
     const activity = { ...base, title, title_auto: 'Hochplatte ab Marquartstein', title_is_manual: false } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe(title)
   })
@@ -74,7 +95,7 @@ describe('activityTitle', () => {
     'Kampenwand-Lauf',
     'Mountainbike-Fahrt mit Max',
     'Radfahren zur Arbeit',
-  ])('keeps meaningful source title %s when falling back locally', (title) => {
+  ])('keeps meaningful source title %s when falling back locally', title => {
     const activity = { ...base, title, title_auto: 'Hochplatte ab Marquartstein', title_is_manual: false } as Activity
     expect(displayActivityTitle(activity, 'Fallback')).toBe(title)
   })
@@ -95,7 +116,13 @@ describe('activityTitle', () => {
   })
 
   it('seeds edit form with manual title only when manual exists', () => {
-    const autoOnly = { ...base, title: 'Source', display_title: 'Auto', title_auto: 'Auto', title_is_manual: false } as Activity
+    const autoOnly = {
+      ...base,
+      title: 'Source',
+      display_title: 'Auto',
+      title_auto: 'Auto',
+      title_is_manual: false,
+    } as Activity
     const manual = { ...base, title: 'Manual', title_auto: 'Auto', title_is_manual: true } as Activity
     expect(editableActivityTitleSeed(autoOnly)).toBe('Auto')
     expect(editableActivityTitleSeed(manual)).toBe('Manual')

@@ -51,7 +51,7 @@ export default function LoginPage() {
     }
 
     getAuthConfig()
-      .then((cfg) => {
+      .then(cfg => {
         if (cfg.bootstrap_mode === true && !isDevAuth()) {
           navigate('/register', { replace: true })
           return
@@ -91,7 +91,11 @@ export default function LoginPage() {
       await resendVerificationEmail(email)
       addToast({ type: 'success', title: t('auth.login.verificationRequested') })
     } catch (err) {
-      addToast({ type: 'error', title: t('auth.login.requestFailed'), message: err instanceof Error ? getAuthErrorMessage(err.message) : undefined })
+      addToast({
+        type: 'error',
+        title: t('auth.login.requestFailed'),
+        message: err instanceof Error ? getAuthErrorMessage(err.message) : undefined,
+      })
     } finally {
       setResendingVerification(false)
     }
@@ -108,9 +112,7 @@ export default function LoginPage() {
       <div className="w-full max-w-sm space-y-6 px-4">
         <div className="text-center space-y-2">
           <h1 className="text-3xl font-bold text-accent-DEFAULT tracking-tight">skadia</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            {t('auth.login.subtitle')}
-          </p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('auth.login.subtitle')}</p>
         </div>
 
         {error && (
@@ -180,7 +182,9 @@ export default function LoginPage() {
             <div className="space-y-3">
               {config!.social_providers.includes('strava') && (
                 <button
-                  onClick={() => { window.location.href = `${API_BASE}/auth/social/strava` }}
+                  onClick={() => {
+                    window.location.href = `${API_BASE}/auth/social/strava`
+                  }}
                   className="w-full cursor-pointer px-4 py-3 rounded-lg border border-neutral-200 dark:border-neutral-700
                              text-neutral-700 dark:text-neutral-300 text-sm font-medium
                              hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
@@ -190,7 +194,9 @@ export default function LoginPage() {
               )}
               {config!.social_providers.includes('google') && (
                 <button
-                  onClick={() => { window.location.href = `${API_BASE}/auth/social/google` }}
+                  onClick={() => {
+                    window.location.href = `${API_BASE}/auth/social/google`
+                  }}
                   className="w-full cursor-pointer px-4 py-3 rounded-lg border border-neutral-200 dark:border-neutral-700
                              text-neutral-700 dark:text-neutral-300 text-sm font-medium
                              hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors"
@@ -205,10 +211,7 @@ export default function LoginPage() {
         {(config?.registration_mode !== 'invite' || config?.bootstrap_mode === true) && (
           <div className="text-center text-sm text-neutral-500 dark:text-neutral-400">
             {t('auth.login.noAccount')}{' '}
-            <Link
-              to="/register"
-              className="font-medium text-accent-DEFAULT hover:underline"
-            >
+            <Link to="/register" className="font-medium text-accent-DEFAULT hover:underline">
               {t('auth.register.submit')}
             </Link>
           </div>

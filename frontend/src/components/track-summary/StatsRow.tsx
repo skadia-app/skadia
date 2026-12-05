@@ -96,11 +96,11 @@ export function StatsRow({
   const { t: translate } = useTranslation()
   const t = labels.trackSummary
   const tuple = sportType ? normalizeSportTuple(sportType, subType) : null
-  const showScales = tuple != null && (
-    SCALE_VISIBLE_SPORTS.has(tuple.sportType) ||
-    (tuple.sportType === 'running' && tuple.subType === 'trail') ||
-    (tuple.sportType === 'cycling' && (tuple.subType === 'mountain' || tuple.subType === 'gravel_cycling'))
-  )
+  const showScales =
+    tuple != null &&
+    (SCALE_VISIBLE_SPORTS.has(tuple.sportType) ||
+      (tuple.sportType === 'running' && tuple.subType === 'trail') ||
+      (tuple.sportType === 'cycling' && (tuple.subType === 'mountain' || tuple.subType === 'gravel_cycling')))
 
   // Item 2: hide forest/protected at 0% (Math.round-aware: <0.5 rounds to 0).
   // Activity API returns 0..100 range; threshold mirrors route-planner
@@ -173,7 +173,7 @@ export function StatsRow({
               maxLevel={sacMaxLevel}
               isPinned={pinnedScale === 'sac'}
               onTogglePin={() => onScalePin?.('sac')}
-              onHover={(active) => onScaleHover?.(active ? 'sac' : null)}
+              onHover={active => onScaleHover?.(active ? 'sac' : null)}
             />
           ) : (
             sacAggregate?.max && (
@@ -190,7 +190,7 @@ export function StatsRow({
               maxLevel={mtbMaxLevel}
               isPinned={pinnedScale === 'mtb'}
               onTogglePin={() => onScalePin?.('mtb')}
-              onHover={(active) => onScaleHover?.(active ? 'mtb' : null)}
+              onHover={active => onScaleHover?.(active ? 'mtb' : null)}
             />
           ) : (
             mtbAggregate?.max && (
@@ -207,7 +207,7 @@ export function StatsRow({
               maxLevel={vfMaxLevel}
               isPinned={pinnedScale === 'vf'}
               onTogglePin={() => onScalePin?.('vf')}
-              onHover={(active) => onScaleHover?.(active ? 'vf' : null)}
+              onHover={active => onScaleHover?.(active ? 'vf' : null)}
             />
           ) : (
             vfAggregate?.max && (

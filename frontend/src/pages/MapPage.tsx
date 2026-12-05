@@ -19,7 +19,12 @@ import RouteComparisonPanel, { SUGGESTION_COLORS } from '@/components/route-plan
 import { getRoute } from '@/api/routes'
 import type { PlannedRoute, RouteSuggestion } from '@/api/routes'
 import { useRoutePlanner } from '@/hooks/useRoutePlanner'
-import { bboxForProfileDistRange, buildFallbackProfileToCoordMap, buildProfileToCoordMap, hoverPointAtFraction } from '@/hooks/profileToCoordMap'
+import {
+  bboxForProfileDistRange,
+  buildFallbackProfileToCoordMap,
+  buildProfileToCoordMap,
+  hoverPointAtFraction,
+} from '@/hooks/profileToCoordMap'
 import { getTagTextColor, getTagBadgeStyle } from '@/lib/tagUtils'
 import { displayMapLayerName } from '@/lib/i18nDisplay'
 import { fmtDateCompact } from '@/lib/format'
@@ -37,11 +42,7 @@ import { LayerPanel } from '@/components/LayerPanel'
 import { useLayerOrder } from '@/hooks/useLayerOrder'
 import type { MapLayer, UserMapLayer } from '@/api/mapLayers'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import {
-  HEATMAP_SOURCE_ID,
-  addHeatmapLayers as addHeatmapGlowLayers,
-  removeHeatmapLayers,
-} from '@/lib/mapHeatmap'
+import { HEATMAP_SOURCE_ID, addHeatmapLayers as addHeatmapGlowLayers, removeHeatmapLayers } from '@/lib/mapHeatmap'
 import { useTheme } from '@/lib/theme'
 import { useAuthImage } from '@/hooks/useAuthImage'
 import { useCoverageOverlays, findFirstVectorOverlayLayer } from '@/hooks/useCoverageOverlays'
@@ -53,9 +54,24 @@ import { listMapPhotos, type MapPhotoEntry } from '@/api/activityPhotos'
 import { apiClient, apiDownload } from '@/api/client'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { fetchSegments, type Segment } from '@/api/segments'
-import { fetchTags, updateTag, mergeTags, fetchTagActivities, syncTagLocation, clearTagCoverImage, assignActivitiesToTag, type Tag, type TagActivity } from '@/api/tags'
+import {
+  fetchTags,
+  updateTag,
+  mergeTags,
+  fetchTagActivities,
+  syncTagLocation,
+  clearTagCoverImage,
+  assignActivitiesToTag,
+  type Tag,
+  type TagActivity,
+} from '@/api/tags'
 import { fetchActivity, updateActivity } from '@/api/activities'
-import { SegmentsOverlay, DEFAULT_SEGMENT_FILTERS, type SegmentColorConfig, type SegmentsOverlayFilters } from '@/components/map/SegmentsOverlay'
+import {
+  SegmentsOverlay,
+  DEFAULT_SEGMENT_FILTERS,
+  type SegmentColorConfig,
+  type SegmentsOverlayFilters,
+} from '@/components/map/SegmentsOverlay'
 import { fetchTerraIncognita, type TerraIncognitaCoverage } from '@/api/terraIncognita'
 import { useToast } from '@/lib/toast'
 import { findNearbyLocationTag, pickMaxZoomForBounds } from '@/lib/geoUtils'
@@ -70,7 +86,11 @@ import { useGlobalSportSettings } from '@/lib/globalSportSettings'
 import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
-import { extractUniqueHitActivityIds, hasInspectableTrackFeature, isClickWithinDragThreshold } from '@/components/map/trackInspectorGeometry'
+import {
+  extractUniqueHitActivityIds,
+  hasInspectableTrackFeature,
+  isClickWithinDragThreshold,
+} from '@/components/map/trackInspectorGeometry'
 import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 
 // Re-export so existing consumers (if any) of the old MapPage exports still compile.
@@ -80,15 +100,15 @@ export { SPORT_OPTIONS, getAllSportKeys } from '@/lib/sportOptions'
 // ── Descriptor overlay layer / source IDs ────────────────────────────────────
 // Z-order (bottom→top):
 //   LAYER_ROUTED < LAYER_VF_UNKNOWN < LAYER_SCALE_BASE < LAYER_RANGE_HIGHLIGHT < LAYER_SUMMIT_MARKERS < LAYER_HIGHLIGHT
-const LAYER_VF_UNKNOWN      = 'route-vf-unknown-layer'
-const SOURCE_VF_UNKNOWN     = 'route-vf-unknown-source'
-const LAYER_SCALE_BASE      = 'route-scale-base-layer'
-const SOURCE_SCALE_BASE     = 'route-scale-base-source'
+const LAYER_VF_UNKNOWN = 'route-vf-unknown-layer'
+const SOURCE_VF_UNKNOWN = 'route-vf-unknown-source'
+const LAYER_SCALE_BASE = 'route-scale-base-layer'
+const SOURCE_SCALE_BASE = 'route-scale-base-source'
 const LAYER_RANGE_HIGHLIGHT = 'route-highlight-layer'
 const SOURCE_RANGE_HIGHLIGHT = 'route-highlight-source'
 // String constant matching useRouteEditor.ts LAYER_HIGHLIGHT (not exported from there).
 const LAYER_ROUTE_HIGHLIGHT = 'route-planner-highlight'
-const LAYER_SUMMIT_MARKERS  = 'route-summit-markers-layer'
+const LAYER_SUMMIT_MARKERS = 'route-summit-markers-layer'
 const SOURCE_SUMMIT_MARKERS = 'route-summit-markers-source'
 
 type ViewMode = 'off' | 'tracks' | 'heatmap' | 'terra_incognita'
@@ -113,8 +133,8 @@ export interface MapFilterState {
   tagFilters: import('@/components/TagFilterInput').TagFilter[]
   gearFilters: import('@/components/GearFilterInput').GearFilter[]
   countryCodes: string[]
-  isElectric: boolean | null  // null=neutral, true=only electric drive, false=exclude electric drive
-  isCommute: boolean | null   // null=neutral, true=only commute, false=exclude commute
+  isElectric: boolean | null // null=neutral, true=only electric drive, false=exclude electric drive
+  isCommute: boolean | null // null=neutral, true=only commute, false=exclude commute
 }
 
 export interface MapOverlayState {
@@ -139,13 +159,13 @@ const defaultOverlayState: MapOverlayState = {
 
 const SUMMIT_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-  '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
-  '</svg>'
+    '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
+    '</svg>',
 )}`
 const SUMMIT_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-  '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
-  '</svg>'
+    '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
+    '</svg>',
 )}`
 
 const defaultFilters: MapFilterState = {
@@ -171,7 +191,9 @@ function loadColorConfig(): SportColorConfig {
   try {
     const saved = localStorage.getItem('skadia-sport-colors')
     if (saved) return { ...defaultFilters.colorConfig, ...JSON.parse(saved) }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return defaultFilters.colorConfig
 }
 
@@ -182,7 +204,9 @@ function loadHeatmapColor(): string {
       const parsed = JSON.parse(saved)
       if (typeof parsed.heatmapColor === 'string') return parsed.heatmapColor
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return defaultFilters.heatmapColor
 }
 
@@ -201,11 +225,17 @@ function loadViewport(): StoredViewport | null {
   try {
     const s = localStorage.getItem(VIEWPORT_KEY)
     return s ? JSON.parse(s) : null
-  } catch { return null }
+  } catch {
+    return null
+  }
 }
 
 function saveViewport(v: StoredViewport) {
-  try { localStorage.setItem(VIEWPORT_KEY, JSON.stringify(v)) } catch { /* ignore */ }
+  try {
+    localStorage.setItem(VIEWPORT_KEY, JSON.stringify(v))
+  } catch {
+    /* ignore */
+  }
 }
 
 function loadDefaultBaseStyle(): BaseStyle {
@@ -216,7 +246,9 @@ function loadDefaultBaseStyle(): BaseStyle {
       // Key validity is checked at render time via selectedBaseLayer; return as-is.
       if (p.defaultBaseStyle) return p.defaultBaseStyle as BaseStyle
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   return 'osm'
 }
 
@@ -306,12 +338,10 @@ export default function MapPage() {
   const applyOrderRef = useRef(applyOrder)
   applyOrderRef.current = applyOrder
 
-  const [baseStyle, setBaseStyle] = useState<BaseStyle>(
-    savedViewport?.baseStyle ?? loadDefaultBaseStyle()
-  )
+  const [baseStyle, setBaseStyle] = useState<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
   // Resolve the currently-selected base MapLayer from the DB catalog.
   // Falls back to null while loading (map init guard handles this).
-  const selectedBaseLayer = baseLayers.find((l) => l.key === baseStyle) ?? baseLayers[0] ?? null
+  const selectedBaseLayer = baseLayers.find(l => l.key === baseStyle) ?? baseLayers[0] ?? null
   // Ref for accessing the current baseStyle in unmount cleanup (closure would be stale)
   const baseStyleRef = useRef<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
   const [filters, setFilters] = useState<MapFilterState>({
@@ -321,9 +351,7 @@ export default function MapPage() {
   })
   const { customColors: globalSportColors, getSportColor } = useGlobalSportSettings()
   const [viewMode, setViewMode] = useState<ViewMode>(
-    VALID_VIEW_MODES.includes(savedViewport?.viewMode as ViewMode)
-      ? (savedViewport!.viewMode as ViewMode)
-      : 'tracks'
+    VALID_VIEW_MODES.includes(savedViewport?.viewMode as ViewMode) ? (savedViewport!.viewMode as ViewMode) : 'tracks',
   )
   // Dark map → UI dark mode: switching to the 'dark' map switches the full UI
   // to dark mode; switching away restores the previous state.
@@ -378,7 +406,9 @@ export default function MapPage() {
     try {
       const saved = localStorage.getItem('skadia-segment-colors')
       return saved ? JSON.parse(saved) : {}
-    } catch { return {} }
+    } catch {
+      return {}
+    }
   })
   const [segmentFilters, setSegmentFilters] = useState<SegmentsOverlayFilters>(DEFAULT_SEGMENT_FILTERS)
   const handleSegmentFiltersChange = useCallback((f: SegmentsOverlayFilters) => setSegmentFilters(f), [])
@@ -441,7 +471,9 @@ export default function MapPage() {
   // Activated via toolbar button or URL param ?planner=1 (e.g. from RoutesPage)
   const searchParams = new URLSearchParams(location.search)
   const editRouteIDFromURL = searchParams.get('edit_route_id')?.trim() ?? ''
-  const [plannerActive, setPlannerActive] = useState(() => searchParams.get('planner') === '1' || editRouteIDFromURL !== '')
+  const [plannerActive, setPlannerActive] = useState(
+    () => searchParams.get('planner') === '1' || editRouteIDFromURL !== '',
+  )
   const [showSuggestionDialog, setShowSuggestionDialog] = useState(false)
   const [showSaveDialog, setShowSaveDialog] = useState(false)
   const [routeSuggestions, setRouteSuggestions] = useState<RouteSuggestion[] | null>(null)
@@ -455,14 +487,18 @@ export default function MapPage() {
     try {
       const saved = localStorage.getItem('skadia-filter-panel-visible')
       return saved !== null ? saved === 'true' : true
-    } catch { return true }
+    } catch {
+      return true
+    }
   })
 
   const [plannerPanelOpen, setPlannerPanelOpen] = useState(() => {
     try {
       const saved = localStorage.getItem('skadia-planner-panel-visible')
       return saved !== null ? saved === 'true' : true
-    } catch { return true }
+    } catch {
+      return true
+    }
   })
 
   const planner = useRoutePlanner()
@@ -542,9 +578,7 @@ export default function MapPage() {
     const out: [number, number][] = []
     const wpOrder = new Map(planner.waypoints.map((wp, idx) => [wp.id, idx]))
     const sortedSegments = [...planner.segments].sort(
-      (a, b) =>
-        (wpOrder.get(a.from_waypoint) ?? Infinity) -
-        (wpOrder.get(b.from_waypoint) ?? Infinity),
+      (a, b) => (wpOrder.get(a.from_waypoint) ?? Infinity) - (wpOrder.get(b.from_waypoint) ?? Infinity),
     )
     for (let segIdx = 0; segIdx < sortedSegments.length; segIdx++) {
       const coords = sortedSegments[segIdx].geometry?.coordinates ?? []
@@ -560,10 +594,9 @@ export default function MapPage() {
   }, [planner.segments, planner.waypoints])
 
   const profileCoordMap = useMemo(
-    () => (
-      buildProfileToCoordMap(planner.segments, planner.waypoints)
-      ?? buildFallbackProfileToCoordMap(planner.elevationProfile, plannerCombinedCoords)
-    ),
+    () =>
+      buildProfileToCoordMap(planner.segments, planner.waypoints) ??
+      buildFallbackProfileToCoordMap(planner.elevationProfile, plannerCombinedCoords),
     [planner.elevationProfile, planner.segments, planner.waypoints, plannerCombinedCoords],
   )
 
@@ -585,41 +618,47 @@ export default function MapPage() {
     })
   }, [addToast, planner, t])
 
-  const handleProfileHover = useCallback((fraction: number | null) => {
-    if (fraction === null) {
-      routePlannerMapRef.current?.setHoverPoint(null)
-      return
-    }
-    if (!profileCoordMap) {
-      routePlannerMapRef.current?.setHoverPoint(null)
-      if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
-      return
-    }
-    const point = hoverPointAtFraction(
-      fraction,
-      planner.totals.distance_m,
-      profileCoordMap.profile,
-      profileCoordMap.map,
-      profileCoordMap.coords,
-    )
-    routePlannerMapRef.current?.setHoverPoint(point)
-  }, [planner.routeSchemaVersion, planner.totals.distance_m, profileCoordMap, showPreT0HoverToast])
+  const handleProfileHover = useCallback(
+    (fraction: number | null) => {
+      if (fraction === null) {
+        routePlannerMapRef.current?.setHoverPoint(null)
+        return
+      }
+      if (!profileCoordMap) {
+        routePlannerMapRef.current?.setHoverPoint(null)
+        if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
+        return
+      }
+      const point = hoverPointAtFraction(
+        fraction,
+        planner.totals.distance_m,
+        profileCoordMap.profile,
+        profileCoordMap.map,
+        profileCoordMap.coords,
+      )
+      routePlannerMapRef.current?.setHoverPoint(point)
+    },
+    [planner.routeSchemaVersion, planner.totals.distance_m, profileCoordMap, showPreT0HoverToast],
+  )
 
-  const handleProfileBrushZoom = useCallback((startDistM: number, endDistM: number) => {
-    if (!profileCoordMap) {
-      if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
-      return
-    }
-    const bbox = bboxForProfileDistRange(
-      startDistM,
-      endDistM,
-      profileCoordMap.profile,
-      profileCoordMap.map,
-      profileCoordMap.coords,
-    )
-    if (!bbox) return
-    routePlannerMapRef.current?.fitBoundsToBBox(bbox, { padding: 48, animate: true, maxZoom: 15 })
-  }, [planner.routeSchemaVersion, profileCoordMap, showPreT0HoverToast])
+  const handleProfileBrushZoom = useCallback(
+    (startDistM: number, endDistM: number) => {
+      if (!profileCoordMap) {
+        if (planner.routeSchemaVersion === 0) showPreT0HoverToast()
+        return
+      }
+      const bbox = bboxForProfileDistRange(
+        startDistM,
+        endDistM,
+        profileCoordMap.profile,
+        profileCoordMap.map,
+        profileCoordMap.coords,
+      )
+      if (!bbox) return
+      routePlannerMapRef.current?.fitBoundsToBBox(bbox, { padding: 48, animate: true, maxZoom: 15 })
+    },
+    [planner.routeSchemaVersion, profileCoordMap, showPreT0HoverToast],
+  )
 
   const handleProfileBrushReset = useCallback(() => {
     routePlannerMapRef.current?.fitBoundsToFullRoute()
@@ -652,7 +691,14 @@ export default function MapPage() {
   }, [plannerDraftFitKey, plannerCombinedCoords.length, styleVersion])
 
   // ── Route Suggestion map layers ──────────────────────────────────────────
-  const SUGGESTION_OFFSETS: [number, number][] = useMemo(() => [[0, 0], [-3, 0], [3, 0]], [])
+  const SUGGESTION_OFFSETS: [number, number][] = useMemo(
+    () => [
+      [0, 0],
+      [-3, 0],
+      [3, 0],
+    ],
+    [],
+  )
 
   useEffect(() => {
     const map = mapRef.current
@@ -762,60 +808,63 @@ export default function MapPage() {
   }, [hoveredSuggestion, routeSuggestions])
 
   // Build RoutePlannerState for useRouteEditor
-  const routeEditorState = useMemo(() => ({
-    waypoints: planner.waypoints,
-    segments: planner.segments,
-    addWaypoint: (latlng: [number, number]) => void planner.addWaypoint(latlng),
-    moveWaypoint: planner.moveWaypoint,
-    removeWaypoint: planner.removeWaypoint,
-    insertWaypoint: (afterId: string, latlng: [number, number]): string | null => {
-      // Find the waypoint after which we insert
-      const idx = planner.waypoints.findIndex(w => w.id === afterId)
-      if (idx >= 0 && idx < planner.waypoints.length - 1) {
-        const newWp: import('@/api/routes').RouteWaypoint = {
-          id: crypto.randomUUID(),
-          latlng,
-          type: 'via',
+  const routeEditorState = useMemo(
+    () => ({
+      waypoints: planner.waypoints,
+      segments: planner.segments,
+      addWaypoint: (latlng: [number, number]) => void planner.addWaypoint(latlng),
+      moveWaypoint: planner.moveWaypoint,
+      removeWaypoint: planner.removeWaypoint,
+      insertWaypoint: (afterId: string, latlng: [number, number]): string | null => {
+        // Find the waypoint after which we insert
+        const idx = planner.waypoints.findIndex(w => w.id === afterId)
+        if (idx >= 0 && idx < planner.waypoints.length - 1) {
+          const newWp: import('@/api/routes').RouteWaypoint = {
+            id: crypto.randomUUID(),
+            latlng,
+            type: 'via',
+          }
+          // Insert waypoint into the list and remove only the affected segment.
+          // Do NOT start calculation here — the point enters drag mode immediately.
+          // moveWaypoint (on mouseup) will calculate the 2 flanking segments.
+          planner.insertViaWaypoint(afterId, newWp)
+          return newWp.id
+        } else {
+          void planner.addWaypoint(latlng)
+          return null
         }
-        // Insert waypoint into the list and remove only the affected segment.
-        // Do NOT start calculation here — the point enters drag mode immediately.
-        // moveWaypoint (on mouseup) will calculate the 2 flanking segments.
-        planner.insertViaWaypoint(afterId, newWp)
-        return newWp.id
-      } else {
-        void planner.addWaypoint(latlng)
-        return null
-      }
-    },
-    setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
-      // type assignment is managed automatically by useRoutePlanner
-    },
-    toggleOffroad: planner.toggleOffroad,
-    updateControlPoint: planner.updateControlPoint,
-    insertControlPoint: planner.insertControlPoint,
-    removeControlPoint: planner.removeControlPoint,
-    highlightedType: highlight.effective,
-    isCalculating: planner.isCalculating,
-  // Perf (Wave 3, Fix 1): dependency list rewritten to concrete fields. Previously
-  // the memo depended on the whole `planner` object (new identity on EVERY
-  // setState in useRoutePlanner — for example routeStats updates), which constantly
-  // invalidated it and triggered useRouteEditor effects (5× setData on MapLibre).
-  // All planner.* callbacks are stable in useRoutePlanner via useCallback.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [
-    planner.waypoints,
-    planner.segments,
-    planner.isCalculating,
-    planner.addWaypoint,
-    planner.moveWaypoint,
-    planner.removeWaypoint,
-    planner.insertViaWaypoint,
-    planner.toggleOffroad,
-    planner.updateControlPoint,
-    planner.insertControlPoint,
-    planner.removeControlPoint,
-    highlight.effective,
-  ])
+      },
+      setWaypointType: (_id: string, _type: import('@/api/routes').RouteWaypoint['type']) => {
+        // type assignment is managed automatically by useRoutePlanner
+      },
+      toggleOffroad: planner.toggleOffroad,
+      updateControlPoint: planner.updateControlPoint,
+      insertControlPoint: planner.insertControlPoint,
+      removeControlPoint: planner.removeControlPoint,
+      highlightedType: highlight.effective,
+      isCalculating: planner.isCalculating,
+      // Perf (Wave 3, Fix 1): dependency list rewritten to concrete fields. Previously
+      // the memo depended on the whole `planner` object (new identity on EVERY
+      // setState in useRoutePlanner — for example routeStats updates), which constantly
+      // invalidated it and triggered useRouteEditor effects (5× setData on MapLibre).
+      // All planner.* callbacks are stable in useRoutePlanner via useCallback.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }),
+    [
+      planner.waypoints,
+      planner.segments,
+      planner.isCalculating,
+      planner.addWaypoint,
+      planner.moveWaypoint,
+      planner.removeWaypoint,
+      planner.insertViaWaypoint,
+      planner.toggleOffroad,
+      planner.updateControlPoint,
+      planner.insertControlPoint,
+      planner.removeControlPoint,
+      highlight.effective,
+    ],
+  )
 
   // Register MapLibre click handlers for route editing
   useRouteEditor(mapRef, routeEditorState, plannerActive, styleVersion)
@@ -870,24 +919,30 @@ export default function MapPage() {
       }
       if (!map.getLayer(LAYER_RANGE_HIGHLIGHT)) {
         const before = map.getLayer(LAYER_ROUTE_HIGHLIGHT) ? LAYER_ROUTE_HIGHLIGHT : undefined
-        map.addLayer({
-          id: LAYER_RANGE_HIGHLIGHT,
-          type: 'line',
-          source: SOURCE_RANGE_HIGHLIGHT,
-          paint: {
-            'line-color': ['match',
-              ['get', 'category'],
-              'forest',    HIGHLIGHT_COLORS.forest,
-              'protected', HIGHLIGHT_COLORS.protected,
-              '#f59e0b',
-            ],
-            'line-width': 8,
+        map.addLayer(
+          {
+            id: LAYER_RANGE_HIGHLIGHT,
+            type: 'line',
+            source: SOURCE_RANGE_HIGHLIGHT,
+            paint: {
+              'line-color': [
+                'match',
+                ['get', 'category'],
+                'forest',
+                HIGHLIGHT_COLORS.forest,
+                'protected',
+                HIGHLIGHT_COLORS.protected,
+                '#f59e0b',
+              ],
+              'line-width': 8,
+            },
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round',
+            },
           },
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-        }, before)
+          before,
+        )
       }
 
       // 2. VF K? layer (Invariant I9 — permanently active, not pin-dependent).
@@ -901,20 +956,23 @@ export default function MapPage() {
       }
       if (!map.getLayer(LAYER_VF_UNKNOWN)) {
         const before = map.getLayer(LAYER_SCALE_BASE) ? LAYER_SCALE_BASE : undefined
-        map.addLayer({
-          id: LAYER_VF_UNKNOWN,
-          type: 'line',
-          source: SOURCE_VF_UNKNOWN,
-          paint: {
-            'line-color': VF_UNKNOWN_COLOR,
-            'line-width': 6,
-            'line-dasharray': [2, 2],
+        map.addLayer(
+          {
+            id: LAYER_VF_UNKNOWN,
+            type: 'line',
+            source: SOURCE_VF_UNKNOWN,
+            paint: {
+              'line-color': VF_UNKNOWN_COLOR,
+              'line-width': 6,
+              'line-dasharray': [2, 2],
+            },
+            layout: {
+              'line-cap': 'butt',
+              'line-join': 'round',
+            },
           },
-          layout: {
-            'line-cap': 'butt',
-            'line-join': 'round',
-          },
-        }, before)
+          before,
+        )
       }
 
       // 3. Scale-Base (SAC/MTB/VF coloured segments when a scale-pin is active).
@@ -926,28 +984,62 @@ export default function MapPage() {
       }
       if (!map.getLayer(LAYER_SCALE_BASE)) {
         const before = map.getLayer(LAYER_RANGE_HIGHLIGHT) ? LAYER_RANGE_HIGHLIGHT : undefined
-        map.addLayer({
-          id: LAYER_SCALE_BASE,
-          type: 'line',
-          source: SOURCE_SCALE_BASE,
-          paint: {
-            'line-color': ['match',
-              ['get', 'level'],
-              'T1', SAC_COLORS.T1, 'T2', SAC_COLORS.T2, 'T3', SAC_COLORS.T3,
-              'T4', SAC_COLORS.T4, 'T5', SAC_COLORS.T5, 'T6', SAC_COLORS.T6,
-              'S0', MTB_COLORS.S0, 'S1', MTB_COLORS.S1, 'S2', MTB_COLORS.S2,
-              'S3', MTB_COLORS.S3, 'S4', MTB_COLORS.S4, 'S5', MTB_COLORS.S5,
-              'K1', VF_COLORS.K1, 'K2', VF_COLORS.K2, 'K3', VF_COLORS.K3,
-              'K4', VF_COLORS.K4, 'K5', VF_COLORS.K5, 'K6', VF_COLORS.K6,
-              '#71717a',
-            ],
-            'line-width': 6,
+        map.addLayer(
+          {
+            id: LAYER_SCALE_BASE,
+            type: 'line',
+            source: SOURCE_SCALE_BASE,
+            paint: {
+              'line-color': [
+                'match',
+                ['get', 'level'],
+                'T1',
+                SAC_COLORS.T1,
+                'T2',
+                SAC_COLORS.T2,
+                'T3',
+                SAC_COLORS.T3,
+                'T4',
+                SAC_COLORS.T4,
+                'T5',
+                SAC_COLORS.T5,
+                'T6',
+                SAC_COLORS.T6,
+                'S0',
+                MTB_COLORS.S0,
+                'S1',
+                MTB_COLORS.S1,
+                'S2',
+                MTB_COLORS.S2,
+                'S3',
+                MTB_COLORS.S3,
+                'S4',
+                MTB_COLORS.S4,
+                'S5',
+                MTB_COLORS.S5,
+                'K1',
+                VF_COLORS.K1,
+                'K2',
+                VF_COLORS.K2,
+                'K3',
+                VF_COLORS.K3,
+                'K4',
+                VF_COLORS.K4,
+                'K5',
+                VF_COLORS.K5,
+                'K6',
+                VF_COLORS.K6,
+                '#71717a',
+              ],
+              'line-width': 6,
+            },
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round',
+            },
           },
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-        }, before)
+          before,
+        )
       }
 
       // 4. Summit markers (symbol layer — hover on summit badge in stats row).
@@ -1035,7 +1127,9 @@ export default function MapPage() {
         if (map.getLayer(l.key)) {
           try {
             map.setPaintProperty(l.key, 'raster-opacity', opacityPercentToFloat(l.default_opacity ?? 100))
-          } catch { /* layer might be transient */ }
+          } catch {
+            /* layer might be transient */
+          }
         }
         return
       }
@@ -1069,15 +1163,15 @@ export default function MapPage() {
     }
 
     // System overlays: role='overlay', enabled=true, capability-passing.
-    const sysOverlays = systemOverlayLayers.filter((l) => l.enabled && l.source_kind === 'raster_tiles')
+    const sysOverlays = systemOverlayLayers.filter(l => l.enabled && l.source_kind === 'raster_tiles')
 
     // User-custom raster overlays only: role='overlay', source_kind='raster_tiles'.
     // vector_style user overlays are out of scope — MapLibre style-composition would be
     // needed and is not yet implemented. Base-role user layers are excluded here because
     // they switch the whole map style (handled in the base-style selector, not the diff stack).
     const userOverlays: MapLayer[] = (userLayersData ?? [])
-      .filter((ul) => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
-      .map((ul) => ({
+      .filter(ul => ul.enabled && ul.role === 'overlay' && ul.source_kind === 'raster_tiles')
+      .map(ul => ({
         id: ul.id,
         key: `user-overlay-${ul.id}`,
         role: 'overlay' as const,
@@ -1134,7 +1228,7 @@ export default function MapPage() {
       return planner.routeStats.coordinates
     }
     // Fallback: activeSuggestion.geojson (suggestion flow before routeStats is set)
-    return ((activeSuggestion?.geojson?.features?.[0]?.geometry?.coordinates) ?? []) as number[][]
+    return (activeSuggestion?.geojson?.features?.[0]?.geometry?.coordinates ?? []) as number[][]
   }, [planner.routeStats, activeSuggestion?.geojson])
 
   // ── Scale-Base source content (SAC/MTB/VF coloured ranges) ─────────────────
@@ -1150,14 +1244,17 @@ export default function MapPage() {
     const stats = planner.routeStats
     if (!stats) return []
     const ranges =
-      planner.scaleEffective === 'sac' ? stats.sac_ranges :
-      planner.scaleEffective === 'mtb' ? stats.mtb_ranges :
-      planner.scaleEffective === 'vf'  ? stats.vf_ranges :
-      undefined
+      planner.scaleEffective === 'sac'
+        ? stats.sac_ranges
+        : planner.scaleEffective === 'mtb'
+          ? stats.mtb_ranges
+          : planner.scaleEffective === 'vf'
+            ? stats.vf_ranges
+            : undefined
     if (!ranges) return []
     const features: GeoJSON.Feature[] = []
     for (const [level, levelRanges] of Object.entries(ranges)) {
-      for (const r of (levelRanges as CoordRange[])) {
+      for (const r of levelRanges as CoordRange[]) {
         const slice = parsedCoords.slice(r.from, Math.min(r.to, parsedCoords.length))
         if (slice.length >= 2) {
           features.push({
@@ -1178,12 +1275,16 @@ export default function MapPage() {
     const src = map.getSource(SOURCE_SCALE_BASE) as maplibregl.GeoJSONSource | undefined
     src?.setData({ type: 'FeatureCollection', features: scaleBaseFeatures })
     if (scaleBaseFeatures.length > 0) {
-      const routeLine   = 'route-planner-line'
+      const routeLine = 'route-planner-line'
       const routeCasing = 'route-planner-line-casing'
       const belowId = map.getLayer(LAYER_VF_UNKNOWN) ? LAYER_VF_UNKNOWN : LAYER_SCALE_BASE
       for (const id of [routeCasing, routeLine] as const) {
         if (map.getLayer(id)) {
-          try { map.moveLayer(id, belowId) } catch (_) { /* layer in transition */ }
+          try {
+            map.moveLayer(id, belowId)
+          } catch (_) {
+            /* layer in transition */
+          }
         }
       }
     }
@@ -1208,7 +1309,7 @@ export default function MapPage() {
       src.setData({ type: 'FeatureCollection', features: [] })
       return
     }
-    const features = unknown.map((r) => ({
+    const features = unknown.map(r => ({
       type: 'Feature' as const,
       properties: {},
       geometry: {
@@ -1240,7 +1341,11 @@ export default function MapPage() {
     // so summit points stay visible regardless of when useRouteEditor.addLayers ran.
     if (summits.length > 0 && map.getLayer(LAYER_SUMMIT_MARKERS)) {
       const before = map.getLayer(LAYER_ROUTE_HIGHLIGHT) ? LAYER_ROUTE_HIGHLIGHT : undefined
-      try { map.moveLayer(LAYER_SUMMIT_MARKERS, before) } catch { /* layer in transition */ }
+      try {
+        map.moveLayer(LAYER_SUMMIT_MARKERS, before)
+      } catch {
+        /* layer in transition */
+      }
     }
   }, [summitMarkersActive, planner.routeStats?.summits_passed, layersReady, styleVersion])
 
@@ -1255,8 +1360,14 @@ export default function MapPage() {
     if (!hk || hk.kind !== 'descriptor') return []
     let ranges: CoordRange[] | null = null
     let category: string | undefined
-    if (hk.descriptorKey === 'high_forest')    { ranges = planner.routeStats?.forest_ranges ?? null;    category = 'forest'    }
-    if (hk.descriptorKey === 'high_protected') { ranges = planner.routeStats?.protected_ranges ?? null; category = 'protected' }
+    if (hk.descriptorKey === 'high_forest') {
+      ranges = planner.routeStats?.forest_ranges ?? null
+      category = 'forest'
+    }
+    if (hk.descriptorKey === 'high_protected') {
+      ranges = planner.routeStats?.protected_ranges ?? null
+      category = 'protected'
+    }
     if (!ranges || !category) return []
     const features: GeoJSON.Feature[] = []
     for (const r of ranges) {
@@ -1289,16 +1400,22 @@ export default function MapPage() {
   } | null>(null)
 
   const coverageTilesAvailable = featureAvailable(caps, 'coverage_tiles')
-  const { coverageState, updateComposite, toggleLayer: toggleCoverageLayer } = useCoverageOverlays(
-    mapRef.current,
-    styleVersion,
-    coverageTilesAvailable,
-  )
+  const {
+    coverageState,
+    updateComposite,
+    toggleLayer: toggleCoverageLayer,
+  } = useCoverageOverlays(mapRef.current, styleVersion, coverageTilesAvailable)
 
   useEffect(() => {
     if (styleVersion === 0 || !coverageTilesAvailable) return
-    registerIds('coverage-nature',  ['coverage-landuse-layer', 'coverage-forest-layer', 'coverage-water-layer', 'coverage-river_proximity-layer', 'coverage-protected-layer'])
-    registerIds('coverage-noise',   ['coverage-noise-layer'])
+    registerIds('coverage-nature', [
+      'coverage-landuse-layer',
+      'coverage-forest-layer',
+      'coverage-water-layer',
+      'coverage-river_proximity-layer',
+      'coverage-protected-layer',
+    ])
+    registerIds('coverage-noise', ['coverage-noise-layer'])
     registerIds('coverage-traffic', ['coverage-urbanization-layer', 'coverage-traffic-layer'])
   }, [styleVersion, coverageTilesAvailable, registerIds])
 
@@ -1306,9 +1423,12 @@ export default function MapPage() {
   const locationSyncTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
   // Cleanup locationSyncTimers on unmount
-  useEffect(() => () => {
-    locationSyncTimersRef.current.forEach(t => clearTimeout(t))
-  }, [])
+  useEffect(
+    () => () => {
+      locationSyncTimersRef.current.forEach(t => clearTimeout(t))
+    },
+    [],
+  )
 
   // Load heatmap settings (teleport filter)
   const { data: heatmapSettings } = useQuery({
@@ -1324,15 +1444,25 @@ export default function MapPage() {
 
   // Load all markers for visible maps
   const { data: allMarkers = [] } = useQuery({
-    queryKey: ['all-custom-map-markers', customMaps.filter(m => m.is_visible).map(m => m.id).join(',')],
+    queryKey: [
+      'all-custom-map-markers',
+      customMaps
+        .filter(m => m.is_visible)
+        .map(m => m.id)
+        .join(','),
+    ],
     queryFn: async () => {
       const results = await Promise.all(
-        customMaps.filter(m => m.is_visible).map(m =>
-          listCustomMapMarkers(m.id).then(markers => markers.map(mk => ({
-            ...mk,
-            mapColor: m.color,
-          })))
-        )
+        customMaps
+          .filter(m => m.is_visible)
+          .map(m =>
+            listCustomMapMarkers(m.id).then(markers =>
+              markers.map(mk => ({
+                ...mk,
+                mapColor: m.color,
+              })),
+            ),
+          ),
       )
       return results.flat()
     },
@@ -1403,8 +1533,8 @@ export default function MapPage() {
       const queryKey = ['user-map-layers', userMapLayersUserId] as const
       void queryClient.cancelQueries({ queryKey })
       const optimisticPrev = queryClient.getQueryData<UserMapLayer[]>(queryKey)
-      queryClient.setQueryData<UserMapLayer[]>(queryKey, (old) =>
-        (old ?? []).map((l) => (l.id === id ? { ...l, ...patch } : l)),
+      queryClient.setQueryData<UserMapLayer[]>(queryKey, old =>
+        (old ?? []).map(l => (l.id === id ? { ...l, ...patch } : l)),
       )
       userLayerMutations.update.mutate({ id, body: patch, optimisticPrev })
     },
@@ -1419,9 +1549,8 @@ export default function MapPage() {
   // which the controlled slider then visibly snaps to.
   const handleLiveOpacityFromPicker = useCallback(
     (id: number, opacity: number) => {
-      queryClient.setQueryData<UserMapLayer[]>(
-        ['user-map-layers', userMapLayersUserId],
-        (old) => (old ?? []).map((l) => (l.id === id ? { ...l, default_opacity: opacity } : l)),
+      queryClient.setQueryData<UserMapLayer[]>(['user-map-layers', userMapLayersUserId], old =>
+        (old ?? []).map(l => (l.id === id ? { ...l, default_opacity: opacity } : l)),
       )
     },
     [queryClient, userMapLayersUserId],
@@ -1466,10 +1595,7 @@ export default function MapPage() {
     queryFn: fetchTags,
     enabled: true,
   })
-  const locationTags = useMemo(
-    () => allTags.filter(t => t.lat != null && t.lng != null),
-    [allTags]
-  )
+  const locationTags = useMemo(() => allTags.filter(t => t.lat != null && t.lng != null), [allTags])
   locationTagsRef.current = locationTags
 
   // Derive selected tag from fresh query data to avoid stale state
@@ -1477,32 +1603,28 @@ export default function MapPage() {
     ? (locationTags.find(t => t.id === selectedLocationTagId) ?? null)
     : null
   const coverImageBlobUrl = useAuthImage(
-    selectedLocationTag?.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined
+    selectedLocationTag?.cover_file_id ? `/api/v1/tags/${selectedLocationTag.id}/cover` : undefined,
   )
 
   const updateTagLocationMutation = useMutation({
-    mutationFn: ({ id, lat, lng }: { id: string; lat: number; lng: number }) =>
-      updateTag(id, { lat, lng }),
-    onSuccess: (updatedTag) => {
+    mutationFn: ({ id, lat, lng }: { id: string; lat: number; lng: number }) => updateTag(id, { lat, lng }),
+    onSuccess: updatedTag => {
       // Optimistic update already done on dragend; sync with server response
-      queryClient.setQueryData<Tag[]>(['tags'], (prev) =>
-        prev ? prev.map(t => t.id === updatedTag.id ? updatedTag : t) : prev
+      queryClient.setQueryData<Tag[]>(['tags'], prev =>
+        prev ? prev.map(t => (t.id === updatedTag.id ? updatedTag : t)) : prev,
       )
     },
   })
 
   const mergeTagMutation = useMutation({
-    mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) =>
-      mergeTags(targetId, sourceId),
+    mutationFn: ({ targetId, sourceId }: { targetId: string; sourceId: string }) => mergeTags(targetId, sourceId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tags'] })
       setTagMergeDialog(null)
     },
   })
 
-  const teleportThresholdM = heatmapSettings?.teleport_filter_map
-    ? (heatmapSettings.teleport_threshold_m ?? 2000)
-    : 0
+  const teleportThresholdM = heatmapSettings?.teleport_filter_map ? (heatmapSettings.teleport_threshold_m ?? 2000) : 0
 
   const samplingIntervalM = heatmapSettings?.sampling_interval_m ?? 20
 
@@ -1516,8 +1638,12 @@ export default function MapPage() {
   const prevBaseStyleRef = useRef<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
   // Save camera state before setStyle() → persistent style.load handler restores it.
   const pendingCameraRestoreRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
-  useEffect(() => { filtersRef.current = filters }, [filters])
-  useEffect(() => { globalSportColorsRef.current = globalSportColors }, [globalSportColors])
+  useEffect(() => {
+    filtersRef.current = filters
+  }, [filters])
+  useEffect(() => {
+    globalSportColorsRef.current = globalSportColors
+  }, [globalSportColors])
   useEffect(() => {
     viewModeRef.current = viewMode
     const stored = loadViewport()
@@ -1526,14 +1652,23 @@ export default function MapPage() {
     }
   }, [viewMode])
   const currentUserIdRef = useRef(currentUserId)
-  useEffect(() => { currentUserIdRef.current = currentUserId }, [currentUserId])
-  useEffect(() => { teleportRef.current = teleportThresholdM }, [teleportThresholdM])
-  useEffect(() => { samplingRef.current = samplingIntervalM }, [samplingIntervalM])
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId
+  }, [currentUserId])
+  useEffect(() => {
+    teleportRef.current = teleportThresholdM
+  }, [teleportThresholdM])
+  useEffect(() => {
+    samplingRef.current = samplingIntervalM
+  }, [samplingIntervalM])
 
   const initialMapStyle = useMemo(
-    () => selectedBaseLayer
-      ? (buildLayerStyle(selectedBaseLayer, (caps ?? {}) as import('@/lib/mapStyles').Capabilities) as import('maplibre-gl').StyleSpecification | string)
-      : ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
+    () =>
+      selectedBaseLayer
+        ? (buildLayerStyle(selectedBaseLayer, (caps ?? {}) as import('@/lib/mapStyles').Capabilities) as
+            | import('maplibre-gl').StyleSpecification
+            | string)
+        : ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
     // Initial style is consumed only by RoutePlannerMap's mount effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -1555,12 +1690,15 @@ export default function MapPage() {
     setStyleVersion(v => v + 1)
   }, [])
 
-  const getViewportSnapshot = useCallback(() => ({
-    center: savedViewport ? savedViewport.center : [10.45, 51.16] as [number, number],
-    zoom: savedViewport ? savedViewport.zoom : 6,
-    viewMode: viewModeRef.current,
-    baseStyle: prevBaseStyleRef.current,
-  }), [savedViewport])
+  const getViewportSnapshot = useCallback(
+    () => ({
+      center: savedViewport ? savedViewport.center : ([10.45, 51.16] as [number, number]),
+      zoom: savedViewport ? savedViewport.zoom : 6,
+      viewMode: viewModeRef.current,
+      baseStyle: prevBaseStyleRef.current,
+    }),
+    [savedViewport],
+  )
 
   useEffect(() => {
     let rafId = 0
@@ -1607,7 +1745,9 @@ export default function MapPage() {
     const mapCaps = (caps ?? {}) as import('@/lib/mapStyles').Capabilities
     try {
       map.setStyle(buildLayerStyle(selectedBaseLayer, mapCaps) as import('maplibre-gl').StyleSpecification | string)
-    } catch { /* capability mismatch during cold start — ignore, user can switch manually */ }
+    } catch {
+      /* capability mismatch during cold start — ignore, user can switch manually */
+    }
   }, [baseLayers]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Switch map style ───────────────────────────────────────────────────────
@@ -1661,12 +1801,40 @@ export default function MapPage() {
       removeOverlayLayers(map)
       removeTerraIncognitaLayers(map)
       if (filters.sportTypes === null || filters.sportTypes.size > 0) {
-        addOverlayLayers(map, filters, viewMode, teleportThresholdM, samplingIntervalM, currentUserId, globalSportColors, highlightedActivityIdRef.current)
+        addOverlayLayers(
+          map,
+          filters,
+          viewMode,
+          teleportThresholdM,
+          samplingIntervalM,
+          currentUserId,
+          globalSportColors,
+          highlightedActivityIdRef.current,
+        )
       }
     }
     reconcileMapLayerOrder(map, applyOrderRef.current)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.sportTypes, filters.dateFrom, filters.dateTo, filters.opacity, filters.colorConfig, filters.heatmapColor, filters.tagFilters, filters.gearFilters, filters.countryCodes, filters.isElectric, filters.isCommute, viewMode, heatmapSettings, teleportThresholdM, samplingIntervalM, styleVersion, currentUserId, globalSportColors])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    filters.sportTypes,
+    filters.dateFrom,
+    filters.dateTo,
+    filters.opacity,
+    filters.colorConfig,
+    filters.heatmapColor,
+    filters.tagFilters,
+    filters.gearFilters,
+    filters.countryCodes,
+    filters.isElectric,
+    filters.isCommute,
+    viewMode,
+    heatmapSettings,
+    teleportThresholdM,
+    samplingIntervalM,
+    styleVersion,
+    currentUserId,
+    globalSportColors,
+  ])
 
   // ── Reactive highlight & dimming for Track Inspector ─────────────────────
   useEffect(() => {
@@ -1690,7 +1858,15 @@ export default function MapPage() {
       map.setFilter('heatmap-track-highlight-line', filterExpr)
       map.setPaintProperty('heatmap-track-highlight-line', 'line-color', lineColor)
     }
-  }, [highlightedActivityId, viewMode, filters.opacity, filters.colorConfig, globalSportColors, heatmapSettings, styleVersion])
+  }, [
+    highlightedActivityId,
+    viewMode,
+    filters.opacity,
+    filters.colorConfig,
+    globalSportColors,
+    heatmapSettings,
+    styleVersion,
+  ])
 
   const closeTrackInspector = useCallback(() => {
     trackInspectorReqIdRef.current += 1
@@ -1698,68 +1874,79 @@ export default function MapPage() {
     setHighlightedActivityId(null)
   }, [])
 
-  const loadTrackPreviewsPage = useCallback(async (ids: string[], offset: number, reqId: number) => {
-    try {
-      const resp = await fetchTrackPreviews(ids, { limit: 50, offset })
-      if (trackInspectorReqIdRef.current !== reqId) return
+  const loadTrackPreviewsPage = useCallback(
+    async (ids: string[], offset: number, reqId: number) => {
+      try {
+        const resp = await fetchTrackPreviews(ids, { limit: 50, offset })
+        if (trackInspectorReqIdRef.current !== reqId) return
 
-      if (offset === 0) {
-        if (resp.total === 0 || resp.items.length === 0) {
-          closeTrackInspector()
-          return
-        }
-        if (resp.total === 1 && resp.items.length === 1) {
-          setHighlightedActivityId(resp.items[0].id)
-        }
-        const nextOffset = resp.items.length
-        setTrackInspector(prev => prev ? {
-          ...prev,
-          items: resp.items,
-          total: resp.total,
-          nextOffset,
-          hasMore: nextOffset > 0 && nextOffset < resp.total,
-          loading: false,
-          loadingMore: false,
-          error: null,
-        } : null)
-      } else {
-        setTrackInspector(prev => {
-          if (!prev) return null
-          const seen = new Set(prev.items.map(it => it.id))
-          const merged = [...prev.items, ...resp.items.filter(it => !seen.has(it.id))]
-          const nextOffset = offset + resp.items.length
-          return {
-            ...prev,
-            items: merged,
-            total: resp.total,
-            nextOffset,
-            hasMore: resp.items.length > 0 && nextOffset < resp.total,
-            loading: false,
-            loadingMore: false,
-            error: null,
+        if (offset === 0) {
+          if (resp.total === 0 || resp.items.length === 0) {
+            closeTrackInspector()
+            return
           }
-        })
+          if (resp.total === 1 && resp.items.length === 1) {
+            setHighlightedActivityId(resp.items[0].id)
+          }
+          const nextOffset = resp.items.length
+          setTrackInspector(prev =>
+            prev
+              ? {
+                  ...prev,
+                  items: resp.items,
+                  total: resp.total,
+                  nextOffset,
+                  hasMore: nextOffset > 0 && nextOffset < resp.total,
+                  loading: false,
+                  loadingMore: false,
+                  error: null,
+                }
+              : null,
+          )
+        } else {
+          setTrackInspector(prev => {
+            if (!prev) return null
+            const seen = new Set(prev.items.map(it => it.id))
+            const merged = [...prev.items, ...resp.items.filter(it => !seen.has(it.id))]
+            const nextOffset = offset + resp.items.length
+            return {
+              ...prev,
+              items: merged,
+              total: resp.total,
+              nextOffset,
+              hasMore: resp.items.length > 0 && nextOffset < resp.total,
+              loading: false,
+              loadingMore: false,
+              error: null,
+            }
+          })
+        }
+      } catch (err) {
+        if (trackInspectorReqIdRef.current !== reqId) return
+        if (offset === 0) {
+          setHighlightedActivityId(null)
+        }
+        const message = err instanceof Error ? err.message : 'Failed to load activities'
+        setTrackInspector(prev =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                loadingMore: false,
+                error: message,
+              }
+            : null,
+        )
       }
-    } catch (err) {
-      if (trackInspectorReqIdRef.current !== reqId) return
-      if (offset === 0) {
-        setHighlightedActivityId(null)
-      }
-      const message = err instanceof Error ? err.message : 'Failed to load activities'
-      setTrackInspector(prev => prev ? {
-        ...prev,
-        loading: false,
-        loadingMore: false,
-        error: message,
-      } : null)
-    }
-  }, [closeTrackInspector])
+    },
+    [closeTrackInspector],
+  )
 
   const handleTrackInspectorLoadMore = useCallback(() => {
     const current = trackInspectorRef.current
     if (!current || current.loadingMore || !current.hasMore) return
     const reqId = ++trackInspectorReqIdRef.current
-    setTrackInspector(prev => prev ? { ...prev, loadingMore: true, error: null } : null)
+    setTrackInspector(prev => (prev ? { ...prev, loadingMore: true, error: null } : null))
     void loadTrackPreviewsPage(current.activityIds, current.nextOffset, reqId)
   }, [loadTrackPreviewsPage])
 
@@ -1767,7 +1954,7 @@ export default function MapPage() {
     const current = trackInspectorRef.current
     if (!current) return
     const reqId = ++trackInspectorReqIdRef.current
-    setTrackInspector(prev => prev ? { ...prev, loading: true, error: null } : null)
+    setTrackInspector(prev => (prev ? { ...prev, loading: true, error: null } : null))
     void loadTrackPreviewsPage(current.activityIds, 0, reqId)
   }, [loadTrackPreviewsPage])
 
@@ -1777,11 +1964,17 @@ export default function MapPage() {
     const rect = map.getContainer().getBoundingClientRect()
     const maxPad = Math.max(0, Math.floor(Math.min(rect.width, rect.height) * 0.25))
     const padding = Math.min(80, maxPad)
-    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], {
-      padding,
-      maxZoom: 16,
-      duration: 600,
-    })
+    map.fitBounds(
+      [
+        [bbox[0], bbox[1]],
+        [bbox[2], bbox[3]],
+      ],
+      {
+        padding,
+        maxZoom: 16,
+        duration: 600,
+      },
+    )
   }, [])
 
   // ── Track Inspector click, drag-guard & rAF hover cursor (Tracks mode) ────
@@ -1860,7 +2053,10 @@ export default function MapPage() {
       hoverRafId = requestAnimationFrame(() => {
         hoverRafId = 0
         const existingPriority = getExistingPriorityLayers()
-        if (existingPriority.length > 0 && map.queryRenderedFeatures([pt.x, pt.y], { layers: existingPriority }).length > 0) {
+        if (
+          existingPriority.length > 0 &&
+          map.queryRenderedFeatures([pt.x, pt.y], { layers: existingPriority }).length > 0
+        ) {
           // Yield cursor ownership to the priority layer without resetting its cursor style.
           trackCursorActiveRef.current = false
           return
@@ -1870,7 +2066,10 @@ export default function MapPage() {
           return
         }
         const hitFeatures = map.queryRenderedFeatures(
-          [[pt.x - 5, pt.y - 5], [pt.x + 5, pt.y + 5]],
+          [
+            [pt.x - 5, pt.y - 5],
+            [pt.x + 5, pt.y + 5],
+          ],
           { layers: ['heatmap-lines'] },
         )
         if (hasInspectableTrackFeature(hitFeatures)) {
@@ -1900,7 +2099,10 @@ export default function MapPage() {
       if (!map.getLayer('heatmap-lines')) return
 
       const features = map.queryRenderedFeatures(
-        [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]],
+        [
+          [e.point.x - 6, e.point.y - 6],
+          [e.point.x + 6, e.point.y + 6],
+        ],
         { layers: ['heatmap-lines'] },
       )
       const { ids, truncated } = extractUniqueHitActivityIds(features, 500)
@@ -2115,7 +2317,9 @@ export default function MapPage() {
           queryClient.invalidateQueries({ queryKey: ['all-custom-map-markers'] })
           queryClient.invalidateQueries({ queryKey: ['custom-map-markers', d.mapId] })
         })
-        .catch(() => { /* silent */ })
+        .catch(() => {
+          /* silent */
+        })
     }
 
     map.on('mousedown', 'custom-markers-circles', onMouseDown)
@@ -2154,7 +2358,7 @@ export default function MapPage() {
       openPromptModal({
         title: t('map.markerPrompt.title'),
         placeholder: t('map.markerPrompt.placeholder'),
-        onConfirm: async (name) => {
+        onConfirm: async name => {
           if (name.trim()) {
             createMarkerMutation.mutate({ mapID: addMarkerModeMapID, lat, lng, name })
           }
@@ -2199,21 +2403,23 @@ export default function MapPage() {
       `
       const img = document.createElement('img')
       img.style.cssText = 'width: 100%; height: 100%; object-fit: cover;'
-      apiDownload(photo.thumb_url).then(({ blob }) => {
-        const blobUrl = URL.createObjectURL(blob)
-        img.src = blobUrl
-        img.addEventListener('load', () => URL.revokeObjectURL(blobUrl), { once: true })
-      }).catch(() => { /* thumbnail load failed — marker shows background color */ })
+      apiDownload(photo.thumb_url)
+        .then(({ blob }) => {
+          const blobUrl = URL.createObjectURL(blob)
+          img.src = blobUrl
+          img.addEventListener('load', () => URL.revokeObjectURL(blobUrl), { once: true })
+        })
+        .catch(() => {
+          /* thumbnail load failed — marker shows background color */
+        })
       el.appendChild(img)
 
-      el.addEventListener('click', (e) => {
+      el.addEventListener('click', e => {
         e.stopPropagation()
         setSelectedPhoto(photo)
       })
 
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([photo.lng, photo.lat])
-        .addTo(map)
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([photo.lng, photo.lat]).addTo(map)
 
       photoMarkersRef.current.push(marker)
     })
@@ -2288,7 +2494,7 @@ export default function MapPage() {
       inner.appendChild(tail)
       el.appendChild(inner)
 
-      el.addEventListener('click', (e) => {
+      el.addEventListener('click', e => {
         e.stopPropagation()
         setSelectedLocationTagId(tag.id)
       })
@@ -2316,8 +2522,8 @@ export default function MapPage() {
           setTagMergeDialog({ draggedTag: tag, nearbyTag: nearby, marker, originalLngLat })
         } else {
           // Normal position update
-          queryClient.setQueryData<Tag[]>(['tags'], (prev) =>
-            prev ? prev.map(t => t.id === tag.id ? { ...t, lat, lng } : t) : prev
+          queryClient.setQueryData<Tag[]>(['tags'], prev =>
+            prev ? prev.map(t => (t.id === tag.id ? { ...t, lat, lng } : t)) : prev,
           )
           updateTagLocationMutation.mutate({ id: tag.id, lat, lng })
           // Debounced sync (3s): transfer location_lat/location_lng to linked activities
@@ -2333,24 +2539,30 @@ export default function MapPage() {
 
       // Drop activities directly on the marker (marker sits in the DOM above the canvas,
       // so the canvas drop handler is not reached when the cursor is exactly on the pin).
-      el.addEventListener('dragover', (e) => {
+      el.addEventListener('dragover', e => {
         if (!e.dataTransfer?.types.includes('application/skadia-activities')) return
         e.preventDefault()
         e.stopPropagation()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
         // Cancel debounce timer (prevents flicker when the cursor moves between canvas and marker)
-        if (snapClearTimerRef.current) { clearTimeout(snapClearTimerRef.current); snapClearTimerRef.current = null }
+        if (snapClearTimerRef.current) {
+          clearTimeout(snapClearTimerRef.current)
+          snapClearTimerRef.current = null
+        }
         if (!snapMarkerRef.current || snapMarkerRef.current.el !== el) {
           if (snapMarkerRef.current) {
             const prev = snapMarkerRef.current.el.firstElementChild as HTMLElement | null
-            if (prev) { prev.style.scale = ''; prev.style.transition = '' }
+            if (prev) {
+              prev.style.scale = ''
+              prev.style.transition = ''
+            }
           }
           inner.style.transition = 'scale 0.15s ease'
           inner.style.scale = '1.35'
           snapMarkerRef.current = { marker, el }
         }
       })
-      el.addEventListener('dragleave', (_e) => {
+      el.addEventListener('dragleave', _e => {
         // Only clear with debounce — canvas-dragover may follow immediately.
         if (snapClearTimerRef.current) clearTimeout(snapClearTimerRef.current)
         snapClearTimerRef.current = setTimeout(() => {
@@ -2362,7 +2574,7 @@ export default function MapPage() {
           snapClearTimerRef.current = null
         }, 120)
       })
-      el.addEventListener('drop', async (e) => {
+      el.addEventListener('drop', async e => {
         e.preventDefault()
         e.stopPropagation()
         inner.style.scale = ''
@@ -2370,7 +2582,11 @@ export default function MapPage() {
         const raw = e.dataTransfer?.getData('application/skadia-activities')
         if (!raw) return
         let activityIDs: string[]
-        try { activityIDs = JSON.parse(raw) } catch { return }
+        try {
+          activityIDs = JSON.parse(raw)
+        } catch {
+          return
+        }
         try {
           await assignActivitiesToTag(tag.id, activityIDs)
           queryClient.invalidateQueries({ queryKey: ['activities'] })
@@ -2385,8 +2601,13 @@ export default function MapPage() {
         // Pulse
         inner.style.transition = 'scale 0.15s ease'
         inner.style.scale = '1.5'
-        setTimeout(() => { inner.style.scale = '1.0' }, 150)
-        setTimeout(() => { inner.style.transition = ''; inner.style.scale = '' }, 400)
+        setTimeout(() => {
+          inner.style.scale = '1.0'
+        }, 150)
+        setTimeout(() => {
+          inner.style.transition = ''
+          inner.style.scale = ''
+        }, 400)
       })
 
       locationTagMarkersRef.current.push(marker)
@@ -2401,7 +2622,7 @@ export default function MapPage() {
   // ── Drop location: name dialog + direct creation ─────────────────────────
   const [dropNameInput, setDropNameInput] = useState('')
   const [dropColorInput, setDropColorInput] = useState('#f97316')
-  const isDropMode = !!(newLocationPick?.dropLngLat)
+  const isDropMode = !!newLocationPick?.dropLngLat
 
   async function handleDropConfirm() {
     if (!newLocationPick?.dropLngLat || !dropNameInput.trim()) return
@@ -2416,22 +2637,24 @@ export default function MapPage() {
       })
       if (newLocationPick.activityIDs.length > 0) {
         await Promise.all(
-          newLocationPick.activityIDs.map(async (actId) => {
+          newLocationPick.activityIDs.map(async actId => {
             try {
               const act = await fetchActivity(actId)
               const currentTags = act.tags ?? []
               if (!currentTags.includes(newTag.name)) {
                 await updateActivity(actId, { tags: [...currentTags, newTag.name] })
               }
-            } catch { /* ignore per-activity errors */ }
-          })
+            } catch {
+              /* ignore per-activity errors */
+            }
+          }),
         )
       }
       queryClient.invalidateQueries({ queryKey: ['tags'] })
       queryClient.invalidateQueries({ queryKey: ['activities'] })
       queryClient.invalidateQueries({ queryKey: ['unlocated-activities'] })
       syncTagLocation(newTag.id).catch(() => {})
-      setSelectedLocationTagId(newTag.id)  // auto-open popup
+      setSelectedLocationTagId(newTag.id) // auto-open popup
     } catch (err) {
       console.error('Failed to create location tag from drop:', err)
     }
@@ -2468,15 +2691,17 @@ export default function MapPage() {
         // Tag all selected activities
         if (newLocationPick.activityIDs.length > 0) {
           await Promise.all(
-            newLocationPick.activityIDs.map(async (actId) => {
+            newLocationPick.activityIDs.map(async actId => {
               try {
                 const act = await fetchActivity(actId)
                 const currentTags = act.tags ?? []
                 if (!currentTags.includes(newTag.name)) {
                   await updateActivity(actId, { tags: [...currentTags, newTag.name] })
                 }
-              } catch { /* ignore per-activity errors */ }
-            })
+              } catch {
+                /* ignore per-activity errors */
+              }
+            }),
           )
         }
 
@@ -2509,10 +2734,16 @@ export default function MapPage() {
     const canvas = map.getCanvas()
 
     function clearSnapNow() {
-      if (snapClearTimerRef.current) { clearTimeout(snapClearTimerRef.current); snapClearTimerRef.current = null }
+      if (snapClearTimerRef.current) {
+        clearTimeout(snapClearTimerRef.current)
+        snapClearTimerRef.current = null
+      }
       if (snapMarkerRef.current) {
         const innerEl = snapMarkerRef.current.el.firstElementChild as HTMLElement | null
-        if (innerEl) { innerEl.style.scale = ''; innerEl.style.transition = '' }
+        if (innerEl) {
+          innerEl.style.scale = ''
+          innerEl.style.transition = ''
+        }
         snapMarkerRef.current = null
       }
     }
@@ -2523,16 +2754,25 @@ export default function MapPage() {
     }
 
     function applySnap(markerEntry: maplibregl.Marker, markerEl: HTMLElement) {
-      if (snapClearTimerRef.current) { clearTimeout(snapClearTimerRef.current); snapClearTimerRef.current = null }
+      if (snapClearTimerRef.current) {
+        clearTimeout(snapClearTimerRef.current)
+        snapClearTimerRef.current = null
+      }
       // Clear old snap if different marker
       if (snapMarkerRef.current && snapMarkerRef.current.el !== markerEl) {
         const prevInner = snapMarkerRef.current.el.firstElementChild as HTMLElement | null
-        if (prevInner) { prevInner.style.scale = ''; prevInner.style.transition = '' }
+        if (prevInner) {
+          prevInner.style.scale = ''
+          prevInner.style.transition = ''
+        }
         snapMarkerRef.current = null
       }
       if (!snapMarkerRef.current) {
         const innerEl = markerEl.firstElementChild as HTMLElement | null
-        if (innerEl) { innerEl.style.transition = 'scale 0.15s ease'; innerEl.style.scale = '1.35' }
+        if (innerEl) {
+          innerEl.style.transition = 'scale 0.15s ease'
+          innerEl.style.scale = '1.35'
+        }
         snapMarkerRef.current = { marker: markerEntry, el: markerEl }
       }
     }
@@ -2551,7 +2791,10 @@ export default function MapPage() {
         if (!tag?.lat || !tag?.lng) continue
         const px = map.project([tag.lng, tag.lat])
         const d = Math.hypot(px.x - cursorX, px.y - cursorY)
-        if (d < SNAP_PX && d < nearestDist) { nearest = m; nearestDist = d }
+        if (d < SNAP_PX && d < nearestDist) {
+          nearest = m
+          nearestDist = d
+        }
       }
       return nearest
     }
@@ -2584,7 +2827,11 @@ export default function MapPage() {
       const raw = e.dataTransfer?.getData('application/skadia-activities')
       if (!raw) return
       let activityIDs: string[]
-      try { activityIDs = JSON.parse(raw) } catch { return }
+      try {
+        activityIDs = JSON.parse(raw)
+      } catch {
+        return
+      }
       const rect = canvas.getBoundingClientRect()
       const cursorX = e.clientX - rect.left
       const cursorY = e.clientY - rect.top
@@ -2610,15 +2857,25 @@ export default function MapPage() {
         if (innerEl) {
           innerEl.style.transition = 'scale 0.15s ease'
           innerEl.style.scale = '1.5'
-          setTimeout(() => { innerEl.style.scale = '1.0' }, 150)
-          setTimeout(() => { innerEl.style.transition = ''; innerEl.style.scale = '' }, 400)
+          setTimeout(() => {
+            innerEl.style.scale = '1.0'
+          }, 150)
+          setTimeout(() => {
+            innerEl.style.transition = ''
+            innerEl.style.scale = ''
+          }, 400)
         }
       } else {
         // No nearby pin → create a new location
         const lngLat = mapRef.current?.unproject([cursorX, cursorY])
         if (!lngLat) return
         setShowIndoorAssign(false)
-        setNewLocationPick({ name: '', color: '#f97316', activityIDs, dropLngLat: { lng: lngLat.lng, lat: lngLat.lat } })
+        setNewLocationPick({
+          name: '',
+          color: '#f97316',
+          activityIDs,
+          dropLngLat: { lng: lngLat.lng, lat: lngLat.lat },
+        })
       }
     }
 
@@ -2696,12 +2953,18 @@ export default function MapPage() {
       paint: {
         'circle-radius': 7,
         'circle-color': [
-          'match', ['get', 'sport_group'],
-          'bike', SEGMENT_COLORS.bike,
-          'foot', SEGMENT_COLORS.foot,
-          'swim', SEGMENT_COLORS.swim,
-          'ski', SEGMENT_COLORS.ski,
-          'paddle', SEGMENT_COLORS.paddle,
+          'match',
+          ['get', 'sport_group'],
+          'bike',
+          SEGMENT_COLORS.bike,
+          'foot',
+          SEGMENT_COLORS.foot,
+          'swim',
+          SEGMENT_COLORS.swim,
+          'ski',
+          SEGMENT_COLORS.ski,
+          'paddle',
+          SEGMENT_COLORS.paddle,
           SEGMENT_COLORS.generic,
         ] as maplibregl.ExpressionSpecification,
         'circle-stroke-width': 2,
@@ -2779,7 +3042,7 @@ export default function MapPage() {
     })
     segmentPopupRef.current = popup
 
-    map.on('mouseenter', 'segments-lines', (e) => {
+    map.on('mouseenter', 'segments-lines', e => {
       map.getCanvas().style.cursor = 'pointer'
       if (e.features?.[0]) {
         const coords = (e.features[0].geometry as GeoJSON.Point).coordinates.slice() as [number, number]
@@ -2814,7 +3077,10 @@ export default function MapPage() {
 
   const handleFilterChange = useCallback((next: MapFilterState) => {
     setFilters(next)
-    localStorage.setItem('skadia-sport-colors', JSON.stringify({ ...next.colorConfig, heatmapColor: next.heatmapColor }))
+    localStorage.setItem(
+      'skadia-sport-colors',
+      JSON.stringify({ ...next.colorConfig, heatmapColor: next.heatmapColor }),
+    )
   }, [])
 
   // Load activities for the selected location tag popup
@@ -2827,10 +3093,18 @@ export default function MapPage() {
     let cancelled = false
     setTagActivitiesLoading(true)
     fetchTagActivities(selectedLocationTagId)
-      .then(acts => { if (!cancelled) setTagActivities(acts) })
-      .catch(() => { if (!cancelled) setTagActivities([]) })
-      .finally(() => { if (!cancelled) setTagActivitiesLoading(false) })
-    return () => { cancelled = true }
+      .then(acts => {
+        if (!cancelled) setTagActivities(acts)
+      })
+      .catch(() => {
+        if (!cancelled) setTagActivities([])
+      })
+      .finally(() => {
+        if (!cancelled) setTagActivitiesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [selectedLocationTagId, tagActivitiesVersion])
 
   // Location tag popup: gallery state + photo loading
@@ -2844,16 +3118,17 @@ export default function MapPage() {
       setTagPhotos([])
       return
     }
-    Promise.all(tagActivities.map(act =>
-      import('@/api/activityPhotos').then(m => m.listActivityPhotos(act.id)).catch(() => [])
-    )).then(results => setTagPhotos(results.flat()))
+    Promise.all(
+      tagActivities.map(act => import('@/api/activityPhotos').then(m => m.listActivityPhotos(act.id)).catch(() => [])),
+    ).then(results => setTagPhotos(results.flat()))
   }, [selectedLocationTagId, tagActivities])
 
   // ── Summit layer ─────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const martinBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
+    const martinBase =
+      (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
     const summitTileUrl = currentUserId
       ? `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
       : `${martinBase}/summits/{z}/{x}/{y}`
@@ -2881,7 +3156,12 @@ export default function MapPage() {
           'source-layer': 'summits',
           minzoom: 10,
           layout: {
-            'icon-image': ['case', ['get', 'visited'], 'summit-visited', 'summit-unvisited'] as maplibregl.ExpressionSpecification,
+            'icon-image': [
+              'case',
+              ['get', 'visited'],
+              'summit-visited',
+              'summit-unvisited',
+            ] as maplibregl.ExpressionSpecification,
             'icon-size': 0.8,
             'icon-allow-overlap': false,
             'text-field': ['get', 'name'] as maplibregl.ExpressionSpecification,
@@ -2896,14 +3176,13 @@ export default function MapPage() {
             'text-halo-color': 'white',
             'text-halo-width': 1,
           },
-          filter: overlayState.summitsOnlyVisited
-            ? ['==', ['get', 'visited'], true]
-            : ['literal', true],
+          filter: overlayState.summitsOnlyVisited ? ['==', ['get', 'visited'], true] : ['literal', true],
         })
       } else {
-        map.setFilter('summits-layer', overlayState.summitsOnlyVisited
-          ? ['==', ['get', 'visited'], true]
-          : ['literal', true])
+        map.setFilter(
+          'summits-layer',
+          overlayState.summitsOnlyVisited ? ['==', ['get', 'visited'], true] : ['literal', true],
+        )
       }
       // Wave 3, Fix 5: bring route layers back to the top.
       enforceRouteLayersOnTop(map)
@@ -2912,11 +3191,19 @@ export default function MapPage() {
     if (overlayState.showSummits) {
       if (!map.hasImage('summit-visited')) {
         let loaded = 0
-        const onLoad = () => { if (++loaded === 2) addSummitsLayer() }
+        const onLoad = () => {
+          if (++loaded === 2) addSummitsLayer()
+        }
         const img1 = new Image(24, 24)
         const img2 = new Image(24, 24)
-        img1.onload = () => { if (!map.hasImage('summit-visited')) map.addImage('summit-visited', img1); onLoad() }
-        img2.onload = () => { if (!map.hasImage('summit-unvisited')) map.addImage('summit-unvisited', img2); onLoad() }
+        img1.onload = () => {
+          if (!map.hasImage('summit-visited')) map.addImage('summit-visited', img1)
+          onLoad()
+        }
+        img2.onload = () => {
+          if (!map.hasImage('summit-unvisited')) map.addImage('summit-unvisited', img2)
+          onLoad()
+        }
         img1.onerror = onLoad
         img2.onerror = onLoad
         img1.src = SUMMIT_ICON_VISITED
@@ -2934,7 +3221,8 @@ export default function MapPage() {
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const martinBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
+    const martinBase =
+      (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
 
     if (overlayState.showWaters) {
       if (!map.getSource('waters-source')) {
@@ -2967,12 +3255,12 @@ export default function MapPage() {
     }
   }, [overlayState.showWaters, styleVersion]) // eslint-disable-line react-hooks/exhaustive-deps
 
-
   // ── Forest layer ─────────────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const martinBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
+    const martinBase =
+      (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
     const forestTileUrl = currentUserId
       ? `${martinBase}/forests/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}`
       : `${martinBase}/forests/{z}/{x}/{y}`
@@ -3021,7 +3309,7 @@ export default function MapPage() {
 
     if (overlayState.showVisitedPois && visitedPoisGeoJSON) {
       if (map.getSource('visited-pois-source')) {
-        (map.getSource('visited-pois-source') as maplibregl.GeoJSONSource).setData(visitedPoisGeoJSON)
+        ;(map.getSource('visited-pois-source') as maplibregl.GeoJSONSource).setData(visitedPoisGeoJSON)
       } else {
         map.addSource('visited-pois-source', { type: 'geojson', data: visitedPoisGeoJSON })
       }
@@ -3050,7 +3338,8 @@ export default function MapPage() {
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const martinBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
+    const martinBase =
+      (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? `${window.location.origin}/api/v1/tiles`
 
     if (overlayState.showAmenities) {
       const poisTileUrl = `${martinBase}/pois_mvt/{z}/{x}/{y}`
@@ -3108,12 +3397,10 @@ export default function MapPage() {
   const routeSuggestionAvailable = featureAvailable(planner.capabilities, 'route_suggestion')
 
   // System overlay layers from the catalog (raster or vector_style, enabled).
-  const sysOverlaysForPicker = systemOverlayLayers.filter((l) => l.enabled && l.is_system)
+  const sysOverlaysForPicker = systemOverlayLayers.filter(l => l.enabled && l.is_system)
   // User raster overlays only — vector_style overlays are out of scope for overlay use.
   const userOverlaysForPicker = useMemo(
-    () => (userLayersData ?? []).filter(
-      (ul) => ul.role === 'overlay' && ul.source_kind === 'raster_tiles',
-    ),
+    () => (userLayersData ?? []).filter(ul => ul.role === 'overlay' && ul.source_kind === 'raster_tiles'),
     [userLayersData],
   )
 
@@ -3136,1088 +3423,1278 @@ export default function MapPage() {
   return (
     <div className="fixed inset-0 z-40 flex flex-col" style={{ top: '3.5rem' }}>
       <div className="flex flex-row flex-1 min-h-0 relative overflow-hidden">
-
         {/* ── Planner panel (left, absolute overlay with tab) ────────────── */}
         {plannerAvailable && (
-          <div className={`absolute left-0 top-0 bottom-0 z-10 w-72 flex flex-row-reverse transition-transform duration-200 ease-in-out ${plannerActive && plannerPanelOpen ? 'translate-x-0' : '-translate-x-[calc(100%-1.25rem)]'}`}>
+          <div
+            className={`absolute left-0 top-0 bottom-0 z-10 w-72 flex flex-row-reverse transition-transform duration-200 ease-in-out ${plannerActive && plannerPanelOpen ? 'translate-x-0' : '-translate-x-[calc(100%-1.25rem)]'}`}
+          >
             {/* Tab (right side of the panel, always visible while routing is available) */}
             <button
               onClick={() => {
                 if (plannerActive) {
                   const next = !plannerPanelOpen
                   setPlannerPanelOpen(next)
-                  try { localStorage.setItem('skadia-planner-panel-visible', String(next)) } catch { /* ignore */ }
+                  try {
+                    localStorage.setItem('skadia-planner-panel-visible', String(next))
+                  } catch {
+                    /* ignore */
+                  }
                 } else {
                   setPlannerActive(true)
                   setPlannerPanelOpen(true)
-                  try { localStorage.setItem('skadia-planner-panel-visible', 'true') } catch { /* ignore */ }
+                  try {
+                    localStorage.setItem('skadia-planner-panel-visible', 'true')
+                  } catch {
+                    /* ignore */
+                  }
                 }
               }}
               className="w-5 flex-shrink-0 flex flex-col items-center justify-center gap-1.5 bg-neutral-50 dark:bg-neutral-800 border-r border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors overflow-hidden"
               title={plannerActive && plannerPanelOpen ? t('map.hideRoutePlanner') : t('map.showRoutePlanner')}
             >
-              <svg className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${plannerActive && plannerPanelOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clipRule="evenodd" />
+              <svg
+                className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${plannerActive && plannerPanelOpen ? 'rotate-180' : ''}`}
+                viewBox="0 0 20 20"
+                fill="currentColor"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                  clipRule="evenodd"
+                />
               </svg>
-              <span className="text-[10px] text-neutral-300 select-none leading-none" style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>
+              <span
+                className="text-[10px] text-neutral-300 select-none leading-none"
+                style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+              >
                 {plannerActive && plannerPanelOpen ? t('map.hideRoutePlanner') : t('map.showRoutePlanner')}
               </span>
             </button>
             {/* Panel content only while the planner is active. */}
-            {plannerActive && <div className="flex-1 border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-y-auto">
-              <RoutePlannerPanel
-                waypoints={planner.waypoints}
-                segments={planner.segments}
-                profileConfig={planner.profile.status === 'ready' ? planner.profile.config : null}
-                showHeatmap={viewMode === 'heatmap'}
-                routingEngine={planner.routingEngine}
-                brouterProfile={planner.brouterProfile}
-                badRouterAvailable={badRouterAvailable}
-                routeSuggestionAvailable={routeSuggestionAvailable}
-                onRoutingEngineChange={planner.setRoutingEngine}
-                onBrouterProfileChange={planner.setBrouterProfile}
-                totalDistanceM={planner.totals.distance_m}
-                totalElevationGain={planner.totals.elevation_gain}
-                totalElevationLoss={planner.totals.elevation_loss}
-                estimatedTimeMin={undefined}
-                onProfileChange={(cfg) => {
-                  if (planner.profile.status === 'ready') void planner.profile.setAndRecalculate(cfg)
-                }}
-                onRemoveWaypoint={planner.removeWaypoint}
-                onReorderWaypoints={planner.reorderWaypoints}
-                onRecalculateAll={() => {
-                  if (planner.profile.status === 'ready') void planner.profile.recalculate()
-                }}
-                onToggleSegmentMode={(waypointId) => {
-                  const seg = planner.segments.find(s => s.from_waypoint === waypointId)
-                  if (seg) planner.toggleOffroad({ from: seg.from_waypoint, to: seg.to_waypoint })
-                }}
-                onToggleHeatmap={(enabled) => {
-                  const map = mapRef.current
-                  if (!map) return
-                  removeOverlayLayers(map)
-                  removeTerraIncognitaLayers(map)
-                  if (enabled) {
-                    if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
+            {plannerActive && (
+              <div className="flex-1 border-r border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-y-auto">
+                <RoutePlannerPanel
+                  waypoints={planner.waypoints}
+                  segments={planner.segments}
+                  profileConfig={planner.profile.status === 'ready' ? planner.profile.config : null}
+                  showHeatmap={viewMode === 'heatmap'}
+                  routingEngine={planner.routingEngine}
+                  brouterProfile={planner.brouterProfile}
+                  badRouterAvailable={badRouterAvailable}
+                  routeSuggestionAvailable={routeSuggestionAvailable}
+                  onRoutingEngineChange={planner.setRoutingEngine}
+                  onBrouterProfileChange={planner.setBrouterProfile}
+                  totalDistanceM={planner.totals.distance_m}
+                  totalElevationGain={planner.totals.elevation_gain}
+                  totalElevationLoss={planner.totals.elevation_loss}
+                  estimatedTimeMin={undefined}
+                  onProfileChange={cfg => {
+                    if (planner.profile.status === 'ready') void planner.profile.setAndRecalculate(cfg)
+                  }}
+                  onRemoveWaypoint={planner.removeWaypoint}
+                  onReorderWaypoints={planner.reorderWaypoints}
+                  onRecalculateAll={() => {
+                    if (planner.profile.status === 'ready') void planner.profile.recalculate()
+                  }}
+                  onToggleSegmentMode={waypointId => {
+                    const seg = planner.segments.find(s => s.from_waypoint === waypointId)
+                    if (seg) planner.toggleOffroad({ from: seg.from_waypoint, to: seg.to_waypoint })
+                  }}
+                  onToggleHeatmap={enabled => {
+                    const map = mapRef.current
+                    if (!map) return
+                    removeOverlayLayers(map)
+                    removeTerraIncognitaLayers(map)
+                    if (enabled) {
+                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
+                        addOverlayLayers(
+                          map,
+                          filtersRef.current,
+                          'heatmap',
+                          teleportRef.current,
+                          samplingRef.current,
+                          currentUserIdRef.current,
+                          globalSportColorsRef.current,
+                          highlightedActivityIdRef.current,
+                        )
+                      }
+                      reconcileMapLayerOrder(map, applyOrderRef.current)
+                      setViewMode('heatmap')
+                    } else {
+                      setViewMode('off')
                     }
-                    reconcileMapLayerOrder(map, applyOrderRef.current)
-                    setViewMode('heatmap')
-                  } else {
-                    setViewMode('off')
-                  }
-                }}
-                onClearRoute={planner.clear}
-                onSave={() => {
-                  if (planner.editingRouteId) {
-                    // Loaded route: always silent-PATCH, never open dialog (would create duplicate).
-                    // If profileConfig isn't ready, saveRoute() shows an error toast itself.
-                    if (planner.profile.status === 'ready') {
-                      planner.profile.saveRoute()
+                  }}
+                  onClearRoute={planner.clear}
+                  onSave={() => {
+                    if (planner.editingRouteId) {
+                      // Loaded route: always silent-PATCH, never open dialog (would create duplicate).
+                      // If profileConfig isn't ready, saveRoute() shows an error toast itself.
+                      if (planner.profile.status === 'ready') {
+                        planner.profile.saveRoute()
+                      }
+                    } else {
+                      setShowSaveDialog(true)
                     }
-                  } else {
-                    setShowSaveDialog(true)
-                  }
-                }}
-                onSuggest={() => {
-                  if (routeSuggestionAvailable) setShowSuggestionDialog(true)
-                }}
-                onClose={handlePlannerClose}
-                calculationError={planner.calculationError}
-                onClearError={planner.clearError}
-                editingRouteId={planner.editingRouteId}
-                editingRouteVersion={planner.editingRouteVersion}
-                isSaving={planner.profile.status === 'ready' && planner.profile.isSaving}
-                lazyFillPendingSave={planner.lazyFillPendingSave}
-              />
-            </div>}
+                  }}
+                  onSuggest={() => {
+                    if (routeSuggestionAvailable) setShowSuggestionDialog(true)
+                  }}
+                  onClose={handlePlannerClose}
+                  calculationError={planner.calculationError}
+                  onClearError={planner.clearError}
+                  editingRouteId={planner.editingRouteId}
+                  editingRouteVersion={planner.editingRouteVersion}
+                  isSaving={planner.profile.status === 'ready' && planner.profile.isSaving}
+                  lazyFillPendingSave={planner.lazyFillPendingSave}
+                />
+              </div>
+            )}
           </div>
         )}
 
         {/* ── Middle column: map + bottom bar ────────────────────────────── */}
-        <div className="flex flex-col flex-1 min-h-0 min-w-0" style={{ paddingLeft: plannerAvailable ? (plannerActive && plannerPanelOpen ? '18rem' : '1.25rem') : '0', paddingRight: filterPanelVisible ? '16rem' : '1.25rem' }}>
+        <div
+          className="flex flex-col flex-1 min-h-0 min-w-0"
+          style={{
+            paddingLeft: plannerAvailable ? (plannerActive && plannerPanelOpen ? '18rem' : '1.25rem') : '0',
+            paddingRight: filterPanelVisible ? '16rem' : '1.25rem',
+          }}
+        >
+          {/* ── Map area ───────────────────────────────────────────────────── */}
+          <div ref={mapRelativeRef} className="relative flex-1 min-h-0 overflow-hidden">
+            <RoutePlannerMap
+              ref={routePlannerMapRef}
+              className="w-full h-full"
+              initialStyle={initialMapStyle}
+              initialCenter={savedViewport ? savedViewport.center : [10.45, 51.16]}
+              initialZoom={savedViewport ? savedViewport.zoom : 6}
+              onMapReady={map => {
+                mapRef.current = map
+              }}
+              onMapDispose={() => {
+                mapRef.current = null
+              }}
+              onStyleLoad={handleMapStyleLoad}
+              onTilesLoadingChange={setIsMapTilesLoading}
+              fullRouteCoords={plannerCombinedCoords}
+              getViewportSnapshot={getViewportSnapshot}
+            />
 
-        {/* ── Map area ───────────────────────────────────────────────────── */}
-        <div ref={mapRelativeRef} className="relative flex-1 min-h-0 overflow-hidden">
-        <RoutePlannerMap
-          ref={routePlannerMapRef}
-          className="w-full h-full"
-          initialStyle={initialMapStyle}
-          initialCenter={savedViewport ? savedViewport.center : [10.45, 51.16]}
-          initialZoom={savedViewport ? savedViewport.zoom : 6}
-          onMapReady={(map) => { mapRef.current = map }}
-          onMapDispose={() => { mapRef.current = null }}
-          onStyleLoad={handleMapStyleLoad}
-          onTilesLoadingChange={setIsMapTilesLoading}
-          fullRouteCoords={plannerCombinedCoords}
-          getViewportSnapshot={getViewportSnapshot}
-        />
-
-        {/* Scale legend: appears on hover OR click on a scale badge
+            {/* Scale legend: appears on hover OR click on a scale badge
             (scaleEffective = scalePin ?? scaleHover). Explains the 6 rainbow
             colors of the map overlay; badge dots use the 3-color DAV
             convention (see ScaleBadge.tsx). */}
-        <ScaleLegend
-          kind={planner.scaleEffective}
-          hasUnknownVf={(planner.routeStats?.vf_unknown_ranges?.length ?? 0) > 0}
-        />
-
-        {/* Base style selector: full row when wide, dropdown when narrow */}
-        {/* max-w + overflow-x-auto: prevents clipping in the parent overflow-hidden map container */}
-        <div
-          ref={baseStylesFullRowRef}
-          aria-hidden={baseStylesCollapsed || undefined}
-          className={`absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
-        >
-          {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
-          <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
-            <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {/* Active (capability-passing) base layers — includes user-owned base layers */}
-            {baseLayers.map((layer) => {
-              const layerLabel = displayMapLayerName(layer, t)
-              return (
-              <button
-                key={layer.key}
-                onClick={() => setBaseStyle(layer.key)}
-                aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
-                className={`flex-shrink-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  baseStyle === layer.key
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {!layer.is_system && (
-                  /* User-layer indicator: small person silhouette (Lucide User outline) */
-                  <svg
-                    className="w-3 h-3 flex-shrink-0 opacity-70"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <circle cx="12" cy="8" r="4" />
-                    <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                  </svg>
-                )}
-                {layerLabel}
-              </button>
-              )
-            })}
-            {/* Capability-missing base layers: shown grayed-out so users know they exist */}
-            {disabledLayers.filter((d) => d.layer.role === 'base').map(({ layer, missingCapability }) => (
-              <button
-                key={layer.key}
-                disabled
-                title={t('map.requiresCapability', { capability: missingCapability })}
-                className="flex-shrink-0 px-2.5 py-1 text-xs font-medium opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
-              >
-                {displayMapLayerName(layer, t)}
-              </button>
-            ))}
-            </div>
-          </div>
-          {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward */}
-          <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-r-lg flex-shrink-0">
-            <LayerPanel
-              open={layerPanelOpen}
-              onOpenChange={setLayerPanelOpen}
-              overlayState={overlayState}
-              onOverlayChange={updateOverlay}
-              coverageState={coverageState}
-              onCoverageUpdate={updateComposite}
-              onCoverageToggleLayer={toggleCoverageLayer}
-              systemOverlays={sysOverlaysForPicker}
-              systemOverlayEnabled={sysOverlayEnabled}
-              systemOverlayOpacity={sysOverlayOpacity}
-              onToggleSystemOverlay={handleToggleSystemOverlay}
-              onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
-              userOverlays={userOverlaysForPicker}
-              onPatchUserLayer={handlePatchUserLayerFromPicker}
-              onLiveOpacityPreview={handleLiveOpacityFromPicker}
-              layerEntries={layerEntries}
-              onMoveTo={moveLayerTo}
-              onChangeZone={changeLayerZone}
+            <ScaleLegend
+              kind={planner.scaleEffective}
+              hasUnknownVf={(planner.routeStats?.vf_unknown_ranges?.length ?? 0) > 0}
             />
-          </div>
-        </div>
-        {baseStylesCollapsed && (
-          <div className="absolute bottom-4 left-4 z-10 flex items-end gap-1">
-            {layerMenuOpen && (
-              <div
-                className="fixed inset-0 z-[9]"
-                onClick={() => setLayerMenuOpen(false)}
-              />
-            )}
-            <div className="relative">
-              <button
-                onClick={() => setLayerMenuOpen(o => !o)}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
-              >
-                {selectedBaseLayer ? displayMapLayerName(selectedBaseLayer, t) : baseStyle}
-                <svg className={`w-3 h-3 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
-                  <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-                </svg>
-              </button>
-              {layerMenuOpen && (
-                <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg overflow-hidden min-w-[6rem] z-10">
+
+            {/* Base style selector: full row when wide, dropdown when narrow */}
+            {/* max-w + overflow-x-auto: prevents clipping in the parent overflow-hidden map container */}
+            <div
+              ref={baseStylesFullRowRef}
+              aria-hidden={baseStylesCollapsed || undefined}
+              className={`absolute bottom-4 left-4 z-10 max-w-[calc(100%-2rem)] flex items-stretch shadow-md ${baseStylesCollapsed ? 'invisible pointer-events-none' : ''}`}
+            >
+              {/* Scrollable base-layer area — overflow-hidden kept here so LayerPanel can overflow upward */}
+              <div className="rounded-l-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm flex-shrink min-w-0">
+                <div className="flex overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {/* Active (capability-passing) base layers — includes user-owned base layers */}
-                  {baseLayers.map((layer) => {
+                  {baseLayers.map(layer => {
                     const layerLabel = displayMapLayerName(layer, t)
                     return (
-                    <button
-                      key={layer.key}
-                      onClick={() => {
-                        setBaseStyle(layer.key)
-                        setLayerMenuOpen(false)
-                      }}
-                      aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
-                      className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-left transition-colors cursor-pointer ${
-                        baseStyle === layer.key
-                          ? 'bg-accent-DEFAULT text-white'
-                          : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                      }`}
-                    >
-                      {!layer.is_system && (
-                        <svg
-                          className="w-3 h-3 flex-shrink-0 opacity-70"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <circle cx="12" cy="8" r="4" />
-                          <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
-                        </svg>
-                      )}
-                      {layerLabel}
-                    </button>
+                      <button
+                        key={layer.key}
+                        onClick={() => setBaseStyle(layer.key)}
+                        aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
+                        className={`flex-shrink-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                          baseStyle === layer.key
+                            ? 'bg-accent-DEFAULT text-white'
+                            : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                        }`}
+                      >
+                        {!layer.is_system && (
+                          /* User-layer indicator: small person silhouette (Lucide User outline) */
+                          <svg
+                            className="w-3 h-3 flex-shrink-0 opacity-70"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <circle cx="12" cy="8" r="4" />
+                            <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
+                          </svg>
+                        )}
+                        {layerLabel}
+                      </button>
                     )
                   })}
-                  {/* Capability-missing base layers: grayed-out with tooltip */}
-                  {disabledLayers.filter((d) => d.layer.role === 'base').map(({ layer, missingCapability }) => (
-                    <button
-                      key={layer.key}
-                      disabled
-                      title={t('map.requiresCapability', { capability: missingCapability })}
-                      className="px-3 py-1.5 text-xs font-medium text-left opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
+                  {/* Capability-missing base layers: shown grayed-out so users know they exist */}
+                  {disabledLayers
+                    .filter(d => d.layer.role === 'base')
+                    .map(({ layer, missingCapability }) => (
+                      <button
+                        key={layer.key}
+                        disabled
+                        title={t('map.requiresCapability', { capability: missingCapability })}
+                        className="flex-shrink-0 px-2.5 py-1 text-xs font-medium opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
+                      >
+                        {displayMapLayerName(layer, t)}
+                      </button>
+                    ))}
+                </div>
+              </div>
+              {/* LayerPanel — sibling outside overflow-hidden so its dropdown can overflow upward */}
+              <div className="border border-l-0 border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm rounded-r-lg flex-shrink-0">
+                <LayerPanel
+                  open={layerPanelOpen}
+                  onOpenChange={setLayerPanelOpen}
+                  overlayState={overlayState}
+                  onOverlayChange={updateOverlay}
+                  coverageState={coverageState}
+                  onCoverageUpdate={updateComposite}
+                  onCoverageToggleLayer={toggleCoverageLayer}
+                  systemOverlays={sysOverlaysForPicker}
+                  systemOverlayEnabled={sysOverlayEnabled}
+                  systemOverlayOpacity={sysOverlayOpacity}
+                  onToggleSystemOverlay={handleToggleSystemOverlay}
+                  onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
+                  userOverlays={userOverlaysForPicker}
+                  onPatchUserLayer={handlePatchUserLayerFromPicker}
+                  onLiveOpacityPreview={handleLiveOpacityFromPicker}
+                  layerEntries={layerEntries}
+                  onMoveTo={moveLayerTo}
+                  onChangeZone={changeLayerZone}
+                />
+              </div>
+            </div>
+            {baseStylesCollapsed && (
+              <div className="absolute bottom-4 left-4 z-10 flex items-end gap-1">
+                {layerMenuOpen && <div className="fixed inset-0 z-[9]" onClick={() => setLayerMenuOpen(false)} />}
+                <div className="relative">
+                  <button
+                    onClick={() => setLayerMenuOpen(o => !o)}
+                    className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+                  >
+                    {selectedBaseLayer ? displayMapLayerName(selectedBaseLayer, t) : baseStyle}
+                    <svg
+                      className={`w-3 h-3 transition-transform ${layerMenuOpen ? 'rotate-180' : ''}`}
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
                     >
-                      {displayMapLayerName(layer, t)}
-                    </button>
-                  ))}
+                      <path
+                        fillRule="evenodd"
+                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  </button>
+                  {layerMenuOpen && (
+                    <div className="absolute bottom-full mb-1 left-0 flex flex-col rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg overflow-hidden min-w-[6rem] z-10">
+                      {/* Active (capability-passing) base layers — includes user-owned base layers */}
+                      {baseLayers.map(layer => {
+                        const layerLabel = displayMapLayerName(layer, t)
+                        return (
+                          <button
+                            key={layer.key}
+                            onClick={() => {
+                              setBaseStyle(layer.key)
+                              setLayerMenuOpen(false)
+                            }}
+                            aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
+                            className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-left transition-colors cursor-pointer ${
+                              baseStyle === layer.key
+                                ? 'bg-accent-DEFAULT text-white'
+                                : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                            }`}
+                          >
+                            {!layer.is_system && (
+                              <svg
+                                className="w-3 h-3 flex-shrink-0 opacity-70"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <circle cx="12" cy="8" r="4" />
+                                <path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" />
+                              </svg>
+                            )}
+                            {layerLabel}
+                          </button>
+                        )
+                      })}
+                      {/* Capability-missing base layers: grayed-out with tooltip */}
+                      {disabledLayers
+                        .filter(d => d.layer.role === 'base')
+                        .map(({ layer, missingCapability }) => (
+                          <button
+                            key={layer.key}
+                            disabled
+                            title={t('map.requiresCapability', { capability: missingCapability })}
+                            className="px-3 py-1.5 text-xs font-medium text-left opacity-40 cursor-not-allowed text-neutral-600 dark:text-neutral-300"
+                          >
+                            {displayMapLayerName(layer, t)}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+                <LayerPanel
+                  panelAlign="left"
+                  buttonRounded
+                  open={layerPanelOpen}
+                  onOpenChange={setLayerPanelOpen}
+                  overlayState={overlayState}
+                  onOverlayChange={updateOverlay}
+                  coverageState={coverageState}
+                  onCoverageUpdate={updateComposite}
+                  onCoverageToggleLayer={toggleCoverageLayer}
+                  systemOverlays={sysOverlaysForPicker}
+                  systemOverlayEnabled={sysOverlayEnabled}
+                  systemOverlayOpacity={sysOverlayOpacity}
+                  onToggleSystemOverlay={handleToggleSystemOverlay}
+                  onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
+                  userOverlays={userOverlaysForPicker}
+                  onPatchUserLayer={handlePatchUserLayerFromPicker}
+                  onLiveOpacityPreview={handleLiveOpacityFromPicker}
+                  layerEntries={layerEntries}
+                  onMoveTo={moveLayerTo}
+                  onChangeZone={changeLayerZone}
+                />
+              </div>
+            )}
+
+            {/* ── View mode + badges — bottom center ────────────────────────── */}
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5">
+              {/* Loading indicator */}
+              {(isMapTilesLoading || (viewMode === 'terra_incognita' && terraIncognitaFetching)) && (
+                <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md pointer-events-none">
+                  <div className="w-3 h-3 rounded-full border-2 border-neutral-300 dark:border-neutral-600 border-t-orange-500 animate-spin flex-shrink-0" />
+                  <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                    {viewMode === 'tracks' && t('map.loading.tracks')}
+                    {viewMode === 'heatmap' && t('map.loading.heatmap')}
+                    {viewMode === 'terra_incognita' && t('map.loading.terraIncognita')}
+                    <span className="inline-flex gap-px ml-0.5">
+                      <span className="animate-[bounce_1.2s_ease-in-out_0s_infinite]">.</span>
+                      <span className="animate-[bounce_1.2s_ease-in-out_0.2s_infinite]">.</span>
+                      <span className="animate-[bounce_1.2s_ease-in-out_0.4s_infinite]">.</span>
+                    </span>
+                  </span>
                 </div>
               )}
-            </div>
-            <LayerPanel
-              panelAlign="left"
-              buttonRounded
-              open={layerPanelOpen}
-              onOpenChange={setLayerPanelOpen}
-              overlayState={overlayState}
-              onOverlayChange={updateOverlay}
-              coverageState={coverageState}
-              onCoverageUpdate={updateComposite}
-              onCoverageToggleLayer={toggleCoverageLayer}
-              systemOverlays={sysOverlaysForPicker}
-              systemOverlayEnabled={sysOverlayEnabled}
-              systemOverlayOpacity={sysOverlayOpacity}
-              onToggleSystemOverlay={handleToggleSystemOverlay}
-              onSetSystemOverlayOpacity={handleSetSystemOverlayOpacity}
-              userOverlays={userOverlaysForPicker}
-              onPatchUserLayer={handlePatchUserLayerFromPicker}
-              onLiveOpacityPreview={handleLiveOpacityFromPicker}
-              layerEntries={layerEntries}
-              onMoveTo={moveLayerTo}
-              onChangeZone={changeLayerZone}
-            />
-          </div>
-        )}
 
-        {/* ── View mode + badges — bottom center ────────────────────────── */}
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5">
+              {/* Terra Incognita area badge */}
+              {viewMode === 'terra_incognita' &&
+                terraIncognitaData &&
+                !isMapTilesLoading &&
+                !terraIncognitaFetching && (
+                  <div className="flex justify-center px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md">
+                    <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+                      {t('map.terraIncognitaDiscovered', { area: terraIncognitaData.area_km2.toFixed(1) })}
+                    </span>
+                  </div>
+                )}
 
-          {/* Loading indicator */}
-          {(isMapTilesLoading || (viewMode === 'terra_incognita' && terraIncognitaFetching)) && (
-            <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md pointer-events-none">
-              <div className="w-3 h-3 rounded-full border-2 border-neutral-300 dark:border-neutral-600 border-t-orange-500 animate-spin flex-shrink-0" />
-              <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
-                {viewMode === 'tracks' && t('map.loading.tracks')}
-                {viewMode === 'heatmap' && t('map.loading.heatmap')}
-                {viewMode === 'terra_incognita' && t('map.loading.terraIncognita')}
-                <span className="inline-flex gap-px ml-0.5">
-                  <span className="animate-[bounce_1.2s_ease-in-out_0s_infinite]">.</span>
-                  <span className="animate-[bounce_1.2s_ease-in-out_0.2s_infinite]">.</span>
-                  <span className="animate-[bounce_1.2s_ease-in-out_0.4s_infinite]">.</span>
-                </span>
-              </span>
-            </div>
-          )}
-
-          {/* Terra Incognita area badge */}
-          {viewMode === 'terra_incognita' && terraIncognitaData && !isMapTilesLoading && !terraIncognitaFetching && (
-            <div className="flex justify-center px-3 py-1.5 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm border border-neutral-300 dark:border-neutral-600 shadow-md">
-              <span className="text-xs font-medium text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
-                {t('map.terraIncognitaDiscovered', { area: terraIncognitaData.area_km2.toFixed(1) })}
-              </span>
-            </div>
-          )}
-
-          {/* View mode group */}
-          <div ref={viewModeGroupRef} className="flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md">
-              <button
-                onClick={() => {
-                  const map = mapRef.current
-                  if (map) {
-                    removeOverlayLayers(map)
-                    removeTerraIncognitaLayers(map)
-                  }
-                  setViewMode('off')
-                }}
-                className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  viewMode === 'off'
-                    ? 'bg-neutral-500 text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
+              {/* View mode group */}
+              <div
+                ref={viewModeGroupRef}
+                className="flex rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md"
               >
-                {t('map.viewModes.off')}
-              </button>
-              <button
-                onClick={() => {
-                  if (viewMode === 'tracks') return
-                  const map = mapRef.current
-                  if (map) {
-                    removeOverlayLayers(map)
-                    removeTerraIncognitaLayers(map)
-                    if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'tracks', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
-                    }
-                    reconcileMapLayerOrder(map, applyOrderRef.current)
-                  }
-                  setViewMode('tracks')
-                }}
-                className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  viewMode === 'tracks'
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.viewModes.tracks')}
-              </button>
-              <button
-                onClick={() => {
-                  const map = mapRef.current
-                  if (map) {
-                    removeOverlayLayers(map)
-                    removeTerraIncognitaLayers(map)
-                    if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
-                      addOverlayLayers(map, filtersRef.current, 'heatmap', teleportRef.current, samplingRef.current, currentUserIdRef.current, globalSportColorsRef.current, highlightedActivityIdRef.current)
-                    }
-                    reconcileMapLayerOrder(map, applyOrderRef.current)
-                  }
-                  setViewMode('heatmap')
-                }}
-                className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  viewMode === 'heatmap'
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.viewModes.heatmap')}
-              </button>
-              <button
-                onClick={() => {
-                  const map = mapRef.current
-                  if (map) {
-                    removeOverlayLayers(map)
-                    removeTerraIncognitaLayers(map)
-                    const rings = terraIncognitaRef.current?.rings ?? []
-                    if (rings.length) addTerraIncognitaLayers(map, rings)
-                  }
-                  setViewMode('terra_incognita')
-                }}
-                className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                  viewMode === 'terra_incognita'
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                {t('map.viewModes.terraIncognitaShort')}
-              </button>
-          </div>
-        </div>
-
-        {/* Geocoding search — centered, drops below buttons on narrow widths */}
-        <div ref={searchRef} className={`absolute ${topOverlap ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[9]`}>
-          <GeoSearch mapRef={mapRef} embedded />
-        </div>
-
-        {/* Toggle buttons — top-right, above search (z-10 > z-[9]) */}
-        <div ref={topButtonsRef} className="absolute top-3 right-4 z-10 flex gap-1.5 flex-wrap justify-end">
-          {/* Route Planner toggle button */}
-          <button
-            onClick={() => {
-              if (!plannerAvailable) {
-                addToast({ type: 'info', title: t('map.plannerUnavailableTitle'), message: t('map.plannerUnavailableMessage') })
-                return
-              }
-              if (plannerActive) {
-                const next = !plannerPanelOpen
-                setPlannerPanelOpen(next)
-                try { localStorage.setItem('skadia-planner-panel-visible', String(next)) } catch { /* ignore */ }
-              } else {
-                setPlannerActive(true)
-                setPlannerPanelOpen(true)
-                try { localStorage.setItem('skadia-planner-panel-visible', 'true') } catch { /* ignore */ }
-              }
-            }}
-            title={plannerAvailable ? t('map.routePlanner') : t('map.plannerUnavailableTooltip')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors ${
-              !plannerAvailable
-                ? 'opacity-50 cursor-not-allowed bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600'
-                : plannerActive && plannerPanelOpen
-                  ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT cursor-pointer'
-                  : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer'
-            }`}
-          >
-            {/* Route icon (arrow path) */}
-            <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M12.207 2.232a.75.75 0 00.025 1.06l4.146 3.958H6.375a5.375 5.375 0 000 10.75H9.75a.75.75 0 000-1.5H6.375a3.875 3.875 0 010-7.75h10.003l-4.146 3.957a.75.75 0 001.036 1.085l5.5-5.25a.75.75 0 000-1.085l-5.5-5.25a.75.75 0 00-1.061.025z" clipRule="evenodd" />
-            </svg>
-            {t('map.planner')}
-          </button>
-          <button
-            onClick={() => setShowIndoorAssign(!showIndoorAssign)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-              showIndoorAssign
-                ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-            }`}
-          >
-            {t('map.assignment')}
-          </button>
-          <button
-            onClick={() => setShowSegments(!showSegments)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-              showSegments
-                ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-            }`}
-          >
-            {t('map.segments')}
-          </button>
-          <button
-            onClick={() => setShowPhotos(!showPhotos)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-              showPhotos
-                ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-            }`}
-          >
-            {t('map.images')}
-          </button>
-          <button
-            onClick={() => setShowCustomMaps(!showCustomMaps)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
-              showCustomMaps
-                ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
-                : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-            }`}
-          >
-            {t('map.customMaps.title')}
-          </button>
-          </div>
-
-        {/* Segments overlay — segment lines as a map layer */}
-        <SegmentsOverlay
-          map={mapRef.current}
-          enabled={overlayState.showSegmentsOverlay}
-          filters={segmentFilters}
-          colorConfig={segmentColors}
-          styleVersion={styleVersion}
-        />
-
-        {/* Custom Maps Panel */}
-        {showCustomMaps && (
-          <CustomMapsPanel
-            onAddMarkerMode={setAddMarkerModeMapID}
-            addMarkerModeMapID={addMarkerModeMapID}
-            onClose={() => setShowCustomMaps(false)}
-          />
-        )}
-
-        {/* Indoor Assign Panel */}
-        {showIndoorAssign && (
-          <IndoorAssignPanel
-            locationTags={locationTags}
-            onClose={() => setShowIndoorAssign(false)}
-            onPickLocation={(name, color, activityIDs) => {
-              setNewLocationPick({ name, color, activityIDs })
-              setShowIndoorAssign(false)
-            }}
-            onAssigned={() => {
-              queryClient.invalidateQueries({ queryKey: ['activities'] })
-              queryClient.invalidateQueries({ queryKey: ['tags'] })
-            }}
-          />
-        )}
-
-        {/* Route Suggestion Dialog */}
-        {showSuggestionDialog && routeSuggestionAvailable && (() => {
-          const map = mapRef.current
-          const center = map ? map.getCenter() : { lat: 47.5, lng: 11.0 }
-          const firstWaypoint = planner.waypoints[0]
-          // Prefer user-placed start waypoint over map center. latlng is [lat, lng],
-          // but the API / dialog expect [lng, lat].
-          const start: [number, number] = firstWaypoint
-            ? [firstWaypoint.latlng[1], firstWaypoint.latlng[0]]
-            : [center.lng, center.lat]
-          const startLabel = firstWaypoint
-            ? firstWaypoint.poi_name
-              ?? `${firstWaypoint.latlng[0].toFixed(4)}, ${firstWaypoint.latlng[1].toFixed(4)}`
-            : undefined
-          return (
-            <RouteSuggestionDialog
-              start={start}
-              startLabel={startLabel}
-              onClose={() => setShowSuggestionDialog(false)}
-              onResult={(response) => {
-                if (response.suggestions.length === 0) {
-                  addToast({ type: 'info', title: t('map.noRouteFoundTitle'),
-                    message: t('map.noRouteFoundMessage'), duration: 4000 })
-                  return
-                }
-                setRouteSuggestions(response.suggestions)
-                setSuggestionPartialSearch(response.partial_search)
-                setShowSuggestionDialog(false)
-              }}
-            />
-          )
-        })()}
-
-        {/* Route Comparison Panel — multi-route overlay */}
-        {routeSuggestions && (
-          <RouteComparisonPanel
-            suggestions={routeSuggestions}
-            partialSearch={suggestionPartialSearch}
-            hoveredIndex={hoveredSuggestion}
-            onHover={setHoveredSuggestion}
-            onSelect={(index) => {
-              planner.loadSuggestion(routeSuggestions[index])
-              setRouteSuggestions(null)
-            }}
-            onCancel={() => setRouteSuggestions(null)}
-            onHoverDescriptor={(key) => {
-              if (key == null) { highlight.setHover(null); return }
-              if (!isInteractiveDescriptorKey(key)) return // unknown key — no-op (defensive)
-              highlight.setHover({ kind: 'descriptor', descriptorKey: key })
-            }}
-            onClickDescriptor={(key) => {
-              if (!isInteractiveDescriptorKey(key)) return
-              highlight.handleClick({ kind: 'descriptor', descriptorKey: key })
-            }}
-          />
-        )}
-
-        {/* Route Save Dialog */}
-        {showSaveDialog && (
-          <RouteSaveDialog
-            waypoints={planner.waypoints}
-            segments={planner.segments}
-            currentProfile={planner.profile.status === 'ready' ? planner.profile.name : 'hiking'}
-            currentSportType={planner.sportType}
-            currentSubType={planner.subType}
-            currentIsElectric={planner.isElectric}
-            currentIsIndoor={planner.isIndoor}
-            currentIsVirtual={planner.isVirtual}
-            currentIsCommute={planner.isCommute}
-            editingRouteId={planner.editingRouteId}
-            onClose={() => setShowSaveDialog(false)}
-            onSaved={(saved) => {
-              planner.loadRoute(saved)
-              setShowSaveDialog(false)
-            }}
-          />
-        )}
-
-        {/* Drop-Location Name Dialog */}
-        {isDropMode && (
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('map.locationTags.newLocation')}</span>
-              <button
-                onClick={() => { setNewLocationPick(null); setDropNameInput(''); setDropColorInput('#f97316') }}
-                className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                </svg>
-              </button>
-            </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t('map.locationTags.assignmentCount', { count: newLocationPick!.activityIDs.length })}
-            </p>
-            <input
-              type="text"
-              value={dropNameInput}
-              onChange={(e) => setDropNameInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleDropConfirm() }}
-              placeholder={t('map.locationTags.locationNamePlaceholder')}
-              autoFocus
-              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
-            />
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {['#f97316','#3b82f6','#10b981','#8b5cf6','#f43f5e','#06b6d4','#eab308','#6b7280'].map(c => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setDropColorInput(c)}
-                    className="w-5 h-5 rounded-full border-2 cursor-pointer"
-                    style={{ backgroundColor: c, borderColor: dropColorInput === c ? '#f97316' : 'transparent', transform: dropColorInput === c ? 'scale(1.15)' : 'scale(1)' }}
-                  />
-                ))}
-              </div>
-              <ColorPicker value={dropColorInput} onChange={setDropColorInput} />
-            </div>
-            <button
-              onClick={handleDropConfirm}
-              disabled={!dropNameInput.trim()}
-              className="w-full py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-            >
-              {t('map.locationTags.createAndAssign')}
-            </button>
-          </div>
-        )}
-
-        {/* Drag-to-merge confirmation dialog */}
-        {tagMergeDialog && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-80 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">{t('map.locationTags.mergeTitle')}</span>
-              <button
-                onClick={() => {
-                  // Roll back marker to original position
-                  tagMergeDialog.marker.setLngLat([
-                    tagMergeDialog.originalLngLat.lng,
-                    tagMergeDialog.originalLngLat.lat,
-                  ])
-                  setTagMergeDialog(null)
-                }}
-                className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                  <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                </svg>
-              </button>
-            </div>
-            <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
-              {t('map.locationTags.tagLabel')}{' '}
-              <span className="font-semibold" style={{ color: tagMergeDialog.draggedTag.color }}>
-                {tagMergeDialog.draggedTag.name}
-              </span>{' '}
-              {t('map.locationTags.mergeWith')}{' '}
-              <span className="font-semibold" style={{ color: tagMergeDialog.nearbyTag.color }}>
-                {tagMergeDialog.nearbyTag.name}
-              </span>{' '}
-              {t('map.locationTags.mergeQuestion')}{' '}
-              <span className="font-semibold" style={{ color: tagMergeDialog.nearbyTag.color }}>
-                {tagMergeDialog.nearbyTag.name}
-              </span>{' '}
-              {t('map.locationTags.mergeAssigned')}{' '}
-              <span className="font-semibold" style={{ color: tagMergeDialog.draggedTag.color }}>
-                {tagMergeDialog.draggedTag.name}
-              </span>{' '}
-              {t('map.locationTags.mergeDeleted')}
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => {
-                  mergeTagMutation.mutate({
-                    targetId: tagMergeDialog.nearbyTag.id,
-                    sourceId: tagMergeDialog.draggedTag.id,
-                  })
-                }}
-                disabled={mergeTagMutation.isPending}
-                className="flex-1 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
-              >
-                {mergeTagMutation.isPending ? t('map.locationTags.merging') : t('map.locationTags.merge')}
-              </button>
-              <button
-                onClick={() => {
-                  tagMergeDialog.marker.setLngLat([
-                    tagMergeDialog.originalLngLat.lng,
-                    tagMergeDialog.originalLngLat.lat,
-                  ])
-                  setTagMergeDialog(null)
-                }}
-                className="flex-1 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
-              >
-                {t('account.actions.cancel')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Location Tag Info Popup */}
-        {selectedLocationTag && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-            onClick={() => { setSelectedLocationTagId(null); setTagGalleryOpen(false); setTagGallerySelectMode(false) }}
-          >
-            <div
-              className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden flex flex-col max-h-[85vh]"
-              onClick={e => e.stopPropagation()}
-            >
-              {/* GPS Coordinates */}
-              <div className="px-4 pt-3 pb-0 flex items-center justify-between flex-shrink-0">
-                <span className="text-xs text-neutral-400 font-mono">
-                  {selectedLocationTag.lat?.toFixed(5)}, {selectedLocationTag.lng?.toFixed(5)}
-                </span>
                 <button
-                  onClick={() => { setSelectedLocationTagId(null); setTagGalleryOpen(false); setTagGallerySelectMode(false) }}
-                  className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
+                  onClick={() => {
+                    const map = mapRef.current
+                    if (map) {
+                      removeOverlayLayers(map)
+                      removeTerraIncognitaLayers(map)
+                    }
+                    setViewMode('off')
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    viewMode === 'off'
+                      ? 'bg-neutral-500 text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                  }`}
                 >
-                  <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                    <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-                  </svg>
+                  {t('map.viewModes.off')}
+                </button>
+                <button
+                  onClick={() => {
+                    if (viewMode === 'tracks') return
+                    const map = mapRef.current
+                    if (map) {
+                      removeOverlayLayers(map)
+                      removeTerraIncognitaLayers(map)
+                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
+                        addOverlayLayers(
+                          map,
+                          filtersRef.current,
+                          'tracks',
+                          teleportRef.current,
+                          samplingRef.current,
+                          currentUserIdRef.current,
+                          globalSportColorsRef.current,
+                          highlightedActivityIdRef.current,
+                        )
+                      }
+                      reconcileMapLayerOrder(map, applyOrderRef.current)
+                    }
+                    setViewMode('tracks')
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    viewMode === 'tracks'
+                      ? 'bg-accent-DEFAULT text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                  }`}
+                >
+                  {t('map.viewModes.tracks')}
+                </button>
+                <button
+                  onClick={() => {
+                    const map = mapRef.current
+                    if (map) {
+                      removeOverlayLayers(map)
+                      removeTerraIncognitaLayers(map)
+                      if (filtersRef.current.sportTypes === null || filtersRef.current.sportTypes.size > 0) {
+                        addOverlayLayers(
+                          map,
+                          filtersRef.current,
+                          'heatmap',
+                          teleportRef.current,
+                          samplingRef.current,
+                          currentUserIdRef.current,
+                          globalSportColorsRef.current,
+                          highlightedActivityIdRef.current,
+                        )
+                      }
+                      reconcileMapLayerOrder(map, applyOrderRef.current)
+                    }
+                    setViewMode('heatmap')
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    viewMode === 'heatmap'
+                      ? 'bg-accent-DEFAULT text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                  }`}
+                >
+                  {t('map.viewModes.heatmap')}
+                </button>
+                <button
+                  onClick={() => {
+                    const map = mapRef.current
+                    if (map) {
+                      removeOverlayLayers(map)
+                      removeTerraIncognitaLayers(map)
+                      const rings = terraIncognitaRef.current?.rings ?? []
+                      if (rings.length) addTerraIncognitaLayers(map, rings)
+                    }
+                    setViewMode('terra_incognita')
+                  }}
+                  className={`px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                    viewMode === 'terra_incognita'
+                      ? 'bg-accent-DEFAULT text-white'
+                      : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                  }`}
+                >
+                  {t('map.viewModes.terraIncognitaShort')}
                 </button>
               </div>
+            </div>
 
-              {/* Cover Image */}
-              {selectedLocationTag.cover_file_id ? (
-                <div className="relative flex-shrink-0 mt-2">
-                  {coverImageBlobUrl ? (
-                    <img src={coverImageBlobUrl} alt="" className="w-full h-36 object-cover" />
-                  ) : (
-                    <div className="w-full h-36 bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
-                  )}
-                  <button
-                    onClick={async () => {
-                      const clearedTag = await clearTagCoverImage(selectedLocationTag.id)
-                      queryClient.setQueryData<Tag[]>(['tags'], old =>
-                        old?.map(t => t.id === selectedLocationTag.id ? clearedTag : t) ?? []
-                      )
+            {/* Geocoding search — centered, drops below buttons on narrow widths */}
+            <div
+              ref={searchRef}
+              className={`absolute ${topOverlap ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[9]`}
+            >
+              <GeoSearch mapRef={mapRef} embedded />
+            </div>
+
+            {/* Toggle buttons — top-right, above search (z-10 > z-[9]) */}
+            <div ref={topButtonsRef} className="absolute top-3 right-4 z-10 flex gap-1.5 flex-wrap justify-end">
+              {/* Route Planner toggle button */}
+              <button
+                onClick={() => {
+                  if (!plannerAvailable) {
+                    addToast({
+                      type: 'info',
+                      title: t('map.plannerUnavailableTitle'),
+                      message: t('map.plannerUnavailableMessage'),
+                    })
+                    return
+                  }
+                  if (plannerActive) {
+                    const next = !plannerPanelOpen
+                    setPlannerPanelOpen(next)
+                    try {
+                      localStorage.setItem('skadia-planner-panel-visible', String(next))
+                    } catch {
+                      /* ignore */
+                    }
+                  } else {
+                    setPlannerActive(true)
+                    setPlannerPanelOpen(true)
+                    try {
+                      localStorage.setItem('skadia-planner-panel-visible', 'true')
+                    } catch {
+                      /* ignore */
+                    }
+                  }
+                }}
+                title={plannerAvailable ? t('map.routePlanner') : t('map.plannerUnavailableTooltip')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors ${
+                  !plannerAvailable
+                    ? 'opacity-50 cursor-not-allowed bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600'
+                    : plannerActive && plannerPanelOpen
+                      ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT cursor-pointer'
+                      : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer'
+                }`}
+              >
+                {/* Route icon (arrow path) */}
+                <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                  <path
+                    fillRule="evenodd"
+                    d="M12.207 2.232a.75.75 0 00.025 1.06l4.146 3.958H6.375a5.375 5.375 0 000 10.75H9.75a.75.75 0 000-1.5H6.375a3.875 3.875 0 010-7.75h10.003l-4.146 3.957a.75.75 0 001.036 1.085l5.5-5.25a.75.75 0 000-1.085l-5.5-5.25a.75.75 0 00-1.061.025z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                {t('map.planner')}
+              </button>
+              <button
+                onClick={() => setShowIndoorAssign(!showIndoorAssign)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
+                  showIndoorAssign
+                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
+                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {t('map.assignment')}
+              </button>
+              <button
+                onClick={() => setShowSegments(!showSegments)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
+                  showSegments
+                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
+                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {t('map.segments')}
+              </button>
+              <button
+                onClick={() => setShowPhotos(!showPhotos)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
+                  showPhotos
+                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
+                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {t('map.images')}
+              </button>
+              <button
+                onClick={() => setShowCustomMaps(!showCustomMaps)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg border shadow-md backdrop-blur-sm transition-colors cursor-pointer ${
+                  showCustomMaps
+                    ? 'bg-accent-DEFAULT text-white border-accent-DEFAULT'
+                    : 'bg-white/90 dark:bg-neutral-800/90 text-neutral-600 dark:text-neutral-300 border-neutral-300 dark:border-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-700'
+                }`}
+              >
+                {t('map.customMaps.title')}
+              </button>
+            </div>
+
+            {/* Segments overlay — segment lines as a map layer */}
+            <SegmentsOverlay
+              map={mapRef.current}
+              enabled={overlayState.showSegmentsOverlay}
+              filters={segmentFilters}
+              colorConfig={segmentColors}
+              styleVersion={styleVersion}
+            />
+
+            {/* Custom Maps Panel */}
+            {showCustomMaps && (
+              <CustomMapsPanel
+                onAddMarkerMode={setAddMarkerModeMapID}
+                addMarkerModeMapID={addMarkerModeMapID}
+                onClose={() => setShowCustomMaps(false)}
+              />
+            )}
+
+            {/* Indoor Assign Panel */}
+            {showIndoorAssign && (
+              <IndoorAssignPanel
+                locationTags={locationTags}
+                onClose={() => setShowIndoorAssign(false)}
+                onPickLocation={(name, color, activityIDs) => {
+                  setNewLocationPick({ name, color, activityIDs })
+                  setShowIndoorAssign(false)
+                }}
+                onAssigned={() => {
+                  queryClient.invalidateQueries({ queryKey: ['activities'] })
+                  queryClient.invalidateQueries({ queryKey: ['tags'] })
+                }}
+              />
+            )}
+
+            {/* Route Suggestion Dialog */}
+            {showSuggestionDialog &&
+              routeSuggestionAvailable &&
+              (() => {
+                const map = mapRef.current
+                const center = map ? map.getCenter() : { lat: 47.5, lng: 11.0 }
+                const firstWaypoint = planner.waypoints[0]
+                // Prefer user-placed start waypoint over map center. latlng is [lat, lng],
+                // but the API / dialog expect [lng, lat].
+                const start: [number, number] = firstWaypoint
+                  ? [firstWaypoint.latlng[1], firstWaypoint.latlng[0]]
+                  : [center.lng, center.lat]
+                const startLabel = firstWaypoint
+                  ? (firstWaypoint.poi_name ??
+                    `${firstWaypoint.latlng[0].toFixed(4)}, ${firstWaypoint.latlng[1].toFixed(4)}`)
+                  : undefined
+                return (
+                  <RouteSuggestionDialog
+                    start={start}
+                    startLabel={startLabel}
+                    onClose={() => setShowSuggestionDialog(false)}
+                    onResult={response => {
+                      if (response.suggestions.length === 0) {
+                        addToast({
+                          type: 'info',
+                          title: t('map.noRouteFoundTitle'),
+                          message: t('map.noRouteFoundMessage'),
+                          duration: 4000,
+                        })
+                        return
+                      }
+                      setRouteSuggestions(response.suggestions)
+                      setSuggestionPartialSearch(response.partial_search)
+                      setShowSuggestionDialog(false)
                     }}
-                    className="absolute top-1.5 right-1.5 bg-black/50 hover:bg-black/70 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs cursor-pointer"
-                    title={t('map.locationTags.removeCoverImage')}
+                  />
+                )
+              })()}
+
+            {/* Route Comparison Panel — multi-route overlay */}
+            {routeSuggestions && (
+              <RouteComparisonPanel
+                suggestions={routeSuggestions}
+                partialSearch={suggestionPartialSearch}
+                hoveredIndex={hoveredSuggestion}
+                onHover={setHoveredSuggestion}
+                onSelect={index => {
+                  planner.loadSuggestion(routeSuggestions[index])
+                  setRouteSuggestions(null)
+                }}
+                onCancel={() => setRouteSuggestions(null)}
+                onHoverDescriptor={key => {
+                  if (key == null) {
+                    highlight.setHover(null)
+                    return
+                  }
+                  if (!isInteractiveDescriptorKey(key)) return // unknown key — no-op (defensive)
+                  highlight.setHover({ kind: 'descriptor', descriptorKey: key })
+                }}
+                onClickDescriptor={key => {
+                  if (!isInteractiveDescriptorKey(key)) return
+                  highlight.handleClick({ kind: 'descriptor', descriptorKey: key })
+                }}
+              />
+            )}
+
+            {/* Route Save Dialog */}
+            {showSaveDialog && (
+              <RouteSaveDialog
+                waypoints={planner.waypoints}
+                segments={planner.segments}
+                currentProfile={planner.profile.status === 'ready' ? planner.profile.name : 'hiking'}
+                currentSportType={planner.sportType}
+                currentSubType={planner.subType}
+                currentIsElectric={planner.isElectric}
+                currentIsIndoor={planner.isIndoor}
+                currentIsVirtual={planner.isVirtual}
+                currentIsCommute={planner.isCommute}
+                editingRouteId={planner.editingRouteId}
+                onClose={() => setShowSaveDialog(false)}
+                onSaved={saved => {
+                  planner.loadRoute(saved)
+                  setShowSaveDialog(false)
+                }}
+              />
+            )}
+
+            {/* Drop-Location Name Dialog */}
+            {isDropMode && (
+              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    {t('map.locationTags.newLocation')}
+                  </span>
+                  <button
+                    onClick={() => {
+                      setNewLocationPick(null)
+                      setDropNameInput('')
+                      setDropColorInput('#f97316')
+                    }}
+                    className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
                   >
-                    <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                    <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
                       <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
                     </svg>
                   </button>
                 </div>
-              ) : null}
-
-              {/* Cover image buttons */}
-              <div className="px-4 pt-2 pb-0 flex gap-2 flex-shrink-0">
-                <label className="flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-accent-DEFAULT cursor-pointer">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={async e => {
-                      const file = e.target.files?.[0]
-                      if (!file) return
-                      const { uploadTagCoverImage } = await import('@/api/tags')
-                      try {
-                        const updatedTag = await uploadTagCoverImage(selectedLocationTag.id, file)
-                        // Update cache immediately → live without refetch delay
-                        queryClient.setQueryData<Tag[]>(['tags'], old =>
-                          old?.map(t => t.id === selectedLocationTag.id ? updatedTag : t) ?? []
-                        )
-                      } catch (err) {
-                        console.error('Cover image upload failed:', err)
-                      }
-                    }}
-                  />
-                  <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" clipRule="evenodd"/>
-                  </svg>
-                  {selectedLocationTag.cover_file_id ? t('map.locationTags.replaceCoverImage') : t('map.locationTags.addCoverImage')}
-                </label>
-                {tagPhotos.length > 0 && (
-                  <button
-                    onClick={() => { setTagGalleryOpen(true); setTagGallerySelectMode(true) }}
-                    className="flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-accent-DEFAULT cursor-pointer"
-                  >
-                    <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z" clipRule="evenodd"/>
-                    </svg>
-                    {t('map.locationTags.fromActivities')}
-                  </button>
-                )}
-              </div>
-
-              {/* Tag name + color */}
-              <div className="px-4 pt-3 pb-2 flex items-center gap-3 flex-shrink-0 border-b border-neutral-100 dark:border-neutral-800">
-                <span
-                  className="inline-block px-3 py-1 rounded-full text-sm font-semibold cursor-pointer hover:opacity-80 transition-opacity"
-                  style={getTagBadgeStyle(selectedLocationTag.color)}
-                  onClick={() => {
-                    navigate(`/workshop/tags?edit=${selectedLocationTag.id}`)
-                    setSelectedLocationTagId(null)
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {t('map.locationTags.assignmentCount', { count: newLocationPick!.activityIDs.length })}
+                </p>
+                <input
+                  type="text"
+                  value={dropNameInput}
+                  onChange={e => setDropNameInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handleDropConfirm()
                   }}
-                >
-                  {selectedLocationTag.name}
-                </span>
-                <ColorPicker
-                  value={selectedLocationTag.color}
-                  onChange={async hex => {
-                    await updateTag(selectedLocationTag.id, { color: hex })
-                    queryClient.invalidateQueries({ queryKey: ['tags'] })
-                  }}
+                  placeholder={t('map.locationTags.locationNamePlaceholder')}
+                  autoFocus
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent text-neutral-900 dark:text-neutral-100 outline-none focus:border-accent-400"
                 />
-              </div>
-
-              {/* Activity list */}
-              <div className="flex-shrink-0">
-                <div className="px-4 pt-2 pb-1">
-                  <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    {t('map.locationTags.activityCount', { count: tagActivities.length })}
-                  </span>
-                </div>
-                {tagActivitiesLoading ? (
-                  <div className="flex items-center justify-center py-4 text-sm text-neutral-400">{t('common.loading')}</div>
-                ) : tagActivities.length === 0 ? (
-                  <div className="px-4 py-3 text-sm text-neutral-400 text-center">
-                    {selectedLocationTag.description && (
-                      <p className="mb-1 text-xs">{selectedLocationTag.description}</p>
-                    )}
-                    {t('map.locationTags.noActivities')}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {['#f97316', '#3b82f6', '#10b981', '#8b5cf6', '#f43f5e', '#06b6d4', '#eab308', '#6b7280'].map(c => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setDropColorInput(c)}
+                        className="w-5 h-5 rounded-full border-2 cursor-pointer"
+                        style={{
+                          backgroundColor: c,
+                          borderColor: dropColorInput === c ? '#f97316' : 'transparent',
+                          transform: dropColorInput === c ? 'scale(1.15)' : 'scale(1)',
+                        }}
+                      />
+                    ))}
                   </div>
-                ) : (
-                  <ul className="divide-y divide-neutral-100 dark:divide-neutral-800 max-h-[200px] overflow-y-auto">
-                    {tagActivities.map(act => {
-                      const displayTitle = displayActivityTitle(act, t('activities.row.noTitle'))
-                      const date = fmtDateCompact(act.started_at, act.timezone)
-                      const dist = act.distance_m != null ? formatDistanceCompact(act.distance_m) : null
-                      return (
-                        <li key={act.id}>
-                          <a
-                            href={`/activities/${act.id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center justify-between px-4 py-2 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
-                            onClick={() => setSelectedLocationTagId(null)}
-                          >
-                            <div>
-                              <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200 truncate max-w-[180px]">{displayTitle}</p>
-                              <p className="text-xs text-neutral-400">{date}</p>
-                            </div>
-                            {dist && <span className="text-xs text-neutral-400 ml-2 flex-shrink-0">{dist}</span>}
-                          </a>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
+                  <ColorPicker value={dropColorInput} onChange={setDropColorInput} />
+                </div>
+                <button
+                  onClick={handleDropConfirm}
+                  disabled={!dropNameInput.trim()}
+                  className="w-full py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  {t('map.locationTags.createAndAssign')}
+                </button>
               </div>
+            )}
 
-              {/* Gallery section */}
-              {tagPhotos.length > 0 && (
-                <div className="border-t border-neutral-100 dark:border-neutral-800 flex-shrink-0">
+            {/* Drag-to-merge confirmation dialog */}
+            {tagMergeDialog && (
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-80 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-sm shadow-xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    {t('map.locationTags.mergeTitle')}
+                  </span>
                   <button
-                    onClick={() => setTagGalleryOpen(!tagGalleryOpen)}
-                    className="w-full flex items-center justify-between px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer"
+                    onClick={() => {
+                      // Roll back marker to original position
+                      tagMergeDialog.marker.setLngLat([
+                        tagMergeDialog.originalLngLat.lng,
+                        tagMergeDialog.originalLngLat.lat,
+                      ])
+                      setTagMergeDialog(null)
+                    }}
+                    className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
                   >
-                    <span>{t('map.locationTags.galleryCount', { count: tagPhotos.length })}</span>
-                    <svg className={`w-3.5 h-3.5 transition-transform ${tagGalleryOpen ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd"/>
+                    <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
+                      <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
                     </svg>
                   </button>
-                  {tagGalleryOpen && (
-                    <div className="px-3 pb-3 max-h-48 overflow-y-auto">
-                      {tagGallerySelectMode && (
-                        <p className="text-xs text-accent-DEFAULT mb-2 text-center">{t('map.locationTags.chooseCoverPhoto')}</p>
+                </div>
+                <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                  {t('map.locationTags.tagLabel')}{' '}
+                  <span className="font-semibold" style={{ color: tagMergeDialog.draggedTag.color }}>
+                    {tagMergeDialog.draggedTag.name}
+                  </span>{' '}
+                  {t('map.locationTags.mergeWith')}{' '}
+                  <span className="font-semibold" style={{ color: tagMergeDialog.nearbyTag.color }}>
+                    {tagMergeDialog.nearbyTag.name}
+                  </span>{' '}
+                  {t('map.locationTags.mergeQuestion')}{' '}
+                  <span className="font-semibold" style={{ color: tagMergeDialog.nearbyTag.color }}>
+                    {tagMergeDialog.nearbyTag.name}
+                  </span>{' '}
+                  {t('map.locationTags.mergeAssigned')}{' '}
+                  <span className="font-semibold" style={{ color: tagMergeDialog.draggedTag.color }}>
+                    {tagMergeDialog.draggedTag.name}
+                  </span>{' '}
+                  {t('map.locationTags.mergeDeleted')}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      mergeTagMutation.mutate({
+                        targetId: tagMergeDialog.nearbyTag.id,
+                        sourceId: tagMergeDialog.draggedTag.id,
+                      })
+                    }}
+                    disabled={mergeTagMutation.isPending}
+                    className="flex-1 py-1.5 text-xs font-medium rounded-lg bg-accent-DEFAULT text-white hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    {mergeTagMutation.isPending ? t('map.locationTags.merging') : t('map.locationTags.merge')}
+                  </button>
+                  <button
+                    onClick={() => {
+                      tagMergeDialog.marker.setLngLat([
+                        tagMergeDialog.originalLngLat.lng,
+                        tagMergeDialog.originalLngLat.lat,
+                      ])
+                      setTagMergeDialog(null)
+                    }}
+                    className="flex-1 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
+                  >
+                    {t('account.actions.cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Location Tag Info Popup */}
+            {selectedLocationTag && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+                onClick={() => {
+                  setSelectedLocationTagId(null)
+                  setTagGalleryOpen(false)
+                  setTagGallerySelectMode(false)
+                }}
+              >
+                <div
+                  className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden flex flex-col max-h-[85vh]"
+                  onClick={e => e.stopPropagation()}
+                >
+                  {/* GPS Coordinates */}
+                  <div className="px-4 pt-3 pb-0 flex items-center justify-between flex-shrink-0">
+                    <span className="text-xs text-neutral-400 font-mono">
+                      {selectedLocationTag.lat?.toFixed(5)}, {selectedLocationTag.lng?.toFixed(5)}
+                    </span>
+                    <button
+                      onClick={() => {
+                        setSelectedLocationTagId(null)
+                        setTagGalleryOpen(false)
+                        setTagGallerySelectMode(false)
+                      }}
+                      className="text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 cursor-pointer"
+                    >
+                      <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
+                        <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+                      </svg>
+                    </button>
+                  </div>
+
+                  {/* Cover Image */}
+                  {selectedLocationTag.cover_file_id ? (
+                    <div className="relative flex-shrink-0 mt-2">
+                      {coverImageBlobUrl ? (
+                        <img src={coverImageBlobUrl} alt="" className="w-full h-36 object-cover" />
+                      ) : (
+                        <div className="w-full h-36 bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
                       )}
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {tagPhotos.map(photo => (
-                          <div
-                            key={photo.id}
-                            className={`relative aspect-square rounded overflow-hidden cursor-pointer ${tagGallerySelectMode ? 'hover:ring-2 hover:ring-accent-DEFAULT' : ''}`}
-                            onClick={async () => {
-                              if (tagGallerySelectMode) {
-                                const { setTagCoverImageFromPhoto } = await import('@/api/tags')
-                                const updatedTag = await setTagCoverImageFromPhoto(selectedLocationTag.id, photo.full_url, photo.id)
-                                queryClient.setQueryData<Tag[]>(['tags'], old =>
-                                  old?.map(t => t.id === selectedLocationTag.id ? updatedTag : t) ?? []
-                                )
-                                setTagGallerySelectMode(false)
-                              } else {
-                                setTagLightboxPhoto(photo.full_url)
-                              }
-                            }}
-                          >
-                            <AuthenticatedImage src={photo.thumb_url} alt="" className="w-full h-full object-cover" />
-                          </div>
-                        ))}
+                      <button
+                        onClick={async () => {
+                          const clearedTag = await clearTagCoverImage(selectedLocationTag.id)
+                          queryClient.setQueryData<Tag[]>(
+                            ['tags'],
+                            old => old?.map(t => (t.id === selectedLocationTag.id ? clearedTag : t)) ?? [],
+                          )
+                        }}
+                        className="absolute top-1.5 right-1.5 bg-black/50 hover:bg-black/70 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs cursor-pointer"
+                        title={t('map.locationTags.removeCoverImage')}
+                      >
+                        <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+                        </svg>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {/* Cover image buttons */}
+                  <div className="px-4 pt-2 pb-0 flex gap-2 flex-shrink-0">
+                    <label className="flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-accent-DEFAULT cursor-pointer">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async e => {
+                          const file = e.target.files?.[0]
+                          if (!file) return
+                          const { uploadTagCoverImage } = await import('@/api/tags')
+                          try {
+                            const updatedTag = await uploadTagCoverImage(selectedLocationTag.id, file)
+                            // Update cache immediately → live without refetch delay
+                            queryClient.setQueryData<Tag[]>(
+                              ['tags'],
+                              old => old?.map(t => (t.id === selectedLocationTag.id ? updatedTag : t)) ?? [],
+                            )
+                          } catch (err) {
+                            console.error('Cover image upload failed:', err)
+                          }
+                        }}
+                      />
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                        <path
+                          fillRule="evenodd"
+                          d="M1 8a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 018.07 3h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0016.07 6H17a2 2 0 012 2v7a2 2 0 01-2 2H3a2 2 0 01-2-2V8zm13.5 3a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0zM10 14a2.5 2.5 0 100-5 2.5 2.5 0 000 5z"
+                          clipRule="evenodd"
+                        />
+                      </svg>
+                      {selectedLocationTag.cover_file_id
+                        ? t('map.locationTags.replaceCoverImage')
+                        : t('map.locationTags.addCoverImage')}
+                    </label>
+                    {tagPhotos.length > 0 && (
+                      <button
+                        onClick={() => {
+                          setTagGalleryOpen(true)
+                          setTagGallerySelectMode(true)
+                        }}
+                        className="flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 hover:text-accent-DEFAULT cursor-pointer"
+                      >
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
+                          <path
+                            fillRule="evenodd"
+                            d="M4 3a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V5a2 2 0 00-2-2H4zm12 12H4l4-8 3 6 2-4 3 6z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                        {t('map.locationTags.fromActivities')}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Tag name + color */}
+                  <div className="px-4 pt-3 pb-2 flex items-center gap-3 flex-shrink-0 border-b border-neutral-100 dark:border-neutral-800">
+                    <span
+                      className="inline-block px-3 py-1 rounded-full text-sm font-semibold cursor-pointer hover:opacity-80 transition-opacity"
+                      style={getTagBadgeStyle(selectedLocationTag.color)}
+                      onClick={() => {
+                        navigate(`/workshop/tags?edit=${selectedLocationTag.id}`)
+                        setSelectedLocationTagId(null)
+                      }}
+                    >
+                      {selectedLocationTag.name}
+                    </span>
+                    <ColorPicker
+                      value={selectedLocationTag.color}
+                      onChange={async hex => {
+                        await updateTag(selectedLocationTag.id, { color: hex })
+                        queryClient.invalidateQueries({ queryKey: ['tags'] })
+                      }}
+                    />
+                  </div>
+
+                  {/* Activity list */}
+                  <div className="flex-shrink-0">
+                    <div className="px-4 pt-2 pb-1">
+                      <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                        {t('map.locationTags.activityCount', { count: tagActivities.length })}
+                      </span>
+                    </div>
+                    {tagActivitiesLoading ? (
+                      <div className="flex items-center justify-center py-4 text-sm text-neutral-400">
+                        {t('common.loading')}
                       </div>
+                    ) : tagActivities.length === 0 ? (
+                      <div className="px-4 py-3 text-sm text-neutral-400 text-center">
+                        {selectedLocationTag.description && (
+                          <p className="mb-1 text-xs">{selectedLocationTag.description}</p>
+                        )}
+                        {t('map.locationTags.noActivities')}
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-neutral-100 dark:divide-neutral-800 max-h-[200px] overflow-y-auto">
+                        {tagActivities.map(act => {
+                          const displayTitle = displayActivityTitle(act, t('activities.row.noTitle'))
+                          const date = fmtDateCompact(act.started_at, act.timezone)
+                          const dist = act.distance_m != null ? formatDistanceCompact(act.distance_m) : null
+                          return (
+                            <li key={act.id}>
+                              <a
+                                href={`/activities/${act.id}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between px-4 py-2 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors"
+                                onClick={() => setSelectedLocationTagId(null)}
+                              >
+                                <div>
+                                  <p className="text-sm font-medium text-neutral-800 dark:text-neutral-200 truncate max-w-[180px]">
+                                    {displayTitle}
+                                  </p>
+                                  <p className="text-xs text-neutral-400">{date}</p>
+                                </div>
+                                {dist && <span className="text-xs text-neutral-400 ml-2 flex-shrink-0">{dist}</span>}
+                              </a>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* Gallery section */}
+                  {tagPhotos.length > 0 && (
+                    <div className="border-t border-neutral-100 dark:border-neutral-800 flex-shrink-0">
+                      <button
+                        onClick={() => setTagGalleryOpen(!tagGalleryOpen)}
+                        className="w-full flex items-center justify-between px-4 py-2 text-xs text-neutral-500 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer"
+                      >
+                        <span>{t('map.locationTags.galleryCount', { count: tagPhotos.length })}</span>
+                        <svg
+                          className={`w-3.5 h-3.5 transition-transform ${tagGalleryOpen ? 'rotate-180' : ''}`}
+                          viewBox="0 0 20 20"
+                          fill="currentColor"
+                        >
+                          <path
+                            fillRule="evenodd"
+                            d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                            clipRule="evenodd"
+                          />
+                        </svg>
+                      </button>
+                      {tagGalleryOpen && (
+                        <div className="px-3 pb-3 max-h-48 overflow-y-auto">
+                          {tagGallerySelectMode && (
+                            <p className="text-xs text-accent-DEFAULT mb-2 text-center">
+                              {t('map.locationTags.chooseCoverPhoto')}
+                            </p>
+                          )}
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {tagPhotos.map(photo => (
+                              <div
+                                key={photo.id}
+                                className={`relative aspect-square rounded overflow-hidden cursor-pointer ${tagGallerySelectMode ? 'hover:ring-2 hover:ring-accent-DEFAULT' : ''}`}
+                                onClick={async () => {
+                                  if (tagGallerySelectMode) {
+                                    const { setTagCoverImageFromPhoto } = await import('@/api/tags')
+                                    const updatedTag = await setTagCoverImageFromPhoto(
+                                      selectedLocationTag.id,
+                                      photo.full_url,
+                                      photo.id,
+                                    )
+                                    queryClient.setQueryData<Tag[]>(
+                                      ['tags'],
+                                      old => old?.map(t => (t.id === selectedLocationTag.id ? updatedTag : t)) ?? [],
+                                    )
+                                    setTagGallerySelectMode(false)
+                                  } else {
+                                    setTagLightboxPhoto(photo.full_url)
+                                  }
+                                }}
+                              >
+                                <AuthenticatedImage
+                                  src={photo.thumb_url}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Tag photo lightbox */}
+            {tagLightboxPhoto && (
+              <div
+                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
+                onClick={() => setTagLightboxPhoto(null)}
+              >
+                <img
+                  src={tagLightboxPhoto}
+                  alt=""
+                  className="max-w-full max-h-full object-contain rounded shadow-2xl"
+                />
+              </div>
+            )}
+
+            {/* Photo Lightbox */}
+            {selectedPhoto && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
+                onClick={() => setSelectedPhoto(null)}
+              >
+                <div
+                  className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl max-w-lg w-full mx-4 overflow-hidden"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <AuthenticatedImage
+                    src={selectedPhoto.thumb_url.replace('/thumb', '/full')}
+                    alt={selectedPhoto.activity_title ?? t('map.locationTags.photoAlt')}
+                    className="w-full object-contain max-h-96"
+                  />
+                  <div className="p-4">
+                    {selectedPhoto.activity_id && selectedPhoto.activity_title && (
+                      <a
+                        href={`/activities/${selectedPhoto.activity_id}`}
+                        className="text-sm font-medium text-accent-DEFAULT hover:underline"
+                      >
+                        {selectedPhoto.activity_title}
+                      </a>
+                    )}
+                    {selectedPhoto.taken_at && (
+                      <p className="text-xs text-neutral-500 mt-1">
+                        {new Date(selectedPhoto.taken_at).toLocaleString(activeLocale)}
+                      </p>
+                    )}
+                    <button
+                      onClick={() => setSelectedPhoto(null)}
+                      className="mt-3 w-full text-xs text-neutral-400 hover:text-neutral-600 cursor-pointer"
+                    >
+                      {t('common.close')}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {trackInspector && (
+              <TrackInspectorPopover
+                anchorPoint={trackInspector.anchorPoint}
+                inspectionKey={trackInspector.inspectionKey}
+                containerRef={mapRelativeRef}
+                items={trackInspector.items}
+                total={trackInspector.total}
+                hasMore={trackInspector.hasMore}
+                initialHitCount={trackInspector.initialHitCount}
+                truncated={trackInspector.truncated}
+                loading={trackInspector.loading}
+                loadingMore={trackInspector.loadingMore}
+                error={trackInspector.error}
+                suspendKeyboard={Boolean(
+                  selectedPhoto ||
+                    selectedLocationTag ||
+                    tagLightboxPhoto ||
+                    tagMergeDialog ||
+                    showSuggestionDialog ||
+                    showSaveDialog ||
+                    isDropMode,
+                )}
+                getSportColor={getSportColor}
+                onActiveActivityChange={setHighlightedActivityId}
+                onZoomToTrack={handleZoomToTrack}
+                onLoadMore={handleTrackInspectorLoadMore}
+                onRetry={handleTrackInspectorRetry}
+                onClose={closeTrackInspector}
+              />
+            )}
+          </div>
+          {/* End: map area (relative flex-1 min-h-0) */}
+
+          {/* ── Bottom bar: elevation profile (docked, collapsible) ────────── */}
+          {plannerActive && planner.elevationProfile && planner.elevationProfile.length > 0 && (
+            <div className="flex-shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
+              {/* Toggle tab */}
+              <button
+                onClick={() => setBottomBarCollapsed(c => !c)}
+                className="w-full flex items-center justify-center gap-2 px-4 py-1 bg-neutral-50 dark:bg-neutral-800 border-b border-neutral-100 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
+                aria-label={bottomBarCollapsed ? t('map.showElevationProfile') : t('map.hideElevationProfile')}
+              >
+                <svg
+                  className={`w-3 h-3 transition-transform text-neutral-400 ${bottomBarCollapsed ? 'rotate-180' : ''}`}
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                <span className="text-[10px] text-neutral-400">
+                  {bottomBarCollapsed ? t('map.showElevationProfile') : t('map.hideElevationProfile')}
+                </span>
+              </button>
+              {!bottomBarCollapsed && (
+                <div className="px-3 py-2">
+                  <RouteProfileChart
+                    profile={planner.elevationProfile}
+                    totalDistanceM={planner.totals.distance_m}
+                    segments={planner.segments}
+                    height={140}
+                    routeStats={planner.routeStats}
+                    scalePin={planner.scalePin}
+                    onTogglePin={planner.togglePin}
+                    onScaleHover={planner.setScaleHover}
+                    onSummitHover={setSummitHovered}
+                    onHoverFraction={handleProfileHover}
+                    onBrushZoom={handleProfileBrushZoom}
+                    onBrushReset={handleProfileBrushReset}
+                    summitPinned={summitPinned}
+                    onToggleSummitPin={toggleSummitPin}
+                    isCalculating={planner.isCalculating}
+                  />
+                  <RouteSurfacesBar
+                    segments={planner.segments}
+                    onHighlight={highlight.setHover}
+                    pinnedType={
+                      highlight.sticky?.kind === 'highway' || highlight.sticky?.kind === 'surface'
+                        ? highlight.sticky
+                        : null
+                    }
+                    onPin={highlight.handleClick}
+                  />
+                </div>
               )}
             </div>
-          </div>
-        )}
-
-        {/* Tag photo lightbox */}
-        {tagLightboxPhoto && (
-          <div
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
-            onClick={() => setTagLightboxPhoto(null)}
-          >
-            <img src={tagLightboxPhoto} alt="" className="max-w-full max-h-full object-contain rounded shadow-2xl" />
-          </div>
-        )}
-
-        {/* Photo Lightbox */}
-        {selectedPhoto && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70"
-            onClick={() => setSelectedPhoto(null)}
-          >
-            <div
-              className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl max-w-lg w-full mx-4 overflow-hidden"
-              onClick={e => e.stopPropagation()}
-            >
-              <AuthenticatedImage
-                src={selectedPhoto.thumb_url.replace('/thumb', '/full')}
-                alt={selectedPhoto.activity_title ?? t('map.locationTags.photoAlt')}
-                className="w-full object-contain max-h-96"
-              />
-              <div className="p-4">
-                {selectedPhoto.activity_id && selectedPhoto.activity_title && (
-                  <a
-                    href={`/activities/${selectedPhoto.activity_id}`}
-                    className="text-sm font-medium text-accent-DEFAULT hover:underline"
-                  >
-                    {selectedPhoto.activity_title}
-                  </a>
-                )}
-                {selectedPhoto.taken_at && (
-                  <p className="text-xs text-neutral-500 mt-1">
-                    {new Date(selectedPhoto.taken_at).toLocaleString(activeLocale)}
-                  </p>
-                )}
-                <button
-                  onClick={() => setSelectedPhoto(null)}
-                  className="mt-3 w-full text-xs text-neutral-400 hover:text-neutral-600 cursor-pointer"
-                >
-                  {t('common.close')}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {trackInspector && (
-          <TrackInspectorPopover
-            anchorPoint={trackInspector.anchorPoint}
-            inspectionKey={trackInspector.inspectionKey}
-            containerRef={mapRelativeRef}
-            items={trackInspector.items}
-            total={trackInspector.total}
-            hasMore={trackInspector.hasMore}
-            initialHitCount={trackInspector.initialHitCount}
-            truncated={trackInspector.truncated}
-            loading={trackInspector.loading}
-            loadingMore={trackInspector.loadingMore}
-            error={trackInspector.error}
-            suspendKeyboard={Boolean(
-              selectedPhoto ||
-              selectedLocationTag ||
-              tagLightboxPhoto ||
-              tagMergeDialog ||
-              showSuggestionDialog ||
-              showSaveDialog ||
-              isDropMode,
-            )}
-            getSportColor={getSportColor}
-            onActiveActivityChange={setHighlightedActivityId}
-            onZoomToTrack={handleZoomToTrack}
-            onLoadMore={handleTrackInspectorLoadMore}
-            onRetry={handleTrackInspectorRetry}
-            onClose={closeTrackInspector}
-          />
-        )}
-        </div>{/* End: map area (relative flex-1 min-h-0) */}
-
-        {/* ── Bottom bar: elevation profile (docked, collapsible) ────────── */}
-        {plannerActive && planner.elevationProfile && planner.elevationProfile.length > 0 && (
-          <div className="flex-shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
-            {/* Toggle tab */}
-            <button
-              onClick={() => setBottomBarCollapsed(c => !c)}
-              className="w-full flex items-center justify-center gap-2 px-4 py-1 bg-neutral-50 dark:bg-neutral-800 border-b border-neutral-100 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors"
-              aria-label={bottomBarCollapsed ? t('map.showElevationProfile') : t('map.hideElevationProfile')}
-            >
-              <svg className={`w-3 h-3 transition-transform text-neutral-400 ${bottomBarCollapsed ? 'rotate-180' : ''}`} viewBox="0 0 20 20" fill="currentColor">
-                <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clipRule="evenodd" />
-              </svg>
-              <span className="text-[10px] text-neutral-400">{bottomBarCollapsed ? t('map.showElevationProfile') : t('map.hideElevationProfile')}</span>
-            </button>
-            {!bottomBarCollapsed && (
-              <div className="px-3 py-2">
-                <RouteProfileChart
-                  profile={planner.elevationProfile}
-                  totalDistanceM={planner.totals.distance_m}
-                  segments={planner.segments}
-                  height={140}
-                  routeStats={planner.routeStats}
-                  scalePin={planner.scalePin}
-                  onTogglePin={planner.togglePin}
-                  onScaleHover={planner.setScaleHover}
-                  onSummitHover={setSummitHovered}
-                  onHoverFraction={handleProfileHover}
-                  onBrushZoom={handleProfileBrushZoom}
-                  onBrushReset={handleProfileBrushReset}
-                  summitPinned={summitPinned}
-                  onToggleSummitPin={toggleSummitPin}
-                  isCalculating={planner.isCalculating}
-                />
-                <RouteSurfacesBar
-                  segments={planner.segments}
-                  onHighlight={highlight.setHover}
-                  pinnedType={
-                    highlight.sticky?.kind === 'highway' || highlight.sticky?.kind === 'surface'
-                      ? highlight.sticky
-                      : null
-                  }
-                  onPin={highlight.handleClick}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        </div>{/* End: middle column (flex flex-col flex-1 min-h-0 min-w-0) */}
+          )}
+        </div>
+        {/* End: middle column (flex flex-col flex-1 min-h-0 min-w-0) */}
 
         {/* ── Filter panel (right, absolute overlay, no layout impact) ───── */}
         {/* Overlay approach: map container never changes width → no WebGL flicker */}
-        <div className={`absolute right-0 top-0 bottom-0 z-10 w-64 flex transition-transform duration-200 ease-in-out ${filterPanelVisible ? 'translate-x-0' : 'translate-x-[calc(100%-1.25rem)]'}`}>
+        <div
+          className={`absolute right-0 top-0 bottom-0 z-10 w-64 flex transition-transform duration-200 ease-in-out ${filterPanelVisible ? 'translate-x-0' : 'translate-x-[calc(100%-1.25rem)]'}`}
+        >
           {/* Collapse toggle tab */}
           <button
             onClick={() => {
               const next = !filterPanelVisible
               setFilterPanelVisible(next)
-              try { localStorage.setItem('skadia-filter-panel-visible', String(next)) } catch { /* ignore */ }
+              try {
+                localStorage.setItem('skadia-filter-panel-visible', String(next))
+              } catch {
+                /* ignore */
+              }
             }}
             className="w-5 flex-shrink-0 flex flex-col items-center justify-center gap-1.5 bg-neutral-50 dark:bg-neutral-800 border-l border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer transition-colors overflow-hidden"
             title={filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
           >
-            <svg className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${filterPanelVisible ? '' : 'rotate-180'}`} viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z" clipRule="evenodd" />
+            <svg
+              className={`w-3 h-3 flex-shrink-0 transition-transform text-neutral-400 ${filterPanelVisible ? '' : 'rotate-180'}`}
+              viewBox="0 0 20 20"
+              fill="currentColor"
+            >
+              <path
+                fillRule="evenodd"
+                d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                clipRule="evenodd"
+              />
             </svg>
-            <span className="text-[10px] text-neutral-300 select-none leading-none" style={{ writingMode: 'vertical-rl' }}>
+            <span
+              className="text-[10px] text-neutral-300 select-none leading-none"
+              style={{ writingMode: 'vertical-rl' }}
+            >
               {filterPanelVisible ? t('map.hideFilters') : t('map.showFilters')}
             </span>
           </button>
@@ -4237,8 +4714,8 @@ export default function MapPage() {
             />
           </div>
         </div>
-
-      </div>{/* End: row wrapper (flex flex-row flex-1 min-h-0) */}
+      </div>
+      {/* End: row wrapper (flex flex-row flex-1 min-h-0) */}
     </div>
   )
 }
@@ -4419,6 +4896,12 @@ function addOverlayLayers(
   } else {
     // Heatmap: 5 stacked glow layers — alpha compositing creates natural
     // brightness differences: heavily used routes glow brighter/warmer.
-    addHeatmapGlowLayers(map, tileUrl, filters.heatmapColor, undefined, Math.pow(opacityPercentToFloat(filters.opacity), 2))
+    addHeatmapGlowLayers(
+      map,
+      tileUrl,
+      filters.heatmapColor,
+      undefined,
+      Math.pow(opacityPercentToFloat(filters.opacity), 2),
+    )
   }
 }

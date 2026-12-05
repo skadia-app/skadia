@@ -24,17 +24,20 @@ describe('LapTable unit preferences', () => {
   })
 
   it('formats lap distance, pace, and step length with selected units', () => {
-    renderTable([
-      {
-        id: 'lap-1',
-        lap_index: 0,
-        start_time: '2026-05-01T08:00:00Z',
-        timer_time_s: 600,
-        distance_m: 1609.344,
-        avg_speed_ms: 4,
-        avg_step_length_mm: 1000,
-      },
-    ], 'running')
+    renderTable(
+      [
+        {
+          id: 'lap-1',
+          lap_index: 0,
+          start_time: '2026-05-01T08:00:00Z',
+          timer_time_s: 600,
+          distance_m: 1609.344,
+          avg_speed_ms: 4,
+          avg_step_length_mm: 1000,
+        },
+      ],
+      'running',
+    )
 
     expect(screen.getByText('1.0 mi')).toBeInTheDocument()
     expect(screen.getByText('6:42 min/mi')).toBeInTheDocument()
@@ -42,19 +45,22 @@ describe('LapTable unit preferences', () => {
   })
 
   it('formats swim stroke distance with selected units', () => {
-    renderTable([
-      {
-        id: 'lap-1',
-        lap_index: 0,
-        start_time: '2026-05-01T08:00:00Z',
-        timer_time_s: 120,
-        distance_m: 100,
-        avg_speed_ms: 1,
-        num_lengths: 4,
-        swim_stroke: 'freestyle',
-        avg_stroke_distance_m: 1.25,
-      },
-    ], 'swimming')
+    renderTable(
+      [
+        {
+          id: 'lap-1',
+          lap_index: 0,
+          start_time: '2026-05-01T08:00:00Z',
+          timer_time_s: 120,
+          distance_m: 100,
+          avg_speed_ms: 1,
+          num_lengths: 4,
+          swim_stroke: 'freestyle',
+          avg_stroke_distance_m: 1.25,
+        },
+      ],
+      'swimming',
+    )
 
     expect(screen.getByText('4.1 ft')).toBeInTheDocument()
   })

@@ -9,8 +9,26 @@ import { i18n } from '@/i18n/i18n'
 
 const mockState = vi.hoisted(() => ({
   configs: [
-    { role: 'tool_agent', backend_type: 'llama_server', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'untested', eval_report: {} },
-    { role: 'vision', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'waived', eval_report: { admin_reason: 'manual' } },
+    {
+      role: 'tool_agent',
+      backend_type: 'llama_server',
+      enabled: false,
+      has_api_key: false,
+      updated_at: '2026-05-12T00:00:00Z',
+      capability_flags: ['tool_calls'],
+      eval_status: 'untested',
+      eval_report: {},
+    },
+    {
+      role: 'vision',
+      backend_type: 'disabled',
+      enabled: false,
+      has_api_key: false,
+      updated_at: '2026-05-12T00:00:00Z',
+      capability_flags: [],
+      eval_status: 'waived',
+      eval_report: { admin_reason: 'manual' },
+    },
   ] as any[],
 }))
 
@@ -33,7 +51,7 @@ function renderPage() {
   return render(
     <QueryClientProvider client={client}>
       <LLMSettingsPage />
-    </QueryClientProvider>
+    </QueryClientProvider>,
   )
 }
 
@@ -45,8 +63,26 @@ describe('LLMSettingsPage', () => {
   beforeEach(async () => {
     await i18n.changeLanguage('de')
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'untested', eval_report: {} },
-      { role: 'vision', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'waived', eval_report: { admin_reason: 'manual' } },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'vision',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: [],
+        eval_status: 'waived',
+        eval_report: { admin_reason: 'manual' },
+      },
     ]
     vi.clearAllMocks()
   })
@@ -66,9 +102,40 @@ describe('LLMSettingsPage', () => {
 
   it('does not render stale legacy roles as editable cards', async () => {
     mockState.configs = [
-      { role: 'default', backend_type: 'ollama', api_base: 'http://ollama:11434/v1', model_name: 'qwen3:8b', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'untested', eval_report: {} },
-      { role: 'vlm', backend_type: 'ollama', api_base: 'http://ollama:11434/v1', model_name: 'qwen3-vl:8b', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'untested', eval_report: {} },
-      { role: 'tool_agent', backend_type: 'llama_server', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'untested', eval_report: {} },
+      {
+        role: 'default',
+        backend_type: 'ollama',
+        api_base: 'http://ollama:11434/v1',
+        model_name: 'qwen3:8b',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: [],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'vlm',
+        backend_type: 'ollama',
+        api_base: 'http://ollama:11434/v1',
+        model_name: 'qwen3-vl:8b',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: [],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
     ]
     renderPage()
 
@@ -80,7 +147,18 @@ describe('LLMSettingsPage', () => {
 
   it('submits an admin connection release only with the required reason', async () => {
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -95,7 +173,16 @@ describe('LLMSettingsPage', () => {
 
   it('chooses a valid backend before saving an enabled role that was disabled', async () => {
     mockState.configs = [
-      { role: 'vision', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'untested', eval_report: {} },
+      {
+        role: 'vision',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: [],
+        eval_status: 'untested',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -105,12 +192,15 @@ describe('LLMSettingsPage', () => {
     await user.type(await screen.findByPlaceholderText('gpt-4o'), 'vision-model')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(saveLLMRole).toHaveBeenCalledWith('vision', expect.objectContaining({
-      backend_type: 'llama_server',
-      api_base: 'http://host.containers.internal:8000/v1',
-      model_name: 'vision-model',
-      enabled: true,
-    }))
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'vision',
+      expect.objectContaining({
+        backend_type: 'llama_server',
+        api_base: 'http://host.containers.internal:8000/v1',
+        model_name: 'vision-model',
+        enabled: true,
+      }),
+    )
   })
 
   it('surfaces LiteLLM regeneration warnings returned by save', async () => {
@@ -119,7 +209,18 @@ describe('LLMSettingsPage', () => {
       warning: 'optional LiteLLM config could not be regenerated',
     })
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'passed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'passed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -133,7 +234,18 @@ describe('LLMSettingsPage', () => {
   it('shows save errors returned by the role config API', async () => {
     vi.mocked(saveLLMRole).mockRejectedValueOnce(new Error('Backend nicht erreichbar'))
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'passed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'passed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -146,7 +258,18 @@ describe('LLMSettingsPage', () => {
 
   it('does not start eval while role settings are dirty', async () => {
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -162,7 +285,18 @@ describe('LLMSettingsPage', () => {
 
   it('does not allow connection release while shared role settings are dirty', async () => {
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -177,11 +311,24 @@ describe('LLMSettingsPage', () => {
   })
 
   it('surfaces connection test validation details from the API', async () => {
-    vi.mocked(testLLMConnection).mockRejectedValueOnce(Object.assign(new Error('Bad Request'), {
-      json: { detail: 'api_base address host.containers.internal:8181 is blocked by LLM SSRF policy' },
-    }))
+    vi.mocked(testLLMConnection).mockRejectedValueOnce(
+      Object.assign(new Error('Bad Request'), {
+        json: { detail: 'api_base address host.containers.internal:8181 is blocked by LLM SSRF policy' },
+      }),
+    )
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'http://host.containers.internal:8181/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'http://host.containers.internal:8181/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -200,7 +347,18 @@ describe('LLMSettingsPage', () => {
       warning_code: 'localhost_rewritten_for_container',
     })
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'http://localhost:8000/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'http://localhost:8000/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -219,7 +377,18 @@ describe('LLMSettingsPage', () => {
       message_code: 'api_responded_with_status',
     })
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'openai', api_base: 'https://api.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'failed', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'openai',
+        api_base: 'https://api.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'failed',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -233,10 +402,48 @@ describe('LLMSettingsPage', () => {
 
   it('saves the shared backend to every managed role shown by the API', async () => {
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'shared-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'passed', eval_report: {} },
-      { role: 'document_extract', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['document_extract'], eval_status: 'untested', eval_report: {} },
-      { role: 'markdown_extract', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['markdown_extract'], eval_status: 'untested', eval_report: {} },
-      { role: 'vision', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['vision'], eval_status: 'untested', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'shared-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'passed',
+        eval_report: {},
+      },
+      {
+        role: 'document_extract',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['document_extract'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'markdown_extract',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['markdown_extract'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'vision',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['vision'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()
@@ -249,16 +456,48 @@ describe('LLMSettingsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(saveLLMRole).toHaveBeenCalledTimes(4)
-    expect(saveLLMRole).toHaveBeenCalledWith('tool_agent', expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }))
-    expect(saveLLMRole).toHaveBeenCalledWith('document_extract', expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }))
-    expect(saveLLMRole).toHaveBeenCalledWith('markdown_extract', expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }))
-    expect(saveLLMRole).toHaveBeenCalledWith('vision', expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }))
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'tool_agent',
+      expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }),
+    )
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'document_extract',
+      expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }),
+    )
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'markdown_extract',
+      expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }),
+    )
+    expect(saveLLMRole).toHaveBeenCalledWith(
+      'vision',
+      expect.objectContaining({ model_name: 'shared-model', context_window: 32768, enabled: true }),
+    )
   })
 
   it('allows releasing an active role from the shared backend view', async () => {
     mockState.configs = [
-      { role: 'tool_agent', backend_type: 'llama_server', api_base: 'https://llm.example/v1', model_name: 'tool-model', enabled: true, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: ['tool_calls'], eval_status: 'untested', eval_report: {} },
-      { role: 'vision', backend_type: 'disabled', enabled: false, has_api_key: false, updated_at: '2026-05-12T00:00:00Z', capability_flags: [], eval_status: 'untested', eval_report: {} },
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+      {
+        role: 'vision',
+        backend_type: 'disabled',
+        enabled: false,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: [],
+        eval_status: 'untested',
+        eval_report: {},
+      },
     ]
     const user = userEvent.setup()
     renderPage()

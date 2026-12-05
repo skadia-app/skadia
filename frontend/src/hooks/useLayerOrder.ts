@@ -11,13 +11,13 @@ export interface LayerEntry {
 const LS_KEY = 'skadia-layer-order'
 
 const SYSTEM_DEFAULTS: LayerEntry[] = [
-  { key: 'summits',          zone: 'above', maplibreIds: ['summits-layer'] },
-  { key: 'waters',           zone: 'above', maplibreIds: ['waters-layer'] },
-  { key: 'forests',          zone: 'above', maplibreIds: ['forests-layer'] },
-  { key: 'visitedPois',      zone: 'above', maplibreIds: ['visited-pois-layer'] },
-  { key: 'amenities',        zone: 'above', maplibreIds: ['pois-layer'] },
-  { key: 'coverage-nature',  zone: 'below', maplibreIds: [] },
-  { key: 'coverage-noise',   zone: 'below', maplibreIds: [] },
+  { key: 'summits', zone: 'above', maplibreIds: ['summits-layer'] },
+  { key: 'waters', zone: 'above', maplibreIds: ['waters-layer'] },
+  { key: 'forests', zone: 'above', maplibreIds: ['forests-layer'] },
+  { key: 'visitedPois', zone: 'above', maplibreIds: ['visited-pois-layer'] },
+  { key: 'amenities', zone: 'above', maplibreIds: ['pois-layer'] },
+  { key: 'coverage-nature', zone: 'below', maplibreIds: [] },
+  { key: 'coverage-noise', zone: 'below', maplibreIds: [] },
   { key: 'coverage-traffic', zone: 'below', maplibreIds: [] },
 ]
 
@@ -51,9 +51,7 @@ function persist(entries: LayerEntry[]) {
 }
 
 export function useLayerOrder() {
-  const [entries, setEntries] = useState<LayerEntry[]>(
-    () => loadFromStorage() ?? SYSTEM_DEFAULTS,
-  )
+  const [entries, setEntries] = useState<LayerEntry[]>(() => loadFromStorage() ?? SYSTEM_DEFAULTS)
 
   // Fix 3: registerIds now calls persist
   const registerIds = useCallback((key: string, ids: string[]) => {
@@ -138,7 +136,10 @@ export function useLayerOrder() {
         item.zone = zone
         let insertIdx = next.length
         for (let i = next.length - 1; i >= 0; i--) {
-          if (next[i].zone === zone) { insertIdx = i + 1; break }
+          if (next[i].zone === zone) {
+            insertIdx = i + 1
+            break
+          }
           if (i === 0) insertIdx = 0
         }
         next.splice(insertIdx, 0, item)
@@ -168,28 +169,39 @@ export function useLayerOrder() {
   // above-zone entries pushed to the top of the stack.
   // Guard: skip below-zone loop when belowAnchorId is undefined (vector tiles not yet loaded)
   // to avoid moveLayer(id, undefined) which would silently move layers to the top.
-  const applyOrder = useCallback((map: maplibregl.Map, belowAnchorId?: string) => {
-    const aboveEntries = [...entries].filter(e => e.zone === 'above').reverse()
+  const applyOrder = useCallback(
+    (map: maplibregl.Map, belowAnchorId?: string) => {
+      const aboveEntries = [...entries].filter(e => e.zone === 'above').reverse()
 
-    if (belowAnchorId) {
-      const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
-      for (const entry of belowEntries) {
-        for (const id of entry.maplibreIds) {
-          if (map.getLayer(id)) {
-            try { map.moveLayer(id, belowAnchorId) } catch { /* best-effort */ }
+      if (belowAnchorId) {
+        const belowEntries = [...entries].filter(e => e.zone === 'below').reverse()
+        for (const entry of belowEntries) {
+          for (const id of entry.maplibreIds) {
+            if (map.getLayer(id)) {
+              try {
+                map.moveLayer(id, belowAnchorId)
+              } catch {
+                /* best-effort */
+              }
+            }
           }
         }
       }
-    }
 
-    for (const entry of aboveEntries) {
-      for (const id of entry.maplibreIds) {
-        if (map.getLayer(id)) {
-          try { map.moveLayer(id) } catch { /* best-effort */ }
+      for (const entry of aboveEntries) {
+        for (const id of entry.maplibreIds) {
+          if (map.getLayer(id)) {
+            try {
+              map.moveLayer(id)
+            } catch {
+              /* best-effort */
+            }
+          }
         }
       }
-    }
-  }, [entries])
+    },
+    [entries],
+  )
 
   return {
     layerEntries: entries,

@@ -30,7 +30,7 @@ export default function SleepChart({ data }: Props) {
   const remLabel = t('healthCharts.sleepStages.rem')
   const awakeLabel = t('healthCharts.sleepStages.awake')
   const containerRef = useECharts(
-    (theme) => {
+    theme => {
       const dates = data.map(d => d.calendar_date)
 
       return {

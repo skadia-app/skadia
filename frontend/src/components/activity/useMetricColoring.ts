@@ -89,7 +89,7 @@ export interface UseMetricColoringResult {
   modeByMetric: Partial<Record<Metric, Mode>>
   setMode: (metric: Metric, mode: Mode) => void
   zonesAvailable: (metric: Metric) => boolean
-  effectiveMode: Mode  // resolved mode after zones-availability fallback (N9)
+  effectiveMode: Mode // resolved mode after zones-availability fallback (N9)
 }
 
 export function resolveEffectiveTrackBounds(
@@ -100,7 +100,10 @@ export function resolveEffectiveTrackBounds(
   if (zoomRange) return undefined
   if (!viewportBounds || streams.length === 0) return undefined
 
-  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity
+  let minLat = Infinity,
+    maxLat = -Infinity,
+    minLng = Infinity,
+    maxLng = -Infinity
   for (const s of streams) {
     if (s.lat == null || s.lng == null) continue
     if (s.lat < minLat) minLat = s.lat
@@ -111,8 +114,7 @@ export function resolveEffectiveTrackBounds(
   if (!Number.isFinite(minLat)) return undefined
 
   const fullArea = (maxLat - minLat) * (maxLng - minLng)
-  const viewArea = (viewportBounds.north - viewportBounds.south) *
-                   (viewportBounds.east - viewportBounds.west)
+  const viewArea = (viewportBounds.north - viewportBounds.south) * (viewportBounds.east - viewportBounds.west)
   if (fullArea <= 0 || viewArea / fullArea >= VIEWPORT_MIN_RATIO_FOR_RESAMPLE) return undefined
   return viewportBounds
 }
@@ -124,7 +126,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   const [modeByMetric, setModeByMetric] = useState<Partial<Record<Metric, Mode>>>({})
 
   // Track window width for viewport-adaptive segment budget. Debounced to avoid thrashing on resize.
-  const [windowWidth, setWindowWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1920)
+  const [windowWidth, setWindowWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1920))
   useEffect(() => {
     if (typeof window === 'undefined') return
     let timer: number | null = null
@@ -139,8 +141,8 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     }
   }, [])
 
-  const maxSegments = useMemo(() =>
-    Math.min(MAX_MAP_SEGMENTS, Math.round(windowWidth * MAX_MAP_SEGMENTS_MOBILE_FACTOR)),
+  const maxSegments = useMemo(
+    () => Math.min(MAX_MAP_SEGMENTS, Math.round(windowWidth * MAX_MAP_SEGMENTS_MOBILE_FACTOR)),
     [windowWidth],
   )
 
@@ -148,7 +150,9 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   const metricRef = useRef(metric)
   // Retry budget for applyPaintAndData when the 'track' source isn't yet registered.
   const retriesRef = useRef(0)
-  useEffect(() => { metricRef.current = metric }, [metric])
+  useEffect(() => {
+    metricRef.current = metric
+  }, [metric])
 
   /**
    * Auto-reset metric to 'sport' when:
@@ -160,23 +164,27 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     const current = metricRef.current
     if (current === 'sport') return
     const fieldForMetric: Partial<Record<Metric, keyof StreamPoint>> = {
-      hr: 'heart_rate', speed: 'speed_ms', pace: 'speed_ms',
-      altitude: 'altitude_m', cadence: 'cadence',
-      power: 'power_w', temperature: 'temperature_c',
+      hr: 'heart_rate',
+      speed: 'speed_ms',
+      pace: 'speed_ms',
+      altitude: 'altitude_m',
+      cadence: 'cadence',
+      power: 'power_w',
+      temperature: 'temperature_c',
     }
     const thresholdForMetric: Partial<Record<Metric, number>> = {
-      hr:          METRIC_AVAILABILITY_THRESHOLDS.hr,
-      speed:       METRIC_AVAILABILITY_THRESHOLDS.speed,
-      pace:        METRIC_AVAILABILITY_THRESHOLDS.speed, // pace = speed coverage
-      altitude:    METRIC_AVAILABILITY_THRESHOLDS.altitude,
-      cadence:     METRIC_AVAILABILITY_THRESHOLDS.cadence,
-      power:       METRIC_AVAILABILITY_THRESHOLDS.power,
+      hr: METRIC_AVAILABILITY_THRESHOLDS.hr,
+      speed: METRIC_AVAILABILITY_THRESHOLDS.speed,
+      pace: METRIC_AVAILABILITY_THRESHOLDS.speed, // pace = speed coverage
+      altitude: METRIC_AVAILABILITY_THRESHOLDS.altitude,
+      cadence: METRIC_AVAILABILITY_THRESHOLDS.cadence,
+      power: METRIC_AVAILABILITY_THRESHOLDS.power,
       temperature: METRIC_AVAILABILITY_THRESHOLDS.temperature,
     }
     const field = fieldForMetric[current]
     const threshold = thresholdForMetric[current] ?? 0.3
     if (!field) return
-    const defined = streams.reduce((n, s) => s[field] != null ? n + 1 : n, 0)
+    const defined = streams.reduce((n, s) => (s[field] != null ? n + 1 : n), 0)
     const pct = streams.length > 0 ? defined / streams.length : 0
     if (pct < threshold) setMetric('sport')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,13 +219,16 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     return matchSportZones(activity, zonesData.sports)
   }, [zonesData, activity.sport_type, activity.sub_type, activity.fit_sport_id])
 
-  const zonesAvailable = useCallback((m: Metric): boolean => {
-    if (!sportZones) return false
-    if (m === 'hr')    return sportZones.zones.hr    != null && (sportZones.zones.hr.zone_highs?.length ?? 0) > 0
-    if (m === 'power') return sportZones.zones.power != null && (sportZones.zones.power.zone_highs?.length ?? 0) > 0
-    if (m === 'speed') return sportZones.zones.speed != null && (sportZones.zones.speed.zone_highs?.length ?? 0) > 0
-    return false
-  }, [sportZones])
+  const zonesAvailable = useCallback(
+    (m: Metric): boolean => {
+      if (!sportZones) return false
+      if (m === 'hr') return sportZones.zones.hr != null && (sportZones.zones.hr.zone_highs?.length ?? 0) > 0
+      if (m === 'power') return sportZones.zones.power != null && (sportZones.zones.power.zone_highs?.length ?? 0) > 0
+      if (m === 'speed') return sportZones.zones.speed != null && (sportZones.zones.speed.zone_highs?.length ?? 0) > 0
+      return false
+    },
+    [sportZones],
+  )
 
   const setMode = useCallback((m: Metric, mode: Mode) => {
     setModeByMetric(prev => ({ ...prev, [m]: mode }))
@@ -256,7 +267,8 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     if (pendingFitIdsRef.current.size > 0) return
     const b = map.getBounds()
     const key = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]
-      .map(v => v.toFixed(VIEWPORT_BOUNDS_DECIMALS)).join(',')
+      .map(v => v.toFixed(VIEWPORT_BOUNDS_DECIMALS))
+      .join(',')
     setViewportBoundsKey(key)
   }, [map])
 
@@ -315,11 +327,9 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     return out
   }, [streamChunks, metric, maxSegments, effectiveBounds, scale])
 
-  const featuresWithInside = useMemo(() =>
-    applyInsideFlag(features, zoomRange),
-    [features, zoomRange])
+  const featuresWithInside = useMemo(() => applyInsideFlag(features, zoomRange), [features, zoomRange])
 
-  const colorExpression = useMemo(() => scale ? buildLineColorExpression(scale) : '#9ca3af', [scale])
+  const colorExpression = useMemo(() => (scale ? buildLineColorExpression(scale) : '#9ca3af'), [scale])
 
   // Apply to map
   useEffect(() => {
@@ -347,8 +357,16 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
       retriesRef.current = 0
       src.setData({ type: 'FeatureCollection', features: featuresWithInside })
       if (map.getLayer('track-line')) {
-        map.setPaintProperty('track-line', 'line-color', colorExpression as maplibregl.DataDrivenPropertyValueSpecification<string>)
-        map.setPaintProperty('track-line', 'line-opacity', LINE_OPACITY_EXPRESSION as unknown as maplibregl.DataDrivenPropertyValueSpecification<number>)
+        map.setPaintProperty(
+          'track-line',
+          'line-color',
+          colorExpression as maplibregl.DataDrivenPropertyValueSpecification<string>,
+        )
+        map.setPaintProperty(
+          'track-line',
+          'line-opacity',
+          LINE_OPACITY_EXPRESSION as unknown as maplibregl.DataDrivenPropertyValueSpecification<number>,
+        )
       }
     }
   }, [map, hasGps, featuresWithInside, colorExpression, styleVersion])
@@ -379,24 +397,27 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   // programmaticFit helper — R4: ID-based tracking so parallel fits each resolve independently.
   // The old counter approach had a multiplexing bug: parallel fitBounds calls shared a single
   // once('moveend') decrement, so the first moveend would fire all closures at once.
-  const programmaticFit = useCallback((bounds: maplibregl.LngLatBounds) => {
-    if (!map) return
-    const id = ++nextFitIdRef.current
-    pendingFitIdsRef.current.add(id)
-    let resolved = false
-    const resolve = () => {
-      if (resolved) return
-      resolved = true
-      pendingFitIdsRef.current.delete(id)
-      map.off('moveend', onMoveEnd)
-      window.clearTimeout(fallback)
-    }
-    const onMoveEnd = resolve
-    // Fallback in case fitBounds emits no moveend (duration=0 or bounds already match):
-    const fallback = window.setTimeout(resolve, 900) // duration 600 + 300 margin
-    map.once('moveend', onMoveEnd)
-    map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
-  }, [map])
+  const programmaticFit = useCallback(
+    (bounds: maplibregl.LngLatBounds) => {
+      if (!map) return
+      const id = ++nextFitIdRef.current
+      pendingFitIdsRef.current.add(id)
+      let resolved = false
+      const resolve = () => {
+        if (resolved) return
+        resolved = true
+        pendingFitIdsRef.current.delete(id)
+        map.off('moveend', onMoveEnd)
+        window.clearTimeout(fallback)
+      }
+      const onMoveEnd = resolve
+      // Fallback in case fitBounds emits no moveend (duration=0 or bounds already match):
+      const fallback = window.setTimeout(resolve, 900) // duration 600 + 300 margin
+      map.once('moveend', onMoveEnd)
+      map.fitBounds(bounds, { padding: 50, maxZoom: 18, duration: 600 })
+    },
+    [map],
+  )
 
   return { metric, setMetric, scale, programmaticFit, modeByMetric, setMode, zonesAvailable, effectiveMode }
 }

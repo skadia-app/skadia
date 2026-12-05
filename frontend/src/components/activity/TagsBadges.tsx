@@ -67,7 +67,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
         return updateActivity(activityId, { tags: tags.filter(t => t !== tagToRemove) })
       }
     },
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(['activity', activityId], updated)
       queryClient.invalidateQueries({ queryKey: ['tags'] })
     },
@@ -94,8 +94,10 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
       // Show commute modal when Pendeln tag is added to GPS activity with sufficient distance
       if (tagName.toLowerCase() === 'pendeln' && commuteContext && commuteContext.distanceM >= 400) {
         const startEndDist = haversineM(
-          commuteContext.startLat, commuteContext.startLon,
-          commuteContext.endLat, commuteContext.endLon
+          commuteContext.startLat,
+          commuteContext.startLon,
+          commuteContext.endLat,
+          commuteContext.endLon,
         )
         if (startEndDist > COMMUTE_RADIUS_M) {
           setShowCommuteModal(true)
@@ -115,7 +117,7 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
       await assignActivitiesToTag(tag.id, [activityId])
       return updateActivity(activityId, {})
     },
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(['activity', activityId], updated)
       queryClient.invalidateQueries({ queryKey: ['tags'] })
       setSearch('')
@@ -124,7 +126,14 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
   })
 
   // Close popover on click outside
-  useClickOutside(popoverRef, () => { setAddOpen(false); setSearch('') }, addOpen)
+  useClickOutside(
+    popoverRef,
+    () => {
+      setAddOpen(false)
+      setSearch('')
+    },
+    addOpen,
+  )
 
   // Focus search on open
   useEffect(() => {
@@ -160,13 +169,13 @@ export default function TagsBadges({ tags, activityId, isVirtual, commuteContext
                 <input
                   ref={searchRef}
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={e => setSearch(e.target.value)}
                   placeholder={t('tagsBadges.searchPlaceholder')}
                   className="w-full rounded border border-neutral-200 bg-transparent px-2 py-1.5 text-sm text-neutral-900 outline-none focus:border-accent-400 dark:border-neutral-700 dark:text-neutral-100"
                 />
               </div>
               <div className="max-h-48 overflow-y-auto">
-                {filtered.map((tag) => (
+                {filtered.map(tag => (
                   <button
                     key={tag.id}
                     onClick={() => addMut.mutate(tag.name)}

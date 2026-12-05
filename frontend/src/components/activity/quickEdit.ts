@@ -1,6 +1,15 @@
 import type { Activity, DataVisibility } from '@/api/types'
 import { editableActivityTitleSeed } from '@/lib/activityTitle'
-import { modifierFromTSField, modifierJSONKey, modifierLabel, modifierTagSync, modifierTagSyncOnlySportType, modifierTSField, type SportModifierKey, type SportModifierTSField } from '@/lib/sportModifiers'
+import {
+  modifierFromTSField,
+  modifierJSONKey,
+  modifierLabel,
+  modifierTagSync,
+  modifierTagSyncOnlySportType,
+  modifierTSField,
+  type SportModifierKey,
+  type SportModifierTSField,
+} from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
 import type { updateActivity } from '@/api/activities'
 
@@ -23,11 +32,10 @@ export interface ActivityQuickEditDraft {
 }
 
 const COUPLED_TAGS = new Set(
-  QuickEditApplicableModifierKeys
-    .flatMap((key) => {
-      const tag = modifierTagSync(key)?.systemTag
-      return tag ? [normalizedTagName(tag)] : []
-    }),
+  QuickEditApplicableModifierKeys.flatMap(key => {
+    const tag = modifierTagSync(key)?.systemTag
+    return tag ? [normalizedTagName(tag)] : []
+  }),
 )
 
 const HEATMAP_LOCKING_MODIFIER: SportModifierKey = 'is_virtual'
@@ -110,7 +118,8 @@ export function buildActivityQuickEditPatch(activity: Activity, draft: ActivityQ
       ;(patch as Record<string, unknown>)[jsonKey] = selected
     }
   }
-  if (activity.exclude_from_heatmap !== effectiveExcludeFromHeatmap) patch.exclude_from_heatmap = effectiveExcludeFromHeatmap
+  if (activity.exclude_from_heatmap !== effectiveExcludeFromHeatmap)
+    patch.exclude_from_heatmap = effectiveExcludeFromHeatmap
   if (activity.exclude_from_stats !== draft.excludeFromStats) patch.exclude_from_stats = draft.excludeFromStats
   if (activity.visibility !== draft.visibility) patch.visibility = draft.visibility
   if ((activity.hide_map ?? false) !== draft.hideMap) patch.hide_map = draft.hideMap
@@ -236,8 +245,10 @@ export function quickEditSyncedModifierForTag(draft: ActivityQuickEditDraft, tag
 }
 
 export function quickEditTagRemovalLocked(draft: ActivityQuickEditDraft, tagName: string): boolean {
-  return quickEditSyncedModifierForTag(draft, tagName) === HEATMAP_LOCKING_MODIFIER &&
+  return (
+    quickEditSyncedModifierForTag(draft, tagName) === HEATMAP_LOCKING_MODIFIER &&
     quickEditModifierSelected(draft, HEATMAP_LOCKING_MODIFIER)
+  )
 }
 
 export function quickEditTagRemovalLabel(draft: ActivityQuickEditDraft, tagName: string): string {
@@ -257,7 +268,9 @@ function quickEditModifiersFromActivity(activity: Activity): Partial<Record<Spor
   return modifiers
 }
 
-function dataVisibilityFromActivity(value: DataVisibility | Record<string, unknown> | null | undefined): DataVisibility {
+function dataVisibilityFromActivity(
+  value: DataVisibility | Record<string, unknown> | null | undefined,
+): DataVisibility {
   return {
     heart_rate: value?.heart_rate !== false,
     power: value?.power !== false,

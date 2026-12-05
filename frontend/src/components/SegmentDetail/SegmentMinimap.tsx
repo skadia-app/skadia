@@ -33,21 +33,21 @@ export function SegmentMinimap({ segment }: SegmentMinimapProps) {
     let geometry: GeoJSON.Geometry
     try {
       geometry = JSON.parse(segment.track_geojson) as GeoJSON.Geometry
-    } catch { return }
+    } catch {
+      return
+    }
 
     if (!geometry || !('coordinates' in geometry) || !geometry.coordinates?.length) return
 
-    const coords = geometry.type === 'LineString'
-      ? geometry.coordinates as [number, number][]
-      : (geometry as GeoJSON.MultiLineString).coordinates.flat() as [number, number][]
+    const coords =
+      geometry.type === 'LineString'
+        ? (geometry.coordinates as [number, number][])
+        : ((geometry as GeoJSON.MultiLineString).coordinates.flat() as [number, number][])
 
     if (coords.length === 0) return
 
     // Berechne Bounds VOR der Map-Erstellung, damit kein Zoom-Sprung passiert
-    const bounds = coords.reduce(
-      (b, c) => b.extend(c),
-      new maplibregl.LngLatBounds(coords[0], coords[0])
-    )
+    const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]))
 
     mapRef.current = new maplibregl.Map({
       container: mapContainer.current,
@@ -153,18 +153,20 @@ function checkpointControlFeatures(segment: Segment, labels: { start: string; fi
   return controls.flatMap((control, index): GeoJSON.Feature[] => {
     const geometry = control.geometry as GeoJSON.Geometry | undefined
     if (!geometry) return []
-    const label = control.role === 'start'
-      ? labels.start
-      : control.role === 'finish'
-        ? labels.finish
-        : String(index + 1)
-    const point = control.geometry_shape === 'point' || control.geometry_shape === 'circle'
-      ? geometry
-      : centroidFeatureGeometry(geometry)
+    const label =
+      control.role === 'start' ? labels.start : control.role === 'finish' ? labels.finish : String(index + 1)
+    const point =
+      control.geometry_shape === 'point' || control.geometry_shape === 'circle'
+        ? geometry
+        : centroidFeatureGeometry(geometry)
     const features: GeoJSON.Feature[] = []
     if (control.primitive === 'area') {
       if (control.geometry_shape === 'circle' && geometry.type === 'Point' && control.area_radius_m) {
-        features.push({ type: 'Feature', geometry: circleAreaGeometry(geometry.coordinates as [number, number], control.area_radius_m), properties: { kind: 'area' } })
+        features.push({
+          type: 'Feature',
+          geometry: circleAreaGeometry(geometry.coordinates as [number, number], control.area_radius_m),
+          properties: { kind: 'area' },
+        })
       } else if (geometry.type !== 'Point') {
         features.push({ type: 'Feature', geometry, properties: { kind: 'area' } })
       }
@@ -178,16 +180,13 @@ function checkpointControlFeatures(segment: Segment, labels: { start: string; fi
 
 function circleAreaGeometry(coord: [number, number], radiusM: number): GeoJSON.Polygon {
   const steps = 48
-  const latRad = coord[1] * Math.PI / 180
+  const latRad = (coord[1] * Math.PI) / 180
   const latDelta = radiusM / 111_320
   const lngDelta = radiusM / (111_320 * Math.max(Math.cos(latRad), 0.01))
   const ring: [number, number][] = []
   for (let i = 0; i <= steps; i++) {
     const angle = (i / steps) * Math.PI * 2
-    ring.push([
-      coord[0] + Math.cos(angle) * lngDelta,
-      coord[1] + Math.sin(angle) * latDelta,
-    ])
+    ring.push([coord[0] + Math.cos(angle) * lngDelta, coord[1] + Math.sin(angle) * latDelta])
   }
   return { type: 'Polygon', coordinates: [ring] }
 }

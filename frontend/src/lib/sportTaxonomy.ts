@@ -91,12 +91,12 @@ export interface RouteSportOption {
 
 // ── Categories ──────────────────────────────────────────────────────────────────
 
-export const CATEGORIES: SportCategory[] = GENERATED_CATEGORIES.map((c) => ({
+export const CATEGORIES: SportCategory[] = GENERATED_CATEGORIES.map(c => ({
   ...c,
   labels: c.labels,
 }))
 
-const categoryMap = new Map<string, SportCategory>(CATEGORIES.map((c) => [c.key, c]))
+const categoryMap = new Map<string, SportCategory>(CATEGORIES.map(c => [c.key, c]))
 const UNKNOWN_CATEGORY: SportCategory = {
   key: 'other',
   label: 'Sonstiges',
@@ -112,14 +112,18 @@ const UNKNOWN_CATEGORY: SportCategory = {
 
 // ── Sport Definitions ───────────────────────────────────────────────────────────
 
-const generatedSportDefs = new Map<string, (typeof GENERATED_SPORT_DEFS)[number]>(GENERATED_SPORT_DEFS.map((s) => [s.sportType, s]))
+const generatedSportDefs = new Map<string, (typeof GENERATED_SPORT_DEFS)[number]>(
+  GENERATED_SPORT_DEFS.map(s => [s.sportType, s]),
+)
 const projectedSportOrder = sportOrderFromActivityFilterProjection()
 const projectedSportOrderSet = new Set<string>(projectedSportOrder)
 
 export const SPORT_DEFS: SportDef[] = [
-  ...projectedSportOrder.map((sportType) => generatedSportDefs.get(sportType)).filter((s): s is (typeof GENERATED_SPORT_DEFS)[number] => Boolean(s)),
-  ...GENERATED_SPORT_DEFS.filter((s) => !projectedSportOrderSet.has(s.sportType)),
-].map((s) => ({
+  ...projectedSportOrder
+    .map(sportType => generatedSportDefs.get(sportType))
+    .filter((s): s is (typeof GENERATED_SPORT_DEFS)[number] => Boolean(s)),
+  ...GENERATED_SPORT_DEFS.filter(s => !projectedSportOrderSet.has(s.sportType)),
+].map(s => ({
   sportType: s.sportType,
   categoryKey: s.categoryKey,
   segmentGroup: s.segmentGroup,
@@ -131,7 +135,7 @@ export const SPORT_DEFS: SportDef[] = [
   selectable: s.selectable,
   traits: copyTraits(s.traits),
   modifierDefaults: copyModifierDefaults('modifierDefaults' in s ? s.modifierDefaults : undefined),
-  subTypes: s.subTypes.map((st) => ({
+  subTypes: s.subTypes.map(st => ({
     ...st,
     labels: st.labels,
     details: st.details,
@@ -155,7 +159,7 @@ function copyModifierDefaults(defaults: GeneratedModifierDefaults | undefined): 
 }
 
 function sportOrderFromActivityFilterProjection(): string[] {
-  const preset = GENERATED_ACTIVITY_FILTER_PRESETS.find((candidate) => candidate.key === 'activity_all')
+  const preset = GENERATED_ACTIVITY_FILTER_PRESETS.find(candidate => candidate.key === 'activity_all')
   const order: string[] = []
   const seen = new Set<string>()
   for (const group of preset?.groups ?? []) {
@@ -168,7 +172,9 @@ function sportOrderFromActivityFilterProjection(): string[] {
   return order
 }
 
-type GeneratedLegacyAlias = (typeof GENERATED_LEGACY_ALIASES)[number] | (typeof GENERATED_LEGACY_SUBTYPE_ALIASES)[number]
+type GeneratedLegacyAlias =
+  | (typeof GENERATED_LEGACY_ALIASES)[number]
+  | (typeof GENERATED_LEGACY_SUBTYPE_ALIASES)[number]
 
 function tupleFromGeneratedAlias(alias: GeneratedLegacyAlias): SportTuple {
   return {
@@ -179,11 +185,11 @@ function tupleFromGeneratedAlias(alias: GeneratedLegacyAlias): SportTuple {
 }
 
 const legacyAliasMap = new Map<string, SportTuple>(
-  GENERATED_LEGACY_ALIASES.map((alias) => [alias.raw, tupleFromGeneratedAlias(alias)])
+  GENERATED_LEGACY_ALIASES.map(alias => [alias.raw, tupleFromGeneratedAlias(alias)]),
 )
 
 const legacySubtypeAliasMap = new Map<string, SportTuple>(
-  GENERATED_LEGACY_SUBTYPE_ALIASES.map((alias) => [tupleKey(alias.raw, alias.rawSub), tupleFromGeneratedAlias(alias)])
+  GENERATED_LEGACY_SUBTYPE_ALIASES.map(alias => [tupleKey(alias.raw, alias.rawSub), tupleFromGeneratedAlias(alias)]),
 )
 
 function tupleKey(sportType: string, subType: string): string {
@@ -212,9 +218,7 @@ export const PROMOTE_SUB_TYPE = new Set(['training', 'fitness_equipment', 'racke
 // ── Fallback humanizer ──────────────────────────────────────────────────────────
 
 function humanize(raw: string): string {
-  return raw
-    .replace(/_/g, ' ')
-    .replace(/\b\w/g, (c) => c.toUpperCase())
+  return raw.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
 // ── Lookup Functions ────────────────────────────────────────────────────────────
@@ -227,7 +231,10 @@ export function normalizeSportTuple(sportType: string, subType: string | null = 
     return {
       sportType: subtypeAlias.sportType,
       subType: subtypeAlias.subType,
-      modifiers: { ...modifierDefaultsForTuple(subtypeAlias.sportType, subtypeAlias.subType), ...subtypeAlias.modifiers },
+      modifiers: {
+        ...modifierDefaultsForTuple(subtypeAlias.sportType, subtypeAlias.subType),
+        ...subtypeAlias.modifiers,
+      },
     }
   }
   const alias = legacyAliasMap.get(trimmedSport)
@@ -258,7 +265,7 @@ export function modifierDefaultsForTuple(sportType: string, subType = ''): Modif
   const defaults: ModifierDefaults = { ...sport.modifierDefaults }
   const cleanSubType = subType.trim()
   if (cleanSubType && cleanSubType !== 'generic') {
-    const subtype = sport.subTypes.find((st) => st.subType === cleanSubType)
+    const subtype = sport.subTypes.find(st => st.subType === cleanSubType)
     if (!subtype) return defaults
     Object.assign(defaults, subtype.modifierDefaults)
   }
@@ -286,14 +293,16 @@ export function getSegmentGroup(sportType: string): 'bike' | 'foot' | 'swim' | '
 export function sportLabel(sportType: string, subType?: string | null, opts?: SportLabelOptions): string {
   const trimmedSport = sportType.trim()
   if (legacyAliasMap.has(trimmedSport)) {
-    return opts?.language === 'en' ? `Legacy sport (${humanize(trimmedSport)})` : `Veraltete Sportart (${humanize(trimmedSport)})`
+    return opts?.language === 'en'
+      ? `Legacy sport (${humanize(trimmedSport)})`
+      : `Veraltete Sportart (${humanize(trimmedSport)})`
   }
   const tuple = { sportType: trimmedSport, subType: subType?.trim() ?? '' }
   const d = sportMap.get(tuple.sportType)
   if (!d) return humanize(sportType)
 
   if (tuple.subType && tuple.subType !== 'generic') {
-    const st = d.subTypes.find((s) => s.subType === tuple.subType)
+    const st = d.subTypes.find(s => s.subType === tuple.subType)
     if (st) {
       if (opts?.mode === 'withParent' && !subTypeLabelCanStandAlone(d)) {
         return `${localizeString(d.labels, opts?.language)} (${localizeString(st.labels, opts?.language)})`
@@ -342,13 +351,14 @@ export function sportsInCategory(categoryKey: string): SportDef[] {
 }
 
 export function canonicalSportOptions(language?: SupportedLanguage): SportOption[] {
-  return SPORT_DEFS.map((s) => ({ value: s.sportType, label: localizeString(s.labels, language) }))
+  return SPORT_DEFS.map(s => ({ value: s.sportType, label: localizeString(s.labels, language) }))
 }
 
 export function selectableParentSportOptions(language?: SupportedLanguage): SportOption[] {
-  return SPORT_DEFS
-    .filter((s) => s.selectable && s.sportType !== 'unknown')
-    .map((s) => ({ value: s.sportType, label: localizeString(s.labels, language) }))
+  return SPORT_DEFS.filter(s => s.selectable && s.sportType !== 'unknown').map(s => ({
+    value: s.sportType,
+    label: localizeString(s.labels, language),
+  }))
 }
 
 export function selectableSportTupleOptions(language?: SupportedLanguage): SportOption[] {
@@ -359,7 +369,11 @@ export function selectableSportTupleOptions(language?: SupportedLanguage): Sport
     }
     for (const st of s.subTypes) {
       if (st.selectable) {
-        options.push({ value: s.sportType, subType: st.subType, label: sportLabel(s.sportType, st.subType, { language }) })
+        options.push({
+          value: s.sportType,
+          subType: st.subType,
+          label: sportLabel(s.sportType, st.subType, { language }),
+        })
       }
     }
   }
@@ -367,14 +381,13 @@ export function selectableSportTupleOptions(language?: SupportedLanguage): Sport
 }
 
 export function manualActivitySportOptions(): SportDef[] {
-  return SPORT_DEFS.filter((s) => s.sportType !== 'unknown' && (s.selectable || s.subTypes.some((st) => st.selectable)))
+  return SPORT_DEFS.filter(s => s.sportType !== 'unknown' && (s.selectable || s.subTypes.some(st => st.selectable)))
 }
 
 export function routeSportOptions(language?: SupportedLanguage): RouteSportOption[] {
-  return GENERATED_SEGMENT_PROJECTION.routeOptions
-    .map((option) => ({
-      sportType: option.sportType,
-      subType: 'subType' in option ? option.subType : undefined,
-      label: sportLabel(option.sportType, 'subType' in option ? option.subType : undefined, { language }),
-    }))
+  return GENERATED_SEGMENT_PROJECTION.routeOptions.map(option => ({
+    sportType: option.sportType,
+    subType: 'subType' in option ? option.subType : undefined,
+    label: sportLabel(option.sportType, 'subType' in option ? option.subType : undefined, { language }),
+  }))
 }

@@ -30,10 +30,7 @@ describe('ConditionalField', () => {
 
   it('TestRendersChildrenWhenShowWhenMatches', () => {
     render(
-      <ConditionalField
-        attribute={attrWithShowWhen}
-        siblingValues={{ 'bike.wheel_size': 'mullet' }}
-      >
+      <ConditionalField attribute={attrWithShowWhen} siblingValues={{ 'bike.wheel_size': 'mullet' }}>
         <div data-testid="child">Vorne-Größe</div>
       </ConditionalField>,
     )
@@ -42,10 +39,7 @@ describe('ConditionalField', () => {
 
   it('TestRendersNothingWhenShowWhenDoesNotMatch', () => {
     render(
-      <ConditionalField
-        attribute={attrWithShowWhen}
-        siblingValues={{ 'bike.wheel_size': 's29' }}
-      >
+      <ConditionalField attribute={attrWithShowWhen} siblingValues={{ 'bike.wheel_size': 's29' }}>
         <div data-testid="child">Vorne-Größe</div>
       </ConditionalField>,
     )
@@ -64,20 +58,14 @@ describe('ConditionalField', () => {
   it('TestUpdatesVisibilityOnSiblingChange', () => {
     // Simulate a sibling value change by re-rendering with different props
     const { rerender } = render(
-      <ConditionalField
-        attribute={attrWithShowWhen}
-        siblingValues={{ 'bike.wheel_size': 's29' }}
-      >
+      <ConditionalField attribute={attrWithShowWhen} siblingValues={{ 'bike.wheel_size': 's29' }}>
         <div data-testid="child">Vorne-Größe</div>
       </ConditionalField>,
     )
     expect(screen.queryByTestId('child')).not.toBeInTheDocument()
 
     rerender(
-      <ConditionalField
-        attribute={attrWithShowWhen}
-        siblingValues={{ 'bike.wheel_size': 'mullet' }}
-      >
+      <ConditionalField attribute={attrWithShowWhen} siblingValues={{ 'bike.wheel_size': 'mullet' }}>
         <div data-testid="child">Vorne-Größe</div>
       </ConditionalField>,
     )

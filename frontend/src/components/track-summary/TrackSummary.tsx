@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react'
-import type {
-  ActivityTrackSummary,
-  TrackSummaryGeoTagItem,
-  TrackSummaryWaterItem,
-} from '@/api/trackSummary'
-import StatsRow, { type ScaleAggregate, type StatsRowProps, type SummaryItem, type VfAggregate, type ScaleKind } from './StatsRow'
+import type { ActivityTrackSummary, TrackSummaryGeoTagItem, TrackSummaryWaterItem } from '@/api/trackSummary'
+import StatsRow, {
+  type ScaleAggregate,
+  type StatsRowProps,
+  type SummaryItem,
+  type VfAggregate,
+  type ScaleKind,
+} from './StatsRow'
 import { computeScaleBreakdown } from '@/lib/trackSummaryScales'
 
 const SAC_ORDER = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'] as const
@@ -34,10 +36,7 @@ interface TrackSummaryProps {
   children?: ReactNode
 }
 
-function pickMaxScale(
-  ranges: Record<string, unknown> | null,
-  order: readonly string[],
-): ScaleAggregate | null {
+function pickMaxScale(ranges: Record<string, unknown> | null, order: readonly string[]): ScaleAggregate | null {
   if (!ranges) return null
   let max: string | null = null
   for (const level of order) {
@@ -77,12 +76,24 @@ function toSummaryItem(item: TrackSummaryGeoTagItem | TrackSummaryWaterItem): Su
  * Call this when you need the pills row somewhere other than the
  * default top position (e.g. as `pills` prop of SurfacesSection).
  */
-export function buildStatsRowProps(summary: ActivityTrackSummary): Pick<
+export function buildStatsRowProps(
+  summary: ActivityTrackSummary,
+): Pick<
   StatsRowProps,
-  | 'forestPct' | 'protectedPct' | 'summits' | 'waters' | 'settlements'
-  | 'sacAggregate' | 'mtbAggregate' | 'vfAggregate'
-  | 'sacBreakdown' | 'mtbBreakdown' | 'vfBreakdown'
-  | 'sacMaxLevel' | 'mtbMaxLevel' | 'vfMaxLevel'
+  | 'forestPct'
+  | 'protectedPct'
+  | 'summits'
+  | 'waters'
+  | 'settlements'
+  | 'sacAggregate'
+  | 'mtbAggregate'
+  | 'vfAggregate'
+  | 'sacBreakdown'
+  | 'mtbBreakdown'
+  | 'vfBreakdown'
+  | 'sacMaxLevel'
+  | 'mtbMaxLevel'
+  | 'vfMaxLevel'
 > {
   const sacResult = computeScaleBreakdown(summary.sac_ranges, summary.resample_spacing_m, SAC_ORDER)
   const mtbResult = computeScaleBreakdown(summary.mtb_ranges, summary.resample_spacing_m, MTB_ORDER)

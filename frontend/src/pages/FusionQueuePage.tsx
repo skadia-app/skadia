@@ -28,7 +28,12 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
       await dismissFusionCandidate(c.activity_id_a, c.activity_id_b)
       onDismissed()
     } catch {
-      addToast({ type: 'error', title: t('workshopOperations.fusionQueue.toasts.dismissFailedTitle'), message: t('workshopOperations.fusionQueue.toasts.dismissFailedMessage'), duration: 0 })
+      addToast({
+        type: 'error',
+        title: t('workshopOperations.fusionQueue.toasts.dismissFailedTitle'),
+        message: t('workshopOperations.fusionQueue.toasts.dismissFailedMessage'),
+        duration: 0,
+      })
     }
   }
 
@@ -56,26 +61,36 @@ function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: ()
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">{c.title_a || t('workshopOperations.common.untitled')}</p>
+                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                  {c.title_a || t('workshopOperations.common.untitled')}
+                </p>
                 {(c.group_id_a ?? null) !== null && (
                   <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
                     {t('workshopOperations.fusionQueue.groupBadge')}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-neutral-400">{fmtDateCompact(c.started_at_a, null)} · {formatDistanceCompact(c.distance_m_a)} · {sportMeta(c.sport_type_a, c.sub_type_a, c.is_electric_a, c.is_indoor_a, c.is_virtual_a)}</p>
+              <p className="text-xs text-neutral-400">
+                {fmtDateCompact(c.started_at_a, null)} · {formatDistanceCompact(c.distance_m_a)} ·{' '}
+                {sportMeta(c.sport_type_a, c.sub_type_a, c.is_electric_a, c.is_indoor_a, c.is_virtual_a)}
+              </p>
             </div>
             <div className="text-neutral-400 self-center text-xs">↔</div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">{c.title_b || t('workshopOperations.common.untitled')}</p>
+                <p className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                  {c.title_b || t('workshopOperations.common.untitled')}
+                </p>
                 {(c.group_id_b ?? null) !== null && (
                   <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400">
                     {t('workshopOperations.fusionQueue.groupBadge')}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-neutral-400">{fmtDateCompact(c.started_at_b, null)} · {formatDistanceCompact(c.distance_m_b)} · {sportMeta(c.sport_type_b, c.sub_type_b, c.is_electric_b, c.is_indoor_b, c.is_virtual_b)}</p>
+              <p className="text-xs text-neutral-400">
+                {fmtDateCompact(c.started_at_b, null)} · {formatDistanceCompact(c.distance_m_b)} ·{' '}
+                {sportMeta(c.sport_type_b, c.sub_type_b, c.is_electric_b, c.is_indoor_b, c.is_virtual_b)}
+              </p>
             </div>
           </div>
           <p className="text-xs text-neutral-400 mt-1">
@@ -158,10 +173,7 @@ export default function FusionQueuePage() {
       {isLoading ? (
         <div className="flex items-center justify-center py-12 text-neutral-400 text-sm">{t('common.loading')}</div>
       ) : (
-        <DuplicateReviewPanel
-          groups={groups}
-          onDone={() => refetch()}
-        />
+        <DuplicateReviewPanel groups={groups} onDone={() => refetch()} />
       )}
 
       {/* Tier 2: GPS similarity candidates */}
@@ -172,7 +184,9 @@ export default function FusionQueuePage() {
               {t('workshopOperations.fusionQueue.gpsSimilarityPairs')}
             </h2>
             {queueComputing && (
-              <span className="text-xs text-neutral-400 animate-pulse">{t('workshopOperations.fusionQueue.computing')}</span>
+              <span className="text-xs text-neutral-400 animate-pulse">
+                {t('workshopOperations.fusionQueue.computing')}
+              </span>
             )}
           </div>
 
@@ -183,11 +197,7 @@ export default function FusionQueuePage() {
           ) : (
             <div>
               {queueItems.map(c => (
-                <CandidateRow
-                  key={`${c.activity_id_a}-${c.activity_id_b}`}
-                  c={c}
-                  onDismissed={handleDismissed}
-                />
+                <CandidateRow key={`${c.activity_id_a}-${c.activity_id_b}`} c={c} onDismissed={handleDismissed} />
               ))}
             </div>
           )}

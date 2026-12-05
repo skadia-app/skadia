@@ -27,10 +27,12 @@ afterEach(() => {
 describe('throwOnApiResponse', () => {
   it('throws ApiError with parsed json for non-ok apiFetch responses', async () => {
     const error = await captureApiError(
-      throwOnApiResponse(jsonResponse(
-        { error_code: 'storage_quota_exceeded', code: 'quota_exceeded', message: 'Zu groß' },
-        { status: 409 },
-      )),
+      throwOnApiResponse(
+        jsonResponse(
+          { error_code: 'storage_quota_exceeded', code: 'quota_exceeded', message: 'Zu groß' },
+          { status: 409 },
+        ),
+      ),
     )
 
     expect(error.status).toBe(409)
@@ -40,18 +42,18 @@ describe('throwOnApiResponse', () => {
 
   it('throws ApiError with raw body for text and empty non-ok responses', async () => {
     const textError = await captureApiError(
-      throwOnApiResponse(new Response('plain failure', {
-        status: 500,
-        headers: { 'Content-Type': 'text/plain' },
-      })),
+      throwOnApiResponse(
+        new Response('plain failure', {
+          status: 500,
+          headers: { 'Content-Type': 'text/plain' },
+        }),
+      ),
     )
     expect(textError.status).toBe(500)
     expect(textError.body).toBe('plain failure')
     expect(textError.json).toBeUndefined()
 
-    const emptyError = await captureApiError(
-      throwOnApiResponse(new Response(null, { status: 503 })),
-    )
+    const emptyError = await captureApiError(throwOnApiResponse(new Response(null, { status: 503 })))
     expect(emptyError.status).toBe(503)
     expect(emptyError.body).toBe('')
     expect(emptyError.json).toBeUndefined()
@@ -60,15 +62,18 @@ describe('throwOnApiResponse', () => {
   it('returns null for empty successes and parses json success bodies', async () => {
     await expect(throwOnApiResponse(new Response(null, { status: 204 }))).resolves.toBeNull()
     await expect(throwOnApiResponse(new Response(null, { status: 202 }))).resolves.toBeNull()
-    await expect(throwOnApiResponse(new Response('accepted', {
-      status: 202,
-      headers: { 'Content-Type': 'text/plain' },
-    }))).resolves.toBeNull()
+    await expect(
+      throwOnApiResponse(
+        new Response('accepted', {
+          status: 202,
+          headers: { 'Content-Type': 'text/plain' },
+        }),
+      ),
+    ).resolves.toBeNull()
 
-    await expect(throwOnApiResponse<{ ok: boolean }>(jsonResponse(
-      { ok: true },
-      { status: 200 },
-    ))).resolves.toEqual({ ok: true })
+    await expect(throwOnApiResponse<{ ok: boolean }>(jsonResponse({ ok: true }, { status: 200 }))).resolves.toEqual({
+      ok: true,
+    })
   })
 
   it('does not retry non-idempotent POST after a 401 apiFetch response', async () => {
@@ -104,9 +109,7 @@ describe('throwOnApiResponse', () => {
       return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
     })
 
-    await expect(
-      apiClient('/admin/storage/reconcile', { method: 'POST' }),
-    ).rejects.toMatchObject({ status: 401 })
+    await expect(apiClient('/admin/storage/reconcile', { method: 'POST' })).rejects.toMatchObject({ status: 401 })
 
     const postCalls = calls.filter(call => call.url.endsWith('/admin/storage/reconcile'))
     expect(postCalls).toHaveLength(1)

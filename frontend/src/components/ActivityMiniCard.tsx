@@ -22,21 +22,17 @@ export default function ActivityMiniCard({ activity, photoCount }: Props) {
       {/* Track map or placeholder */}
       <div className="rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-800 aspect-[5/3] relative">
         {activity.track_geojson ? (
-          <StaticTrackMap
-            geojsonStr={activity.track_geojson}
-            color={color}
-            className="w-full h-full"
-          />
+          <StaticTrackMap geojsonStr={activity.track_geojson} color={color} className="w-full h-full" />
         ) : activity.lat && activity.lng ? (
           <div className="w-full h-full flex items-center justify-center">
             <svg className="w-8 h-8 text-neutral-400" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
+              <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
             </svg>
           </div>
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <svg className="w-8 h-8 text-neutral-300 dark:text-neutral-600" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/>
+              <path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z" />
             </svg>
           </div>
         )}

@@ -78,31 +78,39 @@ describe('jobLabels', () => {
 
     await i18n.changeLanguage('en')
 
-    expect(getJobNotificationTitle({ ...baseJob, entity_name: 'Morning Ride' })).toBe('Garmin import - Morning Ride completed')
+    expect(getJobNotificationTitle({ ...baseJob, entity_name: 'Morning Ride' })).toBe(
+      'Garmin import - Morning Ride completed',
+    )
     expect(getJobNotificationTitle(failedUnknownJob)).toBe('Background job failed')
     expect(getJobStatusLabel('failed')).toBe('Failed')
   })
 
   it('formats structured admin job messages without exposing unknown backend codes', async () => {
-    expect(getJobMessageLabel({
-      ...baseJob,
-      message_code: 'admin.osm.update.patch_failed',
-      params: { region_id: 'europe_alps' },
-    })).toBe('OSM-Update-Patch für europe_alps fehlgeschlagen')
+    expect(
+      getJobMessageLabel({
+        ...baseJob,
+        message_code: 'admin.osm.update.patch_failed',
+        params: { region_id: 'europe_alps' },
+      }),
+    ).toBe('OSM-Update-Patch für europe_alps fehlgeschlagen')
     expect(getJobMessageLabel({ ...baseJob, message_code: 'admin.private.raw_code' })).toBeNull()
 
     await i18n.changeLanguage('en')
 
-    expect(getJobMessageLabel({
-      ...baseJob,
-      message_code: 'admin.osm.update.completed',
-      params: { region_id: 'europe_alps', sequence_number: 123 },
-    })).toBe('OSM update for europe_alps completed')
-    expect(getJobNotificationTitle({
-      ...baseJob,
-      status: 'failed',
-      message_code: 'admin.osm.update.region_not_in_catalog',
-      params: { region_id: 'europe_alps' },
-    })).toBe('OSM update region europe_alps is not in the catalog')
+    expect(
+      getJobMessageLabel({
+        ...baseJob,
+        message_code: 'admin.osm.update.completed',
+        params: { region_id: 'europe_alps', sequence_number: 123 },
+      }),
+    ).toBe('OSM update for europe_alps completed')
+    expect(
+      getJobNotificationTitle({
+        ...baseJob,
+        status: 'failed',
+        message_code: 'admin.osm.update.region_not_in_catalog',
+        params: { region_id: 'europe_alps' },
+      }),
+    ).toBe('OSM update region europe_alps is not in the catalog')
   })
 })

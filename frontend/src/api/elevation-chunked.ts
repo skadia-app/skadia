@@ -97,12 +97,7 @@ export async function getElevationAtVerticesChunked(
   }
 
   // Spec §6 Class B: warn once per session when DEM has zero data for this area.
-  if (
-    addToast !== null &&
-    !demCoverageWarnedThisSession &&
-    points.length > 0 &&
-    points.every(p => p.ele_m === null)
-  ) {
+  if (addToast !== null && !demCoverageWarnedThisSession && points.length > 0 && points.every(p => p.ele_m === null)) {
     demCoverageWarnedThisSession = true
     addToast({
       type: 'info',
@@ -122,10 +117,7 @@ export async function getElevationAtVerticesChunked(
  * so that junction-dedup in concatProfilesWithDedup can drop the duplicate
  * without losing elevation coverage.
  */
-export function splitLineStringAtVertices(
-  line: GeoJSON.LineString,
-  maxVertices: number,
-): GeoJSON.LineString[] {
+export function splitLineStringAtVertices(line: GeoJSON.LineString, maxVertices: number): GeoJSON.LineString[] {
   const chunks: GeoJSON.LineString[] = []
   const stride = maxVertices - 1 // overlap of 1 vertex per chunk
   for (let start = 0; start < line.coordinates.length - 1; start += stride) {
@@ -191,10 +183,7 @@ export function concatProfilesWithDedup(
  * RouteElevationPoint[] with Haversine-based cumulative distances derived
  * from the input coordinates.
  */
-function fractionProfileToRoutePoints(
-  profile: ElevationPoint[],
-  coords: GeoJSON.Position[],
-): RouteElevationPoint[] {
+function fractionProfileToRoutePoints(profile: ElevationPoint[], coords: GeoJSON.Position[]): RouteElevationPoint[] {
   if (profile.length === 0) return []
   const cumDist = computeCumulativeDistancesFromCoords(coords)
   return profile.map((p, i) => ({
