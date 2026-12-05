@@ -6,6 +6,7 @@ import type { MaintenanceAlert } from '@/api/types'
 import { formatUsageMetricValue } from '@/lib/gearUsageMetrics'
 import { displayServiceIntervalName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import type { UnitFormatOptions } from '@/lib/units'
 
 type AlertGroup = {
   gearId: string
@@ -60,6 +61,7 @@ export default function MaintenanceAlerts() {
 function AlertItem({ alert }: { alert: MaintenanceAlert }) {
   const { t } = useTranslation()
   const { options: unitOptions } = useUnitFormatters()
+  const overdueBy = alert.current_value - alert.threshold_value
   const pct = alert.threshold_value > 0
     ? Math.round((alert.current_value / alert.threshold_value) * 100)
     : 0
@@ -74,7 +76,7 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
           {alert.component_name}
         </div>
         <div className="text-xs text-neutral-500 dark:text-neutral-400">
-          {displayServiceIntervalName(alert.interval_name, t)}: {formatUsageMetricValue(alert.interval_type, alert.current_value, unitOptions)} / {formatUsageMetricValue(alert.interval_type, alert.threshold_value, unitOptions)}
+          {displayServiceIntervalName(alert.interval_name, t)}: {formatAlertValue(alert.interval_type, alert.current_value, unitOptions)} / {formatAlertValue(alert.interval_type, alert.threshold_value, unitOptions)}
         </div>
       </div>
       <span
@@ -84,10 +86,28 @@ function AlertItem({ alert }: { alert: MaintenanceAlert }) {
             : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
         }`}
       >
-        {alert.is_overdue ? t('activityOperations.maintenance.overduePercent', { pct }) : `${pct}%`}
+        {alert.is_overdue
+          ? overdueBy > 0
+            ? t('activityOperations.maintenance.overdueBy', {
+              amount: formatAlertValue(alert.interval_type, overdueBy, unitOptions),
+            })
+            : t('activityOperations.maintenance.due')
+          : `${pct}%`}
       </span>
     </Link>
   )
+}
+
+function formatAlertValue(metric: string, value: number, options: UnitFormatOptions): string {
+  if ((metric === 'elapsed_time_s' || metric === 'moving_time_s') && value > 0 && value < 3600) {
+    const useMinutes = value >= 60
+    return new Intl.NumberFormat(options.locale, {
+      style: 'unit',
+      unit: useMinutes ? 'minute' : 'second',
+      maximumFractionDigits: 1,
+    }).format(useMinutes ? value / 60 : value)
+  }
+  return formatUsageMetricValue(metric, value, options)
 }
 
 function groupAlertsByGear(alerts: MaintenanceAlert[]): AlertGroup[] {

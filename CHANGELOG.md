@@ -4,6 +4,14 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-04 — Maintenance alerts
+
+### Fixed
+
+- Dashboard maintenance alerts show how far service is overdue instead of an oversized percentage, and short service thresholds no longer display as zero hours (#133).
+
+---
+
 ## 2026-12-03
 
 ### Added

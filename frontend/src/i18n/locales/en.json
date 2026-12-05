@@ -7469,7 +7469,7 @@
       "entryCount_other": "{{count}} entries",
       "due": "Maintenance due",
       "dueSoon": "Due soon",
-      "overduePercent": "Overdue ({{pct}}%)"
+      "overdueBy": "Overdue by {{amount}}"
     },
     "gear": {
       "title": "Gear",

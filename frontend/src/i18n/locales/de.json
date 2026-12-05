@@ -7469,7 +7469,7 @@
       "entryCount_other": "{{count}} Einträge",
       "due": "Wartung fällig",
       "dueSoon": "Bald fällig",
-      "overduePercent": "Überfällig ({{pct}}%)"
+      "overdueBy": "Überfällig um {{amount}}"
     },
     "gear": {
       "title": "Ausrüstung",
