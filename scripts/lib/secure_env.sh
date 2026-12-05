@@ -109,6 +109,12 @@ secure_env_set() {
     value_file="$tmpdir/value"
     printf '%s' "$value" > "$value_file"
     chmod 0600 "$value_file"
+    # Two passes over the same file: the first records whether an active KEY=
+    # line exists. The first active line is replaced and later active
+    # duplicates are dropped; a commented-out "# KEY=" template line is only
+    # activated when no active line exists, and then only the first one, so
+    # documentation examples never turn into duplicate keys. A replaced line
+    # keeps a trailing CR so files with CRLF endings stay consistent.
     awk -v key="$key" -v value_file="$value_file" '
         BEGIN {
             if ((getline value < value_file) < 0) {
@@ -116,14 +122,23 @@ secure_env_set() {
             }
             close(value_file)
             written = 0
+            has_active = 0
         }
-        $0 ~ "^" key "=" {
-            print key "=" value
-            written = 1
+        NR == FNR {
+            if ($0 ~ "^" key "=") {
+                has_active = 1
+            }
             next
         }
-        $0 ~ "^#[[:space:]]*" key "=" {
-            print key "=" value
+        $0 ~ "^" key "=" {
+            if (!written) {
+                print key "=" value (/\r$/ ? "\r" : "")
+                written = 1
+            }
+            next
+        }
+        !has_active && !written && $0 ~ "^#[[:space:]]*" key "=" {
+            print key "=" value (/\r$/ ? "\r" : "")
             written = 1
             next
         }
@@ -133,7 +148,7 @@ secure_env_set() {
                 print key "=" value
             }
         }
-    ' "$file" > "$tmp"
+    ' "$file" "$file" > "$tmp"
     rm -f "$value_file"
     chmod 0600 "$tmp"
     mv "$tmp" "$file"
