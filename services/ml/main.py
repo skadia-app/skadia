@@ -8,8 +8,10 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pythonjsonlogger.json import JsonFormatter
 
-from db import get_pool, close_pool
-from nats_consumer import start_consumers, get_metrics
+from api.embed import router as embed_router
+from api.features import router as features_router
+from api.forecast import router as forecast_router
+from api.health import router as health_router
 from config import (
     ML_CALLBACK_SECRET,
     get_llm_broker_readiness,
@@ -17,6 +19,8 @@ from config import (
     get_storage_readiness_async,
     storage_readiness_degraded,
 )
+from db import close_pool, get_pool
+from nats_consumer import get_metrics, start_consumers
 
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
 
@@ -188,16 +192,9 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
     }
 
 
-from api.features import router as features_router
 app.include_router(features_router)
-
-from api.health import router as health_router
 app.include_router(health_router)
-
-from api.forecast import router as forecast_router
 app.include_router(forecast_router)
-
-from api.embed import router as embed_router
 app.include_router(embed_router)
 
 # Defensive: verify no imported router shadowed our probe endpoints.

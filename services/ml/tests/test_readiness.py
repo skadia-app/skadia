@@ -18,30 +18,29 @@ import asyncio
 import importlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from analytics.readiness import (
-    compute_readiness,
-    handle_readiness_message,
+    CRITICAL_FACTORS,
+    FactorInput,
+    _apply_bonus_modifiers,
     _check_refusal,
     _compute_composite,
-    _score_to_level,
-    _mix_sources,
-    _apply_bonus_modifiers,
+    _load_dfa_alpha1,
     _load_hrv_status,
+    _load_manufacturer_factors,
+    _load_rhr_changepoint_signal,
     _load_sleep_factor,
     _load_training_load_factor,
-    _load_manufacturer_factors,
-    _load_dfa_alpha1,
-    _load_rhr_changepoint_signal,
+    _mix_sources,
     _refused_envelope,
-    FactorInput,
-    CRITICAL_FACTORS,
+    _score_to_level,
+    compute_readiness,
+    handle_readiness_message,
 )
 from tests.conftest import seed_user
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -570,7 +569,7 @@ async def test_rhr_auto_trigger_when_cache_stale(conn):
         "SELECT computed_at FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='changepoints.resting_hr'",
         uid,
     )
-    age_h = (datetime.now(timezone.utc) - row["computed_at"]).total_seconds() / 3600.0
+    age_h = (datetime.now(UTC) - row["computed_at"]).total_seconds() / 3600.0
     assert age_h < 1.0  # was just rewritten
 
 
@@ -608,14 +607,14 @@ def test_already_running_envelope_is_schema_complete():
     """already_running refused envelope must carry all schema keys so that
     callers which serialize the result never encounter a KeyError or a
     frontend type mismatch (L4 regression guard)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
     env = _refused_envelope(
         refusal_reason="already_running",
         data_window_end="2026-05-01",
         preferences_version=None,
         factors_eigen={},
         mfr=None,
-        now_utc=datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc),
+        now_utc=datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC),
     )
     assert _REQUIRED_ENVELOPE_KEYS.issubset(env.keys()), (
         f"Missing keys: {_REQUIRED_ENVELOPE_KEYS - env.keys()}"

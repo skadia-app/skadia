@@ -9,12 +9,14 @@ from collections import OrderedDict
 
 import aioboto3
 import nats
-from nats.js.api import ConsumerConfig, DeliverPolicy, AckPolicy
+from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
-from db import get_pool
+from analytics import (
+    cluster_activities,
+    handle_readiness_message,
+)
 from config import get_storage_readiness_async, storage_readiness_ready
-from progress import publish_progress
-from s3_client import s3_client_kwargs
+from db import get_pool
 from enrichment.document_vlm import (
     DOCUMENT_PAGE_MARKDOWN_TIMEOUT_SECONDS,
     DOCUMENT_VISION_TIMEOUT_SECONDS,
@@ -24,10 +26,8 @@ from enrichment.document_vlm import (
     process_document,
 )
 from enrichment.user_files import download_user_file
-from analytics import (
-    cluster_activities,
-    handle_readiness_message,
-)
+from progress import publish_progress
+from s3_client import s3_client_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -374,7 +374,7 @@ async def _run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds: float
         while not done.is_set():
             try:
                 await asyncio.wait_for(done.wait(), timeout=DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 try:
                     await heartbeat()
                 except Exception as e:
@@ -1189,7 +1189,9 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
                 max_deliver=MAX_RETRIES,
             ),
         )
-        handler = lambda msg, s=steps: _process_message(msg, s, nc)
+        def handler(msg, s=steps):
+            return _process_message(msg, s, nc)
+
         tasks.append(asyncio.create_task(_pull_loop(sub, handler, name)))
 
     # --- Document processing ---

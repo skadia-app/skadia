@@ -3,10 +3,10 @@
 Extracts ~65 statistical/spectral/fractal features from activity_streams.
 Writes to user_daily_features with feature_key prefix 'tsfel.'.
 """
+import json
 import logging
 from datetime import date
 from uuid import UUID
-import json
 
 import numpy as np
 import tsfel
