@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -18,13 +17,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/alexedwards/argon2id"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	natsgo "github.com/nats-io/nats.go"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	agenttools "github.com/skadia-app/skadia/services/api/internal/agent/tools"
@@ -55,7 +54,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 const (
@@ -498,29 +496,13 @@ func main() {
 
 	exitIfMaintenanceMode(ctx, db.Pool)
 
-	// Bootstrap admin from env vars (for headless/CI setup).
-	if cfg.BootstrapAdminUser != "" {
-		if cfg.BootstrapAdminPassword == "" {
-			slog.Error("BOOTSTRAP_ADMIN_USER is set but BOOTSTRAP_ADMIN_PASSWORD is empty — refusing to create admin with empty password")
-		} else {
-			email, username := database.ResolveBootstrapAdminIdentity(cfg.BootstrapAdminUser)
-			hash, err := argon2id.CreateHash(cfg.BootstrapAdminPassword, auth.GetArgon2Params())
-			if err != nil {
-				slog.Error("bootstrap admin: hash password failed", "error", err)
-			} else {
-				created, err := db.CreateBootstrapAdminSeeded(ctx, email, username, hash, net.ParseIP("127.0.0.1"), automation.EnsureSystemArtifactsTx)
-				if err != nil {
-					slog.Error("bootstrap admin: create user failed", "error", err)
-				} else if created == nil {
-					slog.Warn("BOOTSTRAP_ADMIN_USER is set but users already exist — remove BOOTSTRAP_ADMIN_PASSWORD from .env")
-				} else {
-					slog.Info("bootstrap admin created", "username", created.Username, "email", created.Email, "user_id", created.ID)
-					go db.LogAuthEvent(ctx, created.ID, "bootstrap_admin_created", "127.0.0.1", "setup.sh",
-						map[string]string{"username": created.Username})
-				}
-			}
-		}
-		slog.Warn("SECURITY: BOOTSTRAP_ADMIN_PASSWORD is still set in .env — remove it for security")
+	// Bootstrap admin from env vars (for headless/CI setup). An unusable
+	// configuration stops the server instead of leaving first-user
+	// registration open.
+	if err := bootstrapAdminFromEnv(ctx, db, cfg); err != nil {
+		slog.Error("bootstrap admin configuration is invalid — server cannot start; fix BOOTSTRAP_ADMIN_* in .env or remove it to create the first admin in the browser",
+			"error", err)
+		os.Exit(1)
 	}
 
 	// Clean up stale processing entries from previous runs (crash recovery).
@@ -635,6 +617,9 @@ func main() {
 		if err := store.PingS3(pingCtx); err != nil {
 			pingCancel()
 			slog.Error("STORAGE_BACKEND=s3 but S3 is unreachable — refusing to start (would cause silent data loss on imports)", "error", err)
+			if cfg.StorageMode == "s3-local-garage" {
+				slog.Error("local Garage S3 is selected: a fresh Garage has no layout, buckets, or access key until it is initialized — run ./scripts/init-garage.sh --start, then restart the api service")
+			}
 			os.Exit(1)
 		}
 		pingCancel()

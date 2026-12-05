@@ -14,22 +14,44 @@ import (
 
 func TestResolveBootstrapAdminIdentity(t *testing.T) {
 	cases := []struct {
-		raw          string
+		name         string
+		user         string
+		email        string
 		wantEmail    string
 		wantUsername string
+		wantErr      bool
 	}{
-		{raw: "", wantEmail: "", wantUsername: ""},
-		{raw: "  admin  ", wantEmail: "admin@localhost", wantUsername: "admin"},
-		{raw: "AdminUser", wantEmail: "adminuser@localhost", wantUsername: "AdminUser"},
-		{raw: "Admin@example.com", wantEmail: "admin@example.com", wantUsername: "Admin"},
+		{name: "disabled", user: "", email: "", wantEmail: "", wantUsername: ""},
+		{name: "plain username without email is rejected", user: "  admin  ", wantErr: true},
+		{name: "username plus email", user: "AdminUser", email: " Admin@example.org ", wantEmail: "admin@example.org", wantUsername: "AdminUser"},
+		{name: "email only derives username", user: "", email: "owner@example.org", wantEmail: "owner@example.org", wantUsername: "owner"},
+		{name: "legacy email in user variable", user: "Admin@example.com", wantEmail: "admin@example.com", wantUsername: "admin"},
+		{name: "invalid email", user: "admin", email: "not-an-email", wantErr: true},
+		{name: "display-name form is rejected", user: "admin", email: "Admin <admin@example.org>", wantErr: true},
+		{name: "dotted local part is sanitised", email: "jane.doe@example.org", wantEmail: "jane.doe@example.org", wantUsername: "jane_doe"},
+		{name: "plus and dash are sanitised", user: "a+b-c@example.org", wantEmail: "a+b-c@example.org", wantUsername: "a_b_c"},
+		{name: "short local part is padded", email: "ab@example.org", wantEmail: "ab@example.org", wantUsername: "ab_"},
+		{name: "leading symbol is dropped", email: "_.x@example.org", wantEmail: "_.x@example.org", wantUsername: "x__"},
+		{name: "long local part is truncated", email: "abcdefghijabcdefghijabcdefghijXYZ@example.org", wantEmail: "abcdefghijabcdefghijabcdefghijxyz@example.org", wantUsername: "abcdefghijabcdefghijabcdefghij"},
 	}
 
 	for _, tc := range cases {
-		gotEmail, gotUser := ResolveBootstrapAdminIdentity(tc.raw)
-		if gotEmail != tc.wantEmail || gotUser != tc.wantUsername {
-			t.Errorf("ResolveBootstrapAdminIdentity(%q) = (%q, %q), want (%q, %q)",
-				tc.raw, gotEmail, gotUser, tc.wantEmail, tc.wantUsername)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			gotEmail, gotUser, err := ResolveBootstrapAdminIdentity(tc.user, tc.email)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ResolveBootstrapAdminIdentity(%q, %q) = (%q, %q, nil), want error", tc.user, tc.email, gotEmail, gotUser)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ResolveBootstrapAdminIdentity(%q, %q) error: %v", tc.user, tc.email, err)
+			}
+			if gotEmail != tc.wantEmail || gotUser != tc.wantUsername {
+				t.Errorf("ResolveBootstrapAdminIdentity(%q, %q) = (%q, %q), want (%q, %q)",
+					tc.user, tc.email, gotEmail, gotUser, tc.wantEmail, tc.wantUsername)
+			}
+		})
 	}
 }
 
