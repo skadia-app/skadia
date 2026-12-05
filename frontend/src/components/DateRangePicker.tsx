@@ -191,6 +191,12 @@ interface DateRangePickerProps {
   onClose?: () => void
 }
 
+// Defined once at module level: an inline component would get a new identity
+// on every render and remount inside the calendar.
+function HiddenNav() {
+  return <></>
+}
+
 export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpen, triggerless, onClose }: DateRangePickerProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
@@ -261,7 +267,7 @@ export default function DateRangePicker({ dateFrom, dateTo, onChange, defaultOpe
             components={{
               MonthCaption: MonthYearCaption as any,
               // Hide default Nav arrows — our custom MonthYearCaption renders prev/next inline.
-              Nav: () => <></>,
+              Nav: HiddenNav,
             }}
             className="p-3 text-sm"
           />
