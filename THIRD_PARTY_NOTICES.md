@@ -58,6 +58,9 @@ Known npm metadata exceptions:
 The frontend also uses `@fontsource-variable/inter`, which is licensed under
 OFL-1.1.
 
+The frontend image serves package-required license text for bundled assets
+from `/third-party-notices.txt`.
+
 ## ML Service Packages
 
 Direct ML service requirements are listed in `python-ml-direct.tsv`.

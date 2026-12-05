@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import type { Activity } from '@/api/types'
 import type { BestEffortRanked, NearMiss } from '@/api/bestEfforts'
-import { activityCountryCodes, countryCodeToFlag } from '@/lib/countryFlags'
+import { activityCountryCodes } from '@/lib/countryFlags'
+import CountryFlag from '@/components/CountryFlag'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtActivityDate, fmtTime } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
@@ -125,9 +126,8 @@ export default function ActivityContextCard({
   const language = currentLanguage(i18n.language)
   const locale = localeForLanguage(language)
   const title = displayActivityTitle(activity, t('activityActions.noTitle'))
-  const flags = activityCountryCodes(activity)
-    .map(code => countryCodeToFlag(code))
-    .filter(Boolean)
+  const countryCodes = activityCountryCodes(activity)
+  const countryNames = new Intl.DisplayNames([locale], { type: 'region' })
   const timeRange = activity.ended_at
     ? `${fmtTime(activity.started_at, activity.timezone, locale)} - ${fmtTime(activity.ended_at, activity.timezone, locale)}`
     : fmtTime(activity.started_at, activity.timezone, locale)
@@ -159,7 +159,13 @@ export default function ActivityContextCard({
         )}
         <div className="flex items-start justify-between gap-3">
           <h1 className="min-w-0 text-2xl font-semibold leading-tight">{title}</h1>
-          {flags.length > 0 && <div className="shrink-0 text-lg leading-none">{flags.join(' ')}</div>}
+          {countryCodes.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1 text-lg leading-none">
+              {countryCodes.map(code => (
+                <CountryFlag key={code} code={code} label={countryNames.of(code) ?? code} />
+              ))}
+            </div>
+          )}
         </div>
         <div className="space-y-0.5">
           <div className="text-sm font-semibold text-neutral-100">

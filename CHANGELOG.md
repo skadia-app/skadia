@@ -30,6 +30,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The summit layer on the map shows newly visited summits and passes as visited right after an activity has been imported or re-enriched, instead of showing tiles cached in the browser; the new `GET /api/v1/summits/tile-version` endpoint returns a per-user token that changes with the visits (#163).
 - The running form card on an activity no longer crashes when the running form data arrives after the page has loaded (#156).
 - The ML service keeps answering other requests while it loads a model, embeds photos and videos for photo search, detects anomalies in a metric, or computes activity features, change points and clusters; these steps no longer block it.
+- Country and language flags now display as graphics across browsers, including Windows Chromium (#122).
 - The local LLM profile starts again: the `ollama` and `litellm` health checks no longer depend on `curl`, which neither image contains (#136).
 - Aborting the first `scripts/setup.sh` run no longer makes the next run skip unanswered install questions; the wizard tracks completion and asks again while keeping generated secrets (#139).
 - `scripts/setup.sh`, `scripts/compose.sh`, and `scripts/init-garage.sh` share one container-runtime detection order, `scripts/compose.sh` protects container paths from Git Bash path conversion and writes `.env` with private permissions, and `scripts/compose.sh up` refuses to create a partial `.env` before setup has run (#139).
