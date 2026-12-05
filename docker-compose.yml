@@ -256,7 +256,7 @@ services:
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   martin:
-    image: ghcr.io/maplibre/martin:v0.18.0
+    image: ghcr.io/maplibre/martin:2.0.0
     profiles: ["full-local-data"]
     command: --config /config/config.yaml
     restart: unless-stopped
