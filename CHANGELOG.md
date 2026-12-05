@@ -4,6 +4,37 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-05
+
+### Added
+
+- Server installs can now be reached on a local network or behind your own reverse proxy: the server mode in `scripts/setup.sh` asks whether Skadia uses a public domain with HTTPS via Let's Encrypt, plain HTTP on port 80 for trusted local networks, or an existing reverse proxy (bundled proxy disabled, configurable `SKADIA_APP_BIND` and `TRUSTED_PROXY_CIDRS`) (#139).
+- `scripts/setup.sh` offers to initialize local Garage S3 storage at the end of the wizard (`--init-garage` in quiet mode), and the API log explains how to initialize Garage when it refuses to start against an uninitialized local Garage (#137).
+- `scripts/setup.sh` asks for the external S3 endpoint, region, buckets, and credentials when external S3 storage is selected instead of leaving them for manual `.env` edits (#139).
+
+### Changed
+
+- `scripts/setup.sh` asks about the optional ML service and local LLM containers directly after the `core`/`full` choice, explains what each provides (including how to download a local model), and enables both by default for interactive `full` installs; storage now defaults to the local filesystem in every mode. With `--reconfigure` or after an interrupted run, the questions default to the current settings (#135, #139).
+- The setup wizard now asks for an admin email address, checks username and password rules before writing `.env`, and shows the address to sign in with. The API creates a bootstrap admin only from a real email address (`BOOTSTRAP_ADMIN_EMAIL`, or an email in `BOOTSTRAP_ADMIN_USER`) (#138).
+- **Upgrade note:** On an installation without users, the API now refuses to start when `BOOTSTRAP_ADMIN_*` is set but unusable, for example a plain `BOOTSTRAP_ADMIN_USER` without `BOOTSTRAP_ADMIN_EMAIL` or a password shorter than 10 characters, instead of leaving the first browser registration open. Add `BOOTSTRAP_ADMIN_EMAIL` or remove the variables. Installations that already have users are not affected; an admin created by an earlier version from a plain username signs in with `<username>@localhost` (#138).
+- `docker-compose.override.yml` is loaded through `COMPOSE_FILE` after a one-time opt-in with `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh` (#136).
+- The README Quick Start has separate Linux, Windows WSL2 (including WSL installation and Docker Desktop's WSL integration), and Windows Git Bash instructions with download links, warns against PowerShell before the install commands, documents the Garage initialization step, and moves platform tuning notes into a collapsible section (#135).
+
+### Fixed
+
+- The local LLM profile starts again: the `ollama` and `litellm` health checks no longer depend on `curl`, which neither image contains (#136).
+- Aborting the first `scripts/setup.sh` run no longer makes the next run skip unanswered install questions; the wizard tracks completion and asks again while keeping generated secrets (#139).
+- `scripts/setup.sh`, `scripts/compose.sh`, and `scripts/init-garage.sh` share one container-runtime detection order, `scripts/compose.sh` protects container paths from Git Bash path conversion and writes `.env` with private permissions, and `scripts/compose.sh up` refuses to create a partial `.env` before setup has run (#139).
+- `scripts/init-garage.sh` works from non-interactive shells (`exec -T`), starts Garage with the `s3` profile, and can be re-run on an initialized node without failing on an already applied layout (#139).
+- `scripts/setup.sh` stops with a clear error when no random generator is available instead of writing empty secrets, warns when open registration is chosen without SMTP (offering approval mode), and no longer prints links to documentation that is not part of the repository (#139).
+- Updating a `.env` key no longer turns commented example lines for the same key into duplicate entries (#139).
+- `scripts/deployment_smoke.sh` sets `SKADIA_STORAGE_MODE`, and the DEM download scripts store tiles in the DEM directory mounted into the API (`DEM_HOST_PATH`, or `SKADIA_DATA_ROOT/dem`) (#139).
+- Server installs created before the access-mode question keep their configuration on re-run: a plain-HTTP or external-proxy setup is detected instead of being switched back to Let's Encrypt. The wizard validates `TRUSTED_PROXY_CIDRS`, the external S3 endpoint, and path-style setting, warns when the app port is bound beyond localhost, checks the local LLM port and rootless Podman port limits, and regenerates an unmodified `garage/garage.toml` when its secrets no longer match `.env` (#139).
+- `scripts/setup.sh --quiet --init-garage` exits with an error when Garage initialization fails, re-runs no longer push Garage re-initialization by default, and on Windows the Git Bash window also stays open after an error (#135, #137).
+- `scripts/compose.sh` recognizes the compose subcommand reliably (including `start`, `restart`, and `watch`), warns when setup has not finished, keeps Git Bash path conversion for host paths, and explains whether the runtime or its compose plugin is missing (#139).
+
+---
+
 ## 2026-12-04
 
 ### Fixed
