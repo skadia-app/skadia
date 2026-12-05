@@ -3,13 +3,6 @@ export function normalizeCountryCode(code: string | null | undefined): string | 
   return normalized && /^[A-Z]{2}$/.test(normalized) ? normalized : null
 }
 
-export function countryCodeToFlag(code: string | null | undefined): string | null {
-  const normalized = normalizeCountryCode(code)
-  if (!normalized) return null
-  const base = 127397
-  return [...normalized].map(char => String.fromCodePoint(char.charCodeAt(0) + base)).join('')
-}
-
 export function activityCountryCodes(activity: {
   visited_country_codes?: string[] | null
   start_country_code?: string | null
