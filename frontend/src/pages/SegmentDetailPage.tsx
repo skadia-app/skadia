@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Lock, Map, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Lock, Map as MapIcon, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { getMe } from '@/api/auth'
 import { fetchSegment, recomputeSegment, publishSegment, deleteSegment, exportSegment } from '@/api/segments'
@@ -227,7 +227,7 @@ export default function SegmentDetailPage() {
             onClick={() => navigate('/map', { state: { activateSegmentsOverlay: true } })}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer transition-colors"
           >
-            <Map size={14} /> {t('segmentDetail.actions.openMap')}
+            <MapIcon size={14} /> {t('segmentDetail.actions.openMap')}
           </button>
           {/* Publish: shown for creator of private segment OR admin */}
           {segmentPublishAvailable && segment.visibility === 'private' && (segment.created_by === me?.user_id || me?.is_admin) && (

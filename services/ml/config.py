@@ -2,6 +2,7 @@
 
 Reads from environment variables.
 """
+
 import asyncio
 import logging
 import os
@@ -122,10 +123,7 @@ def llm_broker_readiness_from_statuses(statuses: dict[str, str]) -> dict:
 
 def _local_shadowfs_base_path() -> str:
     return (
-        os.getenv("ML_SHADOWFS_BASE_PATH")
-        or os.getenv("LIBRARY_BASE_PATH")
-        or os.getenv("SHADOW_FS_BASE_PATH")
-        or ""
+        os.getenv("ML_SHADOWFS_BASE_PATH") or os.getenv("LIBRARY_BASE_PATH") or os.getenv("SHADOW_FS_BASE_PATH") or ""
     )
 
 
@@ -226,20 +224,12 @@ def _probe_s3_bucket_readable(kwargs: dict, bucket: str) -> None:
 
 
 def storage_readiness_ready(storage_readiness: dict) -> bool:
-    statuses = [
-        entry.get("status")
-        for entry in storage_readiness.values()
-        if isinstance(entry, dict)
-    ]
+    statuses = [entry.get("status") for entry in storage_readiness.values() if isinstance(entry, dict)]
     return "degraded" not in statuses and "ready" in statuses
 
 
 def storage_readiness_degraded(storage_readiness: dict) -> bool:
-    return any(
-        entry.get("status") == "degraded"
-        for entry in storage_readiness.values()
-        if isinstance(entry, dict)
-    )
+    return any(entry.get("status") == "degraded" for entry in storage_readiness.values() if isinstance(entry, dict))
 
 
 def get_storage_readiness() -> dict:

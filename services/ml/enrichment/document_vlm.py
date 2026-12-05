@@ -4,6 +4,7 @@ Ablauf:
 1. Kanonischen Dokumentinhalt erzeugen: guter Text -> Markdown, PDF/Bild -> seitenweise Vision-Markdown.
 2. Gear-Extraktion nutzt diesen begrenzten Inhalt oder faellt auf alte Bild/Text-Wege zurueck.
 """
+
 import asyncio
 import base64
 import json
@@ -13,13 +14,12 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 from config import (
-    LLMRoleNotConfigured,
     ML_DOCUMENT_ROLE,
     ML_MARKDOWN_ROLE,
     ML_VISION_ROLE,
+    LLMRoleNotConfigured,
     call_llm_broker,
 )
 from enrichment import user_files as user_file_storage
@@ -38,6 +38,7 @@ DOCUMENT_VISION_TIMEOUT_SECONDS = float(os.getenv("ML_DOCUMENT_VISION_TIMEOUT_SE
 
 class RetryableDocumentError(RuntimeError):
     """Raised for transient document-processing failures that should be redelivered."""
+
 
 EXTRACTION_PROMPT = """Du bist ein Assistent zum Extrahieren von Produktinformationen aus Rechnungen.
 Extrahiere alle Produkte aus dem Text und gib das Ergebnis als JSON zurueck.
@@ -63,7 +64,7 @@ Format:
 Wenn ein Feld unbekannt ist, setze es auf null. Gib NUR valides JSON zurueck, kein Markdown."""
 
 
-def _gear_type_and_scope(raw_type: Optional[str]) -> tuple[str, str]:
+def _gear_type_and_scope(raw_type: str | None) -> tuple[str, str]:
     value = (raw_type or "").strip().lower()
     if value in {"clothing", "apparel"}:
         return "apparel", "apparel"
@@ -84,7 +85,7 @@ def not_configured_payload(role: str) -> dict:
     }
 
 
-def _is_not_configured_payload(result: Optional[dict]) -> bool:
+def _is_not_configured_payload(result: dict | None) -> bool:
     if not isinstance(result, dict):
         return False
     error = result.get("error")
@@ -111,7 +112,7 @@ async def _get_user_prompt(pool, user_id: str, prompt_type: str) -> str:
     return result or EXTRACTION_PROMPT
 
 
-async def extract_from_text(text: str, prompt: str = EXTRACTION_PROMPT) -> Optional[dict]:
+async def extract_from_text(text: str, prompt: str = EXTRACTION_PROMPT) -> dict | None:
     """Extrahiere Produktdaten aus Text-PDF via document_extract role."""
     try:
         raw = await _chat_via_broker(
@@ -136,7 +137,7 @@ async def extract_from_text(text: str, prompt: str = EXTRACTION_PROMPT) -> Optio
     return None
 
 
-async def download_s3_doc(s3_bucket: str, s3_key: str) -> Optional[bytes]:
+async def download_s3_doc(s3_bucket: str, s3_key: str) -> bytes | None:
     """Download a document from S3-compatible storage."""
     try:
         return await user_file_storage.download_s3_user_file(
@@ -153,7 +154,9 @@ def _s3_bucket_for_file_type(file_type: str) -> str:
     return user_file_storage.s3_bucket_for_file_type(file_type)
 
 
-async def download_user_file(storage_backend: str, storage_path: str, file_type: str, size_bytes: int | None = None) -> Optional[bytes]:
+async def download_user_file(
+    storage_backend: str, storage_path: str, file_type: str, size_bytes: int | None = None
+) -> bytes | None:
     """Load bytes for a user_files row without relying on legacy event S3 fields."""
     if size_bytes is not None and size_bytes > MAX_DOCUMENT_DOWNLOAD_BYTES:
         logger.warning("document metadata exceeds %d bytes: %s", MAX_DOCUMENT_DOWNLOAD_BYTES, storage_path)
@@ -254,7 +257,7 @@ async def extract_from_image(
     image_bytes: bytes,
     prompt: str = EXTRACTION_PROMPT,
     content_type: str = "image/jpeg",
-) -> Optional[dict]:
+) -> dict | None:
     """Extrahiere Produktdaten aus Bild-PDF via vision role."""
     if not _is_image_payload_allowed(image_bytes, content_type):
         return None
@@ -270,14 +273,11 @@ async def extract_from_image(
                     "content": [
                         {
                             "type": "text",
-                            "text": prompt
-                            + "\n\nExtrahiere aus diesem Rechnungsbild:",
+                            "text": prompt + "\n\nExtrahiere aus diesem Rechnungsbild:",
                         },
                         {
                             "type": "image_url",
-                            "image_url": {
-                                "url": f"data:{content_type};base64,{b64}"
-                            },
+                            "image_url": {"url": f"data:{content_type};base64,{b64}"},
                         },
                     ],
                 }
@@ -297,7 +297,7 @@ async def extract_from_image(
     return None
 
 
-def merge_extraction_results(results: list[dict]) -> Optional[dict]:
+def merge_extraction_results(results: list[dict]) -> dict | None:
     """Merge bounded per-page extraction results into one document result."""
     merged: dict = {"products": []}
     for result in results:
@@ -314,7 +314,7 @@ def merge_extraction_results(results: list[dict]) -> Optional[dict]:
     return None
 
 
-def _has_extraction_content(result: Optional[dict]) -> bool:
+def _has_extraction_content(result: dict | None) -> bool:
     if not isinstance(result, dict) or _is_not_configured_payload(result):
         return False
     products = result.get("products")
@@ -327,7 +327,7 @@ async def extract_from_file_bytes(
     file_bytes: bytes,
     prompt: str,
     content_type: str,
-) -> Optional[dict]:
+) -> dict | None:
     """Extract structured document data from original image/PDF bytes."""
     if content_type == "application/pdf" or _is_pdf_bytes(file_bytes):
         page_results: list[dict] = []
@@ -348,11 +348,11 @@ async def extract_from_file_bytes(
 async def process_document(
     pool,
     doc_id: str,
-    gear_id: Optional[str],
-    component_id: Optional[str],
+    gear_id: str | None,
+    component_id: str | None,
     user_id: str,
     is_text_pdf: bool,
-    extracted_text: Optional[str],
+    extracted_text: str | None,
     file_id: str,
     storage_backend: str,
     storage_path: str,
@@ -485,7 +485,7 @@ def _strip_model_thinking(text: str) -> str:
     return re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL).strip()
 
 
-async def convert_to_markdown(text: str) -> Optional[str]:
+async def convert_to_markdown(text: str) -> str | None:
     """Konvertiert Rohtext in strukturiertes Markdown via LLM."""
     if not text or len(text.strip()) < 50:
         return None
@@ -516,7 +516,7 @@ async def convert_to_markdown(text: str) -> Optional[str]:
 async def convert_image_to_markdown(
     image_bytes: bytes,
     content_type: str = "image/jpeg",
-) -> Optional[str]:
+) -> str | None:
     """Convert one rendered document page or image document to Markdown."""
     if not _is_image_payload_allowed(image_bytes, content_type):
         return None
@@ -552,7 +552,7 @@ async def convert_image_to_markdown(
     return None
 
 
-async def convert_rendered_pages_to_markdown(page_images: list[bytes]) -> Optional[str]:
+async def convert_rendered_pages_to_markdown(page_images: list[bytes]) -> str | None:
     """Convert bounded rendered pages to one Markdown document."""
     parts: list[str] = []
     for page_bytes in page_images[:MAX_SCANNED_PDF_PAGES]:
@@ -565,13 +565,13 @@ async def convert_rendered_pages_to_markdown(page_images: list[bytes]) -> Option
 
 
 async def convert_document_to_markdown(
-    extracted_text: Optional[str],
+    extracted_text: str | None,
     storage_backend: str,
     storage_path: str,
     file_type: str,
     content_type: str,
     size_bytes: int | None = None,
-) -> Optional[str]:
+) -> str | None:
     """Produce bounded canonical Markdown from text, rendered PDF pages, or images."""
     text = extracted_text or ""
     if text.strip() and not _looks_like_pdf_operator_stream(text):

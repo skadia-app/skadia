@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AlertTriangle, Download, Edit3, Map, MoreHorizontal, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { AlertTriangle, Download, Edit3, Map as MapIcon, MoreHorizontal, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
@@ -200,7 +200,7 @@ export default function ActivityActionBar({ activity }: ActivityActionBarProps) 
           disabled={routeLoading}
           className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
         >
-          <Map className="h-4 w-4" />
+          <MapIcon className="h-4 w-4" />
           {t('activityActions.routePlanner')}
         </button>
       )}

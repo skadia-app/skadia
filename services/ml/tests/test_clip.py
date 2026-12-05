@@ -4,6 +4,7 @@ Covers both transformers v4 (raw Tensor return) and transformers v5
 (BaseModelOutputWithPooling with ``pooler_output``) for ``embed_image``,
 ``embed_text``, and ``embed_video_bytes``.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -72,6 +73,7 @@ def clip_env(monkeypatch):
     """
     try:
         import torch as real_torch
+
         has_real_torch = True
     except ImportError:
         has_real_torch = False

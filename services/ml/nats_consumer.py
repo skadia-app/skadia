@@ -9,12 +9,14 @@ from collections import OrderedDict
 
 import aioboto3
 import nats
-from nats.js.api import ConsumerConfig, DeliverPolicy, AckPolicy
+from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
-from db import get_pool
+from analytics import (
+    cluster_activities,
+    handle_readiness_message,
+)
 from config import get_storage_readiness_async, storage_readiness_ready
-from progress import publish_progress
-from s3_client import s3_client_kwargs
+from db import get_pool
 from enrichment.document_vlm import (
     DOCUMENT_PAGE_MARKDOWN_TIMEOUT_SECONDS,
     DOCUMENT_VISION_TIMEOUT_SECONDS,
@@ -24,10 +26,8 @@ from enrichment.document_vlm import (
     process_document,
 )
 from enrichment.user_files import download_user_file
-from analytics import (
-    cluster_activities,
-    handle_readiness_message,
-)
+from progress import publish_progress
+from s3_client import s3_client_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -115,18 +115,15 @@ class _BoundedSemaphoreMap:
         """
         if len(self._store) > 2 * self._cap:
             logger.warning(
-                "BoundedSemaphoreMap above 2x cap (%d entries, cap=%d) — "
-                "possibly leaked semaphores from stuck workers",
-                len(self._store), self._cap,
+                "BoundedSemaphoreMap above 2x cap (%d entries, cap=%d) — possibly leaked semaphores from stuck workers",
+                len(self._store),
+                self._cap,
             )
 
         if len(self._store) <= self._cap:
             # Even below cap, evict TTL-expired idle entries to free memory
             # progressively rather than waiting for a burst.
-            stale = [
-                k for k, (s, ts) in self._store.items()
-                if (now - ts) > self._ttl and not s.locked()
-            ]
+            stale = [k for k, (s, ts) in self._store.items() if (now - ts) > self._ttl and not s.locked()]
             for k in stale:
                 del self._store[k]
             return
@@ -184,6 +181,7 @@ async def _stop_if_full_processing_unavailable(msg, label: str) -> bool:
         return True
     return False
 
+
 # Metrics counters
 _metrics = {
     "active_tasks": 0,
@@ -213,10 +211,7 @@ def _looks_like_video(path: str, content_type: str = "") -> bool:
         "video/x-matroska",
         "video/webm",
     }
-    return (
-        ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
-        or (content_type or "").lower() in video_mimetypes
-    )
+    return ext in {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"} or (content_type or "").lower() in video_mimetypes
 
 
 async def _load_document_file_metadata(pool, file_id: str, user_id: str, doc_id: str) -> dict | None:
@@ -297,7 +292,7 @@ async def _update_document_processing_status(
                 status,
                 doc_id,
                 user_id,
-                )
+            )
 
 
 async def _complete_document_import_log(
@@ -374,7 +369,7 @@ async def _run_with_in_progress_heartbeat(msg, awaitable, timeout_seconds: float
         while not done.is_set():
             try:
                 await asyncio.wait_for(done.wait(), timeout=DOCUMENT_IN_PROGRESS_INTERVAL_SECONDS)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 try:
                     await heartbeat()
                 except Exception as e:
@@ -444,7 +439,8 @@ async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
     if not valid_activity_id or not valid_user_id:
         logger.warning(
             "Invalid UUID in NATS message: activity_id=%s user_id=%s",
-            activity_id, user_id,
+            activity_id,
+            user_id,
         )
         await msg.ack()
         return
@@ -470,13 +466,9 @@ async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
                         )
                         continue
                     try:
-                        await publish_progress(
-                            nc, activity_id, step_name, "running", user_id=user_id
-                        )
+                        await publish_progress(nc, activity_id, step_name, "running", user_id=user_id)
                         await step_fn(pool, activity_id, user_id)
-                        await publish_progress(
-                            nc, activity_id, step_name, "done", user_id=user_id
-                        )
+                        await publish_progress(nc, activity_id, step_name, "done", user_id=user_id)
                     except Exception as e:
                         logger.error(
                             "Enrichment step %s failed for activity %s: %s",
@@ -485,9 +477,7 @@ async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
                             e,
                         )
                         try:
-                            await publish_progress(
-                                nc, activity_id, step_name, "error", str(e), user_id=user_id
-                            )
+                            await publish_progress(nc, activity_id, step_name, "error", str(e), user_id=user_id)
                         except Exception as pub_err:
                             logger.warning(
                                 "Failed to publish error progress for activity %s step %s: %s",
@@ -500,9 +490,7 @@ async def _process_message(msg, steps: list, nc: nats.NATS) -> None:
                 await msg.ack()
                 _metrics["processed_total"] += 1
             except Exception as e:
-                logger.error(
-                    "Fatal error processing activity %s: %s", activity_id, e
-                )
+                logger.error("Fatal error processing activity %s: %s", activity_id, e)
                 _metrics["errors_total"] += 1
 
                 if _should_give_up(msg):
@@ -683,14 +671,16 @@ async def _process_document_message(msg, nc: nats.NATS) -> None:
                 try:
                     await nc.publish(
                         "skadia.document.processed",
-                        json.dumps({
-                            "doc_id": doc_id,
-                            "user_id": user_id,
-                            "gear_id": data.get("gear_id"),
-                            "file_id": file_id,
-                            "success": success,
-                            "markdown_status": markdown_status,
-                        }).encode(),
+                        json.dumps(
+                            {
+                                "doc_id": doc_id,
+                                "user_id": user_id,
+                                "gear_id": data.get("gear_id"),
+                                "file_id": file_id,
+                                "success": success,
+                                "markdown_status": markdown_status,
+                            }
+                        ).encode(),
                     )
                 except Exception as e:
                     logger.warning("failed to publish processed event for document %s: %s", doc_id, e)
@@ -780,7 +770,7 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
                     # itself (in its own transaction); caller MUST NOT
                     # _upsert_analytics_cache afterwards.
                     modules = [
-                        ("clusters",  cluster_activities,       False),
+                        ("clusters", cluster_activities, False),
                         ("readiness", handle_readiness_message, True),
                     ]
 
@@ -806,9 +796,7 @@ async def _process_analytics_message(msg, nc: nats.NATS, publisher=None) -> None
                             else:
                                 result = await module_fn(conn, user_id)
                                 await _upsert_analytics_cache(conn, user_id, cache_key, result)
-                            logger.debug(
-                                "analytics: computed %s for user %s", cache_key, user_id
-                            )
+                            logger.debug("analytics: computed %s for user %s", cache_key, user_id)
                         except Exception as e:
                             # Fehler dieses Moduls loggen, andere weiterlaufen lassen
                             logger.error(
@@ -941,7 +929,9 @@ async def _process_photo_embed(msg, pool, nc) -> None:
 
                 if is_video_file or is_video(storage_path, content_type):
                     num_frames = max(1, min(10, int(data.get("video_clip_frames", 4) or 4)))
-                    logger.info("photo_embed: video detected for photo %s, extracting %d frame(s)", photo_id, num_frames)
+                    logger.info(
+                        "photo_embed: video detected for photo %s, extracting %d frame(s)", photo_id, num_frames
+                    )
                     embedding = await embed_video_bytes(image_bytes, num_frames=num_frames)
                 else:
                     embedding = await embed_image(image_bytes)
@@ -964,9 +954,7 @@ async def _process_photo_embed(msg, pool, nc) -> None:
                 await msg.ack()
                 _metrics["processed_total"] += 1
             except Exception as e:
-                logger.error(
-                    "photo_embed: failed for photo %s: %s", data.get("photo_id", "?"), e
-                )
+                logger.error("photo_embed: failed for photo %s: %s", data.get("photo_id", "?"), e)
                 _metrics["errors_total"] += 1
 
                 if _should_give_up(msg):
@@ -1042,9 +1030,7 @@ async def _catchup_missing_embeddings(pool, js) -> None:
                 )
 
                 users_with_missing = {
-                    s["user_id"]: {"total": s["total"], "missing": s["missing"]}
-                    for s in stats
-                    if s["missing"] > 0
+                    s["user_id"]: {"total": s["total"], "missing": s["missing"]} for s in stats if s["missing"] > 0
                 }
 
                 # --- upsert/update background_jobs per user with pending work ---
@@ -1057,14 +1043,18 @@ async def _catchup_missing_embeddings(pool, js) -> None:
                         "SET progress_current = $2, progress_total = $3 "
                         "WHERE user_id = $1 AND job_type = 'photo_clip_embed' "
                         "AND status = 'running'",
-                        user_id, done, total,
+                        user_id,
+                        done,
+                        total,
                     )
                     if updated == "UPDATE 0":
                         await conn.execute(
                             "INSERT INTO background_jobs "
                             "(user_id, job_type, status, progress_current, progress_total) "
                             "VALUES ($1, 'photo_clip_embed', 'running', $2, $3)",
-                            user_id, done, total,
+                            user_id,
+                            done,
+                            total,
                         )
 
                 # --- complete jobs for users whose queue is now empty ---
@@ -1109,9 +1099,7 @@ async def _catchup_missing_embeddings(pool, js) -> None:
                         "skadia.photo.embed",
                         json.dumps(payload).encode(),
                     )
-                logger.debug(
-                    "photo_embed catch-up: queued %d photo embeddings", len(rows)
-                )
+                logger.debug("photo_embed catch-up: queued %d photo embeddings", len(rows))
         except Exception as e:
             logger.warning("photo_embed catch-up scan failed: %s", e)
         await asyncio.sleep(60)
@@ -1189,7 +1177,10 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
                 max_deliver=MAX_RETRIES,
             ),
         )
-        handler = lambda msg, s=steps: _process_message(msg, s, nc)
+
+        def handler(msg, s=steps):
+            return _process_message(msg, s, nc)
+
         tasks.append(asyncio.create_task(_pull_loop(sub, handler, name)))
 
     # --- Document processing ---
@@ -1205,9 +1196,7 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             ack_wait=DOCUMENT_ACK_WAIT_SECONDS,
         ),
     )
-    tasks.append(asyncio.create_task(
-        _pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")
-    ))
+    tasks.append(asyncio.create_task(_pull_loop(sub_doc, lambda msg: _process_document_message(msg, nc), "document")))
 
     # --- Analytics invalidation ---
     await _ensure_stream(js, "analytics", ["skadia.analytics.>"])
@@ -1222,9 +1211,9 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             ack_wait=300,
         ),
     )
-    tasks.append(asyncio.create_task(
-        _pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics")
-    ))
+    tasks.append(
+        asyncio.create_task(_pull_loop(sub_analytics, lambda msg: _process_analytics_message(msg, nc), "analytics"))
+    )
 
     # --- Photo CLIP embedding ---
     await _ensure_stream(js, "photo", ["skadia.photo.>"])
@@ -1255,13 +1244,15 @@ async def start_consumers(nc: nats.NATS) -> list[asyncio.Task]:
             ack_wait=120,
         ),
     )
-    tasks.append(asyncio.create_task(
-        _pull_loop(
-            sub_photo,
-            lambda msg: _process_photo_embed(msg, pool, nc),
-            "photo-embed",
+    tasks.append(
+        asyncio.create_task(
+            _pull_loop(
+                sub_photo,
+                lambda msg: _process_photo_embed(msg, pool, nc),
+                "photo-embed",
+            )
         )
-    ))
+    )
 
     # Periodic catch-up: re-queue photos whose embedding is still missing
     tasks.append(asyncio.create_task(_catchup_missing_embeddings(pool, js)))

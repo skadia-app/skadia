@@ -52,4 +52,23 @@ describe('RunningFormCard i18n', () => {
     expect(await screen.findByTitle('Absoluter Wert (noch keine Basislinie)')).toBeInTheDocument()
     expect(screen.queryByText('Tier 2')).not.toBeInTheDocument()
   })
+
+  it('renders once the running form tier becomes available on the same activity card', () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    const { container, rerender } = render(
+      <QueryClientProvider client={client}>
+        <RunningFormCard activity={{ running_form_tier: null } as Activity} />
+      </QueryClientProvider>,
+    )
+    expect(container).toBeEmptyDOMElement()
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <RunningFormCard activity={{ running_form_tier: 2, running_form_duty_factor: 0.32 } as Activity} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Stufe 2')).toBeInTheDocument()
+  })
 })

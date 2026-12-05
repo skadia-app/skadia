@@ -196,11 +196,20 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Lint frontend
+        id: lint
+        working-directory: frontend
+        run: npm run lint -- --reporter=github
+
       - name: Run frontend tests
+        # Still runs when only the lint step failed, so one CI round reports
+        # lint and test problems together; the job fails either way.
+        if: ${{ success() || steps.lint.outcome == 'failure' }}
         working-directory: frontend
         run: npm test -- --run
 
       - name: Build frontend
+        if: ${{ success() || steps.lint.outcome == 'failure' }}
         working-directory: frontend
         run: npm run build
 
@@ -235,7 +244,20 @@ jobs:
           grep -Ev '^(#|[[:space:]]*$|torch|transformers|pillow-heif|pillow-jxl-plugin|granite-tsfm|chronos-forecasting)' requirements.txt > /tmp/requirements-ci-light.txt
           pip install -r /tmp/requirements-ci-light.txt -r requirements-dev.txt
 
+      - name: Lint and format-check ML service
+        id: lint
+        working-directory: services/ml
+        # Both checks run even when the first one fails.
+        run: |
+          status=0
+          ruff check --output-format=github . || status=1
+          ruff format --check . || status=1
+          exit "$status"
+
       - name: Run ML unit and numerical regression tests
+        # Still runs when only the lint step failed, so one CI round reports
+        # lint and test problems together; the job fails either way.
+        if: ${{ success() || steps.lint.outcome == 'failure' }}
         working-directory: services/ml
         run: |
           pytest -q

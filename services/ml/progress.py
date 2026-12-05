@@ -1,5 +1,6 @@
 import json
 import re
+
 import nats
 
 _SAFE_SUBJECT_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")

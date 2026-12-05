@@ -7,6 +7,17 @@ package	version	license	license_source	lock_path	resolved
 @babel/runtime	7.29.14	MIT	package-lock	node_modules/@babel/runtime	https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.14.tgz
 @babel/types	8.1.3	MIT	package-lock	node_modules/@babel/types	https://registry.npmjs.org/@babel/types/-/types-8.1.3.tgz
 @babel/helper-validator-identifier	8.0.6	MIT	package-lock	node_modules/@babel/types/node_modules/@babel/helper-validator-identifier	https://registry.npmjs.org/@babel/helper-validator-identifier/-/helper-validator-identifier-8.0.6.tgz
+@biomejs/biome	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/biome	https://registry.npmjs.org/@biomejs/biome/-/biome-2.6.10.tgz
+@biomejs/cli-android-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-arm64	https://registry.npmjs.org/@biomejs/cli-android-arm64/-/cli-android-arm64-2.6.10.tgz
+@biomejs/cli-android-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-android-x64	https://registry.npmjs.org/@biomejs/cli-android-x64/-/cli-android-x64-2.6.10.tgz
+@biomejs/cli-darwin-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-arm64	https://registry.npmjs.org/@biomejs/cli-darwin-arm64/-/cli-darwin-arm64-2.6.10.tgz
+@biomejs/cli-darwin-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-darwin-x64	https://registry.npmjs.org/@biomejs/cli-darwin-x64/-/cli-darwin-x64-2.6.10.tgz
+@biomejs/cli-linux-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64	https://registry.npmjs.org/@biomejs/cli-linux-arm64/-/cli-linux-arm64-2.6.10.tgz
+@biomejs/cli-linux-arm64-musl	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-arm64-musl	https://registry.npmjs.org/@biomejs/cli-linux-arm64-musl/-/cli-linux-arm64-musl-2.6.10.tgz
+@biomejs/cli-linux-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64	https://registry.npmjs.org/@biomejs/cli-linux-x64/-/cli-linux-x64-2.6.10.tgz
+@biomejs/cli-linux-x64-musl	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-linux-x64-musl	https://registry.npmjs.org/@biomejs/cli-linux-x64-musl/-/cli-linux-x64-musl-2.6.10.tgz
+@biomejs/cli-win32-arm64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-arm64	https://registry.npmjs.org/@biomejs/cli-win32-arm64/-/cli-win32-arm64-2.6.10.tgz
+@biomejs/cli-win32-x64	2.6.10	MIT OR Apache-2.0	package-lock	node_modules/@biomejs/cli-win32-x64	https://registry.npmjs.org/@biomejs/cli-win32-x64/-/cli-win32-x64-2.6.10.tgz
 @corvu/utils	0.4.2	MIT	package-lock	node_modules/@corvu/utils	https://registry.npmjs.org/@corvu/utils/-/utils-0.4.2.tgz
 @date-fns/tz	1.5.0	MIT	package-lock	node_modules/@date-fns/tz	https://registry.npmjs.org/@date-fns/tz/-/tz-1.5.0.tgz
 @exodus/bytes	1.16.0	MIT	package-lock	node_modules/@exodus/bytes	https://registry.npmjs.org/@exodus/bytes/-/bytes-1.16.0.tgz

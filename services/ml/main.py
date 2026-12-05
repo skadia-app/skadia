@@ -8,8 +8,10 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pythonjsonlogger.json import JsonFormatter
 
-from db import get_pool, close_pool
-from nats_consumer import start_consumers, get_metrics
+from api.embed import router as embed_router
+from api.features import router as features_router
+from api.forecast import router as forecast_router
+from api.health import router as health_router
 from config import (
     ML_CALLBACK_SECRET,
     get_llm_broker_readiness,
@@ -17,14 +19,18 @@ from config import (
     get_storage_readiness_async,
     storage_readiness_degraded,
 )
+from db import close_pool, get_pool
+from nats_consumer import get_metrics, start_consumers
 
 log_level = os.getenv("LOG_LEVEL", "INFO").upper()
 
 _log_handler = logging.StreamHandler()
-_log_handler.setFormatter(JsonFormatter(
-    fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
-    rename_fields={"asctime": "timestamp", "levelname": "level", "name": "logger"},
-))
+_log_handler.setFormatter(
+    JsonFormatter(
+        fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
+        rename_fields={"asctime": "timestamp", "levelname": "level", "name": "logger"},
+    )
+)
 logging.basicConfig(level=getattr(logging, log_level, logging.INFO), handlers=[_log_handler], force=True)
 logger = logging.getLogger(__name__)
 
@@ -95,6 +101,7 @@ app = FastAPI(title="Skadia ML Service", lifespan=lifespan)
 # FastAPI resolves routes in registration order; keeping probes first ensures no
 # sub-router can ever shadow /livez, /readyz or /health even if someone later
 # drops the prefix from api/health.py (which currently uses prefix="/ml").
+
 
 @app.get("/livez")
 async def livez():
@@ -188,16 +195,9 @@ async def status(x_ml_callback_secret: str | None = Header(default=None, alias="
     }
 
 
-from api.features import router as features_router
 app.include_router(features_router)
-
-from api.health import router as health_router
 app.include_router(health_router)
-
-from api.forecast import router as forecast_router
 app.include_router(forecast_router)
-
-from api.embed import router as embed_router
 app.include_router(embed_router)
 
 # Defensive: verify no imported router shadowed our probe endpoints.

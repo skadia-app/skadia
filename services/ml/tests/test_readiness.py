@@ -12,43 +12,43 @@ Coverage:
 - Pref-Race (stale_compute_pref_changed → republish)
 - Tenant isolation
 """
+
 from __future__ import annotations
 
 import asyncio
 import importlib
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
 from analytics.readiness import (
-    compute_readiness,
-    handle_readiness_message,
+    CRITICAL_FACTORS,
+    FactorInput,
+    _apply_bonus_modifiers,
     _check_refusal,
     _compute_composite,
-    _score_to_level,
-    _mix_sources,
-    _apply_bonus_modifiers,
+    _load_dfa_alpha1,
     _load_hrv_status,
+    _load_manufacturer_factors,
+    _load_rhr_changepoint_signal,
     _load_sleep_factor,
     _load_training_load_factor,
-    _load_manufacturer_factors,
-    _load_dfa_alpha1,
-    _load_rhr_changepoint_signal,
+    _mix_sources,
     _refused_envelope,
-    FactorInput,
-    CRITICAL_FACTORS,
+    _score_to_level,
+    compute_readiness,
+    handle_readiness_message,
 )
 from tests.conftest import seed_user
-
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _insert_hrv_night_history(conn, uid: str, n_days: int, rmssd_mean: float = 50.0,
-                                     rmssd_sd: float = 5.0):
+
+async def _insert_hrv_night_history(conn, uid: str, n_days: int, rmssd_mean: float = 50.0, rmssd_sd: float = 5.0):
     """Seed n_days of nightly RMSSD ending YESTERDAY (so today's value is separate)."""
     for i in range(1, n_days + 1):
         await conn.execute(
@@ -57,7 +57,9 @@ async def _insert_hrv_night_history(conn, uid: str, n_days: int, rmssd_mean: flo
             VALUES ($1::uuid, (CURRENT_DATE - $2::int)::timestamptz - INTERVAL '6 hours', $3)
             ON CONFLICT (user_id, ts) DO NOTHING
             """,
-            uid, i, rmssd_mean + (rmssd_sd if i % 2 == 0 else -rmssd_sd),
+            uid,
+            i,
+            rmssd_mean + (rmssd_sd if i % 2 == 0 else -rmssd_sd),
         )
 
 
@@ -67,12 +69,21 @@ async def _insert_hrv_today_snapshot(conn, uid: str, rmssd: float = 60.0, hours_
         INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
         VALUES ($1::uuid, NOW() - ($2::float || ' hours')::interval, $3, 'garmin_fit')
         """,
-        uid, hours_ago, rmssd,
+        uid,
+        hours_ago,
+        rmssd,
     )
 
 
-async def _insert_sleep(conn, uid: str, *, score: int | None = 80, recorded_s: int = 7 * 3600,
-                         calendar_offset: int = 0, hours_ago_end: float = 2.0):
+async def _insert_sleep(
+    conn,
+    uid: str,
+    *,
+    score: int | None = 80,
+    recorded_s: int = 7 * 3600,
+    calendar_offset: int = 0,
+    hours_ago_end: float = 2.0,
+):
     await conn.execute(
         """
         INSERT INTO health_sleep
@@ -85,31 +96,43 @@ async def _insert_sleep(conn, uid: str, *, score: int | None = 80, recorded_s: i
              NOW() - ($3::float || ' hours')::interval,
              $4, $5, $6, $7, 'garmin_fit')
         """,
-        uid, calendar_offset, hours_ago_end,
-        recorded_s // 3, recorded_s // 3, recorded_s - 2 * (recorded_s // 3),
+        uid,
+        calendar_offset,
+        hours_ago_end,
+        recorded_s // 3,
+        recorded_s // 3,
+        recorded_s - 2 * (recorded_s // 3),
         score,
     )
 
 
-async def _insert_pmc(conn, uid: str, *, acwr: float, days_back: int = 0,
-                      sport_group: str = "__combined__"):
+async def _insert_pmc(conn, uid: str, *, acwr: float, days_back: int = 0, sport_group: str = "__combined__"):
     await conn.execute(
         """
         INSERT INTO pmc_daily (user_id, date, sport_group, acwr_ra)
         VALUES ($1::uuid, CURRENT_DATE - $2::int, $3, $4)
         ON CONFLICT (user_id, date, sport_group) DO UPDATE SET acwr_ra = EXCLUDED.acwr_ra
         """,
-        uid, days_back, sport_group, acwr,
+        uid,
+        days_back,
+        sport_group,
+        acwr,
     )
 
 
-async def _insert_manufacturer(conn, uid: str, *, score: int | None = 75,
-                                hrv: float | None = 70, sleep: float | None = 80,
-                                acwr: float | None = 50,
-                                stress: float | None = 60,
-                                recovery: float | None = 70,
-                                source_type: str = "garmin",
-                                calendar_offset: int = 0):
+async def _insert_manufacturer(
+    conn,
+    uid: str,
+    *,
+    score: int | None = 75,
+    hrv: float | None = 70,
+    sleep: float | None = 80,
+    acwr: float | None = 50,
+    stress: float | None = 60,
+    recovery: float | None = 70,
+    source_type: str = "garmin",
+    calendar_offset: int = 0,
+):
     await conn.execute(
         """
         INSERT INTO health_readiness_scores
@@ -120,8 +143,16 @@ async def _insert_manufacturer(conn, uid: str, *, score: int | None = 75,
         ON CONFLICT (user_id, calendar_date) DO UPDATE
         SET score = EXCLUDED.score, source_type = EXCLUDED.source_type
         """,
-        uid, calendar_offset, score, "good" if score and score >= 60 else "low",
-        hrv, sleep, stress, recovery, acwr, source_type,
+        uid,
+        calendar_offset,
+        score,
+        "good" if score and score >= 60 else "low",
+        hrv,
+        sleep,
+        stress,
+        recovery,
+        acwr,
+        source_type,
     )
 
 
@@ -133,7 +164,8 @@ async def _insert_pref(conn, uid: str, pref: str | None):
         ON CONFLICT (user_id) DO UPDATE SET preferred_source = EXCLUDED.preferred_source,
                                             updated_at = NOW()
         """,
-        uid, pref,
+        uid,
+        pref,
     )
 
 
@@ -148,13 +180,15 @@ async def _insert_dfa_today(conn, uid: str, value: float):
         ON CONFLICT (user_id, date, feature_key, activity_id) DO UPDATE
             SET value_num = EXCLUDED.value_num, computed_at = NOW()
         """,
-        uid, value,
+        uid,
+        value,
     )
 
 
 # ===========================================================================
 # Pure-logic tests (no DB)
 # ===========================================================================
+
 
 def test_score_to_level_thresholds():
     assert _score_to_level(0) == "critical"
@@ -201,16 +235,15 @@ def test_check_refusal_path_b_only():
 
 def test_check_refusal_mfr_factors_only_no_score():
     eigen = {k: _f(k, None, missing=True) for k in CRITICAL_FACTORS}
-    mfr = {"score": None,
-           "hrv_factor_pct": 70.0, "sleep_history_factor_pct": 80.0, "acwr_pct": 50.0}
+    mfr = {"score": None, "hrv_factor_pct": 70.0, "sleep_history_factor_pct": 80.0, "acwr_pct": 50.0}
     refused, _ = _check_refusal(eigen, mfr)
     assert not refused  # path A via manufacturer columns
 
 
 def test_composite_three_factors():
     factors = {
-        "hrv_status":    _f("hrv_status", 80.0),
-        "sleep":         _f("sleep", 70.0),
+        "hrv_status": _f("hrv_status", 80.0),
+        "sleep": _f("sleep", 70.0),
         "training_load": _f("training_load", 90.0),
     }
     score, used, level = _compute_composite(factors)
@@ -223,7 +256,7 @@ def test_composite_three_factors():
 def test_composite_two_factors_renorm_07():
     factors = {
         "hrv_status": _f("hrv_status", 80.0),
-        "sleep":      _f("sleep", 60.0),
+        "sleep": _f("sleep", 60.0),
         "training_load": _f("training_load", None, missing=True),
     }
     score, used, _ = _compute_composite(factors)
@@ -234,8 +267,8 @@ def test_composite_two_factors_renorm_07():
 
 def test_composite_two_factors_renorm_06():
     factors = {
-        "hrv_status":    _f("hrv_status", 80.0),
-        "sleep":         _f("sleep", None, missing=True),
+        "hrv_status": _f("hrv_status", 80.0),
+        "sleep": _f("sleep", None, missing=True),
         "training_load": _f("training_load", 50.0),
     }
     score, used, _ = _compute_composite(factors)
@@ -246,8 +279,13 @@ def test_composite_two_factors_renorm_06():
 
 def test_bonus_dfa_high_path_a():
     score, sig = _apply_bonus_modifiers(
-        composite_score=70, dfa_alpha1=0.80, sampen=None, sampen_median=None,
-        rhr_changepoint=None, path_kind="A", manufacturer_in_critical=False,
+        composite_score=70,
+        dfa_alpha1=0.80,
+        sampen=None,
+        sampen_median=None,
+        rhr_changepoint=None,
+        path_kind="A",
+        manufacturer_in_critical=False,
     )
     assert score == 73
     assert sig is None
@@ -255,16 +293,25 @@ def test_bonus_dfa_high_path_a():
 
 def test_bonus_dfa_low_path_a():
     score, _ = _apply_bonus_modifiers(
-        composite_score=70, dfa_alpha1=0.40, sampen=None, sampen_median=None,
-        rhr_changepoint=None, path_kind="A", manufacturer_in_critical=False,
+        composite_score=70,
+        dfa_alpha1=0.40,
+        sampen=None,
+        sampen_median=None,
+        rhr_changepoint=None,
+        path_kind="A",
+        manufacturer_in_critical=False,
     )
     assert score == 67
 
 
 def test_bonus_rhr_changepoint_path_a():
     score, sig = _apply_bonus_modifiers(
-        composite_score=70, dfa_alpha1=None, sampen=None, sampen_median=None,
-        rhr_changepoint="rhr_changepoint_recent", path_kind="A",
+        composite_score=70,
+        dfa_alpha1=None,
+        sampen=None,
+        sampen_median=None,
+        rhr_changepoint="rhr_changepoint_recent",
+        path_kind="A",
         manufacturer_in_critical=False,
     )
     assert score == 65
@@ -274,8 +321,12 @@ def test_bonus_rhr_changepoint_path_a():
 def test_bonus_rhr_changepoint_path_b():
     # RHR penalty applies even on Path B per spec.
     score, sig = _apply_bonus_modifiers(
-        composite_score=80, dfa_alpha1=0.90, sampen=None, sampen_median=None,
-        rhr_changepoint="rhr_changepoint_recent", path_kind="B",
+        composite_score=80,
+        dfa_alpha1=0.90,
+        sampen=None,
+        sampen_median=None,
+        rhr_changepoint="rhr_changepoint_recent",
+        path_kind="B",
         manufacturer_in_critical=True,
     )
     # DFA bonus must NOT apply on Path B.
@@ -286,9 +337,14 @@ def test_bonus_rhr_changepoint_path_b():
 def test_bonus_no_stress_when_manufacturer_in_critical():
     # stress_unusually_high=True but manufacturer is in critical inputs → no bonus.
     score, _ = _apply_bonus_modifiers(
-        composite_score=70, dfa_alpha1=None, sampen=None, sampen_median=None,
-        rhr_changepoint=None, stress_unusually_high=True,
-        path_kind="A", manufacturer_in_critical=True,
+        composite_score=70,
+        dfa_alpha1=None,
+        sampen=None,
+        sampen_median=None,
+        rhr_changepoint=None,
+        stress_unusually_high=True,
+        path_kind="A",
+        manufacturer_in_critical=True,
     )
     assert score == 70
 
@@ -353,12 +409,13 @@ def test_mix_available_sources_both():
 # DB-backed loader tests
 # ===========================================================================
 
+
 async def test_load_hrv_status_with_baseline(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
     await _insert_hrv_today_snapshot(conn, uid, rmssd=60.0, hours_ago=2.0)
 
-    f = await _load_hrv_status(conn, uid, 'UTC')
+    f = await _load_hrv_status(conn, uid, "UTC")
     assert not f.missing
     assert f.value is not None
     assert 0 <= f.value <= 100
@@ -369,7 +426,7 @@ async def test_load_hrv_status_with_baseline(conn):
 async def test_load_hrv_status_no_data_today(conn):
     uid = await seed_user(conn)
     # No today snapshot at all → no_data_today
-    f = await _load_hrv_status(conn, uid, 'UTC')
+    f = await _load_hrv_status(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "no_data_today"
 
@@ -379,7 +436,7 @@ async def test_load_hrv_status_no_baseline(conn):
     await _insert_hrv_today_snapshot(conn, uid, rmssd=60.0)
     # Only 5 days of baseline → < 7 → missing
     await _insert_hrv_night_history(conn, uid, n_days=5)
-    f = await _load_hrv_status(conn, uid, 'UTC')
+    f = await _load_hrv_status(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "no_baseline"
 
@@ -387,7 +444,7 @@ async def test_load_hrv_status_no_baseline(conn):
 async def test_load_sleep_fresh(conn):
     uid = await seed_user(conn)
     await _insert_sleep(conn, uid, score=82, recorded_s=7 * 3600, hours_ago_end=2.0)
-    f = await _load_sleep_factor(conn, uid, 'UTC')
+    f = await _load_sleep_factor(conn, uid, "UTC")
     assert not f.missing
     assert f.value == 82
     assert f.source == "skadia"
@@ -396,9 +453,8 @@ async def test_load_sleep_fresh(conn):
 async def test_load_sleep_stale(conn):
     uid = await seed_user(conn)
     # End time 40h ago → > 36h gate → missing
-    await _insert_sleep(conn, uid, score=82, recorded_s=7 * 3600,
-                        calendar_offset=2, hours_ago_end=40.0)
-    f = await _load_sleep_factor(conn, uid, 'UTC')
+    await _insert_sleep(conn, uid, score=82, recorded_s=7 * 3600, calendar_offset=2, hours_ago_end=40.0)
+    f = await _load_sleep_factor(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "stale"
 
@@ -406,7 +462,7 @@ async def test_load_sleep_stale(conn):
 async def test_load_sleep_score_null(conn):
     uid = await seed_user(conn)
     await _insert_sleep(conn, uid, score=None, recorded_s=7 * 3600)
-    f = await _load_sleep_factor(conn, uid, 'UTC')
+    f = await _load_sleep_factor(conn, uid, "UTC")
     assert f.missing  # query filters score_overall IS NOT NULL
     assert f.missing_reason == "no_data"
 
@@ -415,7 +471,7 @@ async def test_load_sleep_short_duration(conn):
     uid = await seed_user(conn)
     # 3h recorded → < 4h → missing
     await _insert_sleep(conn, uid, score=80, recorded_s=3 * 3600, hours_ago_end=2.0)
-    f = await _load_sleep_factor(conn, uid, 'UTC')
+    f = await _load_sleep_factor(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "stale"
 
@@ -423,7 +479,7 @@ async def test_load_sleep_short_duration(conn):
 async def test_load_training_load_no_data(conn):
     uid = await seed_user(conn)
     # No pmc_daily row at all → no_data
-    f = await _load_training_load_factor(conn, uid, 'UTC')
+    f = await _load_training_load_factor(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "no_data"
 
@@ -431,7 +487,7 @@ async def test_load_training_load_no_data(conn):
 async def test_load_training_load_acwr_zero(conn):
     uid = await seed_user(conn)
     await _insert_pmc(conn, uid, acwr=0.0)
-    f = await _load_training_load_factor(conn, uid, 'UTC')
+    f = await _load_training_load_factor(conn, uid, "UTC")
     assert f.missing
     assert f.missing_reason == "no_baseline"
 
@@ -439,7 +495,7 @@ async def test_load_training_load_acwr_zero(conn):
 async def test_load_training_load_acwr_normal(conn):
     uid = await seed_user(conn)
     await _insert_pmc(conn, uid, acwr=1.0)
-    f = await _load_training_load_factor(conn, uid, 'UTC')
+    f = await _load_training_load_factor(conn, uid, "UTC")
     assert not f.missing
     assert f.value == 100.0
 
@@ -447,7 +503,7 @@ async def test_load_training_load_acwr_normal(conn):
 async def test_load_manufacturer_today(conn):
     uid = await seed_user(conn)
     await _insert_manufacturer(conn, uid, score=78)
-    mfr = await _load_manufacturer_factors(conn, uid, 'UTC')
+    mfr = await _load_manufacturer_factors(conn, uid, "UTC")
     assert mfr is not None
     assert mfr["score"] == 78
     assert mfr["source_type"] == "garmin"
@@ -456,20 +512,21 @@ async def test_load_manufacturer_today(conn):
 async def test_load_manufacturer_yesterday_ignored(conn):
     uid = await seed_user(conn)
     await _insert_manufacturer(conn, uid, score=78, calendar_offset=1)
-    mfr = await _load_manufacturer_factors(conn, uid, 'UTC')
+    mfr = await _load_manufacturer_factors(conn, uid, "UTC")
     assert mfr is None
 
 
 async def test_load_dfa_present_and_missing(conn):
     uid = await seed_user(conn)
-    assert await _load_dfa_alpha1(conn, uid, 'UTC') is None
+    assert await _load_dfa_alpha1(conn, uid, "UTC") is None
     await _insert_dfa_today(conn, uid, 0.85)
-    assert await _load_dfa_alpha1(conn, uid, 'UTC') == pytest.approx(0.85)
+    assert await _load_dfa_alpha1(conn, uid, "UTC") == pytest.approx(0.85)
 
 
 # ===========================================================================
 # Refusal end-to-end (DB)
 # ===========================================================================
+
 
 async def test_refusal_no_data_db(conn):
     uid = await seed_user(conn)
@@ -513,6 +570,7 @@ async def test_path_b_manufacturer_only(conn):
 # Path selection
 # ===========================================================================
 
+
 async def test_path_selection_pref_manufacturer_chooses_b(conn):
     uid = await seed_user(conn)
     await _insert_hrv_night_history(conn, uid, n_days=30)
@@ -542,10 +600,11 @@ async def test_path_selection_pref_skadia_chooses_a(conn):
 # RHR auto-trigger
 # ===========================================================================
 
+
 async def test_rhr_auto_trigger_when_no_cache(conn):
     uid = await seed_user(conn)
     # No cache exists yet — _load_rhr_changepoint_signal should write an entry.
-    sig = await _load_rhr_changepoint_signal(conn, uid, 'UTC')
+    sig = await _load_rhr_changepoint_signal(conn, uid, "UTC")
     # detect_changepoints returns [] without enough data → no signal
     assert sig is None
     row = await conn.fetchrow(
@@ -565,18 +624,19 @@ async def test_rhr_auto_trigger_when_cache_stale(conn):
         """,
         uid,
     )
-    await _load_rhr_changepoint_signal(conn, uid, 'UTC')
+    await _load_rhr_changepoint_signal(conn, uid, "UTC")
     row = await conn.fetchrow(
         "SELECT computed_at FROM analytics_cache WHERE user_id=$1::uuid AND cache_key='changepoints.resting_hr'",
         uid,
     )
-    age_h = (datetime.now(timezone.utc) - row["computed_at"]).total_seconds() / 3600.0
+    age_h = (datetime.now(UTC) - row["computed_at"]).total_seconds() / 3600.0
     assert age_h < 1.0  # was just rewritten
 
 
 # ===========================================================================
 # Mix DB-backed (just one extra spot-check)
 # ===========================================================================
+
 
 async def test_mix_sources_via_compute_pref_null_path_b_when_eigen_incomplete(conn):
     """R1-#5 auto-best: pref=None and eigen incomplete (no training_load) →
@@ -597,29 +657,39 @@ async def test_mix_sources_via_compute_pref_null_path_b_when_eigen_incomplete(co
 # Envelope schema completeness
 # ===========================================================================
 
-_REQUIRED_ENVELOPE_KEYS = frozenset({
-    "score", "level", "computed_at", "data_window_end", "preferences_version",
-    "confidence", "refused", "refusal_reason", "factors", "missing_factors",
-    "recommendation_code", "signal_modifier",
-})
+_REQUIRED_ENVELOPE_KEYS = frozenset(
+    {
+        "score",
+        "level",
+        "computed_at",
+        "data_window_end",
+        "preferences_version",
+        "confidence",
+        "refused",
+        "refusal_reason",
+        "factors",
+        "missing_factors",
+        "recommendation_code",
+        "signal_modifier",
+    }
+)
 
 
 def test_already_running_envelope_is_schema_complete():
     """already_running refused envelope must carry all schema keys so that
     callers which serialize the result never encounter a KeyError or a
     frontend type mismatch (L4 regression guard)."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     env = _refused_envelope(
         refusal_reason="already_running",
         data_window_end="2026-05-01",
         preferences_version=None,
         factors_eigen={},
         mfr=None,
-        now_utc=datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc),
+        now_utc=datetime(2026, 5, 1, 12, 0, 0, tzinfo=UTC),
     )
-    assert _REQUIRED_ENVELOPE_KEYS.issubset(env.keys()), (
-        f"Missing keys: {_REQUIRED_ENVELOPE_KEYS - env.keys()}"
-    )
+    assert _REQUIRED_ENVELOPE_KEYS.issubset(env.keys()), f"Missing keys: {_REQUIRED_ENVELOPE_KEYS - env.keys()}"
     assert env["refused"] is True
     assert env["refusal_reason"] == "already_running"
     assert env["score"] is None
@@ -631,6 +701,7 @@ def test_already_running_envelope_is_schema_complete():
 # ===========================================================================
 # Pref-Race
 # ===========================================================================
+
 
 async def test_pref_race_handle_message_republishes(conn, monkeypatch):
     """compute_readiness running while a pref change happens between
@@ -660,7 +731,8 @@ async def test_pref_race_handle_message_republishes(conn, monkeypatch):
             UPDATE user_readiness_preferences
                SET preferred_source='manufacturer', updated_at = NOW() + INTERVAL '1 second'
              WHERE user_id=$1::uuid
-            """, user_id,
+            """,
+            user_id,
         )
         return await orig(c, user_id)
 
@@ -701,7 +773,8 @@ async def test_pref_race_no_cache_write_on_stale(conn, monkeypatch):
             UPDATE user_readiness_preferences
                SET updated_at = NOW() + INTERVAL '2 seconds'
              WHERE user_id=$1::uuid
-            """, user_id,
+            """,
+            user_id,
         )
         return await orig(c, user_id)
 
@@ -754,6 +827,7 @@ async def test_pref_race_handle_message_calls_publisher_once(conn, monkeypatch):
 # Tenant isolation
 # ===========================================================================
 
+
 async def test_tenant_isolation(conn):
     a = await seed_user(conn)
     b = await seed_user(conn)
@@ -772,7 +846,8 @@ async def test_tenant_isolation(conn):
     # Confirm user_id boundaries on the cache writes
     rows = await conn.fetch(
         "SELECT user_id, data FROM analytics_cache WHERE cache_key='readiness' AND user_id IN ($1::uuid, $2::uuid)",
-        a, b,
+        a,
+        b,
     )
     assert len(rows) == 2
     by_uid = {str(r["user_id"]): json.loads(r["data"]) if isinstance(r["data"], str) else r["data"] for r in rows}
@@ -784,13 +859,19 @@ async def test_tenant_isolation(conn):
 # Concurrency (real connections, must clean up)
 # ===========================================================================
 
+
 async def _cleanup_user(pool, uid: str):
     """Delete all rows referencing a user, then the user itself."""
     async with pool.acquire() as c:
         for tbl in (
-            "health_sleep", "health_snapshots", "health_hrv_night_values",
-            "health_readiness_scores", "user_daily_features", "pmc_daily",
-            "analytics_cache", "user_readiness_preferences",
+            "health_sleep",
+            "health_snapshots",
+            "health_hrv_night_values",
+            "health_readiness_scores",
+            "user_daily_features",
+            "pmc_daily",
+            "analytics_cache",
+            "user_readiness_preferences",
         ):
             await c.execute(f"DELETE FROM {tbl} WHERE user_id=$1::uuid", uid)
         await c.execute("DELETE FROM users WHERE id=$1::uuid", uid)
@@ -805,13 +886,15 @@ async def test_concurrent_compute_second_already_running(concurrent_pool):
         uid = str(uuid.uuid4())
         await c.execute(
             "INSERT INTO users (id, username, units, locale) VALUES ($1::uuid, $2, 'metric', 'de')",
-            uid, f"conc_{uid[:8]}",
+            uid,
+            f"conc_{uid[:8]}",
         )
         await c.execute(
             """
             INSERT INTO health_snapshots (user_id, measured_at_utc, rmssd_ms, source_type)
             VALUES ($1::uuid, NOW(), 55.0, 'garmin_fit')
-            """, uid,
+            """,
+            uid,
         )
         for i in range(1, 11):
             await c.execute(
@@ -819,7 +902,9 @@ async def test_concurrent_compute_second_already_running(concurrent_pool):
                 INSERT INTO health_hrv_night_values (user_id, ts, rmssd_ms)
                 VALUES ($1::uuid, (CURRENT_DATE - $2::int)::timestamptz - INTERVAL '6 hours', $3)
                 """,
-                uid, i, 50.0 + (5.0 if i % 2 == 0 else -5.0),
+                uid,
+                i,
+                50.0 + (5.0 if i % 2 == 0 else -5.0),
             )
         await c.execute(
             """
@@ -829,7 +914,8 @@ async def test_concurrent_compute_second_already_running(concurrent_pool):
             VALUES ($1::uuid, CURRENT_DATE,
                     NOW() - INTERVAL '10 hours', NOW() - INTERVAL '2 hours',
                     7200, 10800, 7200, 82, 'garmin_fit')
-            """, uid,
+            """,
+            uid,
         )
 
     try:
@@ -873,7 +959,8 @@ async def test_worker_crash_mid_tx_no_partial_state(concurrent_pool):
         uid = str(uuid.uuid4())
         await c.execute(
             "INSERT INTO users (id, username, units, locale) VALUES ($1::uuid, $2, 'metric', 'de')",
-            uid, f"crash_{uid[:8]}",
+            uid,
+            f"crash_{uid[:8]}",
         )
 
     try:
@@ -905,6 +992,7 @@ async def test_worker_crash_mid_tx_no_partial_state(concurrent_pool):
 # C3 follow-up: timezone-anchored "today"
 # ===========================================================================
 
+
 async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
     """Around UTC midnight, a Pacific/Auckland user (UTC+12/+13) sees data
     inserted for the user's local 'today' even if the server clock is still
@@ -918,9 +1006,7 @@ async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
     )
 
     # Anchor every seeded row to the USER's local-today, not the server's.
-    user_today = await conn.fetchval(
-        "SELECT (NOW() AT TIME ZONE 'Pacific/Auckland')::date"
-    )
+    user_today = await conn.fetchval("SELECT (NOW() AT TIME ZONE 'Pacific/Auckland')::date")
 
     # 60 nightly RMSSD values ending the user's local yesterday (baseline).
     for i in range(1, 61):
@@ -933,7 +1019,10 @@ async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
                     $4)
             ON CONFLICT (user_id, ts) DO NOTHING
             """,
-            uid, user_today, i, 50.0 + (5.0 if i % 2 == 0 else -5.0),
+            uid,
+            user_today,
+            i,
+            50.0 + (5.0 if i % 2 == 0 else -5.0),
         )
 
     # Today's HRV snapshot — a moment in user-local today.
@@ -955,7 +1044,8 @@ async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
                 NOW() - INTERVAL '10 hours', NOW() - INTERVAL '2 hours',
                 7200, 10800, 7200, 82, 'garmin_fit')
         """,
-        uid, user_today,
+        uid,
+        user_today,
     )
 
     # PMC for user-local today.
@@ -965,7 +1055,8 @@ async def test_compute_readiness_picks_up_local_today_for_far_east_tz(conn):
         VALUES ($1::uuid, $2::date, '__combined__', 1.0)
         ON CONFLICT (user_id, date, sport_group) DO UPDATE SET acwr_ra = 1.0
         """,
-        uid, user_today,
+        uid,
+        user_today,
     )
 
     result = await compute_readiness(conn, uid)

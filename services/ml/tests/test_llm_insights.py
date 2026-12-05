@@ -1,7 +1,6 @@
 import importlib.util
 from pathlib import Path
 
-
 _MODULE_PATH = Path(__file__).resolve().parents[1] / "analytics" / "llm_insights.py"
 _SPEC = importlib.util.spec_from_file_location("llm_insights_under_test", _MODULE_PATH)
 assert _SPEC is not None

@@ -16,12 +16,13 @@ Concurrency model:
   start AND end. Mismatch → refuse, ack, re-publish the invalidate so a
   fresh worker re-runs against the new pref.
 """
+
 from __future__ import annotations
 
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -35,15 +36,15 @@ CACHE_TTL_HOURS = 6
 WEIGHT_SLEEP, WEIGHT_HRV, WEIGHT_LOAD = 0.40, 0.30, 0.30
 HRV_TODAY_MAX_AGE_H = 48
 SLEEP_MAX_AGE_H = 36
-DFA_BONUS_HIGH, DFA_BONUS_LOW = +3, -3   # >0.75 / <0.5
+DFA_BONUS_HIGH, DFA_BONUS_LOW = +3, -3  # >0.75 / <0.5
 SAMPEN_BONUS = -2
 RHR_CHANGEPOINT_PENALTY = -5
 STRESS_BONUS = -3
 
 CRITICAL_FACTORS = ("hrv_status", "sleep", "training_load")
 MFR_FACTOR_COL = {
-    "hrv_status":    "hrv_factor_pct",
-    "sleep":         "sleep_history_factor_pct",
+    "hrv_status": "hrv_factor_pct",
+    "sleep": "sleep_history_factor_pct",
     "training_load": "acwr_pct",
 }
 
@@ -64,13 +65,14 @@ ACWR_HISTORY_MIN_DAYS = 28
 
 # --- Data class --------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class FactorInput:
     key: str
-    value: float | None              # 0..100 sub-score, None if missing
-    raw_value: float | None = None   # Original measurement (for UI detail)
+    value: float | None  # 0..100 sub-score, None if missing
+    raw_value: float | None = None  # Original measurement (for UI detail)
     raw_unit: str | None = None
-    source: str | None = None        # 'skadia', 'garmin', 'manual_override', ...
+    source: str | None = None  # 'skadia', 'garmin', 'manual_override', ...
     stale_hours: float | None = None
     missing: bool = False
     missing_reason: str | None = None  # one of MISSING_REASONS when missing=True
@@ -81,6 +83,7 @@ class FactorInput:
 
 
 # --- Loaders -----------------------------------------------------------------
+
 
 async def _load_user_timezone(conn, user_id: str) -> str:
     """Return the user's IANA timezone name (e.g. 'Europe/Berlin').
@@ -99,7 +102,8 @@ async def _load_user_timezone(conn, user_id: str) -> str:
     except (ZoneInfoNotFoundError, KeyError):
         logger.warning(
             "readiness: invalid timezone %r for user %s — falling back to UTC",
-            tz_name, user_id,
+            tz_name,
+            user_id,
         )
         tz_name = "UTC"
     return tz_name
@@ -120,7 +124,8 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
          ORDER BY measured_at_utc DESC
          LIMIT 1
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     if today_row is None:
         today_row = await conn.fetchrow(
@@ -133,18 +138,26 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
              ORDER BY ts DESC
              LIMIT 1
             """,
-            user_id, user_tz,
+            user_id,
+            user_tz,
         )
 
     if today_row is None or today_row["age_h"] is None:
         return FactorInput(
-            key="hrv_status", value=None, missing=True, missing_reason="no_data_today",
+            key="hrv_status",
+            value=None,
+            missing=True,
+            missing_reason="no_data_today",
             source="skadia",
         )
     if float(today_row["age_h"]) > HRV_TODAY_MAX_AGE_H:
         return FactorInput(
-            key="hrv_status", value=None, missing=True, missing_reason="stale",
-            source="skadia", stale_hours=float(today_row["age_h"]),
+            key="hrv_status",
+            value=None,
+            missing=True,
+            missing_reason="stale",
+            source="skadia",
+            stale_hours=float(today_row["age_h"]),
         )
 
     rmssd_today = float(today_row["rmssd_ms"])
@@ -181,13 +194,26 @@ async def _load_hrv_status(conn, user_id: str, user_tz: str) -> FactorInput:
                COUNT(*) AS n
           FROM src
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
-    if baseline is None or baseline["n"] is None or int(baseline["n"]) < 7 \
-            or baseline["mean"] is None or baseline["sd"] is None or float(baseline["sd"]) <= 0:
+    if (
+        baseline is None
+        or baseline["n"] is None
+        or int(baseline["n"]) < 7
+        or baseline["mean"] is None
+        or baseline["sd"] is None
+        or float(baseline["sd"]) <= 0
+    ):
         return FactorInput(
-            key="hrv_status", value=None, missing=True, missing_reason="no_baseline",
-            source="skadia", raw_value=rmssd_today, raw_unit="ms", stale_hours=stale_h,
+            key="hrv_status",
+            value=None,
+            missing=True,
+            missing_reason="no_baseline",
+            source="skadia",
+            raw_value=rmssd_today,
+            raw_unit="ms",
+            stale_hours=stale_h,
         )
 
     z = (rmssd_today - float(baseline["mean"])) / float(baseline["sd"])
@@ -223,11 +249,16 @@ async def _load_sleep_factor(conn, user_id: str, user_tz: str) -> FactorInput:
          ORDER BY calendar_date DESC, sleep_end_utc DESC
          LIMIT 1
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     if row is None:
         return FactorInput(
-            key="sleep", value=None, missing=True, missing_reason="no_data", source="skadia",
+            key="sleep",
+            value=None,
+            missing=True,
+            missing_reason="no_data",
+            source="skadia",
         )
 
     recorded_s = int(row["recorded_s"] or 0)
@@ -236,13 +267,21 @@ async def _load_sleep_factor(conn, user_id: str, user_tz: str) -> FactorInput:
     if recorded_s < SLEEP_MIN_RECORDED_SECONDS:
         # Recording exists but is below the minimum quality threshold → treat as stale.
         return FactorInput(
-            key="sleep", value=None, missing=True, missing_reason="stale",
-            source="skadia", stale_hours=age_h,
+            key="sleep",
+            value=None,
+            missing=True,
+            missing_reason="stale",
+            source="skadia",
+            stale_hours=age_h,
         )
     if age_h is None or age_h > SLEEP_MAX_AGE_H:
         return FactorInput(
-            key="sleep", value=None, missing=True, missing_reason="stale",
-            source="skadia", stale_hours=age_h,
+            key="sleep",
+            value=None,
+            missing=True,
+            missing_reason="stale",
+            source="skadia",
+            stale_hours=age_h,
         )
 
     score = float(row["score_overall"])
@@ -267,19 +306,28 @@ async def _load_training_load_factor(conn, user_id: str, user_tz: str) -> Factor
            AND date = (NOW() AT TIME ZONE $2)::date
            AND sport_group = '__combined__'
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     if row is None or row["acwr_ra"] is None:
         return FactorInput(
-            key="training_load", value=None, missing=True, missing_reason="no_data",
+            key="training_load",
+            value=None,
+            missing=True,
+            missing_reason="no_data",
             source="skadia",
         )
     acwr = float(row["acwr_ra"])
     if acwr == 0.0:
         # PMC convention: acwr_ra=0 → insufficient training-day history
         return FactorInput(
-            key="training_load", value=None, missing=True, missing_reason="no_baseline",
-            source="skadia", raw_value=acwr, raw_unit="ratio",
+            key="training_load",
+            value=None,
+            missing=True,
+            missing_reason="no_baseline",
+            source="skadia",
+            raw_value=acwr,
+            raw_unit="ratio",
         )
 
     # Mapping: 0.8–1.3 → 100; <0.8 → linear 60→100 (at 0.0..0.8); >1.3 → linear 100→0 (1.3..2.0)
@@ -333,7 +381,8 @@ async def _load_manufacturer_factors(conn, user_id: str, user_tz: str) -> dict |
              OR acwr_pct IS NOT NULL
            )
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     if row is None:
         return None
@@ -341,9 +390,15 @@ async def _load_manufacturer_factors(conn, user_id: str, user_tz: str) -> dict |
         "score": int(row["score"]) if row["score"] is not None else None,
         "level": row["level"],
         "hrv_factor_pct": float(row["hrv_factor_pct"]) if row["hrv_factor_pct"] is not None else None,
-        "sleep_history_factor_pct": float(row["sleep_history_factor_pct"]) if row["sleep_history_factor_pct"] is not None else None,
-        "stress_history_factor_pct": float(row["stress_history_factor_pct"]) if row["stress_history_factor_pct"] is not None else None,
-        "recovery_time_factor_pct": float(row["recovery_time_factor_pct"]) if row["recovery_time_factor_pct"] is not None else None,
+        "sleep_history_factor_pct": float(row["sleep_history_factor_pct"])
+        if row["sleep_history_factor_pct"] is not None
+        else None,
+        "stress_history_factor_pct": float(row["stress_history_factor_pct"])
+        if row["stress_history_factor_pct"] is not None
+        else None,
+        "recovery_time_factor_pct": float(row["recovery_time_factor_pct"])
+        if row["recovery_time_factor_pct"] is not None
+        else None,
         "acwr_pct": float(row["acwr_pct"]) if row["acwr_pct"] is not None else None,
         "source_type": row["source_type"] or "garmin",
     }
@@ -361,7 +416,8 @@ async def _load_dfa_alpha1(conn, user_id: str, user_tz: str) -> float | None:
          ORDER BY computed_at DESC NULLS LAST
          LIMIT 1
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     return float(row["value_num"]) if row else None
 
@@ -379,7 +435,8 @@ async def _load_sample_entropy(conn, user_id: str, user_tz: str) -> tuple[float 
          ORDER BY computed_at DESC NULLS LAST
          LIMIT 1
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     today_v = float(today["value_num"]) if today else None
 
@@ -393,7 +450,8 @@ async def _load_sample_entropy(conn, user_id: str, user_tz: str) -> tuple[float 
            AND date < (NOW() AT TIME ZONE $2)::date
            AND value_num IS NOT NULL
         """,
-        user_id, user_tz,
+        user_id,
+        user_tz,
     )
     med = float(median_row["med"]) if median_row and median_row["med"] is not None else None
     return today_v, med
@@ -418,8 +476,9 @@ async def _ensure_rhr_changepoint_fresh(conn, user_id: str) -> None:
         """,
         user_id,
     )
-    needs_recompute = row is None or row["computed_at"] is None or \
-        (row["age_h"] is not None and float(row["age_h"]) > 24.0)
+    needs_recompute = (
+        row is None or row["computed_at"] is None or (row["age_h"] is not None and float(row["age_h"]) > 24.0)
+    )
     if not needs_recompute:
         return
 
@@ -433,7 +492,8 @@ async def _ensure_rhr_changepoint_fresh(conn, user_id: str) -> None:
                 ON CONFLICT (user_id, cache_key) DO UPDATE
                 SET data = EXCLUDED.data, computed_at = EXCLUDED.computed_at
                 """,
-                user_id, json.dumps(cps),
+                user_id,
+                json.dumps(cps),
             )
     except Exception as exc:  # pragma: no cover — defensive
         logger.warning("rhr changepoint auto-trigger failed for %s: %s", user_id, exc)
@@ -497,6 +557,7 @@ async def _load_rhr_changepoint_signal(conn, user_id: str, user_tz: str) -> str 
 
 # --- Refusal -----------------------------------------------------------------
 
+
 def _check_refusal(eigen: dict[str, FactorInput], mfr: dict | None) -> tuple[bool, str | None]:
     def has_via_any(key: str) -> bool:
         f = eigen.get(key)
@@ -518,6 +579,7 @@ def _check_refusal(eigen: dict[str, FactorInput], mfr: dict | None) -> tuple[boo
 
 # --- Path-selection helper ---------------------------------------------------
 
+
 def _eigen_is_complete(eigen: dict[str, FactorInput]) -> bool:
     """All critical eigen-factors present (per spec §6.1).
 
@@ -533,6 +595,7 @@ def _eigen_is_complete(eigen: dict[str, FactorInput]) -> bool:
 
 
 # --- Composite ---------------------------------------------------------------
+
 
 def _score_to_level(score: int) -> str:
     if score < 20:
@@ -565,6 +628,7 @@ def _compute_composite(factors: dict[str, FactorInput]) -> tuple[int, dict, str]
 
 # --- Bonus modifiers ---------------------------------------------------------
 
+
 def _apply_bonus_modifiers(
     *,
     composite_score: int,
@@ -595,6 +659,7 @@ def _apply_bonus_modifiers(
 
 # --- Mix ---------------------------------------------------------------------
 
+
 def _mix_sources(
     eigen: dict[str, FactorInput],
     mfr: dict | None,
@@ -605,7 +670,7 @@ def _mix_sources(
     out: dict[str, FactorInput] = dict(eigen)
 
     for key, col in mfr_map.items():
-        eigen_avail = (key in eigen and not eigen[key].missing and eigen[key].value is not None)
+        eigen_avail = key in eigen and not eigen[key].missing and eigen[key].value is not None
         mfr_avail = (mfr is not None) and (mfr.get(col) is not None)
 
         avail: list[str] = []
@@ -626,10 +691,7 @@ def _mix_sources(
         #   path selector already routes to manufacturer-score Path B when
         #   eigen is incomplete, so reaching the mix with pref=None means we
         #   trust our own per-factor numbers).
-        use_mfr = mfr_avail and (
-            not eigen_avail
-            or pref == "manufacturer"
-        )
+        use_mfr = mfr_avail and (not eigen_avail or pref == "manufacturer")
         if use_mfr:
             v = float(mfr[col])
             out[key] = FactorInput(
@@ -675,21 +737,24 @@ def _mfr_to_factors(mfr: dict, eigen: dict[str, FactorInput] | None = None) -> l
                 avail.append("skadia")
         if v is not None:
             avail.append(src)
-        factors.append({
-            "key": key,
-            "value": float(v) if v is not None else None,
-            "raw_value": float(v) if v is not None else None,
-            "raw_unit": "pct",
-            "weight": w,
-            "source": src,
-            "stale_hours": None,
-            "missing": v is None,
-            "available_sources": avail,
-        })
+        factors.append(
+            {
+                "key": key,
+                "value": float(v) if v is not None else None,
+                "raw_value": float(v) if v is not None else None,
+                "raw_unit": "pct",
+                "weight": w,
+                "source": src,
+                "stale_hours": None,
+                "missing": v is None,
+                "available_sources": avail,
+            }
+        )
     return factors
 
 
 # --- Confidence + recommendation --------------------------------------------
+
 
 async def _derive_confidence(
     conn,
@@ -703,8 +768,7 @@ async def _derive_confidence(
         return "medium"
 
     available = [
-        k for k in CRITICAL_FACTORS
-        if k in factors and not factors[k].missing and factors[k].value is not None
+        k for k in CRITICAL_FACTORS if k in factors and not factors[k].missing and factors[k].value is not None
     ]
     n = len(available)
     if n == 0:
@@ -749,7 +813,9 @@ async def _hrv_baseline_days_geq(conn, user_id: str, days: int, user_tz: str) ->
                AND measured_at_utc >= ((NOW() AT TIME ZONE $3)::date - ($2::int || ' days')::interval)
         ) d
         """,
-        user_id, days, user_tz,
+        user_id,
+        days,
+        user_tz,
     )
     return row is not None and row["n"] is not None and int(row["n"]) >= days
 
@@ -764,7 +830,9 @@ async def _acwr_history_days_geq(conn, user_id: str, days: int, user_tz: str) ->
            AND date >= ((NOW() AT TIME ZONE $3)::date - ($2::int || ' days')::interval)
            AND acwr_ra IS NOT NULL AND acwr_ra <> 0
         """,
-        user_id, days, user_tz,
+        user_id,
+        days,
+        user_tz,
     )
     return row is not None and row["n"] is not None and int(row["n"]) >= days
 
@@ -774,6 +842,7 @@ def _derive_recommendation_code(level: str, confidence: str, signal_modifier: st
 
 
 # --- Refused-envelope helper -------------------------------------------------
+
 
 def _refused_envelope(
     *,
@@ -793,21 +862,23 @@ def _refused_envelope(
     factor_list: list[dict] = []
     for k in CRITICAL_FACTORS:
         f = factors_eigen.get(k)
-        factor_list.append({
-            "key": k,
-            "value": None if (f is None or f.missing) else f.value,
-            "raw_value": None if f is None else f.raw_value,
-            "raw_unit": None if f is None else f.raw_unit,
-            "weight": None,
-            "source": None if f is None else f.source,
-            "stale_hours": None if f is None else f.stale_hours,
-            "missing": True if f is None else f.missing,
-        })
+        factor_list.append(
+            {
+                "key": k,
+                "value": None if (f is None or f.missing) else f.value,
+                "raw_value": None if f is None else f.raw_value,
+                "raw_unit": None if f is None else f.raw_unit,
+                "weight": None,
+                "source": None if f is None else f.source,
+                "stale_hours": None if f is None else f.stale_hours,
+                "missing": True if f is None else f.missing,
+            }
+        )
 
     return {
         "score": None,
         "level": None,
-        "computed_at": (now_utc or datetime.now(timezone.utc)).isoformat().replace("+00:00", "Z"),
+        "computed_at": (now_utc or datetime.now(UTC)).isoformat().replace("+00:00", "Z"),
         "data_window_end": data_window_end,
         "preferences_version": preferences_version,
         "confidence": None,
@@ -834,6 +905,7 @@ def _refused_envelope(
 
 # --- Top-level worker --------------------------------------------------------
 
+
 async def _read_pref(conn, user_id: str) -> tuple[str | None, str | None]:
     """Returns (preferred_source, updated_at_iso). (None, None) if no row."""
     row = await conn.fetchrow(
@@ -850,8 +922,8 @@ async def _read_pref(conn, user_id: str) -> tuple[str | None, str | None]:
     upd = row["updated_at"]
     if isinstance(upd, datetime):
         if upd.tzinfo is None:
-            upd = upd.replace(tzinfo=timezone.utc)
-        upd_iso = upd.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+            upd = upd.replace(tzinfo=UTC)
+        upd_iso = upd.astimezone(UTC).isoformat().replace("+00:00", "Z")
     else:
         upd_iso = str(upd) if upd is not None else None
     return pref, upd_iso
@@ -868,7 +940,7 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
     user_tz = await _load_user_timezone(conn, user_id)
     # Single Python-side timestamp used for both the JSON envelope and the
     # cache-row's `computed_at` column (R1-#20). Avoids JSON/DB time drift.
-    now_utc = datetime.now(timezone.utc)
+    now_utc = datetime.now(UTC)
     today_iso = now_utc.astimezone(ZoneInfo(user_tz)).date().isoformat()
 
     # 1. Pref + version snapshot
@@ -876,8 +948,8 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
 
     # 2. Own factors
     eigen = {
-        "hrv_status":    await _load_hrv_status(conn, user_id, user_tz),
-        "sleep":         await _load_sleep_factor(conn, user_id, user_tz),
+        "hrv_status": await _load_hrv_status(conn, user_id, user_tz),
+        "sleep": await _load_sleep_factor(conn, user_id, user_tz),
         "training_load": await _load_training_load_factor(conn, user_id, user_tz),
     }
 
@@ -979,27 +1051,37 @@ async def _compute_readiness_locked(conn, user_id: str, *, rhr_signal: str | Non
         for k in CRITICAL_FACTORS:
             f = mixed.get(k)
             if f is None or f.missing or f.value is None:
-                factors_out.append({
-                    "key": k, "value": None, "missing": True,
-                    "weight": None, "source": None, "raw_value": None,
-                    "raw_unit": None, "stale_hours": None,
-                })
+                factors_out.append(
+                    {
+                        "key": k,
+                        "value": None,
+                        "missing": True,
+                        "weight": None,
+                        "source": None,
+                        "raw_value": None,
+                        "raw_unit": None,
+                        "stale_hours": None,
+                    }
+                )
             else:
-                factors_out.append({
-                    "key": k,
-                    "value": float(f.value),
-                    "raw_value": f.raw_value,
-                    "raw_unit": f.raw_unit,
-                    "weight": used_weights.get(k),
-                    "source": f.source,
-                    "stale_hours": f.stale_hours,
-                    "missing": False,
-                    "available_sources": list(f.available_sources),
-                })
+                factors_out.append(
+                    {
+                        "key": k,
+                        "value": float(f.value),
+                        "raw_value": f.raw_value,
+                        "raw_unit": f.raw_unit,
+                        "weight": used_weights.get(k),
+                        "source": f.source,
+                        "stale_hours": f.stale_hours,
+                        "missing": False,
+                        "available_sources": list(f.available_sources),
+                    }
+                )
 
     # 8. Confidence + recommendation
     confidence = await _derive_confidence(
-        conn, user_id,
+        conn,
+        user_id,
         factors=used_mix if path_kind == "A" else {},
         path_kind=path_kind,
         user_tz=user_tz,
@@ -1077,7 +1159,8 @@ async def compute_readiness(conn, user_id: str) -> dict:
         except Exception as pre_exc:  # pragma: no cover — defensive
             logger.warning(
                 "compute_readiness: RHR pre-step failed for %s: %s — proceeding without",
-                user_id, pre_exc,
+                user_id,
+                pre_exc,
             )
             rhr_signal = None
 
@@ -1092,7 +1175,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
                 # Skip the _load_user_timezone DB round-trip: already_running is a
                 # hot-path (lock contention) and the envelope is refused anyway, so
                 # UTC is accurate enough for data_window_end here.
-                _ar_now = datetime.now(timezone.utc)
+                _ar_now = datetime.now(UTC)
                 _ar_today = _ar_now.date().isoformat()
                 _ar_envelope = _refused_envelope(
                     refusal_reason="already_running",
@@ -1111,9 +1194,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
 
             # R1-#20: write the same UTC timestamp into the cache row that the
             # JSON envelope already carries — single source of truth.
-            computed_at_db = datetime.fromisoformat(
-                result["computed_at"].replace("Z", "+00:00")
-            )
+            computed_at_db = datetime.fromisoformat(result["computed_at"].replace("Z", "+00:00"))
             await conn.execute(
                 """
                 INSERT INTO analytics_cache (user_id, cache_key, data, computed_at, expires_at)
@@ -1124,7 +1205,10 @@ async def compute_readiness(conn, user_id: str) -> dict:
                     computed_at = EXCLUDED.computed_at,
                     expires_at  = EXCLUDED.expires_at
                 """,
-                user_id, json.dumps(result), int(CACHE_TTL_HOURS * 3600), computed_at_db,
+                user_id,
+                json.dumps(result),
+                int(CACHE_TTL_HOURS * 3600),
+                computed_at_db,
             )
             return {**result, "written": True}
 
@@ -1140,7 +1224,7 @@ async def compute_readiness(conn, user_id: str) -> dict:
             _exc_tz = await _load_user_timezone(conn, user_id)
         except Exception:
             _exc_tz = "UTC"
-        exc_now_utc = datetime.now(timezone.utc)
+        exc_now_utc = datetime.now(UTC)
         today_iso = exc_now_utc.astimezone(ZoneInfo(_exc_tz)).date().isoformat()
         refused = _refused_envelope(
             refusal_reason="service_unavailable",
@@ -1162,12 +1246,16 @@ async def compute_readiness(conn, user_id: str) -> dict:
                         computed_at = EXCLUDED.computed_at,
                         expires_at  = EXCLUDED.expires_at
                     """,
-                    user_id, json.dumps(refused), int(CACHE_TTL_HOURS * 3600), exc_now_utc,
+                    user_id,
+                    json.dumps(refused),
+                    int(CACHE_TTL_HOURS * 3600),
+                    exc_now_utc,
                 )
         except Exception as write_exc:
             logger.error(
                 "compute_readiness: fallback cache write also failed for %s: %s",
-                user_id, write_exc,
+                user_id,
+                write_exc,
             )
         return {**refused, "written": False}
 

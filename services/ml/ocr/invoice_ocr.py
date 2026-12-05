@@ -100,9 +100,7 @@ def _call_vlm_sync(
 def _page_image_message(page: Path) -> dict:
     data = page.read_bytes()
     if len(data) > MAX_PAGE_IMAGE_BYTES:
-        raise InvoiceOCRInputTooLarge(
-            f"rendered invoice page {page.name} exceeds {MAX_PAGE_IMAGE_BYTES} bytes"
-        )
+        raise InvoiceOCRInputTooLarge(f"rendered invoice page {page.name} exceeds {MAX_PAGE_IMAGE_BYTES} bytes")
     b64 = base64.b64encode(data).decode()
     return {
         "role": "user",

@@ -7,6 +7,7 @@ Supported formats:
 - Images: JPEG, PNG, WebP, HEIC/HEIF (via pillow-heif), JXL (via pillow-jxl-plugin)
 - Videos: MP4, MOV, AVI, MKV, WebM (frames extracted every 10s via ffmpeg, mean-pooled)
 """
+
 import asyncio
 import importlib
 import io
@@ -23,6 +24,7 @@ from PIL import Image
 # Register HEIC/HEIF support (pillow-heif)
 try:
     import pillow_heif
+
     pillow_heif.register_heif_opener()
     _heic_available = True
 except ImportError:
@@ -58,6 +60,7 @@ async def get_clip():
         if _model is None:
             logger.info("Loading SigLIP2 model: %s", CLIP_MODEL_NAME)
             from transformers import AutoModel, AutoProcessor
+
             _processor = AutoProcessor.from_pretrained(CLIP_MODEL_NAME)
             _model = AutoModel.from_pretrained(CLIP_MODEL_NAME)
             _model.eval()
@@ -188,12 +191,18 @@ async def embed_video_bytes(video_bytes: bytes, num_frames: int = 1) -> list[flo
             result = subprocess.run(
                 [
                     "ffmpeg",
-                    "-ss", str(offset),
-                    "-i", video_path,
-                    "-vframes", "1",
-                    "-q:v", "3",
+                    "-ss",
+                    str(offset),
+                    "-i",
+                    video_path,
+                    "-vframes",
+                    "1",
+                    "-q:v",
+                    "3",
                     frame_path,
-                    "-hide_banner", "-loglevel", "error",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
                 ],
                 capture_output=True,
             )
