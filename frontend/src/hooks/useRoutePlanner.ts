@@ -6,15 +6,12 @@ import type {
   RouteSegment,
   RouteSubSegment,
   PlannedRoute,
-  ListRoutesParams,
   RouteSuggestion,
   CoordRange,
   PassedSummit,
   RouteElevationPoint,
 } from '@/api/routes'
 import {
-  listRoutes,
-  getRoute,
   createRoute,
   updateRoute,
   computeInternalRoute,
@@ -946,25 +943,6 @@ export function useRoutePlanner() {
     // serverDefaultsHydratedRef + mountHydrationInFlightRef prevent duplicate fetches.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capabilitiesLoaded, badRouterAvailable])
-
-  // ── Route list ──────────────────────────────────────────────────────────────
-
-  function useRouteList(params?: ListRoutesParams) {
-    return useQuery({
-      queryKey: ['routes', params],
-      queryFn: () => listRoutes(params),
-    })
-  }
-
-  // ── Route load ──────────────────────────────────────────────────────────────
-
-  function useRouteDetail(id: string | null) {
-    return useQuery({
-      queryKey: ['route', id],
-      queryFn: () => getRoute(id!),
-      enabled: id !== null,
-    })
-  }
 
   // ── Segment calculation ─────────────────────────────────────────────────────
 
@@ -2491,10 +2469,6 @@ export function useRoutePlanner() {
 
     // ── Profile-gated namespace ───────────────────────────────────────────
     profile: profileState,
-
-    // ── Factory queries (call in component) ───────────────────────────────
-    useRouteList,
-    useRouteDetail,
 
     // ── Scale-Pin + Hover (SAC/MTB/VF) ────────────────────────────────────
     scalePin,
