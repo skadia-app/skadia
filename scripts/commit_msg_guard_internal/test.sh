@@ -54,6 +54,9 @@ assert_passes "fix(api): update services/api/internal/handler.go wiring"
 assert_passes "fix(api): allow longer broker task requests"
 assert_passes "test(routing): add synthetic coordinate fixtures"
 assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: GPT-5.5 <noreply@openai.com>'
+assert_passes $'feat(imports): keep queue counters current\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>'
+assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Opus 4.6 (1M context) <noreply@anthropic.com>'
+assert_passes $'feat(imports): keep queue counters current\n\nCo-authored-by: Claude Sonnet 4.6 <noreply@anthropic.com>\nCo-authored-by: GPT-5.5 <noreply@openai.com>'
 
 wf_phase="$(printf 'pha%s' se)"
 wf_review="$(printf 'criti%s' c)"
@@ -77,6 +80,11 @@ assert_blocks_with "chore: sync ${agent_a} notes" "agent/model name"
 assert_blocks_with "chore: sync ${model_a} notes" "agent/model name"
 assert_blocks_with "chore: sync ${agent_b} notes" "agent/model name"
 assert_blocks_with $'feat: update\n\nCo-authored-by: '"${agent_a}"$' <noreply@openai.com>' "agent/model name"
+model_c="$(printf 'Clau%s' de)"
+assert_blocks_with $'feat: update\n\nCo-authored-by: '"${model_c}"$' <noreply@anthropic.com>' "agent/model name"
+assert_blocks_with $'feat: update\n\nCo-authored-by: '"${model_c}"$' Opus 5.5 <noreply@openai.com>' "agent/model name"
+assert_blocks_with $'feat: update\n\nCo-authored-by: '"${model_a}"$' <noreply@anthropic.com>' "agent/model name"
+assert_blocks_with $'feat: tuned by '"${model_c}"$' Opus 5.5\n\nCo-authored-by: '"${model_c}"$' Opus 5.5 <noreply@anthropic.com>' "agent/model name"
 assert_blocks_with "docs: remove ${local_path} cleanup note" "local/private detail"
 assert_blocks_with "fix: adjust route near 48.0000, 11.0000" "coordinate"
 assert_blocks_with "fix: adjust route near lat=48.0000 lon=11.0000" "coordinate"
