@@ -22,20 +22,49 @@ _chronos = None
 _chronos_lock = asyncio.Lock()
 
 
+# Imports and model loading block for seconds, so the loaders run in a
+# worker thread.
+def _load_tspulse():
+    from tsfm_public.models.tspulse import TSPulseForReconstruction
+
+    model = TSPulseForReconstruction.from_pretrained(
+        "ibm-granite/granite-timeseries-tspulse-r1",
+        revision="main",
+        cache_dir=MODEL_CACHE_DIR,
+    )
+    model.eval()
+    return model
+
+
+def _load_ttm():
+    from tsfm_public.models.tinytimemixer import TinyTimeMixerForPrediction
+
+    model = TinyTimeMixerForPrediction.from_pretrained(
+        "ibm-granite/granite-timeseries-ttm-r2",
+        prediction_filter_length=96,
+        cache_dir=MODEL_CACHE_DIR,
+    )
+    model.eval()
+    return model
+
+
+def _load_chronos():
+    from chronos import ChronosPipeline
+
+    return ChronosPipeline.from_pretrained(
+        "amazon/chronos-t5-small",
+        cache_dir=MODEL_CACHE_DIR,
+        device_map="cpu",
+    )
+
+
 async def get_tspulse():
     """Load TSPulse R1 anomaly detection model (~4MB)."""
     global _tspulse
     async with _tspulse_lock:
         if _tspulse is None:
             try:
-                from tsfm_public.models.tspulse import TSPulseForReconstruction
-
-                _tspulse = TSPulseForReconstruction.from_pretrained(
-                    "ibm-granite/granite-timeseries-tspulse-r1",
-                    revision="main",
-                    cache_dir=MODEL_CACHE_DIR,
-                )
-                _tspulse.eval()
+                _tspulse = await asyncio.to_thread(_load_tspulse)
                 logger.info("TSPulse R1 model loaded")
             except Exception as e:
                 logger.error("Failed to load TSPulse: %s", e)
@@ -49,14 +78,7 @@ async def get_ttm():
     async with _ttm_lock:
         if _ttm is None:
             try:
-                from tsfm_public.models.tinytimemixer import TinyTimeMixerForPrediction
-
-                _ttm = TinyTimeMixerForPrediction.from_pretrained(
-                    "ibm-granite/granite-timeseries-ttm-r2",
-                    prediction_filter_length=96,
-                    cache_dir=MODEL_CACHE_DIR,
-                )
-                _ttm.eval()
+                _ttm = await asyncio.to_thread(_load_ttm)
                 logger.info("TTM R2 model loaded")
             except Exception as e:
                 logger.error("Failed to load TTM: %s", e)
@@ -70,13 +92,7 @@ async def get_chronos():
     async with _chronos_lock:
         if _chronos is None:
             try:
-                from chronos import ChronosPipeline
-
-                _chronos = ChronosPipeline.from_pretrained(
-                    "amazon/chronos-t5-small",
-                    cache_dir=MODEL_CACHE_DIR,
-                    device_map="cpu",
-                )
+                _chronos = await asyncio.to_thread(_load_chronos)
                 logger.info("Chronos-2 model loaded")
             except Exception as e:
                 logger.error("Failed to load Chronos-2: %s", e)

@@ -6,6 +6,16 @@
   },
   "formatter": { "enabled": false },
   "assist": { "enabled": false },
+  "overrides": [
+    {
+      "includes": ["src/**/*.test.{ts,tsx}", "src/**/__tests__/**"],
+      "linter": {
+        "rules": {
+          "correctness": { "noComponentHookFactories": "off" }
+        }
+      }
+    }
+  ],
   "linter": {
     "enabled": true,
     "rules": {
@@ -40,7 +50,6 @@
       },
       "correctness": {
         "noChildrenProp": "off",
-        "noComponentHookFactories": "off",
         "useExhaustiveDependencies": "off",
         "useParseIntRadix": "off"
       },

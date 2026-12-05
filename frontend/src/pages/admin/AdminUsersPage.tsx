@@ -1143,6 +1143,26 @@ function UserActionsMenu({
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
+// Mutation behind a confirm dialog in the user list: toast, refresh the list
+// and close the dialog either way.
+function useConfirmMutation(fn: (id: string) => Promise<unknown>, successTitle: string, onSettled: () => void) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      addToast({ type: 'success', title: successTitle })
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      onSettled()
+    },
+    onError: (err: Error) => {
+      addToast({ type: 'error', title: getAdminErrorMessage(err.message, t), duration: 0 })
+      onSettled()
+    },
+  })
+}
+
 export default function AdminUsersPage() {
   const { t } = useTranslation()
   const [searchInput, setSearchInput] = useState('')
@@ -1210,25 +1230,14 @@ export default function AdminUsersPage() {
 
   // ── Mutations ──
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  function useConfirmMutation(fn: (id: string) => Promise<any>, title: string) {
-    return useMutation({
-      mutationFn: fn,
-      onSuccess: () => {
-        addToast({ type: 'success', title })
-        queryClient.invalidateQueries({ queryKey: ['admin-users'] })
-        setConfirmAction(null)
-      },
-      onError: (err: Error) => {
-        addToast({ type: 'error', title: getAdminErrorMessage(err.message, t), duration: 0 })
-        setConfirmAction(null)
-      },
-    })
-  }
-
-  const activateMutation = useConfirmMutation(adminActivateUser, t('adminUsers.toasts.activated'))
-  const deactivateMutation = useConfirmMutation(adminDeactivateUser, t('adminUsers.toasts.deactivated'))
-  const revokeSessionsMutation = useConfirmMutation(adminRevokeUserSessions, t('adminUsers.sessions.toasts.revoked'))
+  const closeConfirm = () => setConfirmAction(null)
+  const activateMutation = useConfirmMutation(adminActivateUser, t('adminUsers.toasts.activated'), closeConfirm)
+  const deactivateMutation = useConfirmMutation(adminDeactivateUser, t('adminUsers.toasts.deactivated'), closeConfirm)
+  const revokeSessionsMutation = useConfirmMutation(
+    adminRevokeUserSessions,
+    t('adminUsers.sessions.toasts.revoked'),
+    closeConfirm,
+  )
   const revokeApiKeysMutation = useMutation({
     mutationFn: (id: string) => adminRevokeAllUserAPIKeys(id),
     onSuccess: (res) => {

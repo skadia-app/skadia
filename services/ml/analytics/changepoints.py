@@ -4,6 +4,7 @@ Detects significant changes in HR, HRV, CTL time series.
 Results stored in analytics_cache as JSONB.
 """
 
+import asyncio
 import json
 import logging
 from datetime import date, timedelta
@@ -15,6 +16,12 @@ import ruptures as rpt
 logger = logging.getLogger(__name__)
 
 MIN_POINTS = 30
+
+
+def _pelt_breakpoints(values: np.ndarray) -> list[int]:
+    algo = rpt.Pelt(model="rbf", min_size=7).fit(values)
+    penalty = 3 * np.log(len(values))
+    return algo.predict(pen=penalty)
 
 
 async def detect_changepoints(
@@ -71,9 +78,8 @@ async def detect_changepoints(
     values = np.array([float(r["value_num"]) for r in rows])
 
     try:
-        algo = rpt.Pelt(model="rbf", min_size=7).fit(values)
-        penalty = 3 * np.log(len(values))
-        breakpoints = algo.predict(pen=penalty)
+        # CPU-bound; keep it off the event loop.
+        breakpoints = await asyncio.to_thread(_pelt_breakpoints, values)
     except Exception as e:
         logger.warning("ruptures PELT failed for %s/%s: %s", user_id, metric, e)
         return []

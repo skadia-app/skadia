@@ -4,6 +4,7 @@ Extracts ~65 statistical/spectral/fractal features from activity_streams.
 Writes to user_daily_features with feature_key prefix 'tsfel.'.
 """
 
+import asyncio
 import json
 import logging
 from datetime import date
@@ -60,7 +61,8 @@ async def compute_activity_features(
     df = pd.DataFrame(data)
 
     try:
-        features = tsfel.time_series_features_extractor(TSFEL_CONFIG, df, fs=1, verbose=0)
+        # CPU-bound; keep it off the event loop.
+        features = await asyncio.to_thread(tsfel.time_series_features_extractor, TSFEL_CONFIG, df, fs=1, verbose=0)
         feature_dict = features.iloc[0].to_dict()
     except Exception as e:
         logger.warning("TSFEL failed for activity %s: %s", activity_id, e)

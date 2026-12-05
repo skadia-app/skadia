@@ -198,25 +198,10 @@ async def _predict_ttm(values: np.ndarray, horizon: int) -> np.ndarray:
     return await asyncio.to_thread(_run)
 
 
-@router.post("/anomalies", response_model=AnomalyResponse)
-async def detect_anomalies(req: AnomalyRequest):
-    """Detect anomalies in a time-series metric using TSPulse R1."""
-    from models.tsfm import get_tspulse
-
-    model = await get_tspulse()
-    if model is None:
-        raise HTTPException(status_code=501, detail="TSPulse model not available")
-
-    dates, values = await _fetch_metric(req.user_id, req.metric, req.lookback_days)
-
-    if len(values) < MIN_POINTS_TSPULSE:
-        raise HTTPException(
-            status_code=422, detail=f"Insufficient data: {len(values)} points, need {MIN_POINTS_TSPULSE}+ for TSPulse"
-        )
-
+def _tspulse_window_scores(model, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Sum the reconstruction error over sliding windows of 512 (runs in a worker thread)."""
     import torch
 
-    # Process in sliding windows of 512
     window_size = 512
     anomaly_scores = np.zeros(len(values))
     window_count = np.zeros(len(values))
@@ -233,6 +218,27 @@ async def detect_anomalies(req: AnomalyRequest):
         error = np.abs(values[start:end] - reconstructed)
         anomaly_scores[start:end] += error
         window_count[start:end] += 1
+
+    return anomaly_scores, window_count
+
+
+@router.post("/anomalies", response_model=AnomalyResponse)
+async def detect_anomalies(req: AnomalyRequest):
+    """Detect anomalies in a time-series metric using TSPulse R1."""
+    from models.tsfm import get_tspulse
+
+    model = await get_tspulse()
+    if model is None:
+        raise HTTPException(status_code=501, detail="TSPulse model not available")
+
+    dates, values = await _fetch_metric(req.user_id, req.metric, req.lookback_days)
+
+    if len(values) < MIN_POINTS_TSPULSE:
+        raise HTTPException(
+            status_code=422, detail=f"Insufficient data: {len(values)} points, need {MIN_POINTS_TSPULSE}+ for TSPulse"
+        )
+
+    anomaly_scores, window_count = await asyncio.to_thread(_tspulse_window_scores, model, values)
 
     # Average overlapping windows
     mask = window_count > 0

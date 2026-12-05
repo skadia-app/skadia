@@ -1,5 +1,13 @@
 services:
   postgres:
+    # Not pinned by digest, unlike the versioned images below: a database keeps
+    # the TimescaleDB and PostGIS extension versions it was created with, and a
+    # build that no longer ships them cannot load the database. Pull a newer
+    # pg18 build deliberately, after checking that its
+    # com.timescaledb.image.timescaledb.available_versions label still lists the
+    # installed version (SELECT extversion FROM pg_extension), or update the
+    # extension first. A new build must also still ship pgrouting: migration
+    # 000129 creates it on a fresh database before 000191 drops it again.
     image: timescale/timescaledb-ha:pg18
     restart: unless-stopped
     # IMPORTANT: 120s grace period for clean shutdown. PostgreSQL needs time to flush
@@ -46,7 +54,7 @@ services:
   # Garage S3 storage — MUST stay running during migration period.
   # Can be removed AFTER 000233 cleanup migration has run successfully.
   garage:
-    image: dxflrs/garage:v2.2.0
+    image: dxflrs/garage:v2.2.0@sha256:45a61ce3f7c9c24fc23d9ed2b09b27ed560ab87b34605d175d5c588f539c24e4
     profiles: ["s3"]
     restart: unless-stopped
     healthcheck:
@@ -65,6 +73,9 @@ services:
       - "127.0.0.1:3903:3903"
 
   nats:
+    # Major-version tag without a digest, like the database: JetStream data
+    # lives on the host, so a different build is pulled deliberately instead of
+    # being forced by a pin that may be older than the local image.
     image: nats:2-alpine
     restart: unless-stopped
     healthcheck:
@@ -238,7 +249,7 @@ services:
         condition: service_completed_successfully
 
   brouter-profile-init:
-    image: ghcr.io/abrensch/brouter:v1.7.8
+    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
     restart: "no"
     user: "0:0"
     entrypoint: ["/bin/bash", "-c"]
@@ -256,7 +267,7 @@ services:
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   martin:
-    image: ghcr.io/maplibre/martin:v0.18.0
+    image: ghcr.io/maplibre/martin:v0.18.0@sha256:8a7f3d594f1a06d9b79e79af5804eccbb294fbc0b81fb0741e99988e526487b1
     profiles: ["full-local-data"]
     command: --config /config/config.yaml
     restart: unless-stopped
@@ -281,7 +292,7 @@ services:
         condition: service_healthy
 
   brouter:
-    image: ghcr.io/abrensch/brouter:v1.7.8
+    image: ghcr.io/abrensch/brouter:v1.7.8@sha256:3c6c8a616f054f9237c900760add5fec6b88fc17108348fb2733a1dd62444165
     restart: unless-stopped
     depends_on:
       brouter-profile-init:
@@ -302,7 +313,7 @@ services:
 
   # ── ML / AI Service (Phase 4b+) ─────────────────────────────────────────
   ollama:
-    image: ollama/ollama:0.5.7
+    image: ollama/ollama:0.5.7@sha256:7e672211886f8bd4448a98ed577e26c816b9e8b052112860564afaa2c105800e
     profiles: ["llm"]
     volumes:
       - ${OLLAMA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/ollama}:/root/.ollama${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
@@ -408,7 +419,7 @@ services:
 
   # ── Traefik Reverse Proxy ────────────────────────────────────────────────
   proxy:
-    image: traefik:v3.3.0
+    image: traefik:v3.3.0@sha256:bc534d72121b187efc3706780d604b2a6590ef321c441ef137289052633d27d4
     profiles: ["proxy"]
     depends_on:
       api:
