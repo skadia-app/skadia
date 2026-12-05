@@ -68,6 +68,7 @@ type Handler struct {
 	ImportService      *importer.Service            // shared post-processing pipeline
 	AIBrokerHTTPClient *http.Client                 // optional test override; production uses SSRF-protected client
 	GraphManager       *routing.GraphManager        // nil when routing graph is not configured
+	MartinBaseURL      string                       // tile server base URL for the tile proxy; empty = http://martin:3000
 	CoverageBaseDir    string                       // base directory for FCOV coverage files
 	CoverageReader     *coverage.DiskCoverageReader // nil when coverage binaries are not available
 	PNGCache           *coverage.PNGCache           // LRU cache for rendered PNG tiles
