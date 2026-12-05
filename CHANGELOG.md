@@ -20,6 +20,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The versioned service images in `docker-compose.yml` (object storage, routing, tiles, local LLM, reverse proxy) are pinned by digest, so `compose pull` and fresh installs get exactly the reviewed builds; the images themselves are unchanged. The database and message bus stay on their major-version tags, because a newer database build can lack the extension versions an existing database was created with; pull such a build deliberately after checking them (see the comment in `docker-compose.yml`).
 - `docker-compose.override.yml` is loaded through `COMPOSE_FILE` after a one-time opt-in with `SKADIA_ALLOW_COMPOSE_OVERRIDE=true ./scripts/setup.sh` (#136).
 - The README Quick Start has separate Linux, Windows WSL2 (including WSL installation and Docker Desktop's WSL integration), and Windows Git Bash instructions with download links, warns against PowerShell before the install commands, documents the Garage initialization step, and moves platform tuning notes into a collapsible section (#135).
+- A database migration removes the unused `peaks_mvt` and `amenities_mvt` tile functions, which read tables that no longer exist and were no longer published by the tile server (#163).
 
 ### Fixed
 
