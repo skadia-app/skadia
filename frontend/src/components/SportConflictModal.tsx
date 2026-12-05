@@ -160,9 +160,10 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
       case 'strava': return 'Strava'
       case 'garmin': return 'Garmin'
       case 'komoot': return 'Komoot'
-      case 'fit': return t('activityOperations.sportConflict.sources.fit')
-      case 'gpx': return t('activityOperations.sportConflict.sources.gpx')
-      case 'tcx': return t('activityOperations.sportConflict.sources.tcx')
+      case 'fit':
+      case 'gpx':
+      case 'tcx':
+        return t(`activityOperations.sportConflict.sources.${src}`)
       default: return t('activityOperations.sportConflict.sources.unknown')
     }
   }
