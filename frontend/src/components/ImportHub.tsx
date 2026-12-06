@@ -397,7 +397,10 @@ function EntryStateIcon({ state }: { state: UploadEntryState }) {
     case 'processing':
       return <SpinnerIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-accent-DEFAULT" />
     case 'imported':
+    case 'updated':
       return <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-green-500" />
+    case 'processed':
+      return <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-sky-500" />
     case 'duplicate':
       return <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-neutral-400" />
     case 'unsupported':
@@ -427,6 +430,8 @@ function BatchEntryList({
     waiting: t('importHub.batch.state.waiting'),
     processing: t('importHub.batch.state.processing'),
     imported: t('importHub.batch.state.imported'),
+    updated: t('importHub.batch.state.updated'),
+    processed: t('importHub.batch.state.processed'),
     duplicate: t('importHub.batch.state.duplicate'),
     unsupported: t('importHub.unsupportedFormatShort'),
     failed: t('importHub.batch.state.failed'),
@@ -455,9 +460,9 @@ function BatchEntryList({
                 </>
               )}
             </span>
-            {entry.error && (
+            {(entry.error || entry.httpStatus !== undefined) && (
               <span className="block text-red-600 dark:text-red-400 break-words line-clamp-3" title={entry.error}>
-                {entry.error}
+                {entry.error ?? t('importHub.batch.errorHttp', { status: entry.httpStatus })}
               </span>
             )}
           </span>
@@ -473,6 +478,8 @@ function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
   const progressText = t('importHub.batch.progress', { completed: summary.settled, count: summary.total })
   const breakdown = [
     summary.imported > 0 && t('importHub.batch.summary.imported', { count: summary.imported }),
+    summary.updated > 0 && t('importHub.batch.summary.updated', { count: summary.updated }),
+    summary.processed > 0 && t('importHub.batch.summary.processed', { count: summary.processed }),
     summary.duplicate > 0 && t('importHub.batch.summary.duplicate', { count: summary.duplicate }),
     summary.unsupported > 0 && t('importHub.batch.summary.unsupported', { count: summary.unsupported }),
     summary.failed > 0 && t('importHub.batch.summary.failed', { count: summary.failed }),
