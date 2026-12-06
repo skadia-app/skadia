@@ -397,6 +397,7 @@ export default function ActivityEditorPage() {
       setShowPreview(false)
       queryClient.invalidateQueries({ queryKey: ['activity', id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
       await refetchSidecar()
       showStatus(t('activityEditor.status.applied'), 5000)
     } catch {

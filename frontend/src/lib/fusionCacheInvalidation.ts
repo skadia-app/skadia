@@ -31,6 +31,7 @@ export function invalidateAfterFusion(qc: QueryClient, scope: FusionInvalidation
   const perActivityKeys = [
     'activity',
     'activity-streams',
+    'activity-track',
     'activity-sensors',
     'activity-climbs',
     'activity-stops',

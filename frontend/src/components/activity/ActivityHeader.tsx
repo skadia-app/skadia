@@ -119,6 +119,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       prevHadJob.current = false
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['geo-tags', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-climbs', activity.id] })
@@ -141,6 +142,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       // Synchronous 200 response (legacy/fallback)
       queryClient.setQueryData(['activity', activity.id], result)
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
       setReprocessState('success')
       setTimeout(() => setReprocessState('idle'), 2000)
@@ -171,6 +173,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
       // Synchronous 200 response (legacy/fallback)
       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', activity.id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates', activity.id] })
       setReprocessState('success')
@@ -485,6 +488,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                   await reprocessActivity(activity.id, ['streams'])
                   queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
                   queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
+                  queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
                   addToast({ type: 'success', title: t('activityActions.toasts.restoreSuccess') })
                 } catch {
                   addToast({ type: 'error', title: t('activityActions.toasts.restoreFailed'), duration: 0 })
@@ -537,6 +541,7 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                       await reprocessActivity(activity.id, ['speed_smooth'], smoothWindow)
                       queryClient.invalidateQueries({ queryKey: ['activity', activity.id] })
                       queryClient.invalidateQueries({ queryKey: ['activity-streams', activity.id] })
+                      queryClient.invalidateQueries({ queryKey: ['activity-track', activity.id] })
                       addToast({
                         type: 'success',
                         title: t('activityActions.toasts.smoothed', { seconds: smoothWindow * 2 + 1 }),
