@@ -64,6 +64,7 @@ function pickVfAggregate(summary: ActivityTrackSummary | undefined): VfAggregate
 
 function toSummaryItem(item: TrackSummaryGeoTagItem | TrackSummaryWaterItem): SummaryItem {
   return {
+    osm_type: item.osm_type,
     osm_id: item.osm_id,
     name: item.name,
     track_pos: item.track_pos,

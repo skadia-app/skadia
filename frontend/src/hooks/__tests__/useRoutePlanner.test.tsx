@@ -329,6 +329,23 @@ describe('mergeSegmentStatsForState', () => {
     expect(result!.summits_passed![0].osm_id).toBe(42)
   })
 
+  it('two segments: summit node and summit way with the same osm_id stay separate', () => {
+    const coords1 = Array.from({ length: 5 }, (_, i) => [10 + i * 0.001, 47])
+    const coords2 = Array.from({ length: 5 }, (_, i) => [10.004 + i * 0.001, 47])
+    const seg1 = makeSegment('a', 'b', 500, coords1)
+    const seg2 = makeSegment('b', 'c', 500, coords2)
+
+    const base = { osm_id: 42, ele_m: 1200, category: 'summit' as const, lat: 47.0, lng: 10.003, dist_m: 5 }
+    const node = { ...base, osm_type: 'N', name: 'Synthetic Node Peak' }
+    const way = { ...base, osm_type: 'W', name: 'Synthetic Way Peak', lng: 10.005 }
+    const stats1 = makeStats({ summits_passed: [node], coordinates: coords1 })
+    const stats2 = makeStats({ summits_passed: [node, way], coordinates: coords2 })
+
+    const result = mergeSegmentStatsForState([seg1, seg2], { 'a:b': stats1, 'b:c': stats2 })
+
+    expect(result!.summits_passed!.map(s => s.name)).toEqual(['Synthetic Node Peak', 'Synthetic Way Peak'])
+  })
+
   it('alle Segments ohne Cache-Eintrag → null (BRouter-Gesamtroute)', () => {
     const coords = Array.from({ length: 5 }, (_, i) => [10 + i * 0.001, 47])
     const seg = makeSegment('a', 'b', 500, coords)

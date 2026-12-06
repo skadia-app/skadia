@@ -11,7 +11,10 @@ import (
 // PassedSummit describes a named summit or pass encountered within a given
 // radius of a route geometry. EleM is nullable because osm_pois.ele is nullable.
 type PassedSummit struct {
-	OsmID    int64    `json:"osm_id"`
+	OsmID int64 `json:"osm_id"`
+	// OsmType is the OSM object type ("N", "W" or "R"); node and way ids
+	// overlap, so (OsmType, OsmID) identifies the POI.
+	OsmType  string   `json:"osm_type"`
 	Name     string   `json:"name"`
 	EleM     *float64 `json:"ele_m"`
 	Category string   `json:"category"` // "summit" | "pass"
@@ -39,14 +42,7 @@ func expandDegForRadius(radiusM float64) float64 {
 //     simplification is applied (simplifyTolerance == 0 → caller omits it from
 //     the CTE).
 //
-// DISTINCT ON deduplication: uses a prefixed CASE expression to namespace
-// osm_id=0 rows ('id:<serial>') separately from real OSM nodes ('osm:<osm_id>').
-// This prevents ID-space collisions between osm_pois.id (BIGSERIAL, starts at 1)
-// and osm_pois.osm_id (OSM node IDs, also start at 1) — without the prefix, a
-// row with osm_id=0,id=5 and a row with osm_id=5,id=99 would deduplicate to one
-// result (F1 fix, 2026-04-21). Real summits are still deduplicated by osm_id
-// (each osm_id appears at most once — closest passage wins). The ORDER BY must
-// match the DISTINCT ON expression exactly (Postgres requirement).
+// DISTINCT ON deduplication: see findSummitsQuery.
 func findSummitsCore(
 	ctx context.Context,
 	pool *pgxpool.Pool,
@@ -55,19 +51,7 @@ func findSummitsCore(
 	radiusArgIdx int, // 1-based index of the radius parameter in args
 	expandArgIdx int, // 1-based index of the expandDeg parameter in args
 ) ([]PassedSummit, error) {
-	q := fmt.Sprintf(`%s
-		SELECT DISTINCT ON (CASE WHEN p.osm_id = 0 THEN 'id:' || p.id::text ELSE 'osm:' || p.osm_id::text END)
-		       p.osm_id, p.name, p.ele, p.category,
-		       ROUND(ST_Distance(route.geom::geography, p.geom::geography))::int AS dist_m,
-		       ST_Y(ST_Centroid(p.geom)) AS lat,
-		       ST_X(ST_Centroid(p.geom)) AS lng
-		FROM osm_pois p, route
-		WHERE p.geom && ST_Expand(route.geom, $%d)
-		  AND ST_DWithin(route.geom::geography, p.geom::geography, $%d)
-		  AND p.category IN ('summit', 'pass')
-		  AND p.name IS NOT NULL
-		ORDER BY CASE WHEN p.osm_id = 0 THEN 'id:' || p.id::text ELSE 'osm:' || p.osm_id::text END, dist_m
-	`, routeCTE, expandArgIdx, radiusArgIdx)
+	q := findSummitsQuery(routeCTE, radiusArgIdx, expandArgIdx)
 
 	rows, err := pool.Query(ctx, q, args...)
 	if err != nil {
@@ -78,12 +62,38 @@ func findSummitsCore(
 	var out []PassedSummit
 	for rows.Next() {
 		var s PassedSummit
-		if err := rows.Scan(&s.OsmID, &s.Name, &s.EleM, &s.Category, &s.DistM, &s.Lat, &s.Lng); err != nil {
+		if err := rows.Scan(&s.OsmID, &s.OsmType, &s.Name, &s.EleM, &s.Category, &s.DistM, &s.Lat, &s.Lng); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// findSummitsQuery builds the summit/pass lookup for findSummitsCore.
+//
+// DISTINCT ON deduplication: each OSM object appears at most once (closest
+// passage wins). The key is the OSM identity 'osm:<type>:<id>' — node and way
+// ids overlap, so the id alone would merge a summit node with an unrelated way
+// summit of the same number. Rows with osm_id=0 (no OSM identity) are
+// namespaced by their serial id ('id:<id>') so they neither merge with each
+// other nor with a real OSM object. The ORDER BY must start with the DISTINCT
+// ON expression (Postgres requirement).
+func findSummitsQuery(routeCTE string, radiusArgIdx, expandArgIdx int) string {
+	const key = `CASE WHEN p.osm_id = 0 THEN 'id:' || p.id::text ELSE 'osm:' || p.osm_type || ':' || p.osm_id::text END`
+	return fmt.Sprintf(`%s
+		SELECT DISTINCT ON (%s)
+		       p.osm_id, p.osm_type, p.name, p.ele, p.category,
+		       ROUND(ST_Distance(route.geom::geography, p.geom::geography))::int AS dist_m,
+		       ST_Y(ST_Centroid(p.geom)) AS lat,
+		       ST_X(ST_Centroid(p.geom)) AS lng
+		FROM osm_pois p, route
+		WHERE p.geom && ST_Expand(route.geom, $%d)
+		  AND ST_DWithin(route.geom::geography, p.geom::geography, $%d)
+		  AND p.category IN ('summit', 'pass')
+		  AND p.name IS NOT NULL
+		ORDER BY %s, dist_m
+	`, routeCTE, key, expandArgIdx, radiusArgIdx, key)
 }
 
 // FindSummitsAlongGeom finds summits and passes within radiusM of an arbitrary

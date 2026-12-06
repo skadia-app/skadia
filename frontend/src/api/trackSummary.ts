@@ -13,6 +13,8 @@ export interface TrackSummaryGeoTagItem {
   id: string
   category: string
   name: string
+  /** OSM object type ('N', 'W', 'R'); with osm_id the OSM identity. */
+  osm_type: string | null
   osm_id: number | null
   lat: number | null
   lng: number | null

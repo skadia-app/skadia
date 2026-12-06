@@ -352,22 +352,22 @@ func TestMigration_SummitsMvt_LiveMVT(t *testing.T) {
 		passOsmID      = int64(990000000005)
 	)
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO osm_pois (id, osm_id, name, category, type, subtype, ele, geom) VALUES
-		 (990000000001, $1, 'Synthetic Summit Visited',   'summit',     'peak',       'peak', 2001, ST_SetSRID(ST_MakePoint(10.0105, 47.0105), 4326)),
-		 (990000000002, $2, 'Synthetic Summit Unvisited', 'summit',     'peak',       'peak', 2002, ST_SetSRID(ST_MakePoint(10.0110, 47.0110), 4326)),
-		 (990000000003, 990000000003, NULL,               'summit',     'peak',       'peak', 2003, ST_SetSRID(ST_MakePoint(10.0115, 47.0115), 4326)),
-		 (990000000004, 990000000004, 'Synthetic Hut',    'gastronomy', 'restaurant', NULL,   NULL, ST_SetSRID(ST_MakePoint(10.0120, 47.0120), 4326)),
-		 (990000000005, $3, 'Synthetic Pass Visited',     'pass',       'highway',    'road', 1801, ST_SetSRID(ST_MakePoint(10.0125, 47.0112), 4326)),
-		 (990000000006, 990000000006, 'Synthetic Summit Area', 'summit', 'natural',   'peak', 2006, ST_SetSRID(ST_MakeEnvelope(10.0130, 47.0125, 10.0140, 47.0135), 4326)),
-		 (990000000007, 990000000007, 'Synthetic Summit Buffer', 'summit', 'natural', 'peak', 2007, ST_SetSRID(ST_MakePoint(10.0197, 47.0112), 4326))`,
+		`INSERT INTO osm_pois (id, osm_id, osm_type, name, category, type, subtype, ele, geom) VALUES
+		 (990000000001, $1, 'N', 'Synthetic Summit Visited',   'summit',     'peak',       'peak', 2001, ST_SetSRID(ST_MakePoint(10.0105, 47.0105), 4326)),
+		 (990000000002, $2, 'N', 'Synthetic Summit Unvisited', 'summit',     'peak',       'peak', 2002, ST_SetSRID(ST_MakePoint(10.0110, 47.0110), 4326)),
+		 (990000000003, 990000000003, 'N', NULL,               'summit',     'peak',       'peak', 2003, ST_SetSRID(ST_MakePoint(10.0115, 47.0115), 4326)),
+		 (990000000004, 990000000004, 'N', 'Synthetic Hut',    'gastronomy', 'restaurant', NULL,   NULL, ST_SetSRID(ST_MakePoint(10.0120, 47.0120), 4326)),
+		 (990000000005, $3, 'N', 'Synthetic Pass Visited',     'pass',       'highway',    'road', 1801, ST_SetSRID(ST_MakePoint(10.0125, 47.0112), 4326)),
+		 (990000000006, 990000000006, 'W', 'Synthetic Summit Area', 'summit', 'natural',   'peak', 2006, ST_SetSRID(ST_MakeEnvelope(10.0130, 47.0125, 10.0140, 47.0135), 4326)),
+		 (990000000007, 990000000007, 'N', 'Synthetic Summit Buffer', 'summit', 'natural', 'peak', 2007, ST_SetSRID(ST_MakePoint(10.0197, 47.0112), 4326))`,
 		visitedOsmID, unvisitedOsmID, passOsmID,
 	); err != nil {
 		t.Fatalf("insert synthetic osm_pois: %v", err)
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_id) VALUES
-		 ($1, 'summit', 'Synthetic Summit Visited', $2),
-		 ($1, 'pass',   'Synthetic Pass Visited',   $3)`,
+		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id) VALUES
+		 ($1, 'summit', 'Synthetic Summit Visited', 'N', $2),
+		 ($1, 'pass',   'Synthetic Pass Visited',   'N', $3)`,
 		activityID, visitedOsmID, passOsmID,
 	); err != nil {
 		t.Fatalf("insert synthetic geo tags: %v", err)

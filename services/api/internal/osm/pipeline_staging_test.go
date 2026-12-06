@@ -197,6 +197,7 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 			`CREATE TABLE ` + schema + `.osm_pois (
 				id BIGINT NOT NULL,
 				osm_id BIGINT NOT NULL,
+				osm_type TEXT NOT NULL,
 				name TEXT,
 				category TEXT NOT NULL,
 				type TEXT NOT NULL,
@@ -263,9 +264,9 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 	// - Route + route_way_members including role column and duplicate member tuples.
 	// - Polygon geometries in osm_forests and osm_waters, plus a border osm_lift.
 	for _, stmt := range []string{
-		`INSERT INTO ` + schemaA + `.osm_pois (id, osm_id, name, category, type, geom) VALUES
-			(424242, 424242, 'Summit A', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326)),
-			(424242, 424242, 'Viewpoint A', 'viewpoint', 'viewpoint', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
+		`INSERT INTO ` + schemaA + `.osm_pois (id, osm_id, osm_type, name, category, type, geom) VALUES
+			(424242, 424242, 'N', 'Summit A', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326)),
+			(424242, 424242, 'N', 'Viewpoint A', 'viewpoint', 'viewpoint', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
 		`INSERT INTO ` + schemaA + `.osm_ways (way_id, osm_id, name, highway, geom) VALUES
 			(555001, 555001, 'Border Path Old', 'path', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
 			(555001, 555001, 'Border Path Latest', 'ferry', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326)),
@@ -290,8 +291,8 @@ func TestImportRegionFromStaging_HandlesDuplicateStagingIDsAndMultiRegionMerge(t
 
 	// Region B shares the same staging.id and osm_id border features.
 	for _, stmt := range []string{
-		`INSERT INTO ` + schemaB + `.osm_pois (id, osm_id, name, category, type, geom) VALUES
-			(424242, 424242, 'Summit A Border', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
+		`INSERT INTO ` + schemaB + `.osm_pois (id, osm_id, osm_type, name, category, type, geom) VALUES
+			(424242, 424242, 'N', 'Summit A Border', 'summit', 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
 		`INSERT INTO ` + schemaB + `.osm_ways (way_id, osm_id, name, highway, geom) VALUES
 			(555001, 555001, 'Border Path From B', 'path', ST_GeomFromText('LINESTRING(7.5 46.5, 7.6 46.6)', 4326))`,
 		`INSERT INTO ` + schemaB + `.osm_routes (relation_id, osm_id, name, route, geom) VALUES
@@ -393,6 +394,7 @@ func TestImportRegionFromStaging_ReturnsOriginalErrorImmediately(t *testing.T) {
 		`CREATE TABLE ` + schemaBad + `.osm_pois (
 			id BIGINT NOT NULL,
 			osm_id BIGINT NOT NULL,
+			osm_type TEXT NOT NULL,
 			name TEXT,
 			category TEXT,
 			type TEXT NOT NULL,
@@ -405,8 +407,8 @@ func TestImportRegionFromStaging_ReturnsOriginalErrorImmediately(t *testing.T) {
 			geom GEOMETRY(Geometry, 4326) NOT NULL
 		)`,
 		// Violates NOT NULL on public.osm_pois.category (SQLSTATE 23502).
-		`INSERT INTO ` + schemaBad + `.osm_pois (id, osm_id, name, category, type, geom) VALUES
-			(1, 1, 'Broken POI', NULL, 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
+		`INSERT INTO ` + schemaBad + `.osm_pois (id, osm_id, osm_type, name, category, type, geom) VALUES
+			(1, 1, 'N', 'Broken POI', NULL, 'peak', ST_SetSRID(ST_MakePoint(7.5, 46.5), 4326))`,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
 			t.Fatalf("setup bad staging: %v", err)

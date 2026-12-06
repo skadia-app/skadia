@@ -14,6 +14,7 @@ import (
 
 // summitVisitResponse is the JSON representation of a visited summit.
 type summitVisitResponse struct {
+	OsmType      *string  `json:"osm_type"`
 	OsmID        *int64   `json:"osm_id"`
 	Name         string   `json:"name"`
 	ElevationM   *float64 `json:"elevation_m"`
@@ -26,7 +27,7 @@ type summitVisitResponse struct {
 }
 
 // GetSummitCollection returns all summits visited by the authenticated user,
-// grouped by osm_id with visit statistics.
+// grouped by OSM identity (osm_type, osm_id) with visit statistics.
 // Optional query parameters: country (comma-separated ISO codes), min_elevation, max_elevation, year.
 func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -78,6 +79,7 @@ func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 			codes = []string{}
 		}
 		resp = append(resp, summitVisitResponse{
+			OsmType:      s.OsmType,
 			OsmID:        s.OsmID,
 			Name:         s.Name,
 			ElevationM:   s.ElevationM,
@@ -129,6 +131,9 @@ type summitActivityResponse struct {
 
 // GetSummitActivities returns all activities linked to a summit.
 // URL param: osm_id (int) — falls back to query param "name" when osm_id is 0.
+// Query param: osm_type, the summit's OSM type from the collection: "N", "W",
+// "R", or "unknown" for summits whose type is unknown. Without it the id
+// alone is matched.
 func (h *Handler) GetSummitActivities(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -148,8 +153,13 @@ func (h *Handler) GetSummitActivities(w http.ResponseWriter, r *http.Request) {
 			osmID = &v
 		}
 	}
+	osmType, ok := parseSummitOSMType(r.URL.Query().Get("osm_type"))
+	if !ok {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "osm_type must be N, W, R or unknown", r.URL.Path)
+		return
+	}
 
-	acts, err := h.DB.GetSummitActivities(r.Context(), userID, osmID, name)
+	acts, err := h.DB.GetSummitActivities(r.Context(), userID, osmType, osmID, name)
 	if err != nil {
 		slog.Error("summit activities query failed", "error", err, "user_id", userID)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit activities", r.URL.Path)
@@ -186,7 +196,7 @@ func (h *Handler) GetSummitActivitiesByName(w http.ResponseWriter, r *http.Reque
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "name query param required", r.URL.Path)
 		return
 	}
-	acts, err := h.DB.GetSummitActivities(r.Context(), userID, nil, name)
+	acts, err := h.DB.GetSummitActivities(r.Context(), userID, database.SummitOSMTypeAny, nil, name)
 	if err != nil {
 		slog.Error("summit activities by name query failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to query summit activities", r.URL.Path)
@@ -205,4 +215,15 @@ func (h *Handler) GetSummitActivitiesByName(w http.ResponseWriter, r *http.Reque
 		})
 	}
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// parseSummitOSMType validates the osm_type query parameter of
+// GetSummitActivities. An empty value means any type.
+func parseSummitOSMType(v string) (string, bool) {
+	switch v {
+	case database.SummitOSMTypeAny, database.SummitOSMTypeUnknown, "N", "W", "R":
+		return v, true
+	default:
+		return "", false
+	}
 }

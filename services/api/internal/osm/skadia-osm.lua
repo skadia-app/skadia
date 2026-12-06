@@ -12,6 +12,9 @@ tables.pois = osm2pgsql.define_table({
     ids = { type = 'any', id_column = 'id' },
     columns = {
         { column = 'osm_id',   type = 'int8',     not_null = true },
+        -- OSM object type: 'N' (node), 'W' (way), 'R' (relation). Node and way
+        -- ids overlap, so (osm_type, osm_id) is the POI's OSM identity.
+        { column = 'osm_type', type = 'text',     not_null = true },
         { column = 'name',     type = 'text' },
         { column = 'category', type = 'text',     not_null = true },
         { column = 'type',     type = 'text',     not_null = true },
@@ -628,11 +631,13 @@ function classify_poi(tags)
     return results
 end
 
--- Insert all POI matches for a given OSM object
-function insert_poi_matches(matches, osm_id, name, geom)
+-- Insert all POI matches for a given OSM object.
+-- osm_type is 'N', 'W' or 'R'; relation ids are stored negated in osm_id.
+function insert_poi_matches(matches, osm_type, osm_id, name, geom)
     for _, m in ipairs(matches) do
         tables.pois:insert({
             osm_id   = osm_id,
+            osm_type = osm_type,
             name     = name,
             category = m.category,
             type     = m.poi_type,
@@ -651,7 +656,7 @@ end
 function osm2pgsql.process_node(object)
     local matches = classify_poi(object.tags)
     if #matches > 0 then
-        insert_poi_matches(matches, object.id, object.tags.name, object:as_point())
+        insert_poi_matches(matches, 'N', object.id, object.tags.name, object:as_point())
     end
 end
 
@@ -874,7 +879,7 @@ function osm2pgsql.process_way(object)
     if object.is_closed and object.tags.area ~= 'no' then
         local matches = classify_poi(object.tags)
         if #matches > 0 then
-            insert_poi_matches(matches, object.id, object.tags.name, object:as_polygon())
+            insert_poi_matches(matches, 'W', object.id, object.tags.name, object:as_polygon())
         end
     end
 
@@ -913,6 +918,7 @@ function osm2pgsql.process_way(object)
         if tags.aeroway == 'aerodrome' and object.is_closed then
             tables.pois:insert({
                 osm_id   = object.id,
+                osm_type = 'W',
                 name     = tags.name,
                 category = 'aerodrome',
                 type     = 'aeroway',
@@ -1141,7 +1147,7 @@ function osm2pgsql.process_relation(object)
         if #matches > 0 then
             local mp = object:as_multipolygon()
             if mp then  -- nil bei broken Relations (fehlende Members)
-                insert_poi_matches(matches, -object.id, object.tags.name, mp)
+                insert_poi_matches(matches, 'R', -object.id, object.tags.name, mp)
             end
         end
     end

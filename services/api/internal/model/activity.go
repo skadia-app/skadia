@@ -518,6 +518,7 @@ type GeoTag struct {
 	ActivityID   string    `json:"activity_id"`
 	Category     string    `json:"category"`
 	Name         string    `json:"name"`
+	OsmType      *string   `json:"osm_type,omitempty"` // "N", "W" or "R"; with OsmID the OSM identity
 	OsmID        *int64    `json:"osm_id,omitempty"`
 	Lat          *float64  `json:"lat,omitempty"`
 	Lng          *float64  `json:"lng,omitempty"`

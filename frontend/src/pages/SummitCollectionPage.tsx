@@ -402,7 +402,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
             <tbody>
               {displaySummits.map((summit, i) => (
                 <tr
-                  key={`${summit.osm_id ?? summit.name}-${i}`}
+                  key={`${summit.osm_type ?? ''}${summit.osm_id ?? summit.name}-${i}`}
                   onClick={() => {
                     setSelectedSummit(summit)
                     setIsFullscreen(true)

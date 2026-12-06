@@ -25,6 +25,7 @@ function renderList() {
     defaultOptions: { queries: { retry: false } },
   })
   const summit: SummitVisit = {
+    osm_type: 'N',
     osm_id: 1,
     name: 'Synthetic Summit',
     elevation_m: 1500,

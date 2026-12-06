@@ -1019,7 +1019,7 @@ var allowedRelatedTables = map[string]struct{}{
 //
 // Table strategies:
 //   - activity_photos            → reassign (UPDATE activity_id to mergedID); see note below
-//   - activity_geo_tags          → union, dedup by (activity_id, osm_id) WHERE osm_id IS NOT NULL
+//   - activity_geo_tags          → union, dedup by (activity_id, osm_type, osm_id) WHERE osm_id IS NOT NULL
 //   - activity_privacy_sections  → union, no dedup (duplicates harmless for privacy masking)
 //   - activity_tag_removals      → union, dedup by PK (activity_id, tag_id)
 //   - activity_developer_apps    → metadata-source-wins, then union fallback
@@ -1055,7 +1055,7 @@ func copyRelatedTablesUnion(ctx context.Context, tx database.Querier, mergedID s
 		return fmt.Errorf("activity_photos reassign: %w", err)
 	}
 	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_geo_tags",
-		`ON CONFLICT (activity_id, osm_id) WHERE osm_id IS NOT NULL DO NOTHING`); err != nil {
+		`ON CONFLICT (activity_id, osm_type, osm_id) WHERE osm_id IS NOT NULL DO NOTHING`); err != nil {
 		return fmt.Errorf("activity_geo_tags: %w", err)
 	}
 	if err := copyRelatedTableUnion(ctx, tx, mergedID, sources, "activity_privacy_sections",

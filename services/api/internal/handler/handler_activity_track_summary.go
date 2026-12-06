@@ -68,6 +68,7 @@ type geoTagItem struct {
 	ID       string   `json:"id"`
 	Category string   `json:"category"`
 	Name     string   `json:"name"`
+	OSMType  *string  `json:"osm_type"`
 	OSMID    *int64   `json:"osm_id"`
 	Lat      *float64 `json:"lat"`
 	Lng      *float64 `json:"lng"`
@@ -101,6 +102,7 @@ type trackSummaryGeoTagRow struct {
 	ID       string
 	Category string
 	Name     string
+	OSMType  *string
 	OSMID    *int64
 	Lat      *float64
 	Lng      *float64
@@ -263,10 +265,11 @@ func (h *Handler) readTrackSummaryGeoTags(r *http.Request, activityID string, us
 	// no direct user_id column today; once RLS lands on that table the EXISTS
 	// predicate becomes redundant but harmless.
 	rows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT DISTINCT ON (g.osm_id, g.category)
+		SELECT DISTINCT ON (g.osm_type, g.osm_id, g.category)
 			g.id::text,
 			g.category,
 			g.name,
+			g.osm_type,
 			g.osm_id,
 			g.lat,
 			g.lng,
@@ -282,7 +285,7 @@ func (h *Handler) readTrackSummaryGeoTags(r *http.Request, activityID string, us
 		WHERE g.activity_id = $1
 		  AND g.category IN ('summit', 'pass', 'still_water', 'flowing_water', 'settlement')
 		  AND EXISTS (SELECT 1 FROM activities a WHERE a.id = $1 AND a.user_id::text = $2)
-		ORDER BY g.osm_id, g.category, g.dist_m NULLS LAST
+		ORDER BY g.osm_type, g.osm_id, g.category, g.dist_m NULLS LAST
 	`, activityID, userID)
 	if err != nil {
 		return nil, err
@@ -296,6 +299,7 @@ func (h *Handler) readTrackSummaryGeoTags(r *http.Request, activityID string, us
 			&row.ID,
 			&row.Category,
 			&row.Name,
+			&row.OSMType,
 			&row.OSMID,
 			&row.Lat,
 			&row.Lng,
@@ -432,6 +436,7 @@ func geoTagItemFromRow(row trackSummaryGeoTagRow) geoTagItem {
 		ID:       row.ID,
 		Category: row.Category,
 		Name:     row.Name,
+		OSMType:  row.OSMType,
 		OSMID:    row.OSMID,
 		Lat:      row.Lat,
 		Lng:      row.Lng,
