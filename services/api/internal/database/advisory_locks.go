@@ -1,6 +1,7 @@
 package database
 
-// Advisory lock IDs for pg_advisory_xact_lock.
+// Advisory lock IDs for pg_advisory_xact_lock and, where noted, the
+// session-level pg_try_advisory_lock.
 //
 // Postgres advisory locks use int64 keys. We allocate each feature a unique
 // key so that different features can't accidentally block each other.
@@ -23,4 +24,8 @@ const (
 	// LockTilesRolePassword serializes the startup update of the tile server
 	// role password across API replicas (EnsureTilesRolePassword).
 	LockTilesRolePassword int64 = 0x6669747069705f03
+
+	// LockDeveloperFieldReimport lets only one API instance run the one-off
+	// developer field re-import (session-level pg_try_advisory_lock).
+	LockDeveloperFieldReimport int64 = 0x6669747069705f04
 )

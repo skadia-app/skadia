@@ -1332,6 +1332,14 @@ func main() {
 		}
 	}
 
+	// One-off: re-read developer field values of earlier imports from their
+	// original FIT files (recorded as done in server_settings once complete).
+	shutdown.Go("developer-field-reimport", func(ctx context.Context) {
+		if err := h.RunDeveloperFieldReimport(ctx); err != nil {
+			slog.Error("developer field reimport failed", "error", err)
+		}
+	})
+
 	go func() {
 		slog.Info("course eligibility projection backfill starting")
 		if err := db.EnsureCourseEligibilityProjections(ctx); err != nil {
