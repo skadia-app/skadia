@@ -1,0 +1,246 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// Synthetic position far from any real data, inside the test raster below.
+const (
+	rewriteTestLat = -47.6
+	rewriteTestLng = -132.4
+)
+
+// fullStreamPoint returns a stream point with every field of model.StreamPoint
+// set to a distinct non-zero value, derived from the struct via reflection.
+// A field type it cannot fill fails the test, so new StreamPoint fields are
+// covered automatically. Values are exactly representable in REAL columns.
+func fullStreamPoint(t *testing.T, at time.Time, seed int) model.StreamPoint {
+	t.Helper()
+	var p model.StreamPoint
+	v := reflect.ValueOf(&p).Elem()
+	for i := range v.NumField() {
+		f := v.Field(i)
+		name := v.Type().Field(i).Name
+		n := (seed*7+i)%50 + 1
+		switch f.Interface().(type) {
+		case time.Time:
+			f.Set(reflect.ValueOf(at))
+		case *float64:
+			x := float64(n) + 0.5
+			f.Set(reflect.ValueOf(&x))
+		case *float32:
+			x := float32(n) + 0.25
+			f.Set(reflect.ValueOf(&x))
+		case *int16:
+			x := int16(n)
+			f.Set(reflect.ValueOf(&x))
+		case *int32:
+			x := int32(n)
+			f.Set(reflect.ValueOf(&x))
+		case bool:
+			f.SetBool(true)
+		case map[string]any:
+			f.Set(reflect.ValueOf(map[string]any{
+				"synthetic_field": float64(n) + 0.5,
+				"synthetic_list":  []any{float64(1), float64(n)},
+			}))
+		default:
+			t.Fatalf("fullStreamPoint: unsupported StreamPoint field %s of type %s", name, f.Type())
+		}
+		if f.IsZero() {
+			t.Fatalf("fullStreamPoint: field %s left unset", name)
+		}
+	}
+	lat, lng := rewriteTestLat+float64(seed)*0.0001, rewriteTestLng+float64(seed)*0.0001
+	p.Lat, p.Lng = &lat, &lng
+	return p
+}
+
+func insertRewriteTestActivity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, startedAt time.Time) string {
+	t.Helper()
+	var userID string
+	username := "stream-rewrite-" + uuid.NewString()
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (username, email, registration_source)
+		VALUES ($1, $2, 'test')
+		RETURNING id`, username, username+"@example.test").Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+	var activityID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, started_at)
+		VALUES ($1, 'running', $2)
+		RETURNING id`, userID, startedAt).Scan(&activityID); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	return activityID
+}
+
+func assertStreamsEqual(t *testing.T, stage string, got, want []model.StreamPoint) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: %d points, want %d", stage, len(got), len(want))
+	}
+	for i := range want {
+		g, w := reflect.ValueOf(got[i]), reflect.ValueOf(want[i])
+		for f := range w.NumField() {
+			name := w.Type().Field(f).Name
+			gv, wv := g.Field(f).Interface(), w.Field(f).Interface()
+			if gt, ok := gv.(time.Time); ok {
+				if !gt.Equal(wv.(time.Time)) {
+					t.Errorf("%s: point %d %s = %v, want %v", stage, i, name, gt, wv)
+				}
+				continue
+			}
+			if !reflect.DeepEqual(gv, wv) {
+				t.Errorf("%s: point %d field %s not preserved: got %s, want %s",
+					stage, i, name, describe(g.Field(f)), describe(w.Field(f)))
+			}
+		}
+	}
+}
+
+func describe(v reflect.Value) string {
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return "nil"
+		}
+		return fmt.Sprintf("%v", v.Elem().Interface())
+	}
+	return fmt.Sprintf("%#v", v.Interface())
+}
+
+// TestReplaceStreams_PreservesAllColumns verifies that every StreamPoint field
+// written by InsertStreams is read back by GetStreamPoints and survives a
+// ReplaceStreams rewrite, which is how DEM elevation correction rewrites
+// streams. Requires TEST_DATABASE_URL to be set.
+func TestReplaceStreams_PreservesAllColumns(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 6, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	want := []model.StreamPoint{
+		fullStreamPoint(t, start, 1),
+		fullStreamPoint(t, start.Add(time.Second), 2),
+	}
+	if err := db.InsertStreams(ctx, activityID, want); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	read, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	assertStreamsEqual(t, "after insert", read, want)
+
+	if err := db.ReplaceStreams(ctx, activityID, read); err != nil {
+		t.Fatalf("ReplaceStreams: %v", err)
+	}
+	reread, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints after replace: %v", err)
+	}
+	assertStreamsEqual(t, "after replace", reread, want)
+}
+
+// TestReplaceStreams_FailureKeepsStoredStream verifies that a failing insert
+// rolls back the delete. Requires TEST_DATABASE_URL to be set.
+func TestReplaceStreams_FailureKeepsStoredStream(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 8, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	stored := []model.StreamPoint{fullStreamPoint(t, start, 3)}
+	if err := db.InsertStreams(ctx, activityID, stored); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	// NaN cannot be encoded as JSON, so the insert fails after the delete.
+	broken := []model.StreamPoint{{Time: start, DeveloperFields: map[string]any{"x": math.NaN()}}}
+	if err := db.ReplaceStreams(ctx, activityID, broken); err == nil {
+		t.Fatal("ReplaceStreams with an unencodable point succeeded, want error")
+	}
+
+	read, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	assertStreamsEqual(t, "after failed replace", read, stored)
+}
+
+// TestCorrectActivityElevationFromDEM_PreservesStreamColumns runs the DEM
+// correction against a synthetic raster tile and verifies that only altitude
+// changes. Requires TEST_DATABASE_URL to be set.
+func TestCorrectActivityElevationFromDEM_PreservesStreamColumns(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	const demElevation = 512.25 // exact in a 32-bit float band
+	source := "lidar_test_" + uuid.NewString()[:8]
+	var rid int
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO dem.raster_tiles (source, resolution_m, rast)
+		VALUES ($1, 1, ST_AddBand(
+			ST_MakeEmptyRaster(20, 20, $2::float8, $3::float8, 0.001, -0.001, 0, 0, 4326),
+			'32BF'::text, $4::float8, NULL))
+		RETURNING rid`,
+		source, rewriteTestLng-0.005, rewriteTestLat+0.005, demElevation).Scan(&rid); err != nil {
+		t.Fatalf("insert synthetic raster tile: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM dem.raster_tiles WHERE rid = $1`, rid)
+	})
+
+	start := time.Date(2026, 4, 3, 10, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	original := []model.StreamPoint{
+		fullStreamPoint(t, start, 4),
+		fullStreamPoint(t, start.Add(time.Second), 5),
+	}
+	for i := range original {
+		alt := demElevation - 10 // within the correction threshold
+		original[i].AltitudeM = &alt
+	}
+	if err := db.InsertStreams(ctx, activityID, original); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	corrected, gotSource, err := db.CorrectActivityElevationFromDEM(ctx, activityID)
+	if err != nil {
+		t.Fatalf("CorrectActivityElevationFromDEM: %v", err)
+	}
+	if corrected != len(original) || gotSource != source {
+		t.Fatalf("corrected = %d (source %q), want %d (source %q)", corrected, gotSource, len(original), source)
+	}
+
+	want := make([]model.StreamPoint, len(original))
+	copy(want, original)
+	for i := range want {
+		alt := demElevation
+		want[i].AltitudeM = &alt
+	}
+	read, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	assertStreamsEqual(t, "after DEM correction", read, want)
+}
