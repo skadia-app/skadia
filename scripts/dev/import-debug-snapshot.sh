@@ -7,6 +7,12 @@ cd "$ROOT_DIR" || exit 1
 
 COMPOSE=(./scripts/compose.sh)
 
+PYTHON="$(command -v python3 || command -v python || true)"
+if [ -z "$PYTHON" ]; then
+    echo "ERROR: python3 (or python) is required to group the error log." >&2
+    exit 1
+fi
+
 echo "=== DB COUNTERS ==="
 "${COMPOSE[@]}" exec -T postgres psql -U skadia -d skadia -c "
 SELECT
@@ -20,8 +26,8 @@ SELECT
 echo ""
 echo "=== ERRORS (grouped, top 5 types) ==="
 "${COMPOSE[@]}" logs --no-color --no-log-prefix api 2>&1 \
-  | grep '"level":"WARN"\|"level":"ERROR"' \
-  | python3 -c "
+  | grep -E '"level":"(WARN|ERROR)"' \
+  | "$PYTHON" -c "
 import sys, json, collections
 errors = collections.Counter()
 for line in sys.stdin:
@@ -37,4 +43,4 @@ for (msg, err), n in errors.most_common(5):
 echo ""
 echo "=== LAST 3 ERROR LINES ==="
 "${COMPOSE[@]}" logs --no-color --no-log-prefix api 2>&1 \
-  | grep '"level":"ERROR"\|panic' | tail -3 || echo "  (none)"
+  | grep -E '"level":"ERROR"|panic' | tail -3 || echo "  (none)"

@@ -286,6 +286,13 @@ check_ready_endpoints() {
         return 1
     fi
     wait_for_endpoint "$base/readyz"
+    # Authenticated routes must stay behind the auth middleware.
+    local code
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$base/api/v1/capabilities" || true)"
+    if [ "$code" != "401" ]; then
+        echo "ERROR: expected 401 from $base/api/v1/capabilities without credentials, got ${code:-none}." >&2
+        return 1
+    fi
 }
 
 SMOKE_STARTED=false

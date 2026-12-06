@@ -183,6 +183,12 @@ SH
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >> "${SKADIA_TEST_CURL_LOG:-/dev/null}"
+# Authenticated routes answer 401 without credentials; the smoke check asserts it.
+case "$*" in
+    *"%{http_code}"*/api/v1/capabilities*)
+        printf '401'
+        ;;
+esac
 exit 0
 SH
     chmod +x "$tmp/bin/curl"
@@ -1250,7 +1256,7 @@ test_smoke_uses_unique_project_name_and_checks_ready_endpoints() {
     assert_command_log_contains "COMPOSE_PROJECT_NAME=skadia-smoke-" "$tmp/commands.log"
     assert_command_log_contains "compose down" "$tmp/commands.log"
     assert_contains "http://127.0.0.1:18080/readyz" "$tmp/curl.log"
-    assert_not_contains "http://127.0.0.1:18080/api/v1/capabilities" "$tmp/curl.log"
+    assert_contains "http://127.0.0.1:18080/api/v1/capabilities" "$tmp/curl.log"
 }
 
 test_static_install_defaults_are_compose_safe() {
