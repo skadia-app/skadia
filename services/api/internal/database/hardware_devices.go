@@ -27,6 +27,35 @@ type DeviceActivitySummary struct {
 	Timezone  *string   `json:"timezone,omitempty"`
 }
 
+// hwDeviceInsertSerialSQL inserts a hardware device that has a serial number.
+// The ON CONFLICT target must match idx_devices_serial exactly, i.e.
+// (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
+// WHERE serial_number IS NOT NULL; otherwise PostgreSQL cannot infer the
+// index. A conflict therefore only merges rows within one manufacturer
+// family, and the stored manufacturer fields of the existing row are kept.
+// Parameters: $1 user_id, $2 type, $3 manufacturer, $4 manufacturer_id,
+// $5 product_name, $6 product_id, $7 serial_number, $8 ant_device_number,
+// $9 device_types, $10 source_type, $11 seen_at.
+const hwDeviceInsertSerialSQL = `INSERT INTO devices (
+		user_id, type, manufacturer, manufacturer_id, product_name, product_id,
+		serial_number, ant_device_number, device_types, source_type,
+		first_seen_at, last_seen_at
+	 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+	 ON CONFLICT (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
+		WHERE serial_number IS NOT NULL
+	 DO UPDATE SET
+		last_seen_at  = GREATEST(devices.last_seen_at, EXCLUDED.last_seen_at),
+		first_seen_at = LEAST(devices.first_seen_at, EXCLUDED.first_seen_at),
+		product_name  = CASE
+			WHEN NULLIF(EXCLUDED.product_name, '') IS NULL THEN devices.product_name
+			WHEN EXCLUDED.product_name NOT LIKE 'GarminProduct%' THEN EXCLUDED.product_name
+			WHEN devices.product_name IS NULL OR devices.product_name LIKE 'GarminProduct%' THEN EXCLUDED.product_name
+			ELSE devices.product_name
+			END,
+		device_types  = CASE WHEN array_length(EXCLUDED.device_types, 1) > 0 THEN EXCLUDED.device_types ELSE devices.device_types END,
+		source_type   = COALESCE(NULLIF(EXCLUDED.source_type, ''), devices.source_type)
+	 RETURNING id`
+
 // scanHWDevice scans a hardware device row (activity_count is expected as the last column).
 func scanHWDevice(row pgx.Row) (*model.Device, error) {
 	var d model.Device
@@ -127,28 +156,8 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 	// PostgreSQL partial unique indexes require ON CONFLICT (cols) WHERE predicate form.
 	var newID string
 	if d.SerialNumber != nil {
-		// idx_devices_serial: (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
-		// WHERE serial_number IS NOT NULL. A conflict therefore only merges within one manufacturer family.
 		err := db.Pool.QueryRow(ctx,
-			`INSERT INTO devices (
-				user_id, type, manufacturer, manufacturer_id, product_name, product_id,
-				serial_number, ant_device_number, device_types, source_type,
-				first_seen_at, last_seen_at
-			 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
-			 ON CONFLICT (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
-				WHERE serial_number IS NOT NULL
-			 DO UPDATE SET
-				last_seen_at  = GREATEST(devices.last_seen_at, EXCLUDED.last_seen_at),
-				first_seen_at = LEAST(devices.first_seen_at, EXCLUDED.first_seen_at),
-				product_name  = CASE
-					WHEN NULLIF(EXCLUDED.product_name, '') IS NULL THEN devices.product_name
-					WHEN EXCLUDED.product_name NOT LIKE 'GarminProduct%' THEN EXCLUDED.product_name
-					WHEN devices.product_name IS NULL OR devices.product_name LIKE 'GarminProduct%' THEN EXCLUDED.product_name
-					ELSE devices.product_name
-					END,
-				device_types  = CASE WHEN array_length(EXCLUDED.device_types, 1) > 0 THEN EXCLUDED.device_types ELSE devices.device_types END,
-				source_type   = COALESCE(NULLIF(EXCLUDED.source_type, ''), devices.source_type)
-			 RETURNING id`,
+			hwDeviceInsertSerialSQL,
 			d.UserID, d.Type, d.Manufacturer, d.ManufacturerID, d.ProductName, d.ProductID,
 			*d.SerialNumber, d.AntDeviceNumber, d.DeviceTypes, d.SourceType, seenAt,
 		).Scan(&newID)
