@@ -17,11 +17,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/xdg-go/stringprep"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 // TilesRoleName is the least-privilege login role the tile server connects
-// with. The tile-server-role migration creates it without a password.
-const TilesRoleName = "skadia_tiles"
+// with (dbrole.Tiles).
+const TilesRoleName = dbrole.Tiles
 
 // TilesRolePasswordFromDSN returns the password the tile server connection
 // string carries for TilesRoleName. ok is false when the connection string
