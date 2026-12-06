@@ -1668,14 +1668,37 @@ func (db *DB) UpdateActivityMetadataTx(ctx context.Context, tx pgx.Tx, id, userI
 func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	// Clean up any pending sport conflict queue entries for this activity
 	_ = db.ResolveImportQueueByActivity(ctx, userID, id)
-	result, err := db.Pool.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
+
+	// Snapshot group flags and delete in one transaction so the refresh sees
+	// exactly the group state the delete started from.
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("delete activity: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
+	result, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		return fmt.Errorf("delete activity: %w", err)
 	}
 	if result.RowsAffected() == 0 {
 		return ErrActivityNotFound
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("delete activity: commit: %w", err)
+	}
+	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
 	return nil
+}
+
+// refreshGroupsAfterActivityDelete schedules the refresh of gear totals and
+// heatmap rows for remaining recording group members whose is_group_secondary
+// flag changed because a deleted activity left its group (the membership
+// trigger dissolves groups below two members or picks a new primary). The
+// deletion itself has already succeeded, so the refresh runs detached and
+// failures are logged.
+func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []string, before RecordingGroupFlagSnapshot) {
+	db.ScheduleRecordingGroupFlagRefresh(before, "source", "delete activity", "deleted_activity_ids", deletedIDs)
 }
 
 func (db *DB) ActivityOwnedBy(ctx context.Context, activityID, userID string) (bool, error) {
@@ -1723,12 +1746,23 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		slog.Warn("delete activities: failed to clean sport conflict queue", "error", cleanErr)
 	}
 
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
+
 	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s)`,
 		strings.Join(placeholders, ", "))
-	result, err := db.Pool.Exec(ctx, query, args...)
+	result, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("delete activities: commit: %w", err)
+	}
+	db.refreshGroupsAfterActivityDelete(userID, ids, groupFlags)
 	return result.RowsAffected(), nil
 }
 
