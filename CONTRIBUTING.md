@@ -121,7 +121,7 @@ Run what your change touches; CI runs everything.
 
 | Area | Command |
 | --- | --- |
-| Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` |
+| Go API | `cd services/api && gofmt -l . && go vet ./... && go test ./...` (unit tests) or `./scripts/test_db.sh run -- sh -c 'cd services/api && go test -p 1 ./...'` (with PostgreSQL) |
 | Frontend | `cd frontend && npm run lint && npm run format:check && npm test && npm run build` |
 | ML service | `cd services/ml && ruff check . && ruff format --check . && pytest -q` (after installing `requirements.txt` and `requirements-dev.txt`) |
 | Container images | `docker build -f services/api/Dockerfile .`, `docker build frontend`, `docker build services/ml` (Podman works the same way) |
