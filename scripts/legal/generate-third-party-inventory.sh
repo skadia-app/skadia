@@ -272,7 +272,7 @@ rows = [
     ("Protomaps basemap assets", "Self-hosted offline basemap glyphs (Noto Sans) and v4 sprites", "frontend/basemap-assets.manifest.json; frontend/scripts/fetch-basemap-assets.mjs; THIRD_PARTY_NOTICES.md", "Fetched and checksum-verified at build time; glyphs are SIL OFL 1.1 (OFL.txt shipped alongside glyphs), sprites are MIT-licensed (derived from tangrams/icons)."),
     ("Copernicus GLO-30 DEM", "Elevation data for DEM import and BRouter/HGT conversion", "scripts/dem-download-glo30.sh; scripts/dem-download-all-regions.sh", "Downloaded runtime data is not committed; source is Copernicus GLO-30 via AWS Open Data mirror."),
     ("Nominatim / Photon", "Optional external geocoding fallback", "services/api/internal/migrate/migrations/000300_reverse_geocode_cache_and_fallback_settings.up.sql", "Only used when configured; operators must comply with provider terms and rate limits."),
-    ("OpenFreeMap", "Hosted vector basemap styles (dark and liberty), tiles, sprites, and fonts", "services/api/internal/migrate/migrations/000390_map_layers_openfreemap_dark.up.sql; services/api/internal/middleware/security.go; frontend/src/components/editor/EditorMap.tsx; frontend/src/pages/ActivityComparisonPage.tsx", "Keyless external style and tile service; preserves OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution."),
+    ("OpenFreeMap", "Hosted vector basemap styles (dark), tiles, sprites, and fonts", "services/api/internal/migrate/migrations/000390_map_layers_openfreemap_dark.up.sql; services/api/internal/middleware/security.go", "Keyless external style and tile service; preserves OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution."),
 ]
 for row in rows:
     print("\t".join(cell.replace("\t", " ").replace("\n", " ") for cell in row))

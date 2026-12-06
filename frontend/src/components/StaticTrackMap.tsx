@@ -1,20 +1,48 @@
-// Leichtgewichtige statische Karte: OSM-Kacheln als Hintergrund + Track als SVG-Overlay.
-// Kein MapLibre nötig – rein deklarativ, kein Interaktion, kein State.
+// Lightweight static track preview: draws raster tiles from the active base
+// layer when it is a raster source, or a neutral tile-free background for
+// vector/offline base layers so no external requests are made.
 
 import { useMemo } from 'react'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+import { expandSwitch } from '@/lib/mapStyles'
 import { cn } from '@/lib/utils'
 
 const TILE_PX = 256
 
-/** Längengrad → World-Pixel X bei Zoom z */
+/** Longitude -> world pixel X at zoom z */
 function lngToWorldX(lng: number, z: number): number {
   return ((lng + 180) / 360) * TILE_PX * Math.pow(2, z)
 }
 
-/** Breitengrad → World-Pixel Y bei Zoom z (Web-Mercator) */
+/** Latitude -> world pixel Y at zoom z (Web Mercator) */
 function latToWorldY(lat: number, z: number): number {
   const r = (lat * Math.PI) / 180
   return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * TILE_PX * Math.pow(2, z)
+}
+
+function attributionToPlainText(html: string): string {
+  let out = ''
+  let depth = 0
+  for (let i = 0; i < html.length; i++) {
+    const ch = html[i]
+    if (ch === '<') {
+      depth++
+    } else if (ch === '>') {
+      if (depth > 0) depth--
+    } else if (depth === 0) {
+      out += ch
+    }
+  }
+  return out
+    .replace(/&copy;/gi, '©')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function resolveRasterTileUrl(templates: string[], z: number, tx: number, ty: number): string {
+  const template = templates[Math.abs(tx + ty) % templates.length]
+  return template.replace('{z}', String(z)).replace('{x}', String(tx)).replace('{y}', String(ty))
 }
 
 interface Props {
@@ -27,16 +55,17 @@ interface TileData {
   z: number
   tx: number
   ty: number
-  /** Position in SVG/World-Pixel-Space */
+  /** Position in SVG/world pixel space */
   x: number
   y: number
 }
 
 interface MapData {
   viewBox: string
+  vbLeft: number
+  vbTop: number
   tiles: TileData[]
   trackPoints: string
-  /** Koordinaten des Attribution-Texts im SVG-Raum */
   attrX: number
   attrY: number
   VW: number
@@ -44,15 +73,37 @@ interface MapData {
 }
 
 /**
- * Renders a GeoJSON LineString as a track overlay on OSM tiles.
+ * Renders a GeoJSON LineString as a track overlay without MapLibre.
  *
- * Works without MapLibre: tiles are loaded as SVG <image> nodes. Track
- * coordinates are projected into the same world-pixel space so the map and
- * track align exactly.
- *
- * Attribution: © OpenStreetMap contributors (OSM usage terms).
+ * Follows the active base layer resolved by `useBaseMapStyle`:
+ * - Raster base layers render their tiles as SVG `<image>` nodes.
+ * - Vector base layers (offline or external vector styles) and loading states
+ *   render the track on a neutral background with no tile requests.
  */
 export default function StaticTrackMap({ geojsonStr, color, className }: Props) {
+  const { layer } = useBaseMapStyle()
+  const rasterTemplates = useMemo(() => {
+    if (layer?.source_kind !== 'raster_tiles' || !layer.url_template) return null
+    const expanded = expandSwitch(layer.url_template)
+    // SVG <image> elements cannot attach Authorization headers, so skip
+    // same-origin authenticated tile proxy templates and render a neutral canvas.
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      const parsed = new URL(expanded[0], origin || 'http://localhost')
+      if (origin && parsed.origin === origin && parsed.pathname.startsWith('/api/v1/tiles/')) {
+        return null
+      }
+    } catch {
+      return null
+    }
+    return expanded
+  }, [layer?.source_kind, layer?.url_template])
+
+  const attributionText = useMemo(() => {
+    if (!rasterTemplates || !layer?.attribution) return ''
+    return attributionToPlainText(layer.attribution)
+  }, [rasterTemplates, layer?.attribution])
+
   const data = useMemo<MapData | null>(() => {
     let coords: [number, number][]
     try {
@@ -64,10 +115,10 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
     }
     if (coords.length < 2) return null
 
-    let minLng = Infinity,
-      maxLng = -Infinity,
-      minLat = Infinity,
-      maxLat = -Infinity
+    let minLng = Infinity
+    let maxLng = -Infinity
+    let minLat = Infinity
+    let maxLat = -Infinity
     for (const [lng, lat] of coords) {
       if (lng < minLng) minLng = lng
       if (lng > maxLng) maxLng = lng
@@ -75,31 +126,26 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       if (lat > maxLat) maxLat = lat
     }
 
-    // ViewBox-Dimensionen (5:3 – passt zum Karten-Vorschau-Seitenverhältnis)
-    const VW = 500,
-      VH = 300
+    const VW = 500
+    const VH = 300
 
-    // Find the best zoom: the track should fill roughly 70% of the viewport without scaling.
     let zoom = 5
     for (let z = 17; z >= 1; z--) {
       const xSpan = lngToWorldX(maxLng, z) - lngToWorldX(minLng, z)
-      const ySpan = latToWorldY(minLat, z) - latToWorldY(maxLat, z) // minLat = bottom = larger Y
+      const ySpan = latToWorldY(minLat, z) - latToWorldY(maxLat, z)
       if (xSpan <= VW * 0.72 && ySpan <= VH * 0.72) {
         zoom = z
         break
       }
     }
 
-    // Track-Zentrum in World-Pixels
     const trackCenterX = (lngToWorldX(minLng, zoom) + lngToWorldX(maxLng, zoom)) / 2
     const trackCenterY = (latToWorldY(minLat, zoom) + latToWorldY(maxLat, zoom)) / 2
 
-    // ViewBox: zentriert auf Track-Mittelpunkt
     const vbLeft = trackCenterX - VW / 2
     const vbTop = trackCenterY - VH / 2
     const viewBox = `${vbLeft.toFixed(0)} ${vbTop.toFixed(0)} ${VW} ${VH}`
 
-    // Kacheln bestimmen, die den ViewBox-Bereich abdecken
     const maxTile = Math.pow(2, zoom) - 1
     const leftTile = Math.max(0, Math.floor(vbLeft / TILE_PX))
     const rightTile = Math.min(maxTile, Math.floor((vbLeft + VW) / TILE_PX))
@@ -113,13 +159,14 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
       }
     }
 
-    // Track-Punkte in World-Pixel-Raum projizieren (passt direkt zum ViewBox)
     const trackPoints = coords
       .map(([lng, lat]) => `${lngToWorldX(lng, zoom).toFixed(1)},${latToWorldY(lat, zoom).toFixed(1)}`)
       .join(' ')
 
     return {
       viewBox,
+      vbLeft,
+      vbTop,
       tiles,
       trackPoints,
       attrX: vbLeft + VW - 3,
@@ -130,28 +177,28 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
   }, [geojsonStr])
 
   if (!data) return null
-  const { viewBox, tiles, trackPoints, attrX, attrY, VW, VH } = data
+  const { viewBox, vbLeft, vbTop, tiles, trackPoints, attrX, attrY, VW, VH } = data
 
   return (
-    <div className={cn('overflow-hidden', className)}>
+    <div className={cn('overflow-hidden bg-neutral-100 dark:bg-neutral-800', className)}>
       <svg viewBox={viewBox} className="w-full h-full block" aria-hidden="true">
-        {/* OSM-Kacheln als Hintergrund */}
-        {tiles.map(t => (
-          <image
-            key={`${t.tx}-${t.ty}`}
-            href={`https://tile.openstreetmap.org/${t.z}/${t.tx}/${t.ty}.png`}
-            x={t.x}
-            y={t.y}
-            width={TILE_PX}
-            height={TILE_PX}
-            preserveAspectRatio="none"
-          />
-        ))}
+        {rasterTemplates ? (
+          <>
+            {tiles.map(t => (
+              <image
+                key={`${t.tx}-${t.ty}`}
+                href={resolveRasterTileUrl(rasterTemplates, t.z, t.tx, t.ty)}
+                x={t.x}
+                y={t.y}
+                width={TILE_PX}
+                height={TILE_PX}
+                preserveAspectRatio="none"
+              />
+            ))}
+            <rect x={vbLeft} y={vbTop} width={VW} height={VH} fill="rgba(0,0,0,0.18)" />
+          </>
+        ) : null}
 
-        {/* Semi-transparent darkening for better track contrast. */}
-        <rect x={attrX - VW + 3} y={attrY - VH + 4} width={VW} height={VH} fill="rgba(0,0,0,0.18)" />
-
-        {/* Track-Glow-Effekt: dicker, halbtransparenter Schatten-Stroke */}
         <polyline
           points={trackPoints}
           fill="none"
@@ -162,7 +209,6 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
           opacity="0.35"
         />
 
-        {/* Track-Hauptlinie */}
         <polyline
           points={trackPoints}
           fill="none"
@@ -173,20 +219,21 @@ export default function StaticTrackMap({ geojsonStr, color, className }: Props) 
           opacity="0.95"
         />
 
-        {/* OSM-Attribution (Pflicht laut Nutzungsbedingungen) */}
-        <text
-          x={attrX}
-          y={attrY}
-          textAnchor="end"
-          fontSize="9"
-          fill="rgba(255,255,255,0.85)"
-          stroke="rgba(0,0,0,0.6)"
-          strokeWidth="2.5"
-          paintOrder="stroke"
-          style={{ fontFamily: 'sans-serif' }}
-        >
-          © OpenStreetMap
-        </text>
+        {attributionText ? (
+          <text
+            x={attrX}
+            y={attrY}
+            textAnchor="end"
+            fontSize="9"
+            fill="rgba(255,255,255,0.85)"
+            stroke="rgba(0,0,0,0.6)"
+            strokeWidth="2.5"
+            paintOrder="stroke"
+            style={{ fontFamily: 'sans-serif' }}
+          >
+            {attributionText}
+          </text>
+        ) : null}
       </svg>
     </div>
   )

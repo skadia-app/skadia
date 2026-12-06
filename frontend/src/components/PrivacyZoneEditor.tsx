@@ -2,6 +2,8 @@ import { useRef, useEffect, useState, useCallback } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { createPrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
 import ColorPicker from '@/components/ColorPicker'
@@ -433,95 +435,108 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
     }
   }
 
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
+
   // Initialize map
   useEffect(() => {
-    if (!mapContainerRef.current) return
+    const initStyle = resolvedStyleRef.current
+    if (!mapContainerRef.current || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-          },
-        },
-        layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
-      },
+      style: initStyle,
       center: [lng, lat],
       zoom: hasInitialPosition ? 14 : 6,
       attributionControl: {},
+      transformRequest: mapRequestTransform,
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-    map.on('load', () => {
+    let initialSetupDone = false
+    const addPrivacyZoneOverlays = () => {
       // ── Circle layer ─────────────────────────────────────────────────────
-      map.addSource('zone-circle', {
-        type: 'geojson',
-        data: circlePolygon([lng, lat], radius),
-      })
-      map.addLayer({
-        id: 'zone-circle-fill',
-        type: 'fill',
-        source: 'zone-circle',
-        paint: { 'fill-color': colorRef.current, 'fill-opacity': 0.15 },
-        layout: { visibility: zoneModeRef.current === 'circle' ? 'visible' : 'none' },
-      })
-      map.addLayer({
-        id: 'zone-circle-border',
-        type: 'line',
-        source: 'zone-circle',
-        paint: { 'line-color': colorRef.current, 'line-width': 2, 'line-opacity': 0.6 },
-        layout: { visibility: zoneModeRef.current === 'circle' ? 'visible' : 'none' },
-      })
+      if (!map.getSource('zone-circle')) {
+        map.addSource('zone-circle', {
+          type: 'geojson',
+          data: circlePolygon([lngRef.current, latRef.current], radiusRef.current),
+        })
+      }
+      if (!map.getLayer('zone-circle-fill')) {
+        map.addLayer({
+          id: 'zone-circle-fill',
+          type: 'fill',
+          source: 'zone-circle',
+          paint: { 'fill-color': colorRef.current, 'fill-opacity': 0.15 },
+          layout: { visibility: zoneModeRef.current === 'circle' ? 'visible' : 'none' },
+        })
+      }
+      if (!map.getLayer('zone-circle-border')) {
+        map.addLayer({
+          id: 'zone-circle-border',
+          type: 'line',
+          source: 'zone-circle',
+          paint: { 'line-color': colorRef.current, 'line-width': 2, 'line-opacity': 0.6 },
+          layout: { visibility: zoneModeRef.current === 'circle' ? 'visible' : 'none' },
+        })
+      }
 
       // ── Polygon layer ────────────────────────────────────────────────────
-      map.addSource('zone-polygon', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'zone-polygon-fill',
-        type: 'fill',
-        source: 'zone-polygon',
-        paint: { 'fill-color': colorRef.current, 'fill-opacity': 0.15 },
-        filter: ['==', '$type', 'Polygon'],
-        layout: { visibility: zoneModeRef.current === 'polygon' ? 'visible' : 'none' },
-      })
-      map.addLayer({
-        id: 'zone-polygon-line',
-        type: 'line',
-        source: 'zone-polygon',
-        paint: { 'line-color': colorRef.current, 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] },
-        layout: { visibility: zoneModeRef.current === 'polygon' ? 'visible' : 'none' },
-      })
+      if (!map.getSource('zone-polygon')) {
+        map.addSource('zone-polygon', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('zone-polygon-fill')) {
+        map.addLayer({
+          id: 'zone-polygon-fill',
+          type: 'fill',
+          source: 'zone-polygon',
+          paint: { 'fill-color': colorRef.current, 'fill-opacity': 0.15 },
+          filter: ['==', '$type', 'Polygon'],
+          layout: { visibility: zoneModeRef.current === 'polygon' ? 'visible' : 'none' },
+        })
+      }
+      if (!map.getLayer('zone-polygon-line')) {
+        map.addLayer({
+          id: 'zone-polygon-line',
+          type: 'line',
+          source: 'zone-polygon',
+          paint: { 'line-color': colorRef.current, 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] },
+          layout: { visibility: zoneModeRef.current === 'polygon' ? 'visible' : 'none' },
+        })
+      }
 
-      // Marker for circle mode
-      if (hasInitialPosition && zoneModeRef.current === 'circle') {
+      if (!initialSetupDone && hasInitialPosition && zoneModeRef.current === 'circle') {
         const marker = new maplibregl.Marker({ color: colorRef.current, draggable: true })
-          .setLngLat([lng, lat])
+          .setLngLat([lngRef.current, latRef.current])
           .addTo(map)
         marker.on('dragend', () => handleCenterDragEnd(marker, map))
         markerRef.current = marker
       }
 
-      // Render initial polygon when editing a polygon zone
-      if (zoneModeRef.current === 'polygon') {
-        const initPts = parseInitialPolygon()
-        if (initPts.length >= 3) {
-          updatePolygonLayer(map, initPts, true, colorRef.current)
-          updateVertexMarkers(map, initPts, colorRef.current)
-          // Fit bounds
+      if (zoneModeRef.current === 'polygon' && polygonPointsRef.current.length > 0) {
+        updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, colorRef.current)
+        if (!initialSetupDone && polygonPointsRef.current.length >= 3) {
+          updateVertexMarkers(map, polygonPointsRef.current, colorRef.current)
           const bounds = new maplibregl.LngLatBounds()
-          initPts.forEach(p => bounds.extend(p))
+          polygonPointsRef.current.forEach(p => bounds.extend(p))
           map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 600 })
         }
       }
-    })
+      initialSetupDone = true
+    }
+
+    map.on('style.load', addPrivacyZoneOverlays)
+    map.on('load', addPrivacyZoneOverlays)
 
     // Click handler: mode-specific behavior
     map.on('click', e => {
@@ -641,7 +656,14 @@ export default function PrivacyZoneEditor({ zone, onClose }: Props) {
       polyMarkersRef.current = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // Sync zoneMode ref and layer visibility
   useEffect(() => {

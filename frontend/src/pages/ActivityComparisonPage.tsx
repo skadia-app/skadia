@@ -10,6 +10,8 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent, DataZoomComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { fetchActivity, fetchActivityStreams } from '@/api/activities'
 import type { Activity, StreamPoint } from '@/api/types'
@@ -660,6 +662,13 @@ function ComparisonMap({
 }) {
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   // Filter to only activities that have GPS
   const gpsActivities = useMemo(() => {
@@ -669,20 +678,24 @@ function ComparisonMap({
   }, [activities, streams])
 
   useEffect(() => {
-    if (!mapContainerRef.current || gpsActivities.length === 0) return
+    const initStyle = resolvedStyleRef.current
+    if (!mapContainerRef.current || gpsActivities.length === 0 || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: 'https://tiles.openfreemap.org/styles/liberty',
+      style: initStyle,
       center: [0, 0],
       zoom: 2,
-      attributionControl: false,
+      attributionControl: { compact: true },
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-    map.on('load', () => {
+    let fitDone = false
+    const addTrackLayers = () => {
       const bounds = new maplibregl.LngLatBounds()
 
       gpsActivities.forEach(({ activity, stream }, i) => {
@@ -702,44 +715,59 @@ function ComparisonMap({
         const sourceId = `track-${i}`
         const layerId = `track-line-${i}`
 
-        map.addSource(sourceId, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: coords,
+        if (!map.getSource(sourceId)) {
+          map.addSource(sourceId, {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: coords,
+              },
             },
-          },
-        })
+          })
+        }
 
-        map.addLayer({
-          id: layerId,
-          type: 'line',
-          source: sourceId,
-          paint: {
-            'line-color': color,
-            'line-width': 3,
-            'line-opacity': 0.85,
-          },
-          layout: {
-            'line-cap': 'round',
-            'line-join': 'round',
-          },
-        })
+        if (!map.getLayer(layerId)) {
+          map.addLayer({
+            id: layerId,
+            type: 'line',
+            source: sourceId,
+            paint: {
+              'line-color': color,
+              'line-width': 3,
+              'line-opacity': 0.85,
+            },
+            layout: {
+              'line-cap': 'round',
+              'line-join': 'round',
+            },
+          })
+        }
       })
 
-      if (!bounds.isEmpty()) {
+      if (!fitDone && !bounds.isEmpty()) {
         map.fitBounds(bounds, { padding: 50, maxZoom: 15 })
+        fitDone = true
       }
-    })
+    }
+
+    map.on('style.load', addTrackLayers)
+    map.on('load', addTrackLayers)
 
     return () => {
       map.remove()
       mapRef.current = null
     }
-  }, [gpsActivities, activities])
+  }, [gpsActivities, activities, hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   if (gpsActivities.length === 0) {
     return (

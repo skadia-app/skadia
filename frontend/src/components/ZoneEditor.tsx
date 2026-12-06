@@ -15,6 +15,8 @@
 import { useRef, useEffect, useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { circlePolygon, clampToCircle, pointInPolygon, centroid } from '@/lib/geoUtils'
 import { elevationFromDisplayValue, elevationInputUnit, elevationToDisplayValue } from '@/lib/units'
@@ -423,118 +425,148 @@ export default function ZoneEditor({
 
   // ── Map initialisation ────────────────────────────────────────────────────
 
-  useEffect(() => {
-    if (!mapContainerRef.current) return
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const effectiveStyle = mapStyle ?? resolvedStyle
+  const effectiveStyleKey = mapStyle ? '__prop_style__' : resolvedStyleKey
+  const effectiveStyleRef = useRef(effectiveStyle)
+  const effectiveStyleKeyRef = useRef(effectiveStyleKey)
+  effectiveStyleRef.current = effectiveStyle
+  effectiveStyleKeyRef.current = effectiveStyleKey
+  const hasStyle = effectiveStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
-    const inlineStyle: maplibregl.StyleSpecification = {
-      version: 8,
-      sources: {
-        osm: {
-          type: 'raster',
-          tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-          tileSize: 256,
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        },
-      },
-      layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
-    }
+  useEffect(() => {
+    const initStyle = effectiveStyleRef.current
+    if (!mapContainerRef.current || !initStyle) return
+    appliedStyleKeyRef.current = effectiveStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: mapContainerRef.current,
-      style: mapStyle ?? inlineStyle,
+      style: initStyle,
       center: initialCenter,
       zoom: initialPolygonClosed || value.center ? 13 : 6,
       attributionControl: {},
+      transformRequest: mapRequestTransform,
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-    map.on('load', () => {
+    let initialSetupDone = false
+    const addZoneOverlays = () => {
       // ── Circle source + layers ───────────────────────────────────────────
-      map.addSource('ze-circle', {
-        type: 'geojson',
-        data: circlePolygon(initialCenter, initialRadius),
-      })
-      map.addLayer({
-        id: 'ze-circle-fill',
-        type: 'fill',
-        source: 'ze-circle',
-        paint: { 'fill-color': '#F97316', 'fill-opacity': 0.15 },
-        layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
-      })
-      map.addLayer({
-        id: 'ze-circle-border',
-        type: 'line',
-        source: 'ze-circle',
-        paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7 },
-        layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
-      })
+      if (!map.getSource('ze-circle')) {
+        map.addSource('ze-circle', {
+          type: 'geojson',
+          data: circlePolygon(centerRef.current, radiusRef.current),
+        })
+      }
+      if (!map.getLayer('ze-circle-fill')) {
+        map.addLayer({
+          id: 'ze-circle-fill',
+          type: 'fill',
+          source: 'ze-circle',
+          paint: { 'fill-color': '#F97316', 'fill-opacity': 0.15 },
+          layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
+        })
+      }
+      if (!map.getLayer('ze-circle-border')) {
+        map.addLayer({
+          id: 'ze-circle-border',
+          type: 'line',
+          source: 'ze-circle',
+          paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7 },
+          layout: { visibility: modeRef.current === 'circle' ? 'visible' : 'none' },
+        })
+      }
 
       // ── Polygon source + layers (evenodd for holes) ──────────────────────
-      map.addSource('ze-polygon', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'ze-polygon-fill',
-        type: 'fill',
-        source: 'ze-polygon',
-        paint: {
-          'fill-color': '#F97316',
-          'fill-opacity': 0.15,
-          'fill-antialias': true,
-        },
-        filter: ['==', '$type', 'Polygon'],
-        layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-      } as any)
-      map.addLayer({
-        id: 'ze-polygon-line',
-        type: 'line',
-        source: 'ze-polygon',
-        paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] },
-        layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-      })
+      if (!map.getSource('ze-polygon')) {
+        map.addSource('ze-polygon', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('ze-polygon-fill')) {
+        map.addLayer({
+          id: 'ze-polygon-fill',
+          type: 'fill',
+          source: 'ze-polygon',
+          paint: {
+            'fill-color': '#F97316',
+            'fill-opacity': 0.15,
+            'fill-antialias': true,
+          },
+          filter: ['==', '$type', 'Polygon'],
+          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
+        } as any)
+      }
+      if (!map.getLayer('ze-polygon-line')) {
+        map.addLayer({
+          id: 'ze-polygon-line',
+          type: 'line',
+          source: 'ze-polygon',
+          paint: { 'line-color': '#F97316', 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [3, 2] },
+          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
+        })
+      }
 
       // ── Hole-in-progress preview layer ───────────────────────────────────
-      map.addSource('ze-hole-preview', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'ze-hole-preview-fill',
-        type: 'fill',
-        source: 'ze-hole-preview',
-        paint: { 'fill-color': '#60A5FA', 'fill-opacity': 0.15 },
-        filter: ['==', '$type', 'Polygon'],
-        layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-      })
-      map.addLayer({
-        id: 'ze-hole-preview-line',
-        type: 'line',
-        source: 'ze-hole-preview',
-        paint: { 'line-color': '#60A5FA', 'line-width': 2, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
-        layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
-      })
-
-      // ── Restore initial state ────────────────────────────────────────────
-      if (modeRef.current === 'circle' && value.center) {
-        syncCenterMarker(map, value.center)
-        updateCircleLayer(map, value.center, initialRadius)
+      if (!map.getSource('ze-hole-preview')) {
+        map.addSource('ze-hole-preview', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('ze-hole-preview-fill')) {
+        map.addLayer({
+          id: 'ze-hole-preview-fill',
+          type: 'fill',
+          source: 'ze-hole-preview',
+          paint: { 'fill-color': '#60A5FA', 'fill-opacity': 0.15 },
+          filter: ['==', '$type', 'Polygon'],
+          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
+        })
+      }
+      if (!map.getLayer('ze-hole-preview-line')) {
+        map.addLayer({
+          id: 'ze-hole-preview-line',
+          type: 'line',
+          source: 'ze-hole-preview',
+          paint: { 'line-color': '#60A5FA', 'line-width': 2, 'line-opacity': 0.8, 'line-dasharray': [2, 2] },
+          layout: { visibility: modeRef.current === 'polygon' ? 'visible' : 'none' },
+        })
       }
 
-      if (modeRef.current === 'polygon' && initialPolygonPoints.length >= 3) {
-        updatePolygonLayer(map, initialPolygonPoints, true, initialHoles)
-        updateVertexMarkers(map, initialPolygonPoints)
-        updateAllHoleMarkers(map, initialHoles)
-        const bounds = new maplibregl.LngLatBounds()
-        initialPolygonPoints.forEach(p => bounds.extend(p))
-        map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 600 })
+      // ── Restore current editing state ────────────────────────────────────
+      if (modeRef.current === 'circle') {
+        if (!initialSetupDone && value.center) {
+          syncCenterMarker(map, value.center)
+        }
+        updateCircleLayer(map, centerRef.current, radiusRef.current)
       }
 
-      if (showPin && value.pinPosition) {
+      if (modeRef.current === 'polygon' && polygonPointsRef.current.length > 0) {
+        updatePolygonLayer(map, polygonPointsRef.current, polygonClosedRef.current, holesRef.current)
+        if (currentHolePointsRef.current.length > 0) {
+          updateHolePreviewLayer(map, currentHolePointsRef.current, false)
+        }
+        if (!initialSetupDone && polygonPointsRef.current.length >= 3) {
+          updateVertexMarkers(map, polygonPointsRef.current)
+          updateAllHoleMarkers(map, holesRef.current)
+          const bounds = new maplibregl.LngLatBounds()
+          polygonPointsRef.current.forEach(p => bounds.extend(p))
+          map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 600 })
+        }
+      }
+
+      if (!initialSetupDone && showPin && value.pinPosition) {
         syncPinMarker(map, value.pinPosition)
       }
-    })
+      initialSetupDone = true
+    }
+
+    map.on('style.load', addZoneOverlays)
+    map.on('load', addZoneOverlays)
 
     // ── Click handler ──────────────────────────────────────────────────────
     map.on('click', e => {
@@ -683,7 +715,14 @@ export default function ZoneEditor({
       holeMarkersRef.current = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !effectiveStyle || !effectiveStyleKey || appliedStyleKeyRef.current === effectiveStyleKey) return
+    appliedStyleKeyRef.current = effectiveStyleKey
+    map.setStyle(effectiveStyle)
+  }, [effectiveStyle, effectiveStyleKey])
 
   // ── Mode switch effect ─────────────────────────────────────────────────────
   useEffect(() => {

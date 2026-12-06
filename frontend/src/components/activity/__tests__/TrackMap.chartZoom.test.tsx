@@ -10,6 +10,10 @@ import { i18n } from '@/i18n/i18n'
 const mapMocks = vi.hoisted(() => {
   const instances: FakeMap[] = []
   const popupSetHtml = vi.fn()
+  const baseStyleState = {
+    styleKey: 'osm',
+    style: { version: 8, sources: {}, layers: [] } as Record<string, unknown>,
+  }
   class FakeBounds {
     extend = vi.fn(() => this)
   }
@@ -17,6 +21,7 @@ const mapMocks = vi.hoisted(() => {
     sources = new Set<string>()
     layers = new Set<string>()
     loadHandlers: Array<() => void> = []
+    styleLoadHandlers: Array<() => void> = []
     onceHandlers = new Map<string, Array<() => void>>()
     addControl = vi.fn()
     remove = vi.fn()
@@ -24,6 +29,10 @@ const mapMocks = vi.hoisted(() => {
     hasImage = vi.fn(() => false)
     addImage = vi.fn()
     fitBounds = vi.fn()
+    setStyle = vi.fn(() => {
+      this.sources.clear()
+      this.layers.clear()
+    })
     setLayoutProperty = vi.fn()
     setPaintProperty = vi.fn()
     setFilter = vi.fn()
@@ -34,6 +43,7 @@ const mapMocks = vi.hoisted(() => {
     layerHandlers = new Map<string, Array<(event: unknown) => void>>()
     on = vi.fn((event: string, layerOrCallback: string | (() => void), maybeCallback?: (event: unknown) => void) => {
       if (event === 'load' && typeof layerOrCallback === 'function') this.loadHandlers.push(layerOrCallback)
+      if (event === 'style.load' && typeof layerOrCallback === 'function') this.styleLoadHandlers.push(layerOrCallback)
       if (event === 'click' && typeof layerOrCallback === 'string' && maybeCallback) {
         const handlers = this.layerHandlers.get(layerOrCallback) ?? []
         handlers.push(maybeCallback)
@@ -63,6 +73,9 @@ const mapMocks = vi.hoisted(() => {
       if (event === 'load') {
         for (const callback of this.loadHandlers) callback()
       }
+      if (event === 'style.load') {
+        for (const callback of this.styleLoadHandlers) callback()
+      }
       const onceHandlers = this.onceHandlers.get(event) ?? []
       this.onceHandlers.delete(event)
       for (const callback of onceHandlers) callback()
@@ -77,7 +90,7 @@ const mapMocks = vi.hoisted(() => {
       }
     }
   }
-  return { instances, popupSetHtml, FakeMap, FakeBounds }
+  return { instances, popupSetHtml, baseStyleState, FakeMap, FakeBounds }
 })
 
 vi.mock('maplibre-gl', () => {
@@ -125,6 +138,20 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'imperial' }),
 }))
 
+vi.mock('@/hooks/useBaseMapStyle', () => ({
+  useBaseMapStyle: () => ({
+    style: mapMocks.baseStyleState.style,
+    styleKey: mapMocks.baseStyleState.styleKey,
+    layerKey: mapMocks.baseStyleState.styleKey.split(':')[0],
+    layer: null,
+    isLoading: false,
+    isFallbackActive: false,
+    baseLayers: [],
+    overlays: [],
+    disabled: [],
+  }),
+}))
+
 const streams: StreamPoint[] = [
   { time: '2026-01-01T00:00:00Z', lat: 47.0, lng: 11.0, distance_m: 0 },
   { time: '2026-01-01T00:01:00Z', lat: 47.1, lng: 11.1, distance_m: 1000 },
@@ -153,6 +180,8 @@ function renderTrackMap(zoomRange: ZoomRange | null, hasGps = true) {
 
 describe('TrackMap chart zoom coupling', () => {
   beforeEach(async () => {
+    mapMocks.baseStyleState.styleKey = 'osm'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
     await i18n.changeLanguage('de')
   })
 
@@ -254,5 +283,77 @@ describe('TrackMap chart zoom coupling', () => {
     expect(popupHtml).toContain('1.0 mi')
     expect(popupHtml).not.toContain('100 m')
     expect(popupHtml).not.toContain('1,609 m')
+  })
+
+  it('re-adds track and summary POI overlays after a base style switch', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    mapMocks.instances.length = 0
+    const summaryPois = [
+      {
+        id: 'poi-1',
+        category: 'summit' as const,
+        name: 'Example summit',
+        lat: 47.1,
+        lng: 11.1,
+        trackPos: null,
+        distM: 1609.344,
+        eleM: 100,
+      },
+    ]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          highlightedPois={summaryPois}
+        />
+      </QueryClientProvider>,
+    )
+    const map = mapMocks.instances[0]
+
+    await act(async () => {
+      map.trigger('load')
+    })
+    expect(map.layers.has('track-line')).toBe(true)
+    expect(map.layers.has('highlight-line')).toBe(true)
+    expect(map.layers.has('activity-track-summary-pois-layer')).toBe(true)
+
+    mapMocks.baseStyleState.styleKey = 'offline:dark:en'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+
+    await act(async () => {
+      rerender(
+        <QueryClientProvider client={client}>
+          <TrackMap
+            streams={streams}
+            hoverIndex={null}
+            sportColor="#f97316"
+            sportType="running"
+            hasGps
+            zoomRange={null}
+            onMaximize={vi.fn()}
+            highlightedPois={summaryPois}
+          />
+        </QueryClientProvider>,
+      )
+    })
+
+    expect(map.setStyle).toHaveBeenCalledTimes(1)
+    expect(map.layers.has('track-line')).toBe(false)
+    expect(map.layers.has('activity-track-summary-pois-layer')).toBe(false)
+
+    await act(async () => {
+      map.trigger('style.load')
+    })
+
+    expect(map.layers.has('track-line')).toBe(true)
+    expect(map.layers.has('highlight-line')).toBe(true)
+    expect(map.layers.has('activity-track-summary-pois-layer')).toBe(true)
   })
 })
