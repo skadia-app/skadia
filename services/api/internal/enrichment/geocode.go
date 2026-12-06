@@ -127,8 +127,11 @@ func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID str
 	// Fallback only runs if PostGIS didn't produce a city or a country code.
 	// State/country without a city is not useful for start_city enrichment,
 	// and a country without a code cannot feed the country filters, so we
-	// still invoke the fallback in those cases. PostGIS values win below; the
-	// fallback only fills the gaps.
+	// still invoke the fallback in those cases. A code is missing locally
+	// only when osm_boundaries stores none for the country (imports from
+	// before codes were stored, or countries that are not their import
+	// region's main country); once the boundaries carry codes, a resolved
+	// city and country never reach the external provider.
 	if !needsExternalGeocode(result) {
 		return result, nil
 	}
@@ -142,23 +145,7 @@ func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID str
 		return result, nil
 	}
 
-	// Merge: PostGIS wins for any non-empty field, external fills gaps.
-	if result == nil {
-		result = &GeoResult{}
-	}
-	if result.City == "" {
-		result.City = fallback.City
-	}
-	if result.State == "" {
-		result.State = fallback.State
-	}
-	if result.Country == "" {
-		result.Country = fallback.Country
-	}
-	if result.CountryCode == "" {
-		result.CountryCode = fallback.CountryCode
-	}
-
+	result = mergeGeoResults(result, fallback)
 	if result.City == "" && result.State == "" && result.Country == "" && result.CountryCode == "" {
 		return nil, nil
 	}
@@ -169,6 +156,39 @@ func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID str
 // or an ISO country code, so the opt-in external fallback should fill gaps.
 func needsExternalGeocode(local *GeoResult) bool {
 	return local == nil || local.City == "" || local.CountryCode == ""
+}
+
+// mergeGeoResults fills gaps in the local PostGIS result from the external
+// fallback; local values always win. Country name and code stay a pair from
+// one source: without a local country both come from the fallback, and a
+// fallback code completes a local country name only when it is verifiably the
+// same country — the local name is a known name of that code, or both
+// sources report the same name. Otherwise the local country keeps no code
+// rather than combining a local name with another country's code (e.g. near
+// a border, where the fallback's coordinate cache can resolve the neighbour).
+func mergeGeoResults(local, fallback *GeoResult) *GeoResult {
+	if local == nil {
+		merged := *fallback
+		return &merged
+	}
+	merged := *local
+	if merged.City == "" {
+		merged.City = fallback.City
+	}
+	if merged.State == "" {
+		merged.State = fallback.State
+	}
+	switch {
+	case merged.Country == "" && merged.CountryCode == "":
+		merged.Country = fallback.Country
+		merged.CountryCode = fallback.CountryCode
+	case merged.CountryCode == "" && fallback.CountryCode != "":
+		if database.CountryNameMatchesCode(merged.Country, fallback.CountryCode) ||
+			database.SameCountryName(merged.Country, fallback.Country) {
+			merged.CountryCode = strings.ToUpper(strings.TrimSpace(fallback.CountryCode))
+		}
+	}
+	return &merged
 }
 
 // postgisReverseGeocode runs the osm_boundaries ST_Contains query. Returns nil

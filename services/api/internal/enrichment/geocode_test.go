@@ -182,3 +182,54 @@ func TestNeedsExternalGeocode(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeGeoResults(t *testing.T) {
+	tests := []struct {
+		name            string
+		local, fallback *GeoResult
+		want            GeoResult
+	}{
+		{
+			name:     "no local result takes the fallback",
+			fallback: &GeoResult{City: "Town", Country: "Italien", CountryCode: "IT"},
+			want:     GeoResult{City: "Town", Country: "Italien", CountryCode: "IT"},
+		},
+		{
+			name:     "local values win, gaps are filled",
+			local:    &GeoResult{Country: "Italia", CountryCode: "IT"},
+			fallback: &GeoResult{City: "Town", State: "Region", Country: "Italien", CountryCode: "IT"},
+			want:     GeoResult{City: "Town", State: "Region", Country: "Italia", CountryCode: "IT"},
+		},
+		{
+			name:     "code for a matching local country name",
+			local:    &GeoResult{City: "Città", Country: "San Marino"},
+			fallback: &GeoResult{City: "Città", Country: "San Marino", CountryCode: "sm"},
+			want:     GeoResult{City: "Città", Country: "San Marino", CountryCode: "SM"},
+		},
+		{
+			name:     "code matching the local name in another language",
+			local:    &GeoResult{City: "Ort", Country: "Schweiz/Suisse/Svizzera/Svizra"},
+			fallback: &GeoResult{City: "Ort", Country: "Switzerland", CountryCode: "CH"},
+			want:     GeoResult{City: "Ort", Country: "Schweiz/Suisse/Svizzera/Svizra", CountryCode: "CH"},
+		},
+		{
+			name:     "code of another country is not mixed in",
+			local:    &GeoResult{City: "Ort", Country: "Deutschland"},
+			fallback: &GeoResult{City: "Ort", Country: "Österreich", CountryCode: "AT"},
+			want:     GeoResult{City: "Ort", Country: "Deutschland"},
+		},
+		{
+			name:     "no local country takes name and code together",
+			local:    &GeoResult{City: "Ort"},
+			fallback: &GeoResult{Country: "Österreich", CountryCode: "AT"},
+			want:     GeoResult{City: "Ort", Country: "Österreich", CountryCode: "AT"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mergeGeoResults(tc.local, tc.fallback); *got != tc.want {
+				t.Fatalf("mergeGeoResults() = %+v, want %+v", *got, tc.want)
+			}
+		})
+	}
+}
