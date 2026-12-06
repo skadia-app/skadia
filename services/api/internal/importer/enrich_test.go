@@ -9,33 +9,30 @@ import (
 //go:fix inline
 func ptr[T any](v T) *T { return new(v) }
 
-// TestBuildEnrichFields_ElevationLoss stellt sicher, dass elevation_loss_m
-// propagiert wird, wenn die bestehende Aktivität keinen Wert hat.
-func TestBuildEnrichFields_ElevationLoss(t *testing.T) {
-	existing := &model.Activity{} // alle Felder nil
-	newData := &model.ActivityData{ElevationLossM: 312.5}
+// governedTotalsKeys are the columns only ApplyActivityTotals writes.
+var governedTotalsKeys = []string{
+	"distance_m", "elevation_gain_m", "elevation_loss_m", "moving_time_s",
+	"avg_speed_ms", "max_speed_ms", "distance_source", "elevation_source",
+}
 
-	fields := buildEnrichFields(existing, newData)
-
-	if _, ok := fields["elevation_loss_m"]; !ok {
-		t.Error("elevation_loss_m fehlt in fields, obwohl existing nil und newData > 0")
-	}
-	if fields["elevation_loss_m"] != 312.5 {
-		t.Errorf("elevation_loss_m = %v, want 312.5", fields["elevation_loss_m"])
+func fullTotalsData() *model.ActivityData {
+	return &model.ActivityData{
+		DistanceM: 12000, ElevationGainM: 640, ElevationLossM: 630, MovingTimeS: 7200,
+		AvgSpeedMS: 1.6, MaxSpeedMS: 3.1, AvgHeartRate: 130,
 	}
 }
 
-// TestBuildEnrichFields_ElevationLoss_ExistingPresent stellt sicher, dass
-// buildEnrichFields das Feld NICHT einschließt wenn existing bereits einen Wert hat.
-// Nur fehlende Felder (nil/0) werden enriched.
-func TestBuildEnrichFields_ElevationLoss_ExistingPresent(t *testing.T) {
-	existing := &model.Activity{ElevationLossM: new(200.0)}
-	newData := &model.ActivityData{ElevationLossM: 312.5}
-
-	fields := buildEnrichFields(existing, newData)
-
-	if _, ok := fields["elevation_loss_m"]; ok {
-		t.Error("elevation_loss_m darf NICHT in fields sein wenn existing bereits einen Wert hat")
+// TestBuildEnrichFields_NoGovernedTotals: the governed totals go through
+// ApplyActivityTotals, never through the enrichment field map.
+func TestBuildEnrichFields_NoGovernedTotals(t *testing.T) {
+	fields := buildEnrichFields(&model.Activity{}, fullTotalsData())
+	for _, key := range governedTotalsKeys {
+		if _, ok := fields[key]; ok {
+			t.Errorf("%s must not be in buildEnrichFields", key)
+		}
+	}
+	if fields["avg_heart_rate"] != 130.0 {
+		t.Errorf("avg_heart_rate = %v, want 130 (other fields still enriched)", fields["avg_heart_rate"])
 	}
 }
 
@@ -55,18 +52,61 @@ func TestBuildEnrichFields_MaxMinElevation(t *testing.T) {
 	}
 }
 
-// TestBuildReplaceFields_ElevationLoss stellt sicher, dass ReplaceActivity
-// immer elevation_loss_m enthält.
-func TestBuildReplaceFields_ElevationLoss(t *testing.T) {
-	newData := &model.ActivityData{ElevationLossM: 450.0}
-
-	fields := buildReplaceFields(nil, newData)
-
-	if _, ok := fields["elevation_loss_m"]; !ok {
-		t.Error("elevation_loss_m fehlt in buildReplaceFields")
+// TestBuildReplaceFields_NoGovernedTotals: the governed totals go through
+// ApplyActivityTotals, never through the replace field map.
+func TestBuildReplaceFields_NoGovernedTotals(t *testing.T) {
+	fields := buildReplaceFields(nil, fullTotalsData())
+	for _, key := range governedTotalsKeys {
+		if _, ok := fields[key]; ok {
+			t.Errorf("%s must not be in buildReplaceFields", key)
+		}
 	}
-	if fields["elevation_loss_m"] != 450.0 {
-		t.Errorf("elevation_loss_m = %v, want 450.0", fields["elevation_loss_m"])
+	if fields["avg_heart_rate"] != 130.0 {
+		t.Errorf("avg_heart_rate = %v, want 130", fields["avg_heart_rate"])
+	}
+}
+
+func TestFileTotals(t *testing.T) {
+	d := fullTotalsData()
+	d.ElevationLossM = 0
+	d.TotalsOrigins = model.TotalsOrigins{Distance: model.OriginPlatform}
+	ft := FileTotals(d)
+	if ft.DistanceM == nil || *ft.DistanceM != 12000 || ft.MovingTimeS == nil || *ft.MovingTimeS != 7200 ||
+		ft.ElevationGainM == nil || *ft.ElevationGainM != 640 || ft.AvgSpeedMS == nil || *ft.AvgSpeedMS != 1.6 ||
+		ft.MaxSpeedMS == nil || *ft.MaxSpeedMS != 3.1 {
+		t.Fatalf("FileTotals = %+v, want the parsed values", ft)
+	}
+	if ft.ElevationLossM != nil {
+		t.Errorf("zero loss = %v, want absent", *ft.ElevationLossM)
+	}
+	if ft.Origins.Distance != model.OriginPlatform || ft.Origins.Elevation != "" {
+		t.Errorf("origins = %+v, want passed through (defaults are the write path's)", ft.Origins)
+	}
+	if got := FileTotals(&model.ActivityData{}); got.DistanceM != nil || got.MovingTimeS != nil {
+		t.Errorf("empty data = %+v, want all absent", got)
+	}
+}
+
+func TestIsDifferentFile(t *testing.T) {
+	h := "abc"
+	empty := ""
+	cases := []struct {
+		name     string
+		existing *string
+		newHash  string
+		want     bool
+	}{
+		{"same hash", &h, "abc", false},
+		{"other hash", &h, "def", true},
+		{"no stored hash", nil, "abc", true},
+		{"empty stored hash", &empty, "abc", true},
+		{"no new hash", &h, "", true},
+	}
+	for _, c := range cases {
+		got := isDifferentFile(&model.Activity{FileHash: c.existing}, &model.ActivityData{FileHash: c.newHash})
+		if got != c.want {
+			t.Errorf("%s: isDifferentFile = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

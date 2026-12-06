@@ -545,6 +545,11 @@ func restoreOne(
 			if replaceErr := importer.ReplaceActivity(ctx, db, match.ExistingActivityID, actData); replaceErr != nil {
 				return "", fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, replaceErr)
 			}
+			// ReplaceActivity stores the file values without a check; the
+			// restore keeps the stored streams, so re-evaluate against them.
+			if _, applyErr := db.ApplyActivityTotals(ctx, match.ExistingActivityID, database.TotalsOptions{}); applyErr != nil {
+				return "", fmt.Errorf("apply activity totals %s: %w", match.ExistingActivityID, applyErr)
+			}
 			activityID = match.ExistingActivityID
 
 		case importer.StrategyEnrichMissing:
@@ -628,6 +633,13 @@ func restoreOne(
 				slog.Warn("insert streams fehlgeschlagen", "id", activityID, "error", err)
 				subErr = err
 			}
+		}
+
+		// Store the parsed totals as file values and check them against the
+		// stored stream; runs without a stream too (eligibility decides).
+		if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: importer.FileTotals(actData)}); err != nil {
+			slog.Warn("apply activity totals fehlgeschlagen", "id", activityID, "error", err)
+			subErr = err
 		}
 
 		// Track einfügen.
