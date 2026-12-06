@@ -356,3 +356,168 @@ func TestImportMergesDevicesIntoExistingDevices(t *testing.T) {
 		t.Errorf("developer app device_id = %v, want %s", appDevice, serialDev)
 	}
 }
+
+// TestImportMergedDeviceFillsEmptyFields checks that a merged device takes
+// user-facing values from the export only where the existing device has none.
+func TestImportMergedDeviceFillsEmptyFields(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	userID := createTestUser(t, pool)
+	srcUser := uuid.New().String()
+	old := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	mid := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	late := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	var emptyDev, setDev string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO devices (user_id, type, manufacturer_id, serial_number, custom_name, device_types, first_seen_at, last_seen_at)
+		 VALUES ($1, 'recorder', 1, 616161, '', '{}', $2, $2) RETURNING id::text`,
+		userID, mid).Scan(&emptyDev); err != nil {
+		t.Fatalf("seed empty device: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO devices (user_id, type, manufacturer_id, serial_number, custom_name, device_types, first_seen_at, last_seen_at)
+		 VALUES ($1, 'sensor', 1, 626262, 'Mine', '{power}', $2, $3) RETURNING id::text`,
+		userID, old, late).Scan(&setDev); err != nil {
+		t.Fatalf("seed named device: %v", err)
+	}
+
+	exported := func(typ string, serial int, firstSeen, lastSeen time.Time) map[string]any {
+		return map[string]any{
+			"id": uuid.New().String(), "user_id": srcUser, "type": typ,
+			"manufacturer_id": 1, "serial_number": serial,
+			"custom_name": "Exported", "device_types": []string{"heart_rate"},
+			"first_seen_at": firstSeen.Format(time.RFC3339),
+			"last_seen_at":  lastSeen.Format(time.RFC3339),
+		}
+	}
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: currentSchemaMigration(t, pool),
+		extraFiles: map[string][]byte{
+			"data/devices.json": mustMarshalJSON(t, []map[string]any{
+				exported("recorder", 616161, old, late),
+				exported("sensor", 626262, mid, mid),
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	if result.EntitiesFailed != 0 {
+		t.Fatalf("EntitiesFailed = %d, want 0: %+v", result.EntitiesFailed, result.Errors)
+	}
+
+	check := func(id, wantName string, wantTypes []string, wantFirst, wantLast time.Time) {
+		t.Helper()
+		var name string
+		var types []string
+		var first, last time.Time
+		if err := pool.QueryRow(ctx,
+			`SELECT custom_name, device_types, first_seen_at, last_seen_at FROM devices WHERE id = $1`,
+			id).Scan(&name, &types, &first, &last); err != nil {
+			t.Fatal(err)
+		}
+		if name != wantName || !slices.Equal(types, wantTypes) || !first.Equal(wantFirst) || !last.Equal(wantLast) {
+			t.Errorf("device %s = (%q, %v, %s, %s), want (%q, %v, %s, %s)",
+				id, name, types, first, last, wantName, wantTypes, wantFirst, wantLast)
+		}
+	}
+	check(emptyDev, "Exported", []string{"heart_rate"}, old, late)
+	check(setDev, "Mine", []string{"power"}, old, late)
+
+	var devices int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE user_id = $1`, userID).Scan(&devices); err != nil {
+		t.Fatal(err)
+	}
+	if devices != 2 {
+		t.Errorf("devices = %d, want 2", devices)
+	}
+}
+
+// TestImportMergesWorkoutsBySourceHash imports a renamed workout whose source
+// hash the account already holds, and one without hash that matches by name.
+func TestImportMergesWorkoutsBySourceHash(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	userID := createTestUser(t, pool)
+	srcUser := uuid.New().String()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	var hashedWorkout, namedWorkout string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO workouts (user_id, name, source_hash) VALUES ($1, 'Original Name', 'synthetic-hash-a') RETURNING id::text`,
+		userID).Scan(&hashedWorkout); err != nil {
+		t.Fatalf("seed hashed workout: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO workout_steps (workout_id, message_index, step_name) VALUES ($1, 0, 'Warm-up')`,
+		hashedWorkout); err != nil {
+		t.Fatalf("seed workout step: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO workouts (user_id, name) VALUES ($1, 'Plain Workout') RETURNING id::text`,
+		userID).Scan(&namedWorkout); err != nil {
+		t.Fatalf("seed named workout: %v", err)
+	}
+
+	oldHashed, oldNamed := uuid.New().String(), uuid.New().String()
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: currentSchemaMigration(t, pool),
+		activities: []map[string]any{
+			{"id": uuid.New().String(), "user_id": srcUser, "title": "Hashed Workout Ride",
+				"sport_type": "cycling", "started_at": now, "workout_id": oldHashed},
+			{"id": uuid.New().String(), "user_id": srcUser, "title": "Named Workout Ride",
+				"sport_type": "cycling", "started_at": now, "workout_id": oldNamed},
+		},
+		extraFiles: map[string][]byte{
+			"data/workouts.json": mustMarshalJSON(t, []map[string]any{
+				{"id": oldHashed, "user_id": srcUser, "name": "Renamed Workout", "source_hash": "synthetic-hash-a"},
+				{"id": oldNamed, "user_id": srcUser, "name": "Plain Workout", "source_hash": nil},
+			}),
+			"data/workout_steps.json": mustMarshalJSON(t, []map[string]any{
+				{"id": uuid.New().String(), "workout_id": oldHashed, "message_index": 0, "step_name": "Warm-up"},
+			}),
+		},
+	})
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	if result.EntitiesFailed != 0 {
+		t.Fatalf("EntitiesFailed = %d, want 0: %+v", result.EntitiesFailed, result.Errors)
+	}
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "reference cleared") {
+			t.Errorf("unexpected cleared reference: %s", w)
+		}
+	}
+
+	var workouts, steps int
+	if err := pool.QueryRow(ctx,
+		`SELECT (SELECT count(*) FROM workouts WHERE user_id = $1),
+		        (SELECT count(*) FROM workout_steps WHERE workout_id = $2)`,
+		userID, hashedWorkout).Scan(&workouts, &steps); err != nil {
+		t.Fatal(err)
+	}
+	if workouts != 2 || steps != 1 {
+		t.Errorf("workouts = %d, steps on merged workout = %d, want 2 and 1", workouts, steps)
+	}
+
+	for title, want := range map[string]string{
+		"Hashed Workout Ride": hashedWorkout,
+		"Named Workout Ride":  namedWorkout,
+	} {
+		var got *string
+		if err := pool.QueryRow(ctx,
+			`SELECT workout_id::text FROM activities WHERE user_id = $1 AND title = $2`,
+			userID, title).Scan(&got); err != nil {
+			t.Fatalf("activity %q not imported: %v", title, err)
+		}
+		if got == nil || *got != want {
+			t.Errorf("activity %q workout_id = %v, want %s", title, got, want)
+		}
+	}
+}

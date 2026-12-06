@@ -557,6 +557,11 @@ func (e *Engine) insertRow(
 			return failed, err
 		}
 		if found {
+			if spec.Name == "devices" {
+				if err := fillMergedDevice(ctx, tx, existingID, row); err != nil {
+					return failed, err
+				}
+			}
 			// Re-map oldID → existingID so all downstream FK references resolve to
 			// the pre-existing row rather than a fresh UUID that was never inserted.
 			if oldID != "" {

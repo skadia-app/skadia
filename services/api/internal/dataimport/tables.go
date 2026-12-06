@@ -18,11 +18,12 @@ type tableSpec struct {
 	FKFields        []string
 	PKField         string // "id" for most, "" for composite/BIGSERIAL PK.
 	Conflict        conflictMode
-	NaturalKey      []string // Columns for conflict detection (besides user_id).
-	UserCol         string   // "" = default "user_id", "none" = no user col, other = explicit name.
-	Skip            bool     // true = don't import (best_efforts, import_log, users).
-	Deferred        []string // FK columns set NULL and updated in Phase 5b.
-	IgnoreConflicts bool     // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
+	NaturalKey      []string   // Columns for conflict detection (besides user_id).
+	UniqueKeys      [][]string // Per-user unique keys tried before NaturalKey (cmMergeID); a key with a NULL value is skipped.
+	UserCol         string     // "" = default "user_id", "none" = no user col, other = explicit name.
+	Skip            bool       // true = don't import (best_efforts, import_log, users).
+	Deferred        []string   // FK columns set NULL and updated in Phase 5b.
+	IgnoreConflicts bool       // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
 }
 
 // getUserCol resolves the effective user-column name for a tableSpec.
@@ -73,10 +74,14 @@ func allTables() []tableSpec {
 			Deferred: []string{"primary_activity_id"},
 		},
 		{
+			// UNIQUE (user_id, source_hash): a workout from the same source
+			// file merges even when it was renamed; name is the fallback for
+			// workouts without a source hash.
 			Name:       "workouts",
 			Phase:      2,
 			PKField:    "id",
 			Conflict:   cmMergeID,
+			UniqueKeys: [][]string{{"source_hash"}},
 			NaturalKey: []string{"name"},
 		},
 		{
@@ -172,10 +177,14 @@ func allTables() []tableSpec {
 			FKFields: []string{"map_id", "image_file_id"},
 		},
 		{
-			Name:     "workout_steps",
-			Phase:    3,
-			PKField:  "id",
-			FKFields: []string{"workout_id"},
+			// UNIQUE (workout_id, message_index): steps of a workout that was
+			// merged into an existing workout are already present there and
+			// are skipped instead of failing.
+			Name:            "workout_steps",
+			Phase:           3,
+			PKField:         "id",
+			FKFields:        []string{"workout_id"},
+			IgnoreConflicts: true,
 		},
 		{
 			Name:     "chain_rotation_groups",
