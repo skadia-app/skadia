@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -66,12 +64,12 @@ func (s *fakeBestEffortStore) DeleteOrphanedBestEfforts(_ context.Context, _ str
 	return nil
 }
 
-func (s *fakeBestEffortStore) AcquireBestEffortLock(context.Context, string) (*pgxpool.Conn, error) {
-	return nil, nil
+func (s *fakeBestEffortStore) AcquireBestEffortLock(context.Context, string) (func(), error) {
+	return func() {}, nil
 }
 
-func (s *fakeBestEffortStore) TryAcquireBestEffortLock(context.Context, string) (*pgxpool.Conn, bool, error) {
-	return nil, true, nil
+func (s *fakeBestEffortStore) TryAcquireBestEffortLock(context.Context, string) (func(), bool, error) {
+	return func() {}, true, nil
 }
 
 func (s *fakeBestEffortStore) GetBestEffortsForActivityRec(context.Context, string, string) ([]BestEffortRankedRecord, error) {

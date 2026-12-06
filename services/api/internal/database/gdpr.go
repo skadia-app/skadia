@@ -281,8 +281,41 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 
 	actIDs := db.getUserActivityIDs(ctx, userID)
 	if len(actIDs) > 0 {
-		retryDelete("activity_streams",
-			`DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
+		// Run activity_streams deletion inside a transaction with unlimited
+		// TimescaleDB DML decompression so users with large compressed chunks
+		// do not hit the default 100k tuple cap during GDPR purge.
+		const maxAttempts = 3
+		var lastErr error
+		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			tx, txErr := conn.Begin(ctx)
+			if txErr != nil {
+				lastErr = txErr
+			} else {
+				err := setUnlimitedDecompressionTx(ctx, tx)
+				if err == nil {
+					_, err = tx.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
+				}
+				if err == nil {
+					err = tx.Commit(ctx)
+				} else {
+					_ = tx.Rollback(ctx)
+				}
+				lastErr = err
+			}
+			if lastErr == nil {
+				break
+			}
+			if !isTransientPgError(lastErr) || attempt == maxAttempts {
+				slog.Error("GDPR: delete phase1 table failed permanently",
+					"table", "activity_streams", "error", lastErr)
+				phase1Errors = append(phase1Errors, fmt.Sprintf("activity_streams: %s", lastErr))
+				break
+			}
+			backoff := time.Duration(attempt) * 250 * time.Millisecond
+			slog.Warn("GDPR: phase1 delete transient error, retrying",
+				"table", "activity_streams", "attempt", attempt, "backoff_ms", backoff.Milliseconds(), "error", lastErr)
+			time.Sleep(backoff)
+		}
 	}
 
 	segIDs := db.getUserSegmentIDs(ctx, userID)

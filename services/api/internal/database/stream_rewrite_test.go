@@ -386,3 +386,265 @@ func TestReplaceStreams_EmptyInput(t *testing.T) {
 		t.Fatalf("%d stream rows after refused replacement, want %d", n, len(points))
 	}
 }
+
+// TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit verifies that
+// ReplaceStreamsTx overrides timescaledb.max_tuples_decompressed_per_dml_transaction
+// to 0 inside the transaction so deleting large compressed activities cannot
+// hit the default 100k tuple limit.
+func TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 17, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	pts := []model.StreamPoint{fullStreamPoint(t, start, 10)}
+	if err := db.InsertStreams(ctx, activityID, pts); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	var insideLimit string
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if err := db.ReplaceStreamsTx(ctx, tx, activityID, pts); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SHOW timescaledb.max_tuples_decompressed_per_dml_transaction`).Scan(&insideLimit)
+	})
+	if err != nil {
+		t.Fatalf("WithActivityStreamsLock: %v", err)
+	}
+	if insideLimit != "0" {
+		t.Fatalf("timescaledb.max_tuples_decompressed_per_dml_transaction inside tx = %q, want \"0\"", insideLimit)
+	}
+}
+
+// TestCopyStreams_ConsolidatesLosslessAndPreservesConflicts verifies that
+// copyStreams normalizes exact duplicates and complementary NULL/non-NULL
+// splits while leaving genuine non-nil timestamp conflicts untouched.
+func TestCopyStreams_ConsolidatesLosslessAndPreservesConflicts(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 18, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+
+	lat, lng := rewriteTestLat, rewriteTestLng
+	hr1, hr2 := int16(140), int16(165)
+	pw := int16(250)
+
+	in := []model.StreamPoint{
+		// t+0s: lossless complementary split (GPS + HR) + exact dup of HR
+		{Time: start, Lat: &lat, Lng: &lng},
+		{Time: start, HeartRate: &hr1},
+		{Time: start, HeartRate: &hr1},
+		// t+1s: genuine non-nil HR conflict -> MUST be preserved as 2 rows
+		{Time: start.Add(time.Second), HeartRate: &hr1, PowerW: &pw},
+		{Time: start.Add(time.Second), HeartRate: &hr2, PowerW: &pw},
+	}
+
+	if err := db.InsertStreams(ctx, activityID, in); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	got, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("stored rows = %d, want 3 (1 lossless merged + 2 conflicting)", len(got))
+	}
+	if got[0].Lat == nil || *got[0].Lat != lat || got[0].HeartRate == nil || *got[0].HeartRate != hr1 {
+		t.Fatalf("t+0s lossless merge unexpected: %+v", got[0])
+	}
+	hrs := []int16{*got[1].HeartRate, *got[2].HeartRate}
+	if !((hrs[0] == hr1 && hrs[1] == hr2) || (hrs[0] == hr2 && hrs[1] == hr1)) {
+		t.Fatalf("t+1s conflicting rows not preserved: got HR=%v, want {%d, %d}", hrs, hr1, hr2)
+	}
+}
+
+// TestDEMRewriteStreams_PreservesTimestampConflict confirms that a DEM
+// elevation rewrite via RewriteStreams on an activity containing two
+// conflicting HR rows at the same timestamp updates elevation while keeping
+// both conflicting rows intact (never silently discarding either row).
+func TestDEMRewriteStreams_PreservesTimestampConflict(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	const demElevation = 610.5
+	source := "lidar_conflict_" + uuid.NewString()[:8]
+	var rid int
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO dem.raster_tiles (source, resolution_m, rast)
+		VALUES ($1, 1, ST_AddBand(
+			ST_MakeEmptyRaster(20, 20, $2::float8, $3::float8, 0.001, -0.001, 0, 0, 4326),
+			'32BF'::text, $4::float8, NULL))
+		RETURNING rid`,
+		source, rewriteTestLng-0.005, rewriteTestLat+0.005, demElevation).Scan(&rid); err != nil {
+		t.Fatalf("insert synthetic raster tile: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM dem.raster_tiles WHERE rid = $1`, rid)
+	})
+
+	start := time.Date(2026, 4, 3, 19, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+
+	lat, lng := rewriteTestLat, rewriteTestLng
+	alt1, alt2 := demElevation-8, demElevation-8
+	hr1, hr2 := int16(135), int16(172)
+	in := []model.StreamPoint{
+		{Time: start, Lat: &lat, Lng: &lng, AltitudeM: &alt1, HeartRate: &hr1},
+		{Time: start, Lat: &lat, Lng: &lng, AltitudeM: &alt2, HeartRate: &hr2},
+	}
+	if err := db.InsertStreams(ctx, activityID, in); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	corrected, _, err := db.CorrectActivityElevationFromDEM(ctx, activityID)
+	if err != nil {
+		t.Fatalf("CorrectActivityElevationFromDEM: %v", err)
+	}
+	if corrected != 2 {
+		t.Fatalf("corrected = %d, want 2", corrected)
+	}
+
+	got, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("DEM rewrite collapsed conflicting rows: got %d rows, want 2", len(got))
+	}
+	for i, p := range got {
+		if p.AltitudeM == nil || *p.AltitudeM != demElevation {
+			t.Errorf("row %d altitude = %v, want %v", i, p.AltitudeM, demElevation)
+		}
+	}
+	hrs := []int16{*got[0].HeartRate, *got[1].HeartRate}
+	if !((hrs[0] == hr1 && hrs[1] == hr2) || (hrs[0] == hr2 && hrs[1] == hr1)) {
+		t.Fatalf("DEM rewrite lost HR conflict: got %v, want {%d, %d}", hrs, hr1, hr2)
+	}
+}
+
+// TestAcquireActivityPostProcessLock_SerializesAndAllowsInnerStreamLock
+// verifies the global lock ordering invariant: activity_postprocess:<id>
+// serializes concurrent callers while permitting the holder to acquire the
+// inner activity_streams:<id> lock cleanly.
+func TestAcquireActivityPostProcessLock_SerializesAndAllowsInnerStreamLock(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	activityID := uuid.NewString()
+	unlock1, err := db.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		t.Fatalf("AcquireActivityPostProcessLock #1: %v", err)
+	}
+
+	// Inner stream lock MUST succeed while holding the outer PostProcess lock.
+	if err := db.WithActivityStreamsLock(ctx, activityID, func(_ pgx.Tx) error {
+		return nil
+	}); err != nil {
+		unlock1()
+		t.Fatalf("inner WithActivityStreamsLock while holding PostProcess lock failed: %v", err)
+	}
+
+	acquired2 := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		unlock2, err := db.AcquireActivityPostProcessLock(ctx, activityID)
+		if err != nil {
+			errCh <- err
+			return
+		}
+		close(acquired2)
+		unlock2()
+		errCh <- nil
+	}()
+
+	select {
+	case <-acquired2:
+		unlock1()
+		t.Fatal("second caller acquired PostProcess lock while first still held it")
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// Calling unlock twice must be idempotent.
+	unlock1()
+	unlock1()
+
+	select {
+	case <-acquired2:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second caller did not acquire PostProcess lock after first unlocked")
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("second caller error: %v", err)
+	}
+}
+
+// TestWithActivityStreamsLock_NonReentrancy verifies that re-entering
+// WithActivityStreamsLock on the same activityID from inside the callback
+// blocks on the advisory lock (and fails cleanly when the inner context times
+// out), confirming why callers must never call pool-tx locking helpers inside
+// the callback.
+func TestWithActivityStreamsLock_NonReentrancy(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	activityID := uuid.NewString()
+	err := db.WithActivityStreamsLock(ctx, activityID, func(_ pgx.Tx) error {
+		innerCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+		defer cancel()
+		innerErr := db.WithActivityStreamsLock(innerCtx, activityID, func(_ pgx.Tx) error {
+			return nil
+		})
+		if innerErr == nil {
+			t.Fatal("re-entrant WithActivityStreamsLock unexpectedly succeeded")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("outer WithActivityStreamsLock: %v", err)
+	}
+}
+
+// TestBestEffortLock_ExplicitUnlockAcrossConnections verifies that releasing a
+// session-scoped best-effort advisory lock explicitly calls pg_advisory_unlock
+// so a subsequent TryAcquireBestEffortLock on a DIFFERENT pooled connection
+// succeeds instead of being permanently blocked by an unreleased session lock.
+func TestBestEffortLock_ExplicitUnlockAcrossConnections(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	userID := uuid.NewString()
+
+	unlock1, ok, err := db.TryAcquireBestEffortLock(ctx, userID)
+	if err != nil || !ok {
+		t.Fatalf("first TryAcquireBestEffortLock = (%v, %v), want (true, nil)", ok, err)
+	}
+	// While lock1 is held, a second concurrent acquisition must report false.
+	_, ok2, err := db.TryAcquireBestEffortLock(ctx, userID)
+	if err != nil || ok2 {
+		t.Fatalf("concurrent TryAcquireBestEffortLock while held = (%v, %v), want (false, nil)", ok2, err)
+	}
+	// Release lock1 and hold a busy connection so the pool hands out a different
+	// connection for the next acquisition.
+	unlock1()
+	unlock1() // idempotent
+
+	busyConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire busyConn: %v", err)
+	}
+	defer busyConn.Release()
+
+	unlock3, ok3, err := db.TryAcquireBestEffortLock(ctx, userID)
+	if err != nil || !ok3 {
+		t.Fatalf("post-unlock TryAcquireBestEffortLock = (%v, %v), want (true, nil)", ok3, err)
+	}
+	unlock3()
+}

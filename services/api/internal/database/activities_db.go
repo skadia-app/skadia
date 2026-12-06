@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -481,6 +482,39 @@ func copyStreams(ctx context.Context, q streamCopier, activityID string, streams
 		return nil
 	}
 
+	// Fast-path: when input is already strictly monotonic with zero duplicate
+	// timestamps, skip consolidation completely to avoid transient allocations
+	// on clean streams.
+	if !activityutil.IsStrictlyMonotonicUnique(streams) {
+		// Defensive lossless-only consolidation guard: normalize exact duplicates
+		// and complementary NULL/non-NULL splits, while NEVER silently resolving
+		// genuine non-nil timestamp conflicts (so DB-to-DB rewriters like DEM
+		// correction preserve conflicting rows untouched). When the input contains
+		// a backward clock jump, consolidate per monotonic run so samples separated
+		// by a device clock reset are never fused across runs.
+		var res activityutil.ConsolidateResult
+		if activityutil.HasNonMonotonicTimestamps(streams) {
+			res = activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictSkip)
+		} else {
+			res = activityutil.ConsolidateStreamsByTime(streams, activityutil.ConflictSkip)
+		}
+		if dropped := res.Report.ExactDuplicates + res.Report.LosslessMerged; dropped > 0 {
+			defaultStreamCopyMetrics().losslessConsolidatedTotal.Add(float64(dropped))
+			slog.Debug("copyStreams: consolidated lossless duplicate stream points",
+				"activity_id", activityID,
+				"exact_duplicates", res.Report.ExactDuplicates,
+				"lossless_merged", res.Report.LosslessMerged)
+		}
+		if res.Report.ConflictGroups > 0 {
+			defaultStreamCopyMetrics().conflictsPreservedTotal.Add(float64(res.Report.ConflictGroups))
+			slog.Warn("copyStreams: timestamp conflicts preserved",
+				"activity_id", activityID,
+				"conflict_groups", res.Report.ConflictGroups,
+				"conflict_rows", res.Report.ConflictRows)
+		}
+		streams = res.Points
+	}
+
 	columns := []string{
 		// Existing 15 columns (do not reorder)
 		"time", "activity_id",
@@ -612,6 +646,9 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 		return nil
 	}
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
+			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		}
 		_, err := tx.Exec(ctx, `
 			UPDATE activity_streams AS a
 			SET speed_ms = v.speed
@@ -1705,6 +1742,9 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 		return fmt.Errorf("delete activity: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+		return fmt.Errorf("delete activity: %w", err)
+	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
 	result, err := tx.Exec(ctx, `DELETE FROM activities WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
@@ -1780,6 +1820,9 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+		return 0, fmt.Errorf("delete activities: %w", err)
+	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
 
 	query := fmt.Sprintf(`DELETE FROM activities WHERE user_id = $1 AND id IN (%s)`,
@@ -2365,12 +2408,14 @@ func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, 
 	return count, nil
 }
 
-// DeleteStreams removes all stream points for an activity.
+// DeleteStreams removes all stream points for an activity under the activity's
+// stream lock with unlimited TimescaleDB DML decompression.
 func (db *DB) DeleteStreams(ctx context.Context, activityID string) error {
-	return deleteStreams(ctx, db.Pool, activityID)
+	return db.DeleteStreamsLocked(ctx, activityID)
 }
 
-// DeleteStreamsTx is DeleteStreams within a caller-managed transaction.
+// DeleteStreamsTx removes all stream points for an activity within a
+// caller-managed transaction holding the activity's stream lock.
 func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	return deleteStreams(ctx, tx, activityID)
 }
