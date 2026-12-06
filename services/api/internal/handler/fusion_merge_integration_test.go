@@ -4687,3 +4687,237 @@ func TestFusionMerge_SoftRejectedLiftCandidateCopyFailureIsNonFatal(t *testing.T
 		t.Errorf("audit log must be present after non-fatal lift copy failure; want 1, got %d", auditCount)
 	}
 }
+
+// TestRevertFusionSerializesWithPostProcessLock verifies both halves of the
+// post-process lock contract between RevertFusion and postCommitFusionCleanup:
+//  1. While activity_postprocess:<id> is held, RevertFusion waits BEFORE
+//     flipping memberships/sources or deleting rows, then succeeds once released.
+//  2. Running postCommitFusionCleanup after RevertFusion deleted the merged
+//     activity is a clean no-op with zero recreated child rows.
+func TestRevertFusionSerializesWithPostProcessLock(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+
+	userID := insertTestUser(t, pool)
+	srcID := insertMinimalActivity(t, db, userID)
+	mergedID := insertMinimalActivity(t, db, userID)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO activity_fusion_memberships (merged_id, source_id, field_key, user_id)
+		 VALUES ($1, $2, 'gps', $3)`,
+		mergedID, srcID, userID,
+	); err != nil {
+		t.Fatalf("insert fusion membership: %v", err)
+	}
+
+	unlock, err := db.AcquireActivityPostProcessLock(ctx, mergedID)
+	if err != nil {
+		t.Fatalf("AcquireActivityPostProcessLock: %v", err)
+	}
+
+	done := make(chan int, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		unlock()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	go func() {
+		defer close(finished)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+mergedID+"/revert-fusion", nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", mergedID)
+		req = req.WithContext(context.WithValue(
+			context.WithValue(req.Context(), chi.RouteCtxKey, rctx),
+			middleware.UserIDKey, userID,
+		))
+		rr := httptest.NewRecorder()
+		h.RevertFusion(rr, req)
+		done <- rr.Code
+	}()
+
+	select {
+	case code := <-done:
+		t.Fatalf("RevertFusion finished with status %d while postprocess lock was held", code)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// Both the merged activity and its fusion memberships must remain intact
+	// while activity_postprocess:<mergedID> is held (flipTx runs inside the lock).
+	var existsWhileLocked bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activities WHERE id = $1)`, mergedID).Scan(&existsWhileLocked); err != nil {
+		t.Fatalf("check merged exists while locked: %v", err)
+	}
+	if !existsWhileLocked {
+		t.Fatal("merged activity was deleted while postprocess lock was still held")
+	}
+	var membershipsWhileLocked int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM activity_fusion_memberships WHERE merged_id = $1`, mergedID).Scan(&membershipsWhileLocked); err != nil {
+		t.Fatalf("count memberships while locked: %v", err)
+	}
+	if membershipsWhileLocked != 1 {
+		t.Fatalf("memberships count while locked = %d, want 1 (flipTx must not commit before lock)", membershipsWhileLocked)
+	}
+
+	unlock()
+
+	select {
+	case code := <-done:
+		if code != http.StatusNoContent {
+			t.Fatalf("RevertFusion status = %d, want 204", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RevertFusion did not complete after releasing postprocess lock")
+	}
+
+	var existsAfter bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activities WHERE id = $1)`, mergedID).Scan(&existsAfter); err != nil {
+		t.Fatalf("check merged exists after revert: %v", err)
+	}
+	if existsAfter {
+		t.Fatal("merged activity still exists after RevertFusion")
+	}
+
+	// Late postCommitFusionCleanup after deletion must be a clean no-op with
+	// zero recreated child rows.
+	h.postCommitFusionCleanup(ctx, fusionFinalizeParams{
+		merged:       &model.Activity{ID: mergedID, HasGPS: true},
+		userID:       userID,
+		allSourceIDs: []string{srcID},
+	})
+	for _, table := range []string{"activity_tracks", "heatmap_lines", "heatmap_points", "activity_enrichments"} {
+		var count int
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM `+table+` WHERE activity_id = $1`, mergedID).Scan(&count); err != nil {
+			t.Fatalf("count %s after late cleanup: %v", table, err)
+		}
+		if count != 0 {
+			t.Fatalf("%s has %d rows after late cleanup of deleted activity, want 0", table, count)
+		}
+	}
+}
+
+// TestDeleteActivitySerializesWithPostProcessLock verifies that DELETE
+// /api/v1/activities/{id} waits for an in-flight activity_postprocess:<id>
+// lock holder before removing files and deleting the row.
+func TestDeleteActivitySerializesWithPostProcessLock(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+
+	userID := insertTestUser(t, pool)
+	actID := insertMinimalActivity(t, db, userID)
+
+	unlock, err := db.AcquireActivityPostProcessLock(ctx, actID)
+	if err != nil {
+		t.Fatalf("AcquireActivityPostProcessLock: %v", err)
+	}
+
+	done := make(chan int, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		unlock()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	go func() {
+		defer close(finished)
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/activities/"+actID, nil)
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", actID)
+		req = req.WithContext(context.WithValue(
+			context.WithValue(req.Context(), chi.RouteCtxKey, rctx),
+			middleware.UserIDKey, userID,
+		))
+		rr := httptest.NewRecorder()
+		h.DeleteActivity(rr, req)
+		done <- rr.Code
+	}()
+
+	select {
+	case code := <-done:
+		t.Fatalf("DeleteActivity finished with status %d while postprocess lock was held", code)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	unlock()
+
+	select {
+	case code := <-done:
+		if code != http.StatusNoContent {
+			t.Fatalf("DeleteActivity status = %d, want 204", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("DeleteActivity did not complete after releasing postprocess lock")
+	}
+
+	var existsAfter bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activities WHERE id = $1)`, actID).Scan(&existsAfter); err != nil {
+		t.Fatalf("check activity exists after delete: %v", err)
+	}
+	if existsAfter {
+		t.Fatal("activity still exists after DeleteActivity")
+	}
+}
+
+// TestDeleteActivitySourcesDeleteLocksAllBeforeMutating verifies that
+// DELETE /api/v1/activities/{id}?sources=delete acquires locks for parent and
+// all children before mutating anything, so a cancelled/timed-out lock wait on
+// one child leaves both parent and sibling children intact (no partial delete).
+func TestDeleteActivitySourcesDeleteLocksAllBeforeMutating(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+
+	userID := insertTestUser(t, pool)
+	parentID := insertMinimalActivity(t, db, userID)
+	child1 := insertMinimalActivity(t, db, userID)
+	child2 := insertMinimalActivity(t, db, userID)
+	if _, err := pool.Exec(ctx,
+		`UPDATE activities SET parent_id = $1 WHERE id = ANY($2::uuid[])`,
+		parentID, []string{child1, child2},
+	); err != nil {
+		t.Fatalf("link children to parent: %v", err)
+	}
+
+	unlockChild2, err := db.AcquireActivityPostProcessLock(ctx, child2)
+	if err != nil {
+		t.Fatalf("AcquireActivityPostProcessLock(child2): %v", err)
+	}
+	defer unlockChild2()
+
+	reqCtx, cancel := context.WithTimeout(ctx, 120*time.Millisecond)
+	defer cancel()
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/activities/"+parentID+"?sources=delete", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", parentID)
+	req = req.WithContext(context.WithValue(
+		context.WithValue(reqCtx, chi.RouteCtxKey, rctx),
+		middleware.UserIDKey, userID,
+	))
+	rr := httptest.NewRecorder()
+	h.DeleteActivity(rr, req)
+
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("DeleteActivity(?sources=delete) with locked child = %d, want 500", rr.Code)
+	}
+
+	// All three activities must still exist (no partial delete of parent or child1).
+	for name, actID := range map[string]string{"parent": parentID, "child1": child1, "child2": child2} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM activities WHERE id = $1)`, actID).Scan(&exists); err != nil {
+			t.Fatalf("check %s exists: %v", name, err)
+		}
+		if !exists {
+			t.Fatalf("%s (%s) was partially deleted despite failed child lock", name, actID)
+		}
+	}
+}

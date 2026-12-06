@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -599,260 +600,293 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	return warnings, nil
 }
 
-// postCommitFusionCleanup runs the shared post-commit steps:
-// FIT-level merge (if requested), sidecar .meta write, fusion candidate cache invalidation,
-// and best-effort computation for the newly created merged activity.
+// postCommitFusionCleanup runs the shared post-commit steps for a newly merged
+// activity: track/heatmap rebuild, FIT-level merge (if requested), sidecar
+// .meta write, recording-group flag refresh, fusion candidate cache cleanup,
+// best efforts, segment efforts, and re-enrichment.
+//
+// Per-activity steps run in bounded phases under AcquireActivityPostProcessLock
+// for p.merged.ID so RevertFusion or DeleteActivity can preempt between phases
+// without waiting for the entire enrichment pipeline. Cross-activity steps
+// (recording-group refresh and source candidate cleanup) always run once
+// outside p.merged.ID's lock, even when the merged activity was already deleted.
 func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeParams) {
-	// Rebuild track + heatmap AFTER commit — only now can db.Pool see the new
-	// merged activity and its streams. EnsureActivityTrack is used because
-	// RebuildActivityTrack only UPDATEs an existing row (which doesn't exist yet).
-	// Load merged activity fresh so has_gps/exclude_from_heatmap reflect the post-commit
-	// state. freshMerged is reused by the sidecar block below.
-	freshMerged, freshErr := h.DB.GetActivity(ctx, p.merged.ID)
-	if freshErr != nil || freshMerged == nil {
-		slog.Warn("fusion-merge: reload merged activity failed, skipping track rebuild",
-			"id", p.merged.ID, "error", freshErr)
-	} else if freshMerged.HasGPS {
-		if err := h.DB.EnsureActivityTrack(ctx, p.merged.ID); err != nil {
-			slog.Warn("fusion-merge: ensure track failed", "error", err)
-		}
-		if !freshMerged.ExcludeFromHeatmap {
-			if err := h.DB.RebuildHeatmapData(ctx, p.merged.ID); err != nil {
-				slog.Warn("fusion-merge: rebuild heatmap failed", "error", err)
-			}
-		}
-		h.DB.InvalidateTerraIncognitaCache(ctx, p.userID)
-	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
 
-	// Group flags changed by the merge: refresh gear totals, gear usage rules
-	// and heatmap rows of the activities whose is_group_secondary flipped.
-	if err := h.DB.RefreshRecordingGroupFlagChanges(ctx, p.groupFlagsBefore); err != nil {
-		slog.Warn("fusion-merge: refresh group gear and heatmap failed", "merged_id", p.merged.ID, "error", err)
-	}
-
-	// FIT-level merge (non-DB, after commit, non-fatal).
-	if p.fitLevel && p.fitLevelTargetID != "" {
-		mergedForTags := freshMerged
-		if mergedForTags == nil {
-			mergedForTags = p.merged
-		}
-		if err := h.fitLevelMerge(ctx, p.userID, p.fitLevelTargetID, p.merged.ID, p.fitLevelSourceIDs, p.fieldMap, p.activities, mergedForTags); err != nil {
-			slog.Error("fusion-merge: FIT-level merge failed", "target", p.merged.ID, "error", err)
-		} else {
-			slog.Info("fusion-merge: FIT-level merge completed", "target", p.merged.ID)
-			// fitLevelMerge writes a new file_hash + file_id to the activities row.
-			// Reload freshMerged so the sidecar block below uses the updated file_id —
-			// without this, sidecar.WriteMetaCompanionFor would receive the stale/nil
-			// file_id that was set before the FIT-level merge ran.
-			if reloaded, reloadErr := h.DB.GetActivity(ctx, p.merged.ID); reloadErr == nil && reloaded != nil {
-				freshMerged = reloaded
-			} else {
-				slog.Warn("fusion-merge: reload merged activity after fitLevelMerge failed, sidecar may use stale file_id",
-					"id", p.merged.ID, "error", reloadErr)
+	var crossOnce sync.Once
+	runCrossActivityCleanup := func() {
+		crossOnce.Do(func() {
+			crossCtx, crossCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer crossCancel()
+			if err := h.DB.RefreshRecordingGroupFlagChanges(crossCtx, p.groupFlagsBefore); err != nil {
+				slog.Warn("fusion-merge: refresh group gear and heatmap failed", "merged_id", p.merged.ID, "error", err)
 			}
-		}
-	}
-
-	// Write .meta companion for merged activity (ShadowFS).
-	// Uses GenerateMetaFusion to embed fusion lineage into the sidecar so that
-	// GDPR export/import can reconstruct memberships from the .meta file alone.
-	// freshMerged is reloaded above when fitLevelMerge ran, so file_id is current.
-	{
-		if mergedAct := freshMerged; mergedAct != nil {
-			memberships, _ := h.DB.GetFusionMembershipsForMerged(ctx, p.merged.ID)
-			// Batch-load titles for all source IDs in one query.
-			// Guard: skip the DB call if there are no memberships (avoids a no-op roundtrip).
-			sourceIDs := make([]string, len(memberships))
-			for i, m := range memberships {
-				sourceIDs[i] = m.SourceID
-			}
-			var titles map[string]string
-			if len(sourceIDs) > 0 {
-				var titlesErr error
-				titles, titlesErr = h.DB.GetActivityTitles(ctx, sourceIDs)
-				if titlesErr != nil {
-					// GetActivityTitles returns nil map on error (no partial results).
-					// Fall back to empty titles so the sidecar is still written.
-					slog.Warn("post-commit: batch titles failed — sidecar will omit titles",
-						"action", "sidecar_titles_partial",
-						"merged_id", p.merged.ID,
-						"error", titlesErr)
-					titles = map[string]string{}
+			for _, id := range p.allSourceIDs {
+				if err := h.DB.DeleteFusionCandidatesForActivity(crossCtx, id); err != nil {
+					slog.Warn("fusion-merge: delete cached candidates failed", "id", id, "error", err)
 				}
+			}
+		})
+	}
+	defer runCrossActivityCleanup()
+
+	// Phase 1: track, heatmap, FIT-level merge, and .meta sidecar.
+	proceed := func() bool {
+		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(cleanupCtx, p.merged.ID)
+		if lockErr != nil {
+			if cleanupCtx.Err() == nil {
+				slog.Warn("fusion-merge: acquire postprocess lock failed, skipping post-commit cleanup",
+					"id", p.merged.ID, "error", lockErr)
+			}
+			return false
+		}
+		defer unlockPostProcess()
+
+		freshMerged, freshErr := h.DB.GetActivity(cleanupCtx, p.merged.ID)
+		if freshErr != nil {
+			if cleanupCtx.Err() == nil {
+				slog.Warn("fusion-merge: reload merged activity failed, skipping post-commit cleanup",
+					"id", p.merged.ID, "error", freshErr)
+			}
+			return false
+		}
+		if freshMerged == nil {
+			slog.Debug("fusion-merge: post-commit cleanup skipped, merged activity already deleted",
+				"id", p.merged.ID)
+			return false
+		}
+
+		// Rebuild track + heatmap AFTER commit — only now can db.Pool see the new
+		// merged activity and its streams. EnsureActivityTrack is used because
+		// RebuildActivityTrack only UPDATEs an existing row (which doesn't exist yet).
+		if freshMerged.HasGPS {
+			if err := h.DB.EnsureActivityTrack(cleanupCtx, p.merged.ID); err != nil {
+				if cleanupCtx.Err() == nil {
+					slog.Warn("fusion-merge: ensure track failed", "error", err)
+				}
+			}
+			if cleanupCtx.Err() != nil {
+				return false
+			}
+			if !freshMerged.ExcludeFromHeatmap {
+				if err := h.DB.RebuildHeatmapData(cleanupCtx, p.merged.ID); err != nil {
+					if cleanupCtx.Err() == nil {
+						slog.Warn("fusion-merge: rebuild heatmap failed", "error", err)
+					}
+				}
+			}
+			if cleanupCtx.Err() != nil {
+				return false
+			}
+			h.DB.InvalidateTerraIncognitaCache(cleanupCtx, p.userID)
+		}
+
+		// FIT-level merge (non-DB, after commit, non-fatal).
+		if p.fitLevel && p.fitLevelTargetID != "" {
+			if err := h.fitLevelMerge(cleanupCtx, p.userID, p.fitLevelTargetID, p.merged.ID, p.fitLevelSourceIDs, p.fieldMap, p.activities, freshMerged); err != nil {
+				slog.Error("fusion-merge: FIT-level merge failed", "target", p.merged.ID, "error", err)
 			} else {
+				slog.Info("fusion-merge: FIT-level merge completed", "target", p.merged.ID)
+				if reloaded, reloadErr := h.DB.GetActivity(cleanupCtx, p.merged.ID); reloadErr == nil && reloaded != nil {
+					freshMerged = reloaded
+				} else {
+					slog.Warn("fusion-merge: reload merged activity after fitLevelMerge failed, sidecar may use stale file_id",
+						"id", p.merged.ID, "error", reloadErr)
+				}
+			}
+		}
+
+		// Write .meta companion for merged activity (ShadowFS).
+		memberships, _ := h.DB.GetFusionMembershipsForMerged(cleanupCtx, p.merged.ID)
+		sourceIDs := make([]string, len(memberships))
+		for i, m := range memberships {
+			sourceIDs[i] = m.SourceID
+		}
+		var titles map[string]string
+		if len(sourceIDs) > 0 {
+			var titlesErr error
+			titles, titlesErr = h.DB.GetActivityTitles(cleanupCtx, sourceIDs)
+			if titlesErr != nil {
+				slog.Warn("post-commit: batch titles failed — sidecar will omit titles",
+					"action", "sidecar_titles_partial",
+					"merged_id", p.merged.ID,
+					"error", titlesErr)
 				titles = map[string]string{}
 			}
-			snapshots := make([]sidecar.FusionMemberSnapshot, len(memberships))
-			for i, m := range memberships {
-				snapshots[i] = sidecar.FusionMemberSnapshot{
-					SourceID:    m.SourceID,
-					SourceTitle: titles[m.SourceID], // "" if missing — not fatal
-					FieldKey:    m.FieldKey,
+		} else {
+			titles = map[string]string{}
+		}
+		snapshots := make([]sidecar.FusionMemberSnapshot, len(memberships))
+		for i, m := range memberships {
+			snapshots[i] = sidecar.FusionMemberSnapshot{
+				SourceID:    m.SourceID,
+				SourceTitle: titles[m.SourceID],
+				FieldKey:    m.FieldKey,
+			}
+		}
+		editData, _ := h.DB.GetLatestEditData(cleanupCtx, p.merged.ID, "fusion_merge")
+		meta := sidecar.GenerateMetaFusion(p.merged.ID, freshMerged, snapshots, editData)
+		sidecar.WriteMetaCompanionFor(cleanupCtx, h.ShadowFS, h.DB, p.userID, p.merged.ID, freshMerged.FileID, meta)
+		return true
+	}()
+
+	// Run cross-activity repairs promptly after Phase 1 (outside mergedID's lock)
+	// before slower best-effort, segment, and enrichment steps.
+	runCrossActivityCleanup()
+	if !proceed || cleanupCtx.Err() != nil {
+		return
+	}
+
+	// Phase 2a: best efforts and segment efforts under a fresh lock window.
+	proceed = func() bool {
+		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(cleanupCtx, p.merged.ID)
+		if lockErr != nil {
+			if cleanupCtx.Err() == nil {
+				slog.Warn("fusion-merge: acquire postprocess lock for efforts failed", "id", p.merged.ID, "error", lockErr)
+			}
+			return false
+		}
+		defer unlockPostProcess()
+
+		act, err := h.DB.GetActivity(cleanupCtx, p.merged.ID)
+		if err != nil {
+			slog.Warn("fusion-merge: reload merged activity for efforts failed", "id", p.merged.ID, "error", err)
+			return false
+		}
+		if act == nil {
+			return false
+		}
+
+		if h.BestEfforts != nil {
+			info, err := h.DB.GetBestEffortActivityInfo(cleanupCtx, p.merged.ID)
+			if err != nil {
+				slog.Warn("fusion-merge: get best effort info failed", "id", p.merged.ID, "error", err)
+			} else if info != nil {
+				stream, err := h.DB.GetStreamPoints(cleanupCtx, p.merged.ID)
+				if err != nil {
+					slog.Warn("fusion-merge: get stream points for best efforts failed", "id", p.merged.ID, "error", err)
+				} else if _, err := h.BestEfforts.ComputeForActivity(cleanupCtx, *info, stream); err != nil {
+					slog.Warn("fusion-merge: compute best efforts failed", "id", p.merged.ID, "error", err)
 				}
 			}
-			editData, _ := h.DB.GetLatestEditData(ctx, p.merged.ID, "fusion_merge")
-			meta := sidecar.GenerateMetaFusion(p.merged.ID, mergedAct, snapshots, editData)
-			sidecar.WriteMetaCompanionFor(ctx, h.ShadowFS, h.DB, p.userID, p.merged.ID, mergedAct.FileID, meta)
 		}
-	}
 
-	// Remove cached fusion candidates for all source activities.
-	for _, id := range p.allSourceIDs {
-		if err := h.DB.DeleteFusionCandidatesForActivity(ctx, id); err != nil {
-			slog.Warn("fusion-merge: delete cached candidates failed", "id", id, "error", err)
+		if err := h.RecomputeEffortsForActivity(cleanupCtx, p.merged.ID, p.userID); err != nil {
+			slog.Warn("fusion-merge: segment effort recompute failed",
+				"activity_id", p.merged.ID, "err", err)
 		}
+		return true
+	}()
+	if !proceed || cleanupCtx.Err() != nil {
+		return
 	}
 
-	// Compute best efforts for the newly merged activity (background, non-fatal).
-	if h.BestEfforts != nil {
-		mergedID := p.merged.ID
-		svc := h.BestEfforts
-		shutdown.Go("best-efforts-fusion-merge:"+mergedID, func(ctx context.Context) {
-			info, err := h.DB.GetBestEffortActivityInfo(ctx, mergedID)
-			if err != nil || info == nil {
-				slog.Warn("fusion-merge: get best effort info failed", "id", mergedID, "error", err)
-				return
+	// Phase 2b: Stage-1 + geo + stream + track-analysis enrichment (non-fatal).
+	// RunStage1 with skipGeo=false runs scalar enrichment, geo enrichment (for
+	// GPS activities), stream enrichment, track analysis, and publishes the
+	// Stage-2 event once.
+	func() {
+		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(cleanupCtx, p.merged.ID)
+		if lockErr != nil {
+			if cleanupCtx.Err() == nil {
+				slog.Warn("fusion-merge: acquire postprocess lock for re-enrich failed", "id", p.merged.ID, "error", lockErr)
 			}
-			stream, err := h.DB.GetStreamPoints(ctx, mergedID)
-			if err != nil {
-				slog.Warn("fusion-merge: get stream points for best efforts failed", "id", mergedID, "error", err)
-				return
-			}
-			if _, err := svc.ComputeForActivity(ctx, *info, stream); err != nil {
-				slog.Warn("fusion-merge: compute best efforts failed", "id", mergedID, "error", err)
-			}
-		})
-	}
+			return
+		}
+		defer unlockPostProcess()
 
-	// Recompute segment efforts for all segments whose track overlaps the new
-	// activity's bbox. Non-fatal: a full-segment failure is logged as a warning;
-	// the user can trigger a manual recompute from the segment detail page.
-	// Runs in background so it does not block the HTTP response.
-	{
-		mergedID := p.merged.ID
-		userID := p.userID
-		shutdown.Go("segment-efforts-fusion-merge:"+mergedID, func(ctx context.Context) {
-			if err := h.RecomputeEffortsForActivity(ctx, mergedID, userID); err != nil {
-				slog.Warn("fusion-merge: segment effort recompute failed",
-					"activity_id", mergedID, "err", err)
-			}
-		})
-	}
+		act, err := h.DB.GetActivity(cleanupCtx, p.merged.ID)
+		if err != nil {
+			slog.Warn("fusion-merge: re-enrich: reload merged activity failed", "id", p.merged.ID, "error", err)
+			return
+		}
+		if act == nil {
+			return
+		}
 
-	// Re-Enrichment der merged activity (async, non-fatal).
-	// RunStage1 berechnet time_of_day, timezone, sunrise/sunset, intensity etc.
-	// RunGeoAndPublishStage2 enrichiert Gipfel, Orte, Oberflächen, löst Stage-2-Event aus.
-	// GraphReader: h.GraphManager.Reader() wenn verfügbar, sonst nil (surface detection
-	// wird dann übersprungen; alle PostGIS-basierten Geo-Module laufen normal).
-	{
-		mergedID := p.merged.ID
-		userID := p.userID
-		db := h.DB
-		events := h.Stage2ReadyPublisher
+		tag, claimErr := h.DB.Pool.Exec(cleanupCtx,
+			`UPDATE activities SET enrichment_status = 'running'
+			 WHERE id = $1 AND enrichment_status = 'pending'`, p.merged.ID)
+		if claimErr != nil {
+			slog.Warn("fusion-merge: re-enrich: claim enrichment_status failed", "id", p.merged.ID, "error", claimErr)
+			return
+		}
+		if tag.RowsAffected() == 0 {
+			return
+		}
+
 		var gr routing.GraphReader
 		if h.GraphManager != nil {
 			gr = h.GraphManager.Reader()
 		}
-		shutdown.Go("re-enrich-fusion-merge:"+mergedID, func(ctx context.Context) {
-			// Lade die merged Activity frisch innerhalb des goroutine-Kontexts, damit
-			// alle Felder (has_gps, location_lat/lng, started_at, ended_at, etc.) den
-			// endgültigen Post-Commit-Zustand widerspiegeln.
-			act, err := db.GetActivity(ctx, mergedID)
-			if err != nil || act == nil {
-				slog.Warn("fusion-merge: re-enrich: reload merged activity failed", "id", mergedID, "error", err)
-				return
-			}
-			// enrichment_status race guard: atomisch auf 'running' setzen.
-			// Wenn ein paralleler Scheduler die Activity bereits gegriffen hat,
-			// überspringen wir — Doppel-Enrichment würde Inkonsistenzen erzeugen.
-			tag, claimErr := db.Pool.Exec(ctx,
-				`UPDATE activities SET enrichment_status = 'running'
-				 WHERE id = $1 AND enrichment_status = 'pending'`, mergedID)
-			if claimErr != nil {
-				slog.Warn("fusion-merge: re-enrich: claim enrichment_status failed", "id", mergedID, "error", claimErr)
-				return
-			}
-			if tag.RowsAffected() == 0 {
-				// Scheduler hat die Activity bereits gegriffen — kein Doppel-Enrichment.
-				return
-			}
-			// Build ActivityData aus den geladenen Activity-Feldern.
-			// Diese Felder werden von RunStage1 für Intensität, TSS, TRIMP, Timezone,
-			// Weather, Sunrise/Sunset, AutoTitle etc. benötigt.
-			data := &model.ActivityData{
-				SportType:  act.SportType,
-				SubType:    derefString(act.SubType),
-				StartedAt:  act.StartedAt,
-				IsElectric: act.IsElectric,
-				IsVirtual:  act.IsVirtual,
-				IsIndoor:   act.IsIndoor,
-				HasGPS:     act.HasGPS,
-			}
-			if act.EndedAt != nil {
-				data.EndedAt = *act.EndedAt
-			}
-			if act.ElapsedTimeS != nil {
-				data.ElapsedTimeS = *act.ElapsedTimeS
-			}
-			if act.MovingTimeS != nil {
-				data.MovingTimeS = *act.MovingTimeS
-			}
-			if act.DistanceM != nil {
-				data.DistanceM = *act.DistanceM
-			}
-			if act.ElevationGainM != nil {
-				data.ElevationGainM = *act.ElevationGainM
-			}
-			if act.ElevationLossM != nil {
-				data.ElevationLossM = *act.ElevationLossM
-			}
-			if act.AvgSpeedMS != nil {
-				data.AvgSpeedMS = *act.AvgSpeedMS
-			}
-			if act.MaxSpeedMS != nil {
-				data.MaxSpeedMS = *act.MaxSpeedMS
-			}
-			if act.AvgHeartRate != nil {
-				data.AvgHeartRate = *act.AvgHeartRate
-			}
-			if act.MaxHeartRate != nil {
-				data.MaxHeartRate = *act.MaxHeartRate
-			}
-			if act.AvgPowerW != nil {
-				data.AvgPowerW = *act.AvgPowerW
-			}
-			if act.MaxPowerW != nil {
-				data.MaxPowerW = *act.MaxPowerW
-			}
-			if act.NormalizedPowerW != nil {
-				data.NormalizedPowerW = *act.NormalizedPowerW
-			}
-			// GPS start/end coordinates — StartLat/Lng from track, fallback to location_lat/lng.
-			if act.StartLat != nil {
-				data.StartLat = *act.StartLat
-			} else if act.LocationLat != nil {
-				data.StartLat = *act.LocationLat
-			}
-			if act.StartLon != nil {
-				data.StartLng = *act.StartLon
-			} else if act.LocationLng != nil {
-				data.StartLng = *act.LocationLng
-			}
-			if act.EndLat != nil {
-				data.EndLat = *act.EndLat
-			}
-			if act.EndLon != nil {
-				data.EndLng = *act.EndLon
-			}
-			if act.SubType != nil {
-				data.SubType = *act.SubType
-			}
-			enrichment.RunStage1(ctx, db, userID, mergedID, data, events,
-				true /* asyncWeather */, false /* skipStreamEnrichment */, gr, false /* skipGeo */, h.Stage1Deps)
-			enrichment.RunGeoAndPublishStage2(ctx, db, userID, mergedID,
-				act.HasGPS, act.SportType, act.IsVirtual, events, gr)
-		})
-	}
+		data := &model.ActivityData{
+			SportType:  act.SportType,
+			SubType:    derefString(act.SubType),
+			StartedAt:  act.StartedAt,
+			IsElectric: act.IsElectric,
+			IsVirtual:  act.IsVirtual,
+			IsIndoor:   act.IsIndoor,
+			HasGPS:     act.HasGPS,
+		}
+		if act.EndedAt != nil {
+			data.EndedAt = *act.EndedAt
+		}
+		if act.ElapsedTimeS != nil {
+			data.ElapsedTimeS = *act.ElapsedTimeS
+		}
+		if act.MovingTimeS != nil {
+			data.MovingTimeS = *act.MovingTimeS
+		}
+		if act.DistanceM != nil {
+			data.DistanceM = *act.DistanceM
+		}
+		if act.ElevationGainM != nil {
+			data.ElevationGainM = *act.ElevationGainM
+		}
+		if act.ElevationLossM != nil {
+			data.ElevationLossM = *act.ElevationLossM
+		}
+		if act.AvgSpeedMS != nil {
+			data.AvgSpeedMS = *act.AvgSpeedMS
+		}
+		if act.MaxSpeedMS != nil {
+			data.MaxSpeedMS = *act.MaxSpeedMS
+		}
+		if act.AvgHeartRate != nil {
+			data.AvgHeartRate = *act.AvgHeartRate
+		}
+		if act.MaxHeartRate != nil {
+			data.MaxHeartRate = *act.MaxHeartRate
+		}
+		if act.AvgPowerW != nil {
+			data.AvgPowerW = *act.AvgPowerW
+		}
+		if act.MaxPowerW != nil {
+			data.MaxPowerW = *act.MaxPowerW
+		}
+		if act.NormalizedPowerW != nil {
+			data.NormalizedPowerW = *act.NormalizedPowerW
+		}
+		if act.StartLat != nil {
+			data.StartLat = *act.StartLat
+		} else if act.LocationLat != nil {
+			data.StartLat = *act.LocationLat
+		}
+		if act.StartLon != nil {
+			data.StartLng = *act.StartLon
+		} else if act.LocationLng != nil {
+			data.StartLng = *act.LocationLng
+		}
+		if act.EndLat != nil {
+			data.EndLat = *act.EndLat
+		}
+		if act.EndLon != nil {
+			data.EndLng = *act.EndLon
+		}
+		enrichment.RunStage1(cleanupCtx, h.DB, p.userID, p.merged.ID, data, h.Stage2ReadyPublisher,
+			true /* asyncWeather */, false /* skipStreamEnrichment */, gr, false /* skipGeo */, h.Stage1Deps)
+	}()
 }
 
 // fusionMergeStreamColumn kopiert eine einzelne Stream-Spalte von sourceID → tempName.
@@ -2604,6 +2638,22 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Best-effort cancel any same-pod postCommitFusionCleanup before acquiring
+	// the outer per-activity postprocess lock so we don't wait for remaining
+	// enrichment phases. Acquiring activity_postprocess:<id> BEFORE flipTx
+	// ensures no DB state is mutated if waiting is cancelled or times out,
+	// prevents flipTx from racing with DeleteActivity or postCommitFusionCleanup,
+	// and preserves the acyclic lock order activity_postprocess -> fusion:<user>
+	// (non-blocking try-xact) -> activity_streams.
+	shutdown.Cancel("post-commit-fusion-cleanup:" + id)
+	unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, id)
+	if lockErr != nil {
+		slog.Error("revert-fusion: acquire postprocess lock failed", "id", id, "error", lockErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock fusion result", r.URL.Path)
+		return
+	}
+	defer unlockPostProcess()
+
 	// ── Atomic state-flip: parent_id + memberships ────────────────────────────
 	// Advisory lock MUST be acquired BEFORE re-reading memberships to eliminate the
 	// race between concurrent RevertFusion calls for the same user:
@@ -2760,50 +2810,80 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Use a fresh bounded non-cancellable context after flipTx has committed so
+	// a client disconnect cannot orphan the merged activity row, and lock wait
+	// time never consumes the file/stream/row deletion budget.
+	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer deleteCancel()
+
 	// Clean up ShadowFS files before deleting the fusion result.
-	h.cleanupActivityFiles(ctx, userID, id)
+	h.cleanupActivityFiles(deleteCtx, userID, id)
 
 	// Delete streams explicitly under the activity's stream lock before deleting
 	// the activity row (reliable on compressed TimescaleDB chunks). Non-fatal:
 	// activity deletion is still attempted on error.
-	if err := h.DB.DeleteStreamsLocked(ctx, id); err != nil {
+	if err := h.DB.DeleteStreamsLocked(deleteCtx, id); err != nil {
 		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
 	}
 
-	// Fusion-Ergebnis löschen.
-	if err := h.DB.DeleteActivity(ctx, userID, id); err != nil {
+	// Delete the merged activity row. Treat ErrActivityNotFound as idempotent
+	// success in case an out-of-band deletion removed the row already.
+	if err := h.DB.DeleteActivity(deleteCtx, userID, id); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
 		slog.Error("revert-fusion: delete result failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete fusion result", r.URL.Path)
 		return
 	}
+	unlockPostProcess()
 
-	// Remove cached fusion candidate entries for the deleted fusion result
-	if err := h.DB.DeleteFusionCandidatesForActivity(ctx, id); err != nil {
+	// Remove cached fusion candidate entries and invalidate heatmap coverage
+	// cache using a fresh short budget independent of deletion duration.
+	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cacheCancel()
+	if err := h.DB.DeleteFusionCandidatesForActivity(cacheCtx, id); err != nil {
 		slog.Warn("revert-fusion: delete cached candidates failed", "id", id, "error", err)
 	}
-	h.DB.InvalidateTerraIncognitaCache(ctx, userID)
+	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 
-	// Recompute best efforts for each restored source activity (background, non-fatal).
-	if h.BestEfforts != nil {
-		for _, sid := range sourceIDs {
-			actID := sid
-			svc := h.BestEfforts
-			shutdown.Go("best-efforts-fusion-restore:"+actID, func(ctx context.Context) {
-				info, err := h.DB.GetBestEffortActivityInfo(ctx, actID)
-				if err != nil || info == nil {
-					slog.Warn("revert-fusion: get best effort info failed", "id", actID, "error", err)
+	// Recompute best efforts for restored source activities sequentially in a
+	// single background job so sibling sources for the same user do not collide
+	// on the non-blocking per-user TryAcquireBestEffortLock.
+	if h.BestEfforts != nil && len(sourceIDs) > 0 {
+		restoreIDs := append([]string(nil), sourceIDs...)
+		svc := h.BestEfforts
+		shutdown.Go("best-efforts-fusion-restore:"+id, func(bgCtx context.Context) {
+			jobCtx, jobCancel := context.WithTimeout(bgCtx, 2*time.Minute)
+			defer jobCancel()
+			for _, actID := range restoreIDs {
+				if jobCtx.Err() != nil {
 					return
 				}
-				stream, err := h.DB.GetStreamPoints(ctx, actID)
-				if err != nil {
-					slog.Warn("revert-fusion: get stream points failed", "id", actID, "error", err)
-					return
-				}
-				if _, err := svc.ComputeForActivity(ctx, *info, stream); err != nil {
-					slog.Warn("revert-fusion: compute best efforts failed", "id", actID, "error", err)
-				}
-			})
-		}
+				func(targetID string) {
+					unlockRestore, err := h.DB.AcquireActivityPostProcessLock(jobCtx, targetID)
+					if err != nil {
+						slog.Warn("revert-fusion: acquire postprocess lock for best efforts failed", "id", targetID, "error", err)
+						return
+					}
+					defer unlockRestore()
+
+					info, err := h.DB.GetBestEffortActivityInfo(jobCtx, targetID)
+					if err != nil {
+						slog.Warn("revert-fusion: get best effort info failed", "id", targetID, "error", err)
+						return
+					}
+					if info == nil {
+						return
+					}
+					stream, err := h.DB.GetStreamPoints(jobCtx, targetID)
+					if err != nil {
+						slog.Warn("revert-fusion: get stream points failed", "id", targetID, "error", err)
+						return
+					}
+					if _, err := svc.ComputeForActivity(jobCtx, *info, stream); err != nil {
+						slog.Warn("revert-fusion: compute best efforts failed", "id", targetID, "error", err)
+					}
+				}(actID)
+			}
+		})
 	}
 
 	w.WriteHeader(http.StatusNoContent)
