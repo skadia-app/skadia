@@ -2,6 +2,7 @@ package gpximport
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -54,5 +55,61 @@ func TestParseGPX_UntypedTrackExcludesStandstillFromMovingTime(t *testing.T) {
 	}
 	if data.MovingTimeS != 600 {
 		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
+	}
+}
+
+// buildJitterTestGPX returns a synthetic untyped 1 Hz GPX track in the
+// mid-Atlantic (no real place): movingSecs at 3 m/s northwards, then stillSecs
+// standing still with 2-4 m of position noise around the stop.
+func buildJitterTestGPX(movingSecs, stillSecs int) string {
+	const mPerDeg = 111_320.0
+	start := time.Date(2021, 5, 2, 8, 0, 0, 0, time.UTC)
+
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
+	sb.WriteString(`<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>`)
+	for i := 0; i <= movingSecs+stillSecs; i++ {
+		north := float64(min(i, movingSecs)) * 3.0
+		var dn, de float64
+		if i > movingSecs {
+			// Deterministic noise: radius 2-4 m, golden-angle bearing.
+			r := 2 + 2*math.Mod(float64(i)*0.618034, 1)
+			a := float64(i) * 2.399963
+			dn, de = r*math.Cos(a), r*math.Sin(a)
+		}
+		fmt.Fprintf(&sb, `<trkpt lat="%.8f" lon="%.8f"><ele>10</ele><time>%s</time></trkpt>`,
+			(north+dn)/mPerDeg, -30+de/mPerDeg, start.Add(time.Duration(i)*time.Second).Format(time.RFC3339))
+	}
+	sb.WriteString("</trkseg></trk></gpx>")
+	return sb.String()
+}
+
+// Position noise while standing still is not movement: an untyped 1 Hz track
+// with 600 s at 3 m/s and 600 s of standstill jitter moves for about 600 s.
+func TestParseGPX_StandstillJitterIsNotMovingTime(t *testing.T) {
+	data, err := ParseGPX(strings.NewReader(buildJitterTestGPX(600, 600)), "jitter.gpx")
+	if err != nil {
+		t.Fatalf("ParseGPX: %v", err)
+	}
+	if data.SportType != "unknown" {
+		t.Fatalf("SportType = %q, want unknown", data.SportType)
+	}
+	if data.ElapsedTimeS != 1200 {
+		t.Fatalf("ElapsedTimeS = %d, want 1200", data.ElapsedTimeS)
+	}
+	if data.MovingTimeS < 590 || data.MovingTimeS > 610 {
+		t.Fatalf("MovingTimeS = %d, want about 600", data.MovingTimeS)
+	}
+}
+
+// A track that never moves has (almost) no moving time; it does not fall
+// back to the elapsed time.
+func TestParseGPX_StationaryJitterTrackHasNoMovingTime(t *testing.T) {
+	data, err := ParseGPX(strings.NewReader(buildJitterTestGPX(0, 900)), "stationary.gpx")
+	if err != nil {
+		t.Fatalf("ParseGPX: %v", err)
+	}
+	if data.MovingTimeS > 30 {
+		t.Fatalf("MovingTimeS = %d, want about 0", data.MovingTimeS)
 	}
 }

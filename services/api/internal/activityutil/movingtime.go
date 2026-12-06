@@ -92,15 +92,82 @@ func CalcMovingTimeForTuple(streams []model.StreamPoint, sportType, subType stri
 }
 
 // StreamMovingTime returns the stream-derived moving time for the given sport
-// tuple, or fallback when no interval of the streams counts as moving (for
-// example a track without positions and speed). Callers must pass the sport
-// tuple the activity is stored with: importers that replace the parsed sport
-// afterwards have to call this again with the final tuple.
+// tuple of a track whose speed is derived from its positions (GPX). Callers
+// must pass the sport tuple the activity is stored with: importers that
+// replace the parsed sport afterwards have to call this again with the final
+// tuple.
+//
+// With positions, movement is decided over displacement rather than over
+// consecutive fixes (see positionMovingTime), so standstill position noise does
+// not count. Without positions the speed values decide. fallback is returned
+// only when the streams carry neither speed nor positions and cannot tell
+// moving from standing; with data, 0 is a valid result.
 func StreamMovingTime(streams []model.StreamPoint, sportType, subType string, fallback int) int {
-	if moving := CalcMovingTimeForTuple(streams, sportType, subType); moving > 0 {
-		return moving
+	switch {
+	case HasGPSData(streams):
+		return positionMovingTime(streams, sportType, subType)
+	case HasSpeedData(streams):
+		return CalcMovingTimeForTuple(streams, sportType, subType)
+	default:
+		return fallback
 	}
-	return fallback
+}
+
+// stationaryRadiusM is how far a track must get from its last anchor position
+// before the time since then can count as movement. A receiver reports a
+// standing position with a few metres of noise (about 2-4 m per fix), which
+// between consecutive 1 Hz fixes reads as several m/s, above every moving
+// threshold.
+const stationaryRadiusM = 10.0
+
+// positionMovingTime computes moving time from positions with a minimum
+// displacement: starting at an anchor fix, the track is followed until a fix
+// lies at least stationaryRadiusM away; the time since the anchor counts as
+// moving when that displacement over that time reaches the sport's moving
+// threshold, and the fix becomes the next anchor. Noise around a stop stays
+// within the radius and never counts; slow but steady movement leaves the
+// radius and counts. Fixes more than maxGapSeconds apart are a pause, as in
+// CalcMovingTimeForTuple. At most stationaryRadiusM of travel at each start
+// and end of movement is not counted.
+//
+// Sports with a zero moving threshold count every interval by definition, so
+// they keep CalcMovingTimeForTuple.
+func positionMovingTime(streams []model.StreamPoint, sportType, subType string) int {
+	threshold := movingThresholdForTuple(sportType, subType)
+	if threshold <= 0 {
+		return CalcMovingTimeForTuple(streams, sportType, subType)
+	}
+
+	var anchor, prev *model.StreamPoint
+	var moving float64
+	for i := range streams {
+		p := &streams[i]
+		if p.Time.IsZero() || p.Lat == nil || p.Lng == nil {
+			continue
+		}
+		if anchor == nil {
+			anchor, prev = p, p
+			continue
+		}
+		dt := p.Time.Sub(prev.Time).Seconds()
+		if dt <= 0 {
+			continue
+		}
+		prev = p
+		if dt > maxGapSeconds {
+			anchor = p
+			continue
+		}
+		d := geo.DistanceHaversine(*anchor.Lat, *anchor.Lng, *p.Lat, *p.Lng)
+		if d < stationaryRadiusM {
+			continue
+		}
+		if span := p.Time.Sub(anchor.Time).Seconds(); d/span >= threshold {
+			moving += math.Round(span)
+		}
+		anchor = p
+	}
+	return int(moving)
 }
 
 // speedForInterval returns the speed in m/s for the interval between prev and
