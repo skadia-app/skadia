@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 
 interface MapPreviewProps {
   geojsonTrack: string | null | undefined
@@ -23,17 +21,18 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const defaultLayer = base[0]
-  const mapStyle = useMemo(
-    () => (defaultLayer ? buildLayerStyle(defaultLayer, caps ?? {}) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [defaultLayer?.key, caps],
-  )
+  const { style: mapStyle, styleKey } = useBaseMapStyle()
+  const mapStyleRef = useRef(mapStyle)
+  const styleKeyRef = useRef(styleKey)
+  mapStyleRef.current = mapStyle
+  styleKeyRef.current = styleKey
+  const hasStyle = mapStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!containerRef.current || !geojsonTrack || !mapStyle) return
+    const initStyle = mapStyleRef.current
+    if (!containerRef.current || !geojsonTrack || !initStyle) return
+    appliedStyleKeyRef.current = styleKeyRef.current
 
     // Accept both a bare LineString Geometry (what the backend returns via
     // ST_AsGeoJSON) and a wrapped Feature<LineString>.
@@ -56,7 +55,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: mapStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: (coords[0] as [number, number]) ?? [11, 47],
       zoom: coords.length < 2 ? 14 : 10,
       interactive: true,
@@ -97,7 +96,14 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geojsonTrack, mapStyle])
+  }, [geojsonTrack, hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
+    appliedStyleKeyRef.current = styleKey
+    map.setStyle(mapStyle)
+  }, [mapStyle, styleKey])
 
   if (!geojsonTrack) {
     return (

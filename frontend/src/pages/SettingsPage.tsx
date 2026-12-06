@@ -38,6 +38,7 @@ import { NotificationSettingsSection } from '@/pages/settings/NotificationSettin
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
 import { AutoTitleDisplayPolicySelect } from '@/components/AutoTitleDisplayPolicySelect'
 import { useMapLayers } from '@/hooks/useMapLayers'
+import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
 import Toggle from '@/components/Toggle'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { ANALYSIS_MODULES } from '@/lib/enrichmentModuleCatalog'
@@ -1522,39 +1523,26 @@ function HeatmapSettingsSection() {
   const [localThreshold, setLocalThreshold] = useState<number | null>(null)
   const [localFilterMap, setLocalFilterMap] = useState<boolean | null>(null)
   const [localFilterActivity, setLocalFilterActivity] = useState<boolean | null>(null)
-  const [defaultBaseStyle, setDefaultBaseStyle] = useState<string>(() => {
-    try {
-      const s = localStorage.getItem('skadia-map-defaults')
-      if (s) {
-        const p = JSON.parse(s) as { defaultBaseStyle?: string }
-        if (p.defaultBaseStyle) return p.defaultBaseStyle
-      }
-    } catch {
-      /* ignore */
-    }
-    return 'osm'
-  })
+  const [defaultBaseStyle, setDefaultBaseStyle] = useState<string>(loadDefaultBaseStyle)
 
   // Dynamic base styles from server — replaces the old parallel hardcoded list.
-  const { base: baseLayers, disabled: disabledLayers } = useMapLayers()
+  const { base: baseLayers, disabled: disabledLayers, isLoading: layersLoading, capabilitiesLoading } = useMapLayers()
 
   // If the stored default refers to a layer that no longer exists (e.g. admin
-  // disabled it), fall back to the first available layer and persist that so
-  // the next reload doesn't trigger React's "value not in options" warning.
-  // While baseLayers is still loading (length === 0), keep the stored value.
+  // deleted/disabled it), fall back to the first available layer and persist that
+  // so the next reload doesn't trigger React's "value not in options" warning.
+  // Skip while loading (layers or capabilities) and never overwrite when the
+  // stored layer is only capability-blocked (present in disabledLayers).
   useEffect(() => {
+    if (layersLoading || capabilitiesLoading) return
     if (baseLayers.length === 0) return
     if (!defaultBaseStyle) return
     if (baseLayers.some(l => l.key === defaultBaseStyle)) return
+    if (disabledLayers.some(d => d.layer.key === defaultBaseStyle)) return
     const fallback = baseLayers[0].key
     setDefaultBaseStyle(fallback)
-    try {
-      const stored = JSON.parse(localStorage.getItem('skadia-map-defaults') || '{}') as Record<string, unknown>
-      localStorage.setItem('skadia-map-defaults', JSON.stringify({ ...stored, defaultBaseStyle: fallback }))
-    } catch {
-      /* ignore */
-    }
-  }, [baseLayers, defaultBaseStyle])
+    saveDefaultBaseStyle(fallback)
+  }, [baseLayers, disabledLayers, defaultBaseStyle, layersLoading, capabilitiesLoading])
 
   const { data: heatmapSettings } = useQuery({
     queryKey: ['heatmap-settings'],
@@ -1618,12 +1606,7 @@ function HeatmapSettingsSection() {
           onChange={e => {
             const val = e.target.value
             setDefaultBaseStyle(val)
-            try {
-              const stored = JSON.parse(localStorage.getItem('skadia-map-defaults') || '{}') as Record<string, unknown>
-              localStorage.setItem('skadia-map-defaults', JSON.stringify({ ...stored, defaultBaseStyle: val }))
-            } catch {
-              /* ignore */
-            }
+            saveDefaultBaseStyle(val)
           }}
           className="w-48 px-3 py-1.5 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
         >

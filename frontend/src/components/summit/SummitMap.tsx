@@ -1,12 +1,10 @@
-import { useRef, useEffect, useMemo } from 'react'
+import { useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { SummitVisit } from '@/api/summits'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { createSummitMarker, type SummitMarker } from './markerUtils'
 
 function addMarkers(
@@ -54,20 +52,19 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markersRef = useRef<SummitMarker[]>([])
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const defaultLayer = base[0]
-  const mapStyle = useMemo(
-    () => (defaultLayer ? buildLayerStyle(defaultLayer, caps ?? {}) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [defaultLayer?.key, caps],
-  )
+  const { style: mapStyle, styleKey } = useBaseMapStyle()
+  const mapStyleRef = useRef(mapStyle)
+  const styleKeyRef = useRef(styleKey)
+  mapStyleRef.current = mapStyle
+  styleKeyRef.current = styleKey
+  const hasStyle = mapStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   // Initialize only after layout produced a measurable container, then keep the
   // MapLibre canvas in sync with embedded tab/layout size changes.
   useEffect(() => {
     const el = mapContainer.current
-    if (!el || mapRef.current || !mapStyle) return
+    if (!el || mapRef.current || !hasStyle) return
 
     const summitsWithCoords = summits.filter(s => s.lat != null && s.lng != null)
     let map: maplibregl.Map | null = null
@@ -81,11 +78,13 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     }
 
     const initMap = () => {
-      if (disposed || map || el.clientWidth === 0 || el.clientHeight === 0) return
+      const initStyle = mapStyleRef.current
+      if (disposed || map || !initStyle || el.clientWidth === 0 || el.clientHeight === 0) return
+      appliedStyleKeyRef.current = styleKeyRef.current
 
       map = new maplibregl.Map({
         container: el,
-        style: mapStyle as import('maplibre-gl').StyleSpecification | string,
+        style: initStyle,
         center,
         zoom: 7,
         transformRequest: mapRequestTransform,
@@ -129,9 +128,16 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
       map?.remove()
       mapRef.current = null
     }
-    // mapStyle triggers init once layers arrive; mapRef.current guard prevents re-init.
+    // hasStyle flips false -> true once layers+capabilities finish loading; mapRef.current guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapStyle])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
+    appliedStyleKeyRef.current = styleKey
+    map.setStyle(mapStyle)
+  }, [mapStyle, styleKey])
 
   // Update markers when summits or selection changes
   useEffect(() => {

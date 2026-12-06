@@ -28,9 +28,8 @@ import type { LngLatLike } from 'maplibre-gl'
 import type { StreamPoint, GeoTag } from '@/api/types'
 import { Mountain } from 'lucide-react'
 import ColorPicker from '@/components/ColorPicker'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { apiClient } from '@/api/client'
 import {
   addHeatmapLayers,
@@ -283,37 +282,29 @@ export default function MapFullscreen({
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const [baseStyle, setBaseStyle] = useState<string>(() => {
-    try {
-      const d = JSON.parse(localStorage.getItem('skadia-map-defaults') ?? '{}') as Record<string, unknown>
-      return (d.baseStyle as string) ?? 'osm'
-    } catch {
-      return 'osm'
-    }
-  })
+  const [baseStyle, setBaseStyle] = useState<string>(loadDefaultBaseStyle)
+  const {
+    baseLayers: base,
+    style: resolvedStyle,
+    styleKey: resolvedStyleKey,
+    isLoading: baseStyleLoading,
+  } = useBaseMapStyle({ selectedKey: baseStyle })
 
-  // Sync baseStyle to DB reality: if the persisted key is no longer in base
-  // (admin disabled it), fall back to base[0].
+  // Sync baseStyle to DB reality once loaded: if the persisted key is no longer
+  // in base (admin disabled it), fall back to base[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find(l => l.key === baseStyle)) {
+    if (!baseStyleLoading && base.length > 0 && !base.find(l => l.key === baseStyle)) {
       setBaseStyle(base[0].key)
     }
-  }, [base, baseStyle])
-
-  const selectedBaseLayer = base.find(l => l.key === baseStyle) ?? base[0]
+  }, [baseStyleLoading, base, baseStyle])
 
   // Refs kept current so the initMap closure (captured once) always sees
-  // the latest layer/caps even when layers arrive after mount.
-  const selectedBaseLayerRef = useRef(selectedBaseLayer)
-  const capsRef = useRef(caps)
-  useEffect(() => {
-    selectedBaseLayerRef.current = selectedBaseLayer
-  }, [selectedBaseLayer])
-  useEffect(() => {
-    capsRef.current = caps
-  }, [caps])
+  // the latest resolved style even when layers/capabilities arrive after mount.
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   // initMap is defined inside the mount-time useEffect (line ~337) and bails
   // early when `selectedBaseLayer` or `caps` haven't loaded yet (both are async
@@ -327,7 +318,6 @@ export default function MapFullscreen({
   const [heatmapColor, setHeatmapColor] = useState<string>(loadHeatmapColor)
   const [styleVersion, setStyleVersion] = useState(0)
   const pendingCameraRestoreRef = useRef<{ center: LngLatLike; zoom: number } | null>(null)
-  const prevBaseStyleRef = useRef<string>(baseStyle)
   const initialFitDoneRef = useRef(false)
 
   const { data: meData } = useQuery({
@@ -574,13 +564,13 @@ export default function MapFullscreen({
       if (disposed || map) return
       if (el.clientWidth === 0 || el.clientHeight === 0) return
 
-      const layer = selectedBaseLayerRef.current
-      const initStyle = layer ? buildLayerStyle(layer, capsRef.current ?? {}) : null
+      const initStyle = resolvedStyleRef.current
       if (!initStyle) return
+      appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
       map = new maplibregl.Map({
         container: el,
-        style: initStyle as import('maplibre-gl').StyleSpecification | string,
+        style: initStyle,
         attributionControl: {},
         transformRequest: mapRequestTransform,
       })
@@ -643,19 +633,19 @@ export default function MapFullscreen({
   useEffect(() => {
     if (mapRef.current) return // already initialised — nothing to do
     initMapRef.current?.()
-  }, [selectedBaseLayer, caps])
+  }, [resolvedStyleKey])
 
   // ── Style switcher effect ─────────────────────────────────────────────────
   useEffect(() => {
     const map = mapRef.current
-    if (!map || prevBaseStyleRef.current === baseStyle || !selectedBaseLayer) return
-    prevBaseStyleRef.current = baseStyle
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
     pendingCameraRestoreRef.current = {
       center: map.getCenter() as LngLatLike,
       zoom: map.getZoom(),
     }
-    map.setStyle(buildLayerStyle(selectedBaseLayer, caps ?? {}) as import('maplibre-gl').StyleSpecification | string)
-  }, [baseStyle, selectedBaseLayer, caps]) // eslint-disable-line react-hooks/exhaustive-deps
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // ── Heatmap effect ────────────────────────────────────────────────────────
   useEffect(() => {
