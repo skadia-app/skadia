@@ -224,6 +224,12 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 		return
 	}
 
+	maxDurationSec, err := h.DB.GetMaxFusionActivityDurationSec(ctx, userID)
+	if err != nil {
+		slog.Warn("fusion queue compute: load max activity duration failed, computing on demand", "error", err)
+		maxDurationSec = 0
+	}
+
 	h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(len(activityIDs))) //nolint:errcheck
 
 	seen := make(map[string]bool)
@@ -236,7 +242,7 @@ func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID strin
 			return
 		}
 
-		matches, err := importer.CheckTier2(ctx, h.DB, userID, actID, threshold, timeWindowMin)
+		matches, err := importer.CheckTier2WithMaxDuration(ctx, h.DB, userID, actID, threshold, timeWindowMin, maxDurationSec)
 		if err != nil {
 			slog.Warn("fusion queue compute: tier-2 check failed", "id", actID, "error", err)
 			continue
