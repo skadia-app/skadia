@@ -459,7 +459,24 @@ func sessionF64Metric(v float64, valid bool) *float64 {
 	return nilIfZeroF64(v)
 }
 
+// streamCopier is the COPY capability shared by *pgxpool.Pool and pgx.Tx.
+type streamCopier interface {
+	CopyFrom(ctx context.Context, tableName pgx.Identifier, columnNames []string, rowSrc pgx.CopyFromSource) (int64, error)
+}
+
+// InsertStreams writes stream points for an activity. Every column written
+// here must also be read by GetStreamPoints, so stream rewrites (ReplaceStreams)
+// keep all data.
 func (db *DB) InsertStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
+	return copyStreams(ctx, db.Pool, activityID, streams)
+}
+
+// InsertStreamsTx is InsertStreams within a caller-managed transaction.
+func (db *DB) InsertStreamsTx(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) error {
+	return copyStreams(ctx, tx, activityID, streams)
+}
+
+func copyStreams(ctx context.Context, q streamCopier, activityID string, streams []model.StreamPoint) error {
 	if len(streams) == 0 {
 		return nil
 	}
@@ -571,12 +588,35 @@ func (db *DB) InsertStreams(ctx context.Context, activityID string, streams []mo
 		}
 	}
 
-	_, err := db.Pool.CopyFrom(ctx,
+	_, err := q.CopyFrom(ctx,
 		pgx.Identifier{"activity_streams"},
 		columns,
 		pgx.CopyFromRows(rows),
 	)
 	return err
+}
+
+// ReplaceStreams atomically replaces all stream points of an activity: the
+// delete and the insert run in one transaction, so a failure leaves the
+// stored stream unchanged. DELETE and INSERT also work on compressed
+// TimescaleDB chunks.
+func (db *DB) ReplaceStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("replace streams: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := db.DeleteStreamsTx(ctx, tx, activityID); err != nil {
+		return fmt.Errorf("replace streams: %w", err)
+	}
+	if err := db.InsertStreamsTx(ctx, tx, activityID, streams); err != nil {
+		return fmt.Errorf("replace streams: insert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("replace streams: commit: %w", err)
+	}
+	return nil
 }
 
 // UpdateStreamSpeeds writes smoothed speed_ms values back to activity_streams.
@@ -2327,7 +2367,16 @@ func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, 
 
 // DeleteStreams removes all stream points for an activity.
 func (db *DB) DeleteStreams(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, activityID)
+	return deleteStreams(ctx, db.Pool, activityID)
+}
+
+// DeleteStreamsTx is DeleteStreams within a caller-managed transaction.
+func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+	return deleteStreams(ctx, tx, activityID)
+}
+
+func deleteStreams(ctx context.Context, q Querier, activityID string) error {
+	_, err := q.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, activityID)
 	if err != nil {
 		return fmt.Errorf("delete streams: %w", err)
 	}
