@@ -1,0 +1,382 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+type decodedTrackResponse struct {
+	PointCount  int          `json:"point_count"`
+	Coordinates [][2]float64 `json:"coordinates"`
+}
+
+func decodeTrackJSON(t *testing.T, body []byte) decodedTrackResponse {
+	t.Helper()
+	var resp decodedTrackResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("unmarshal track response: %v (body=%s)", err, string(body))
+	}
+	return resp
+}
+
+func TestGetActivityTrack_OwnerIsolationNullPointCountAndEmptyFallback(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+
+	r := chi.NewRouter()
+	r.Get("/api/v1/activities/{id}/track", h.GetActivityTrack)
+
+	ownerID := insertDedupTestUser(t, ctx, pool)
+	otherUserID := insertDedupTestUser(t, ctx, pool)
+	base := time.Date(2026, 6, 2, 9, 0, 0, 0, time.UTC)
+
+	actWithTrack := insertDedupTestActivity(t, ctx, pool, ownerID, base, 500, 5.0, 145)
+	actNoTrack := insertDedupTestActivity(t, ctx, pool, ownerID, base.Add(time.Hour), 0, 0, 130)
+
+	pts := []model.TrackPoint{
+		{Lat: 47.0000, Lng: 11.0000},
+		{Lat: 47.0002, Lng: 11.0001},
+		{Lat: 47.0004, Lng: 11.0002},
+		{Lat: 47.0006, Lng: 11.0003},
+		{Lat: 47.0008, Lng: 11.0004},
+	}
+	if err := db.InsertTrack(ctx, actWithTrack, pts); err != nil {
+		t.Fatalf("InsertTrack: %v", err)
+	}
+
+	// Verify GetActivity exposes track_point_count == 5 for actWithTrack and 0 for actNoTrack.
+	gotAct, err := db.GetActivity(ctx, actWithTrack)
+	if err != nil || gotAct == nil {
+		t.Fatalf("GetActivity(actWithTrack): %v", err)
+	}
+	if gotAct.TrackPointCount != 5 {
+		t.Fatalf("TrackPointCount = %d, want 5", gotAct.TrackPointCount)
+	}
+	gotEmptyAct, err := db.GetActivity(ctx, actNoTrack)
+	if err != nil || gotEmptyAct == nil {
+		t.Fatalf("GetActivity(actNoTrack): %v", err)
+	}
+	if gotEmptyAct.TrackPointCount != 0 {
+		t.Fatalf("empty TrackPointCount = %d, want 0", gotEmptyAct.TrackPointCount)
+	}
+
+	// 1. Owner fetches track -> 200 OK with 5 [lng, lat] coordinates.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+actWithTrack+"/track", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, ownerID))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner GET /track status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	resp := decodeTrackJSON(t, rec.Body.Bytes())
+	if resp.PointCount != 5 || len(resp.Coordinates) != 5 {
+		t.Fatalf("track response = point_count:%d coords:%d, want 5 and 5", resp.PointCount, len(resp.Coordinates))
+	}
+	if math.Abs(resp.Coordinates[0][0]-11.0000) > 1e-6 || math.Abs(resp.Coordinates[0][1]-47.0000) > 1e-6 {
+		t.Fatalf("first coord = %v, want [11.0000, 47.0000]", resp.Coordinates[0])
+	}
+
+	// 2. Regression for nullable point_count (legacy DB row with point_count IS NULL) -> still 200 OK with count 5!
+	if _, err := pool.Exec(ctx, `UPDATE activity_tracks SET point_count = NULL WHERE activity_id = $1`, actWithTrack); err != nil {
+		t.Fatalf("null point_count: %v", err)
+	}
+	recNull := httptest.NewRecorder()
+	r.ServeHTTP(recNull, req)
+	if recNull.Code != http.StatusOK {
+		t.Fatalf("GET /track with NULL point_count status = %d, want 200 (body=%s)", recNull.Code, recNull.Body.String())
+	}
+	nullResp := decodeTrackJSON(t, recNull.Body.Bytes())
+	if nullResp.PointCount != 5 || len(nullResp.Coordinates) != 5 {
+		t.Fatalf("NULL point_count track = %+v, want 5 points", nullResp)
+	}
+
+	// 3. Different user -> 404 Not Found (user_id boundary enforced).
+	reqOther := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+actWithTrack+"/track", nil)
+	reqOther = reqOther.WithContext(context.WithValue(reqOther.Context(), middleware.UserIDKey, otherUserID))
+	recOther := httptest.NewRecorder()
+	r.ServeHTTP(recOther, reqOther)
+	if recOther.Code != http.StatusNotFound {
+		t.Fatalf("other user GET /track status = %d, want 404", recOther.Code)
+	}
+
+	// 4. Activity without track row -> 200 OK with empty coordinates slice.
+	reqEmpty := httptest.NewRequest(http.MethodGet, "/api/v1/activities/"+actNoTrack+"/track", nil)
+	reqEmpty = reqEmpty.WithContext(context.WithValue(reqEmpty.Context(), middleware.UserIDKey, ownerID))
+	recEmpty := httptest.NewRecorder()
+	r.ServeHTTP(recEmpty, reqEmpty)
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("empty GET /track status = %d, want 200", recEmpty.Code)
+	}
+	emptyResp := decodeTrackJSON(t, recEmpty.Body.Bytes())
+	if emptyResp.PointCount != 0 || emptyResp.Coordinates == nil || len(emptyResp.Coordinates) != 0 {
+		t.Fatalf("empty track response = %+v, want {0, []}", emptyResp)
+	}
+}
+
+func TestEditorGPSEdit_RebuildsTrackPrivacyZoneNoOpAndRemoveAll(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	h := &Handler{DB: db}
+
+	userID := insertDedupTestUser(t, ctx, pool)
+	base := time.Date(2026, 6, 2, 11, 0, 0, 0, time.UTC)
+
+	var activityID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, has_gps, started_at, ended_at, elapsed_time_s)
+		VALUES ($1, 'cycling', true, $2, $3, 3)
+		RETURNING id`, userID, base, base.Add(2*time.Second)).Scan(&activityID); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+
+	// Stage 3 1 Hz stream points with a GPS outlier at t+1s.
+	lat0, lng0 := 47.0000, 11.0000
+	latSpike, lngSpike := 47.5000, 11.5000
+	lat2, lng2 := 47.0020, 11.0020
+	streams := []model.StreamPoint{
+		{Time: base, Lat: &lat0, Lng: &lng0},
+		{Time: base.Add(time.Second), Lat: &latSpike, Lng: &lngSpike},
+		{Time: base.Add(2 * time.Second), Lat: &lat2, Lng: &lng2},
+	}
+	if err := db.InsertStreams(ctx, activityID, streams); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	// Stage a 5-point high-rate track (including the spike) AND an active privacy zone covering t0.
+	if err := db.InsertTrack(ctx, activityID, []model.TrackPoint{
+		{Lat: lat0, Lng: lng0},
+		{Lat: 47.0005, Lng: 11.0005},
+		{Lat: latSpike, Lng: lngSpike},
+		{Lat: 47.0015, Lng: 11.0015},
+		{Lat: lat2, Lng: lng2},
+	}); err != nil {
+		t.Fatalf("InsertTrack: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Synthetic Start Zone', 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), 100, true)
+	`, userID, lng0, lat0); err != nil {
+		t.Fatalf("insert privacy zone: %v", err)
+	}
+	// Pre-compute stale track_public containing the unedited spike.
+	if err := db.ComputeTrackPublic(ctx, activityID, userID); err != nil {
+		t.Fatalf("ComputeTrackPublic initial: %v", err)
+	}
+
+	// 1. No-op GPS sidecar (non-matching timestamp) must NOT destroy the 5-point high-rate track!
+	noopSidecar := &editor.EditSidecar{
+		Version:    1,
+		ActivityID: activityID,
+		Edits: []editor.Edit{
+			{
+				Type:       editor.EditTypeGPSOutlierSmooth,
+				Timestamps: []string{base.Add(99 * time.Second).Format(time.RFC3339)},
+				Method:     "interpolate",
+			},
+		},
+	}
+	if err := h.applySidecarEdits(ctx, activityID, userID, noopSidecar); err != nil {
+		t.Fatalf("applySidecarEdits noop: %v", err)
+	}
+	trackAfterNoop, err := db.GetActivityTrack(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetActivityTrack after noop: %v", err)
+	}
+	if trackAfterNoop.PointCount != 5 {
+		t.Fatalf("no-op GPS edit destroyed 5 Hz track: point_count = %d, want 5", trackAfterNoop.PointCount)
+	}
+
+	// 2. Real GPS outlier interpolation edit on t+1s -> rebuilds track_full (3 pts),
+	// recomputes track_public (masking start privacy zone without the 47.5 spike!), and rebuilds heatmap.
+	sidecar := &editor.EditSidecar{
+		Version:    1,
+		ActivityID: activityID,
+		Edits: []editor.Edit{
+			{
+				Type:       editor.EditTypeGPSOutlierSmooth,
+				Timestamps: []string{base.Add(time.Second).Format(time.RFC3339)},
+				Method:     "interpolate",
+			},
+		},
+	}
+	if err := h.applySidecarEdits(ctx, activityID, userID, sidecar); err != nil {
+		t.Fatalf("applySidecarEdits: %v", err)
+	}
+
+	track, err := db.GetActivityTrack(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetActivityTrack: %v", err)
+	}
+	var coords [][2]float64
+	if err := json.Unmarshal(track.Coordinates, &coords); err != nil {
+		t.Fatalf("unmarshal coords: %v", err)
+	}
+	if track.PointCount != 3 || len(coords) != 3 {
+		t.Fatalf("after GPS edit: track point_count=%d len=%d, want 3 and 3", track.PointCount, len(coords))
+	}
+	if math.Abs(coords[1][1]-47.001) > 0.001 || math.Abs(coords[1][0]-11.001) > 0.001 {
+		t.Fatalf("edited track midpoint = %v, want ~[11.001, 47.001] (spike still present)", coords[1])
+	}
+
+	// Verify track_public was recomputed (non-NULL and does NOT contain the 47.5 spike or start point inside privacy zone).
+	var maxPublicLat float64
+	var startInsidePublic bool
+	if err := pool.QueryRow(ctx, `
+		SELECT ST_YMax(track_public),
+		       ST_DWithin(track_public::geography, ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography, 50)
+		FROM activity_tracks
+		WHERE activity_id = $1 AND track_public IS NOT NULL
+	`, activityID, lng0, lat0).Scan(&maxPublicLat, &startInsidePublic); err != nil {
+		t.Fatalf("query track_public after GPS edit: %v", err)
+	}
+	if maxPublicLat > 47.01 {
+		t.Fatalf("stale spike leaked into track_public: ST_YMax=%.4f", maxPublicLat)
+	}
+	if startInsidePublic {
+		t.Fatalf("privacy zone leaked into track_public after Editor GPS edit")
+	}
+
+	// 3. Removing >=2 of 3 GPS points leaves <2 points -> removes activity_tracks row & clears activities.has_gps.
+	removeSidecar := &editor.EditSidecar{
+		Version:    1,
+		ActivityID: activityID,
+		Edits: []editor.Edit{
+			{
+				Type: editor.EditTypeGPSOutlierSmooth,
+				Timestamps: []string{
+					base.Format(time.RFC3339),
+					base.Add(time.Second).Format(time.RFC3339),
+				},
+				Method: "remove",
+			},
+		},
+	}
+	if err := h.applySidecarEdits(ctx, activityID, userID, removeSidecar); err != nil {
+		t.Fatalf("applySidecarEdits remove: %v", err)
+	}
+	var trackRows int
+	var hasGPS bool
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM activity_tracks WHERE activity_id = $1`, activityID).Scan(&trackRows)
+	_ = pool.QueryRow(ctx, `SELECT has_gps FROM activities WHERE id = $1`, activityID).Scan(&hasGPS)
+	if trackRows != 0 || hasGPS {
+		t.Fatalf("after removing GPS to <2 points: trackRows=%d has_gps=%v, want 0 and false", trackRows, hasGPS)
+	}
+}
+
+func TestGetActivityTrack_ReturnsErrorOnCanceledContext(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := db.GetActivityTrack(canceledCtx, uuid.NewString()); err == nil {
+		t.Fatal("GetActivityTrack swallowed canceled-context DB error and returned nil")
+	}
+}
+
+func TestHighRateTrackFlagAndPrivacyRebuildAndRecomputeAll(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+
+	userID := insertDedupTestUser(t, ctx, pool)
+	base := time.Date(2026, 4, 14, 9, 0, 0, 0, time.UTC)
+	actHighRate := insertDedupTestActivity(t, ctx, pool, userID, base, 2000, 6.0, 150)
+	actStandard := insertDedupTestActivity(t, ctx, pool, userID, base.Add(time.Hour), 2000, 6.0, 150)
+
+	// 1. Explicit is_high_rate flag distinguishes true 5 Hz tracks from 1 Hz tracks.
+	pts := []model.TrackPoint{
+		{Lat: 47.000, Lng: 11.000},
+		{Lat: 47.005, Lng: 11.000},
+		{Lat: 47.010, Lng: 11.000},
+		{Lat: 47.020, Lng: 11.000},
+	}
+	if err := db.InsertTrackWithRate(ctx, actHighRate, pts, true); err != nil {
+		t.Fatalf("InsertTrackWithRate true: %v", err)
+	}
+	if err := db.InsertTrack(ctx, actStandard, pts); err != nil {
+		t.Fatalf("InsertTrack standard: %v", err)
+	}
+
+	gotHR, err := db.GetActivity(ctx, actHighRate)
+	if err != nil || !gotHR.HasHighRateTrack {
+		t.Fatalf("expected HasHighRateTrack=true for high-rate track, got %+v err=%v", gotHR, err)
+	}
+	gotStd, err := db.GetActivity(ctx, actStandard)
+	if err != nil || gotStd.HasHighRateTrack {
+		t.Fatalf("expected HasHighRateTrack=false for standard track, got %+v err=%v", gotStd, err)
+	}
+
+	// 2. Insert streams + mid-track privacy zone -> RebuildActivityTrackAndPublic resets
+	// is_high_rate=false and computes track_public atomically without failing on MultiLineString.
+	lat0, lng0 := 47.000, 11.000
+	lat1, lng1 := 47.010, 11.000
+	lat2, lng2 := 47.020, 11.000
+	if err := db.InsertStreams(ctx, actHighRate, []model.StreamPoint{
+		{Time: base, Lat: &lat0, Lng: &lng0},
+		{Time: base.Add(time.Second), Lat: &lat1, Lng: &lng1},
+		{Time: base.Add(2 * time.Second), Lat: &lat2, Lng: &lng2},
+	}); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Synthetic Mid Zone', 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), 150, true)
+	`, userID, lng1, lat1); err != nil {
+		t.Fatalf("insert mid privacy zone: %v", err)
+	}
+	hasGPS, err := db.RebuildActivityTrackAndPublic(ctx, actHighRate, userID)
+	if err != nil || !hasGPS {
+		t.Fatalf("RebuildActivityTrackAndPublic = (%v, %v), want (true, nil)", hasGPS, err)
+	}
+	gotAfterRebuild, err := db.GetActivity(ctx, actHighRate)
+	if err != nil || gotAfterRebuild.HasHighRateTrack {
+		t.Fatalf("expected HasHighRateTrack=false after 1 Hz rebuild, got %v err=%v", gotAfterRebuild.HasHighRateTrack, err)
+	}
+	var trackPublicNonNull bool
+	_ = pool.QueryRow(ctx, `SELECT track_public IS NOT NULL FROM activity_tracks WHERE activity_id = $1`, actHighRate).Scan(&trackPublicNonNull)
+	if !trackPublicNonNull {
+		t.Fatal("RebuildActivityTrackAndPublic left track_public NULL despite active privacy zone")
+	}
+
+	// 3. Large privacy zone covering the entire track -> RecomputeAllTrackPublic stores
+	// LINESTRING EMPTY and removes heatmap_lines (incl. geom_3857) & heatmap_points.
+	if err := db.RebuildHeatmapData(ctx, actHighRate); err != nil {
+		t.Fatalf("RebuildHeatmapData initial: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO user_privacy_zones (user_id, name, zone_type, center, radius_m, is_active)
+		VALUES ($1, 'Synthetic Full Cover Zone', 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), 5000, true)
+	`, userID, lng1, lat1); err != nil {
+		t.Fatalf("insert full cover zone: %v", err)
+	}
+	if err := db.RecomputeAllTrackPublic(ctx, userID); err != nil {
+		t.Fatalf("RecomputeAllTrackPublic: %v", err)
+	}
+	var isEmpty bool
+	var hmLines, hmPoints int
+	_ = pool.QueryRow(ctx, `SELECT ST_IsEmpty(track_public) FROM activity_tracks WHERE activity_id = $1`, actHighRate).Scan(&isEmpty)
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_lines WHERE activity_id = $1`, actHighRate).Scan(&hmLines)
+	_ = pool.QueryRow(ctx, `SELECT count(*) FROM heatmap_points WHERE activity_id = $1`, actHighRate).Scan(&hmPoints)
+	if !isEmpty || hmLines != 0 || hmPoints != 0 {
+		t.Fatalf("fully masked track: isEmpty=%v hmLines=%d hmPoints=%d, want true, 0, 0", isEmpty, hmLines, hmPoints)
+	}
+}
