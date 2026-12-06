@@ -199,6 +199,10 @@ func TestEnrichStreamLifts_Stage2CableHoldMerge_Persists(t *testing.T) {
 	`, segmentVersionID, segmentID, liftWKT, userID); err != nil {
 		t.Fatalf("insert segment_versions: %v", err)
 	}
+	db := &database.DB{Pool: pool}
+	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
+		t.Fatalf("rebuild course eligibility projection: %v", err)
+	}
 
 	// Build EnrichmentStreamPoint slice for enrichStreamLifts.
 	stream := make([]EnrichmentStreamPoint, len(samples))
@@ -240,8 +244,6 @@ func TestEnrichStreamLifts_Stage2CableHoldMerge_Persists(t *testing.T) {
 			t.Fatalf("detector emitted %d rides, want 2 — fixture no longer triggers Stage 2 merge", len(rides))
 		}
 	}
-
-	db := &database.DB{Pool: pool}
 
 	// Pre-fix: this panics with "runtime error: index out of range [0] with
 	// length 0" inside the SuppressedByMerge branch. Post-fix: returns nil.

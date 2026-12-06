@@ -157,6 +157,10 @@ func TestEnrichStreamLifts_RejectedOSMSnap_NotReinserted(t *testing.T) {
 	`, segmentVersionID, segmentID, liftWKT, userID); err != nil {
 		t.Fatalf("insert segment_versions: %v", err)
 	}
+	db := &database.DB{Pool: pool}
+	if err := db.RebuildSegmentCourseEligibilityProjection(ctx, segmentID); err != nil {
+		t.Fatalf("rebuild course eligibility projection: %v", err)
+	}
 
 	stream := make([]EnrichmentStreamPoint, len(samples))
 	for i, s := range samples {
@@ -187,8 +191,6 @@ func TestEnrichStreamLifts_RejectedOSMSnap_NotReinserted(t *testing.T) {
 			t.Fatalf("detector emitted %d rides, want 1 — fixture no longer triggers Stage 1 snap", len(rides))
 		}
 	}
-
-	db := &database.DB{Pool: pool}
 
 	// First enrich pass: produces 1 segment_effort + 1 OSM audit-row.
 	if err := enrichStreamLifts(ctx, db, userID, activityID, stream); err != nil {

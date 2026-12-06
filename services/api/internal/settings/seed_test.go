@@ -8,13 +8,15 @@ import (
 
 func TestApplySeedsIfMissingEmptyDB(t *testing.T) {
 	pool := settingsTestPool(t)
-	defer pool.Close()
 	ctx := context.Background()
 
 	_, err := pool.Exec(ctx, `DELETE FROM server_settings WHERE key LIKE 'library.default_schema.%'`)
 	if err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key LIKE 'library.default_schema.%'`)
+	})
 
 	store := newTestSettingsStore(t, pool)
 	defaults := map[string]string{
@@ -40,13 +42,15 @@ func TestApplySeedsIfMissingEmptyDB(t *testing.T) {
 
 func TestApplySeedsIfMissingPreservesExisting(t *testing.T) {
 	pool := settingsTestPool(t)
-	defer pool.Close()
 	ctx := context.Background()
 
 	_, _ = pool.Exec(ctx,
 		`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, NOW())
 		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
 		"library.default_schema.activity", "custom/schema/{year}")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, "library.default_schema.activity")
+	})
 
 	store := newTestSettingsStore(t, pool)
 	defaults := map[string]string{

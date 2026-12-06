@@ -415,6 +415,9 @@ func TestMigration_SegmentVersionValidityAndMatchMetadata_BackfillsSegmentElevat
 			if err != nil {
 				t.Fatalf("insert segment: %v", err)
 			}
+			t.Cleanup(func() {
+				_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID)
+			})
 			var gotKind, gotClimb string
 			if err := pool.QueryRow(ctx, `SELECT elevation_kind, climb_type FROM segments WHERE id = $1`, segmentID).Scan(&gotKind, &gotClimb); err != nil {
 				t.Fatalf("query segment: %v", err)
@@ -432,6 +435,9 @@ func TestMigration_SegmentVersionValidityAndMatchMetadata_BackfillsSegmentElevat
 	`, segmentID, userID); err != nil {
 		t.Fatalf("insert update segment: %v", err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM segments WHERE id = $1`, segmentID)
+	})
 	if _, err := pool.Exec(ctx, `
 		UPDATE segments
 		SET elevation_kind = 'hilly'

@@ -111,6 +111,9 @@ func setImportSetting(t *testing.T, store *settings.SettingsStore, key, value st
 	if _, err := store.Put(context.Background(), map[string]*string{key: &value}, ""); err != nil {
 		t.Fatalf("set %s=%s: %v", key, value, err)
 	}
+	t.Cleanup(func() {
+		_, _ = store.Put(context.Background(), map[string]*string{key: nil}, "")
+	})
 }
 
 // ---------------------------------------------------------------------------

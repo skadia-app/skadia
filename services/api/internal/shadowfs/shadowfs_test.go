@@ -67,11 +67,7 @@ func TestUnifiedShadowFS_PutGetDelete(t *testing.T) {
 	pool := testdb.Open(t)
 
 	fs, dir := testUnifiedStore(t, pool)
-
-	var userID string
-	if err := pool.QueryRow(ctx, `SELECT id FROM users LIMIT 1`).Scan(&userID); err != nil {
-		t.Skip("no users in DB")
-	}
+	userID := createShadowFSTestUser(t, pool)
 
 	entry := FileEntry{
 		UserID:      userID,
@@ -125,6 +121,9 @@ func TestUnifiedShadowFSLiveQuotaUsesSettingsStore(t *testing.T) {
 	dir := t.TempDir()
 	localBE := NewLocalBackend(dir)
 	store := settings.NewSettingsStore(&database.DB{Pool: pool}, "", "local")
+	t.Cleanup(func() {
+		_, _ = store.Put(context.Background(), map[string]*string{"limits.max_user_storage_bytes": nil}, "")
+	})
 
 	setShadowFSSetting(t, store, "limits.max_user_storage_bytes", "0")
 	fs := NewUnifiedShadowFS(pool, localBE, nil, "local", dir, NewSchemaRenderer(), store, 1, 1, "", "", "")

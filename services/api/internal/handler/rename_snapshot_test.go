@@ -21,6 +21,9 @@ func TestRenameExecuteForegroundSnapshot(t *testing.T) {
 		`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, NOW())
 		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
 		"library.user_can_edit_schemas", "true")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, "library.user_can_edit_schemas")
+	})
 
 	// Set user override schema.
 	_, err := pool.Exec(ctx,

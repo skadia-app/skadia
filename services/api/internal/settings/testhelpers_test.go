@@ -13,12 +13,7 @@ import (
 // Mirrors the pattern from handler/testhelpers_test.go:fusionTestPool.
 func settingsTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := testdb.RequireSafeDSN(t)
-	pool, err := pgxpool.New(context.Background(), dsn)
-	if err != nil {
-		t.Fatalf("pgxpool.New: %v", err)
-	}
-	return pool
+	return testdb.Open(t)
 }
 
 // newTestSettingsStore returns a SettingsStore wired to a test pool.
@@ -41,4 +36,7 @@ func setSetting(t *testing.T, pool *pgxpool.Pool, key, value string) {
 	if err != nil {
 		t.Fatalf("setSetting %q: %v", key, err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, key)
+	})
 }

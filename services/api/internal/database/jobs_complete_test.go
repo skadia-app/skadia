@@ -14,10 +14,11 @@ func TestCompleteBackgroundJob_PersistsErrorAndDoesNotOverwriteCancelledJob(t *t
 	ctx := context.Background()
 
 	userID := uuid.NewString()
-	email := "jobs-test-" + userID + "@example.com"
+	username := "jobs-test-" + userID[:8]
+	email := username + "@example.com"
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, 'Jobs Test', 'hash')`,
-		userID, email,
+		`INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, 'hash')`,
+		userID, username, email,
 	); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
@@ -66,10 +67,11 @@ func TestOsmLiftsMultiRegionDuplicateOsmID_ImportLiftSegmentsDeterministic(t *te
 	ctx := context.Background()
 
 	userID := uuid.NewString()
-	email := "lift-dup-" + userID + "@example.com"
+	username := "lift-dup-" + userID[:8]
+	email := username + "@example.com"
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, 'Lift Test', 'hash')`,
-		userID, email,
+		`INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, 'hash')`,
+		userID, username, email,
 	); err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
