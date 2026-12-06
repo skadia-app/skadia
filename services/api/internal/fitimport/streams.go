@@ -543,6 +543,11 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				if key == model.DeveloperFieldsFormatKey {
 					continue // reserved for the stored value format
 				}
+				if key == "radar_ranges" {
+					// Derived from the raw value so sentinels stay recognizable
+					// after Scale and Offset are applied.
+					sp.RadarNearestRangeM = radarNearestRangeM(df.Value, devFieldDescs[k])
+				}
 				val, ok := extractDevFieldValue(df.Value, devFieldDescs[k])
 				if !ok {
 					continue
@@ -566,39 +571,6 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				sp.GlucoseMgDl = devFieldFloat(devFields, "glucose")
 				sp.RadarVehicleCount = devFieldInt16(devFields, "radar_current")
 				sp.RadarTotalCount = devFieldInt16(devFields, "radar_total")
-
-				// Radar nearest range: first element > -1 from radar_ranges array.
-				if rangesVal, ok := devFields["radar_ranges"]; ok {
-					var ranges []int16
-					switch v := rangesVal.(type) {
-					case []int8:
-						for _, x := range v {
-							ranges = append(ranges, int16(x))
-						}
-					case []uint8:
-						for _, x := range v {
-							ranges = append(ranges, int16(x))
-						}
-					case []int16:
-						ranges = v
-					case []int32:
-						for _, x := range v {
-							ranges = append(ranges, int16(x))
-						}
-					case []any: // from JSONB deserialization
-						for _, x := range v {
-							if f, ok := x.(float64); ok {
-								ranges = append(ranges, int16(f))
-							}
-						}
-					}
-					for i := range ranges {
-						if ranges[i] > -1 {
-							sp.RadarNearestRangeM = &ranges[i]
-							break
-						}
-					}
-				}
 
 				sp.DeveloperFields = devFields
 				sp.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
@@ -694,24 +666,41 @@ func devFieldInt16(fields map[string]any, key string) *int16 {
 // (formula: raw / scale - offset). Returns ok=false when a scaled integer field
 // holds its FIT invalid sentinel (e.g. 0xFFFF for uint16).
 func extractDevFieldValue(val proto.Value, fd *mesgdef.FieldDescription) (any, bool) {
-	if fd == nil {
-		return val.Any(), true
-	}
-
-	scale := 1.0
-	if fd.Scale != basetype.Uint8Invalid && fd.Scale != 0 {
-		scale = float64(fd.Scale)
-	}
-	offset := 0.0
-	if fd.Offset != basetype.Sint8Invalid {
-		offset = float64(fd.Offset)
-	}
+	scale, offset := devFieldScaleOffset(fd)
 	if scale == 1.0 && offset == 0.0 {
 		return val.Any(), true
 	}
 
 	// FIT spec applies scale/offset to integer (binary) fields only.
-	switch val.Type() {
+	if !isIntegerValueType(val.Type()) {
+		return val.Any(), true
+	}
+	if fd.FitBaseTypeId.Valid() && val.Align(fd.FitBaseTypeId) && !val.Valid(fd.FitBaseTypeId) {
+		return nil, false
+	}
+	return scaleoffset.ApplyValue(val, scale, offset).Any(), true
+}
+
+// devFieldScaleOffset returns the effective Scale and Offset of a developer
+// field description; a missing description, an invalid or zero Scale, and an
+// invalid Offset mean no scaling.
+func devFieldScaleOffset(fd *mesgdef.FieldDescription) (scale, offset float64) {
+	scale, offset = 1.0, 0.0
+	if fd == nil {
+		return scale, offset
+	}
+	if fd.Scale != basetype.Uint8Invalid && fd.Scale != 0 {
+		scale = float64(fd.Scale)
+	}
+	if fd.Offset != basetype.Sint8Invalid {
+		offset = float64(fd.Offset)
+	}
+	return scale, offset
+}
+
+// isIntegerValueType reports whether t holds integer values, scalar or slice.
+func isIntegerValueType(t proto.Type) bool {
+	switch t {
 	case proto.TypeInt8, proto.TypeUint8,
 		proto.TypeInt16, proto.TypeUint16,
 		proto.TypeInt32, proto.TypeUint32,
@@ -720,11 +709,92 @@ func extractDevFieldValue(val proto.Value, fd *mesgdef.FieldDescription) (any, b
 		proto.TypeSliceInt16, proto.TypeSliceUint16,
 		proto.TypeSliceInt32, proto.TypeSliceUint32,
 		proto.TypeSliceInt64, proto.TypeSliceUint64:
-		if fd.FitBaseTypeId.Valid() && val.Align(fd.FitBaseTypeId) && !val.Valid(fd.FitBaseTypeId) {
-			return nil, false
-		}
-		return scaleoffset.ApplyValue(val, scale, offset).Any(), true
-	default:
-		return val.Any(), true
+		return true
 	}
+	return false
+}
+
+// radarNearestRangeM returns the nearest radar target range in meters from a
+// radar_ranges developer field: the first element that is not the base type's
+// invalid sentinel and, after Scale and Offset, is not negative (-1 marks an
+// empty slot). Integer elements are scaled like extractDevFieldValue scales
+// them; results are rounded to whole meters and must fit an int16.
+func radarNearestRangeM(val proto.Value, fd *mesgdef.FieldDescription) *int16 {
+	scale, offset := devFieldScaleOffset(fd)
+	scaled := isIntegerValueType(val.Type()) && (scale != 1.0 || offset != 0.0)
+	for _, elem := range devFieldElements(val) {
+		if fd != nil && fd.FitBaseTypeId.Valid() && elem.Align(fd.FitBaseTypeId) && !elem.Valid(fd.FitBaseTypeId) {
+			continue
+		}
+		f, ok := devValueToFloat64(elem.Any())
+		if !ok {
+			continue
+		}
+		if scaled {
+			f = f/scale - offset
+		}
+		if f < 0 {
+			continue
+		}
+		r := math.Round(f)
+		if r > math.MaxInt16 {
+			continue
+		}
+		v := int16(r)
+		return &v
+	}
+	return nil
+}
+
+// devFieldElements splits a numeric developer field value into scalar values;
+// a scalar value yields itself.
+func devFieldElements(val proto.Value) []proto.Value {
+	var out []proto.Value
+	switch val.Type() {
+	case proto.TypeSliceInt8:
+		for _, x := range val.SliceInt8() {
+			out = append(out, proto.Int8(x))
+		}
+	case proto.TypeSliceUint8:
+		for _, x := range val.SliceUint8() {
+			out = append(out, proto.Uint8(x))
+		}
+	case proto.TypeSliceInt16:
+		for _, x := range val.SliceInt16() {
+			out = append(out, proto.Int16(x))
+		}
+	case proto.TypeSliceUint16:
+		for _, x := range val.SliceUint16() {
+			out = append(out, proto.Uint16(x))
+		}
+	case proto.TypeSliceInt32:
+		for _, x := range val.SliceInt32() {
+			out = append(out, proto.Int32(x))
+		}
+	case proto.TypeSliceUint32:
+		for _, x := range val.SliceUint32() {
+			out = append(out, proto.Uint32(x))
+		}
+	case proto.TypeSliceInt64:
+		for _, x := range val.SliceInt64() {
+			out = append(out, proto.Int64(x))
+		}
+	case proto.TypeSliceUint64:
+		for _, x := range val.SliceUint64() {
+			out = append(out, proto.Uint64(x))
+		}
+	case proto.TypeSliceFloat32:
+		for _, x := range val.SliceFloat32() {
+			out = append(out, proto.Float32(x))
+		}
+	case proto.TypeSliceFloat64:
+		for _, x := range val.SliceFloat64() {
+			out = append(out, proto.Float64(x))
+		}
+	default:
+		if val.Type() != proto.TypeInvalid {
+			out = append(out, val)
+		}
+	}
+	return out
 }
