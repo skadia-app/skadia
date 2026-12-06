@@ -170,6 +170,8 @@ func (db *DB) CreateRecordingGroup(ctx context.Context, userID string, memberAct
 		return nil, fmt.Errorf("commit recording group: %w", err)
 	}
 
+	db.ScheduleActivityTotalsReapply(memberActivityIDs)
+
 	// The membership trigger settles the primary and its origin at commit;
 	// return the stored state.
 	stored, err := db.GetRecordingGroup(ctx, groupID)
@@ -377,7 +379,11 @@ func (db *DB) addMember(ctx context.Context, groupID, activityID string, isFused
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("add recording group member: no rows affected")
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.ScheduleGroupTotalsReapply(ctx, groupID)
+	return nil
 }
 
 // AddRecordingGroupMember adds an activity to an existing recording group.
@@ -402,7 +408,11 @@ func (db *DB) AddRecordingGroupMemberFused(ctx context.Context, groupID, activit
 	if err := db.addMemberTx(ctx, tx, groupID, activityID, true); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.ScheduleGroupTotalsReapply(ctx, groupID)
+	return nil
 }
 
 // AddRecordingGroupMemberTx inserts a non-fused member inside an existing TX.
@@ -470,6 +480,13 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	// Read the members first: removing the second-to-last one dissolves the
+	// group, and every former member must be re-checked.
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Clear is_group_secondary before removal so the trigger sees the correct state.
 	if _, err := tx.Exec(ctx,
 		`UPDATE activities SET is_group_secondary = FALSE WHERE id = $1`,
@@ -489,7 +506,11 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 		return fmt.Errorf("remove recording group member: activity %s not found in group %s", activityID, groupID)
 	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.ScheduleActivityTotalsReapply(formerMembers)
+	return nil
 }
 
 // SetRecordingGroupPrimary sets the primary activity of a recording group owned
@@ -650,6 +671,11 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
+	formerMembers, err := db.recordingGroupMemberIDs(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+
 	// Step 1: Clear is_group_secondary for all current members and remember
 	// which of them were secondaries; only those change derived state. The
 	// member rows are already locked in id order.
@@ -722,6 +748,7 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 	}
 
 	db.scheduleRecordingGroupRefreshTail(targets)
+	db.ScheduleActivityTotalsReapply(formerMembers)
 	return nil
 }
 

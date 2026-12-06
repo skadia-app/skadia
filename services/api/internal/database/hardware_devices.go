@@ -375,6 +375,26 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 		return fmt.Errorf("merge hw devices (reassign developer apps): %w", err)
 	}
 
+	// 2c. Move the source's value rules to the target; where both have a rule
+	// for a metric the target's wins. Decisions that cite the source as rule
+	// device follow to the target. They are not re-evaluated: the merged
+	// device's policy is the target's.
+	if _, err = tx.Exec(ctx,
+		`INSERT INTO device_value_rules (user_id, device_id, metric, policy, firmware)
+		 SELECT user_id, $1, metric, policy, firmware
+		   FROM device_value_rules WHERE device_id = $2
+		 ON CONFLICT (device_id, metric) DO NOTHING`,
+		targetID, sourceID,
+	); err != nil {
+		return fmt.Errorf("merge hw devices (move value rules): %w", err)
+	}
+	if _, err = tx.Exec(ctx,
+		`UPDATE activity_value_decisions SET rule_device_id = $1 WHERE rule_device_id = $2`,
+		targetID, sourceID,
+	); err != nil {
+		return fmt.Errorf("merge hw devices (repoint value decisions): %w", err)
+	}
+
 	// 3. Reassign recording device references.
 	if _, err = tx.Exec(ctx,
 		`UPDATE activities SET recording_device_id = $1 WHERE recording_device_id = $2`,

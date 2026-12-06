@@ -371,6 +371,16 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
 	}
+	if valueCheckInputChanged(update, *existing) {
+		ch, reErr := h.DB.ApplyActivityTotals(r.Context(), id, database.TotalsOptions{})
+		if reErr != nil {
+			slog.Warn("update activity: re-check totals failed", "id", id, "error", reErr)
+		} else if ch.EffectiveChanged {
+			if refreshed, getErr := h.DB.GetActivity(r.Context(), id); getErr == nil && refreshed != nil {
+				activity = refreshed
+			}
+		}
+	}
 	locationChanged := update.LocationLat != nil || update.LocationLng != nil
 	if locationChanged {
 		if err := h.DB.UpdateActivityLocationCountryFields(r.Context(), id, "", ""); err != nil {
@@ -485,6 +495,27 @@ func (h *Handler) reverseManualLocationCountry(ctx context.Context, userID strin
 	return enrichment.ReverseGeocode(ctx, h.DB, userID, lat, lng)
 }
 
+// valueCheckInputChanged reports whether the update changes an input of the
+// value plausibility check (sport and indoor/virtual context).
+func valueCheckInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
+	if update.SportType != nil && *update.SportType != existing.SportType {
+		return true
+	}
+	if update.SubType != nil {
+		existingSubType := ""
+		if existing.SubType != nil {
+			existingSubType = *existing.SubType
+		}
+		if *update.SubType != existingSubType {
+			return true
+		}
+	}
+	if update.IsIndoor != nil && *update.IsIndoor != existing.IsIndoor {
+		return true
+	}
+	return update.IsVirtual != nil && *update.IsVirtual != existing.IsVirtual
+}
+
 func bestEffortGroupingInputChanged(update model.ActivityUpdate, existing model.Activity) bool {
 	if update.SportType != nil && *update.SportType != existing.SportType {
 		return true
@@ -530,6 +561,13 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	if activity == nil || activity.UserID != userID {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 		return
+	}
+
+	// Activities whose value decisions use the deleted ones as group source;
+	// read before the delete clears the reference.
+	dependents, depErr := h.DB.ValueDecisionDependents(r.Context(), userID, []string{id})
+	if depErr != nil {
+		slog.Warn("delete activity: load value decision dependents failed", "id", id, "error", depErr)
 	}
 
 	// Quellen-Handling für Fusion-Ergebnis und Multisport-Parent.
@@ -619,6 +657,7 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	unlockLocks()
 
+	h.DB.ScheduleActivityTotalsReapply(dependents)
 	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cacheCancel()
 	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
@@ -710,6 +749,10 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 	if len(childIDs) > 0 {
 		allDeleteIDs = append(allDeleteIDs, childIDs...)
 	}
+	dependents, depErr := h.DB.ValueDecisionDependents(r.Context(), userID, allDeleteIDs)
+	if depErr != nil {
+		slog.Warn("bulk delete activities: load value decision dependents failed", "error", depErr)
+	}
 	for _, actID := range allDeleteIDs {
 		shutdown.Cancel("post-commit-fusion-cleanup:" + actID)
 	}
@@ -725,6 +768,7 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.DB.ScheduleActivityTotalsReapply(dependents)
 	h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
