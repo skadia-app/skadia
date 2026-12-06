@@ -88,10 +88,11 @@ type ActivityData struct {
 	EndLat               float64
 	EndLng               float64
 
-	Streams     []StreamPoint
-	RRIntervals []uint16 // R-R intervals in ms (from FIT HRV messages)
-	Sensors     []SensorRecord
-	TrackPoints []TrackPoint
+	Streams          []StreamPoint
+	RRIntervals      []uint16 // R-R intervals in ms (from FIT HRV messages)
+	Sensors          []SensorRecord
+	TrackPoints      []TrackPoint
+	HasHighRateTrack bool // true only when TrackPoints includes sub-second vertices beyond 1 Hz streams
 
 	// RecordingDevice is the primary recording device extracted from the FIT FileId message.
 	// Transient — not persisted directly in ActivityData but handed to the device registry.

@@ -77,11 +77,15 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 	}
 
 	// Multi-session: build sub-FITs partitioned by session time range
-	// Collect all record messages with their timestamps
+	// Collect all record and high-rate GPS (mesg 467) messages in a single pass
 	var allRecords []proto.Message
+	var allHighRateGPS []proto.Message
 	for i := range fit.Messages {
-		if fit.Messages[i].Num == typedef.MesgNumRecord {
+		switch fit.Messages[i].Num {
+		case typedef.MesgNumRecord:
 			allRecords = append(allRecords, fit.Messages[i])
+		case mesgNumHighRateGPS:
+			allHighRateGPS = append(allHighRateGPS, fit.Messages[i])
 		}
 	}
 
@@ -102,9 +106,12 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		// file-creation time, not the session end. Compute the real end time
 		// from StartTime + TotalElapsedTime (Scale 1000 → raw uint32 in ms).
 		// Fall back to session.Timestamp only when the computed value is unusable.
-		sessionEnd := session.StartTime.Add(
-			time.Duration(session.TotalElapsedTime) * time.Millisecond,
-		)
+		var sessionEnd time.Time
+		if session.TotalElapsedTime != basetype.Uint32Invalid && session.TotalElapsedTime > 0 {
+			sessionEnd = session.StartTime.Add(
+				time.Duration(session.TotalElapsedTime) * time.Millisecond,
+			)
+		}
 		if sessionEnd.IsZero() || !sessionEnd.After(sessionStart) {
 			sessionEnd = session.Timestamp
 		}
@@ -119,6 +126,13 @@ func ParseMultiSessionFIT(data []byte, filename string) ([]*model.ActivityData, 
 		}
 
 		sessionFIT := buildSessionFIT(fit, sessionMsg, sessionRecords)
+		for i := range allHighRateGPS {
+			if ts, ok := highRateGPSTimestamp(&allHighRateGPS[i]); ok {
+				if !ts.Before(sessionStart) && !ts.After(sessionEnd) {
+					sessionFIT.Messages = append(sessionFIT.Messages, allHighRateGPS[i])
+				}
+			}
+		}
 		sessionFilename := fmt.Sprintf("%s_session%d", filename, i+1)
 
 		ad, err := buildActivityData(sessionFIT, sessionFilename)
@@ -1340,7 +1354,11 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	// Extract streams, track, sensors
 	data.Streams = ExtractStreams(records, fieldDescs)
 	data.RRIntervals = rrIntervals
-	data.TrackPoints = ExtractTrackPoints(records)
+	if len(data.Streams) > 0 {
+		data.TrackPoints, data.HasHighRateTrack = ExtractHighRateTrackPointsWithFlag(data.Streams, fit.Messages)
+	} else {
+		data.TrackPoints = ExtractTrackPoints(records)
+	}
 	data.Sensors = ExtractSensors(deviceInfos)
 
 	// Extract Suunto session-level developer fields from the Session message
