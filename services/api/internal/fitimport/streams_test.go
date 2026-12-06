@@ -1,12 +1,15 @@
 package fitimport
 
 import (
+	"bytes"
 	"math"
 	"testing"
 	"time"
 
+	"github.com/muktihari/fit/encoder"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
@@ -539,5 +542,137 @@ func TestExtractStreams_DeveloperFieldScaleOffset(t *testing.T) {
 	}
 	if got, ok := df["unscaled_int"].(uint16); !ok || got != 250 {
 		t.Errorf("unscaled_int = %#v, want uint16(250)", df["unscaled_int"])
+	}
+}
+
+func TestParseMultiSessionFIT_PreservesDeveloperFields(t *testing.T) {
+	base := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC)
+	strydAppID := []byte{0x18, 0xfb, 0x2c, 0xf0, 0x1a, 0x4b, 0x43, 0x0d, 0xad, 0x66, 0x98, 0x8c, 0x84, 0x74, 0x21, 0xf4}
+
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type = typedef.FileActivity
+	fileID.Manufacturer = typedef.ManufacturerGarmin
+	fileID.TimeCreated = base
+
+	ddi := mesgdef.NewDeveloperDataId(nil)
+	ddi.DeveloperDataIndex = 0
+	ddi.ApplicationId = strydAppID
+
+	fdPower := mesgdef.NewFieldDescription(nil)
+	fdPower.DeveloperDataIndex = 0
+	fdPower.FieldDefinitionNumber = 0
+	fdPower.FieldName = []string{"Power"}
+	fdPower.Units = []string{"Watts"}
+	fdPower.FitBaseTypeId = basetype.Uint16
+
+	fdSkin := mesgdef.NewFieldDescription(nil)
+	fdSkin.DeveloperDataIndex = 0
+	fdSkin.FieldDefinitionNumber = 1
+	fdSkin.FieldName = []string{"skin_temperature"}
+	fdSkin.Units = []string{"C"}
+	fdSkin.FitBaseTypeId = basetype.Uint16
+	fdSkin.Scale = 100
+
+	// Session 1 (cycling): base .. base+60s
+	bikeRec := mesgdef.NewRecord(nil)
+	bikeRec.Timestamp = base.Add(10 * time.Second)
+	bikeRec.HeartRate = 140
+	bikeRec.SetDeveloperFields(proto.DeveloperField{
+		DeveloperDataIndex: 0,
+		Num:                1,
+		Value:              proto.Uint16(3325),
+	})
+
+	bikeSess := mesgdef.NewSession(nil)
+	bikeSess.Sport = typedef.SportCycling
+	bikeSess.StartTime = base
+	bikeSess.Timestamp = base.Add(60 * time.Second)
+	bikeSess.TotalElapsedTime = 60_000
+	bikeSess.TotalTimerTime = 60_000
+
+	// Session 2 (running): base+120s .. base+180s
+	runStart := base.Add(120 * time.Second)
+	runRec := mesgdef.NewRecord(nil)
+	runRec.Timestamp = runStart.Add(10 * time.Second)
+	runRec.HeartRate = 160
+	runRec.SetDeveloperFields(proto.DeveloperField{
+		DeveloperDataIndex: 0,
+		Num:                0,
+		Value:              proto.Uint16(265),
+	})
+
+	runSess := mesgdef.NewSession(nil)
+	runSess.Sport = typedef.SportRunning
+	runSess.StartTime = runStart
+	runSess.Timestamp = runStart.Add(60 * time.Second)
+	runSess.TotalElapsedTime = 60_000
+	runSess.TotalTimerTime = 60_000
+
+	act := mesgdef.NewActivity(nil)
+	act.Timestamp = runStart.Add(60 * time.Second)
+	act.NumSessions = 2
+	act.Type = typedef.ActivityAutoMultiSport
+
+	var buf bytes.Buffer
+	enc := encoder.New(&buf, encoder.WithProtocolVersion(proto.V2))
+	err := enc.Encode(&proto.FIT{
+		Messages: []proto.Message{
+			fileID.ToMesg(nil),
+			ddi.ToMesg(nil),
+			fdPower.ToMesg(nil),
+			fdSkin.ToMesg(nil),
+			bikeRec.ToMesg(nil),
+			bikeSess.ToMesg(nil),
+			runRec.ToMesg(nil),
+			runSess.ToMesg(nil),
+			act.ToMesg(nil),
+		},
+	})
+	if err != nil {
+		t.Fatalf("encode multisport FIT: %v", err)
+	}
+
+	sessions, err := ParseMultiSessionFIT(buf.Bytes(), "multisport_dev.fit")
+	if err != nil {
+		t.Fatalf("ParseMultiSessionFIT failed: %v", err)
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("sessions = %d, want 2", len(sessions))
+	}
+
+	// Cycling session: scaled clear-text skin_temperature + defs + app.
+	bike := sessions[0]
+	if len(bike.DeveloperFieldDefs) != 2 {
+		t.Errorf("bike DeveloperFieldDefs = %d, want 2", len(bike.DeveloperFieldDefs))
+	}
+	if len(bike.DeveloperApps) != 1 || bike.DeveloperApps[0].AppName != "Stryd" {
+		t.Errorf("bike DeveloperApps = %#v, want [Stryd]", bike.DeveloperApps)
+	}
+	if len(bike.Streams) != 1 {
+		t.Fatalf("bike Streams = %d, want 1", len(bike.Streams))
+	}
+	if got, ok := bike.Streams[0].DeveloperFields["skin_temperature"].(float64); !ok || math.Abs(got-33.25) > 1e-9 {
+		t.Errorf("bike skin_temperature = %#v, want 33.25", bike.Streams[0].DeveloperFields)
+	}
+	if _, numericKey := bike.Streams[0].DeveloperFields["1"]; numericKey {
+		t.Errorf("bike should not have numeric fallback key '1': %#v", bike.Streams[0].DeveloperFields)
+	}
+
+	// Running session: clear-text Power + defs + app.
+	run := sessions[1]
+	if len(run.DeveloperFieldDefs) != 2 {
+		t.Errorf("run DeveloperFieldDefs = %d, want 2", len(run.DeveloperFieldDefs))
+	}
+	if len(run.DeveloperApps) != 1 || run.DeveloperApps[0].AppName != "Stryd" {
+		t.Errorf("run DeveloperApps = %#v, want [Stryd]", run.DeveloperApps)
+	}
+	if len(run.Streams) != 1 {
+		t.Fatalf("run Streams = %d, want 1", len(run.Streams))
+	}
+	if got, ok := run.Streams[0].DeveloperFields["Power"].(uint16); !ok || got != 265 {
+		t.Errorf("run Power = %#v, want uint16(265)", run.Streams[0].DeveloperFields)
+	}
+	if _, numericKey := run.Streams[0].DeveloperFields["0"]; numericKey {
+		t.Errorf("run should not have numeric fallback key '0': %#v", run.Streams[0].DeveloperFields)
 	}
 }

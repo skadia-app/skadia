@@ -157,6 +157,19 @@ func buildSessionFIT(original *proto.FIT, sessionMsg proto.Message, records []pr
 		}
 	}
 
+	// Carry over developer data metadata in canonical order (DeveloperDataId before FieldDescription)
+	// so per-session parsing preserves clear-text developer field names, definitions, and app detection.
+	for i := range original.Messages {
+		if original.Messages[i].Num == typedef.MesgNumDeveloperDataId {
+			result.Messages = append(result.Messages, original.Messages[i])
+		}
+	}
+	for i := range original.Messages {
+		if original.Messages[i].Num == typedef.MesgNumFieldDescription {
+			result.Messages = append(result.Messages, original.Messages[i])
+		}
+	}
+
 	// Records for this session
 	result.Messages = append(result.Messages, records...)
 
