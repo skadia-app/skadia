@@ -507,16 +507,21 @@ func (db *DB) SetRecordingDeviceID(ctx context.Context, activityID, deviceID str
 }
 
 // SetSensorDeviceID links an activity_sensors row to a hardware device.
-// Matching priority: serial_number → ant_device_number → manufacturer_id+product_name.
+// Matching priority: serial_number (within the manufacturer family) →
+// ant_device_number → manufacturer_id+product_name.
 // This intentionally uses field-based matching, NOT array index / device_index.
 func (db *DB) SetSensorDeviceID(ctx context.Context, activityID string, sr model.SensorRecord, deviceID string) error {
 	var err error
 
 	if sr.SerialNumber != nil {
+		// Same identity rule as UpsertHWDevice / idx_devices_serial: one
+		// activity may carry sensors of different manufacturer families that
+		// report the same serial number.
 		_, err = db.Pool.Exec(ctx,
 			`UPDATE activity_sensors SET device_id = $1
-			 WHERE activity_id = $2 AND serial_number = $3`,
-			deviceID, activityID, *sr.SerialNumber,
+			 WHERE activity_id = $2 AND serial_number = $3
+			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4)`,
+			deviceID, activityID, *sr.SerialNumber, int(sr.ManufacturerID),
 		)
 	} else if sr.AntDeviceNumber != nil {
 		_, err = db.Pool.Exec(ctx,
