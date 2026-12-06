@@ -162,7 +162,7 @@ func TestProxyMartinTile_OverridesForeignUserID(t *testing.T) {
 	const authUser = "00000000-0000-0000-0000-0000000000a1"
 	const foreignUser = "00000000-0000-0000-0000-0000000000b2"
 
-	var gotPath string
+	var gotPath, gotRawQuery string
 	var gotQuery url.Values
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/catalog" {
@@ -171,6 +171,7 @@ func TestProxyMartinTile_OverridesForeignUserID(t *testing.T) {
 			return
 		}
 		gotPath = r.URL.Path
+		gotRawQuery = r.URL.RawQuery
 		gotQuery = r.URL.Query()
 		w.Header().Set("Content-Type", "application/x-protobuf")
 		_, _ = w.Write([]byte("tile"))
@@ -180,15 +181,21 @@ func TestProxyMartinTile_OverridesForeignUserID(t *testing.T) {
 	tests := []struct {
 		name  string
 		query string
+		wantV string // value of v forwarded upstream
 	}{
-		{"no user_id", "v=1"},
-		{"foreign user_id", "user_id=" + foreignUser + "&v=1"},
-		{"repeated user_id", "user_id=" + foreignUser + "&user_id=" + authUser + "&user_id=" + foreignUser + "&v=1"},
-		{"empty user_id", "user_id=&v=1"},
+		{"no user_id", "v=1", "1"},
+		{"foreign user_id", "user_id=" + foreignUser + "&v=1", "1"},
+		{"repeated user_id", "user_id=" + foreignUser + "&user_id=" + authUser + "&user_id=" + foreignUser + "&v=1", "1"},
+		{"empty user_id", "user_id=&v=1", "1"},
+		{"percent-encoded key", "user%5Fid=" + foreignUser + "&v=1", "1"},
+		{"encoded separator in value", "user_id=" + foreignUser + "%26user_id%3D" + foreignUser + "&v=1", "1"},
+		// A semicolon is not a query separator; the malformed pair is dropped
+		// instead of being forwarded as raw text.
+		{"semicolon separator", "v=1;user_id=" + foreignUser, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotPath, gotQuery = "", nil
+			gotPath, gotRawQuery, gotQuery = "", "", nil
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/tiles/summits/14/8647/5761?"+tt.query, nil)
 			rec := httptest.NewRecorder()
 			newTileProxyRouter(upstream.URL, authUser).ServeHTTP(rec, req)
@@ -202,8 +209,12 @@ func TestProxyMartinTile_OverridesForeignUserID(t *testing.T) {
 			if ids := gotQuery["user_id"]; len(ids) != 1 || ids[0] != authUser {
 				t.Errorf("upstream user_id = %v, want exactly [%s]", ids, authUser)
 			}
-			if v := gotQuery.Get("v"); v != "1" {
-				t.Errorf("upstream v = %q, want it forwarded unchanged", v)
+			// The tile server must not see the client-supplied id in any form.
+			if decoded, err := url.QueryUnescape(gotRawQuery); err != nil || strings.Contains(decoded, foreignUser) {
+				t.Errorf("upstream raw query %q carries the client-supplied user_id", gotRawQuery)
+			}
+			if v := gotQuery.Get("v"); v != tt.wantV {
+				t.Errorf("upstream v = %q, want %q", v, tt.wantV)
 			}
 			if got := rec.Header().Get("Cache-Control"); got != "private, max-age=3600" {
 				t.Errorf("Cache-Control = %q", got)
