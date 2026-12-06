@@ -15,8 +15,9 @@ function summitIcon(category: PassedSummit['category']): string {
 }
 
 // osm_id=0 is a known DB import issue: multiple summits can have id=0.
+// Real summits are keyed by OSM type + id (node and way ids overlap).
 function summitKey(s: PassedSummit): string {
-  return s.osm_id > 0 ? String(s.osm_id) : `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`
+  return s.osm_id > 0 ? `${s.osm_type ?? ''}${s.osm_id}` : `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`
 }
 
 export function SummitBadge({ summits, onHover, isPinned, onTogglePin }: Props) {

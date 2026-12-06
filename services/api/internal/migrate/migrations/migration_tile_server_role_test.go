@@ -346,15 +346,15 @@ func TestMigration_TileServerRole_PerUserTilesThroughDefiner(t *testing.T) {
 	}
 	const summitOsmID = int64(990000000101)
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO osm_pois (id, osm_id, name, category, type, subtype, ele, geom)
-		 VALUES (990000000101, $1, 'Synthetic Tiles Summit', 'summit', 'peak', 'peak', 2101,
+		`INSERT INTO osm_pois (id, osm_type, osm_id, name, category, type, subtype, ele, geom)
+		 VALUES (990000000101, 'N', $1, 'Synthetic Tiles Summit', 'summit', 'peak', 'peak', 2101,
 		         ST_SetSRID(ST_MakePoint(10.0105, 47.0105), 4326))`,
 		summitOsmID,
 	); err != nil {
 		t.Fatalf("insert synthetic osm_pois: %v", err)
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_id) VALUES ($1, 'summit', 'Synthetic Tiles Summit', $2)`,
+		`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id) VALUES ($1, 'summit', 'Synthetic Tiles Summit', 'N', $2)`,
 		activityID, summitOsmID,
 	); err != nil {
 		t.Fatalf("insert synthetic geo tag: %v", err)

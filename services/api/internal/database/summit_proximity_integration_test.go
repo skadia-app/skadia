@@ -46,8 +46,8 @@ func insertTestSummit(t *testing.T, pool *pgxpool.Pool, name string, lat, lng fl
 	osmID := -(time.Now().UnixNano() % 1_000_000_000)
 
 	_, err := pool.Exec(ctx, `
-		INSERT INTO osm_pois (osm_id, name, category, geom)
-		VALUES ($1, $2, 'summit',
+		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, geom)
+		VALUES ($1, 'R', $2, 'summit', 'natural',
 		        ST_SetSRID(ST_MakePoint($4, $3), 4326))
 	`, osmID, name, lat, lng)
 	if err != nil {

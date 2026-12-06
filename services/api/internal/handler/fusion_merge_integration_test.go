@@ -2057,22 +2057,24 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 	insertTestPhoto(t, actA, "hash-a")
 	insertTestPhoto(t, actB, "hash-b")
 
-	// Insert geo_tags: A gets osm_id 100+200, B gets osm_id 200+300 (200 overlaps).
-	insertTestGeoTag := func(t *testing.T, activityID string, osmID int64) {
+	// Insert geo_tags: A gets node 100 + node 200, B gets node 200 + way 200.
+	// Node 200 overlaps and is dedup'd; way 200 is a different OSM object with
+	// the same number and must be kept.
+	insertTestGeoTag := func(t *testing.T, activityID, osmType string, osmID int64) {
 		t.Helper()
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO activity_geo_tags (activity_id, category, name, osm_id)
-			 VALUES ($1, 'peak', 'Test Peak', $2)`,
-			activityID, osmID,
+			`INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id)
+			 VALUES ($1, 'summit', 'Test Peak', $2, $3)`,
+			activityID, osmType, osmID,
 		); err != nil {
-			t.Fatalf("insert geo_tag (%d) for %s: %v", osmID, activityID, err)
+			t.Fatalf("insert geo_tag (%s%d) for %s: %v", osmType, osmID, activityID, err)
 		}
 	}
 
-	insertTestGeoTag(t, actA, 100)
-	insertTestGeoTag(t, actA, 200)
-	insertTestGeoTag(t, actB, 200) // overlapping osm_id — should be dedup'd
-	insertTestGeoTag(t, actB, 300)
+	insertTestGeoTag(t, actA, "N", 100)
+	insertTestGeoTag(t, actA, "N", 200)
+	insertTestGeoTag(t, actB, "N", 200) // overlapping OSM object — should be dedup'd
+	insertTestGeoTag(t, actB, "W", 200) // same number, different OSM object — kept
 
 	// Insert 1 privacy_section per source.
 	insertTestPrivacySection := func(t *testing.T, activityID string) {
@@ -2137,7 +2139,7 @@ func TestRelatedTablesUnionCopy(t *testing.T) {
 		t.Errorf("merged photos: want 2, got %d", got)
 	}
 	if got := countRows(t, "activity_geo_tags", mergedID); got != 3 {
-		t.Errorf("merged geo_tags: want 3 (dedup by osm_id — 200 counted once), got %d", got)
+		t.Errorf("merged geo_tags: want 3 (dedup by osm_type+osm_id — node 200 counted once, way 200 kept), got %d", got)
 	}
 	if got := countRows(t, "activity_privacy_sections", mergedID); got != 2 {
 		t.Errorf("merged privacy_sections: want 2 (no dedup), got %d", got)

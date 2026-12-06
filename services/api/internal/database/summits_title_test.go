@@ -48,17 +48,17 @@ func TestGetSummitActivitiesUseAutoTitleForEmptySourceUnlessManual(t *testing.T)
 		t.Fatalf("insert activities: %v", err)
 	}
 	if _, err := db.Pool.Exec(ctx, `
-		INSERT INTO activity_geo_tags (activity_id, category, name, osm_id)
+		INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id)
 		VALUES
-			($1, 'summit', 'Test Summit', 123456),
-			($2, 'summit', 'Test Summit', 123456),
-			($3, 'summit', 'Test Summit', 123456)`,
+			($1, 'summit', 'Test Summit', 'N', 123456),
+			($2, 'summit', 'Test Summit', 'N', 123456),
+			($3, 'summit', 'Test Summit', 'N', 123456)`,
 		manualID, generatedID, sourceID); err != nil {
 		t.Fatalf("insert summit tags: %v", err)
 	}
 
 	osmID := int64(123456)
-	activities, err := db.GetSummitActivities(ctx, userID, &osmID, "")
+	activities, err := db.GetSummitActivities(ctx, userID, "N", &osmID, "")
 	if err != nil {
 		t.Fatalf("GetSummitActivities: %v", err)
 	}
