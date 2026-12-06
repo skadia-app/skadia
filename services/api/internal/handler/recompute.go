@@ -596,7 +596,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	var data *model.ActivityData
 	switch info.FileFormat {
 	case "fit":
-		data, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), info.OriginalFilename)
+		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), info.OriginalFilename)
 	case "tcx":
@@ -1195,6 +1195,18 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	return nil
+}
+
+// parseFITForReprocess parses an original FIT file the way the import does: a
+// multi-session file whose sessions share one sport is imported as one merged
+// activity (ParseMultiSessionFIT), so its re-parse must merge the sessions too
+// instead of keeping only the first session's totals. Files the import splits
+// into several activities (multisport) keep the single-session parse.
+func parseFITForReprocess(raw []byte, filename string) (*model.ActivityData, error) {
+	if activities, err := fitimport.ParseMultiSessionFIT(raw, filename); err == nil && len(activities) == 1 {
+		return activities[0], nil
+	}
+	return fitimport.ParseFIT(bytes.NewReader(raw), filename)
 }
 
 func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *model.Activity) (string, string) {
