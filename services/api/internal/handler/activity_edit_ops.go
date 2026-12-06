@@ -713,6 +713,7 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 	// Keep lat/lng paired atomically when both are requested so duplicate
 	// source timestamps never synthesize a mismatched (lat, lng) coordinate.
 	hasLat, hasLng := false, false
+	wrote := false
 	for _, field := range fields {
 		switch field {
 		case "lat":
@@ -740,6 +741,7 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 		); err != nil {
 			return err
 		}
+		wrote = true
 	}
 
 	for _, field := range fields {
@@ -787,8 +789,12 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 		if err != nil {
 			return err
 		}
+		wrote = true
 	}
-	return nil
+	if !wrote {
+		return nil
+	}
+	return database.BumpStreamsRevTx(ctx, tx, targetID)
 }
 
 // mergeActivityTags copies all tag associations from sourceID to targetID.

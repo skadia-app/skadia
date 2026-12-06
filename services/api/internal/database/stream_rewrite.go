@@ -364,6 +364,8 @@ func (db *DB) DeleteStreamsLocked(ctx context.Context, activityID string) error 
 // streams within tx. The caller must hold the activity's stream lock. An empty
 // streams slice is refused with ErrEmptyStreamReplacement when stream points
 // are stored, so a parser that unexpectedly returns nothing cannot wipe them.
+// The delete and the insert each bump streams_rev, so a replacement counts as
+// two revisions; only change detection matters, not the exact count.
 func (db *DB) ReplaceStreamsTx(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) error {
 	if len(streams) == 0 {
 		var stored bool
@@ -425,4 +427,25 @@ func (db *DB) RewriteStreams(ctx context.Context, activityID string,
 		}
 		return db.ReplaceStreamsTx(ctx, tx, activityID, streams)
 	})
+}
+
+// bumpStreamsRevTx increments activities.streams_rev, the per-activity counter
+// that invalidates results derived from the stored stream. Every writer that
+// changes activity_streams rows calls it in the same transaction as the write
+// (bump where rows change, not when the stream lock is taken: taking the lock
+// alone, e.g. a track rebuild, leaves the stream untouched). A missing
+// activity is a no-op.
+func bumpStreamsRevTx(ctx context.Context, q Querier, activityID string) error {
+	if _, err := q.Exec(ctx,
+		`UPDATE activities SET streams_rev = streams_rev + 1 WHERE id = $1`,
+		activityID); err != nil {
+		return fmt.Errorf("bump streams_rev: %w", err)
+	}
+	return nil
+}
+
+// BumpStreamsRevTx is bumpStreamsRevTx for writers outside this package that
+// change activity_streams rows directly.
+func BumpStreamsRevTx(ctx context.Context, q Querier, activityID string) error {
+	return bumpStreamsRevTx(ctx, q, activityID)
 }

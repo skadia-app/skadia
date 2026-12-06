@@ -468,13 +468,35 @@ type streamCopier interface {
 // InsertStreams writes stream points for an activity. Every column written
 // here must also be read by GetStreamPoints, so stream rewrites (ReplaceStreams)
 // keep all data.
+//
+// The copy and the streams_rev bump share one transaction.
 func (db *DB) InsertStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
-	return copyStreams(ctx, db.Pool, activityID, streams)
+	if len(streams) == 0 {
+		return nil
+	}
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin stream insert: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := db.InsertStreamsTx(ctx, tx, activityID, streams); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit stream insert: %w", err)
+	}
+	return nil
 }
 
 // InsertStreamsTx is InsertStreams within a caller-managed transaction.
 func (db *DB) InsertStreamsTx(ctx context.Context, tx pgx.Tx, activityID string, streams []model.StreamPoint) error {
-	return copyStreams(ctx, tx, activityID, streams)
+	if len(streams) == 0 {
+		return nil
+	}
+	if err := copyStreams(ctx, tx, activityID, streams); err != nil {
+		return err
+	}
+	return bumpStreamsRevTx(ctx, tx, activityID)
 }
 
 func copyStreams(ctx context.Context, q streamCopier, activityID string, streams []model.StreamPoint) error {
@@ -649,14 +671,16 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 		if err := ConfigureStreamUpdateTx(ctx, tx); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE activity_streams AS a
 			SET speed_ms = v.speed
 			FROM unnest($1::timestamptz[], $2::float8[]) AS v(t, speed)
 			WHERE a.activity_id = $3 AND a.time = v.t`,
 			times, speeds, activityID,
-		)
-		return err
+		); err != nil {
+			return err
+		}
+		return bumpStreamsRevTx(ctx, tx, activityID)
 	})
 	if err != nil {
 		return fmt.Errorf("update stream speeds: %w", err)
@@ -2569,11 +2593,14 @@ func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string)
 }
 
 func deleteStreams(ctx context.Context, q Querier, activityID string) error {
-	_, err := q.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, activityID)
+	tag, err := q.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, activityID)
 	if err != nil {
 		return fmt.Errorf("delete streams: %w", err)
 	}
-	return nil
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	return bumpStreamsRevTx(ctx, q, activityID)
 }
 
 // DeleteTrack removes the track geometry for an activity.
