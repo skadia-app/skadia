@@ -57,39 +57,147 @@ func (db *DB) GetFusionQueueActivities(ctx context.Context, userID string, limit
 	return ids, nil
 }
 
-// FindFusionCandidates sucht Aktivitäten die zeitlich nahe beieinander liegen.
-// timeWindowMin gibt das maximale Zeitfenster in Minuten an (Default 30).
-// Sport-Typ wird bewusst NICHT gefiltert, da dieselbe Aktivität
-// auf verschiedenen Geräten mit unterschiedlichem Sport-Typ geloggt werden kann
-// (z.B. Wanderung als "cycling" auf Radcomputer + "hiking" auf GPS-Gerät).
-// Gibt IDs von Kandidaten zurück (max. 10).
-//
-// Phase 4a workshop-gate confirmed (avg 98.5% GPS overlap, fraction 1.00) —
-// group secondaries are legitimate fusion candidates (same ride, second device).
-// is_group_secondary=FALSE filter removed here to keep Tier-2 import matching
-// aligned with the workshop queue (GetFusionQueueActivities, Task 41).
+// GetMaxFusionActivityDurationSec returns the longest effective duration in
+// seconds among a user's GPS activities (using ended_at when ended_at > started_at,
+// otherwise elapsed_time_s when > 0). Callers running FindFusionCandidates across
+// many activities compute this once per run so the candidate query can use a
+// lossless index range scan on (user_id, started_at).
+func (db *DB) GetMaxFusionActivityDurationSec(ctx context.Context, userID string) (int64, error) {
+	var maxSec int64
+	err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(
+			CEIL(MAX(
+				CASE
+					WHEN ended_at IS NOT NULL AND ended_at > started_at
+						THEN EXTRACT(EPOCH FROM (ended_at - started_at))
+					WHEN elapsed_time_s IS NOT NULL AND elapsed_time_s > 0
+						THEN elapsed_time_s::double precision
+					ELSE 0
+				END
+			))::bigint,
+			0
+		)
+		FROM activities
+		WHERE user_id = $1 AND has_gps = TRUE`,
+		userID,
+	).Scan(&maxSec)
+	if err != nil {
+		return 0, fmt.Errorf("get max fusion activity duration: %w", err)
+	}
+	return maxSec, nil
+}
+
+// FindFusionCandidates finds GPS activities that temporally overlap with the
+// given activity, or start within timeWindowMin minutes when either activity
+// lacks both a valid ended_at (> started_at) and a positive elapsed_time_s.
+// Sport type is intentionally unfiltered because dual-device recordings may log
+// different sport types. Already-merged activities (merged_id) remain eligible
+// so a third device imported later can still be paired; absorbed source
+// activities (source_id) are excluded. Returns up to 10 candidate activity IDs
+// ordered by closest start time.
 func (db *DB) FindFusionCandidates(ctx context.Context, userID string, activityID string, timeWindowMin int) ([]string, error) {
+	return db.FindFusionCandidatesWithMaxDuration(ctx, userID, activityID, timeWindowMin, 0)
+}
+
+// FindFusionCandidatesWithMaxDuration behaves like FindFusionCandidates while
+// reusing a precomputed maxDurationSec from GetMaxFusionActivityDurationSec.
+// Passing maxDurationSec <= 0 computes the user's maximum duration on demand.
+func (db *DB) FindFusionCandidatesWithMaxDuration(ctx context.Context, userID string, activityID string, timeWindowMin int, maxDurationSec int64) ([]string, error) {
 	if timeWindowMin <= 0 {
 		timeWindowMin = 30
 	}
+	if maxDurationSec <= 0 {
+		var err error
+		maxDurationSec, err = db.GetMaxFusionActivityDurationSec(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	timeWindowSec := int64(timeWindowMin * 60)
 	var candidateIDs []string
 	rows, err := db.Pool.Query(ctx, `
-        SELECT b.id FROM activities a
-        JOIN activities b ON b.user_id = a.user_id
-            AND b.id != a.id
-            -- is_group_secondary filter removed Phase 4a gate
-            AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
-            AND (
-                -- Zeitlicher Overlap: Aktivitäten überschneiden sich
-                (b.ended_at IS NOT NULL AND a.ended_at IS NOT NULL
-                 AND b.started_at < a.ended_at AND b.ended_at > a.started_at)
-                OR
-                -- Fallback: Start-Differenz innerhalb Zeitfenster
-                ABS(EXTRACT(EPOCH FROM (b.started_at - a.started_at))) <= $3
+        WITH ref AS (
+            SELECT
+                a.id,
+                a.user_id,
+                a.started_at,
+                CASE
+                    WHEN a.ended_at IS NOT NULL AND a.ended_at > a.started_at THEN a.ended_at
+                    WHEN a.elapsed_time_s IS NOT NULL AND a.elapsed_time_s > 0
+                        THEN a.started_at + (a.elapsed_time_s * INTERVAL '1 second')
+                    ELSE NULL
+                END AS eff_end
+            FROM activities a
+            WHERE a.id = $1 AND a.user_id = $2
+        ),
+        scoped AS (
+            SELECT
+                b.id,
+                b.started_at,
+                ref.started_at AS ref_started_at,
+                ref.eff_end AS ref_eff_end,
+                CASE
+                    WHEN b.ended_at IS NOT NULL AND b.ended_at > b.started_at THEN b.ended_at
+                    WHEN b.elapsed_time_s IS NOT NULL AND b.elapsed_time_s > 0
+                        THEN b.started_at + (b.elapsed_time_s * INTERVAL '1 second')
+                    ELSE NULL
+                END AS b_eff_end
+            FROM ref
+            JOIN activities b
+              ON b.user_id = ref.user_id
+             AND b.id != ref.id
+             AND b.has_gps = TRUE
+             -- Lossless index range bounds on (user_id, started_at):
+             -- no activity with duration <= $4 can overlap ref if it started earlier
+             -- than ref.started_at - max($4, $3), and no activity can overlap ref or
+             -- satisfy the fallback window if it started after max(ref.eff_end, ref.started_at + $3).
+             AND b.started_at >= ref.started_at - (GREATEST($4::bigint, $3::bigint) * INTERVAL '1 second')
+             AND b.started_at <= GREATEST(
+                 COALESCE(ref.eff_end, ref.started_at),
+                 ref.started_at + ($3::bigint * INTERVAL '1 second')
+             )
+             AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = b.id)
+        )
+        SELECT s.id
+        FROM scoped s
+        WHERE (
+            -- Temporal overlap when both activities have a valid effective end timestamp
+            -- (ended_at > started_at, or started_at + elapsed_time_s when elapsed_time_s > 0).
+            -- Require at least 25% overlap of the shorter activity AND a minimum absolute
+            -- floor (up to 60s, capped at 50% of the shorter activity) to reject sequential
+            -- back-to-back recordings with minor clock skew while preserving late-start or
+            -- early-battery-drain dual-device recordings regardless of start-time offset.
+            (
+                s.ref_eff_end IS NOT NULL
+                AND s.b_eff_end IS NOT NULL
+                AND s.started_at < s.ref_eff_end
+                AND s.b_eff_end > s.ref_started_at
+                AND EXTRACT(EPOCH FROM (LEAST(s.ref_eff_end, s.b_eff_end) - GREATEST(s.ref_started_at, s.started_at)))
+                    >= GREATEST(
+                        LEAST(
+                            60.0,
+                            0.5 * LEAST(
+                                EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
+                                EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                            )
+                        ),
+                        0.25 * LEAST(
+                            EXTRACT(EPOCH FROM (s.ref_eff_end - s.ref_started_at)),
+                            EXTRACT(EPOCH FROM (s.b_eff_end - s.started_at))
+                        )
+                    )
             )
-        WHERE a.id = $1 AND a.user_id = $2
+            OR
+            -- Fallback to the start-time window only when either activity lacks both
+            -- a valid ended_at and a positive elapsed_time_s.
+            (
+                (s.ref_eff_end IS NULL OR s.b_eff_end IS NULL)
+                AND ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) <= $3
+            )
+        )
+        ORDER BY ABS(EXTRACT(EPOCH FROM (s.started_at - s.ref_started_at))) ASC, s.id ASC
         LIMIT 10`,
-		activityID, userID, timeWindowMin*60,
+		activityID, userID, timeWindowSec, maxDurationSec,
 	)
 	if err != nil {
 		return nil, err
