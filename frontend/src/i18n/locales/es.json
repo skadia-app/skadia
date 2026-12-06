@@ -179,6 +179,11 @@
       "progress_other": "{{completed}} de {{count}} archivos procesados",
       "progressLabel": "Progreso de la subida",
       "errorHttp": "El servidor no aceptó el archivo (HTTP {{status}})",
+      "announce": {
+        "running_one": "Subida en curso: {{count}} archivo",
+        "running_other": "Subida en curso: {{count}} archivos",
+        "finished": "Subida finalizada: {{details}}"
+      },
       "finished_one": "{{count}} archivo procesado",
       "finished_other": "{{count}} archivos procesados",
       "state": {
