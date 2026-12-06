@@ -24,6 +24,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Importing a data export that contains files with metadata sidecars no longer fails; the sidecars are restored with their files.
+- The storage check at API start no longer reports the metadata sidecars of stored files as orphaned objects.
 - Heatmaps on the activity comparison and lift inspector maps work again because all map views now attach authentication headers exclusively to same-origin `/api/v1/tiles/` requests (and never to foreign tile hosts).
 - The `offline_map` capability now reports available only when both `basemap.pmtiles` is present and non-empty and the tile server actively publishes the `basemap` source.
 - Cold-loading the map page no longer gets stuck on an interim base layer before capabilities arrive, settings no longer overwrite a capability-blocked default, and maps that previously read the wrong `skadia-map-defaults` key now load your stored default reliably.
