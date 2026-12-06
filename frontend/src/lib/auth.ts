@@ -99,8 +99,14 @@ function scheduleRefresh(token: string): void {
   }, refreshInMs)
 }
 
-/** Refresh the access token via HttpOnly cookie */
-export async function refreshToken(): Promise<boolean> {
+/**
+ * Refresh the access token via HttpOnly cookie.
+ *
+ * A failed refresh clears the token and tells other tabs to log out, unless
+ * `quiet` is set. The in-flight request is shared, so the first caller's
+ * `quiet` setting applies to concurrent callers.
+ */
+export async function refreshToken(options?: { quiet?: boolean }): Promise<boolean> {
   if (DEV_AUTH) return true
 
   // Deduplicate concurrent refresh calls — only one in-flight at a time
@@ -116,14 +122,14 @@ export async function refreshToken(): Promise<boolean> {
         signal: ctrl.signal,
       })
       if (!res.ok) {
-        clearToken()
+        if (!options?.quiet) clearToken()
         return false
       }
       const data = (await res.json()) as { token: string }
       setToken(data.token)
       return true
     } catch {
-      clearToken()
+      if (!options?.quiet) clearToken()
       return false
     } finally {
       clearTimeout(timeoutId)
@@ -146,6 +152,15 @@ export async function tryRestoreSession(): Promise<boolean> {
   if (accessToken) return true
 
   return refreshToken()
+}
+
+/**
+ * Like `tryRestoreSession`, but a missing session has no side effects (no
+ * token clearing, no logout broadcast), so public pages can probe for one.
+ */
+export async function restoreSessionQuietly(): Promise<boolean> {
+  if (DEV_AUTH || accessToken) return true
+  return refreshToken({ quiet: true })
 }
 
 /** Authenticated fetch wrapper — adds Authorization header, retries once on 401 */

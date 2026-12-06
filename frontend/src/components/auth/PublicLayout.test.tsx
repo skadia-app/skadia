@@ -1,19 +1,23 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LANGUAGE_STORAGE_KEY } from '@/i18n/languagePreference'
+import { clearToken, setToken } from '@/lib/auth'
 import { ToastProvider } from '@/lib/toast'
 
 const authMock = vi.hoisted(() => ({
   getAuthConfig: vi.fn(),
   register: vi.fn(),
+  updateMe: vi.fn(),
 }))
 
 vi.mock('@/api/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/auth')>()),
   getAuthConfig: authMock.getAuthConfig,
   register: authMock.register,
+  updateMe: authMock.updateMe,
 }))
 
 import ForgotPasswordPage from '@/pages/ForgotPasswordPage'
@@ -22,22 +26,40 @@ import RegisterPage from '@/pages/RegisterPage'
 import PublicLayout from './PublicLayout'
 
 function renderPublicRoutes(initialPath: string) {
+  const queryClient = new QueryClient()
   return render(
-    <ToastProvider>
-      <MemoryRouter initialEntries={[initialPath]}>
-        <Routes>
-          <Route element={<PublicLayout />}>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          </Route>
-        </Routes>
-      </MemoryRouter>
-    </ToastProvider>,
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[initialPath]}>
+          <Routes>
+            <Route element={<PublicLayout />}>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
   )
 }
 
+function stubRefreshEndpoint(ok: boolean) {
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
+    ok
+      ? new Response(JSON.stringify({ token: 'refreshed-token' }), { status: 200 })
+      : new Response('{}', { status: 401 }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 describe('public language selector', () => {
+  afterEach(() => {
+    clearToken()
+    vi.unstubAllGlobals()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     authMock.register.mockResolvedValue({ status: 'verification_email_sent' })
@@ -110,5 +132,73 @@ describe('public language selector', () => {
     await waitFor(() => {
       expect(authMock.register).toHaveBeenCalledWith('new@example.test', 'new_user', 'long enough password', 'it')
     })
+  })
+
+  it('does not touch the profile or other tabs without a session', async () => {
+    const fetchMock = stubRefreshEndpoint(false)
+    renderPublicRoutes('/register')
+
+    await userEvent.click(screen.getByRole('button', { name: 'English' }))
+
+    expect(await screen.findByText('Create account')).toBeInTheDocument()
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    expect(authMock.updateMe).not.toHaveBeenCalled()
+  })
+
+  it('saves the choice to the profile when a session is already in memory', async () => {
+    setToken('in-memory-token')
+    authMock.updateMe.mockResolvedValue({ locale: 'fr' })
+    renderPublicRoutes('/forgot-password')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Français, French' }))
+
+    await waitFor(() => expect(authMock.updateMe).toHaveBeenCalledWith({ locale: 'fr' }))
+    expect(screen.getByRole('button', { name: 'Français, French' })).toHaveAttribute('aria-pressed', 'true')
+    expect(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe('fr')
+  })
+
+  it('restores the session on a cold start before saving to the profile', async () => {
+    const fetchMock = stubRefreshEndpoint(true)
+    authMock.updateMe.mockResolvedValue({ locale: 'it' })
+    renderPublicRoutes('/forgot-password')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Italiano, Italian' }))
+
+    await waitFor(() => expect(authMock.updateMe).toHaveBeenCalledWith({ locale: 'it' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/auth/refresh')
+  })
+
+  it('still switches the page when the profile update fails', async () => {
+    setToken('in-memory-token')
+    authMock.updateMe.mockRejectedValue(new Error('internal_error'))
+    renderPublicRoutes('/forgot-password')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Español, Spanish' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Español, Spanish' })).toHaveAttribute('aria-pressed', 'true'),
+    )
+  })
+
+  it('switches locally first and sends only the latest choice to the profile', async () => {
+    setToken('in-memory-token')
+    let releaseFirst: (me: unknown) => void = () => {}
+    authMock.updateMe
+      .mockImplementationOnce(() => new Promise(resolve => (releaseFirst = resolve)))
+      .mockResolvedValue({ locale: 'es' })
+    renderPublicRoutes('/forgot-password')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Français, French' }))
+    await waitFor(() => expect(authMock.updateMe).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: 'Italiano, Italian' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Español, Spanish' }))
+    // The page already shows the latest choice while the first save is still pending.
+    expect(screen.getByRole('button', { name: 'Español, Spanish' })).toHaveAttribute('aria-pressed', 'true')
+
+    releaseFirst({ locale: 'fr' })
+
+    await waitFor(() => expect(authMock.updateMe).toHaveBeenCalledTimes(2))
+    expect(authMock.updateMe.mock.calls.map(call => call[0])).toEqual([{ locale: 'fr' }, { locale: 'es' }])
   })
 })
