@@ -391,8 +391,9 @@ func (h *Handler) reimportActivityDeveloperFields(ctx context.Context, c databas
 		// Streams may hold several rows per timestamp (duplicated streams,
 		// see issue #189). The file point is not consumed: every unmarked
 		// copy with developer fields gets it, copies without developer
-		// fields stay without, and the duplicates themselves are kept;
-		// removing them is not this job's concern.
+		// fields stay without. On write-back, copyStreams collapses
+		// lossless duplicates/complements while keeping genuine conflicts
+		// untouched.
 		for i := range streams {
 			s := &streams[i]
 			if s.DeveloperFieldsFormat != 0 || len(s.DeveloperFields) == 0 {
