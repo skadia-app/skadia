@@ -146,6 +146,7 @@ func TestValueCheckKeyHash(t *testing.T) {
 		{"sibling start", func(k *ValueCheckKey) { k.Siblings[0].StartedAt = vcAt(5) }},
 		{"sibling end", func(k *ValueCheckKey) { k.Siblings[0].EndedAt = vcAt(3500) }},
 		{"sibling device", func(k *ValueCheckKey) { k.Siblings[0].RecordingDeviceID = "" }},
+		{"sibling altitude dem", func(k *ValueCheckKey) { k.Siblings[0].AltitudeIsDEM = true }},
 		{"sibling removed", func(k *ValueCheckKey) { k.Siblings = nil }},
 	}
 	seen := map[string]string{h0: "base"}
