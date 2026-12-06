@@ -543,9 +543,19 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				if key == model.DeveloperFieldsFormatKey {
 					continue // reserved for the stored value format
 				}
-				if key == "radar_ranges" {
-					// Derived from the raw value so sentinels stay recognizable
-					// after Scale and Offset are applied.
+				// Promote known developer fields to dedicated columns. They are
+				// derived from the raw value so sentinels stay recognizable
+				// after Scale and Offset are applied.
+				switch key {
+				case "running_smoothness":
+					sp.RunningSmoothnessPct = devFieldFloat64(df.Value, devFieldDescs[k])
+				case "glucose":
+					sp.GlucoseMgDl = devFieldFloat64(df.Value, devFieldDescs[k])
+				case "radar_current":
+					sp.RadarVehicleCount = devFieldInt16(df.Value, devFieldDescs[k])
+				case "radar_total":
+					sp.RadarTotalCount = devFieldInt16(df.Value, devFieldDescs[k])
+				case "radar_ranges":
 					sp.RadarNearestRangeM = radarNearestRangeM(df.Value, devFieldDescs[k])
 				}
 				val, ok := extractDevFieldValue(df.Value, devFieldDescs[k])
@@ -566,12 +576,6 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				devFields[key] = val
 			}
 			if len(devFields) > 0 {
-				// Promote known developer fields to dedicated columns.
-				sp.RunningSmoothnessPct = devFieldFloat(devFields, "running_smoothness")
-				sp.GlucoseMgDl = devFieldFloat(devFields, "glucose")
-				sp.RadarVehicleCount = devFieldInt16(devFields, "radar_current")
-				sp.RadarTotalCount = devFieldInt16(devFields, "radar_total")
-
 				sp.DeveloperFields = devFields
 				sp.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
 			}
@@ -621,44 +625,56 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(streams))
 }
 
-// devFieldFloat extracts a float64 developer field value by key, accepting
-// both float64 and float32 source types. Returns nil if the key is missing
-// or the value type is unsupported.
-func devFieldFloat(fields map[string]any, key string) *float64 {
-	v, ok := fields[key]
+// devFieldNumber returns a scalar numeric developer field value as it is
+// stored: Scale and Offset are applied to integer values as in
+// extractDevFieldValue, while invalid sentinels, non-finite values, arrays and
+// non-numeric values yield ok=false.
+func devFieldNumber(val proto.Value, fd *mesgdef.FieldDescription) (float64, bool) {
+	switch val.Type() {
+	case proto.TypeInt8, proto.TypeUint8,
+		proto.TypeInt16, proto.TypeUint16,
+		proto.TypeInt32, proto.TypeUint32,
+		proto.TypeInt64, proto.TypeUint64,
+		proto.TypeFloat32, proto.TypeFloat64:
+	default:
+		return 0, false
+	}
+	if fd != nil && fd.FitBaseTypeId.Valid() && val.Align(fd.FitBaseTypeId) && !val.Valid(fd.FitBaseTypeId) {
+		return 0, false
+	}
+	f, ok := devValueToFloat64(val.Any())
 	if !ok {
-		return nil
+		return 0, false
 	}
-	switch val := v.(type) {
-	case float64:
-		return &val
-	case float32:
-		f := float64(val)
-		return &f
+	if isIntegerValueType(val.Type()) {
+		scale, offset := devFieldScaleOffset(fd)
+		f = f/scale - offset
 	}
-	return nil
+	return f, true
 }
 
-// devFieldInt16 extracts an int16 developer field value by key, accepting
-// float64, float32, and int64 source types. Returns nil if the key is missing
-// or the value type is unsupported.
-func devFieldInt16(fields map[string]any, key string) *int16 {
-	v, ok := fields[key]
+// devFieldFloat64 returns a promoted developer field value for a float column.
+func devFieldFloat64(val proto.Value, fd *mesgdef.FieldDescription) *float64 {
+	f, ok := devFieldNumber(val, fd)
 	if !ok {
 		return nil
 	}
-	switch val := v.(type) {
-	case float64:
-		i := int16(val)
-		return &i
-	case float32:
-		i := int16(val)
-		return &i
-	case int64:
-		i := int16(val)
-		return &i
+	return &f
+}
+
+// devFieldInt16 returns a promoted developer field value for a SMALLINT
+// column, rounded to the nearest integer; values outside int16 yield nil.
+func devFieldInt16(val proto.Value, fd *mesgdef.FieldDescription) *int16 {
+	f, ok := devFieldNumber(val, fd)
+	if !ok {
+		return nil
 	}
-	return nil
+	r := math.Round(f)
+	if r < math.MinInt16 || r > math.MaxInt16 {
+		return nil
+	}
+	v := int16(r)
+	return &v
 }
 
 // extractDevFieldValue returns the decoded developer field value, applying FIT

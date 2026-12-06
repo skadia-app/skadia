@@ -801,3 +801,84 @@ func TestExtractStreams_RadarNearestRange(t *testing.T) {
 }
 
 func ptrInt16(v int16) *int16 { return &v }
+
+func TestExtractStreams_PromotedDeveloperFields(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	desc := func(num uint8, name string, base basetype.BaseType, scale uint8) *mesgdef.FieldDescription {
+		return &mesgdef.FieldDescription{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: num,
+			FieldName:             []string{name},
+			FitBaseTypeId:         base,
+			Scale:                 scale,
+			Offset:                basetype.Sint8Invalid,
+		}
+	}
+	unscaled := basetype.Uint8Invalid
+	extract := func(t *testing.T, descs []*mesgdef.FieldDescription, values []proto.Value) model.StreamPoint {
+		t.Helper()
+		fields := make([]proto.DeveloperField, len(descs))
+		for i, d := range descs {
+			fields[i] = proto.DeveloperField{DeveloperDataIndex: 0, Num: d.FieldDefinitionNumber, Value: values[i]}
+		}
+		streams := ExtractStreams([]*mesgdef.Record{{Timestamp: now, DeveloperFields: fields}}, descs)
+		if len(streams) != 1 {
+			t.Fatalf("expected 1 stream point, got %d", len(streams))
+		}
+		return streams[0]
+	}
+	wantF := func(t *testing.T, name string, got *float64, want float64) {
+		t.Helper()
+		if got == nil || math.Abs(*got-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	wantI := func(t *testing.T, name string, got *int16, want int16) {
+		t.Helper()
+		if got == nil || *got != want {
+			t.Errorf("%s = %v, want %d", name, got, want)
+		}
+	}
+
+	t.Run("unscaled integers", func(t *testing.T) {
+		sp := extract(t, []*mesgdef.FieldDescription{
+			desc(1, "running_smoothness", basetype.Uint8, unscaled),
+			desc(2, "glucose", basetype.Uint16, unscaled),
+			desc(3, "radar_current", basetype.Uint16, unscaled),
+			desc(4, "radar_total", basetype.Uint16, unscaled),
+		}, []proto.Value{proto.Uint8(87), proto.Uint16(105), proto.Uint16(3), proto.Uint16(17)})
+		wantF(t, "RunningSmoothnessPct", sp.RunningSmoothnessPct, 87)
+		wantF(t, "GlucoseMgDl", sp.GlucoseMgDl, 105)
+		wantI(t, "RadarVehicleCount", sp.RadarVehicleCount, 3)
+		wantI(t, "RadarTotalCount", sp.RadarTotalCount, 17)
+	})
+
+	t.Run("sentinels are not promoted", func(t *testing.T) {
+		sp := extract(t, []*mesgdef.FieldDescription{
+			desc(1, "running_smoothness", basetype.Uint8, unscaled),
+			desc(2, "glucose", basetype.Uint16, unscaled),
+			desc(3, "radar_current", basetype.Uint16, unscaled),
+			desc(4, "radar_total", basetype.Uint16, unscaled),
+		}, []proto.Value{
+			proto.Uint8(basetype.Uint8Invalid), proto.Uint16(basetype.Uint16Invalid),
+			proto.Uint16(basetype.Uint16Invalid), proto.Uint16(basetype.Uint16Invalid),
+		})
+		if sp.RunningSmoothnessPct != nil || sp.GlucoseMgDl != nil || sp.RadarVehicleCount != nil || sp.RadarTotalCount != nil {
+			t.Errorf("sentinels promoted: smoothness=%v glucose=%v current=%v total=%v",
+				sp.RunningSmoothnessPct, sp.GlucoseMgDl, sp.RadarVehicleCount, sp.RadarTotalCount)
+		}
+	})
+
+	t.Run("scaled integers and floats", func(t *testing.T) {
+		sp := extract(t, []*mesgdef.FieldDescription{
+			desc(1, "running_smoothness", basetype.Float32, unscaled),
+			desc(2, "glucose", basetype.Uint16, 10),
+			desc(3, "radar_current", basetype.Uint16, 2),
+			desc(4, "radar_total", basetype.Sint16, unscaled),
+		}, []proto.Value{proto.Float32(87.5), proto.Uint16(1055), proto.Uint16(7), proto.Int16(42)})
+		wantF(t, "RunningSmoothnessPct", sp.RunningSmoothnessPct, 87.5)
+		wantF(t, "GlucoseMgDl", sp.GlucoseMgDl, 105.5)
+		wantI(t, "RadarVehicleCount", sp.RadarVehicleCount, 4) // 3.5 rounds half away from zero
+		wantI(t, "RadarTotalCount", sp.RadarTotalCount, 42)
+	})
+}
