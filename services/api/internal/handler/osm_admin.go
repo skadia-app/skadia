@@ -324,6 +324,11 @@ func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The region's country boundaries are gone; drop their rows from the
+	// country boundary index. Lookups never use index rows of deleted rows,
+	// so this only reclaims space.
+	h.DB.RefreshCountryBoundaryIndexInBackground()
+
 	// Delete tracking entry
 	h.DB.Pool.Exec(r.Context(),
 		`DELETE FROM osm_import_regions WHERE region_id = $1`, regionID)

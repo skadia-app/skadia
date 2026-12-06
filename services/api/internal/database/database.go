@@ -18,6 +18,8 @@ type DB struct {
 	terraInflight singleflight.Group // deduplicates concurrent terra incognita computations per user
 	// osmBoundaryCols caches which optional osm_boundaries columns exist.
 	osmBoundaryCols osmBoundaryColumnsCache
+	// countryIndex refreshes the country boundary index in the background.
+	countryIndex countryIndexRefresher
 	// syncMetrics holds Prometheus instruments for WithSystemModifierTagSyncSuspended.
 	// Nil means "use the package default". Tests inject an isolated registry.
 	syncMetrics *systemModifierTagSyncMetrics
@@ -46,6 +48,7 @@ func New(ctx context.Context, databaseURL string) (*DB, error) {
 }
 
 func (db *DB) Close() {
+	db.countryIndex.close()
 	if db.ReadonlyPool != nil {
 		db.ReadonlyPool.Close()
 	}

@@ -1,5 +1,7 @@
 package database
 
+import "github.com/skadia-app/skadia/services/api/internal/osm"
+
 // Advisory lock IDs for pg_advisory_xact_lock and, where noted, the
 // session-level pg_try_advisory_lock.
 //
@@ -32,4 +34,9 @@ const (
 	// LockAdminStreamDedup ensures at most one admin stream deduplication job
 	// runs across all API replicas at a time (session-level pg_try_advisory_lock).
 	LockAdminStreamDedup int64 = 0x6669747069705f05
+
+	// LockCountryBoundaryIndex lets only one process build the country
+	// boundary index at a time (session-level lock, held by the osm package,
+	// which defines the value because it cannot import this package).
+	LockCountryBoundaryIndex int64 = osm.CountryBoundaryIndexLockKey
 )
