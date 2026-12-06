@@ -14,6 +14,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
+// invalidSportTupleCode marks a resolve request whose sport tuple is unknown
+// or not selectable, so clients can tell it apart from other 400 responses.
+const invalidSportTupleCode = "invalid_sport_tuple"
+
 type resolveSportConflictRequest struct {
 	SportType  string `json:"sport_type"`
 	SubType    string `json:"sub_type,omitempty"`
@@ -56,7 +60,8 @@ func (h *Handler) ResolveSportConflict(w http.ResponseWriter, r *http.Request) {
 		}
 		tuple, patch, err := sport.NormalizeSelectableSportTuple(rawSportType, rawSubType)
 		if err != nil {
-			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+			// Unknown or non-selectable tuple; the conflict stays pending.
+			httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), invalidSportTupleCode, r.URL.Path)
 			return
 		}
 		resolution = &database.SportConflictResolution{
