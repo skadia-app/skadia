@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 )
 
 // tileServerOSMTables are the OSM tables the tile server reads directly as
@@ -27,7 +27,7 @@ func osmTableGrantStmts(table string) []string {
 	stmts := []string{"GRANT SELECT ON " + table + " TO skadia_readonly"}
 	if tileServerOSMTables[table] {
 		stmts = append(stmts, "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"+
-			database.TilesRoleName+"') THEN GRANT SELECT ON "+table+" TO "+database.TilesRoleName+
+			dbrole.Tiles+"') THEN GRANT SELECT ON "+table+" TO "+dbrole.Tiles+
 			"; END IF; END $$")
 	}
 	return stmts

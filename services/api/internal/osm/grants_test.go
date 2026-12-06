@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/dbrole"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -23,7 +23,7 @@ func TestPostImportStatementsRestoreTileServerGrant(t *testing.T) {
 	}
 	hasTilesGrant := func(stmts []string, table string) bool {
 		return slices.ContainsFunc(stmts, func(s string) bool {
-			return strings.Contains(s, "GRANT SELECT ON "+table+" TO "+database.TilesRoleName)
+			return strings.Contains(s, "GRANT SELECT ON "+table+" TO "+dbrole.Tiles)
 		})
 	}
 
@@ -85,7 +85,7 @@ func TestOSMTableGrantStmtsRestoreTileServerGrant(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM skadia_readonly, "+database.TilesRoleName); err != nil {
+	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM skadia_readonly, "+dbrole.Tiles); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	for _, stmt := range osmTableGrantStmts("osm_pois") {
@@ -93,7 +93,7 @@ func TestOSMTableGrantStmtsRestoreTileServerGrant(t *testing.T) {
 			t.Fatalf("exec %q: %v", stmt, err)
 		}
 	}
-	for _, role := range []string{"skadia_readonly", database.TilesRoleName} {
+	for _, role := range []string{"skadia_readonly", dbrole.Tiles} {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT has_table_privilege($1::name, 'osm_pois', 'SELECT')`, role).Scan(&ok); err != nil {
 			t.Fatalf("check %s: %v", role, err)
@@ -119,7 +119,7 @@ func TestTableGrantStmtsSurviveDropAndRecreate(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TABLE " + table + " (id bigint)",
 		"GRANT SELECT ON " + table + " TO skadia_readonly",
-		"GRANT SELECT ON " + table + " TO " + database.TilesRoleName,
+		"GRANT SELECT ON " + table + " TO " + dbrole.Tiles,
 		"CREATE TABLE " + table + "_repair AS SELECT * FROM " + table,
 	} {
 		if _, err := tx.Exec(ctx, stmt); err != nil {
@@ -141,7 +141,7 @@ func TestTableGrantStmtsSurviveDropAndRecreate(t *testing.T) {
 	}
 	applyGrantStmts(ctx, tx, table, grants)
 
-	for _, role := range []string{"skadia_readonly", database.TilesRoleName} {
+	for _, role := range []string{"skadia_readonly", dbrole.Tiles} {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT has_table_privilege($1::name, $2::text, 'SELECT')`, role, table).Scan(&ok); err != nil {
 			t.Fatalf("check %s: %v", role, err)
