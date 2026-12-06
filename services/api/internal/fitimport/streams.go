@@ -540,6 +540,9 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				if name, ok := devFieldNames[k]; ok {
 					key = name
 				}
+				if key == model.DeveloperFieldsFormatKey {
+					continue // reserved for the stored value format
+				}
 				val, ok := extractDevFieldValue(df.Value, devFieldDescs[k])
 				if !ok {
 					continue
@@ -598,6 +601,7 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 				}
 
 				sp.DeveloperFields = devFields
+				sp.DeveloperFieldsFormat = model.DeveloperFieldsFormatScaled
 			}
 		}
 

@@ -581,7 +581,7 @@ func copyStreams(ctx context.Context, q streamCopier, activityID string, streams
 			// FIT SDK — GPS Metadata (1)
 			s.Heading,
 			// FIT SDK — Developer Fields (1)
-			s.DeveloperFields,
+			storedDeveloperFields(s.DeveloperFields, s.DeveloperFieldsFormat),
 			// Phase 4b — Developer Field promotions (5)
 			s.RadarVehicleCount, s.RadarNearestRangeM, s.RadarTotalCount,
 			s.RunningSmoothnessPct, s.GlucoseMgDl,
@@ -1908,6 +1908,7 @@ func (db *DB) GetStreams(ctx context.Context, activityID string) ([]model.Stream
 		); err != nil {
 			return nil, fmt.Errorf("scan stream: %w", err)
 		}
+		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
 		streams = append(streams, s)
 	}
 	if err := rows.Err(); err != nil {
@@ -2033,6 +2034,7 @@ func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model
 		); err != nil {
 			return nil, fmt.Errorf("scan stream point: %w", err)
 		}
+		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
 		streams = append(streams, s)
 	}
 	if err := rows.Err(); err != nil {
