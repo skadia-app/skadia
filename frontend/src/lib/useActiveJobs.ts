@@ -18,6 +18,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
   if (job.job_type === 'activity_recompute' && job.entity_id) {
     queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
+    queryClient.invalidateQueries({ queryKey: ['activity-track', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['activity-sensors', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['activity-track-summary', job.entity_id] })
     // Lift candidates may change when reprocess includes the lift module — refresh
@@ -63,6 +64,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     if (job.entity_id) {
       queryClient.invalidateQueries({ queryKey: ['activity', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-streams', job.entity_id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-sensors', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['activity-track-summary', job.entity_id] })
       queryClient.invalidateQueries({ queryKey: ['lift-candidates', job.entity_id] })

@@ -86,8 +86,17 @@ export async function fetchActivity(id: string): Promise<Activity> {
   return apiClient<Activity>(`/activities/${id}`)
 }
 
+export interface ActivityTrackResponse {
+  point_count: number
+  coordinates: [number, number][]
+}
+
 export async function fetchActivityStreams(id: string): Promise<StreamPoint[]> {
   return apiClient<StreamPoint[]>(`/activities/${id}/streams`)
+}
+
+export async function fetchActivityTrack(id: string): Promise<ActivityTrackResponse> {
+  return apiClient<ActivityTrackResponse>(`/activities/${id}/track`)
 }
 
 export async function fetchActivitySensors(id: string): Promise<Sensor[]> {

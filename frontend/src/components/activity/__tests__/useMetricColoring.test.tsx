@@ -3,7 +3,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { useMetricColoring, splitStreamsAtTeleports, resolveEffectiveTrackBounds } from '../useMetricColoring'
+import {
+  useMetricColoring,
+  splitStreamsAtTeleports,
+  resolveEffectiveTrackBounds,
+  buildHighRateSportFeatures,
+} from '../useMetricColoring'
 import type { StreamPoint } from '@/api/types'
 import type { ZoomRange } from '@/components/ActivityCharts'
 
@@ -401,5 +406,173 @@ describe('teleport-filter pipeline (no-false-gaps regression)', () => {
         [11.003, 47.003],
       ])
     }
+  })
+
+  it('buildHighRateSportFeatures splits at teleports, keeps 1-vertex context on crossings, and retains segments spanning across viewport', () => {
+    const coords: [number, number][] = [
+      [11.0, 47.0], // outside west
+      [11.005, 47.005], // inside
+      [11.02, 47.005], // outside east (crossing vertex kept)
+      [11.04, 47.005], // far outside east (excluded)
+      // Teleport jump > 100 km
+      [12.5, 48.5],
+      [12.5002, 48.5002],
+    ]
+
+    const full = buildHighRateSportFeatures(coords, 5000, undefined)
+    expect(full).toHaveLength(2)
+    expect((full[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(4)
+    expect((full[1].geometry as GeoJSON.LineString).coordinates).toHaveLength(2)
+    expect(full[0].properties).toEqual({ inside: true })
+
+    // Viewport [11.002..11.010, 47.002..47.010]: retains [11.0,47.0] -> [11.005,47.005] -> [11.02,47.005]
+    // (1-vertex exterior context on both crossings) and drops [11.04,47.005] and cluster 2.
+    const clipped = buildHighRateSportFeatures(coords, 5000, {
+      west: 11.002,
+      south: 47.002,
+      east: 11.01,
+      north: 47.01,
+    })
+    expect(clipped).toHaveLength(1)
+    expect((clipped[0].geometry as GeoJSON.LineString).coordinates).toEqual(coords.slice(0, 3))
+
+    // Segment whose endpoints BOTH lie outside on opposite sides of the viewport MUST stay visible!
+    const spanning: [number, number][] = [
+      [10.9, 47.005], // west of viewport
+      [11.2, 47.005], // east of viewport — passes straight through [11.0..11.1, 47.0..47.01]
+    ]
+    const spanned = buildHighRateSportFeatures(spanning, 0, {
+      west: 11.0,
+      south: 47.0,
+      east: 11.1,
+      north: 47.01,
+    })
+    expect(spanned).toHaveLength(1)
+    expect((spanned[0].geometry as GeoJSON.LineString).coordinates).toEqual(spanning)
+  })
+
+  it('cancels stale idle retry so 1 Hz fallback never overwrites resolved 5 Hz track', () => {
+    const idleHandlers = new Set<() => void>()
+    const setData = vi.fn()
+    let sourceAvailable = false
+    const map = makeFakeMap()
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockImplementation(() => (sourceAvailable ? { setData } : undefined))
+    ;(map.once as ReturnType<typeof vi.fn>).mockImplementation((evt: string, cb: () => void) => {
+      if (evt === 'idle') idleHandlers.add(cb)
+    })
+    ;(map.off as ReturnType<typeof vi.fn>).mockImplementation((evt: string, cb: () => void) => {
+      if (evt === 'idle') idleHandlers.delete(cb)
+    })
+
+    const highRateCoords: [number, number][] = Array.from({ length: 20 }, (_, i) => [
+      11.0 + i * 0.0005,
+      47.0 + i * 0.0005,
+    ])
+
+    const { rerender } = renderHook(
+      ({ hrCoords }: { hrCoords: [number, number][] | null }) =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'cycling', sub_type: null, fit_sport_id: 2 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+          highRateCoordinates: hrCoords,
+        }),
+      { wrapper, initialProps: { hrCoords: null as [number, number][] | null } },
+    )
+
+    // Initial render queued an 'idle' retry because source was not yet ready.
+    expect(idleHandlers.size).toBeGreaterThan(0)
+
+    // Source becomes available and 5 Hz coordinates arrive simultaneously.
+    sourceAvailable = true
+    rerender({ hrCoords: highRateCoords })
+
+    const callsAfter5Hz = setData.mock.calls.length
+    expect(callsAfter5Hz).toBeGreaterThan(0)
+    const latestBeforeIdle = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect((latestBeforeIdle.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(20)
+
+    // Trigger any remaining idle handlers — stale 1 Hz retry must have been cancelled!
+    for (const cb of [...idleHandlers]) cb()
+    const latestAfterIdle = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect((latestAfterIdle.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(20)
+  })
+
+  it('uses highRateCoordinates in sport mode without zoomRange and falls back to 1 Hz streams on metric switch or zoomRange', () => {
+    const setData = vi.fn()
+    const map = makeFakeMap()
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue({ setData })
+
+    const highRateCoords: [number, number][] = Array.from({ length: 25 }, (_, i) => [
+      11.0 + i * 0.0004,
+      47.0 + i * 0.0004,
+    ])
+
+    const { result, rerender } = renderHook(
+      ({ zoom }: { zoom: ZoomRange | null }) =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'cycling', sub_type: null, fit_sport_id: 2 },
+          hasGps: true,
+          zoomRange: zoom,
+          map,
+          highRateCoordinates: highRateCoords,
+        }),
+      { wrapper, initialProps: { zoom: null as ZoomRange | null } },
+    )
+
+    // 1. Default 'sport' mode + zoomRange == null -> renders 25-vertex high-rate geometry
+    const firstCall = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect(firstCall.features).toHaveLength(1)
+    expect((firstCall.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(25)
+
+    // 2. Brushing a zoomRange -> falls back to 1 Hz streams (per-segment features with segStartIdx)
+    rerender({ zoom: { startIdx: 2, endIdx: 6, startKm: 0.2, endKm: 0.6, startPct: 20, endPct: 60 } })
+    const zoomedCall = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect(zoomedCall.features.length).toBeGreaterThan(1)
+    expect((zoomedCall.features[0].properties as { segStartIdx?: number }).segStartIdx).toBeDefined()
+
+    // 3. Clearing zoomRange and switching to telemetry metric 'hr' -> stays on 1 Hz streams
+    rerender({ zoom: null })
+    act(() => result.current.setMetric('hr'))
+    const hrCall = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect(hrCall.features.length).toBeGreaterThan(1)
+    expect((hrCall.features[0].properties as { segStartIdx?: number }).segStartIdx).toBeDefined()
+  })
+
+  it('skips viewport culling when map bounds cross the antimeridian (west > east)', () => {
+    const setData = vi.fn()
+    const map = makeFakeMap()
+    ;(map.getBounds as ReturnType<typeof vi.fn>).mockReturnValue({
+      getWest: () => 170,
+      getEast: () => -170,
+      getSouth: () => -50,
+      getNorth: () => 50,
+    })
+    ;(map.getSource as ReturnType<typeof vi.fn>).mockReturnValue({ setData })
+
+    const highRateCoords: [number, number][] = Array.from({ length: 10 }, (_, i) => [
+      179.99 + i * 0.0001,
+      -16.5 + i * 0.0001,
+    ])
+
+    renderHook(
+      () =>
+        useMetricColoring({
+          streams: streamsWithHR,
+          activity: { sport_type: 'cycling', sub_type: null, fit_sport_id: 2 },
+          hasGps: true,
+          zoomRange: null,
+          map,
+          highRateCoordinates: highRateCoords,
+        }),
+      { wrapper },
+    )
+
+    const fc = setData.mock.calls.at(-1)?.[0] as GeoJSON.FeatureCollection
+    expect(fc.features).toHaveLength(1)
+    expect((fc.features[0].geometry as GeoJSON.LineString).coordinates).toHaveLength(10)
   })
 })

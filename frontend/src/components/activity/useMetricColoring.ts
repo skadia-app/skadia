@@ -63,12 +63,142 @@ export function splitStreamsAtTeleports(streams: StreamPoint[], thresholdM: numb
   return chunks
 }
 
+/**
+ * Splits a `[lng, lat][]` coordinate array into contiguous chunks at GPS
+ * teleport gaps (> `thresholdM`). Memoized independently from viewport bounds
+ * so pan/zoom never re-runs the O(N) Haversine scan.
+ */
+export function splitCoordsAtTeleports(coordinates: [number, number][], thresholdM: number): [number, number][][] {
+  if (coordinates.length < 2) return []
+  const chunks: [number, number][][] = []
+  let current: [number, number][] = [coordinates[0]]
+  for (let i = 1; i < coordinates.length; i++) {
+    const prev = coordinates[i - 1]
+    const curr = coordinates[i]
+    if (thresholdM > 0 && haversineMeters(prev, curr) > thresholdM) {
+      if (current.length >= 2) chunks.push(current)
+      current = [curr]
+    } else {
+      current.push(curr)
+    }
+  }
+  if (current.length >= 2) chunks.push(current)
+  return chunks
+}
+
+/**
+ * Liang-Barsky segment vs. axis-aligned bounding-box intersection test.
+ * Returns true if any point of segment `a -> b` lies inside or on `bounds`
+ * (including segments whose endpoints both lie outside on opposite sides).
+ */
+function segmentIntersectsBounds(a: [number, number], b: [number, number], bounds: LngLatBoundsLike): boolean {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  let t0 = 0
+  let t1 = 1
+
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0
+    const r = q / p
+    if (p < 0) {
+      if (r > t1) return false
+      if (r > t0) t0 = r
+    } else {
+      if (r < t0) return false
+      if (r < t1) t1 = r
+    }
+    return true
+  }
+
+  return (
+    clip(-dx, a[0] - bounds.west) &&
+    clip(dx, bounds.east - a[0]) &&
+    clip(-dy, a[1] - bounds.south) &&
+    clip(dy, bounds.north - a[1])
+  )
+}
+
+function buildHighRateSportFeaturesFromChunks(
+  chunks: [number, number][][],
+  effectiveBounds: LngLatBoundsLike | undefined,
+): GeoJSON.Feature[] {
+  // Skip viewport culling across antimeridian / world-wrapped bounds where
+  // axis-aligned [west, east] clipping would discard valid track segments.
+  const clipBounds =
+    effectiveBounds &&
+    effectiveBounds.west <= effectiveBounds.east &&
+    effectiveBounds.west >= -180 &&
+    effectiveBounds.east <= 180
+      ? effectiveBounds
+      : undefined
+  const features: GeoJSON.Feature[] = []
+  for (const chunk of chunks) {
+    if (chunk.length < 2) continue
+    if (!clipBounds) {
+      features.push({
+        type: 'Feature',
+        properties: { inside: true },
+        geometry: { type: 'LineString', coordinates: chunk },
+      })
+      continue
+    }
+
+    let seg: [number, number][] = []
+    for (let i = 1; i < chunk.length; i++) {
+      const a = chunk[i - 1]
+      const b = chunk[i]
+      if (segmentIntersectsBounds(a, b, clipBounds)) {
+        if (seg.length === 0) seg.push(a)
+        seg.push(b)
+      } else if (seg.length >= 2) {
+        features.push({
+          type: 'Feature',
+          properties: { inside: true },
+          geometry: { type: 'LineString', coordinates: seg },
+        })
+        seg = []
+      }
+    }
+    if (seg.length >= 2) {
+      features.push({
+        type: 'Feature',
+        properties: { inside: true },
+        geometry: { type: 'LineString', coordinates: seg },
+      })
+    }
+  }
+  return features
+}
+
+/**
+ * Builds GeoJSON LineString feature(s) from high-rate `[lng, lat]` track
+ * coordinates for `'sport'` mode when no chart zoom range is active.
+ * Splits at GPS teleport gaps (`thresholdM > 0`) and clips by segment-vs-AABB
+ * intersection against `effectiveBounds` when zoomed into a sub-region.
+ *
+ * Exported for unit testing — see useMetricColoring.test.tsx.
+ */
+export function buildHighRateSportFeatures(
+  coordinates: [number, number][],
+  teleportThresholdM: number,
+  effectiveBounds: LngLatBoundsLike | undefined,
+): GeoJSON.Feature[] {
+  const chunks = splitCoordsAtTeleports(coordinates, teleportThresholdM)
+  return buildHighRateSportFeaturesFromChunks(chunks, effectiveBounds)
+}
+
 export interface UseMetricColoringArgs {
   streams: StreamPoint[]
   activity: Pick<Activity, 'sport_type' | 'sub_type' | 'fit_sport_id'>
   hasGps: boolean
   zoomRange: ZoomRange | null
   map: maplibregl.Map | null
+  /**
+   * Optional high-rate track coordinates ([lng, lat][]) from `/activities/{id}/track`.
+   * Rendered directly in `'sport'` mode when `zoomRange == null`; telemetry
+   * metrics and chart-brushed zoom ranges fall back seamlessly to 1 Hz `streams`.
+   */
+  highRateCoordinates?: [number, number][] | null
   /**
    * Optional token that changes whenever the map's style is reloaded
    * (e.g. user switches base style tabs). When this value changes the
@@ -120,7 +250,7 @@ export function resolveEffectiveTrackBounds(
 }
 
 export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColoringResult {
-  const { streams, activity, hasGps, zoomRange, map, styleVersion } = args
+  const { streams, activity, hasGps, zoomRange, map, highRateCoordinates, styleVersion } = args
 
   const [metric, setMetric] = useState<Metric>('sport')
   const [modeByMetric, setModeByMetric] = useState<Partial<Record<Metric, Mode>>>({})
@@ -313,9 +443,24 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
     [streams, teleportThresholdM],
   )
 
+  // Memoize high-rate teleport splitting independently of viewport bounds so
+  // pan/zoom never re-runs the O(N) Haversine scan over 25k+ vertices.
+  const highRateChunks = useMemo(
+    () =>
+      highRateCoordinates && highRateCoordinates.length >= 2
+        ? splitCoordsAtTeleports(highRateCoordinates, teleportThresholdM)
+        : [],
+    [highRateCoordinates, teleportThresholdM],
+  )
+
   // Downsample + build features per chunk — aggregation mode matches scale type.
+  // In 'sport' mode without a chart zoomRange, render high-rate track geometry
+  // directly when available; metric views and zoom ranges stay on 1 Hz streams.
   const features = useMemo(() => {
     if (!scale) return []
+    if (metric === 'sport' && zoomRange == null && highRateChunks.length > 0) {
+      return buildHighRateSportFeaturesFromChunks(highRateChunks, effectiveBounds)
+    }
     const zoneHighs = scale.type === 'zones' ? scale.zoneHighs : undefined
     const aggMode: Mode = scale.type === 'zones' ? 'zones' : 'linear'
     const out: GeoJSON.Feature[] = []
@@ -325,7 +470,7 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
       out.push(...buildSegmentFeatures(ds, metric, scale))
     }
     return out
-  }, [streamChunks, metric, maxSegments, effectiveBounds, scale])
+  }, [streamChunks, highRateChunks, metric, zoomRange, maxSegments, effectiveBounds, scale])
 
   const featuresWithInside = useMemo(() => applyInsideFlag(features, zoomRange), [features, zoomRange])
 
@@ -334,13 +479,14 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
   // Apply to map
   useEffect(() => {
     if (!map || !hasGps) return
+    let cancelled = false
     // Fresh retry budget for each new trigger (featuresWithInside / colorExpression / styleVersion).
     // Without this reset a previously exhausted counter would block legitimate future updates.
     retriesRef.current = 0
     applyPaintAndData()
 
     function applyPaintAndData() {
-      if (!map) return
+      if (cancelled || !map) return
       const src = map.getSource('track') as maplibregl.GeoJSONSource | undefined
       if (!src) {
         // Source/Layer not yet registered by the parent map component — retry on idle, bounded.
@@ -368,6 +514,11 @@ export function useMetricColoring(args: UseMetricColoringArgs): UseMetricColorin
           LINE_OPACITY_EXPRESSION as unknown as maplibregl.DataDrivenPropertyValueSpecification<number>,
         )
       }
+    }
+
+    return () => {
+      cancelled = true
+      map.off('idle', applyPaintAndData)
     }
   }, [map, hasGps, featuresWithInside, colorExpression, styleVersion])
 
