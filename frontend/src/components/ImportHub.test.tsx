@@ -269,6 +269,82 @@ describe('ImportHub', () => {
       expect(screen.getByText('1 importiert · 1 nicht unterstützt')).toBeInTheDocument()
     })
 
+    function uploadedNames(): string[] {
+      return mocks.apiUpload.mock.calls.map(call => ((call[1] as FormData).get('file') as File).name)
+    }
+
+    it('appends files picked during a running batch to the same sequential run', async () => {
+      const first = deferred<unknown>()
+      const second = deferred<unknown>()
+      const third = deferred<unknown>()
+      mocks.apiUpload
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockReturnValueOnce(third.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit'])
+      expect(await screen.findByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+
+      dropFiles(container, ['c.gpx', 'notes.zip'])
+      expect(await screen.findByText('1 von 4 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '4')
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+      expect(screen.getByText('c.gpx')).toBeInTheDocument()
+      expect(screen.getByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
+      // The running file is untouched and no second request was started.
+      expect(screen.getAllByText('Wird verarbeitet…')).toHaveLength(1)
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+
+      first.resolve({ activity: { id: 'act-a' } })
+      await waitFor(() => expect(mocks.apiUpload).toHaveBeenCalledTimes(2))
+      expect(screen.getByText('2 von 4 Dateien verarbeitet')).toBeInTheDocument()
+
+      second.resolve({ activity: { id: 'act-b' } })
+      await waitFor(() => expect(mocks.apiUpload).toHaveBeenCalledTimes(3))
+      third.resolve({ status: 'duplicate', activity_id: 'act-c' })
+
+      expect(await screen.findByText('4 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('2 importiert · 1 Duplikat · 1 nicht unterstützt')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit', 'b.fit', 'c.gpx'])
+    })
+
+    it('appends a window drop to a running batch instead of dropping it', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise).mockResolvedValueOnce({ activity: { id: 'act-b' } })
+
+      renderHub()
+      const fileOf = (name: string) => new File(['x'], name, { type: 'application/octet-stream' })
+      fireEvent.drop(window, { dataTransfer: { files: [fileOf('a.fit')], types: ['Files'] } })
+      expect(await screen.findByText('0 von 1 Datei verarbeitet')).toBeInTheDocument()
+
+      fireEvent.drop(window, { dataTransfer: { files: [fileOf('b.fit')], types: ['Files'] } })
+      expect(await screen.findByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit', 'b.fit'])
+    })
+
+    it('uploads media picked during a running batch after the activity files', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ results: [{ filename: 'photo.jpg', status: 'queued' }] })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit'])
+      expect(await screen.findByText('0 von 1 Datei verarbeitet')).toBeInTheDocument()
+      dropFiles(container, ['photo.jpg'])
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('photo.jpg')).toBeInTheDocument()
+      expect(screen.getByText('a.fit')).toBeInTheDocument()
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(2)
+    })
+
     it('keeps the compact confirmation for a single imported file', async () => {
       const { container } = renderUploadPanel()
       dropFiles(container, ['ride.fit'])

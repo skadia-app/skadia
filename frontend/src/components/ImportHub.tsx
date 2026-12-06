@@ -607,21 +607,73 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
 // Shared upload handler hook (used by ImportUploadPanel and ImportHub)
 // ---------------------------------------------------------------------------
 
+// One serialized upload run. Drops and picks that arrive while it is active are
+// appended to it and handled by the same loop, so requests never overlap.
+interface UploadRun {
+  entries: UploadBatchEntry[]
+  // Parallel to `entries`: the file still to send (undefined for rejected files).
+  files: Array<File | undefined>
+  pendingMedia: File[]
+  phase: 'activity' | 'media'
+  mediaLabel: string
+  media: { attempted: boolean; succeeded: boolean; failure?: string; results: MediaUploadResultItem[] }
+}
+
+function createUploadRun(): UploadRun {
+  return {
+    entries: [],
+    files: [],
+    pendingMedia: [],
+    phase: 'activity',
+    mediaLabel: '',
+    media: { attempted: false, succeeded: false, results: [] },
+  }
+}
+
+function appendToRun(run: UploadRun, files: File[]) {
+  const activityFiles = files.filter(isActivityFile)
+  const rejectedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
+  run.entries = [
+    ...run.entries,
+    ...activityFiles.map((file): UploadBatchEntry => ({ filename: file.name, state: 'waiting' })),
+    ...rejectedFiles.map((file): UploadBatchEntry => ({ filename: file.name, state: 'unsupported' })),
+  ]
+  run.files = [...run.files, ...activityFiles, ...rejectedFiles.map(() => undefined)]
+  run.pendingMedia.push(...files.filter(isMediaFile))
+}
+
+function publishRun(run: UploadRun, setUploadState: Dispatch<SetStateAction<UploadState>>) {
+  setUploadState(
+    run.phase === 'media'
+      ? {
+          type: 'uploading',
+          filename: run.mediaLabel,
+          activityEntries: run.entries.length > 0 ? run.entries : undefined,
+        }
+      : { type: 'batch', entries: run.entries },
+  )
+}
+
 function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
-  // Guards against a second drop interleaving its updates with a running batch.
-  const runningRef = useRef(false)
+  const runRef = useRef<UploadRun | null>(null)
 
   const handleFiles = useCallback(
     async (files: File[]) => {
-      if (files.length === 0 || runningRef.current) return
+      if (files.length === 0) return
 
-      const activityFiles = files.filter(isActivityFile)
-      const mediaFiles = files.filter(isMediaFile)
-      const unsupportedFiles = files.filter(f => !isActivityFile(f) && !isMediaFile(f))
+      const active = runRef.current
+      if (active) {
+        appendToRun(active, files)
+        publishRun(active, setUploadState)
+        return
+      }
 
-      if (activityFiles.length === 0 && mediaFiles.length === 0) {
+      const hasActivity = files.some(isActivityFile)
+      const hasMedia = files.some(isMediaFile)
+      if (!hasActivity && !hasMedia) {
+        const unsupportedFiles = files
         const shownNames = unsupportedFiles
           .slice(0, 3)
           .map(f => f.name)
@@ -637,74 +689,77 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
         return
       }
 
-      runningRef.current = true
-      try {
-        let activityEntries: UploadBatchEntry[] | undefined
+      const run = createUploadRun()
+      appendToRun(run, files)
+      runRef.current = run
+      const publish = () => publishRun(run, setUploadState)
 
-        if (activityFiles.length > 0) {
-          const rejectedEntries: UploadBatchEntry[] = unsupportedFiles.map(file => ({
-            filename: file.name,
-            state: 'unsupported',
-          }))
-          // With media files in the same drop, their request reports its own rejected items.
-          const trailingEntries = mediaFiles.length === 0 ? rejectedEntries : []
-          let entries: UploadBatchEntry[] = activityFiles.map(file => ({ filename: file.name, state: 'waiting' }))
-          const publish = () => setUploadState({ type: 'batch', entries: [...entries, ...trailingEntries] })
-          const settle = (index: number, patch: Partial<UploadBatchEntry>) => {
-            entries = entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+      try {
+        for (;;) {
+          const index = run.entries.findIndex(entry => entry.state === 'waiting')
+          const file = index >= 0 ? run.files[index] : undefined
+          if (file) {
+            const settle = (patch: Partial<UploadBatchEntry>) => {
+              run.entries = run.entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+              publish()
+            }
+            run.phase = 'activity'
+            settle({ state: 'processing' })
+            try {
+              settle(classifyUploadResponse(await uploadActivityFile(file)))
+            } catch (err) {
+              settle(classifyUploadError(err))
+            }
+            continue
+          }
+
+          if (run.pendingMedia.length > 0) {
+            const mediaFiles = run.pendingMedia.splice(0)
+            run.phase = 'media'
+            run.mediaLabel =
+              mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length })
+            run.media.attempted = true
+            publish()
+            try {
+              const result = await uploadMediaFiles(mediaFiles)
+              run.media.results.push(...result.results)
+              run.media.succeeded = true
+              refetchQueueCount()
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err)
+              run.media.failure = msg
+              run.media.results.push(
+                ...mediaFiles.map((f): MediaUploadResultItem => ({ filename: f.name, status: 'error', error: msg })),
+              )
+            }
+            run.phase = 'activity'
+            continue
+          }
+          break
+        }
+
+        // Nothing is left to send and no await separates this check from the
+        // final state, so a later drop cannot slip in between.
+        const { entries, media } = run
+        if (!media.attempted) {
+          const only = entries[0]
+          if (entries.length === 1 && (only.state === 'imported' || only.state === 'duplicate')) {
+            setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0 })
+            setTimeout(() => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)), 4000)
+          } else {
             publish()
           }
-
-          publish()
-          for (const [index, file] of activityFiles.entries()) {
-            settle(index, { state: 'processing' })
-            try {
-              settle(index, classifyUploadResponse(await uploadActivityFile(file)))
-            } catch (err) {
-              settle(index, classifyUploadError(err))
-            }
-          }
-
-          if (mediaFiles.length === 0) {
-            const only = entries[0]
-            if (
-              entries.length === 1 &&
-              rejectedEntries.length === 0 &&
-              (only.state === 'imported' || only.state === 'duplicate')
-            ) {
-              setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0 })
-              setTimeout(() => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)), 4000)
-            }
-            return
-          }
-          activityEntries = entries
-        }
-
-        setUploadState({
-          type: 'uploading',
-          filename:
-            mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length }),
-          activityEntries,
-        })
-        try {
-          const result = await uploadMediaFiles(mediaFiles)
-          const rejectedMediaItems: MediaUploadResultItem[] = unsupportedFiles.map(file => ({
-            filename: file.name,
-            status: 'error',
-            error: t('importHub.unsupportedFormatShort'),
-          }))
+        } else if (!media.succeeded && entries.length === 0) {
+          setUploadState({ type: 'error', message: media.failure ?? '' })
+        } else {
           setUploadState({
             type: 'media_success',
-            result: rejectedMediaItems.length > 0 ? { results: [...result.results, ...rejectedMediaItems] } : result,
-            activityEntries,
+            result: { results: media.results },
+            activityEntries: entries.length > 0 ? entries : undefined,
           })
-          refetchQueueCount()
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          setUploadState({ type: 'error', message: msg, activityEntries })
         }
       } finally {
-        runningRef.current = false
+        runRef.current = null
       }
     },
     [refetchQueueCount, t],
@@ -738,7 +793,13 @@ function UploadStateView({
       return <DropZone onFiles={onFiles} disabled={false} />
 
     case 'batch':
-      return <BatchPanel entries={uploadState.entries} onReset={reset} onOpenActivity={onNavigate} />
+      return (
+        <div className="space-y-2">
+          <BatchPanel entries={uploadState.entries} onReset={reset} onOpenActivity={onNavigate} />
+          {/* While the batch runs, further picks and drops are appended to it. */}
+          {!summarizeBatch(uploadState.entries).finished && <DropZone onFiles={onFiles} disabled={false} />}
+        </div>
+      )
 
     case 'uploading':
       return (
@@ -753,6 +814,7 @@ function UploadStateView({
             <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
             <span className="truncate">{uploadState.filename}</span>
           </div>
+          <DropZone onFiles={onFiles} disabled={false} />
         </div>
       )
 
