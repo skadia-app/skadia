@@ -16,7 +16,21 @@ jobs:
   go-tests:
     name: Tests / Go
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: timescale/timescaledb-ha@sha256:a1fb8d618c2c835f7c90ac2731c0ab219129dc673304c3551d8dcdba2272c837
+        env:
+          POSTGRES_USER: skadia
+          POSTGRES_PASSWORD: skadia_dev_password
+          POSTGRES_DB: skadia
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U skadia -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
       - name: Check out repository
         # actions/checkout v7.0.1 - pinned by SHA against tag-move attacks.
@@ -45,9 +59,22 @@ jobs:
           (cd services/api && go vet ./...)
           (cd scripts/lift_fixture_promote && go vet ./...)
 
+      - name: Install PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -o Acquire::Retries=3
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-client
+          fi
+
       - name: Run Go tests
         run: |
-          (cd services/api && go test ./...)
+          ./scripts/test_db.sh run -- bash -euo pipefail <<'EOF'
+          cd services/api
+          mapfile -t pkgs < <(go list ./... | grep -v '/internal/migrate/migrations$')
+          # Pre-compile all test binaries in parallel before running packages serially.
+          go test -run '^$' "${pkgs[@]}"
+          go test -p 1 -count=1 "${pkgs[@]}"
+          EOF
           (cd scripts/lift_fixture_promote && go test ./...)
 
   sport-taxonomy-generator:
