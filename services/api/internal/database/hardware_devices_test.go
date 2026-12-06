@@ -161,3 +161,68 @@ func TestUpsertHWDevice_ManufacturerFamilySharesDevice(t *testing.T) {
 		t.Fatalf("other user reused device %s", base)
 	}
 }
+
+func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+
+	var activityID string
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, started_at)
+		VALUES ($1, 'cycling', now())
+		RETURNING id`, userID).Scan(&activityID); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+
+	serial := int64(616161)
+	seen := time.Date(2024, 7, 1, 8, 0, 0, 0, time.UTC)
+	sensors := []model.SensorRecord{
+		{DeviceIndex: 1, SerialNumber: &serial, SourceType: "antplus", ManufacturerID: 1, ProductName: "Family Sensor"},
+		{DeviceIndex: 2, SerialNumber: &serial, SourceType: "antplus", ManufacturerID: 32, ProductName: "Other Sensor"},
+	}
+	if err := db.InsertSensors(ctx, activityID, sensors); err != nil {
+		t.Fatalf("InsertSensors: %v", err)
+	}
+
+	want := map[int16]string{}
+	for _, s := range sensors {
+		id := upsertHWDeviceForTest(t, db, model.DeviceUpsert{
+			UserID: userID, Type: "sensor", SourceType: "antplus",
+			ManufacturerID: int(s.ManufacturerID), ProductName: s.ProductName,
+			SerialNumber: s.SerialNumber, SeenAt: seen,
+		})
+		if err := db.SetSensorDeviceID(ctx, activityID, s, id); err != nil {
+			t.Fatalf("SetSensorDeviceID(mfr=%d): %v", s.ManufacturerID, err)
+		}
+		want[s.DeviceIndex] = id
+	}
+	if want[1] == want[2] {
+		t.Fatalf("both sensors resolved to device %s", want[1])
+	}
+
+	rows, err := db.Pool.Query(ctx,
+		`SELECT device_index, device_id::text FROM activity_sensors WHERE activity_id = $1`, activityID)
+	if err != nil {
+		t.Fatalf("read sensors: %v", err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var idx int16
+		var deviceID *string
+		if err := rows.Scan(&idx, &deviceID); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		n++
+		if deviceID == nil || *deviceID != want[idx] {
+			t.Errorf("sensor %d linked to %v, want %s", idx, deviceID, want[idx])
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("sensor rows = %d, want 2", n)
+	}
+}
