@@ -479,6 +479,9 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/activities/recompute-status", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/recompute-tss", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/best-efforts/recalc-all", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/streams/dedup/dry-run", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/streams/dedup/latest", adminScope(ScopeAdminOps))
+	add(http.MethodGet, "/api/v1/admin/streams/dedup/{jobID}", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/photos/recompute-previews", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/photos/recompute-thumbnails", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/photos/recompute-embeddings", adminScope(ScopeAdminOps))
@@ -518,6 +521,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/admin/storage/backfill-meta", adminScope(ScopeAdminOps))
 
 	// ── admin:full ───────────────────────────────────────────────────────────
+	// Destructive stream deduplication
+	add(http.MethodPost, "/api/v1/admin/streams/dedup/apply", adminScope(ScopeAdminFull))
 	// LLM config
 	add(http.MethodGet, "/api/v1/admin/llm-config", adminScope(ScopeAdminFull))
 	add(http.MethodPut, "/api/v1/admin/llm-config/{role}", adminScope(ScopeAdminFull))

@@ -84,6 +84,7 @@ func TestAPIScopePolicy_ChiWalkParityAndSecurityInvariants(t *testing.T) {
 		"/api/v1/admin/settings",
 		"/api/v1/admin/llm-config",
 		"/api/v1/admin/audit-log",
+		"/api/v1/admin/streams/dedup/apply",
 	}
 	for rk, rule := range policy {
 		for _, pref := range sensitivePrefixes {
@@ -243,5 +244,39 @@ func TestAPIScopePolicy_LiveHTTPAuthMetricsAndOptionalAuth(t *testing.T) {
 	r.ServeHTTP(rrAnon, reqAnon)
 	if rrAnon.Code == http.StatusUnauthorized || rrAnon.Code == http.StatusForbidden {
 		t.Fatalf("optionalJWTAuth anonymous GET /segments rejected: status=%d", rrAnon.Code)
+	}
+
+	// 3. Admin stream-dedup scope boundary: admin:ops may call dry-run/latest/{jobID},
+	// but MUST be rejected with 403 on destructive POST /apply (requires admin:full).
+	adminOpsKey := createKey("admin-ops", []string{middleware.ScopeAdminOps})
+
+	reqApplyOps := httptest.NewRequest(http.MethodPost, "/api/v1/admin/streams/dedup/apply", strings.NewReader(`{}`))
+	reqApplyOps.Header.Set("Authorization", "Bearer "+adminOpsKey)
+	rrApplyOps := httptest.NewRecorder()
+	r.ServeHTTP(rrApplyOps, reqApplyOps)
+	if rrApplyOps.Code != http.StatusForbidden {
+		t.Fatalf("POST /admin/streams/dedup/apply with admin:ops key status=%d, want 403; body=%s", rrApplyOps.Code, rrApplyOps.Body.String())
+	}
+
+	for _, rt := range []struct{ method, path, body string }{
+		{http.MethodGet, "/api/v1/admin/streams/dedup/latest", ""},
+		{http.MethodGet, "/api/v1/admin/streams/dedup/00000000-0000-0000-0000-000000000001", ""},
+		{http.MethodPost, "/api/v1/admin/streams/dedup/dry-run", `{"conflict_mode":"invalid"}`},
+	} {
+		req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))
+		req.Header.Set("Authorization", "Bearer "+adminOpsKey)
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code == http.StatusUnauthorized || rr.Code == http.StatusForbidden {
+			t.Fatalf("%s %s with admin:ops key rejected: status=%d body=%s", rt.method, rt.path, rr.Code, rr.Body.String())
+		}
+	}
+
+	reqApplyFull := httptest.NewRequest(http.MethodPost, "/api/v1/admin/streams/dedup/apply", strings.NewReader(`{"conflict_mode":"invalid"}`))
+	reqApplyFull.Header.Set("Authorization", "Bearer "+adminFullKey)
+	rrApplyFull := httptest.NewRecorder()
+	r.ServeHTTP(rrApplyFull, reqApplyFull)
+	if rrApplyFull.Code != http.StatusBadRequest {
+		t.Fatalf("POST /admin/streams/dedup/apply with admin:full key status=%d, want 400 (passed scope gate); body=%s", rrApplyFull.Code, rrApplyFull.Body.String())
 	}
 }
