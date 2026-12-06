@@ -221,7 +221,11 @@ func resolveVariantBaseProfile(ctx context.Context, deps *Deps, userID, key stri
 }
 
 func routingProfileVariantBaseFromProfile(ctx context.Context, db *database.DB, profileID, baseProfile string) (routingProfileVariantBase, error) {
-	out := routingProfileVariantBase{BaseProfile: baseProfile, Config: map[string]any{"profile": baseProfile}}
+	out := routingProfileVariantBase{
+		BaseProfile: baseProfile,
+		Config:      map[string]any{"profile": baseProfile},
+		Predicates:  defaultRoutingProfilePredicates(baseProfile),
+	}
 	if db == nil || strings.TrimSpace(profileID) == "" {
 		return out, nil
 	}
@@ -237,9 +241,14 @@ func routingProfileVariantBaseFromProfile(ctx context.Context, db *database.DB, 
 			return routingProfileVariantBase{}, fmt.Errorf("unmarshal base routing profile config: %w", err)
 		}
 	}
+	if out.Config == nil {
+		out.Config = map[string]any{}
+	}
 	out.BaseProfile = baseProfile
 	out.Config["profile"] = baseProfile
-	out.Predicates = append([]sport.Predicate(nil), profile.Predicates...)
+	if len(profile.Predicates) > 0 {
+		out.Predicates = append([]sport.Predicate(nil), profile.Predicates...)
+	}
 	out.ModifierFilters = profile.ModifierFilters
 	return out, nil
 }
