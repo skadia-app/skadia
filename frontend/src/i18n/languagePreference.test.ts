@@ -85,3 +85,18 @@ describe('setLanguagePreference', () => {
     expect(resolveInitialLanguage()).toBe('it')
   })
 })
+
+describe('startup after reload', () => {
+  afterEach(() => {
+    vi.resetModules()
+  })
+
+  it('starts the i18n instance in the saved language', async () => {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'fr')
+    vi.resetModules()
+
+    const fresh = await import('./i18n')
+
+    expect(fresh.i18n.language).toBe('fr')
+  })
+})

@@ -25,3 +25,7 @@ export function isSupportedLanguage(value: string): value is SupportedLanguage {
 export function localeForLanguage(language: SupportedLanguage): string {
   return LANGUAGE_OPTIONS.find(option => option.code === language)?.locale ?? 'de-DE'
 }
+
+export function getLanguageAccessibleName(option: Pick<LanguageOption, 'label' | 'nativeLabel'>): string {
+  return option.nativeLabel === option.label ? option.label : `${option.nativeLabel}, ${option.label}`
+}

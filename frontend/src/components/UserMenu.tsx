@@ -8,15 +8,11 @@ import { logout } from '@/api/auth'
 import { clearToken } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import CountryFlag from '@/components/CountryFlag'
-import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 
 function getUserInitial(displayName?: string, username?: string): string {
   const name = displayName ?? username ?? '?'
   return name.charAt(0).toUpperCase()
-}
-
-function getLanguageAccessibleName(option: { label: string; nativeLabel: string }): string {
-  return option.nativeLabel === option.label ? option.label : `${option.nativeLabel}, ${option.label}`
 }
 
 export default function UserMenu() {

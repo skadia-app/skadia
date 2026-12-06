@@ -15,6 +15,7 @@ import { UserProviderLayout } from '@/providers/UserProvider'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { ToastContainer } from '@/components/Toast'
 import { ModalContainer } from '@/components/Modal'
+import PublicLayout from '@/components/auth/PublicLayout'
 
 // Lazy-loaded pages (route-based code splitting)
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
@@ -145,14 +146,16 @@ export default function App() {
                 <Suspense fallback={<LoadingSpinner />}>
                   <Routes>
                     {/* Public routes */}
-                    <Route path="/login" element={<LoginPage />} />
-                    <Route path="/register" element={<RegisterPage />} />
-                    <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                    <Route path="/reset-password" element={<ResetPasswordPage />} />
-                    <Route path="/verify-email" element={<VerifyEmailPage />} />
-                    <Route path="/callback" element={<CallbackPage />} />
-                    <Route path="/confirm-email-change" element={<ConfirmEmailChangePage />} />
-                    <Route path="/cancel-deletion" element={<CancelDeletionPage />} />
+                    <Route element={<PublicLayout />}>
+                      <Route path="/login" element={<LoginPage />} />
+                      <Route path="/register" element={<RegisterPage />} />
+                      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                      <Route path="/reset-password" element={<ResetPasswordPage />} />
+                      <Route path="/verify-email" element={<VerifyEmailPage />} />
+                      <Route path="/callback" element={<CallbackPage />} />
+                      <Route path="/confirm-email-change" element={<ConfirmEmailChangePage />} />
+                      <Route path="/cancel-deletion" element={<CancelDeletionPage />} />
+                    </Route>
 
                     {/* Protected routes */}
                     <Route element={<AuthGuard />}>
