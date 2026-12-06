@@ -11,6 +11,7 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { assignActivitiesToTag, unassignActivitiesFromTag } from '@/api/tags'
 import type { Tag } from '@/api/tags'
@@ -241,6 +242,7 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
       center: [10, 47],
       zoom: 4,
       interactive: true,
+      transformRequest: mapRequestTransform,
     })
 
     mapRef.current = map

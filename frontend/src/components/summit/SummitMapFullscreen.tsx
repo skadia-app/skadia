@@ -2,6 +2,7 @@ import { useRef, useEffect, useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { type SummitVisit } from '@/api/summits'
 import SummitActivityList from './SummitActivityList'
@@ -75,6 +76,7 @@ export default function SummitMapFullscreen({
       style: mapStyle as import('maplibre-gl').StyleSpecification | string,
       center: [11.4, 47.3],
       zoom: 7,
+      transformRequest: mapRequestTransform,
     })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     mapRef.current = map

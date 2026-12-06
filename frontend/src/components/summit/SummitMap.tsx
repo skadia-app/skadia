@@ -1,6 +1,7 @@
 import { useRef, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { SummitVisit } from '@/api/summits'
 import { buildLayerStyle } from '@/lib/mapStyles'
@@ -87,6 +88,7 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
         style: mapStyle as import('maplibre-gl').StyleSpecification | string,
         center,
         zoom: 7,
+        transformRequest: mapRequestTransform,
       })
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')

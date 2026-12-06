@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { buildLayerStyle } from '@/lib/mapStyles'
 import { useMapLayers } from '@/hooks/useMapLayers'
@@ -60,6 +61,7 @@ export function MapPreview({ geojsonTrack, height = '200px', className }: MapPre
       zoom: coords.length < 2 ? 14 : 10,
       interactive: true,
       attributionControl: false,
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 

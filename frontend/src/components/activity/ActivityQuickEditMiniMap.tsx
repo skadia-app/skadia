@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { StreamPoint } from '@/api/types'
 import { buildLayerStyle } from '@/lib/mapStyles'
@@ -49,6 +50,7 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
       zoom: 12,
       interactive: false,
       attributionControl: false,
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-left')
