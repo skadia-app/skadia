@@ -12,7 +12,7 @@ import type { AutomationRule, Gear, RuleCondition, RuleConditionGroup, RuleActio
 import { SPORT_DEFS, getSportDef, normalizeSportTuple, sportLabel } from '@/lib/sportTaxonomy'
 import { ruleModifierControlsForTuple, ruleTraitConditionFields, ruleTupleOptions } from '@/lib/ruleSportProjection'
 import { GEAR_RULE_CONDITION_CATEGORY } from '@/lib/ruleGearProjection'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -605,7 +605,7 @@ function operatorLabel(op: string, t: TFunction): string {
 
 function currentLanguage(language: string): SupportedLanguage {
   const code = language.split('-')[0]
-  return isSupportedLanguage(code) ? code : 'de'
+  return isSupportedLanguage(code) ? code : FALLBACK_LANGUAGE
 }
 
 function conditionCategoryLabel(category: ConditionCategory, t: TFunction): string {

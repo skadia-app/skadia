@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiClient } from '@/api/client'
 import { useToast } from '@/lib/toast'
 import { fmtBytes } from '@/lib/format'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import {
   HardDrive,
   Cloud,
@@ -132,7 +132,7 @@ export default function AdminStorageDashboard() {
   const queryClient = useQueryClient()
   const [sortKey, setSortKey] = useState<SortKey>('disk_usage_bytes')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
-  const activeLanguage = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const activeLanguage = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const activeLocale = localeForLanguage(activeLanguage)
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery<StorageDashboardData>({

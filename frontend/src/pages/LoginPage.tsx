@@ -8,6 +8,12 @@ import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 import { useToast } from '@/lib/toast'
 import { API_BASE } from '@/api/client'
+import { activeLanguage } from '@/i18n/localizedString'
+
+/** Social sign-in carries the UI language so a newly created account starts in it. */
+function socialLoginUrl(provider: 'strava' | 'google'): string {
+  return `${API_BASE}/auth/social/${provider}?locale=${activeLanguage()}`
+}
 
 const LOGIN_MESSAGE_KEYS: Record<string, string> = {
   password_changed: 'passwordChanged',
@@ -183,7 +189,7 @@ export default function LoginPage() {
               {config!.social_providers.includes('strava') && (
                 <button
                   onClick={() => {
-                    window.location.href = `${API_BASE}/auth/social/strava`
+                    window.location.href = socialLoginUrl('strava')
                   }}
                   className="w-full cursor-pointer px-4 py-3 rounded-lg border border-neutral-200 dark:border-neutral-700
                              text-neutral-700 dark:text-neutral-300 text-sm font-medium
@@ -195,7 +201,7 @@ export default function LoginPage() {
               {config!.social_providers.includes('google') && (
                 <button
                   onClick={() => {
-                    window.location.href = `${API_BASE}/auth/social/google`
+                    window.location.href = socialLoginUrl('google')
                   }}
                   className="w-full cursor-pointer px-4 py-3 rounded-lg border border-neutral-200 dark:border-neutral-700
                              text-neutral-700 dark:text-neutral-300 text-sm font-medium

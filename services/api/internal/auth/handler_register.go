@@ -13,6 +13,7 @@ import (
 	"github.com/alexedwards/argon2id"
 	"github.com/google/uuid"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -54,6 +55,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Locale   string `json:"locale"` // optional interface language of the new account
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
@@ -95,6 +97,11 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	// Username validation (M10) — shared rules with settings.go.
 	if errKey := ValidateUsername(req.Username); errKey != "" {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": errKey})
+		return
+	}
+
+	if req.Locale != "" && !model.IsSupportedUserLocale(req.Locale) {
+		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "invalid_locale"})
 		return
 	}
 
@@ -159,7 +166,8 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	ip := net.ParseIP(middleware.ClientIP(r))
 	var user *model.User
 	if isBootstrap {
-		user, err = h.DB.CreateBootstrapAdminSeeded(r.Context(), req.Email, req.Username, hash, ip, h.seedSystemArtifactsTx)
+		user, err = h.DB.CreateBootstrapAdminSeeded(r.Context(), req.Email, req.Username, hash, ip, h.seedSystemArtifactsTx,
+			database.WithInitialLocale(req.Locale))
 		if err == nil && user == nil {
 			// Race: someone else just created the first user.
 			httputil.WriteJSONNoCache(w, http.StatusConflict, map[string]string{"error": "admin_already_created"})
@@ -168,7 +176,8 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	} else {
 		isActive := h.Settings.Get("registration.mode").Value != "approval"
 		user, err = h.DB.CreateUserWithPasswordAndEmailTokenSeeded(r.Context(), req.Email, req.Username, hash, "email", ip, isActive, !isActive,
-			verificationTokenHash, "verification", time.Now().Add(24*time.Hour), h.seedSystemArtifactsTx)
+			verificationTokenHash, "verification", time.Now().Add(24*time.Hour), h.seedSystemArtifactsTx,
+			database.WithInitialLocale(req.Locale))
 	}
 	if err != nil {
 		slog.Error("create user failed", "error", err)

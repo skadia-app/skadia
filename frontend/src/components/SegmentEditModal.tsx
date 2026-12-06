@@ -31,7 +31,7 @@ import { BIDIRECTIONAL_DEFAULT, type ClimbType, type SegType } from './segment-e
 import { Pill } from './ui/Pill'
 import { filterSegmentSportSelection, removeSegmentSportSelectionKeys } from './segment-editor/segmentSportSelection'
 import { SPORT_DEFS, sportLabel } from '@/lib/sportTaxonomy'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { buildExistingSegmentSportPatch } from './segment-editor/segmentSave'
 import VisibilityAccessField from './target-objects/VisibilityAccessField'
 
@@ -67,7 +67,7 @@ function isPublishPrivacyConfirmationError(error: unknown): boolean {
 export default function SegmentEditModal({ segment: initialSegment, onClose }: Props) {
   const qc = useQueryClient()
   const { t, i18n } = useTranslation()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const isCheckpointCourse = initialSegment.course_kind === 'checkpoint_sequence'
   const allSportTypes = useMemo(
     () =>

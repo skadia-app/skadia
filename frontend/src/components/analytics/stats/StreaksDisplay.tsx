@@ -8,6 +8,7 @@ import { fetchStreaks } from '@/api/analytics'
 import type { StreaksResponse } from '@/api/analytics'
 import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { useECharts } from '@/hooks/useECharts'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -91,7 +92,7 @@ interface MiniBarChartProps {
 
 function StreakHistoryChart({ data }: MiniBarChartProps) {
   const { t, i18n } = useTranslation()
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const sorted = [...data].sort((a, b) => b.count - a.count).slice(0, 10)
 
   const containerRef = useECharts(
@@ -151,7 +152,7 @@ function StreakHistoryChart({ data }: MiniBarChartProps) {
 
 export default function StreaksDisplay() {
   const { t, i18n } = useTranslation()
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const { toQueryString } = useAnalyticsFilters()
   const params = toQueryString()
 

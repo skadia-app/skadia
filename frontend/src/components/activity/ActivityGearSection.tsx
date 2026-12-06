@@ -8,7 +8,7 @@ import { addActivityGearAssignment, fetchActivity, removeActivityGearAssignment 
 import { fetchGear } from '@/api/gear'
 import { getActiveSchema } from '@/lib/gearSchema'
 import { gearTypeLabel as schemaGearTypeLabel } from '@/lib/gearSchemaHelpers'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityGearSectionProps {
   activityId: string
@@ -17,7 +17,7 @@ interface ActivityGearSectionProps {
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 function gearTypeLabel(type: string, language: SupportedLanguage): string {

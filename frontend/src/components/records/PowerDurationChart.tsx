@@ -8,7 +8,7 @@ import { useECharts } from '@/hooks/useECharts'
 import type { BestEffortRanked } from '@/api/bestEfforts'
 import { POWER_DURATIONS, categoryLabel } from '@/lib/bestEffortLabels'
 import type { SupportedLanguage } from '@/i18n/languages'
-import { localeForLanguage } from '@/i18n/languages'
+import { localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { formatPower } from '@/lib/units'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
@@ -35,7 +35,7 @@ interface PowerDurationChartProps {
 
 export function PowerDurationChart({ records, series, height = 220, language }: PowerDurationChartProps) {
   const { t } = useTranslation()
-  const locale = localeForLanguage(language ?? 'de')
+  const locale = localeForLanguage(language ?? FALLBACK_LANGUAGE)
   const rank1 = useMemo(() => records.filter(r => r.rank === 1), [records])
   const durationLabels = useMemo(
     () =>

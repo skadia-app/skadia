@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchSleepAnalysis } from '@/api/analytics'
 import { useHealthRange } from '@/components/analytics/filters/HealthRangeContext'
 import { useECharts } from '@/hooks/useECharts'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, CanvasRenderer])
 
@@ -34,7 +35,7 @@ function fmtMinutes(min: number, t: ReturnType<typeof useTranslation>['t']): str
 export default function SleepAnalysisChart() {
   const { t, i18n } = useTranslation()
   const { from, to } = useHealthRange()
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const formatInteger = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
   const deepSleepLabel = t('analyticsHealthInsights.sleep.series.deep')
   const remLabel = t('analyticsHealthInsights.sleep.series.rem')

@@ -14,7 +14,7 @@ import TagsBadges from '@/components/activity/TagsBadges'
 import ActivityGearSection from '@/components/activity/ActivityGearSection'
 import WeatherBadge from '@/components/WeatherBadge'
 import { SunInfo } from '@/components/activity/SunInfo'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import type { UnitFormatOptions } from '@/lib/units'
 
@@ -57,7 +57,7 @@ function platformBadge(label: string, letter: string, href: string, color: strin
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 function bestEffortLabel(category: string, t: TFunction, language: SupportedLanguage): string {

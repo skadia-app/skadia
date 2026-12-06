@@ -6,7 +6,7 @@ import { Bell, CheckCircle2, XCircle, Settings, AlertTriangle, Wrench, MessageCi
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
-import { localeForLanguage, isSupportedLanguage } from '@/i18n/languages'
+import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 
 export interface NotificationItem {
@@ -157,7 +157,7 @@ export default function NotificationCenter() {
     }
   }
 
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
 
   const handleOpen = () => {
     if (!open) fetchNotifications()

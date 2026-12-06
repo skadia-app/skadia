@@ -17,7 +17,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { cn } from '@/lib/utils'
 import { useDebounce } from '@/lib/useDebounce'
-import { localeForLanguage, isSupportedLanguage } from '@/i18n/languages'
+import { localeForLanguage, isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -208,7 +208,7 @@ function PhotoFeedGroupView({
 }) {
   const { t, i18n } = useTranslation()
   const isActivityGroup = sortMode === 'date' && group.group_type === 'activity' && group.activity
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const locale = localeForLanguage(language)
 
   if (!isActivityGroup) {

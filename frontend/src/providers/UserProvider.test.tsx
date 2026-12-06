@@ -9,7 +9,7 @@ const authMock = vi.hoisted(() => ({
 }))
 
 const i18nMock = vi.hoisted(() => ({
-  changeLanguage: vi.fn(),
+  setLanguagePreference: vi.fn(),
 }))
 
 vi.mock('@/api/auth', () => ({
@@ -18,7 +18,7 @@ vi.mock('@/api/auth', () => ({
 }))
 
 vi.mock('@/i18n/i18n', () => ({
-  i18n: i18nMock,
+  setLanguagePreference: i18nMock.setLanguagePreference,
 }))
 
 import { UserProvider, useUser } from './UserProvider'
@@ -88,8 +88,18 @@ describe('UserProvider preferences', () => {
 
     await waitFor(() => {
       expect(authMock.updateMe.mock.calls[0]?.[0]).toEqual({ locale: 'en' })
-      expect(i18nMock.changeLanguage).toHaveBeenCalledWith('en')
+      expect(i18nMock.setLanguagePreference).toHaveBeenCalledWith('en')
       expect(screen.getByTestId('locale').textContent).toBe('en')
+    })
+  })
+
+  it('applies and saves the profile locale after the user loads', async () => {
+    authMock.getMe.mockResolvedValue({ ...baseUser, locale: 'fr' })
+
+    renderProvider()
+
+    await waitFor(() => {
+      expect(i18nMock.setLanguagePreference).toHaveBeenCalledWith('fr')
     })
   })
 

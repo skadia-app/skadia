@@ -18,14 +18,14 @@ import {
 } from '@/lib/reprocessScopes'
 import { analysisModuleLabelKeyForScope, ScopeCheckboxList } from '@/components/ScopeCheckboxList'
 import { useCapabilities } from '@/hooks/useCapabilities'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 type ReprocessMode = 'all' | 'selection'
 const SELECTION_PAGE_SIZE = 100
 
 export default function WorkshopReprocessPage() {
   const { t, i18n } = useTranslation()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const [mode, setMode] = useState<ReprocessMode>('all')
   const [sportFilter, setSportFilter] = useState('')
   const [formatFilter, setFormatFilter] = useState('')

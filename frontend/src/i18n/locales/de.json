@@ -1145,6 +1145,7 @@
       "username_invalid_length": "Benutzername muss zwischen 3 und 30 Zeichen lang sein.",
       "username_invalid_chars": "Benutzername enthält ungültige Zeichen.",
       "email_and_password_required": "E-Mail und Passwort sind erforderlich.",
+      "registration_fields_required": "E-Mail, Benutzername und Passwort sind erforderlich.",
       "email_exists": "Diese E-Mail ist bereits registriert. Bitte melde dich mit E-Mail und Passwort an.",
       "provider_error": "Fehler beim Social Login. Bitte versuche es erneut.",
       "exchange_failed": "Anmeldung fehlgeschlagen. Bitte versuche es erneut.",
@@ -1156,6 +1157,7 @@
       "no_password_set": "Kein Passwort gesetzt. Verwende Social Login.",
       "current_and_new_password_required": "Aktuelles und neues Passwort sind erforderlich.",
       "registration_disabled": "Registrierung ist deaktiviert.",
+      "admin_already_created": "Das erste Konto wurde bereits angelegt. Bitte melde dich an.",
       "invalid_session_id": "Ungültige Sitzungs-ID.",
       "session_expired": "Sitzung abgelaufen. Bitte erneut anmelden.",
       "invalid_user_id": "Ungültige Benutzer-ID.",
@@ -1166,7 +1168,7 @@
       "cannot_restore_purged": "Grace Period abgelaufen - Daten wurden bereits gelöscht.",
       "last_admin": "Du bist der letzte Admin. Account-Löschung nicht möglich.",
       "password_change_required": "Bitte ändere dein Passwort bevor du fortfährst.",
-      "email_change_token_expired": "Der Bestätigungslink ist abgelaufen.",
+      "email_change_expired": "Der Bestätigungslink ist abgelaufen.",
       "deletion_scheduled": "Dein Account wird in 30 Tagen gelöscht.",
       "deletion_cancelled": "Deine Account-Löschung wurde abgebrochen.",
       "account_already_deleted": "Dieser Account ist bereits zur Löschung markiert.",
@@ -1183,6 +1185,7 @@
       "too_many_requests": "Zu viele Anfragen. Bitte warte einen Moment.",
       "internal_error": "Ein interner Fehler ist aufgetreten.",
       "invalid_request": "Ungültige Anfrage.",
+      "invalid_locale": "Die gewählte Sprache wird nicht unterstützt.",
       "not_implemented": "Diese Funktion ist noch nicht verfügbar.",
       "unauthorized": "Nicht autorisiert.",
       "missing_token": "Ungültiger oder fehlender Token.",
@@ -7524,7 +7527,7 @@
       "entryCount_other": "{{count}} Einträge",
       "due": "Wartung fällig",
       "dueSoon": "Bald fällig",
-      "overdueBy": "Überfällig um {{amount}}"
+      "overdueBy": "{{amount}} überfällig"
     },
     "gear": {
       "title": "Ausrüstung",

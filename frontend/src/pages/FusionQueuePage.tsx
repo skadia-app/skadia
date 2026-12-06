@@ -10,14 +10,14 @@ import DuplicateReviewPanel from '@/components/DuplicateReviewPanel'
 import FusionGroupContextDialog from '@/components/fusion/FusionGroupContextDialog'
 import { fmtDateCompact } from '@/lib/format'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 function CandidateRow({ c, onDismissed }: { c: FusionQueueEntry; onDismissed: () => void }) {
   const { addToast } = useToast()
   const { t, i18n } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const navigate = useNavigate()
   const [showGroupDialog, setShowGroupDialog] = useState(false)
 
