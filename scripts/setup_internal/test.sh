@@ -1391,6 +1391,34 @@ ENV
     fi
 }
 
+test_compose_tile_server_only_on_internal_tiles_network() {
+    local martin_block
+    local api_block
+    local postgres_block
+    local networks_block
+    martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    api_block="$(awk '/^  api:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    postgres_block="$(awk '/^  postgres:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    networks_block="$(awk '/^networks:/{flag=1; next} /^[a-zA-Z]/{flag=0} flag' "$ROOT/docker-compose.yml")"
+
+    grep -Eq '^    networks:$' <<<"$martin_block" || fail "martin has no explicit networks list"
+    grep -Eq '^      - tiles$' <<<"$martin_block" || fail "martin is not on the tiles network"
+    if grep -Eq '^      - default$' <<<"$martin_block"; then
+        fail "martin must not join the default network"
+    fi
+    if grep -Eq '^    (ports|expose):' <<<"$martin_block"; then
+        fail "martin must not publish or expose ports"
+    fi
+    for block in "$api_block" "$postgres_block"; do
+        grep -Eq '^      - default$' <<<"$block" || fail "api/postgres lost the default network"
+        grep -Eq '^      - tiles$' <<<"$block" || fail "api/postgres are not on the tiles network"
+    done
+    grep -Eq '^  tiles:$' <<<"$networks_block" || fail "tiles network is not declared"
+    grep -Eq '^    internal: true$' <<<"$networks_block" || fail "tiles network is not internal"
+    [ "$(grep -c '^      - tiles$' "$ROOT/docker-compose.yml")" = "3" ] \
+        || fail "only api, postgres and martin may join the tiles network"
+}
+
 test_api_writable_runtime_paths_keep_host_owner_for_keep_id() {
     local tmp
     tmp="$(new_fixture)"
@@ -2489,6 +2517,7 @@ test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user
 test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat
 test_linux_rejects_exfat_vfat_and_refs
 test_martin_waits_for_healthy_api_in_compose
+test_compose_tile_server_only_on_internal_tiles_network
 test_setup_ram_aware_postgres_memory_tiers_for_full_and_core
 test_setup_preserves_existing_custom_postgres_memory_settings
 test_interactive_port_collision_offers_fallback_and_updates_urls
