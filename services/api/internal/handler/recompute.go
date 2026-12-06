@@ -39,6 +39,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // recomputeJobState tracks the in-memory state of an async recompute-all job.
@@ -688,9 +689,29 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	// 4. Replace streams and track together: one transaction under the
-	// activity's stream lock, so a failure keeps both as stored.
+	// activity's stream lock, so a failure keeps both as stored. While the
+	// elevation decision is dem, the elevation model is re-applied to the
+	// re-parsed altitude before it is stored, and the totals are
+	// re-evaluated in the same transaction: when the model corrects no
+	// point, the decision falls back to the file value (dem_unavailable).
 	if doStreams {
+		var demTotals database.TotalsChange
 		err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+			elevSource, err := database.ElevationDecisionSourceTx(ctx, tx, activityID)
+			if err != nil {
+				return err
+			}
+			demStream := database.DEMStreamUnchanged
+			if elevSource == valuecheck.SourceDEM {
+				corrected, _, err := h.DB.ApplyDEMCorrectionToStreamsTx(ctx, tx, data.Streams)
+				if err != nil {
+					return fmt.Errorf("re-apply DEM elevation: %w", err)
+				}
+				demStream = database.DEMStreamUncorrected
+				if corrected > 0 {
+					demStream = database.DEMStreamApplied
+				}
+			}
 			if err := h.DB.ReplaceStreamsTx(ctx, tx, activityID, data.Streams); err != nil {
 				return fmt.Errorf("replace streams: %w", err)
 			}
@@ -701,12 +722,24 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				return err
 			}
 			if len(data.TrackPoints) >= 2 {
-				return h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID)
+				if err := h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID); err != nil {
+					return err
+				}
+			}
+			if demStream != database.DEMStreamUnchanged {
+				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{DEMStream: demStream})
+				if err != nil {
+					return fmt.Errorf("apply totals after DEM: %w", err)
+				}
+				demTotals = ch
 			}
 			return nil
 		})
 		if err != nil {
 			return err
+		}
+		if err := h.DB.AfterTotalsChange(ctx, demTotals); err != nil {
+			return fmt.Errorf("after totals change: %w", err)
 		}
 		if len(data.RRIntervals) > 0 {
 			if err := h.DB.InsertRRIntervals(ctx, activityID, data.RRIntervals); err != nil {
@@ -902,6 +935,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 		if metricsErr != nil {
 			return fmt.Errorf("update metrics: %w", metricsErr)
+		}
+	} else if doStreams || doDetails || doSensors {
+		// The check reads the stream, the timer events and the sensors;
+		// re-evaluate the stored file values on the rewritten inputs.
+		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); err != nil {
+			return fmt.Errorf("apply totals: %w", err)
 		}
 	}
 
@@ -1113,6 +1152,14 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		// publish needed; Python's enrich_lifts is no longer triggered for
 		// recompute scopes. Embeddings remain Stage-2-dispatched but are
 		// handled by the Stage-1 publisher path, not this per-submodule block.
+	}
+
+	// Lift detection above rewrote the lift segments the check reads;
+	// re-evaluate before the automation rules, which read the totals.
+	if doLifts && data.HasGPS {
+		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); err != nil {
+			slog.Warn("reprocess: apply totals after lift detection failed (non-fatal)", "id", activityID, "error", err)
+		}
 	}
 
 	if doStage1 || doGeo {

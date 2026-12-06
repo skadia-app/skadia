@@ -480,7 +480,9 @@ func insertWindowEdit(ctx context.Context, q database.Querier, activityID, userI
 // windowFileTotals builds the file totals of a trimmed or split window from
 // its stream points with origin edited. Distance and speeds apply only for a
 // positive window distance, elevation only when the window has altitude; the
-// other metrics keep their stored file values.
+// other metrics keep their stored file values. A window's moving time, gain
+// and loss are values even when zero; a reprocess that replays the window
+// (applyEditWindow, database.FileTotalsFromData) stores the same file values.
 func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) database.FileTotals {
 	ft := database.FileTotals{
 		MovingTimeS: new(float64(m.MovingS)),
@@ -501,19 +503,30 @@ func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) databas
 			ft.MaxSpeedMS = new(m.MaxSpeedMS)
 		}
 	}
-	// Raw haversine distances over the window's points, as the check derives
-	// its elevation candidate.
-	if el := valuecheck.DeriveElevation(valuecheck.Input{Points: points}, false); el.Available {
+	if gain, loss, ok := windowElevationTotals(points); ok {
 		ft.Only = append(ft.Only, valuecheck.MetricElevation)
-		ft.ElevationGainM, ft.ElevationLossM = new(el.GainM), new(el.LossM)
+		ft.ElevationGainM, ft.ElevationLossM = gain, loss
 	}
 	return ft
+}
+
+// windowElevationTotals derives the elevation gain and loss of a window from
+// the stored altitude of its points (raw haversine distances, as the check
+// derives its elevation candidate); ok is false when the window has no
+// usable altitude.
+func windowElevationTotals(points []model.StreamPoint) (gain, loss *float64, ok bool) {
+	el := valuecheck.DeriveElevation(valuecheck.Input{Points: points}, false)
+	if !el.Available {
+		return nil, nil, false
+	}
+	return new(el.GainM), new(el.LossM), true
 }
 
 // applyWindowTotals writes the governed totals of an edit window (distance,
 // elevation, moving time, speeds; windowFileTotals) through the value
 // decision write path inside tx: they become the activity's file values with
-// origin edited, and its decisions are re-evaluated against them.
+// origin edited, and its decisions are re-evaluated against them. It is the
+// only writer of the governed totals of trim and split.
 func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
 	ft := windowFileTotals(points, m)
 	return h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})

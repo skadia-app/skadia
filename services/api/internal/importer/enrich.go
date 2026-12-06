@@ -134,21 +134,7 @@ func nilIfEmptySportField(v string) any {
 // ApplyActivityTotals. Zero counts as absent, as on insert. Empty origins
 // are defaulted by the write path from the activity's original file format.
 func FileTotals(data *model.ActivityData) *database.FileTotals {
-	pos := func(v float64) *float64 {
-		if v == 0 {
-			return nil
-		}
-		return &v
-	}
-	return &database.FileTotals{
-		DistanceM:      pos(data.DistanceM),
-		ElevationGainM: pos(data.ElevationGainM),
-		ElevationLossM: pos(data.ElevationLossM),
-		MovingTimeS:    pos(float64(data.MovingTimeS)),
-		AvgSpeedMS:     pos(data.AvgSpeedMS),
-		MaxSpeedMS:     pos(data.MaxSpeedMS),
-		Origins:        data.TotalsOrigins,
-	}
+	return database.FileTotalsFromData(data)
 }
 
 // isDifferentFile reports whether newData comes from another file than the

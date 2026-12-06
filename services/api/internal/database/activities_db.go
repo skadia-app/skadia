@@ -2665,12 +2665,23 @@ func (db *DB) DeleteSensors(ctx context.Context, activityID string) error {
 // the path taken when the user has manually overridden sport_type or did not
 // request the sport_type recompute scope; leaving the system modifier columns
 // alone means the BEFORE UPDATE trigger has no Direction-B/C/D work to do.
+//
+// The governed totals (distance, elevation gain/loss, moving time, average
+// and maximum speed) are not written by the UPDATE: they become the file
+// values of ApplyActivityTotalsTx in the same transaction under the
+// activity's stream lock, so value decisions survive the reprocess and are
+// re-evaluated against the refreshed file values.
 func (db *DB) UpdateActivityParserMetrics(ctx context.Context, activityID string, data *model.ActivityData) error {
-	query, args := buildActivityMetricsUpdateSQL(activityID, data, false)
-	if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
+	var ch TotalsChange
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var err error
+		ch, err = db.applyParserMetricsTx(ctx, tx, activityID, data, false)
+		return err
+	})
+	if err != nil {
 		return fmt.Errorf("update activity parser metrics: %w", err)
 	}
-	return db.refreshGearUsageForActivity(ctx, activityID)
+	return db.afterParserMetrics(ctx, activityID, ch)
 }
 
 // refreshGearUsageForActivity is a private helper that looks up the activity's
@@ -2708,18 +2719,20 @@ func (db *DB) refreshGearUsageForActivity(ctx context.Context, activityID string
 // (single-activity recompute included — the helper degrades to a plain tx with
 // one resync call). Single-row manual edits and gear.ApplyRuleChange MUST keep
 // the normal trigger path and not call this method.
+//
+// The governed totals go through ApplyActivityTotalsTx inside the same
+// transaction, as in UpdateActivityParserMetrics.
 func (db *DB) UpdateActivityMetricsWithSportAndModifiers(ctx context.Context, activityID string, data *model.ActivityData) error {
-	query, args := buildActivityMetricsUpdateSQL(activityID, data, true)
+	var ch TotalsChange
 	err := db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{activityID}, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("update activity metrics (with modifiers): %w", err)
-		}
-		return nil
+		var err error
+		ch, err = db.applyParserMetricsTx(ctx, tx, activityID, data, true)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("update activity metrics with sport and modifiers: %w", err)
 	}
-	return db.refreshGearUsageForActivity(ctx, activityID)
+	return db.afterParserMetrics(ctx, activityID, ch)
 }
 
 // buildActivityMetricsUpdateSQL constructs the parameterised UPDATE statement
@@ -2764,26 +2777,15 @@ func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, 
 	args = append(args, nilIfZeroTime(data.EndedAt))
 	sets = append(sets, fmt.Sprintf("elapsed_time_s = %s", idx()))
 	args = append(args, nilIfZeroInt(data.ElapsedTimeS))
-	sets = append(sets, fmt.Sprintf("moving_time_s = %s", idx()))
-	args = append(args, nilIfZeroInt(data.MovingTimeS))
 
-	// Distance / elevation
-	sets = append(sets, fmt.Sprintf("distance_m = %s", idx()))
-	args = append(args, nilIfZeroF64(data.DistanceM))
-	sets = append(sets, fmt.Sprintf("elevation_gain_m = %s", idx()))
-	args = append(args, nilIfZeroF64(data.ElevationGainM))
-	sets = append(sets, fmt.Sprintf("elevation_loss_m = %s", idx()))
-	args = append(args, nilIfZeroF64(data.ElevationLossM))
+	// Distance, elevation gain/loss, moving time and the average/maximum
+	// speed are governed totals: ApplyActivityTotalsTx writes them.
+
+	// Elevation range
 	sets = append(sets, fmt.Sprintf("max_elevation_m = %s", idx()))
 	args = append(args, nilIfZeroF64(data.MaxElevationM))
 	sets = append(sets, fmt.Sprintf("min_elevation_m = %s", idx()))
 	args = append(args, nilIfZeroF64(data.MinElevationM))
-
-	// Speed
-	sets = append(sets, fmt.Sprintf("avg_speed_ms = %s", idx()))
-	args = append(args, nilIfZeroF64(data.AvgSpeedMS))
-	sets = append(sets, fmt.Sprintf("max_speed_ms = %s", idx()))
-	args = append(args, nilIfZeroF64(data.MaxSpeedMS))
 
 	// Heart rate
 	sets = append(sets, fmt.Sprintf("avg_heart_rate = %s", idx()))
