@@ -116,11 +116,13 @@ export default function SummitMapFullscreen({
       update()
     } else {
       map.on('load', update)
-      return () => {
-        map.off('load', update)
-      }
     }
-  }, [displaySummits, selectedSummit])
+    map.on('style.load', update)
+    return () => {
+      map.off('load', update)
+      map.off('style.load', update)
+    }
+  }, [displaySummits, selectedSummit, hasStyle])
 
   // Center the map on the selected summit
   useEffect(() => {

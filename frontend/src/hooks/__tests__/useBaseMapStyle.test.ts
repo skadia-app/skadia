@@ -6,6 +6,8 @@ import { MAP_DEFAULTS_STORAGE_KEY } from '@/lib/mapDefaults'
 const useMapLayersMock = vi.fn()
 const useMapLayersMergedMock = vi.fn()
 const useCapabilitiesMock = vi.fn()
+const mockThemeState = { theme: 'light' as 'light' | 'dark' }
+const mockI18nState = { language: 'de-CH' }
 
 vi.mock('@/hooks/useMapLayers', () => ({
   useMapLayers: () => useMapLayersMock(),
@@ -14,6 +16,14 @@ vi.mock('@/hooks/useMapLayers', () => ({
 
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => useCapabilitiesMock(),
+}))
+
+vi.mock('@/lib/theme', () => ({
+  useTheme: () => ({ theme: mockThemeState.theme, setTheme: vi.fn(), toggle: vi.fn() }),
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ i18n: mockI18nState, t: (k: string) => k }),
 }))
 
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
@@ -44,6 +54,8 @@ describe('useBaseMapStyle', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    mockThemeState.theme = 'light'
+    mockI18nState.language = 'de-CH'
     useMapLayersMock.mockReset()
     useMapLayersMergedMock.mockReset()
     useCapabilitiesMock.mockReset()
@@ -157,5 +169,35 @@ describe('useBaseMapStyle', () => {
     expect(result.current.isLoading).toBe(false)
     expect(result.current.layer?.key).toBe('topo')
     expect(result.current.styleKey).toBe('topo')
+  })
+
+  it('includes theme flavor and normalized language in styleKey for protomaps_offline', () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'offline' }))
+    expect(result.current.styleKey).toBe('offline:light:de')
+
+    mockThemeState.theme = 'dark'
+    rerender()
+    expect(result.current.styleKey).toBe('offline:dark:de')
+
+    mockI18nState.language = 'fr-FR'
+    rerender()
+    expect(result.current.styleKey).toBe('offline:dark:fr')
   })
 })

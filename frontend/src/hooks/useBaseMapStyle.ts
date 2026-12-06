@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { StyleSpecification } from 'maplibre-gl'
+import { useTranslation } from 'react-i18next'
 import type { MapLayer } from '@/api/mapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import {
@@ -10,7 +11,8 @@ import {
   type UseMapLayersResult,
 } from '@/hooks/useMapLayers'
 import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
-import { buildLayerStyle, type Capabilities } from '@/lib/mapStyles'
+import { buildLayerStyle, normalizeBasemapLang, type Capabilities } from '@/lib/mapStyles'
+import { useTheme } from '@/lib/theme'
 
 export interface UseBaseMapStyleOptions {
   /**
@@ -49,6 +51,10 @@ function useResolveBaseMapStyle(
   options?: UseBaseMapStyleOptions,
 ): UseBaseMapStyleResult {
   const { data: caps, isLoading: capsLoading } = useCapabilities()
+  const { theme } = useTheme()
+  const { i18n } = useTranslation()
+  const flavor = theme === 'dark' ? 'dark' : 'light'
+  const lang = normalizeBasemapLang(i18n.language)
   const filterFn = options?.filterBaseLayers
   const rawBase = layersResult.base ?? []
   const disabledLayers = layersResult.disabled ?? []
@@ -66,16 +72,20 @@ function useResolveBaseMapStyle(
     return baseLayers.find(l => l.key === requestedKey) ?? baseLayers[0] ?? null
   }, [isLoading, baseLayers, requestedKey])
 
-  const styleKey = layer ? layer.key : null
+  const styleKey = layer
+    ? layer.source_kind === 'protomaps_offline'
+      ? `${layer.key}:${flavor}:${lang}`
+      : layer.key
+    : null
 
   const style = useMemo<StyleSpecification | string | null>(() => {
     if (!layer) return null
     try {
-      return buildLayerStyle(layer, (caps ?? {}) as Capabilities) as StyleSpecification | string
+      return buildLayerStyle(layer, (caps ?? {}) as Capabilities, { flavor, lang })
     } catch {
       return null
     }
-  }, [layer, caps])
+  }, [layer, caps, flavor, lang])
 
   return {
     isLoading,
