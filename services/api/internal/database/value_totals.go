@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -73,6 +74,10 @@ var valueMetrics = []valuecheck.Metric{
 type FileTotals struct {
 	DistanceM, ElevationGainM, ElevationLossM, MovingTimeS, AvgSpeedMS, MaxSpeedMS *float64
 	Origins                                                                        model.TotalsOrigins
+	// Only, when non-empty, limits the replaced file values to these
+	// metrics; the others keep their stored file values. The speeds belong
+	// to MetricDistance.
+	Only []valuecheck.Metric
 }
 
 // TotalsOptions control one ApplyActivityTotals call.
@@ -424,26 +429,39 @@ func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.Tota
 		}
 		dst.Changed = !floatPtrEqual(before.Value, dst.Value) || !floatPtrEqual(before.Loss, dst.Loss) || before.Origin != dst.Origin
 	}
+	touches := func(m valuecheck.Metric) bool { return len(f.Only) == 0 || slices.Contains(f.Only, m) }
 	mtMissing := missing(st.File.MovingTime.Value)
-	set(&st.File.Distance, f.DistanceM, nil, o.Distance)
-	set(&st.File.Elevation, f.ElevationGainM, f.ElevationLossM, o.Elevation)
-	set(&st.File.MovingTime, f.MovingTimeS, nil, o.MovingTime)
+	if touches(valuecheck.MetricDistance) {
+		set(&st.File.Distance, f.DistanceM, nil, o.Distance)
+	}
+	if touches(valuecheck.MetricElevation) {
+		set(&st.File.Elevation, f.ElevationGainM, f.ElevationLossM, o.Elevation)
+	}
+	if touches(valuecheck.MetricMovingTime) {
+		set(&st.File.MovingTime, f.MovingTimeS, nil, o.MovingTime)
+	}
 
 	if fillMissing {
-		if missing(st.File.AvgSpeedMS) && f.AvgSpeedMS != nil {
-			st.File.AvgSpeedMS = f.AvgSpeedMS
-		}
-		if missing(st.File.MaxSpeedMS) && f.MaxSpeedMS != nil {
-			st.File.MaxSpeedMS = f.MaxSpeedMS
+		if touches(valuecheck.MetricDistance) {
+			if missing(st.File.AvgSpeedMS) && f.AvgSpeedMS != nil {
+				st.File.AvgSpeedMS = f.AvgSpeedMS
+			}
+			if missing(st.File.MaxSpeedMS) && f.MaxSpeedMS != nil {
+				st.File.MaxSpeedMS = f.MaxSpeedMS
+			}
 		}
 		// The elapsed-time flag follows the moving time it describes.
-		if mtMissing && f.MovingTimeS != nil {
+		if touches(valuecheck.MetricMovingTime) && mtMissing && f.MovingTimeS != nil {
 			st.File.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback
 		}
 		return
 	}
-	st.File.AvgSpeedMS, st.File.MaxSpeedMS = f.AvgSpeedMS, f.MaxSpeedMS
-	st.File.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback && f.MovingTimeS != nil
+	if touches(valuecheck.MetricDistance) {
+		st.File.AvgSpeedMS, st.File.MaxSpeedMS = f.AvgSpeedMS, f.MaxSpeedMS
+	}
+	if touches(valuecheck.MetricMovingTime) {
+		st.File.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback && f.MovingTimeS != nil
+	}
 }
 
 // dropAutomaticDecisions removes auto and device_rule decisions (a
