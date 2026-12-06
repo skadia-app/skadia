@@ -12,6 +12,9 @@ type SportConflictResolution struct {
 
 // ResolveSportConflict atomically clears the sport_conflict_pending flag.
 // Uses WHERE sport_conflict_pending = true as TOCTOU guard.
+// A virtual resolution excludes the activity from the heatmap; clearing
+// is_virtual only lifts that exclusion when the activity was virtual before,
+// so a manual exclusion of a non-virtual activity survives.
 // Returns true if a row was updated (conflict was pending), false if already resolved.
 func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID string, resolution *SportConflictResolution) (bool, error) {
 	var query string
@@ -33,7 +36,7 @@ func (db *DB) ResolveSportConflict(ctx context.Context, activityID, userID strin
 			    is_electric = COALESCE($3, is_electric),
 			    is_indoor = COALESCE($4, is_indoor),
 			    is_virtual = COALESCE($5, is_virtual),
-			    exclude_from_heatmap = CASE WHEN $5 IS TRUE THEN TRUE WHEN $5 IS FALSE THEN FALSE ELSE exclude_from_heatmap END,
+			    exclude_from_heatmap = CASE WHEN $5 IS TRUE THEN TRUE WHEN $5 IS FALSE AND is_virtual THEN FALSE ELSE exclude_from_heatmap END,
 			    sport_type_is_manual = true,
 			    has_edits = true,
 			    sport_conflict_pending = false
