@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -63,35 +62,19 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 
 	// 1. Try to find existing device.
 	if d.SerialNumber != nil {
-		// Garmin-Familie (garmin/dynastream/dynastream_oem/tacx/ManufacturerInvalid) matcht
-		// seriennummern-übergreifend, da dasselbe Gerät verschiedene manufacturer_id-Werte
-		// melden kann. Andere Hersteller (COROS, Apple etc.) erfordern exakten manufacturer_id-Match,
-		// damit verschiedene Hersteller mit gleicher Serial nicht kollisionieren.
-		garminFamily := []int{1, 13, 14, 89, 65535}
-		isGarminFamily := slices.Contains(garminFamily, d.ManufacturerID)
-
-		if isGarminFamily {
-			// Garmin family: match serial across garmin/dynastream/invalid manufacturer IDs
-			err := db.Pool.QueryRow(ctx,
-				`SELECT id FROM devices
-				 WHERE user_id = $1 AND type = $2 AND serial_number = $3
-				   AND COALESCE(manufacturer_id, 0) IN (0, 1, 13, 14, 89, 65535)`,
-				d.UserID, d.Type, *d.SerialNumber,
-			).Scan(&existingID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", fmt.Errorf("upsert hw device (garmin serial lookup): %w", err)
-			}
-		} else {
-			// Non-Garmin: require exact manufacturer_id match to prevent cross-manufacturer collisions
-			err := db.Pool.QueryRow(ctx,
-				`SELECT id FROM devices
-				 WHERE user_id = $1 AND type = $2 AND serial_number = $3
-				   AND manufacturer_id = $4`,
-				d.UserID, d.Type, *d.SerialNumber, d.ManufacturerID,
-			).Scan(&existingID)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return "", fmt.Errorf("upsert hw device (serial lookup): %w", err)
-			}
+		// Serial numbers are unique per manufacturer family, not globally:
+		// two manufacturers may report the same serial for different devices,
+		// while one physical device can report several IDs of its family.
+		// skadia_device_manufacturer_family is the single definition of that
+		// grouping; idx_devices_serial uses the same expression.
+		err := db.Pool.QueryRow(ctx,
+			`SELECT id FROM devices
+			 WHERE user_id = $1 AND type = $2 AND serial_number = $3
+			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4)`,
+			d.UserID, d.Type, *d.SerialNumber, d.ManufacturerID,
+		).Scan(&existingID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", fmt.Errorf("upsert hw device (serial lookup): %w", err)
 		}
 	} else if d.AntDeviceNumber != nil {
 		err := db.Pool.QueryRow(ctx,
@@ -144,14 +127,16 @@ func (db *DB) UpsertHWDevice(ctx context.Context, d model.DeviceUpsert) (string,
 	// PostgreSQL partial unique indexes require ON CONFLICT (cols) WHERE predicate form.
 	var newID string
 	if d.SerialNumber != nil {
-		// idx_devices_serial: (user_id, type, serial_number) WHERE serial_number IS NOT NULL
+		// idx_devices_serial: (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
+		// WHERE serial_number IS NOT NULL. A conflict therefore only merges within one manufacturer family.
 		err := db.Pool.QueryRow(ctx,
 			`INSERT INTO devices (
 				user_id, type, manufacturer, manufacturer_id, product_name, product_id,
 				serial_number, ant_device_number, device_types, source_type,
 				first_seen_at, last_seen_at
 			 ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
-			 ON CONFLICT (user_id, type, serial_number) WHERE serial_number IS NOT NULL
+			 ON CONFLICT (user_id, type, skadia_device_manufacturer_family(manufacturer_id), serial_number)
+				WHERE serial_number IS NOT NULL
 			 DO UPDATE SET
 				last_seen_at  = GREATEST(devices.last_seen_at, EXCLUDED.last_seen_at),
 				first_seen_at = LEAST(devices.first_seen_at, EXCLUDED.first_seen_at),

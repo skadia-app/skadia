@@ -86,3 +86,21 @@ type DeviceMerge struct {
 	SourceID string `json:"source_id"`
 	TargetID string `json:"target_id"`
 }
+
+// DeviceManufacturerFamily returns the manufacturer family key used for device
+// identity by serial number. It mirrors the SQL function
+// skadia_device_manufacturer_family (migration devices_serial_manufacturer_family),
+// which backs idx_devices_serial and the device lookup; both must stay
+// identical. garmin (1), dynastream_oem (13), dynastream (14), tacx (89) and
+// unknown/invalid IDs (0, -1 from signed 16-bit sensor fields, 65535) form
+// family 1; every other manufacturer is its own family. The same FIT
+// manufacturer set drives Garmin product resolution in
+// fitimport.ResolveProductName.
+func DeviceManufacturerFamily(manufacturerID int) int {
+	switch manufacturerID {
+	case -1, 0, 1, 13, 14, 89, 65535:
+		return 1
+	default:
+		return manufacturerID
+	}
+}
