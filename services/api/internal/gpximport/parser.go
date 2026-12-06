@@ -260,6 +260,11 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	data.MovingTimeS = activityutil.StreamMovingTime(streams, sport, subType, data.ElapsedTimeS)
 
 	data.DistanceM = totalDistance
+	data.TotalsOrigins = model.TotalsOrigins{
+		Distance:   model.OriginParserDerived,
+		Elevation:  model.OriginParserDerived,
+		MovingTime: model.OriginParserDerived,
+	}
 
 	// Apply Savitzky-Golay filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size

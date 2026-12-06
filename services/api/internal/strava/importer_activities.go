@@ -246,12 +246,15 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 		if movingTimeS > 0 {
 			data.MovingTimeS = movingTimeS
+			data.TotalsOrigins.MovingTime = model.OriginPlatform
 		}
 		if distanceM > 0 {
 			data.DistanceM = distanceM
+			data.TotalsOrigins.Distance = model.OriginPlatform
 		}
 		if elevGainM > 0 {
 			data.ElevationGainM = elevGainM
+			data.TotalsOrigins.Elevation = model.OriginPlatform
 		}
 		if elevLossM > 0 {
 			data.ElevationLossM = elevLossM
@@ -752,12 +755,15 @@ func mergeActivityData(base, parsed *model.ActivityData) {
 	}
 	if base.MovingTimeS == 0 && parsed.MovingTimeS != 0 {
 		base.MovingTimeS = parsed.MovingTimeS
+		base.TotalsOrigins.MovingTime = parsed.TotalsOrigins.MovingTime
 	}
 	if base.DistanceM == 0 && parsed.DistanceM != 0 {
 		base.DistanceM = parsed.DistanceM
+		base.TotalsOrigins.Distance = parsed.TotalsOrigins.Distance
 	}
 	if base.ElevationGainM == 0 && parsed.ElevationGainM != 0 {
 		base.ElevationGainM = parsed.ElevationGainM
+		base.TotalsOrigins.Elevation = parsed.TotalsOrigins.Elevation
 	}
 	if base.AvgHeartRate == 0 && parsed.AvgHeartRate != 0 {
 		base.AvgHeartRate = parsed.AvgHeartRate

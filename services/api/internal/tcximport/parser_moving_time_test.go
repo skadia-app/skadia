@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // buildMovingTimeTestTCX returns a synthetic one-lap TCX file of the given
@@ -83,5 +84,26 @@ func TestParseTCX_MovingTimeCappedAtElapsed(t *testing.T) {
 	activityutil.RecomputeMovingTimeForSport(data, "walking", "")
 	if data.MovingTimeS != 1800 {
 		t.Fatalf("recomputed MovingTimeS = %d, want 1800", data.MovingTimeS)
+	}
+}
+
+func TestParseTCX_MovingTimeOrigin(t *testing.T) {
+	// Lap time without speed or positions in the track: the device timer stands.
+	data, err := ParseTCX(strings.NewReader(buildMovingTimeTestTCX("Running", 600, 600, false)), "a.tcx")
+	if err != nil {
+		t.Fatalf("ParseTCX: %v", err)
+	}
+	o := data.TotalsOrigins
+	if o.MovingTime != model.OriginDeviceSession || o.Distance != model.OriginParserDerived || o.Elevation != model.OriginParserDerived {
+		t.Fatalf("origins = %+v, want device_session moving time, parser_derived totals", o)
+	}
+
+	// The slow second half lowers the lap time through the stream.
+	data, err = ParseTCX(strings.NewReader(buildMovingTimeTestTCX("Running", 1200, 1200, true)), "b.tcx")
+	if err != nil {
+		t.Fatalf("ParseTCX: %v", err)
+	}
+	if data.TotalsOrigins.MovingTime != model.OriginStreamMin {
+		t.Fatalf("moving origin = %q (moving %d), want stream_min", data.TotalsOrigins.MovingTime, data.MovingTimeS)
 	}
 }

@@ -150,11 +150,30 @@ func RecomputeMovingTimeForSport(data *model.ActivityData, sportType, subType st
 	case "gpx":
 		if len(data.Streams) >= 2 {
 			data.MovingTimeS = StreamMovingTime(data.Streams, sportType, subType, data.ElapsedTimeS)
+			data.TotalsOrigins.MovingTime = model.OriginParserDerived
 		}
 	case "fit", "tcx":
 		if data.DeviceMovingTimeS > 0 {
 			data.MovingTimeS = DeviceBoundedMovingTime(data.Streams, sportType, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+			SetDeviceMovingTimeOrigin(data)
 		}
+	}
+}
+
+// SetDeviceMovingTimeOrigin records where data.MovingTimeS of a file with a
+// device timer comes from: stream_min when the stream refinement lowered it
+// below both the timer and the elapsed time, device_session otherwise (the
+// timer itself, or the timer capped at the elapsed time). Call it right after
+// DeviceBoundedMovingTime. Without a device timer the moving time is not
+// device-derived and the origin is parser_derived.
+func SetDeviceMovingTimeOrigin(data *model.ActivityData) {
+	switch {
+	case data.DeviceMovingTimeS <= 0:
+		data.TotalsOrigins.MovingTime = model.OriginParserDerived
+	case data.MovingTimeS < data.DeviceMovingTimeS && (data.ElapsedTimeS <= 0 || data.MovingTimeS < data.ElapsedTimeS):
+		data.TotalsOrigins.MovingTime = model.OriginStreamMin
+	default:
+		data.TotalsOrigins.MovingTime = model.OriginDeviceSession
 	}
 }
 
