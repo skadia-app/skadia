@@ -3,8 +3,6 @@ package database
 import (
 	"context"
 	"fmt"
-
-	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ElevationPoint represents a single point in an elevation profile.
@@ -110,51 +108,18 @@ func (db *DB) GetElevationProfile(ctx context.Context, geojson string, numPoints
 // for large local pressure deviations).
 const demCorrectionThresholdM = 50.0
 
-// getAllStreamPoints loads all columns of activity_streams for an activity as
-// model.StreamPoint slices, including running-dynamics fields. This is the full
-// equivalent of InsertStreams and is used internally for in-place rewrite operations
-// (e.g. elevation correction) that must preserve all stream data.
-func (db *DB) getAllStreamPoints(ctx context.Context, activityID string) ([]model.StreamPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
-		SELECT time, lat, lng, altitude_m, speed_ms, distance_m,
-		       heart_rate, power_w, cadence, temperature_c,
-		       ground_contact_time_ms, vertical_oscillation_mm, stance_time_percent, left_right_balance
-		FROM activity_streams
-		WHERE activity_id = $1
-		ORDER BY time ASC
-	`, activityID)
-	if err != nil {
-		return nil, fmt.Errorf("get all stream points: %w", err)
-	}
-	defer rows.Close()
-
-	var streams []model.StreamPoint
-	for rows.Next() {
-		var s model.StreamPoint
-		if err := rows.Scan(
-			&s.Time, &s.Lat, &s.Lng, &s.AltitudeM, &s.SpeedMS, &s.DistanceM,
-			&s.HeartRate, &s.PowerW, &s.Cadence, &s.TemperatureC,
-			&s.GroundContactTimeMs, &s.VerticalOscillationMm, &s.StanceTimePercent, &s.LeftRightBalance,
-		); err != nil {
-			return nil, fmt.Errorf("scan full stream point: %w", err)
-		}
-		streams = append(streams, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate full stream points: %w", err)
-	}
-	return streams, nil
-}
-
 // CorrectActivityElevationFromDEM queries PostGIS DEM elevations for all GPS-bearing
-// stream points of an activity and applies corrections in-memory, then rewrites the
-// stream (DELETE + INSERT) to avoid issues with TimescaleDB compressed chunks.
+// stream points of an activity and applies corrections in-memory, then replaces the
+// stream in one transaction (DELETE + INSERT, which also works on TimescaleDB
+// compressed chunks). Only altitude values change; every other stream column and
+// developer_fields are written back as read.
 //
 // Returns the number of stream points whose altitude was corrected and the DEM source
 // identifier of the last successfully queried raster tile.
 func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID string) (corrected int, source string, err error) {
-	// 1. Load all stream points for the activity (all columns preserved for re-insert).
-	streams, err := db.getAllStreamPoints(ctx, activityID)
+	// 1. Load all stream points for the activity. GetStreamPoints reads every
+	// column InsertStreams writes, so the rewrite below preserves them.
+	streams, err := db.GetStreamPoints(ctx, activityID)
 	if err != nil {
 		return 0, "none", fmt.Errorf("load streams for DEM correction: %w", err)
 	}
@@ -244,14 +209,9 @@ func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID st
 		return 0, source, nil
 	}
 
-	// 3. Rewrite stream: DELETE existing rows then re-INSERT with corrected altitudes.
-	// This pattern is consistent with recompute.go and avoids DML issues on
-	// TimescaleDB compressed chunks.
-	if err := db.DeleteStreams(ctx, activityID); err != nil {
-		return 0, source, fmt.Errorf("delete streams before elevation rewrite: %w", err)
-	}
-	if err := db.InsertStreams(ctx, activityID, streams); err != nil {
-		return 0, source, fmt.Errorf("insert streams after elevation correction: %w", err)
+	// 3. Rewrite the stream with the corrected altitudes atomically.
+	if err := db.ReplaceStreams(ctx, activityID, streams); err != nil {
+		return 0, source, fmt.Errorf("rewrite streams after elevation correction: %w", err)
 	}
 
 	return corrected, source, nil
