@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { patchActivityPhotoLocation, isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
 import { buildLayerStyle } from '@/lib/mapStyles'
@@ -221,6 +222,7 @@ export default function PhotoGeoAssignmentOverlay({
       style: initStyle as import('maplibre-gl').StyleSpecification | string,
       center: [0, 0],
       zoom: 1,
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
     requestAnimationFrame(() => map.resize())

@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@/api/client'
 import ColorPicker from '@/components/ColorPicker'
 import { buildLayerStyle } from '@/lib/mapStyles'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import {
@@ -112,6 +113,7 @@ export default function MultiTrackMap({
       style: initStyle as import('maplibre-gl').StyleSpecification | string,
       center: [14, 47],
       zoom: 4,
+      transformRequest: mapRequestTransform,
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')

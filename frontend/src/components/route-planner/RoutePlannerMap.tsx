@@ -1,8 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import * as maplibregl from '@/lib/maplibre'
-import type { RequestParameters } from 'maplibre-gl'
 import type { StyleSpecification } from 'maplibre-gl'
-import { getToken } from '@/lib/auth'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { pickMaxZoomForBounds } from '@/lib/geoUtils'
 
 export interface RoutePlannerMapHandle {
@@ -125,15 +124,7 @@ export const RoutePlannerMap = forwardRef<RoutePlannerMapHandle, RoutePlannerMap
       zoom: initialZoom,
       clickTolerance: 5,
       attributionControl: { compact: false },
-      transformRequest: (url: string): RequestParameters => {
-        if (url.includes('/api/v1/tiles/')) {
-          const token = getToken()
-          if (token) {
-            return { url, headers: { Authorization: `Bearer ${token}` } }
-          }
-        }
-        return { url }
-      },
+      transformRequest: mapRequestTransform,
     })
 
     mapRef.current = map

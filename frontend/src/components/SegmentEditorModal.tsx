@@ -5,7 +5,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
-import type { RequestParameters } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // @ts-ignore — maplibre-gl-draw has no bundled TS types for default import
 import MapboxDraw from 'maplibre-gl-draw'
@@ -27,7 +26,7 @@ import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { apiClient } from '@/api/client'
-import { getToken } from '@/lib/auth'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import {
   createCheckpointCourse,
   createSegment,
@@ -575,13 +574,7 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       style: initStyle as import('maplibre-gl').StyleSpecification | string,
       center: initialCenter,
       zoom: 12,
-      transformRequest: (url: string): RequestParameters => {
-        if (url.includes('/api/v1/tiles/')) {
-          const token = getToken()
-          if (token) return { url, headers: { Authorization: `Bearer ${token}` } }
-        }
-        return { url }
-      },
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 

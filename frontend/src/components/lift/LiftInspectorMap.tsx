@@ -4,6 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { HelpCircle, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { buildLayerStyle } from '@/lib/mapStyles'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useTheme } from '@/lib/theme'
@@ -527,6 +528,7 @@ export default function LiftInspectorMap({
         container: el,
         style: style as import('maplibre-gl').StyleSpecification | string,
         attributionControl: {},
+        transformRequest: mapRequestTransform,
       })
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')

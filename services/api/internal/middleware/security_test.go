@@ -110,6 +110,14 @@ func TestSecurityHeaders_AllowsAllSeededSystemMapLayerOrigins(t *testing.T) {
 	if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
 		t.Errorf("HSTS should be empty when isHTTPS=false, got %q", got)
 	}
+
+	// Self-hosted basemap glyphs and sprites replace protomaps.github.io;
+	// keep external CDN origins out of the CSP.
+	for _, directive := range []string{"img-src", "connect-src", "font-src"} {
+		if cspSourceListMatchesURL(directives[directive], "https://protomaps.github.io/basemaps-assets/fonts/Noto/0-255.pbf") {
+			t.Errorf("https://protomaps.github.io should not be allowed in %s: %v", directive, directives[directive])
+		}
+	}
 }
 
 func TestSecurityHeaders_WildcardDoesNotMatchBareHostInMatcher(t *testing.T) {

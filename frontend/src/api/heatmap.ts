@@ -1,6 +1,5 @@
 import { apiClient } from './client'
-
-const MARTIN_BASE = import.meta.env.VITE_MARTIN_URL ?? '/api/v1/tiles'
+import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 
 export function getHeatmapTileUrl(params?: {
   user_id?: string
@@ -8,7 +7,7 @@ export function getHeatmapTileUrl(params?: {
   date_from?: string
   date_to?: string
 }): string {
-  const base = `${MARTIN_BASE}/heatmap_lines/{z}/{x}/{y}`
+  const base = `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}`
   if (!params) return base
 
   const qs = new URLSearchParams()

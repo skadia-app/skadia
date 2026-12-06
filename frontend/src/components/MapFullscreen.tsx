@@ -6,9 +6,8 @@ import MapColorLegend from './activity/MapColorLegend'
 import { buildTrackMapFitTarget } from './activity/trackMapZoom'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import * as maplibregl from '@/lib/maplibre'
-import type { RequestParameters } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { getToken } from '@/lib/auth'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useQuery } from '@tanstack/react-query'
 import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
 import { apiDownload } from '@/api/client'
@@ -583,13 +582,7 @@ export default function MapFullscreen({
         container: el,
         style: initStyle as import('maplibre-gl').StyleSpecification | string,
         attributionControl: {},
-        transformRequest: (url: string): RequestParameters => {
-          if (url.includes('/api/v1/tiles/')) {
-            const token = getToken()
-            if (token) return { url, headers: { Authorization: `Bearer ${token}` } }
-          }
-          return { url }
-        },
+        transformRequest: mapRequestTransform,
       })
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')

@@ -155,8 +155,9 @@ describe('AdminMapTilesSubTab capability gates', () => {
     render(<AdminMapTilesSubTab />, { wrapper: wrapper() })
 
     expect(await screen.findByText('Verbunden')).toBeInTheDocument()
-    expect(fetch).toHaveBeenCalledWith('/api/v1/tiles/catalog', expect.objectContaining({ cache: 'no-store' }))
-    expect(screen.getByText('/api/v1/tiles/catalog')).toBeInTheDocument()
+    const expectedCatalogUrl = `${window.location.origin}/api/v1/tiles/catalog`
+    expect(fetch).toHaveBeenCalledWith(expectedCatalogUrl, expect.objectContaining({ cache: 'no-store' }))
+    expect(screen.getByText(expectedCatalogUrl)).toBeInTheDocument()
     const sourcesBlock = screen.getByText('Tile-Quellen (2)').parentElement as HTMLElement
     const sources = within(sourcesBlock)
       .getAllByRole('listitem')
@@ -182,7 +183,7 @@ describe('AdminMapTilesSubTab capability gates', () => {
     render(<AdminMapTilesSubTab />, { wrapper: wrapper() })
 
     expect(await screen.findByRole('button', { name: 'Erneut versuchen' })).toBeInTheDocument()
-    expect(fetch).toHaveBeenCalledWith('/api/v1/tiles/catalog', expect.anything())
+    expect(fetch).toHaveBeenCalledWith(`${window.location.origin}/api/v1/tiles/catalog`, expect.anything())
     expect(screen.getAllByText('Nicht verfügbar').length).toBeGreaterThan(0)
     expect(screen.queryByText(/Tile-Quellen/)).not.toBeInTheDocument()
   })
