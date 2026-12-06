@@ -323,6 +323,7 @@ export default function MapPage() {
     baseLayers,
     systemOverlay: systemOverlayLayers,
     disabledLayers,
+    isFallbackActive: isOfflineFallbackActive,
   } = useBaseMapStyleMerged({ selectedKey: baseStyle })
   const { data: caps } = useCapabilities()
   // Overlay re-apply: track the previous stack to compute minimal diffs.
@@ -359,29 +360,36 @@ export default function MapPage() {
   )
   // Dark map → UI dark mode: switching to the 'dark' map switches the full UI
   // to dark mode; switching away restores the previous state.
+  // An automatic offline fallback away from 'dark' must not flip the UI theme.
+  const darkMapAppliedRef = useRef(false)
   useEffect(() => {
     baseStyleRef.current = baseStyle
+    if (isOfflineFallbackActive || !selectedBaseLayer) return
     // SCOPE-GAP: hardcoded check on layer key 'dark' to trigger UI dark theme.
     // Spec §Future Considerations #9 (2026-04-26-map-layer-admin-design.md):
     // proper fix is a `triggers_dark_ui` column on map_layers — deferred to a
     // dedicated UX feature plan. If admin disables the 'dark' system layer,
     // this check silently no-ops; that is accepted Phase-1 behaviour.
     // User gate: map-layer-admin plan Task 28, 2026-04-26.
-    if (selectedBaseLayer?.key === 'dark' || (!selectedBaseLayer && baseStyle === 'dark')) {
-      themeBeforeDarkMap.current = uiTheme
-      setUiTheme('dark')
-    } else {
+    if (selectedBaseLayer.key === 'dark') {
+      if (!darkMapAppliedRef.current) {
+        themeBeforeDarkMap.current = uiTheme
+        darkMapAppliedRef.current = true
+        setUiTheme('dark')
+      }
+    } else if (darkMapAppliedRef.current) {
+      darkMapAppliedRef.current = false
       setUiTheme(themeBeforeDarkMap.current)
     }
-    // Intentionally omit uiTheme as a dependency — only baseStyle changes should trigger this.
+    // Intentionally omit uiTheme as a dependency — only base layer changes should trigger this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseStyle])
+  }, [baseStyle, isOfflineFallbackActive, selectedBaseLayer?.key])
 
   // On page exit: reset dark theme if the dark map was active.
   // The normal else branch in the effect above does not run on unmount, so use a dedicated cleanup.
   useEffect(() => {
     return () => {
-      if (baseStyleRef.current === 'dark') {
+      if (darkMapAppliedRef.current) {
         setUiTheme(themeBeforeDarkMap.current)
       }
     }
@@ -3619,7 +3627,7 @@ export default function MapPage() {
                         onClick={() => setBaseStyle(layer.key)}
                         aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
                         className={`flex-shrink-0 flex items-center gap-1 px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                          baseStyle === layer.key
+                          (selectedBaseLayer?.key ?? baseStyle) === layer.key
                             ? 'bg-accent-DEFAULT text-white'
                             : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
                         }`}
@@ -3718,7 +3726,7 @@ export default function MapPage() {
                             }}
                             aria-label={layer.is_system ? layerLabel : t('map.ownMapAria', { name: layerLabel })}
                             className={`flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-left transition-colors cursor-pointer ${
-                              baseStyle === layer.key
+                              (selectedBaseLayer?.key ?? baseStyle) === layer.key
                                 ? 'bg-accent-DEFAULT text-white'
                                 : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700'
                             }`}

@@ -697,6 +697,10 @@
       "save": "Salva"
     },
     "ownMapAria": "{{name}} (mappa personale)",
+    "offlineFallback": {
+      "title": "Mappa offline attiva",
+      "message": "Mappa esterna non raggiungibile — utilizzo della mappa offline per questa sessione."
+    },
     "markerPrompt": {
       "title": "Nome marker",
       "placeholder": "es. \"Cafe preferito\""

@@ -697,6 +697,10 @@
       "save": "Guardar"
     },
     "ownMapAria": "{{name}} (mapa propio)",
+    "offlineFallback": {
+      "title": "Mapa sin conexión activo",
+      "message": "Mapa externo inaccesible — usando el mapa sin conexión durante esta sesión."
+    },
     "markerPrompt": {
       "title": "Nombre del marker",
       "placeholder": "p. ej. \"Cafe favorito\""

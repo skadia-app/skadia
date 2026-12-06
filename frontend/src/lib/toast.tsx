@@ -65,3 +65,8 @@ export function useToast() {
   }
   return context
 }
+
+/** Optional variant that returns null when rendered outside ToastProvider (e.g. unit tests). */
+export function useOptionalToast() {
+  return useContext(ToastContext)
+}

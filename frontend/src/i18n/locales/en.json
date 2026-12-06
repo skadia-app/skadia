@@ -697,6 +697,10 @@
       "save": "Save"
     },
     "ownMapAria": "{{name}} (own map)",
+    "offlineFallback": {
+      "title": "Using offline map",
+      "message": "External map unreachable — using the offline map for this session."
+    },
     "markerPrompt": {
       "title": "Marker name",
       "placeholder": "e.g. \"Favorite cafe\""

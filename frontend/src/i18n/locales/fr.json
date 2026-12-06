@@ -697,6 +697,10 @@
       "save": "Enregistrer"
     },
     "ownMapAria": "{{name}} (carte personnelle)",
+    "offlineFallback": {
+      "title": "Carte hors ligne active",
+      "message": "Carte externe inaccessible — utilisation de la carte hors ligne pour cette session."
+    },
     "markerPrompt": {
       "title": "Nom du marker",
       "placeholder": "p. ex. \"Cafe favori\""
