@@ -122,97 +122,26 @@ export const LIB_LABELS = {
     return l('libraryLabels.labels.schemaS3Inactive')
   },
 
-  // Admin-Library-Tab
-  get adminTabTitle() {
-    return l('libraryLabels.labels.adminTabTitle')
-  },
-  get toggleUserCanEditDirName() {
-    return l('libraryLabels.labels.toggleUserCanEditDirName')
-  },
-  get toggleUserCanEditSchemas() {
-    return l('libraryLabels.labels.toggleUserCanEditSchemas')
-  },
-  get hintDirEditDisabledS3() {
-    return l('libraryLabels.labels.hintDirEditDisabledS3')
-  },
-  get buttonBulkRename() {
-    return l('libraryLabels.labels.buttonBulkRename')
-  },
-  get bulkRenameConfirmTitle() {
-    return l('libraryLabels.labels.bulkRenameConfirmTitle')
-  },
-  get bulkRenameConfirmLabel() {
-    return l('libraryLabels.labels.bulkRenameConfirmLabel')
-  },
-  // Template with {ft} placeholder — replaced at call-site via .replace('{ft}', ft).
-  // Future i18n framework (e.g. i18next) natively supports this pattern.
-  get bulkRenameConfirmMessage() {
-    return l('libraryLabels.labels.bulkRenameConfirmMessage')
-  },
-
   // Toasts
-  get toastSaved() {
-    return l('libraryLabels.labels.toastSaved')
-  },
-  get toastRenameStarted() {
-    return l('libraryLabels.labels.toastRenameStarted')
-  },
-  get toastBulkAlreadyRunning() {
-    return l('libraryLabels.labels.toastBulkAlreadyRunning')
-  },
   get toastLibraryDirTaken() {
     return l('libraryLabels.labels.toastLibraryDirTaken')
   },
   get toastLibraryDirClashesUUID() {
     return l('libraryLabels.labels.toastLibraryDirClashesUUID')
   },
-  get toastError() {
-    return l('common.error')
-  },
   get unknownErrorFallback() {
     return l('common.unknownError')
   },
 
-  // Schema effective-value hint
-  get schemaEffectiveLabel() {
-    return l('libraryLabels.labels.schemaEffectiveLabel')
-  },
   get schemaAdminDefaultHint() {
     return l('libraryLabels.labels.schemaAdminDefaultHint')
   },
 
-  // Common action buttons
   get saveButton() {
     return l('common.save')
   },
   get savingButton() {
     return l('common.saving')
-  },
-  get discardButton() {
-    return l('libraryLabels.labels.discardButton')
-  },
-  get closeButton() {
-    return l('common.close')
-  },
-
-  // UserLibraryDirDialog
-  get editLibraryDirMenuItem() {
-    return l('libraryLabels.labels.editLibraryDirMenuItem')
-  },
-  get effectiveLabel() {
-    return l('libraryLabels.labels.effectiveLabel')
-  },
-  get resetToUUIDHint() {
-    return l('libraryLabels.labels.resetToUUIDHint')
-  },
-  get executeRenameButton() {
-    return l('libraryLabels.labels.executeRenameButton')
-  },
-  get renameJobBackgroundHint() {
-    return l('libraryLabels.labels.renameJobBackgroundHint')
-  },
-  get loadLibraryDirErrorTitle() {
-    return l('libraryLabels.labels.loadLibraryDirErrorTitle')
   },
 
   // FileSchemaSettings — section

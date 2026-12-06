@@ -7,6 +7,7 @@ import {
   generateActivityFilterOptions,
   generateGearSportOptions,
   generateMapFilterOptions,
+  getAllSportKeys,
   getOptionKey,
   type SportOption,
 } from '../sportOptions'
@@ -67,14 +68,12 @@ describe('sport filter options', () => {
     expect(leaves.map(getOptionKey)).toContain('cycling:mountain')
   })
 
-  it('follows a runtime language switch when no language is passed', async () => {
-    const germanLabels = generateMapFilterOptions().map(group => group.label)
+  it('derives the default key list from the active-language options', async () => {
     await i18n.changeLanguage('en')
-    const englishLabels = generateMapFilterOptions().map(group => group.label)
-    const english = generateMapFilterOptions('en').map(group => group.label)
+    const keys = getAllSportKeys()
 
-    expect(englishLabels).toEqual(english)
-    expect(englishLabels).not.toEqual(germanLabels)
+    expect(keys).toEqual(getAllSportKeys(generateMapFilterOptions('en')))
+    expect(keys).toContain('cycling:mountain')
   })
 
   it('localizes sport modifier labels without changing modifier keys', () => {

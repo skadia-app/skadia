@@ -1,6 +1,12 @@
+import '@testing-library/jest-dom/vitest'
+import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { analysisModuleDescriptionKeyForScope, analysisModuleLabelKeyForScope } from '../ScopeCheckboxList'
+import {
+  ScopeCheckboxList,
+  analysisModuleDescriptionKeyForScope,
+  analysisModuleLabelKeyForScope,
+} from '../ScopeCheckboxList'
 
 describe('ScopeCheckboxList module labels', () => {
   it('maps known scope keys to settings analysis modules', () => {
@@ -27,5 +33,18 @@ describe('ScopeCheckboxList module labels', () => {
       )
     }
     await i18n.changeLanguage('de')
+  })
+
+  it('relabels scopes after a runtime language switch', async () => {
+    render(<ScopeCheckboxList selected={new Set()} onToggle={() => {}} />)
+    const key = 'reprocessScopes.items.streams.label'
+    expect(screen.getByText(i18n.t(key))).toBeInTheDocument()
+
+    await act(async () => {
+      await i18n.changeLanguage('en')
+    })
+
+    expect(screen.getByText(i18n.t(key))).toBeInTheDocument()
+    expect(screen.queryByText(i18n.t(key, { lng: 'de' }))).not.toBeInTheDocument()
   })
 })

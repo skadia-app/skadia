@@ -98,6 +98,7 @@ function SchemaSection({
 // ── Library directory section ─────────────────────────────────────────────
 
 function LibraryDirSection() {
+  useTranslation() // re-render on language change; LIB_LABELS resolves on access
   const queryClient = useQueryClient()
   const { addToast } = useToast()
   const [localValue, setLocalValue] = useState<string | null>(null)
@@ -209,6 +210,7 @@ function LibraryDirSection() {
 // ── Main component ─────────────────────────────────────────────────────────
 
 export default function FileSchemaSettings() {
+  useTranslation() // re-render on language change; LIB_LABELS resolves on access
   const {
     data: schemas,
     isLoading,
