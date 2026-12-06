@@ -46,7 +46,7 @@ func CalcMovingTimeForTuple(streams []model.StreamPoint, sportType, subType stri
 	}
 
 	threshold := movingThresholdForTuple(sportType, subType)
-	var movingSeconds int
+	var movingSeconds float64
 
 	// Find the first valid point (non-zero timestamp).
 	startIdx := 0
@@ -82,13 +82,13 @@ func CalcMovingTimeForTuple(streams []model.StreamPoint, sportType, subType stri
 		speed := speedForInterval(prev, curr, dt)
 
 		if speed >= threshold {
-			movingSeconds += int(math.Round(dt))
+			movingSeconds += dt
 		}
 
 		prev = curr
 	}
 
-	return movingSeconds
+	return int(math.Round(movingSeconds))
 }
 
 // speedForInterval returns the speed in m/s for the interval between prev and
