@@ -71,6 +71,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Recordings with several samples per second no longer lose a second of moving time (#207).
 - Labels for surfaces, road types, reprocessing options, library file-name variables and sport filters switch immediately when you change the language, and the multisport view shows surface types again instead of "Unknown" (#188).
 - Recording devices and sensors from different manufacturers that report the same serial number are kept as separate devices instead of being merged into one, so a device no longer takes over the name of another manufacturer's device (#199).
+- Creating a custom routing profile variant from a built-in profile through the assistant no longer fails with a sport-scope validation error (#182).
 
 ---
 
