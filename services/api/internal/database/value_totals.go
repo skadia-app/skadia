@@ -403,15 +403,19 @@ func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.Tota
 	if o.MovingTime == "" {
 		o.MovingTime = def.MovingTime
 	}
+	// A stored zero counts as missing when filling: older writers stored 0
+	// for an absent total, and enrichment has always treated 0 as unset.
+	missing := func(p *float64) bool { return p == nil || *p == 0 }
 	set := func(dst *fileMetric, val, loss *float64, origin model.TotalsOrigin) {
 		before := *dst
 		if fillMissing {
-			if dst.Value == nil && val != nil {
+			valueMissing := missing(dst.Value)
+			if valueMissing && val != nil {
 				dst.Value, dst.Origin = val, origin
 			}
-			if dst.Loss == nil && loss != nil {
+			if missing(dst.Loss) && loss != nil {
 				dst.Loss = loss
-				if dst.Value == nil {
+				if valueMissing && val == nil {
 					dst.Origin = origin
 				}
 			}
@@ -420,20 +424,20 @@ func (st *totalsState) mergeFile(f *FileTotals, fillMissing bool, def model.Tota
 		}
 		dst.Changed = !floatPtrEqual(before.Value, dst.Value) || !floatPtrEqual(before.Loss, dst.Loss) || before.Origin != dst.Origin
 	}
-	mtBefore := st.File.MovingTime.Value
+	mtMissing := missing(st.File.MovingTime.Value)
 	set(&st.File.Distance, f.DistanceM, nil, o.Distance)
 	set(&st.File.Elevation, f.ElevationGainM, f.ElevationLossM, o.Elevation)
 	set(&st.File.MovingTime, f.MovingTimeS, nil, o.MovingTime)
 
 	if fillMissing {
-		if st.File.AvgSpeedMS == nil {
+		if missing(st.File.AvgSpeedMS) && f.AvgSpeedMS != nil {
 			st.File.AvgSpeedMS = f.AvgSpeedMS
 		}
-		if st.File.MaxSpeedMS == nil {
+		if missing(st.File.MaxSpeedMS) && f.MaxSpeedMS != nil {
 			st.File.MaxSpeedMS = f.MaxSpeedMS
 		}
 		// The elapsed-time flag follows the moving time it describes.
-		if mtBefore == nil && f.MovingTimeS != nil {
+		if mtMissing && f.MovingTimeS != nil {
 			st.File.MovingTimeIsElapsedFallback = f.Origins.MovingTimeIsElapsedFallback
 		}
 		return

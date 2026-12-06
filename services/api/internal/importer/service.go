@@ -558,6 +558,14 @@ func (s *Service) PostProcess(
 		}
 	}
 
+	// Value plausibility: store the parsed totals as file values, check them
+	// against the stored stream (after the stream enrichment above, which
+	// detects lifts) and write the effective totals before the steps below
+	// read them. Runs without GPS too; the check's eligibility decides.
+	if _, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: FileTotals(data)}); err != nil {
+		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
+	}
+
 	// Geo-Enrichment + Stage-2 NATS event run AFTER InsertTrack (Phase 1) because
 	// all geo queries read from activity_tracks.track_full.
 	// For non-GPS activities, geo queries are skipped internally but Stage-2 NATS event (embeddings) is still published.
@@ -602,12 +610,18 @@ func (s *Service) PostProcess(
 			v := data.AvgHeartRate
 			avgHR = &v
 		}
-		if data.DistanceM > 0 {
-			v := data.DistanceM
+		// Distance and moving time are the effective totals of the
+		// refreshed snapshot (ApplyActivityTotals above).
+		movingS := 0
+		if activity.MovingTimeS != nil {
+			movingS = *activity.MovingTimeS
+		}
+		if activity.DistanceM != nil && *activity.DistanceM > 0 {
+			v := *activity.DistanceM
 			distM = &v
 		}
 		if err := s.PMC.ComputeActivityTSS(ctx, userID, activityID,
-			sport, sub, data.MovingTimeS, avgPower, avgHR, distM, data.StartedAt); err != nil {
+			sport, sub, movingS, avgPower, avgHR, distM, data.StartedAt); err != nil {
 			slog.Warn("postprocess: ComputeActivityTSS failed (non-fatal)", "activity_id", activityID, "error", err)
 		}
 	}
