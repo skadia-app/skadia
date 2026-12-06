@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,27 +23,32 @@ type bestEffortExec interface {
 // AcquireBestEffortLock acquires a session-level PostgreSQL advisory lock for
 // the given user's best-effort operations on a pinned connection. Blocks until
 // the lock is obtained.
-// The caller MUST call conn.Release() when done (typically via defer).
-// Returning the connection to the pool ends the session and automatically
-// releases all session-scoped advisory locks.
-func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (*pgxpool.Conn, error) {
+// The caller MUST invoke the returned unlock function when done (typically via
+// defer), which explicitly releases the session-level advisory lock before
+// returning the connection to pgxpool (or destroys the backend session on
+// unlock failure so a locked connection is never pooled).
+func (db *DB) AcquireBestEffortLock(ctx context.Context, userID string) (func(), error) {
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquire connection for best_effort lock user=%s: %w", userID, err)
 	}
 	key := bestefforts.BestEffortLockKey(userID)
 	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key); err != nil {
-		conn.Release()
+		if ctx.Err() != nil {
+			destroyPooledConn(conn)
+		} else {
+			conn.Release()
+		}
 		return nil, fmt.Errorf("pg_advisory_lock best_effort user=%s: %w", userID, err)
 	}
-	return conn, nil
+	return newBestEffortUnlocker(conn, key, userID), nil
 }
 
 // TryAcquireBestEffortLock is a non-blocking variant of AcquireBestEffortLock.
-// Returns (conn, true, nil) when the lock was obtained, (nil, false, nil) when
-// it is already held by another session.
-// The caller MUST call conn.Release() when acquired.
-func (db *DB) TryAcquireBestEffortLock(ctx context.Context, userID string) (*pgxpool.Conn, bool, error) {
+// Returns (unlock, true, nil) when the lock was obtained, (nil, false, nil)
+// when it is already held by another session.
+// The caller MUST invoke unlock when acquired.
+func (db *DB) TryAcquireBestEffortLock(ctx context.Context, userID string) (func(), bool, error) {
 	conn, err := db.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("acquire connection for best_effort lock user=%s: %w", userID, err)
@@ -49,14 +56,37 @@ func (db *DB) TryAcquireBestEffortLock(ctx context.Context, userID string) (*pgx
 	key := bestefforts.BestEffortLockKey(userID)
 	var acquired bool
 	if err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&acquired); err != nil {
-		conn.Release()
+		if ctx.Err() != nil {
+			destroyPooledConn(conn)
+		} else {
+			conn.Release()
+		}
 		return nil, false, fmt.Errorf("pg_try_advisory_lock best_effort user=%s: %w", userID, err)
 	}
 	if !acquired {
 		conn.Release()
 		return nil, false, nil
 	}
-	return conn, true, nil
+	return newBestEffortUnlocker(conn, key, userID), true, nil
+}
+
+func newBestEffortUnlocker(conn *pgxpool.Conn, key int64, userID string) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var unlocked bool
+			err := conn.QueryRow(unlockCtx, "SELECT pg_advisory_unlock($1)", key).Scan(&unlocked)
+			if err != nil || !unlocked {
+				slog.Warn("best_effort advisory unlock failed; closing backend session",
+					"user_id", userID, "unlocked", unlocked, "error", err)
+				destroyPooledConn(conn)
+				return
+			}
+			conn.Release()
+		})
+	}
 }
 
 // DeleteOrphanedBestEfforts removes best_efforts rows for the user whose
