@@ -1121,6 +1121,23 @@ func (a totalsActivity) defaultOrigins() model.TotalsOrigins {
 	return model.TotalsOrigins{}.OrDefault(a.OriginalFileFormat, a.PlatformLinked && a.OriginalFileFormat == "")
 }
 
+// multisportParentSQL is true when activity a is a multisport parent: it
+// has child rows. Sources a legacy fusion hid under the merged
+// activity through parent_id are not children; the fusion memberships
+// tell them apart.
+const multisportParentSQL = `EXISTS (
+		SELECT 1 FROM activities c
+		WHERE c.parent_id = a.id
+		  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m
+		                  WHERE m.merged_id = a.id AND m.source_id = c.id))`
+
+// multisportParentIDSQL is activity a's multisport parent, NULL for a
+// fusion source hidden under its merged activity.
+const multisportParentIDSQL = `(CASE WHEN EXISTS (
+		SELECT 1 FROM activity_fusion_memberships m
+		WHERE m.merged_id = a.parent_id AND m.source_id = a.id)
+	THEN NULL ELSE a.parent_id::text END)`
+
 func loadTotalsActivityForUpdate(ctx context.Context, tx pgx.Tx, activityID string) (totalsActivity, error) {
 	return loadTotalsActivity(ctx, tx, activityID, true)
 }
@@ -1131,8 +1148,8 @@ func loadTotalsActivity(ctx context.Context, q Querier, activityID string, forUp
 	var parentID, deviceID, format, distSrc, elevSrc *string
 	var moving *int32
 	err := q.QueryRow(ctx, `
-		SELECT a.user_id::text, a.parent_id::text,
-		       EXISTS (SELECT 1 FROM activities c WHERE c.parent_id = a.id),
+		SELECT a.user_id::text, `+multisportParentIDSQL+`,
+		       `+multisportParentSQL+`,
 		       a.recording_device_id::text, a.original_file_format,
 		       (a.komoot_tour_id IS NOT NULL OR a.strava_activity_id IS NOT NULL OR a.garmin_activity_id IS NOT NULL),
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.moving_time_s,

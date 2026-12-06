@@ -30,6 +30,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // ErrAlreadyFused is returned when a FusionMerge attempt includes a source
@@ -179,10 +180,14 @@ type fusionFinalizeParams struct {
 // RebuildActivityTrack + RebuildHeatmapData + InvalidateTerraIncognitaCache (pre-commit rebuilds),
 // and audit log insert.
 // Must be called before tx.Commit. Does not commit.
-// Returns (warnings, nil) on success; warnings is non-nil when non-fatal steps failed.
-// Returns (nil, err) if any fatal step fails (e.g. related-tables union-copy). The caller
-// must roll back the transaction on non-nil error return.
-func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]string, error) {
+// Returns (warnings, totals, nil) on success; warnings is non-nil when non-fatal steps
+// failed. totals are the merged activity's governed totals (distance, speeds, elevation)
+// computed from the merged streams, or the metadata-source values where the streams carry
+// none; the caller stores them through the totals write path once the merged activity's
+// time window and memberships are final. Returns (nil, nil, err) if any fatal step fails
+// (e.g. related-tables union-copy). The caller must roll back the transaction on non-nil
+// error return.
+func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, p fusionFinalizeParams) ([]string, *database.FileTotals, error) {
 	var warnings []string
 
 	// Step 4: Title from designated source.
@@ -192,7 +197,7 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	// without a title; we warn and leave the title from the metadata source.
 	if p.titleSource != nil {
 		if src, ok := p.activities[*p.titleSource]; !ok {
-			return nil, fmt.Errorf("title-source %s not found in activities map", *p.titleSource)
+			return nil, nil, fmt.Errorf("title-source %s not found in activities map", *p.titleSource)
 		} else if src.Title == nil {
 			slog.Warn("fusion-merge: title-source has no title, merged activity retains metadata-source title",
 				"title_source", *p.titleSource)
@@ -359,74 +364,36 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 			"merged_id", p.merged.ID, "error", err)
 	}
 
-	// Step 7b: Aggregate-Recompute aus den gemergten Streams.
-	// COALESCE(sub.X, a.X): wenn der Stream-Wert NULL ist (z.B. weil das Feld nicht im
-	// FieldMap enthalten war und die Streams daher NULL haben), bleibt der aus der
-	// metadata-Source kopierte Wert erhalten statt auf NULL überschrieben zu werden.
-	// elapsed_time_s wird NICHT neu berechnet: MAX(time)-MIN(time) ergibt die
-	// Gesamtzeitspanne, nicht die moving_time. Der Wert wurde korrekt aus der
-	// metadata-Source kopiert; Step 9 korrigiert started_at/ended_at separat.
-	// elevation_gain_m/elevation_loss_m werden NICHT hier gesetzt — sie erfordern
-	// kumulative Differenzberechnung; das übernimmt Step 7b.1 via computeElevationFromStreams.
+	// Step 7b: aggregates recomputed from the merged streams.
+	// COALESCE(sub.X, a.X): a NULL stream value (field not in the FieldMap)
+	// keeps the value copied from the metadata source. elapsed_time_s is not
+	// recomputed (MAX-MIN time is the span, not the moving time); step 9
+	// corrects started_at/ended_at separately. The governed totals
+	// (distance, average/maximum speed, elevation gain/loss) are not written
+	// here: the statement returns the stream values and the caller stores
+	// them through the totals write path (fusionTotals).
+	cur, err := readFusionTotalsColumns(ctx, tx, p.merged.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read merged totals: %w", err)
+	}
+	totals := cur
 	aggOk := true
-	if _, err := tx.Exec(ctx, `
-		UPDATE activities a SET
-			distance_m            = COALESCE(sub.max_dist,  a.distance_m),
-			avg_speed_ms          = COALESCE(sub.avg_speed, a.avg_speed_ms),
-			max_speed_ms          = COALESCE(sub.max_speed, a.max_speed_ms),
-			min_speed_ms          = COALESCE(sub.min_speed, a.min_speed_ms),
-			avg_heart_rate        = COALESCE(sub.avg_hr,    a.avg_heart_rate),
-			max_heart_rate        = COALESCE(sub.max_hr,    a.max_heart_rate),
-			min_heart_rate        = COALESCE(sub.min_hr,    a.min_heart_rate),
-			avg_power_w           = COALESCE(sub.avg_pw,    a.avg_power_w),
-			max_power_w           = COALESCE(sub.max_pw,    a.max_power_w),
-			min_power_w           = COALESCE(sub.min_pw,    a.min_power_w),
-			avg_cadence           = COALESCE(sub.avg_cad,   a.avg_cadence),
-			max_cadence           = COALESCE(sub.max_cad,   a.max_cadence),
-			avg_temperature_c     = COALESCE(sub.avg_temp,  a.avg_temperature_c),
-			min_temperature_c     = COALESCE(sub.min_temp,  a.min_temperature_c),
-			max_temperature_c     = COALESCE(sub.max_temp,  a.max_temperature_c),
-			avg_altitude_m        = COALESCE(sub.avg_alt,   a.avg_altitude_m),
-			max_elevation_m       = COALESCE(sub.max_alt,   a.max_elevation_m),
-			min_elevation_m       = COALESCE(sub.min_alt,   a.min_elevation_m)
-		FROM (
-			SELECT
-				MAX(distance_m)                                              AS max_dist,
-				AVG(speed_ms) FILTER (WHERE speed_ms IS NOT NULL)::real      AS avg_speed,
-				MAX(speed_ms)                                                AS max_speed,
-				MIN(speed_ms) FILTER (WHERE speed_ms > 0)                    AS min_speed,
-				AVG(heart_rate) FILTER (WHERE heart_rate IS NOT NULL)::int   AS avg_hr,
-				MAX(heart_rate)                                              AS max_hr,
-				MIN(heart_rate) FILTER (WHERE heart_rate > 0)                AS min_hr,
-				AVG(power_w) FILTER (WHERE power_w IS NOT NULL)::int         AS avg_pw,
-				MAX(power_w)                                                 AS max_pw,
-				MIN(power_w) FILTER (WHERE power_w > 0)                      AS min_pw,
-				AVG(cadence) FILTER (WHERE cadence IS NOT NULL)::int         AS avg_cad,
-				MAX(cadence)                                                 AS max_cad,
-				AVG(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)::real AS avg_temp,
-				MIN(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)   AS min_temp,
-				MAX(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)   AS max_temp,
-				AVG(altitude_m) FILTER (WHERE altitude_m IS NOT NULL)::real   AS avg_alt,
-				MAX(altitude_m)    FILTER (WHERE altitude_m IS NOT NULL)      AS max_alt,
-				MIN(altitude_m)    FILTER (WHERE altitude_m IS NOT NULL)      AS min_alt
-			FROM activity_streams WHERE activity_id = $1
-		) sub
-		WHERE a.id = $1`,
-		p.merged.ID,
-	); err != nil {
+	if streamTotals, err := recomputeFusionAggregates(ctx, tx, p.merged.ID); err != nil {
 		slog.Warn("fusion-merge: aggregate recompute from streams failed",
 			"action", "fusion_merge_aggregate_recompute_nonfatal",
 			"merged_id", p.merged.ID, "error", err)
 		warnings = append(warnings, "aggregate recompute failed — merged activity retains metadata-source stats")
 		aggOk = false
+	} else {
+		totals.DistanceM = coalesceF64(streamTotals.DistanceM, cur.DistanceM)
+		totals.AvgSpeedMS = coalesceF64(streamTotals.AvgSpeedMS, cur.AvgSpeedMS)
+		totals.MaxSpeedMS = coalesceF64(streamTotals.MaxSpeedMS, cur.MaxSpeedMS)
 	}
 
-	// Step 7b.1: Elevation aus Streams neu berechnen (Phase 3b): 3m-Dead-Band überschreibt
-	// den vom aggregate-UPDATE kopierten Metadata-Source-Wert, wenn Streams Altitude enthalten.
-	// Fallback: Metadata-Source-Wert bleibt stehen (kein UPDATE bei hasData=false).
-	// Enrichment-Pipeline (enrich.go) preserved existing non-NULL values → unser Wert bleibt stabil.
-	// Only runs when aggregate succeeded: coherent failure model — either both
-	// aggregate and elevation are updated from streams, or neither is.
+	// Step 7b.1: elevation from the merged streams (3 m dead band) replaces
+	// the metadata-source value when the streams carry altitude; otherwise
+	// the metadata-source value stays. Only after a successful aggregate
+	// step: either both come from the streams or neither does.
 	if aggOk {
 		elevGain, elevLoss, hasElevData, elevErr := h.computeElevationFromStreams(ctx, tx, p.merged.ID)
 		if elevErr != nil {
@@ -435,18 +402,9 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 				"merged_id", p.merged.ID, "error", elevErr)
 			warnings = append(warnings, "elevation could not be computed from streams — values may be approximate")
 		} else if hasElevData {
-			if _, err := tx.Exec(ctx,
-				`UPDATE activities SET elevation_gain_m = $2, elevation_loss_m = $3 WHERE id = $1`,
-				p.merged.ID, elevGain, elevLoss,
-			); err != nil {
-				slog.Warn("fusion-merge: elevation update failed",
-					"action", "fusion_merge_elevation_update_nonfatal",
-					"merged_id", p.merged.ID, "error", err)
-				warnings = append(warnings, "elevation update failed — values may be from the metadata source")
-			} else {
-				slog.Debug("fusion-merge: elevation computed from streams",
-					"activity_id", p.merged.ID, "gain_m", elevGain, "loss_m", elevLoss)
-			}
+			totals.ElevationGainM, totals.ElevationLossM = &elevGain, &elevLoss
+			slog.Debug("fusion-merge: elevation computed from streams",
+				"activity_id", p.merged.ID, "gain_m", elevGain, "loss_m", elevLoss)
 		}
 	}
 
@@ -457,7 +415,7 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	// FATAL: if any sub-operation fails (e.g. photos reassigned but geo_tags failed), the
 	// TX must be rolled back — partial related-table state is worse than none at all.
 	if err := copyRelatedTablesUnion(ctx, tx, p.merged.ID, p.allSourceIDs, p.metadataSourceID, p.userID); err != nil {
-		return nil, fmt.Errorf("related-tables union-copy: %w", err)
+		return nil, nil, fmt.Errorf("related-tables union-copy: %w", err)
 	}
 
 	// Step 7d: Propagate soft-rejected lift candidates from source activities to the
@@ -553,7 +511,7 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 				}(); rbErr != nil {
 					// ROLLBACK TO SAVEPOINT failed — outer Tx is now in an unknown state.
 					// Propagate as fatal so the caller rolls back the whole merge.
-					return nil, fmt.Errorf("ROLLBACK TO SAVEPOINT lift_reject_copy after copy failure: %w (original: %v)", rbErr, insertErr)
+					return nil, nil, fmt.Errorf("ROLLBACK TO SAVEPOINT lift_reject_copy after copy failure: %w (original: %v)", rbErr, insertErr)
 				}
 				slog.Warn("fusion-merge: copy source soft-rejected lift candidates failed, rolled back to savepoint",
 					"action", "fusion_merge_lift_soft_reject_copy_nonfatal",
@@ -594,10 +552,119 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 		 VALUES ($1, $2, 'fusion_merge', $3)`,
 		p.merged.ID, p.userID, p.auditData,
 	); err != nil {
-		return nil, fmt.Errorf("audit record insert: %w", err)
+		return nil, nil, fmt.Errorf("audit record insert: %w", err)
 	}
 
-	return warnings, nil
+	return warnings, &totals, nil
+}
+
+// readFusionTotalsColumns reads the governed totals the merged activity
+// currently holds (copied from the metadata source or overridden from the
+// FieldMap sources). Fused totals count as parser_derived: they are not a
+// device's session values but derived from the merged streams.
+func readFusionTotalsColumns(ctx context.Context, q database.Querier, mergedID string) (database.FileTotals, error) {
+	ft := database.FileTotals{
+		Origins: model.TotalsOrigins{
+			Distance:   model.OriginParserDerived,
+			Elevation:  model.OriginParserDerived,
+			MovingTime: model.OriginParserDerived,
+		},
+		Only: []valuecheck.Metric{valuecheck.MetricDistance, valuecheck.MetricElevation},
+	}
+	err := q.QueryRow(ctx, `
+		SELECT distance_m, avg_speed_ms, max_speed_ms, elevation_gain_m, elevation_loss_m
+		FROM activities WHERE id = $1`, mergedID).Scan(
+		&ft.DistanceM, &ft.AvgSpeedMS, &ft.MaxSpeedMS, &ft.ElevationGainM, &ft.ElevationLossM)
+	return ft, err
+}
+
+// recomputeFusionAggregates writes the non-governed aggregates of the merged
+// activity from its merged streams and returns the stream distance and
+// speeds (nil where the streams carry none). The governed totals go through
+// the totals write path instead.
+func recomputeFusionAggregates(ctx context.Context, q database.Querier, mergedID string) (database.FileTotals, error) {
+	var ft database.FileTotals
+	rows, err := q.Query(ctx, `
+		UPDATE activities a SET
+			min_speed_ms          = COALESCE(sub.min_speed, a.min_speed_ms),
+			avg_heart_rate        = COALESCE(sub.avg_hr,    a.avg_heart_rate),
+			max_heart_rate        = COALESCE(sub.max_hr,    a.max_heart_rate),
+			min_heart_rate        = COALESCE(sub.min_hr,    a.min_heart_rate),
+			avg_power_w           = COALESCE(sub.avg_pw,    a.avg_power_w),
+			max_power_w           = COALESCE(sub.max_pw,    a.max_power_w),
+			min_power_w           = COALESCE(sub.min_pw,    a.min_power_w),
+			avg_cadence           = COALESCE(sub.avg_cad,   a.avg_cadence),
+			max_cadence           = COALESCE(sub.max_cad,   a.max_cadence),
+			avg_temperature_c     = COALESCE(sub.avg_temp,  a.avg_temperature_c),
+			min_temperature_c     = COALESCE(sub.min_temp,  a.min_temperature_c),
+			max_temperature_c     = COALESCE(sub.max_temp,  a.max_temperature_c),
+			avg_altitude_m        = COALESCE(sub.avg_alt,   a.avg_altitude_m),
+			max_elevation_m       = COALESCE(sub.max_alt,   a.max_elevation_m),
+			min_elevation_m       = COALESCE(sub.min_alt,   a.min_elevation_m)
+		FROM (
+			SELECT
+				MAX(distance_m)::double precision                            AS max_dist,
+				AVG(speed_ms) FILTER (WHERE speed_ms IS NOT NULL)::real      AS avg_speed,
+				MAX(speed_ms)                                                AS max_speed,
+				MIN(speed_ms) FILTER (WHERE speed_ms > 0)                    AS min_speed,
+				AVG(heart_rate) FILTER (WHERE heart_rate IS NOT NULL)::int   AS avg_hr,
+				MAX(heart_rate)                                              AS max_hr,
+				MIN(heart_rate) FILTER (WHERE heart_rate > 0)                AS min_hr,
+				AVG(power_w) FILTER (WHERE power_w IS NOT NULL)::int         AS avg_pw,
+				MAX(power_w)                                                 AS max_pw,
+				MIN(power_w) FILTER (WHERE power_w > 0)                      AS min_pw,
+				AVG(cadence) FILTER (WHERE cadence IS NOT NULL)::int         AS avg_cad,
+				MAX(cadence)                                                 AS max_cad,
+				AVG(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)::real AS avg_temp,
+				MIN(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)   AS min_temp,
+				MAX(temperature_c) FILTER (WHERE temperature_c IS NOT NULL)   AS max_temp,
+				AVG(altitude_m) FILTER (WHERE altitude_m IS NOT NULL)::real   AS avg_alt,
+				MAX(altitude_m)    FILTER (WHERE altitude_m IS NOT NULL)      AS max_alt,
+				MIN(altitude_m)    FILTER (WHERE altitude_m IS NOT NULL)      AS min_alt
+			FROM activity_streams WHERE activity_id = $1
+		) sub
+		WHERE a.id = $1
+		RETURNING sub.max_dist, sub.avg_speed::double precision, sub.max_speed::double precision`,
+		mergedID,
+	)
+	if err != nil {
+		return ft, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return ft, err
+		}
+		return ft, fmt.Errorf("merged activity %s not found", mergedID)
+	}
+	if err := rows.Scan(&ft.DistanceM, &ft.AvgSpeedMS, &ft.MaxSpeedMS); err != nil {
+		return ft, err
+	}
+	rows.Close()
+	return ft, rows.Err()
+}
+
+// applyFusionTotals stores the merged activity's totals through the totals
+// write path: it carries the GPS source's distance decision over
+// (gpsSourceID is empty for fused GPS) and re-evaluates the merged
+// activity on its own stream. It must run after the time window (step 9),
+// the memberships (step 9b) and the group integration, so the check sees
+// the final window, the fused sources are not taken for multisport
+// children and group siblings are current.
+func (h *Handler) applyFusionTotals(ctx context.Context, tx pgx.Tx, mergedID, gpsSourceID string, totals *database.FileTotals) (database.TotalsChange, error) {
+	if gpsSourceID != "" {
+		if _, err := database.CarryOverDistanceDecisionTx(ctx, tx, gpsSourceID, mergedID); err != nil {
+			return database.TotalsChange{}, fmt.Errorf("carry over distance decision: %w", err)
+		}
+	}
+	return h.DB.ApplyActivityTotalsTx(ctx, tx, mergedID, database.TotalsOptions{File: totals})
+}
+
+func coalesceF64(a, b *float64) *float64 {
+	if a != nil {
+		return a
+	}
+	return b
 }
 
 // postCommitFusionCleanup runs the shared post-commit steps for a newly merged
@@ -2249,7 +2316,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		fitLevelSourceIDs: fitLevelSourceIDs,
 		auditData:         auditData,
 	}
-	mergeWarnings, err := h.applyFusionTxExtras(ctx, tx, fp)
+	mergeWarnings, mergedTotals, err := h.applyFusionTxExtras(ctx, tx, fp)
 	if err != nil {
 		slog.Error("fusion-merge: applyFusionTxExtras failed, rolling back", "merged_id", merged.ID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "merge finalization failed: "+err.Error(), r.URL.Path)
@@ -2347,11 +2414,33 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 10. Totals through the totals write path, with the GPS source's
+	// distance decision carried over (fused GPS has no single source).
+	gpsSourceID := req.FieldMap["gps"]
+	if gpsSourceID == "fuse" {
+		gpsSourceID = ""
+	}
+	totalsChange, err := h.applyFusionTotals(ctx, tx, merged.ID, gpsSourceID, mergedTotals)
+	if err != nil {
+		slog.Error("fusion-merge: apply totals failed", "merged_id", merged.ID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "apply totals failed", r.URL.Path)
+		return
+	}
+
 	// Commit transaction.
 	if err := tx.Commit(ctx); err != nil {
 		slog.Error("fusion-merge: commit transaction failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to commit transaction", r.URL.Path)
 		return
+	}
+	if err := h.DB.AfterTotalsChange(ctx, totalsChange); err != nil {
+		slog.Warn("fusion-merge: refresh after totals change failed", "merged_id", merged.ID, "error", err)
+	}
+	// In group mode the merged activity joined the recording group inside
+	// the transaction; the Tx group helpers leave re-checks to the caller,
+	// so the members are re-evaluated with the final sibling set now.
+	if req.GroupID != nil && *req.GroupID != "" {
+		h.DB.ScheduleGroupTotalsReapply(ctx, *req.GroupID)
 	}
 
 	// Post-commit: FIT-level merge, sidecar write, candidate cache cleanup.
@@ -2828,6 +2917,14 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
 	}
 
+	// Activities whose group decision uses the fusion result as source are
+	// collected before the delete clears source_activity_id and re-evaluated
+	// after it.
+	revertDependents, err := h.DB.ValueDecisionDependents(deleteCtx, userID, []string{id})
+	if err != nil {
+		slog.Warn("revert-fusion: load value decision dependents failed", "id", id, "error", err)
+	}
+
 	// Delete the merged activity row. Treat ErrActivityNotFound as idempotent
 	// success in case an out-of-band deletion removed the row already.
 	if err := h.DB.DeleteActivity(deleteCtx, userID, id); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
@@ -2836,6 +2933,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	unlockPostProcess()
+	h.DB.ScheduleActivityTotalsReapply(revertDependents)
 
 	// Remove cached fusion candidate entries and invalidate heatmap coverage
 	// cache using a fresh short budget independent of deletion duration.

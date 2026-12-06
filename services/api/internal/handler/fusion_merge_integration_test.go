@@ -4037,7 +4037,7 @@ func TestFusionMerge_TitleSourceFailureRollsBackTX(t *testing.T) {
 			titleSource:      &missingID,
 			auditData:        []byte(`{}`),
 		}
-		_, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+		_, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 		if applyErr == nil {
 			t.Error("missing TitleSource in activities map: expected fatal error, got nil")
 		}
@@ -4426,7 +4426,7 @@ func TestFusionMerge_GearCopyFailureReturnsWarning(t *testing.T) {
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, mt, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, mt, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4519,7 +4519,7 @@ func TestFusionMerge_SoftRejectedLiftCandidatesCopied(t *testing.T) {
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4648,7 +4648,7 @@ func TestFusionMerge_SoftRejectedLiftCandidatesSameStartLogsWarning(t *testing.T
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, tx, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, tx, p)
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error: %v", applyErr)
 	}
@@ -4753,7 +4753,7 @@ func TestFusionMerge_SoftRejectedLiftCandidateCopyFailureIsNonFatal(t *testing.T
 		auditData:        []byte(`{}`),
 	}
 
-	warnings, applyErr := h.applyFusionTxExtras(ctx, mt, p)
+	warnings, _, applyErr := h.applyFusionTxExtras(ctx, mt, p)
 	// Must be non-fatal — the merge must complete despite the copy failure.
 	if applyErr != nil {
 		t.Fatalf("applyFusionTxExtras returned fatal error after injected lift copy failure: %v", applyErr)
