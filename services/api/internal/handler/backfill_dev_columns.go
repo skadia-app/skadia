@@ -78,9 +78,14 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 
 // backfillSuuntoColumnsForUser runs the Suunto CTE-based UPDATE for a single user.
 // Returns the number of activity rows updated.
+//
+// recovery_time is converted to hours using the units declared by the
+// activity's developer field definition, mirroring normalizeRecoveryTimeHours
+// in the FIT importer: seconds and minutes are converted, any other unit is
+// taken as hours.
 func backfillSuuntoColumnsForUser(ctx context.Context, h *Handler, userID string) (int64, error) {
 	tag, err := h.DB.Pool.Exec(ctx, `
-		WITH suunto_vals AS (
+		WITH suunto_raw AS (
 		    SELECT activity_id,
 		        (array_agg(developer_fields->>'estimated_vo2_max' ORDER BY time DESC)
 		            FILTER (WHERE developer_fields->>'estimated_vo2_max' IS NOT NULL))[1]::real AS vo2max,
@@ -96,6 +101,24 @@ func backfillSuuntoColumnsForUser(ctx context.Context, h *Handler, userID string
 		    )
 		      AND developer_fields IS NOT NULL
 		    GROUP BY activity_id
+		),
+		suunto_vals AS (
+		    SELECT r.activity_id, r.vo2max, r.epoc,
+		        CASE
+		            WHEN u.units IN ('s', 'sec', 'secs', 'second', 'seconds') THEN r.recovery / 3600.0
+		            WHEN u.units IN ('min', 'mins', 'minute', 'minutes') THEN r.recovery / 60.0
+		            ELSE r.recovery
+		        END AS recovery
+		    FROM suunto_raw r
+		    LEFT JOIN LATERAL (
+		        SELECT lower(btrim(d.units)) AS units
+		        FROM activity_developer_apps ada
+		        JOIN developer_field_definitions d ON d.application_id = ada.application_id
+		        WHERE ada.activity_id = r.activity_id
+		          AND d.field_name = 'recovery_time'
+		        ORDER BY d.id
+		        LIMIT 1
+		    ) u ON true
 		)
 		UPDATE activities a SET
 		    suunto_vo2max          = COALESCE(sv.vo2max,   a.suunto_vo2max),
