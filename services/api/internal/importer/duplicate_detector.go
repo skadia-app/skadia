@@ -110,6 +110,12 @@ func CheckTier1(ctx context.Context, db *database.DB, userID string, fileBytes [
 // timeWindowMin ist das Zeitfenster für Kandidaten-Suche (Default 30).
 // Gibt FusionCandidates zurück (GPS-Ähnlichkeit >= threshold).
 func CheckTier2(ctx context.Context, db *database.DB, userID string, activityID string, threshold float64, timeWindowMin int) ([]FusionCandidate, error) {
+	return CheckTier2WithMaxDuration(ctx, db, userID, activityID, threshold, timeWindowMin, 0)
+}
+
+// CheckTier2WithMaxDuration behaves like CheckTier2 while forwarding a precomputed
+// per-user maximum activity duration (seconds) to FindFusionCandidatesWithMaxDuration.
+func CheckTier2WithMaxDuration(ctx context.Context, db *database.DB, userID string, activityID string, threshold float64, timeWindowMin int, maxDurationSec int64) ([]FusionCandidate, error) {
 	if threshold <= 0 {
 		threshold = 75
 	}
@@ -118,7 +124,7 @@ func CheckTier2(ctx context.Context, db *database.DB, userID string, activityID 
 	}
 
 	// Zeitfenster-Kandidaten (existierende DB-Abfrage)
-	candidateIDs, err := db.FindFusionCandidates(ctx, userID, activityID, timeWindowMin)
+	candidateIDs, err := db.FindFusionCandidatesWithMaxDuration(ctx, userID, activityID, timeWindowMin, maxDurationSec)
 	if err != nil || len(candidateIDs) == 0 {
 		return nil, err
 	}
