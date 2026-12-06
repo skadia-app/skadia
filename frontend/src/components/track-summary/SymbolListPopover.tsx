@@ -67,7 +67,8 @@ export function SymbolListPopover({ kind, icon, label, items, onHover, onLeave }
         >
           <ul className="space-y-1">
             {items.map((item, idx) => {
-              const key = item.osm_id != null && item.osm_id > 0 ? String(item.osm_id) : `${idx}-${item.name}`
+              const key =
+                item.osm_id != null && item.osm_id > 0 ? `${item.osm_type ?? ''}${item.osm_id}` : `${idx}-${item.name}`
               return (
                 <li
                   key={key}

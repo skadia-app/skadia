@@ -102,7 +102,7 @@ var validEnrichmentCols = map[string]bool{
 // GetGeoTags returns all geo tags for an activity.
 func (db *DB) GetGeoTags(ctx context.Context, activityID string) ([]model.GeoTag, error) {
 	rows, err := db.Pool.Query(ctx, `
-		SELECT id, activity_id, category, name, osm_id,
+		SELECT id, activity_id, category, name, osm_type, osm_id,
 			lat, lng, ele, dist_m, duration_min, created_at,
 			map_type, map_point_lat, map_point_lon,
 			map_bbox_west, map_bbox_south, map_bbox_east, map_bbox_north,
@@ -123,7 +123,7 @@ func (db *DB) GetGeoTags(ctx context.Context, activityID string) ([]model.GeoTag
 	for rows.Next() {
 		var t model.GeoTag
 		if err := rows.Scan(
-			&t.ID, &t.ActivityID, &t.Category, &t.Name, &t.OsmID,
+			&t.ID, &t.ActivityID, &t.Category, &t.Name, &t.OsmType, &t.OsmID,
 			&t.Lat, &t.Lng, &t.Ele, &t.DistM, &t.DurationMin, &t.CreatedAt,
 			&t.MapType, &t.MapPointLat, &t.MapPointLon,
 			&t.MapBboxWest, &t.MapBboxSouth, &t.MapBboxEast, &t.MapBboxNorth,

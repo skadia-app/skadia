@@ -49,6 +49,7 @@ var poiThresholds = map[string]poiStopConfig{
 // poiCandidate is a POI found near the activity track.
 type poiCandidate struct {
 	OsmID    int64
+	OsmType  string // "N", "W" or "R"; (OsmType, OsmID) is the OSM identity
 	Name     string
 	Category string
 	Subtype  string
@@ -98,7 +99,7 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 			SELECT ST_Simplify(track_full, 0.00005) AS geom
 			FROM activity_tracks WHERE activity_id = $1
 		)
-		SELECT p.osm_id, p.name, p.category, p.subtype, p.ele,
+		SELECT p.osm_id, p.osm_type, p.name, p.category, p.subtype, p.ele,
 		       ST_Y(ST_Centroid(p.geom)) AS lat,
 		       ST_X(ST_Centroid(p.geom)) AS lng
 		FROM osm_pois p, route
@@ -120,7 +121,7 @@ func fetchPOICandidates(ctx context.Context, db *database.DB, activityID string)
 	var pois []poiCandidate
 	for rows.Next() {
 		var p poiCandidate
-		if err := rows.Scan(&p.OsmID, &p.Name, &p.Category, &p.Subtype,
+		if err := rows.Scan(&p.OsmID, &p.OsmType, &p.Name, &p.Category, &p.Subtype,
 			&p.Ele, &p.Lat, &p.Lng); err != nil {
 			return nil, fmt.Errorf("stops: poi scan: %w", err)
 		}
@@ -462,11 +463,11 @@ func enrichStreamStops(ctx context.Context, db *database.DB, _ string, activityI
 			durationMin := stop.DurationS / 60
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO activity_geo_tags
-				    (activity_id, category, name, osm_id, map_type,
+				    (activity_id, category, name, osm_type, osm_id, map_type,
 				     lat, lng, map_point_lat, map_point_lon, duration_min, meta)
-				VALUES ($1, 'gastronomy', $2, $3, 'point', $4, $5, $6, $7, $8, $9)
+				VALUES ($1, 'gastronomy', $2, $3, $4, 'point', $5, $6, $7, $8, $9, $10)
 				ON CONFLICT DO NOTHING
-			`, activityID, stop.POI.Name, poiOsmID,
+			`, activityID, stop.POI.Name, stop.POI.OsmType, poiOsmID,
 				stop.CenterLat, stop.CenterLng, stop.CenterLat, stop.CenterLng, durationMin, metaBytes,
 			); err != nil {
 				slog.Warn("stops: insert gastronomy tag failed",

@@ -18,8 +18,8 @@ export default function SummitActivityList({ summit }: SummitActivityListProps) 
   const navigate = useNavigate()
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ['summit-activities', summit.osm_id, summit.name],
-    queryFn: () => fetchSummitActivities(summit.osm_id, summit.name),
+    queryKey: ['summit-activities', summit.osm_type, summit.osm_id, summit.name],
+    queryFn: () => fetchSummitActivities(summit.osm_type, summit.osm_id, summit.name),
     staleTime: 5 * 60 * 1000,
   })
 

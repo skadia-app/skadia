@@ -36,6 +36,7 @@ vi.mock('./SummitActivityList', () => ({
 
 function summit(overrides: Partial<SummitVisit> = {}): SummitVisit {
   return {
+    osm_type: 'N',
     osm_id: 1,
     name: 'Synthetic Summit',
     elevation_m: 1500,

@@ -680,6 +680,8 @@ export interface CoordRange {
 
 export interface PassedSummit {
   osm_id: number
+  /** OSM object type ('N' node, 'W' way, 'R' relation); node and way ids overlap. */
+  osm_type?: string
   name: string
   ele_m: number | null
   category: 'summit' | 'pass'

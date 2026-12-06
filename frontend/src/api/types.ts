@@ -530,6 +530,8 @@ export interface GeoTag {
   activity_id: string
   category: string
   name: string
+  /** OSM object type ('N', 'W', 'R'); with osm_id the OSM identity. */
+  osm_type?: string
   osm_id?: number
   lat?: number
   lng?: number

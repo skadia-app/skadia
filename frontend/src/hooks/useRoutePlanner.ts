@@ -472,9 +472,10 @@ export function mergeSegmentStatsForState(
       if (stats.summits_passed) {
         // Dedupe summits that can appear twice at segment boundaries.
         // regression case fix: osm_id=0 (DB import bug) uses coordinate fallback key instead of osm_id,
-        // otherwise all osm_id=0 summits are incorrectly treated as duplicates.
-        const dedupKey = (sm: { osm_id: number; lat: number; lng: number }) =>
-          sm.osm_id > 0 ? String(sm.osm_id) : `${sm.lat.toFixed(5)},${sm.lng.toFixed(5)}`
+        // otherwise all osm_id=0 summits are incorrectly treated as duplicates. Real summits are keyed
+        // by OSM type + id: a node and a way can share the same id number.
+        const dedupKey = (sm: { osm_id: number; osm_type?: string; lat: number; lng: number }) =>
+          sm.osm_id > 0 ? `${sm.osm_type ?? ''}${sm.osm_id}` : `${sm.lat.toFixed(5)},${sm.lng.toFixed(5)}`
         const seenKeys = new Set(summitsMerged.map(dedupKey))
         for (const sm of stats.summits_passed) {
           const key = dedupKey(sm)

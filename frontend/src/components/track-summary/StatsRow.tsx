@@ -8,6 +8,7 @@ import type { ScaleBadgeLevel } from '@/lib/scaleAggregation'
 import { normalizeSportTuple } from '@/lib/sportTaxonomy'
 
 export type SummaryItem = {
+  osm_type?: string | null
   osm_id: number | null
   name: string
   track_pos: number | null

@@ -296,12 +296,12 @@ export default function MultisportEnrichments({ childActivities, timezone }: Pro
     })),
   })
 
-  // Merge geo-tags: dedup by osm_id or category+name
+  // Merge geo-tags: dedup by OSM identity (type + id; node and way ids overlap) or category+name
   const mergedGeoTags: GeoTag[] = []
   const seenGeoKeys = new Set<string>()
   for (const q of geoTagQueries) {
     for (const tag of q.data ?? []) {
-      const key = tag.osm_id != null ? `osm:${tag.osm_id}` : `${tag.category}:${tag.name}`
+      const key = tag.osm_id != null ? `osm:${tag.osm_type ?? ''}:${tag.osm_id}` : `${tag.category}:${tag.name}`
       if (!seenGeoKeys.has(key)) {
         seenGeoKeys.add(key)
         mergedGeoTags.push(tag)

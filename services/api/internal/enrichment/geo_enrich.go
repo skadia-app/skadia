@@ -159,10 +159,10 @@ func enrichGeoTagsSummits(ctx context.Context, db *database.DB, activityID strin
 		}
 		batch.Queue(`
 			INSERT INTO activity_geo_tags
-			    (activity_id, category, name, osm_id, map_type,
+			    (activity_id, category, name, osm_type, osm_id, map_type,
 			     lat, lng, map_point_lat, map_point_lon, ele_m, dist_m)
-			VALUES ($1, $2, $3, $4, 'point', $5, $6, $7, $8, $9, $10)
-		`, activityID, category, s.Name, s.OsmID, s.Lat, s.Lng, s.Lat, s.Lng, s.EleM, s.DistM)
+			VALUES ($1, $2, $3, $4, $5, 'point', $6, $7, $8, $9, $10, $11)
+		`, activityID, category, s.Name, s.OsmType, s.OsmID, s.Lat, s.Lng, s.Lat, s.Lng, s.EleM, s.DistM)
 	}
 
 	if batch.Len() > 0 {
@@ -193,7 +193,14 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 			FROM activity_tracks WHERE activity_id = $1
 		),
 		from_boundaries AS (
-			SELECT DISTINCT ON (b.osm_id) b.osm_id, b.name, 'boundary'::text AS source, 8::smallint AS admin_level,
+			SELECT DISTINCT ON (b.osm_id) b.osm_id,
+			       -- The import fills osm_boundaries from relations only, with the
+			       -- positive relation id, while osm_pois stores relations negated.
+			       -- The same relation can therefore appear as ('R', +id) here and
+			       -- as ('R', -id) from from_poi; place POIs inside an admin_level 8
+			       -- boundary are excluded below, so both rarely meet on one track.
+			       'R'::text AS osm_type,
+			       b.name, 'boundary'::text AS source, 8::smallint AS admin_level,
 			       ST_Y(ST_Centroid(b.geom)) AS center_lat,
 			       ST_X(ST_Centroid(b.geom)) AS center_lon
 			FROM osm_boundaries b, route
@@ -204,7 +211,7 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 			ORDER BY b.osm_id
 		),
 		from_poi AS (
-			SELECT DISTINCT ON (p.osm_id) p.osm_id, p.name, 'poi'::text AS source, NULL::smallint AS admin_level,
+			SELECT DISTINCT ON (p.osm_type, p.osm_id) p.osm_id, p.osm_type, p.name, 'poi'::text AS source, NULL::smallint AS admin_level,
 			       ST_Y(ST_Centroid(p.geom)) AS center_lat,
 			       ST_X(ST_Centroid(p.geom)) AS center_lon
 			FROM osm_pois p, route
@@ -217,12 +224,12 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 			        AND b.boundary_type = 'administrative'
 			        AND ST_Contains(b.geom, ST_Centroid(p.geom))
 			  )
-			ORDER BY p.osm_id
+			ORDER BY p.osm_type, p.osm_id
 		)
-		SELECT osm_id, name, source, admin_level, center_lat, center_lon
+		SELECT osm_id, osm_type, name, source, admin_level, center_lat, center_lon
 		FROM from_boundaries
 		UNION ALL
-		SELECT osm_id, name, source, admin_level, center_lat, center_lon
+		SELECT osm_id, osm_type, name, source, admin_level, center_lat, center_lon
 		FROM from_poi
 		ORDER BY name
 	`, activityID)
@@ -234,20 +241,20 @@ func enrichGeoTagsSettlements(ctx context.Context, db *database.DB, activityID s
 	batch := &pgx.Batch{}
 	for rows.Next() {
 		var osmID int64
-		var name, source string
+		var osmType, name, source string
 		var adminLevel *int16
 		var centerLat, centerLon float64
 
-		if err := rows.Scan(&osmID, &name, &source, &adminLevel, &centerLat, &centerLon); err != nil {
+		if err := rows.Scan(&osmID, &osmType, &name, &source, &adminLevel, &centerLat, &centerLon); err != nil {
 			return fmt.Errorf("settlements: scan: %w", err)
 		}
 
 		batch.Queue(`
 			INSERT INTO activity_geo_tags
-			    (activity_id, category, name, osm_id, map_type,
+			    (activity_id, category, name, osm_type, osm_id, map_type,
 			     lat, lng, map_point_lat, map_point_lon, source, admin_level)
-			VALUES ($1, 'settlement', $2, $3, 'point', $4, $5, $6, $7, $8, $9)
-		`, activityID, name, osmID, centerLat, centerLon, centerLat, centerLon, source, adminLevel)
+			VALUES ($1, 'settlement', $2, $3, $4, 'point', $5, $6, $7, $8, $9, $10)
+		`, activityID, name, osmType, osmID, centerLat, centerLon, centerLat, centerLon, source, adminLevel)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("settlements: rows iteration: %w", err)
@@ -454,9 +461,9 @@ func enrichGeoTagsWater(ctx context.Context, db *database.DB, activityID string)
 
 		flowBatch.Queue(`
 			INSERT INTO activity_geo_tags
-			    (activity_id, category, name, osm_id, map_type,
+			    (activity_id, category, name, osm_type, osm_id, map_type,
 			     map_section, dist_m)
-			VALUES ($1, 'flowing_water', $2, $3, 'section',
+			VALUES ($1, 'flowing_water', $2, 'W', $3, 'section',
 			        ST_LineMerge(ST_GeomFromWKB($4, 4326)), $5)
 		`, activityID, name, osmID, nearbySection, distM)
 	}

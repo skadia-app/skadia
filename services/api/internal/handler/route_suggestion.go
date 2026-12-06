@@ -198,6 +198,7 @@ type RouteSuggestion struct {
 // It avoids serialising DB types directly (DTO-layer isolation).
 type ResponsePassedSummit struct {
 	OsmID    int64    `json:"osm_id"`
+	OsmType  string   `json:"osm_type,omitempty"` // "N", "W" or "R"; node and way ids overlap
 	Name     string   `json:"name"`
 	EleM     *float64 `json:"ele_m,omitempty"`
 	Category string   `json:"category,omitempty"`
@@ -210,6 +211,7 @@ type ResponsePassedSummit struct {
 func toResponseSummit(s database.PassedSummit) ResponsePassedSummit {
 	return ResponsePassedSummit{
 		OsmID:    s.OsmID,
+		OsmType:  s.OsmType,
 		Name:     s.Name,
 		EleM:     s.EleM, // *float64 pointer copy — no precision loss
 		Category: s.Category,

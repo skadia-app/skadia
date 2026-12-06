@@ -206,8 +206,8 @@ func insertTestSummitForHandler(t *testing.T, pool *pgxpool.Pool, name string, l
 
 	var osmID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO osm_pois (osm_id, name, category, geom)
-		VALUES (-(EXTRACT(EPOCH FROM now()) * 1000)::bigint, $1, 'summit',
+		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, geom)
+		VALUES (-(EXTRACT(EPOCH FROM now()) * 1000)::bigint, 'R', $1, 'summit', 'natural',
 		        ST_SetSRID(ST_MakePoint($3, $2), 4326))
 		RETURNING osm_id
 	`, name, lat, lng).Scan(&osmID)

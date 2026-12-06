@@ -1,6 +1,8 @@
 import { apiClient } from './client'
 
 export interface SummitVisit {
+  /** OSM object type ('N', 'W', 'R'); null when unknown for older visits. With osm_id the summit's identity. */
+  osm_type: string | null
   osm_id: number | null
   name: string
   elevation_m: number | null
@@ -44,9 +46,16 @@ export async function fetchSummitTileVersion(): Promise<string> {
   return res.version
 }
 
-export async function fetchSummitActivities(osmId: number | null, name: string): Promise<SummitActivity[]> {
+export async function fetchSummitActivities(
+  osmType: string | null,
+  osmId: number | null,
+  name: string,
+): Promise<SummitActivity[]> {
   if (osmId != null) {
-    return apiClient<SummitActivity[]>(`/summits/${osmId}/activities`)
+    // 'unknown' selects visits whose OSM type could not be determined; without
+    // the parameter the server would match the id across all types.
+    const qs = new URLSearchParams({ osm_type: osmType ?? 'unknown' }).toString()
+    return apiClient<SummitActivity[]>(`/summits/${osmId}/activities?${qs}`)
   }
   const qs = new URLSearchParams({ name }).toString()
   return apiClient<SummitActivity[]>(`/summits/by-name/activities?${qs}`)
