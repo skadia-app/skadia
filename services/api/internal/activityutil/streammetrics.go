@@ -1,6 +1,9 @@
 package activityutil
 
 import (
+	"slices"
+	"time"
+
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -223,6 +226,34 @@ func CalcRecordingTime(points []model.StreamPoint) int {
 		totalSeconds += dt
 	}
 	return int(totalSeconds)
+}
+
+// ContiguousRecordingEnd returns the latest point time reachable from from
+// through points that follow each other with gaps of at most the
+// recording-gap threshold (the gap CalcRecordingTime treats as a pause). It
+// lets an activity window grow over records written after the recorded end
+// without jumping to isolated points with a wrong clock. Points without a time
+// and points at or before from are ignored; when limit is non-zero, points
+// after it are not reached. Returns from when no point extends it.
+func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time) time.Time {
+	var after []time.Time
+	for i := range points {
+		ts := points[i].Time
+		if ts.IsZero() || !ts.After(from) || (!limit.IsZero() && ts.After(limit)) {
+			continue
+		}
+		after = append(after, ts)
+	}
+	slices.SortFunc(after, func(a, b time.Time) int { return a.Compare(b) })
+
+	end := from
+	for _, ts := range after {
+		if ts.Sub(end).Seconds() > recordingGapThreshold {
+			break
+		}
+		end = ts
+	}
+	return end
 }
 
 // HaversineMeters returns the great-circle distance in metres between two
