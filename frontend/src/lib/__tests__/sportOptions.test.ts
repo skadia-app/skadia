@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { i18n } from '@/i18n/i18n'
+
 import {
   filterToExistingSports,
   generateActivityFilterOptions,
@@ -63,6 +65,16 @@ describe('sport filter options', () => {
     expect(leaves.find(leaf => getOptionKey(leaf) === 'running:street')?.label).toBe('Running: Road')
     expect(leaves.find(leaf => getOptionKey(leaf) === 'cycling:mountain')?.label).toBe('Mountainbike')
     expect(leaves.map(getOptionKey)).toContain('cycling:mountain')
+  })
+
+  it('follows a runtime language switch when no language is passed', async () => {
+    const germanLabels = generateMapFilterOptions().map(group => group.label)
+    await i18n.changeLanguage('en')
+    const englishLabels = generateMapFilterOptions().map(group => group.label)
+    const english = generateMapFilterOptions('en').map(group => group.label)
+
+    expect(englishLabels).toEqual(english)
+    expect(englishLabels).not.toEqual(germanLabels)
   })
 
   it('localizes sport modifier labels without changing modifier keys', () => {

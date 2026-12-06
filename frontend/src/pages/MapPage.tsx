@@ -98,7 +98,7 @@ import { TrackInspectorPopover } from '@/components/map/TrackInspectorPopover'
 
 // Re-export so existing consumers (if any) of the old MapPage exports still compile.
 export type { SportOption } from '@/lib/sportOptions'
-export { SPORT_OPTIONS, getAllSportKeys } from '@/lib/sportOptions'
+export { getAllSportKeys } from '@/lib/sportOptions'
 
 // ── Descriptor overlay layer / source IDs ────────────────────────────────────
 // Z-order (bottom→top):

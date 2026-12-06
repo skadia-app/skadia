@@ -70,22 +70,31 @@ vi.mock('@/components/ui/SettingsSection', () => ({
 }))
 
 // ── Mock @/lib/libraryLabels ──────────────────────────────────────────────────
-// Use importOriginal so FILE_TYPE_ORDER, TYPE_VARIABLES, EXAMPLE_VALUES etc.
+// Use importOriginal so FILE_TYPE_ORDER, getTypeVariables, EXAMPLE_VALUES etc.
 // are all included — we only need to override LIB_LABELS partially.
 
 vi.mock('@/lib/libraryLabels', async importOriginal => {
   const actual = await importOriginal<typeof import('@/lib/libraryLabels')>()
   return {
     ...actual,
-    LIB_LABELS: {
-      ...actual.LIB_LABELS,
-      schemaAdminManaged: 'Diese Einstellung wird vom Administrator verwaltet.',
-      schemaS3Inactive: 'Pfad-Einstellungen sind bei S3-Storage inaktiv.',
-      libraryDirPrefix: 'Pfad-Präfix:',
-      libraryDirManagedByAdmin: 'Wird vom Administrator verwaltet.',
-      libraryDirNotApplicableS3: 'Nicht anwendbar bei S3-Storage.',
-      unknownErrorFallback: 'Lokalisierter Fallback',
-    },
+    // Keep the original lazy getters (labels follow the active language) and
+    // only pin the overridden values.
+    LIB_LABELS: Object.defineProperties(
+      {},
+      {
+        ...Object.getOwnPropertyDescriptors(actual.LIB_LABELS),
+        ...Object.fromEntries(
+          Object.entries({
+            schemaAdminManaged: 'Diese Einstellung wird vom Administrator verwaltet.',
+            schemaS3Inactive: 'Pfad-Einstellungen sind bei S3-Storage inaktiv.',
+            libraryDirPrefix: 'Pfad-Präfix:',
+            libraryDirManagedByAdmin: 'Wird vom Administrator verwaltet.',
+            libraryDirNotApplicableS3: 'Nicht anwendbar bei S3-Storage.',
+            unknownErrorFallback: 'Lokalisierter Fallback',
+          }).map(([key, value]) => [key, { value, enumerable: true }]),
+        ),
+      },
+    ),
   }
 })
 

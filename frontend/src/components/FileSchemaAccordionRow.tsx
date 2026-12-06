@@ -10,8 +10,9 @@
 
 import { useRef, useMemo, useEffect, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import type { FileType } from '@/api/shadowfs'
-import { TYPE_VARIABLES, EXAMPLE_VALUES, LIB_LABELS } from '@/lib/libraryLabels'
+import { getTypeVariables, EXAMPLE_VALUES, LIB_LABELS } from '@/lib/libraryLabels'
 
 export interface FileSchemaAccordionRowProps {
   /** The file type this row represents. */
@@ -63,6 +64,7 @@ export function FileSchemaAccordionRow({
   saveError,
   warnings,
 }: FileSchemaAccordionRowProps) {
+  useTranslation() // re-render on language change; LIB_LABELS resolves on access
   const inputRef = useRef<HTMLInputElement>(null)
   const pendingCursorRef = useRef<number | null>(null)
 
@@ -94,7 +96,7 @@ export function FileSchemaAccordionRow({
     onChange(next)
   }
 
-  const vars = TYPE_VARIABLES[fileType]
+  const vars = getTypeVariables(fileType)
 
   return (
     <div className="border border-neutral-200 dark:border-neutral-700 rounded-lg overflow-hidden">

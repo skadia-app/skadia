@@ -3,9 +3,7 @@
 import type { FileType } from '@/api/shadowfs'
 import { i18n } from '@/i18n/i18n'
 
-// Pattern follows bestEffortLabels.ts, jobLabels.ts etc. — all labels files
-// live in frontend/src/lib/. Static Record-of-strings (no functions) —
-// compatible with future i18n framework that uses {placeholder} interpolation.
+// Labels are resolved on access so they follow the active UI language.
 
 // ── Variable definitions per FileType ─────────────────────────────────────
 // IMPORTANT: Keep in sync with backend activity tags in
@@ -20,57 +18,61 @@ export interface VarDef {
 
 const l = (key: string) => i18n.t(key)
 
-export const TYPE_VARIABLES: Record<FileType, VarDef[]> = {
+const TYPE_VARIABLE_KEYS: Record<FileType, readonly (readonly [key: string, labelKey: string])[]> = {
   activity: [
-    { key: '{year}', label: l('libraryLabels.variables.year') },
-    { key: '{month}', label: l('libraryLabels.variables.month') },
-    { key: '{day}', label: l('libraryLabels.variables.day') },
-    { key: '{time}', label: l('libraryLabels.variables.time') },
-    { key: '{format}', label: l('libraryLabels.variables.format') },
-    { key: '{sport}', label: l('libraryLabels.variables.sport') },
-    { key: '{subCategory}', label: l('libraryLabels.variables.subCategory') },
-    { key: '{modifiers}', label: l('libraryLabels.variables.modifiers') },
-    { key: '{city}', label: l('libraryLabels.variables.city') },
-    { key: '{country}', label: l('libraryLabels.variables.country') },
-    { key: '{title}', label: l('libraryLabels.variables.title') },
-    { key: '{distance_km}', label: l('libraryLabels.variables.distanceKm') },
-    { key: '{duration_h}', label: l('libraryLabels.variables.durationH') },
-    { key: '{elevation_m}', label: l('libraryLabels.variables.elevationM') },
+    ['{year}', 'year'],
+    ['{month}', 'month'],
+    ['{day}', 'day'],
+    ['{time}', 'time'],
+    ['{format}', 'format'],
+    ['{sport}', 'sport'],
+    ['{subCategory}', 'subCategory'],
+    ['{modifiers}', 'modifiers'],
+    ['{city}', 'city'],
+    ['{country}', 'country'],
+    ['{title}', 'title'],
+    ['{distance_km}', 'distanceKm'],
+    ['{duration_h}', 'durationH'],
+    ['{elevation_m}', 'elevationM'],
   ],
   media: [
-    { key: '{year}', label: l('libraryLabels.variables.year') },
-    { key: '{month}', label: l('libraryLabels.variables.month') },
-    { key: '{day}', label: l('libraryLabels.variables.day') },
-    { key: '{time}', label: l('libraryLabels.variables.time') },
-    { key: '{title}', label: l('libraryLabels.variables.title') },
-    { key: '{parent_type}', label: l('libraryLabels.variables.parentType') },
-    { key: '{parent_name}', label: l('libraryLabels.variables.parentName') },
-    { key: '{camera}', label: l('libraryLabels.variables.camera') },
-    { key: '{width}', label: l('libraryLabels.variables.width') },
-    { key: '{height}', label: l('libraryLabels.variables.height') },
+    ['{year}', 'year'],
+    ['{month}', 'month'],
+    ['{day}', 'day'],
+    ['{time}', 'time'],
+    ['{title}', 'title'],
+    ['{parent_type}', 'parentType'],
+    ['{parent_name}', 'parentName'],
+    ['{camera}', 'camera'],
+    ['{width}', 'width'],
+    ['{height}', 'height'],
   ],
   document: [
-    { key: '{year}', label: l('libraryLabels.variables.year') },
-    { key: '{month}', label: l('libraryLabels.variables.month') },
-    { key: '{day}', label: l('libraryLabels.variables.day') },
-    { key: '{category}', label: l('libraryLabels.variables.category') },
-    { key: '{title}', label: l('libraryLabels.variables.title') },
-    { key: '{parent_type}', label: l('libraryLabels.variables.parentType') },
-    { key: '{parent_name}', label: l('libraryLabels.variables.parentName') },
+    ['{year}', 'year'],
+    ['{month}', 'month'],
+    ['{day}', 'day'],
+    ['{category}', 'category'],
+    ['{title}', 'title'],
+    ['{parent_type}', 'parentType'],
+    ['{parent_name}', 'parentName'],
   ],
   health: [
-    { key: '{year}', label: l('libraryLabels.variables.year') },
-    { key: '{month}', label: l('libraryLabels.variables.month') },
-    { key: '{day}', label: l('libraryLabels.variables.day') },
-    { key: '{type}', label: l('libraryLabels.variables.type') },
+    ['{year}', 'year'],
+    ['{month}', 'month'],
+    ['{day}', 'day'],
+    ['{type}', 'type'],
   ],
   route: [
-    { key: '{sport}', label: l('libraryLabels.variables.sport') },
-    { key: '{title}', label: l('libraryLabels.variables.title') },
-    { key: '{distance_km}', label: l('libraryLabels.variables.distanceKm') },
-    { key: '{elevation_m}', label: l('libraryLabels.variables.elevationM') },
-    { key: '{difficulty}', label: l('libraryLabels.variables.difficulty') },
+    ['{sport}', 'sport'],
+    ['{title}', 'title'],
+    ['{distance_km}', 'distanceKm'],
+    ['{elevation_m}', 'elevationM'],
+    ['{difficulty}', 'difficulty'],
   ],
+}
+
+export function getTypeVariables(type: FileType): VarDef[] {
+  return TYPE_VARIABLE_KEYS[type].map(([key, labelKey]) => ({ key, label: l(`libraryLabels.variables.${labelKey}`) }))
 }
 
 export const EXAMPLE_VALUES: Record<string, string> = {
@@ -102,67 +104,155 @@ export const FILE_TYPE_ORDER: FileType[] = ['activity', 'media', 'document', 'he
 
 export const LIB_LABELS = {
   // Library-Dir
-  libraryDirPrefix: l('libraryLabels.labels.libraryDirPrefix'),
-  libraryDirManagedByAdmin: l('libraryLabels.labels.libraryDirManagedByAdmin'),
-  libraryDirNotApplicableS3: l('libraryLabels.labels.libraryDirNotApplicableS3'),
+  get libraryDirPrefix() {
+    return l('libraryLabels.labels.libraryDirPrefix')
+  },
+  get libraryDirManagedByAdmin() {
+    return l('libraryLabels.labels.libraryDirManagedByAdmin')
+  },
+  get libraryDirNotApplicableS3() {
+    return l('libraryLabels.labels.libraryDirNotApplicableS3')
+  },
 
   // File-Schemas
-  schemaAdminManaged: l('libraryLabels.labels.schemaAdminManaged'),
-  schemaS3Inactive: l('libraryLabels.labels.schemaS3Inactive'),
+  get schemaAdminManaged() {
+    return l('libraryLabels.labels.schemaAdminManaged')
+  },
+  get schemaS3Inactive() {
+    return l('libraryLabels.labels.schemaS3Inactive')
+  },
 
   // Admin-Library-Tab
-  adminTabTitle: l('libraryLabels.labels.adminTabTitle'),
-  toggleUserCanEditDirName: l('libraryLabels.labels.toggleUserCanEditDirName'),
-  toggleUserCanEditSchemas: l('libraryLabels.labels.toggleUserCanEditSchemas'),
-  hintDirEditDisabledS3: l('libraryLabels.labels.hintDirEditDisabledS3'),
-  buttonBulkRename: l('libraryLabels.labels.buttonBulkRename'),
-  bulkRenameConfirmTitle: l('libraryLabels.labels.bulkRenameConfirmTitle'),
-  bulkRenameConfirmLabel: l('libraryLabels.labels.bulkRenameConfirmLabel'),
+  get adminTabTitle() {
+    return l('libraryLabels.labels.adminTabTitle')
+  },
+  get toggleUserCanEditDirName() {
+    return l('libraryLabels.labels.toggleUserCanEditDirName')
+  },
+  get toggleUserCanEditSchemas() {
+    return l('libraryLabels.labels.toggleUserCanEditSchemas')
+  },
+  get hintDirEditDisabledS3() {
+    return l('libraryLabels.labels.hintDirEditDisabledS3')
+  },
+  get buttonBulkRename() {
+    return l('libraryLabels.labels.buttonBulkRename')
+  },
+  get bulkRenameConfirmTitle() {
+    return l('libraryLabels.labels.bulkRenameConfirmTitle')
+  },
+  get bulkRenameConfirmLabel() {
+    return l('libraryLabels.labels.bulkRenameConfirmLabel')
+  },
   // Template with {ft} placeholder — replaced at call-site via .replace('{ft}', ft).
   // Future i18n framework (e.g. i18next) natively supports this pattern.
-  bulkRenameConfirmMessage: l('libraryLabels.labels.bulkRenameConfirmMessage'),
+  get bulkRenameConfirmMessage() {
+    return l('libraryLabels.labels.bulkRenameConfirmMessage')
+  },
 
   // Toasts
-  toastSaved: l('libraryLabels.labels.toastSaved'),
-  toastRenameStarted: l('libraryLabels.labels.toastRenameStarted'),
-  toastBulkAlreadyRunning: l('libraryLabels.labels.toastBulkAlreadyRunning'),
-  toastLibraryDirTaken: l('libraryLabels.labels.toastLibraryDirTaken'),
-  toastLibraryDirClashesUUID: l('libraryLabels.labels.toastLibraryDirClashesUUID'),
-  toastError: l('common.error'),
-  unknownErrorFallback: l('common.unknownError'),
+  get toastSaved() {
+    return l('libraryLabels.labels.toastSaved')
+  },
+  get toastRenameStarted() {
+    return l('libraryLabels.labels.toastRenameStarted')
+  },
+  get toastBulkAlreadyRunning() {
+    return l('libraryLabels.labels.toastBulkAlreadyRunning')
+  },
+  get toastLibraryDirTaken() {
+    return l('libraryLabels.labels.toastLibraryDirTaken')
+  },
+  get toastLibraryDirClashesUUID() {
+    return l('libraryLabels.labels.toastLibraryDirClashesUUID')
+  },
+  get toastError() {
+    return l('common.error')
+  },
+  get unknownErrorFallback() {
+    return l('common.unknownError')
+  },
 
   // Schema effective-value hint
-  schemaEffectiveLabel: l('libraryLabels.labels.schemaEffectiveLabel'),
-  schemaAdminDefaultHint: l('libraryLabels.labels.schemaAdminDefaultHint'),
+  get schemaEffectiveLabel() {
+    return l('libraryLabels.labels.schemaEffectiveLabel')
+  },
+  get schemaAdminDefaultHint() {
+    return l('libraryLabels.labels.schemaAdminDefaultHint')
+  },
 
   // Common action buttons
-  saveButton: l('common.save'),
-  savingButton: l('common.saving'),
-  discardButton: l('libraryLabels.labels.discardButton'),
-  closeButton: l('common.close'),
+  get saveButton() {
+    return l('common.save')
+  },
+  get savingButton() {
+    return l('common.saving')
+  },
+  get discardButton() {
+    return l('libraryLabels.labels.discardButton')
+  },
+  get closeButton() {
+    return l('common.close')
+  },
 
   // UserLibraryDirDialog
-  editLibraryDirMenuItem: l('libraryLabels.labels.editLibraryDirMenuItem'),
-  effectiveLabel: l('libraryLabels.labels.effectiveLabel'),
-  resetToUUIDHint: l('libraryLabels.labels.resetToUUIDHint'),
-  executeRenameButton: l('libraryLabels.labels.executeRenameButton'),
-  renameJobBackgroundHint: l('libraryLabels.labels.renameJobBackgroundHint'),
-  loadLibraryDirErrorTitle: l('libraryLabels.labels.loadLibraryDirErrorTitle'),
+  get editLibraryDirMenuItem() {
+    return l('libraryLabels.labels.editLibraryDirMenuItem')
+  },
+  get effectiveLabel() {
+    return l('libraryLabels.labels.effectiveLabel')
+  },
+  get resetToUUIDHint() {
+    return l('libraryLabels.labels.resetToUUIDHint')
+  },
+  get executeRenameButton() {
+    return l('libraryLabels.labels.executeRenameButton')
+  },
+  get renameJobBackgroundHint() {
+    return l('libraryLabels.labels.renameJobBackgroundHint')
+  },
+  get loadLibraryDirErrorTitle() {
+    return l('libraryLabels.labels.loadLibraryDirErrorTitle')
+  },
 
   // FileSchemaSettings — section
-  fileSchemaSectionTitle: l('libraryLabels.labels.fileSchemaSectionTitle'),
-  fileSchemaSectionDescription: l('libraryLabels.labels.fileSchemaSectionDescription'),
-  fileSchemaAvailableVars: l('libraryLabels.labels.fileSchemaAvailableVars'),
-  fileSchemaTemplateLabel: l('libraryLabels.labels.fileSchemaTemplateLabel'),
-  fileSchemaInsertVariable: l('libraryLabels.labels.fileSchemaInsertVariable'),
-  fileSchemaPreview: l('libraryLabels.labels.fileSchemaPreview'),
-  fileSchemaToastSaved: l('libraryLabels.labels.fileSchemaToastSaved'),
-  fileSchemaErrorLoad: l('libraryLabels.labels.fileSchemaErrorLoad'),
-  fileSchemaErrorSave: l('libraryLabels.labels.fileSchemaErrorSave'),
+  get fileSchemaSectionTitle() {
+    return l('libraryLabels.labels.fileSchemaSectionTitle')
+  },
+  get fileSchemaSectionDescription() {
+    return l('libraryLabels.labels.fileSchemaSectionDescription')
+  },
+  get fileSchemaAvailableVars() {
+    return l('libraryLabels.labels.fileSchemaAvailableVars')
+  },
+  get fileSchemaTemplateLabel() {
+    return l('libraryLabels.labels.fileSchemaTemplateLabel')
+  },
+  get fileSchemaInsertVariable() {
+    return l('libraryLabels.labels.fileSchemaInsertVariable')
+  },
+  get fileSchemaPreview() {
+    return l('libraryLabels.labels.fileSchemaPreview')
+  },
+  get fileSchemaToastSaved() {
+    return l('libraryLabels.labels.fileSchemaToastSaved')
+  },
+  get fileSchemaErrorLoad() {
+    return l('libraryLabels.labels.fileSchemaErrorLoad')
+  },
+  get fileSchemaErrorSave() {
+    return l('libraryLabels.labels.fileSchemaErrorSave')
+  },
 
   // FileSchemaSettings — library dir subsection
-  libraryDirSectionTitle: l('libraryLabels.labels.libraryDirSectionTitle'),
-  libraryDirSectionDesc: l('libraryLabels.labels.libraryDirSectionDesc'),
+  get libraryDirSectionTitle() {
+    return l('libraryLabels.labels.libraryDirSectionTitle')
+  },
+  get libraryDirSectionDesc() {
+    return l('libraryLabels.labels.libraryDirSectionDesc')
+  },
   libraryDirInputPlaceholder: 'skadia-library',
-  libraryDirToastSaved: l('libraryLabels.labels.libraryDirToastSaved'),
+  get libraryDirToastSaved() {
+    return l('libraryLabels.labels.libraryDirToastSaved')
+  },
 } as const

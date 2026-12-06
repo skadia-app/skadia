@@ -6,85 +6,75 @@ import { i18n } from '@/i18n/i18n'
 export type ScopeTuple = readonly [key: string, label: string, description: string | undefined]
 const tr = (key: string) => i18n.t(key)
 
-const BASE_REPROCESS_SCOPES: readonly ScopeTuple[] = [
-  ['streams', tr('reprocessScopes.items.streams.label'), tr('reprocessScopes.items.streams.description')],
-  ['sensors', tr('reprocessScopes.items.sensors.label'), tr('reprocessScopes.items.sensors.description')],
-  ['metrics', tr('reprocessScopes.items.metrics.label'), tr('reprocessScopes.items.metrics.description')],
-  ['details', tr('reprocessScopes.items.details.label'), tr('reprocessScopes.items.details.description')],
-  ['segments', tr('reprocessScopes.items.segments.label'), tr('reprocessScopes.items.segments.description')],
-  ['sport_type', tr('reprocessScopes.items.sport_type.label'), tr('reprocessScopes.items.sport_type.description')],
-  ['tags', tr('reprocessScopes.items.tags.label'), tr('reprocessScopes.items.tags.description')],
-  [
-    'best_efforts',
-    tr('reprocessScopes.items.best_efforts.label'),
-    tr('reprocessScopes.items.best_efforts.description'),
-  ],
-  [
-    'running_form',
-    tr('reprocessScopes.items.running_form.label'),
-    tr('reprocessScopes.items.running_form.description'),
-  ],
+const BASE_SCOPE_KEYS = [
+  'streams',
+  'sensors',
+  'metrics',
+  'details',
+  'segments',
+  'sport_type',
+  'tags',
+  'best_efforts',
+  'running_form',
 ] as const
 
-const STREAM_ANALYSIS_SCOPES = ANALYSIS_MODULES.filter(
-  module => module.reprocess.type === 'standalone' && module.reprocess.group === 'stream',
-).map(
-  module =>
-    [
-      module.reprocess.type === 'standalone' ? module.reprocess.scope : module.name,
-      tr(`enrichmentStatus.modules.${module.name}.label`),
-      tr(`enrichmentStatus.modules.${module.name}.description`),
-    ] as const,
-)
+type StandaloneGroup = 'stream' | 'metadata' | 'geo'
 
-const METADATA_ANALYSIS_SCOPES = ANALYSIS_MODULES.filter(
-  module => module.reprocess.type === 'standalone' && module.reprocess.group === 'metadata',
-).map(
-  module =>
-    [
-      module.reprocess.type === 'standalone' ? module.reprocess.scope : module.name,
-      tr(`enrichmentStatus.modules.${module.name}.label`),
-      tr(`enrichmentStatus.modules.${module.name}.description`),
-    ] as const,
-)
+function standaloneModules(group: StandaloneGroup) {
+  return ANALYSIS_MODULES.flatMap(module =>
+    module.reprocess.type === 'standalone' && module.reprocess.group === group
+      ? [{ name: module.name, scope: module.reprocess.scope }]
+      : [],
+  )
+}
 
-export const REPROCESS_SCOPES: readonly ScopeTuple[] = [
-  ...BASE_REPROCESS_SCOPES,
-  ...METADATA_ANALYSIS_SCOPES,
-  ...STREAM_ANALYSIS_SCOPES,
-] as const
+const METADATA_ANALYSIS_MODULES = standaloneModules('metadata')
+const STREAM_ANALYSIS_MODULES = standaloneModules('stream')
+const GEO_ANALYSIS_MODULES = standaloneModules('geo')
 
-export const GEO_SCOPE_KEYS = ANALYSIS_MODULES.filter(
-  module => module.reprocess.type === 'standalone' && module.reprocess.group === 'geo',
-).map(module => (module.reprocess.type === 'standalone' ? module.reprocess.scope : module.name))
+/** Selectable reprocess scopes with labels in the active language; call per render. */
+export function getReprocessScopes(): readonly ScopeTuple[] {
+  const base = BASE_SCOPE_KEYS.map(
+    key =>
+      [key, tr(`reprocessScopes.items.${key}.label`), tr(`reprocessScopes.items.${key}.description`)] as ScopeTuple,
+  )
+  const analysis = [...METADATA_ANALYSIS_MODULES, ...STREAM_ANALYSIS_MODULES].map(
+    module =>
+      [
+        module.scope,
+        tr(`enrichmentStatus.modules.${module.name}.label`),
+        tr(`enrichmentStatus.modules.${module.name}.description`),
+      ] as ScopeTuple,
+  )
+  return [...base, ...analysis]
+}
+
+export const REPROCESS_SCOPE_KEYS: readonly string[] = [
+  ...BASE_SCOPE_KEYS,
+  ...METADATA_ANALYSIS_MODULES.map(module => module.scope),
+  ...STREAM_ANALYSIS_MODULES.map(module => module.scope),
+]
+
+export const GEO_SCOPE_KEYS = GEO_ANALYSIS_MODULES.map(module => module.scope)
 
 export type GeoScopeKey = (typeof GEO_SCOPE_KEYS)[number]
 
-export const GEO_SCOPE_LABELS: Record<GeoScopeKey, string> = Object.fromEntries(
-  ANALYSIS_MODULES.filter(module => module.reprocess.type === 'standalone' && module.reprocess.group === 'geo').map(
-    module => [
-      module.reprocess.type === 'standalone' ? module.reprocess.scope : module.name,
-      tr(`enrichmentStatus.modules.${module.name}.label`),
-    ],
-  ),
-) as Record<GeoScopeKey, string>
+export function getGeoScopeLabels(): Record<GeoScopeKey, string> {
+  return Object.fromEntries(
+    GEO_ANALYSIS_MODULES.map(module => [module.scope, tr(`enrichmentStatus.modules.${module.name}.label`)]),
+  ) as Record<GeoScopeKey, string>
+}
 
-export const GEO_SCOPE_DESCRIPTIONS: Record<GeoScopeKey, string> = Object.fromEntries(
-  ANALYSIS_MODULES.filter(module => module.reprocess.type === 'standalone' && module.reprocess.group === 'geo').map(
-    module => [
-      module.reprocess.type === 'standalone' ? module.reprocess.scope : module.name,
-      tr(`enrichmentStatus.modules.${module.name}.description`),
-    ],
-  ),
-) as Record<GeoScopeKey, string>
+export function getGeoScopeDescriptions(): Record<GeoScopeKey, string> {
+  return Object.fromEntries(
+    GEO_ANALYSIS_MODULES.map(module => [module.scope, tr(`enrichmentStatus.modules.${module.name}.description`)]),
+  ) as Record<GeoScopeKey, string>
+}
 
-export type ReprocessScopeKey = (typeof REPROCESS_SCOPES)[number][0]
+export type ReprocessScopeKey = (typeof REPROCESS_SCOPE_KEYS)[number]
 export type AnyReprocessKey = ReprocessScopeKey | GeoScopeKey
 
-export const ALL_REPROCESS_SCOPE_KEYS: readonly AnyReprocessKey[] = [
-  ...REPROCESS_SCOPES.map(([key]) => key),
-  ...GEO_SCOPE_KEYS,
-] as const
+export const ALL_REPROCESS_SCOPE_KEYS: readonly AnyReprocessKey[] = [...REPROCESS_SCOPE_KEYS, ...GEO_SCOPE_KEYS]
 
 export const DEFAULT_SCOPES: AnyReprocessKey[] = ['streams', 'sensors', 'metrics', 'details', 'segments', 'auto_title']
 
@@ -119,7 +109,7 @@ export function toBackendScope(sel: Set<AnyReprocessKey>, allowedKeys?: readonly
 }
 
 export function scopeLabel(key: string): string {
-  const base = REPROCESS_SCOPES.find(([scope]) => scope === key)
+  const base = getReprocessScopes().find(([scope]) => scope === key)
   if (base) return base[1]
-  return GEO_SCOPE_LABELS[key as GeoScopeKey] ?? tr('reprocessScopes.unknown')
+  return getGeoScopeLabels()[key as GeoScopeKey] ?? tr('reprocessScopes.unknown')
 }

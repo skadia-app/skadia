@@ -95,15 +95,12 @@ export function generateFilterOptions(mode: FilterMode, language?: SupportedLang
   return generateActivityFilterOptions(language)
 }
 
-// Backwards-compatible static options (uses map filter as default)
-export const SPORT_OPTIONS: SportOption[] = generateFilterOptions('map')
-
 /**
  * Flat list of all selectable leaf keys across an option tree.
  * Used for "all selected" checks and default filter state.
  */
 export function getAllSportKeys(options?: SportOption[]): string[] {
-  const opts = options ?? SPORT_OPTIONS
+  const opts = options ?? generateFilterOptions('map')
   const keys: string[] = []
   for (const opt of opts) {
     if (opt.children) {
