@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
@@ -79,28 +80,51 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 // backfillSuuntoColumnsForUser runs the Suunto CTE-based UPDATE for a single user.
 // Returns the number of activity rows updated.
 //
+// Stream values are used as stored: the importer applies developer field
+// Scale and Offset and marks the rows, while older imports may still hold raw
+// values. A value is skipped when its row lacks the scaled-format marker and
+// any known definition of the field is an integer field with a Scale or
+// Offset, because such a value may still be raw.
+//
 // recovery_time is converted to hours using the units declared by the
 // activity's developer field definition, mirroring normalizeRecoveryTimeHours
 // in the FIT importer: seconds and minutes are converted, any other unit is
 // taken as hours.
 func backfillSuuntoColumnsForUser(ctx context.Context, h *Handler, userID string) (int64, error) {
 	tag, err := h.DB.Pool.Exec(ctx, `
-		WITH suunto_raw AS (
-		    SELECT activity_id,
-		        (array_agg(developer_fields->>'estimated_vo2_max' ORDER BY time DESC)
-		            FILTER (WHERE developer_fields->>'estimated_vo2_max' IS NOT NULL))[1]::real AS vo2max,
-		        (array_agg(developer_fields->>'peak_epoc' ORDER BY time DESC)
-		            FILTER (WHERE developer_fields->>'peak_epoc' IS NOT NULL))[1]::real AS epoc,
-		        (array_agg(developer_fields->>'recovery_time' ORDER BY time DESC)
-		            FILTER (WHERE developer_fields->>'recovery_time' IS NOT NULL))[1]::real AS recovery
-		    FROM activity_streams
-		    WHERE activity_id IN (
+		WITH possibly_raw AS (
+		    -- Fields with an integer definition that applies Scale or Offset
+		    -- (NULL, 0 and 255 mean scale 1; NULL and 127 mean offset 0).
+		    SELECT
+		        COALESCE(bool_or(d.field_name = 'estimated_vo2_max'), false) AS vo2max,
+		        COALESCE(bool_or(d.field_name = 'peak_epoc'), false) AS epoc,
+		        COALESCE(bool_or(d.field_name = 'recovery_time'), false) AS recovery
+		    FROM developer_field_definitions d
+		    WHERE d.field_name IN ('estimated_vo2_max', 'peak_epoc', 'recovery_time')
+		      AND d.fit_base_type IN (0, 1, 2, 10, 13, 131, 132, 133, 134, 139, 140, 142, 143, 144)
+		      AND ((d.scale IS NOT NULL AND d.scale NOT IN (0, 1, 255))
+		           OR (d."offset" IS NOT NULL AND d."offset" NOT IN (0, 127)))
+		),
+		suunto_raw AS (
+		    SELECT s.activity_id,
+		        (array_agg(s.developer_fields->>'estimated_vo2_max' ORDER BY s.time DESC)
+		            FILTER (WHERE s.developer_fields->>'estimated_vo2_max' IS NOT NULL
+		                      AND (s.developer_fields ? $2 OR NOT pr.vo2max)))[1]::real AS vo2max,
+		        (array_agg(s.developer_fields->>'peak_epoc' ORDER BY s.time DESC)
+		            FILTER (WHERE s.developer_fields->>'peak_epoc' IS NOT NULL
+		                      AND (s.developer_fields ? $2 OR NOT pr.epoc)))[1]::real AS epoc,
+		        (array_agg(s.developer_fields->>'recovery_time' ORDER BY s.time DESC)
+		            FILTER (WHERE s.developer_fields->>'recovery_time' IS NOT NULL
+		                      AND (s.developer_fields ? $2 OR NOT pr.recovery)))[1]::real AS recovery
+		    FROM activity_streams s
+		    CROSS JOIN possibly_raw pr
+		    WHERE s.activity_id IN (
 		        SELECT id FROM activities
 		        WHERE user_id = $1
 		          AND (suunto_vo2max IS NULL OR suunto_peak_epoc IS NULL OR suunto_recovery_time_h IS NULL)
 		    )
-		      AND developer_fields IS NOT NULL
-		    GROUP BY activity_id
+		      AND s.developer_fields IS NOT NULL
+		    GROUP BY s.activity_id
 		),
 		suunto_vals AS (
 		    SELECT r.activity_id, r.vo2max, r.epoc,
@@ -127,7 +151,7 @@ func backfillSuuntoColumnsForUser(ctx context.Context, h *Handler, userID string
 		FROM suunto_vals sv
 		WHERE a.id = sv.activity_id
 		  AND (sv.vo2max IS NOT NULL OR sv.epoc IS NOT NULL OR sv.recovery IS NOT NULL)
-	`, userID)
+	`, userID, model.DeveloperFieldsFormatKey)
 	if err != nil {
 		return 0, err
 	}
