@@ -4,6 +4,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-07
+
+### Fixed
+
+- Importing a data export no longer fails for activities, photos, developer-app entries and service events whose recording device, workout, source activity or service interval is not part of the import; the link is removed, the rest is kept, and the import result lists a warning per affected field (#215).
+- Importing a data export into an account that already has the same device or workout reuses the existing device or workout instead of failing, so activities keep their link to it; an empty device name or device type of the existing device is filled from the export (#215).
+
 ## 2026-12-06
 
 ### Added
