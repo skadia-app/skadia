@@ -10,6 +10,31 @@ package handler
 //     the edit metadata (actual stream re-assignment is deferred to enrichment).
 //   - For merge: copy selected stream columns or metadata from source→target.
 //   - Every operation also appends a record to the .edits.json sidecar in S3.
+//
+// Trim and split values: the window values come from editor.WindowMetrics,
+// the derivation a reprocess replays (recompute_edit_window.go), so a
+// reprocess right after an edit changes nothing. The governed totals of the
+// window (distance, elevation, moving time and the speeds) are file values
+// with origin edited and go through the value decision write path
+// (ApplyActivityTotalsTx); the other window values are written directly.
+//
+// Lock order of trim and split, outer to inner:
+//
+//	activity_postprocess:<id>  AcquireActivityPostProcessLock (session lock;
+//	                           serializes against a reprocess, which replays
+//	                           the recorded windows, and against other edits)
+//	  activity_streams:<id>    WithActivityStreamsLock (the one transaction
+//	                           that writes window, audit rows and totals)
+//	    activities row, activity_value_decisions rows
+//	                           ApplyActivityTotalsTx in the same transaction
+//	                           (it takes the stream lock again, which is
+//	                           re-entrant within the transaction)
+//
+// Every writer of decision rows holds the activity's stream lock, so the
+// window update of the activity row before ApplyActivityTotalsTx cannot
+// deadlock with another decision writer. Nothing inside the transaction opens
+// another pool transaction on the same activity; AfterTotalsChange runs after
+// the commit.
 
 import (
 	"bytes"
@@ -26,7 +51,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
@@ -179,34 +203,54 @@ const (
 // The window values come from editor.WindowMetrics, the same derivation a
 // reprocess replays. The window columns, the audit record and the governed
 // totals (through the value decision write path, origin edited) are written
-// in one transaction under the activity's post-process lock and stream lock.
-// A trim that selects the same stream points as the current window changes
-// nothing and records nothing, so applying the same trim again is a no-op.
-// Removing the trims (trimReplace without bounds) deletes the records only;
-// the caller rebuilds the values with a reprocess. recorded reports whether
-// anything was written.
+// in one transaction under the activity's post-process lock and stream lock
+// (lock order: see the top of this file). A trim that selects the same
+// stream points as the current window changes nothing and records nothing,
+// so applying the same trim again is a no-op. Removing the trims
+// (trimReplace without bounds) deletes the records only; the caller rebuilds
+// the values with a reprocess. recorded reports whether anything was
+// written.
 func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, start, end *time.Time, mode trimMode) (recorded bool, err error) {
 	// Serialize against a reprocess and other edits of this activity, then
-	// read the activity and its windows under the lock.
+	// read the activity and its windows under the locks.
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 	if err != nil {
 		return false, fmt.Errorf("acquire activity lock: %w", err)
 	}
 	defer unlock()
-	activity, err := h.DB.GetActivity(ctx, activityID)
-	if err != nil {
-		return false, fmt.Errorf("load activity: %w", err)
-	}
-	if activity == nil || activity.UserID != userID {
-		return false, fmt.Errorf("activity %s not found", activityID)
-	}
-	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
+	var ch database.TotalsChange
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var err error
+		recorded, ch, err = h.recordTrimTx(ctx, tx, activityID, userID, start, end, mode)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
+	if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
+		// Committed; only a follow-up step failed.
+		slog.Warn("trim: after totals change failed", "id", activityID, "error", err)
+	}
+	return recorded, nil
+}
+
+// recordTrimTx is recordTrim inside the caller's stream-lock transaction.
+func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userID string, start, end *time.Time, mode trimMode) (bool, database.TotalsChange, error) {
+	var none database.TotalsChange
+	activity, err := loadEditActivityTx(ctx, tx, activityID)
+	if err != nil {
+		return false, none, err
+	}
+	if activity.userID != userID {
+		return false, none, fmt.Errorf("activity %s not found", activityID)
+	}
+	edits, err := database.ListActivityWindowEditsTx(ctx, tx, activityID, userID)
+	if err != nil {
+		return false, none, err
+	}
 	current, _, err := editor.ResolveWindow(edits)
 	if err != nil {
-		return false, fmt.Errorf("resolve current window: %w", err)
+		return false, none, fmt.Errorf("resolve current window: %w", err)
 	}
 
 	if mode == trimReplace && start == nil && end == nil {
@@ -217,44 +261,44 @@ func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, sta
 			}
 		}
 		if trims == 0 {
-			return false, nil
+			return false, none, nil
 		}
-		if err := deleteTrimRecords(ctx, h.DB.Pool, activityID, userID); err != nil {
-			return false, err
+		if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
+			return false, none, err
 		}
-		return true, nil
+		return true, none, nil
 	}
 
-	streams, err := h.DB.GetStreamPoints(ctx, activityID)
+	streams, err := h.DB.GetStreamPointsTx(ctx, tx, activityID)
 	if err != nil {
-		return false, fmt.Errorf("load streams: %w", err)
+		return false, none, fmt.Errorf("load streams: %w", err)
 	}
 
 	var trimStart, trimEnd time.Time
 	switch mode {
 	case trimNarrow:
-		trimStart = activity.StartedAt
+		trimStart = activity.startedAt
 		if start != nil {
 			trimStart = *start
 		}
 		switch {
 		case end != nil:
 			trimEnd = *end
-		case activity.EndedAt != nil:
-			trimEnd = *activity.EndedAt
+		case activity.endedAt != nil:
+			trimEnd = *activity.endedAt
 		default:
 			trimEnd = time.Now()
 		}
 		if !trimStart.Before(trimEnd) {
-			return false, errTrimBoundsOrder
+			return false, none, errTrimBoundsOrder
 		}
 		if (current.From != nil && trimStart.Before(*current.From)) || (current.To != nil && trimEnd.After(*current.To)) {
-			return false, errTrimOutsideWindow
+			return false, none, errTrimOutsideWindow
 		}
 	case trimReplace:
 		limits, err := splitWindow(edits)
 		if err != nil {
-			return false, fmt.Errorf("resolve split window: %w", err)
+			return false, none, fmt.Errorf("resolve split window: %w", err)
 		}
 		trimStart, trimEnd = windowEdges(limits, streams)
 		if start != nil {
@@ -264,63 +308,70 @@ func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, sta
 			trimEnd = *end
 		}
 		if !trimStart.Before(trimEnd) {
-			return false, errTrimBoundsOrder
+			return false, none, errTrimBoundsOrder
 		}
 		if (limits.From != nil && trimStart.Before(*limits.From)) || (limits.To != nil && trimEnd.After(*limits.To)) {
-			return false, errTrimOutsideSplit
+			return false, none, errTrimOutsideSplit
 		}
 	}
 
 	trimWindow := editor.Window{From: &trimStart, To: &trimEnd}
 	points := trimWindow.Filter(streams)
 	if len(points) >= 2 && samePointRange(points, current.Filter(streams)) {
-		return false, nil
+		return false, none, nil
 	}
-	totals, err := editor.WindowMetrics(points, activity.SportType, derefString(activity.SubType))
+	totals, err := editor.WindowMetrics(points, activity.sportType, activity.subType)
 	if err != nil {
-		return false, err
+		return false, none, err
 	}
 
-	// Persist the window, the audit record and the totals together: a
-	// reprocess replays the window from the audit records, and the audit
-	// record precedes the totals so the plausibility check sees the edited
-	// window.
+	// A reprocess replays the window from the audit records.
 	editData, _ := json.Marshal(map[string]any{
 		"trim_start": trimStart.Format(time.RFC3339Nano),
 		"trim_end":   trimEnd.Format(time.RFC3339Nano),
 	})
-	var ch database.TotalsChange
-	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if mode == trimReplace {
-			if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
-				return err
-			}
+	if mode == trimReplace {
+		if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
+			return false, none, err
 		}
-		if err := applyWindowColumns(ctx, tx, activityID, totals); err != nil {
-			return err
-		}
-		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData); err != nil {
-			return err
-		}
-		var err error
-		ch, err = h.applyWindowTotals(ctx, tx, activityID, points, totals)
-		return err
-	})
+	}
+	ch, err := h.applyWindowEditTx(ctx, tx, activityID, userID, editor.AuditEditTrim, editData, points, totals)
 	if err != nil {
-		return false, err
+		return false, none, err
 	}
-	if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
-		// Committed; only a follow-up step failed.
-		slog.Warn("trim: after totals change failed", "id", activityID, "error", err)
+	return true, ch, nil
+}
+
+// editActivity is what trim and split read of the edited activity inside
+// their transaction.
+type editActivity struct {
+	userID             string
+	startedAt          time.Time
+	endedAt            *time.Time
+	title              *string
+	sportType, subType string
+}
+
+// loadEditActivityTx reads the edited activity in tx
+// (database.ErrActivityNotFound when it is gone).
+func loadEditActivityTx(ctx context.Context, q database.Querier, activityID string) (editActivity, error) {
+	var a editActivity
+	err := q.QueryRow(ctx, `
+		SELECT user_id::text, started_at, ended_at, title, COALESCE(sport_type, ''), COALESCE(sub_type, '')
+		FROM activities WHERE id = $1`, activityID).
+		Scan(&a.userID, &a.startedAt, &a.endedAt, &a.title, &a.sportType, &a.subType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, database.ErrActivityNotFound
 	}
-	return true, nil
+	if err != nil {
+		return a, fmt.Errorf("load activity: %w", err)
+	}
+	return a, nil
 }
 
 // deleteTrimRecords removes an activity's recorded trims.
-func deleteTrimRecords(ctx context.Context, db interface {
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}, activityID, userID string) error {
-	if _, err := db.Exec(ctx,
+func deleteTrimRecords(ctx context.Context, q database.Querier, activityID, userID string) error {
+	if _, err := q.Exec(ctx,
 		`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
 		activityID, userID, editor.AuditEditTrim,
 	); err != nil {
@@ -377,8 +428,8 @@ func samePointRange(a, b []model.StreamPoint) bool {
 // value the window points cannot provide (heart rate, power, cadence,
 // temperature) keeps the stored value; a window without positions is stored
 // as no position. The governed totals follow through applyWindowTotals.
-func applyWindowColumns(ctx context.Context, tx pgx.Tx, activityID string, m editor.WindowTotals) error {
-	_, err := tx.Exec(ctx,
+func applyWindowColumns(ctx context.Context, q database.Querier, activityID string, m editor.WindowTotals) error {
+	_, err := q.Exec(ctx,
 		`UPDATE activities SET
 			started_at      = $2,
 			ended_at        = $3,
@@ -415,8 +466,8 @@ func applyWindowColumns(ctx context.Context, tx pgx.Tx, activityID string, m edi
 }
 
 // insertWindowEdit records a trim or split in the activity_edits audit log.
-func insertWindowEdit(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte) error {
-	if _, err := tx.Exec(ctx,
+func insertWindowEdit(ctx context.Context, q database.Querier, activityID, userID, editType string, editData []byte) error {
+	if _, err := q.Exec(ctx,
 		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
 		 VALUES ($1, $2, $3, $4)`,
 		activityID, userID, editType, editData,
@@ -466,6 +517,19 @@ func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) databas
 func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
 	ft := windowFileTotals(points, m)
 	return h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})
+}
+
+// applyWindowEditTx applies a trim window to an activity in tx: the window
+// columns, the audit row (before the totals, so the check sees the edited
+// window) and the governed totals.
+func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
+	if err := applyWindowColumns(ctx, tx, activityID, m); err != nil {
+		return database.TotalsChange{}, err
+	}
+	if err := insertWindowEdit(ctx, tx, activityID, userID, editType, editData); err != nil {
+		return database.TotalsChange{}, err
+	}
+	return h.applyWindowTotals(ctx, tx, activityID, points, m)
 }
 
 // currentEditWindow returns the window the activity covers after its stored
@@ -602,11 +666,10 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		origTitle = *activity.Title + " (Teil 2)"
 	}
 
-	// Update the original activity to part 1, create the activity for part 2
-	// by copying the original's properties, and record both audit rows and
-	// part 1's totals in one transaction: a reprocess replays each part's
-	// window from its row, and the audit rows precede the totals so the
-	// plausibility check sees the edited windows.
+	// Both parts, their streams, audit rows and totals commit together: a
+	// reprocess replays each part's window from its audit row. The part 2
+	// stream copy is half of one activity's stream, which one transaction
+	// holds without trouble.
 	newID := uuid.New().String()
 	editData, _ := json.Marshal(map[string]any{
 		"split_at":        req.SplitAt,
@@ -618,10 +681,12 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		"original_activity_id": activityID,
 		"part":                 2,
 	})
-	var ch1 database.TotalsChange
+	var ch1, ch2 database.TotalsChange
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		// Part 1: window first, its audit row and totals follow below once
+		// part 2 exists.
 		if err := applyWindowColumns(ctx, tx, activityID, metrics1); err != nil {
-			return err
+			return fmt.Errorf("update part 1 window: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `
 		INSERT INTO activities (
@@ -681,6 +746,39 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		); err != nil {
 			return fmt.Errorf("create split activity: %w", err)
 		}
+
+		// Mirror the source activity's primary gear assignment onto the new
+		// activity. Best-effort inside a savepoint: split should not fail if
+		// no gear was assigned. Source value 'split' is informational; the row
+		// remains semantically a primary assignment.
+		if err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+			_, err := sp.Exec(ctx, `
+				INSERT INTO activity_gear_assignments
+					(id, user_id, activity_id, gear_id, role_key, source, quantity)
+				SELECT gen_random_uuid(), aga.user_id, $2::uuid, aga.gear_id, 'primary', 'split', 1
+				FROM activity_gear_assignments aga
+				WHERE aga.activity_id = $1::uuid AND aga.role_key = 'primary'
+				ON CONFLICT (activity_id) WHERE role_key = 'primary' DO NOTHING`, activityID, newID)
+			return err
+		}); err != nil {
+			slog.Warn("split: copy gear assignment to new activity failed", "id", activityID, "new_id", newID, "error", err)
+		}
+
+		if err := h.DB.InsertStreamsTx(ctx, tx, newID, part2Streams); err != nil {
+			return fmt.Errorf("insert part 2 streams: %w", err)
+		}
+		var trackPts []model.TrackPoint
+		for _, p := range part2Streams {
+			if p.Lat != nil && p.Lng != nil {
+				trackPts = append(trackPts, model.TrackPoint{Lat: *p.Lat, Lng: *p.Lng})
+			}
+		}
+		if err := h.DB.InsertTrackTx(ctx, tx, newID, trackPts); err != nil {
+			return fmt.Errorf("insert part 2 track: %w", err)
+		}
+
+		// Audit rows precede the totals: the check reads them as "window
+		// edited". Part 2 starts without decisions.
 		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditSplit, editData); err != nil {
 			return err
 		}
@@ -688,59 +786,25 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var err error
-		ch1, err = h.applyWindowTotals(ctx, tx, activityID, part1Streams, metrics1)
-		return err
+		if ch1, err = h.applyWindowTotals(ctx, tx, activityID, part1Streams, metrics1); err != nil {
+			return fmt.Errorf("apply part 1 totals: %w", err)
+		}
+		if ch2, err = h.applyWindowTotals(ctx, tx, newID, part2Streams, metrics2); err != nil {
+			return fmt.Errorf("apply part 2 totals: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		slog.Error("split: write parts failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to split activity", r.URL.Path)
 		return
 	}
-	if err := h.DB.AfterTotalsChange(ctx, ch1); err != nil {
-		slog.Warn("split: after totals change failed", "id", activityID, "error", err)
-	}
-
-	// Mirror the source activity's primary gear assignment onto the new activity.
-	// Best-effort: split should not fail if no gear was assigned. Source value
-	// 'split' is informational; the row remains semantically a primary assignment.
-	if _, err := h.DB.Pool.Exec(ctx, `
-		INSERT INTO activity_gear_assignments
-			(id, user_id, activity_id, gear_id, role_key, source, quantity)
-		SELECT gen_random_uuid(), aga.user_id, $2::uuid, aga.gear_id, 'primary', 'split', 1
-		FROM activity_gear_assignments aga
-		WHERE aga.activity_id = $1::uuid AND aga.role_key = 'primary'
-		ON CONFLICT (activity_id) WHERE role_key = 'primary' DO NOTHING
-	`, activityID, newID); err != nil {
-		slog.Warn("split: copy gear assignment to new activity failed", "id", activityID, "new_id", newID, "error", err)
-	}
-
-	// Copy part2 streams to the new activity.
-	if err := h.DB.InsertStreams(ctx, newID, part2Streams); err != nil {
-		slog.Error("split: insert streams for new activity failed", "new_id", newID, "error", err)
-		// Best-effort: don't fail the entire operation but log it.
-	}
-
-	// Part 2 starts without decisions; its totals follow once its streams
-	// are stored.
-	if _, err := h.DB.ApplyActivityTotals(ctx, newID, database.TotalsOptions{File: new(windowFileTotals(part2Streams, metrics2))}); err != nil {
-		slog.Error("split: apply part2 totals failed", "new_id", newID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update split activity metrics", r.URL.Path)
-		return
+	for _, ch := range []database.TotalsChange{ch1, ch2} {
+		if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
+			slog.Warn("split: after totals change failed", "id", ch.ActivityID, "error", err)
+		}
 	}
 	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
-
-	// Build track for the new activity from part2 GPS points.
-	var trackPts []model.TrackPoint
-	for _, p := range part2Streams {
-		if p.Lat != nil && p.Lng != nil {
-			trackPts = append(trackPts, model.TrackPoint{Lat: *p.Lat, Lng: *p.Lng})
-		}
-	}
-	if len(trackPts) >= 2 {
-		if err := h.DB.InsertTrack(ctx, newID, trackPts); err != nil {
-			slog.Warn("split: insert track for new activity failed", "new_id", newID, "error", err)
-		}
-	}
 
 	splitAtStr := req.SplitAt
 	h.appendSidecarEdits(ctx, userID, activityID, []editor.Edit{

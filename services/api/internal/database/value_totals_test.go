@@ -912,3 +912,44 @@ func TestPlanActivityTotals_NoCheckKeepsDecisions(t *testing.T) {
 		t.Fatalf("cache hit plan: %v needs stream %t %v", err, p.NeedsStream, p.Columns.DistanceM)
 	}
 }
+
+func TestApplyActivityTotals_FileOnlyLimitsReplacedMetrics(t *testing.T) {
+	e := newVTEnv(t)
+	ref := vtReference(t, vtDefaultHike())
+	id := e.activity(vtAct{})
+	full := vtFile(ref.GPS, ref.Gain, ref.Loss, ref.Moving)
+	full.AvgSpeedMS, full.MaxSpeedMS = new(1.1), new(2.2)
+	e.apply(id, TotalsOptions{File: full})
+
+	e.apply(id, TotalsOptions{File: &FileTotals{
+		DistanceM: new(ref.GPS * 0.99), AvgSpeedMS: new(1.0), MaxSpeedMS: new(2.0),
+		Origins: model.TotalsOrigins{Distance: model.OriginEdited},
+		Only:    []valuecheck.Metric{valuecheck.MetricDistance},
+	}})
+	rows := e.rows(id)
+	d, el, mt := rows[valuecheck.MetricDistance], rows[valuecheck.MetricElevation], rows[valuecheck.MetricMovingTime]
+	if !vtNear(d.FileValue, ref.GPS*0.99) || d.FileOrigin != model.OriginEdited || !vtNear(d.FileAvgSpeedMS, 1.0) || !vtNear(d.FileMaxSpeedMS, 2.0) {
+		t.Fatalf("distance row not replaced: %+v", d)
+	}
+	if !vtNear(el.FileValue, ref.Gain) || !vtNear(el.FileLossValue, ref.Loss) || el.FileOrigin == model.OriginEdited {
+		t.Fatalf("elevation file value touched: %+v", el)
+	}
+	if !vtNear(mt.FileValue, ref.Moving) || mt.FileOrigin == model.OriginEdited {
+		t.Fatalf("moving time file value touched: %+v", mt)
+	}
+
+	// Without distance in Only the distance file values and speeds stay.
+	e.apply(id, TotalsOptions{File: &FileTotals{
+		MovingTimeS: new(ref.Moving - 10),
+		AvgSpeedMS:  new(9.0), MaxSpeedMS: new(9.0),
+		Only: []valuecheck.Metric{valuecheck.MetricMovingTime},
+	}})
+	rows = e.rows(id)
+	d, mt = rows[valuecheck.MetricDistance], rows[valuecheck.MetricMovingTime]
+	if !vtNear(d.FileValue, ref.GPS*0.99) || !vtNear(d.FileAvgSpeedMS, 1.0) || !vtNear(d.FileMaxSpeedMS, 2.0) {
+		t.Fatalf("distance file values changed by a moving-time-only call: %+v", d)
+	}
+	if !vtNear(mt.FileValue, ref.Moving-10) {
+		t.Fatalf("moving time not replaced: %+v", mt)
+	}
+}

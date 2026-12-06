@@ -297,3 +297,83 @@ func TestRecalcActivityMetricsFromStreams_ReevaluatesAutoDecision(t *testing.T) 
 		t.Fatalf("elevation file origin = %q, want device_session kept", el.fileOrigin)
 	}
 }
+
+func TestTrimActivity_TotalsFailureRollsBackWindow(t *testing.T) {
+	e := newWTEnv(t)
+	id := e.activity()
+	var before struct {
+		start time.Time
+		end   *time.Time
+		edits bool
+	}
+	read := func() {
+		if err := e.pool.QueryRow(e.ctx, `SELECT started_at, ended_at, has_edits FROM activities WHERE id = $1`, id).
+			Scan(&before.start, &before.end, &before.edits); err != nil {
+			t.Fatalf("read window: %v", err)
+		}
+	}
+	read()
+	orig := before
+
+	fn := "wt_fail_" + id[:8]
+	for _, q := range []string{
+		`CREATE FUNCTION "` + fn + `"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF NEW.activity_id = '` + id + `'::uuid THEN RAISE EXCEPTION 'forced totals failure'; END IF;
+			RETURN NEW; END $$`,
+		`CREATE TRIGGER "` + fn + `" BEFORE INSERT OR UPDATE ON activity_value_decisions
+			FOR EACH ROW EXECUTE FUNCTION "` + fn + `"()`,
+	} {
+		if _, err := e.pool.Exec(e.ctx, q); err != nil {
+			t.Fatalf("setup trigger: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS "`+fn+`" ON activity_value_decisions`)
+		_, _ = e.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS "`+fn+`"()`)
+	})
+
+	from, to := wtStart.Add(600*time.Second), wtStart.Add(2400*time.Second)
+	rec := e.post("/api/v1/activities/"+id+"/trim", map[string]string{
+		"trim_start": from.Format(time.RFC3339), "trim_end": to.Format(time.RFC3339),
+	})
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("trim status = %d, want 500", rec.Code)
+	}
+	read()
+	if !before.start.Equal(orig.start) || before.end == nil || orig.end == nil || !before.end.Equal(*orig.end) || before.edits != orig.edits {
+		t.Fatalf("window changed despite rollback: %+v vs %+v", before, orig)
+	}
+	var edits int
+	if err := e.pool.QueryRow(e.ctx, `SELECT COUNT(*) FROM activity_edits WHERE activity_id = $1`, id).Scan(&edits); err != nil || edits != 0 {
+		t.Fatalf("audit rows = %d (%v), want 0 after rollback", edits, err)
+	}
+}
+
+func TestRecalcActivityMetricsFromStreams_KeepsTrimmedWindow(t *testing.T) {
+	e := newWTEnv(t)
+	id := e.activity()
+	pts := wtPoints()
+	from, to := wtStart.Add(600*time.Second), wtStart.Add(2400*time.Second)
+	if rec := e.post("/api/v1/activities/"+id+"/trim", map[string]string{
+		"trim_start": from.Format(time.RFC3339), "trim_end": to.Format(time.RFC3339),
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("trim status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	want := *pts[2400].DistanceM - *pts[600].DistanceM
+	before := e.row(id, "distance")
+	if !wtNear(before.fileValue, want) {
+		t.Fatalf("setup: trimmed distance file = %v, want %.3f", before.fileValue, want)
+	}
+
+	if err := e.h.recalcActivityMetricsFromStreams(e.ctx, id, e.user); err != nil {
+		t.Fatalf("recalc: %v", err)
+	}
+	after := e.row(id, "distance")
+	if !wtNear(after.fileValue, want) {
+		t.Fatalf("distance file after recalc = %v, want trimmed %.3f (full %.3f)", after.fileValue, want, *pts[3600].DistanceM)
+	}
+	var dist *float64
+	if err := e.pool.QueryRow(e.ctx, `SELECT distance_m FROM activities WHERE id = $1`, id).Scan(&dist); err != nil || !wtNear(dist, want) {
+		t.Fatalf("distance column = %v (%v), want %.3f", dist, err, want)
+	}
+}
