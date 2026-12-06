@@ -18,11 +18,12 @@ type tableSpec struct {
 	FKFields        []string
 	PKField         string // "id" for most, "" for composite/BIGSERIAL PK.
 	Conflict        conflictMode
-	NaturalKey      []string // Columns for conflict detection (besides user_id).
-	UserCol         string   // "" = default "user_id", "none" = no user col, other = explicit name.
-	Skip            bool     // true = don't import (best_efforts, import_log, users).
-	Deferred        []string // FK columns set NULL and updated in Phase 5b.
-	IgnoreConflicts bool     // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
+	NaturalKey      []string   // Columns for conflict detection (besides user_id).
+	UniqueKeys      [][]string // Per-user unique keys tried before NaturalKey (cmMergeID); a key with a NULL value is skipped.
+	UserCol         string     // "" = default "user_id", "none" = no user col, other = explicit name.
+	Skip            bool       // true = don't import (best_efforts, import_log, users).
+	Deferred        []string   // FK columns set NULL and updated in Phase 5b.
+	IgnoreConflicts bool       // true = append ON CONFLICT DO NOTHING (composite-PK / idempotent tables).
 }
 
 // getUserCol resolves the effective user-column name for a tableSpec.
@@ -58,9 +59,13 @@ func allTables() []tableSpec {
 			Conflict: cmReplace,
 		},
 		{
-			Name:    "devices",
-			Phase:   2,
-			PKField: "id",
+			// Merged into an existing device of the target user on the key of
+			// the per-user unique indexes (see findDeviceByNaturalKey), so the
+			// row does not fail and references to it resolve to that device.
+			Name:     "devices",
+			Phase:    2,
+			PKField:  "id",
+			Conflict: cmMergeID,
 		},
 		{
 			Name:     "recording_groups",
@@ -69,10 +74,14 @@ func allTables() []tableSpec {
 			Deferred: []string{"primary_activity_id"},
 		},
 		{
+			// UNIQUE (user_id, source_hash): a workout from the same source
+			// file merges even when it was renamed; name is the fallback for
+			// workouts without a source hash.
 			Name:       "workouts",
 			Phase:      2,
 			PKField:    "id",
 			Conflict:   cmMergeID,
+			UniqueKeys: [][]string{{"source_hash"}},
 			NaturalKey: []string{"name"},
 		},
 		{
@@ -168,10 +177,14 @@ func allTables() []tableSpec {
 			FKFields: []string{"map_id", "image_file_id"},
 		},
 		{
-			Name:     "workout_steps",
-			Phase:    3,
-			PKField:  "id",
-			FKFields: []string{"workout_id"},
+			// UNIQUE (workout_id, message_index): steps of a workout that was
+			// merged into an existing workout are already present there and
+			// are skipped instead of failing.
+			Name:            "workout_steps",
+			Phase:           3,
+			PKField:         "id",
+			FKFields:        []string{"workout_id"},
+			IgnoreConflicts: true,
 		},
 		{
 			Name:     "chain_rotation_groups",
@@ -548,6 +561,43 @@ var fileRefColumns = map[string][]string{
 	"activities":         {"file_id", "sidecar_file_id"},
 	"activity_photos":    {"file_id"},
 	"file_attachments":   {"file_id"},
+}
+
+// optionalRefColumns lists nullable FK columns (ON DELETE SET NULL) whose
+// target row can be absent from the import: it is missing from the export
+// (older or hand-edited exports) or failed to import, for example on a
+// unique-index conflict with data the account already holds. prepareRow
+// resolves them with IDMap.GetIfExists and sets NULL when the target was not
+// imported, instead of inventing a UUID that would violate the foreign key.
+// The map is keyed by table, then column, and names the target table.
+//
+// Only columns whose target table is imported in an earlier phase, or earlier
+// in the same phase, belong here (tables_test.go enforces this). Same-table
+// and forward references need Deferred instead. This list is preferred over
+// Deferred where the target is already imported because it resolves the
+// reference in the INSERT itself, without one extra UPDATE per row in Phase 8.
+//
+// activity_photos.source_activity_id: a cleared source makes a photo that a
+// fusion had moved onto the merged activity look as if it was uploaded there
+// directly. Reverting that fusion then deletes the photo together with the
+// merged activity instead of moving it back (see the revert-fusion photo
+// restore in handler/fusion_merge.go). Without this rule the photo row would
+// not be imported at all.
+var optionalRefColumns = map[string]map[string]string{
+	"activities": {
+		"recording_device_id": "devices",
+		"workout_id":          "workouts",
+	},
+	"activity_photos":         {"source_activity_id": "activities"},
+	"activity_developer_apps": {"device_id": "devices"},
+	"gear_service_events":     {"interval_id": "gear_service_intervals"},
+}
+
+// isOptionalRefColumn reports whether col on table is a nullable reference
+// that is cleared when its target is not part of the import.
+func isOptionalRefColumn(table, col string) bool {
+	_, ok := optionalRefColumns[table][col]
+	return ok
 }
 
 // isFileRefColumn reports whether col on table is a file-reference column.
