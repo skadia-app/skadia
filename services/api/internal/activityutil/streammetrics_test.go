@@ -394,3 +394,52 @@ func TestCalcRecordingTime_TooFew(t *testing.T) {
 		t.Errorf("want 0, got %d", got)
 	}
 }
+
+func TestContiguousRecordingEnd(t *testing.T) {
+	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
+	points := func(secs ...int) []model.StreamPoint {
+		out := make([]model.StreamPoint, 0, len(secs))
+		for _, s := range secs {
+			out = append(out, model.StreamPoint{Time: at(s)})
+		}
+		return out
+	}
+
+	tests := []struct {
+		name   string
+		points []model.StreamPoint
+		from   time.Time
+		limit  time.Time
+		want   time.Time
+	}{
+		{"walks contiguous points", points(0, 100, 200, 400, 700), at(100), time.Time{}, at(700)},
+		{"stops at a gap above the threshold", points(0, 100, 200, 501, 600), at(100), time.Time{}, at(200)},
+		{"isolated far point", points(0, 60, 259200), at(60), time.Time{}, at(60)},
+		{"unsorted points", points(400, 0, 200, 100), at(0), time.Time{}, at(400)},
+		{"limit bounds the walk", points(0, 100, 200, 300), at(0), at(150), at(100)},
+		{"limit before from", points(0, 100, 200), at(100), at(50), at(100)},
+		{"no point after from", points(0, 50), at(100), time.Time{}, at(100)},
+		{"ignores points without time", append(points(0, 100), model.StreamPoint{}), at(0), time.Time{}, at(100)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit); !got.Equal(tc.want) {
+				t.Errorf("ContiguousRecordingEnd = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCalcRecordingTime_SubSecondSamplesRound: ten 200 ms steps sum to a
+// float just below 2 s; the result must round, not truncate to 1 s.
+func TestCalcRecordingTime_SubSecondSamplesRound(t *testing.T) {
+	base := time.Date(2026, 6, 1, 11, 0, 0, 0, time.UTC)
+	var points []model.StreamPoint
+	for i := 0; i <= 10; i++ {
+		points = append(points, model.StreamPoint{Time: base.Add(time.Duration(i) * 200 * time.Millisecond)})
+	}
+	if got := CalcRecordingTime(points); got != 2 {
+		t.Errorf("want 2s, got %d", got)
+	}
+}

@@ -596,7 +596,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	var data *model.ActivityData
 	switch info.FileFormat {
 	case "fit":
-		data, err = fitimport.ParseFIT(bytes.NewReader(fileBytes), info.OriginalFilename)
+		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
 	case "gpx":
 		data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), info.OriginalFilename)
 	case "tcx":
@@ -635,6 +635,15 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		defer unlockPostProcess()
 	}
 
+	// Sport columns are rewritten from the file only when the sport_type scope
+	// is requested and the user has not set the sport by hand.
+	skipSport := info.SportTypeIsManual || !doSportType
+
+	// 3b. Reconcile the parsed sport with the stored one (a file without a
+	// sport keeps the stored sport) and derive moving time with the tuple
+	// the activity carries after this reprocess.
+	activitySport, activitySubType := prepareReprocessSport(data, info, !skipSport, doMetrics || doSportType)
+
 	// 4. Replace streams and track together: one transaction under the
 	// activity's stream lock, so a failure keeps both as stored.
 	if doStreams {
@@ -672,11 +681,11 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		_ = h.DB.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap)
 		if !excludeHeatmap && len(data.TrackPoints) >= 2 {
 			var subTypePtr *string
-			if data.SubType != "" {
-				subTypePtr = &data.SubType
+			if activitySubType != "" {
+				subTypePtr = &activitySubType
 			}
 			interval, _ := h.DB.GetUserHeatmapInterval(ctx, userID)
-			if err := h.DB.InsertHeatmapData(ctx, userID, activityID, data.SportType, subTypePtr, data.StartedAt, interval); err != nil {
+			if err := h.DB.InsertHeatmapData(ctx, userID, activityID, activitySport, subTypePtr, data.StartedAt, interval); err != nil {
 				slog.Error("reprocess: insert heatmap data failed", "id", activityID, "error", err)
 			}
 			h.DB.InvalidateTerraIncognitaCache(ctx, userID)
@@ -837,7 +846,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	//     WithSystemModifierTagSyncSuspended so the per-row trigger does not rewrite
 	//     denormalized tag state for the row; resync repairs once at commit.
 	if doMetrics || doSportType {
-		skipSport := info.SportTypeIsManual || !doSportType
 		var metricsErr error
 		if skipSport {
 			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
@@ -849,13 +857,17 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 	}
 
+	// Stage 1, the surface gate and the .meta companion see the activity's
+	// final sport, not the parsed reference tuple.
+	finalData := reprocessFinalActivityData(data, info, !skipSport, activitySport, activitySubType)
+
 	// Rewrite .meta companion with updated data + user-editable fields.
 	activity, actErr := h.DB.GetActivity(ctx, activityID)
 	if actErr != nil {
 		slog.Error("reprocess: get activity for meta failed", "id", activityID, "error", actErr)
 	}
 	if h.ShadowFS != nil && activity != nil && activity.FileID != nil && *activity.FileID != "" {
-		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, data, activity)
+		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
 	}
 
 	// 7d. Geo Stage-2 data cleanup (summits, settlements, forests, water, lifts, track analysis, borders).
@@ -964,7 +976,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		}
 		forceDisableOSMSnap := h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		stage1RunsStream := geoViaStage1 && !forceDisableOSMSnap
-		enrichment.RunStage1(ctx, h.DB, userID, activityID, data, h.Stage2ReadyPublisher, false, !stage1RunsStream, gr, !geoViaStage1, h.Stage1Deps)
+		enrichment.RunStage1(ctx, h.DB, userID, activityID, finalData, h.Stage2ReadyPublisher, false, !stage1RunsStream, gr, !geoViaStage1, h.Stage1Deps)
 		if geoViaStage1 && forceDisableOSMSnap {
 			streamSettings := enrichment.AllStreamEnabled()
 			if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
@@ -1021,7 +1033,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 		// Surfaces enrichment — only for GPS, non-virtual, non-water activities.
 		// Gate logic is shared via enrichment.ShouldEnrichSurfacesData (enrichment/gates.go).
-		if doSurfaces && enrichment.ShouldEnrichSurfacesData(data) {
+		if doSurfaces && enrichment.ShouldEnrichSurfacesData(finalData) {
 			var surfStream []enrichment.EnrichmentStreamPoint
 			if gr != nil {
 				surfStream, _ = enrichment.GetEnrichmentStream(ctx, h.DB, activityID)
@@ -1132,7 +1144,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// 8d+8e. Shared stream load for Best Efforts and Running Form.
 	// Both blocks need stream points — load once to avoid a redundant DB round-trip.
 	if (doBestEfforts && h.BestEfforts != nil) || doRunningForm {
-		_ = h.recomputeBestEffortsAndRunningForm(ctx, activityID, data.SportType, doBestEfforts, doRunningForm)
+		_ = h.recomputeBestEffortsAndRunningForm(ctx, activityID, activitySport, doBestEfforts, doRunningForm)
 	}
 
 	// 8f. Speed smoothing — opt-in only (not part of "all").
@@ -1169,7 +1181,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		evt := event.ActivityUploadedEvent{
 			ActivityID: activityID,
 			UserID:     userID,
-			SportType:  data.SportType,
+			SportType:  activitySport,
 			HasGPS:     data.HasGPS,
 		}
 		if err := h.ActivityUploadedPublisher.PublishActivityUploaded(evt); err != nil {
@@ -1185,6 +1197,18 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	return nil
 }
 
+// parseFITForReprocess parses an original FIT file the way the import does: a
+// multi-session file whose sessions share one sport is imported as one merged
+// activity (ParseMultiSessionFIT), so its re-parse must merge the sessions too
+// instead of keeping only the first session's totals. Files the import splits
+// into several activities (multisport) keep the single-session parse.
+func parseFITForReprocess(raw []byte, filename string) (*model.ActivityData, error) {
+	if activities, err := fitimport.ParseMultiSessionFIT(raw, filename); err == nil && len(activities) == 1 {
+		return activities[0], nil
+	}
+	return fitimport.ParseFIT(bytes.NewReader(raw), filename)
+}
+
 func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *model.Activity) (string, string) {
 	if activity != nil && activity.SportType != "" {
 		subType := ""
@@ -1197,6 +1221,89 @@ func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *mode
 		return "", ""
 	}
 	return data.SportType, data.SubType
+}
+
+// sportCarriesNoInformation reports whether a parsed sport type is the
+// placeholder for a file without a usable activity type.
+func sportCarriesNoInformation(sportType string) bool {
+	switch sport.CanonicalSportTypeID(sportType) {
+	case "", sport.GenericSportType, sport.UnknownSportType:
+		return true
+	}
+	return false
+}
+
+// prepareReprocessSport reconciles the re-parsed sport with the stored sport
+// state and returns the sport tuple the activity carries after the reprocess.
+//
+// A file without a usable activity type (an importer may have applied a
+// platform sport after parsing, which the file does not record) carries no
+// sport information. The re-parse then keeps the stored system sport instead
+// of resetting it to unknown: the parsed reference tuple, or the stored tuple
+// when the reference holds no sport and the sport was not set by hand. The
+// stored electric, indoor, virtual and commute flags are kept along with it.
+// data's tuple is written to parsed_sport_type/parsed_sub_type, and to
+// sport_type/sub_type when rewritesSport is true. A file with a sport is used
+// as parsed. A manually set sport is never used as the system reference.
+//
+// The kept tuple also goes to parsed_sport_type on purpose. That column is the
+// reference a later sport edit is compared with (sport_type_is_manual = edited
+// tuple != reference), and the system sport of an imported activity is the
+// tuple after importer mapping (a platform sport included), not the raw file
+// sport. Writing the file's empty sport there instead would flag a later user
+// choice of the activity's own system sport as manual, which then blocks every
+// following sport reprocess. When the kept tuple is the stored reference, the
+// write is a no-op. When the reference held
+// no sport (lost by an earlier reprocess), the stored non-manual sport is the
+// only system sport left, whether the importer, a rule or a resolved conflict
+// set it, so it becomes the reference again.
+//
+// When recomputeMovingTime is true, moving time is recomputed with the
+// returned tuple (the parser used its own sport's threshold): from the
+// streams for GPX, bounded by the device timer for FIT and TCX.
+func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport, recomputeMovingTime bool) (string, string) {
+	if info != nil && sportCarriesNoInformation(data.SportType) {
+		sportType, subType := info.ParsedSportType, info.ParsedSubType
+		if sportCarriesNoInformation(sportType) && !info.SportTypeIsManual {
+			sportType, subType = info.SportType, info.SubType
+		}
+		if !sportCarriesNoInformation(sportType) {
+			data.SportType, data.SubType = sportType, subType
+			data.IsElectric = data.IsElectric || info.IsElectric
+			data.IsIndoor = data.IsIndoor || info.IsIndoor
+			data.IsVirtual = data.IsVirtual || info.IsVirtual
+			data.IsCommute = data.IsCommute || info.IsCommute
+		}
+	}
+
+	sportType, subType := data.SportType, data.SubType
+	if !rewritesSport && info != nil && info.SportType != "" {
+		sportType, subType = info.SportType, info.SubType
+	}
+
+	if recomputeMovingTime {
+		activityutil.RecomputeMovingTimeForSport(data, sportType, subType)
+	}
+	return sportType, subType
+}
+
+// reprocessFinalActivityData returns a copy of data that carries the sport
+// tuple and modifiers the activity has after the reprocess. data itself holds
+// the parsed reference tuple; consumers that derive output from the
+// activity's sport (Stage 1 labels and tags, the surface gate, the .meta
+// companion) need the final state, which differs from it when the sport is
+// manual or the sport_type scope was not requested. Without a sport rewrite
+// the stored modifiers stay in place, so they are the final ones.
+func reprocessFinalActivityData(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport bool, sportType, subType string) *model.ActivityData {
+	final := *data
+	final.SportType, final.SubType = sportType, subType
+	if !rewritesSport && info != nil {
+		final.IsElectric = info.IsElectric
+		final.IsIndoor = info.IsIndoor
+		final.IsVirtual = info.IsVirtual
+		final.IsCommute = info.IsCommute
+	}
+	return &final
 }
 
 func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.ActivityData {
