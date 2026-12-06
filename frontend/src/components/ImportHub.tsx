@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useNavigate, Link } from 'react-router-dom'
@@ -6,32 +6,31 @@ import { useQuery } from '@tanstack/react-query'
 import { apiUpload } from '@/api/client'
 import { getShadowFSSettings } from '@/api/settings'
 import { fetchImportQueueCount, type MediaUploadResult, type MediaUploadResultItem } from '@/api/importQueue'
+import {
+  classifyUploadError,
+  classifyUploadResponse,
+  summarizeBatch,
+  type UploadBatchEntry,
+  type UploadEntryState,
+} from '@/lib/activityUploadBatch'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-interface UploadResult {
-  status: 'created' | 'replaced' | 'enriched' | 'skipped'
-  activity_id?: string
-  fields_enriched?: number
-  warnings?: string[]
-}
-
-interface BatchResultEntry {
-  filename: string
-  status: UploadResult['status'] | 'error'
-  activity_id?: string
-  error?: string
-}
-
+// The activity endpoint takes one file per request and answers synchronously, so
+// the server queue only lists a file once its request has been accepted. The
+// batch below is therefore tracked client-side: the full file list is known
+// before the first request and every file keeps its own state until dismissed.
 type UploadState =
   | { type: 'idle' }
-  | { type: 'uploading'; filename: string }
+  // Media request in flight. `activityEntries` carries the outcomes of activity
+  // files from the same drop so they stay visible.
+  | { type: 'uploading'; filename: string; activityEntries?: UploadBatchEntry[] }
+  | { type: 'batch'; entries: UploadBatchEntry[] }
   | { type: 'success'; count: number }
-  | { type: 'batch_results'; results: BatchResultEntry[] }
-  | { type: 'media_success'; result: MediaUploadResult }
-  | { type: 'error'; message: string }
+  | { type: 'media_success'; result: MediaUploadResult; activityEntries?: UploadBatchEntry[] }
+  | { type: 'error'; message: string; activityEntries?: UploadBatchEntry[] }
 
 // ---------------------------------------------------------------------------
 // File type helpers
@@ -212,10 +211,10 @@ function KomootBadge() {
 // Upload helpers
 // ---------------------------------------------------------------------------
 
-async function uploadActivityFile(file: File): Promise<UploadResult> {
+async function uploadActivityFile(file: File): Promise<unknown> {
   const fd = new FormData()
   fd.append('file', file)
-  return apiUpload<UploadResult>('/activities/upload', fd)
+  return apiUpload<unknown>('/activities/upload', fd)
 }
 
 async function uploadMediaFiles(files: File[]): Promise<MediaUploadResult> {
@@ -383,81 +382,158 @@ function MediaSuccessPanel({
 }
 
 // ---------------------------------------------------------------------------
-// Batch activity results display
+// Batch activity upload display
 // ---------------------------------------------------------------------------
 
-function BatchResultsPanel({
-  results,
-  onReset,
-  onClose,
+function EntryStateIcon({ state }: { state: UploadEntryState }) {
+  switch (state) {
+    case 'waiting':
+      return (
+        <span
+          aria-hidden="true"
+          className="w-3.5 h-3.5 shrink-0 mt-0.5 rounded-full border-2 border-neutral-300 dark:border-neutral-600 box-border"
+        />
+      )
+    case 'processing':
+      return <SpinnerIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-accent-DEFAULT" />
+    case 'imported':
+      return <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-green-500" />
+    case 'duplicate':
+      return <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-neutral-400" />
+    case 'unsupported':
+      return (
+        <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-500 font-bold leading-none">
+          ✕
+        </span>
+      )
+    case 'failed':
+      return (
+        <span aria-hidden="true" className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500 font-bold leading-none">
+          ✕
+        </span>
+      )
+  }
+}
+
+function BatchEntryList({
+  entries,
+  onOpenActivity,
 }: {
-  results: BatchResultEntry[]
-  onReset: () => void
-  onClose: (path: string) => void
+  entries: UploadBatchEntry[]
+  onOpenActivity: (path: string) => void
 }) {
   const { t } = useTranslation()
-  return (
-    <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-3 space-y-2">
-      <div className="space-y-1.5">
-        {results.map((entry, i) => {
-          if (entry.status === 'created' || entry.status === 'replaced' || entry.status === 'enriched') {
-            return (
-              <div key={i} className="flex items-start gap-2 text-xs">
-                <CheckIcon className="w-3.5 h-3.5 shrink-0 mt-0.5 text-green-500" />
-                <span className="text-neutral-600 dark:text-neutral-300 truncate min-w-0">
-                  <span className="font-medium">{entry.filename}</span>
-                  {entry.activity_id && (
-                    <>
-                      {' → '}
-                      <button
-                        onClick={() => onClose(`/activities/${entry.activity_id}`)}
-                        className="cursor-pointer text-accent-DEFAULT hover:underline"
-                      >
-                        {t('importHub.openActivity')}
-                      </button>
-                    </>
-                  )}
-                </span>
-              </div>
-            )
-          }
+  const stateLabels: Record<UploadEntryState, string> = {
+    waiting: t('importHub.batch.state.waiting'),
+    processing: t('importHub.batch.state.processing'),
+    imported: t('importHub.batch.state.imported'),
+    duplicate: t('importHub.batch.state.duplicate'),
+    unsupported: t('importHub.unsupportedFormatShort'),
+    failed: t('importHub.batch.state.failed'),
+  }
 
-          if (entry.status === 'skipped') {
-            return (
-              <div key={i} className="flex items-start gap-2 text-xs">
-                <span className="w-3.5 h-3.5 shrink-0 mt-0.5 text-yellow-500 font-bold leading-none">⚡</span>
-                <span className="text-neutral-600 dark:text-neutral-300 truncate min-w-0">
-                  <span className="font-medium">{entry.filename}</span>
-                  {` – ${t('importHub.fusionCandidate')} → `}
+  return (
+    <ul className="space-y-1.5 max-h-52 overflow-y-auto">
+      {entries.map((entry, i) => (
+        <li key={i} className="flex items-start gap-2 text-xs">
+          <EntryStateIcon state={entry.state} />
+          <span className="min-w-0 flex-1 text-neutral-600 dark:text-neutral-300">
+            <span className="block font-medium truncate" title={entry.filename}>
+              {entry.filename}
+            </span>
+            <span className="block text-neutral-500 dark:text-neutral-400">
+              {stateLabels[entry.state]}
+              {entry.activityId && (
+                <>
+                  {' · '}
                   <button
-                    onClick={() => onClose('/workshop/fusion')}
+                    onClick={() => onOpenActivity(`/activities/${entry.activityId}`)}
                     className="cursor-pointer text-accent-DEFAULT hover:underline"
                   >
-                    {t('importHub.fusion')}
+                    {t('importHub.openActivity')}
                   </button>
-                </span>
-              </div>
-            )
-          }
-
-          // error
-          return (
-            <div key={i} className="flex items-start gap-2 text-xs">
-              <span className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500 font-bold leading-none">✕</span>
-              <span className="text-neutral-600 dark:text-neutral-300 min-w-0">
-                <span className="font-medium">{entry.filename}</span>
-                {entry.error && <span className="block text-red-600 dark:text-red-400 truncate">{entry.error}</span>}
+                </>
+              )}
+            </span>
+            {entry.error && (
+              <span className="block text-red-600 dark:text-red-400 break-words line-clamp-3" title={entry.error}>
+                {entry.error}
               </span>
-            </div>
-          )
-        })}
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
+  const { t } = useTranslation()
+  const summary = summarizeBatch(entries)
+  const progressText = t('importHub.batch.progress', { completed: summary.settled, count: summary.total })
+  const breakdown = [
+    summary.imported > 0 && t('importHub.batch.summary.imported', { count: summary.imported }),
+    summary.duplicate > 0 && t('importHub.batch.summary.duplicate', { count: summary.duplicate }),
+    summary.unsupported > 0 && t('importHub.batch.summary.unsupported', { count: summary.unsupported }),
+    summary.failed > 0 && t('importHub.batch.summary.failed', { count: summary.failed }),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const percent = summary.total > 0 ? Math.round((summary.settled / summary.total) * 100) : 0
+
+  return (
+    <div className="space-y-1.5">
+      {/* Polite live region: announces the counter while running and the outcome tally at the end. */}
+      <div role="status" aria-live="polite" className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+        <span className="block">
+          {summary.finished ? t('importHub.batch.finished', { count: summary.total }) : progressText}
+        </span>
+        {summary.finished && breakdown && (
+          <span className="block font-normal text-neutral-500 dark:text-neutral-400">{breakdown}</span>
+        )}
       </div>
-      <button
-        onClick={onReset}
-        className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+      <div
+        role="progressbar"
+        aria-label={t('importHub.batch.progressLabel')}
+        aria-valuemin={0}
+        aria-valuemax={summary.total}
+        aria-valuenow={summary.settled}
+        aria-valuetext={progressText}
+        className="h-1.5 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden"
       >
-        {t('importHub.uploadMore')}
-      </button>
+        <div
+          className="h-full rounded-full bg-accent-DEFAULT transition-all duration-300"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
+function BatchPanel({
+  entries,
+  onReset,
+  onOpenActivity,
+}: {
+  entries: UploadBatchEntry[]
+  /** Omitted when another panel below owns the dismiss action. */
+  onReset?: () => void
+  onOpenActivity: (path: string) => void
+}) {
+  const { t } = useTranslation()
+  const finished = summarizeBatch(entries).finished
+  return (
+    <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50 px-3 py-3 space-y-3">
+      <BatchProgress entries={entries} />
+      <BatchEntryList entries={entries} onOpenActivity={onOpenActivity} />
+      {finished && onReset && (
+        <button
+          onClick={onReset}
+          className="cursor-pointer text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-300 transition-colors"
+        >
+          {t('importHub.uploadMore')}
+        </button>
+      )}
     </div>
   )
 }
@@ -534,10 +610,12 @@ function DropZone({ onFiles, disabled }: DropZoneProps) {
 function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
+  // Guards against a second drop interleaving its updates with a running batch.
+  const runningRef = useRef(false)
 
   const handleFiles = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return
+      if (files.length === 0 || runningRef.current) return
 
       const activityFiles = files.filter(isActivityFile)
       const mediaFiles = files.filter(isMediaFile)
@@ -559,43 +637,54 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
         return
       }
 
-      const rejectedEntries: BatchResultEntry[] = unsupportedFiles.map(file => ({
-        filename: file.name,
-        status: 'error',
-        error: t('importHub.unsupportedFormatShort'),
-      }))
+      runningRef.current = true
+      try {
+        let activityEntries: UploadBatchEntry[] | undefined
 
-      if (activityFiles.length > 0) {
-        const batchResults: BatchResultEntry[] = []
-        for (const file of activityFiles) {
-          setUploadState({ type: 'uploading', filename: file.name })
-          try {
-            const result = await uploadActivityFile(file)
-            batchResults.push({ filename: file.name, status: result.status, activity_id: result.activity_id })
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err)
-            batchResults.push({ filename: file.name, status: 'error', error: msg })
+        if (activityFiles.length > 0) {
+          const rejectedEntries: UploadBatchEntry[] = unsupportedFiles.map(file => ({
+            filename: file.name,
+            state: 'unsupported',
+          }))
+          // With media files in the same drop, their request reports its own rejected items.
+          const trailingEntries = mediaFiles.length === 0 ? rejectedEntries : []
+          let entries: UploadBatchEntry[] = activityFiles.map(file => ({ filename: file.name, state: 'waiting' }))
+          const publish = () => setUploadState({ type: 'batch', entries: [...entries, ...trailingEntries] })
+          const settle = (index: number, patch: Partial<UploadBatchEntry>) => {
+            entries = entries.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+            publish()
           }
-        }
-        batchResults.push(...rejectedEntries)
-        if (mediaFiles.length === 0) {
-          if (activityFiles.length === 1 && rejectedEntries.length === 0 && batchResults[0].status !== 'error') {
-            const entry = batchResults[0]
-            const count = entry.status !== 'skipped' ? 1 : 0
-            setUploadState({ type: 'success', count })
-            setTimeout(() => setUploadState({ type: 'idle' }), 4000)
-          } else {
-            setUploadState({ type: 'batch_results', results: batchResults })
-          }
-          return
-        }
-      }
 
-      if (mediaFiles.length > 0) {
+          publish()
+          for (const [index, file] of activityFiles.entries()) {
+            settle(index, { state: 'processing' })
+            try {
+              settle(index, classifyUploadResponse(await uploadActivityFile(file)))
+            } catch (err) {
+              settle(index, classifyUploadError(err))
+            }
+          }
+
+          if (mediaFiles.length === 0) {
+            const only = entries[0]
+            if (
+              entries.length === 1 &&
+              rejectedEntries.length === 0 &&
+              (only.state === 'imported' || only.state === 'duplicate')
+            ) {
+              setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0 })
+              setTimeout(() => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)), 4000)
+            }
+            return
+          }
+          activityEntries = entries
+        }
+
         setUploadState({
           type: 'uploading',
           filename:
             mediaFiles.length === 1 ? mediaFiles[0].name : t('importHub.fileCount', { count: mediaFiles.length }),
+          activityEntries,
         })
         try {
           const result = await uploadMediaFiles(mediaFiles)
@@ -607,18 +696,109 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
           setUploadState({
             type: 'media_success',
             result: rejectedMediaItems.length > 0 ? { results: [...result.results, ...rejectedMediaItems] } : result,
+            activityEntries,
           })
           refetchQueueCount()
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err)
-          setUploadState({ type: 'error', message: msg })
+          setUploadState({ type: 'error', message: msg, activityEntries })
         }
+      } finally {
+        runningRef.current = false
       }
     },
     [refetchQueueCount, t],
   )
 
   return { uploadState, setUploadState, handleFiles }
+}
+
+// ---------------------------------------------------------------------------
+// Upload state rendering (shared by ImportUploadPanel and ImportHub)
+// ---------------------------------------------------------------------------
+
+function UploadStateView({
+  uploadState,
+  setUploadState,
+  onFiles,
+  onNavigate,
+  onGoToQueue,
+}: {
+  uploadState: UploadState
+  setUploadState: Dispatch<SetStateAction<UploadState>>
+  onFiles: (files: File[]) => void
+  onNavigate: (path: string) => void
+  onGoToQueue: () => void
+}) {
+  const { t } = useTranslation()
+  const reset = () => setUploadState({ type: 'idle' })
+
+  switch (uploadState.type) {
+    case 'idle':
+      return <DropZone onFiles={onFiles} disabled={false} />
+
+    case 'batch':
+      return <BatchPanel entries={uploadState.entries} onReset={reset} onOpenActivity={onNavigate} />
+
+    case 'uploading':
+      return (
+        <div className="space-y-2">
+          {uploadState.activityEntries && (
+            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
+          )}
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300"
+          >
+            <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
+            <span className="truncate">{uploadState.filename}</span>
+          </div>
+        </div>
+      )
+
+    case 'success':
+      return (
+        <div className="flex items-center gap-2 rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-3 py-3 text-sm">
+          <CheckIcon className="w-4 h-4 shrink-0 text-green-600 dark:text-green-400" />
+          <span className="text-green-700 dark:text-green-300 font-medium">
+            {uploadState.count === 0
+              ? t('importHub.activityAlreadyExists')
+              : t('importHub.activitiesImported', { count: uploadState.count })}
+          </span>
+          <button
+            onClick={reset}
+            className="cursor-pointer ml-auto text-xs text-green-600 dark:text-green-400 hover:underline shrink-0"
+          >
+            {t('importHub.more')}
+          </button>
+        </div>
+      )
+
+    case 'media_success':
+      return (
+        <div className="space-y-2">
+          {uploadState.activityEntries && (
+            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
+          )}
+          <MediaSuccessPanel result={uploadState.result} onReset={reset} onGoToQueue={onGoToQueue} />
+        </div>
+      )
+
+    case 'error':
+      return (
+        <div className="space-y-2">
+          {uploadState.activityEntries && (
+            <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
+          )}
+          <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
+            <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
+            <button onClick={reset} className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline">
+              {t('importHub.retry')}
+            </button>
+          </div>
+        </div>
+      )
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -631,8 +811,6 @@ interface ImportUploadPanelProps {
 }
 
 export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanelProps) {
-  const { t } = useTranslation()
-
   const { refetch: refetchQueueCount } = useQuery({
     queryKey: ['import-queue-count'],
     queryFn: fetchImportQueueCount,
@@ -644,59 +822,13 @@ export function ImportUploadPanel({ onGoToQueue, onNavigate }: ImportUploadPanel
 
   return (
     <div className="space-y-2">
-      {uploadState.type === 'idle' && <DropZone onFiles={handleFiles} disabled={false} />}
-
-      {uploadState.type === 'uploading' && (
-        <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
-          <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
-          <span className="truncate">{uploadState.filename}</span>
-        </div>
-      )}
-
-      {uploadState.type === 'success' && (
-        <div className="flex items-center gap-2 rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-3 py-3 text-sm">
-          <CheckIcon className="w-4 h-4 shrink-0 text-green-600 dark:text-green-400" />
-          <span className="text-green-700 dark:text-green-300 font-medium">
-            {uploadState.count === 0
-              ? t('importHub.activityAlreadyExists')
-              : t('importHub.activitiesImported', { count: uploadState.count })}
-          </span>
-          <button
-            onClick={() => setUploadState({ type: 'idle' })}
-            className="cursor-pointer ml-auto text-xs text-green-600 dark:text-green-400 hover:underline shrink-0"
-          >
-            {t('importHub.more')}
-          </button>
-        </div>
-      )}
-
-      {uploadState.type === 'batch_results' && (
-        <BatchResultsPanel
-          results={uploadState.results}
-          onReset={() => setUploadState({ type: 'idle' })}
-          onClose={onNavigate}
-        />
-      )}
-
-      {uploadState.type === 'media_success' && (
-        <MediaSuccessPanel
-          result={uploadState.result}
-          onReset={() => setUploadState({ type: 'idle' })}
-          onGoToQueue={onGoToQueue}
-        />
-      )}
-
-      {uploadState.type === 'error' && (
-        <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
-          <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
-          <button
-            onClick={() => setUploadState({ type: 'idle' })}
-            className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline"
-          >
-            {t('importHub.retry')}
-          </button>
-        </div>
-      )}
+      <UploadStateView
+        uploadState={uploadState}
+        setUploadState={setUploadState}
+        onFiles={handleFiles}
+        onNavigate={onNavigate}
+        onGoToQueue={onGoToQueue}
+      />
     </div>
   )
 }
@@ -839,59 +971,13 @@ export default function ImportHub() {
                 {t('importHub.uploadFile')}
               </div>
 
-              {uploadState.type === 'idle' && <DropZone onFiles={handleFiles} disabled={false} />}
-
-              {uploadState.type === 'uploading' && (
-                <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
-                  <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
-                  <span className="truncate">{uploadState.filename}</span>
-                </div>
-              )}
-
-              {uploadState.type === 'success' && (
-                <div className="flex items-center gap-2 rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-3 py-3 text-sm">
-                  <CheckIcon className="w-4 h-4 shrink-0 text-green-600 dark:text-green-400" />
-                  <span className="text-green-700 dark:text-green-300 font-medium">
-                    {uploadState.count === 0
-                      ? t('importHub.activityAlreadyExists')
-                      : t('importHub.activitiesImported', { count: uploadState.count })}
-                  </span>
-                  <button
-                    onClick={() => setUploadState({ type: 'idle' })}
-                    className="cursor-pointer ml-auto text-xs text-green-600 dark:text-green-400 hover:underline shrink-0"
-                  >
-                    {t('importHub.more')}
-                  </button>
-                </div>
-              )}
-
-              {uploadState.type === 'batch_results' && (
-                <BatchResultsPanel
-                  results={uploadState.results}
-                  onReset={() => setUploadState({ type: 'idle' })}
-                  onClose={handleNavigateAndClose}
-                />
-              )}
-
-              {uploadState.type === 'media_success' && (
-                <MediaSuccessPanel
-                  result={uploadState.result}
-                  onReset={() => setUploadState({ type: 'idle' })}
-                  onGoToQueue={handleGoToQueue}
-                />
-              )}
-
-              {uploadState.type === 'error' && (
-                <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-3 text-sm space-y-1.5">
-                  <p className="text-red-700 dark:text-red-300 font-medium line-clamp-2">{uploadState.message}</p>
-                  <button
-                    onClick={() => setUploadState({ type: 'idle' })}
-                    className="cursor-pointer text-xs text-red-600 dark:text-red-400 hover:underline"
-                  >
-                    {t('importHub.retry')}
-                  </button>
-                </div>
-              )}
+              <UploadStateView
+                uploadState={uploadState}
+                setUploadState={setUploadState}
+                onFiles={handleFiles}
+                onNavigate={handleNavigateAndClose}
+                onGoToQueue={handleGoToQueue}
+              />
             </div>
 
             {/* Divider */}

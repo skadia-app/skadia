@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@/api/client'
 import '@/i18n/i18n'
 import ImportHub, { getImportHubAcceptAttr, ImportUploadPanel, isIOSPlatform } from './ImportHub'
 
@@ -69,9 +70,10 @@ function renderUploadPanel() {
 describe('ImportHub', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.apiUpload.mockReset()
     mocks.fetchImportQueueCount.mockResolvedValue(0)
     mocks.getShadowFSSettings.mockResolvedValue({ hotfolder_enabled: false })
-    mocks.apiUpload.mockResolvedValue({ status: 'created', activity_id: 'act-1' })
+    mocks.apiUpload.mockResolvedValue({ activity: { id: 'act-1' } })
   })
 
   it('navigates importer shortcuts to the central imports page', async () => {
@@ -150,5 +152,141 @@ describe('ImportHub', () => {
     expect(await screen.findByText('ride.fit.gz')).toBeInTheDocument()
     expect(await screen.findByText('archive.zip')).toBeInTheDocument()
     expect(await screen.findByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
+  })
+
+  describe('multi-file activity batches', () => {
+    function problem(status: number, detail: string): ApiError {
+      const body = { type: 'about:blank', title: 'Error', status, detail }
+      return new ApiError(status, JSON.stringify(body), body)
+    }
+
+    function deferred<T>() {
+      let resolve!: (value: T) => void
+      let reject!: (reason: unknown) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    function dropFiles(container: HTMLElement, names: string[]) {
+      const input = container.querySelector('input[type="file"]') as HTMLInputElement
+      const files = names.map(name => new File(['x'], name, { type: 'application/octet-stream' }))
+      fireEvent.change(input, { target: { files } })
+    }
+
+    it('shows completed/total counts and every file state while the batch is running', async () => {
+      const first = deferred<unknown>()
+      const second = deferred<unknown>()
+      const third = deferred<unknown>()
+      mocks.apiUpload
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+        .mockReturnValueOnce(third.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.gpx', 'c.tcx'])
+
+      expect(await screen.findByText('0 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      const bar = screen.getByRole('progressbar', { name: 'Upload-Fortschritt' })
+      expect(bar).toHaveAttribute('aria-valuenow', '0')
+      expect(bar).toHaveAttribute('aria-valuemax', '3')
+      expect(screen.getByText('a.fit')).toBeInTheDocument()
+      expect(screen.getByText('b.gpx')).toBeInTheDocument()
+      expect(screen.getByText('c.tcx')).toBeInTheDocument()
+      expect(screen.getAllByText('Wartet')).toHaveLength(2)
+      expect(screen.getAllByText('Wird verarbeitet…')).toHaveLength(1)
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('1 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+      expect(screen.getByText(/^Importiert/)).toBeInTheDocument()
+      await waitFor(() => expect(mocks.apiUpload).toHaveBeenCalledTimes(2))
+
+      second.resolve({ status: 'duplicate', activity_id: 'act-b' })
+      expect(await screen.findByText('2 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      await waitFor(() => expect(mocks.apiUpload).toHaveBeenCalledTimes(3))
+
+      third.resolve({ activity: { id: 'act-c' } })
+      expect(await screen.findByText('3 Dateien verarbeitet')).toBeInTheDocument()
+    })
+
+    it('maps each API outcome to its own state and keeps the end-of-batch summary until dismissed', async () => {
+      mocks.apiUpload
+        .mockResolvedValueOnce({ activity: { id: 'act-1' } })
+        .mockResolvedValueOnce({ status: 'duplicate', activity_id: 'act-2' })
+        .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: unknown format'))
+        .mockRejectedValueOnce(problem(422, 'failed to parse FIT file: bad header'))
+        .mockResolvedValueOnce({ status: 'enriched', activity_id: 'act-5' })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit', 'again.fit', 'weird.xml', 'broken.fit', 'update.gpx'])
+
+      expect(await screen.findByText('5 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('2 importiert · 1 Duplikat · 1 nicht unterstützt · 1 fehlgeschlagen')).toBeInTheDocument()
+      expect(screen.getAllByText(/^Importiert/)).toHaveLength(2)
+      expect(screen.getByText(/^Duplikat/)).toBeInTheDocument()
+      expect(screen.getByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
+      expect(screen.getByText('Fehlgeschlagen')).toBeInTheDocument()
+      expect(screen.getByText('failed to parse FIT file: bad header')).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Aktivität öffnen' })).toHaveLength(3)
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '5')
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Weitere hochladen' }))
+      expect(screen.queryByText('ride.fit')).not.toBeInTheDocument()
+      expect(container.querySelector('input[type="file"]')).not.toBeNull()
+    })
+
+    it('counts a failed request as processed and continues with the remaining files', async () => {
+      mocks.apiUpload
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce({ activity: { id: 'act-2' } })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['one.fit', 'two.fit'])
+
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('1 importiert · 1 fehlgeschlagen')).toBeInTheDocument()
+      expect(screen.getByText('Failed to fetch')).toBeInTheDocument()
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(2)
+    })
+
+    it('lists files rejected before upload as already processed', async () => {
+      const gate = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(gate.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit', 'notes.zip'])
+
+      expect(await screen.findByText('1 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('notes.zip')).toBeInTheDocument()
+      expect(screen.getByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
+
+      gate.resolve({ activity: { id: 'act-1' } })
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(screen.getByText('1 importiert · 1 nicht unterstützt')).toBeInTheDocument()
+    })
+
+    it('keeps the compact confirmation for a single imported file', async () => {
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit'])
+
+      expect(await screen.findByText('1 Aktivität importiert')).toBeInTheDocument()
+    })
+
+    it('keeps activity outcomes visible next to the media result of the same drop', async () => {
+      mocks.apiUpload
+        .mockResolvedValueOnce({ activity: { id: 'act-1' } })
+        .mockResolvedValueOnce({ results: [{ filename: 'photo.jpg', status: 'queued' }] })
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['ride.fit', 'photo.jpg'])
+
+      expect(await screen.findByText('photo.jpg')).toBeInTheDocument()
+      expect(screen.getByText('ride.fit')).toBeInTheDocument()
+      expect(screen.getByText('1 Datei verarbeitet')).toBeInTheDocument()
+    })
   })
 })
