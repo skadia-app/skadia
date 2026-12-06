@@ -62,12 +62,22 @@ func TestParseGPX_UntypedTrackExcludesStandstillFromMovingTime(t *testing.T) {
 // mid-Atlantic (no real place): movingSecs at 3 m/s northwards, then stillSecs
 // standing still with 2-4 m of position noise around the stop.
 func buildJitterTestGPX(movingSecs, stillSecs int) string {
+	return buildTypedJitterTestGPX("", movingSecs, stillSecs)
+}
+
+// buildTypedJitterTestGPX is buildJitterTestGPX with trkType written as
+// <type> when non-empty.
+func buildTypedJitterTestGPX(trkType string, movingSecs, stillSecs int) string {
 	const mPerDeg = 111_320.0
 	start := time.Date(2021, 5, 2, 8, 0, 0, 0, time.UTC)
 
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
-	sb.WriteString(`<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>`)
+	sb.WriteString(`<gpx version="1.1" creator="synthetic" xmlns="http://www.topografix.com/GPX/1/1"><trk>`)
+	if trkType != "" {
+		fmt.Fprintf(&sb, "<type>%s</type>", trkType)
+	}
+	sb.WriteString("<trkseg>")
 	for i := 0; i <= movingSecs+stillSecs; i++ {
 		north := float64(min(i, movingSecs)) * 3.0
 		var dn, de float64
@@ -111,5 +121,23 @@ func TestParseGPX_StationaryJitterTrackHasNoMovingTime(t *testing.T) {
 	}
 	if data.MovingTimeS > 30 {
 		t.Fatalf("MovingTimeS = %d, want about 0", data.MovingTimeS)
+	}
+}
+
+// A track typed generic carries no more information than an untyped one:
+// standstill position noise must not count as moving time either.
+func TestParseGPX_GenericTrackStandstillJitterIsNotMovingTime(t *testing.T) {
+	data, err := ParseGPX(strings.NewReader(buildTypedJitterTestGPX("generic", 600, 600)), "generic.gpx")
+	if err != nil {
+		t.Fatalf("ParseGPX: %v", err)
+	}
+	if data.SportType != "generic" {
+		t.Fatalf("SportType = %q, want generic", data.SportType)
+	}
+	if data.ElapsedTimeS != 1200 {
+		t.Fatalf("ElapsedTimeS = %d, want 1200", data.ElapsedTimeS)
+	}
+	if data.MovingTimeS < 590 || data.MovingTimeS > 610 {
+		t.Fatalf("MovingTimeS = %d, want about 600", data.MovingTimeS)
 	}
 }

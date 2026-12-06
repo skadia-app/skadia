@@ -4366,7 +4366,7 @@ sports:
     es: "Entrenamiento"
   segment_group: generic
   typically_has_gps: false
-  moving_threshold: 0
+  moving_threshold: 0.2
   is_indoor: false
   traits:
     environments: [generic]
