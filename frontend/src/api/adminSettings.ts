@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/auth'
+import type { SupportedLanguage } from '@/i18n/languages'
 
 export interface SettingField {
   value: string
@@ -18,12 +19,16 @@ export type SettingsResponse = Record<string, Record<string, SettingField>> & {
 
 export interface EmailTemplate {
   key: string
+  /** Language this template is sent in. */
+  locale: SupportedLanguage
   subject: string
   html: string
   text: string
   enabled: boolean
   source: 'default' | 'db'
   updated_at?: string
+  /** Languages that have a customized version of this template. */
+  override_locales: SupportedLanguage[]
 }
 
 export interface RenderedEmailTemplate {
@@ -75,8 +80,12 @@ export async function reloadSettings(): Promise<void> {
   }
 }
 
-export async function getEmailTemplates(): Promise<EmailTemplate[]> {
-  const res = await apiFetch('/api/v1/admin/email/templates')
+function emailTemplatePath(key: string, locale: SupportedLanguage, suffix = ''): string {
+  return `/api/v1/admin/email/templates/${encodeURIComponent(key)}${suffix}?locale=${locale}`
+}
+
+export async function getEmailTemplates(locale: SupportedLanguage): Promise<EmailTemplate[]> {
+  const res = await apiFetch(`/api/v1/admin/email/templates?locale=${locale}`)
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to fetch email templates')
@@ -85,8 +94,12 @@ export async function getEmailTemplates(): Promise<EmailTemplate[]> {
   return data.templates
 }
 
-export async function saveEmailTemplate(key: string, template: EmailTemplateDraft): Promise<void> {
-  const res = await apiFetch(`/api/v1/admin/email/templates/${key}`, {
+export async function saveEmailTemplate(
+  key: string,
+  locale: SupportedLanguage,
+  template: EmailTemplateDraft,
+): Promise<void> {
+  const res = await apiFetch(emailTemplatePath(key, locale), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(template),
@@ -97,8 +110,12 @@ export async function saveEmailTemplate(key: string, template: EmailTemplateDraf
   }
 }
 
-export async function previewEmailTemplate(key: string, draft?: EmailTemplateDraft): Promise<RenderedEmailTemplate> {
-  const res = await apiFetch(`/api/v1/admin/email/templates/${key}/preview`, {
+export async function previewEmailTemplate(
+  key: string,
+  locale: SupportedLanguage,
+  draft?: EmailTemplateDraft,
+): Promise<RenderedEmailTemplate> {
+  const res = await apiFetch(emailTemplatePath(key, locale, '/preview'), {
     method: 'POST',
     headers: draft ? { 'Content-Type': 'application/json' } : undefined,
     body: draft ? JSON.stringify(draft) : undefined,
@@ -110,16 +127,18 @@ export async function previewEmailTemplate(key: string, draft?: EmailTemplateDra
   return res.json() as Promise<RenderedEmailTemplate>
 }
 
-export async function sendEmailTemplateTest(key: string): Promise<void> {
-  const res = await apiFetch(`/api/v1/admin/email/templates/${key}/test`, { method: 'POST' })
+/** Sends the effective template for `locale` to the requesting admin. */
+export async function sendEmailTemplateTest(key: string, locale: SupportedLanguage): Promise<void> {
+  const res = await apiFetch(emailTemplatePath(key, locale, '/test'), { method: 'POST' })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to send test email')
   }
 }
 
-export async function resetEmailTemplate(key: string): Promise<void> {
-  const res = await apiFetch(`/api/v1/admin/email/templates/${key}`, { method: 'DELETE' })
+/** Removes the customized version for `locale` only; other languages keep theirs. */
+export async function resetEmailTemplate(key: string, locale: SupportedLanguage): Promise<void> {
+  const res = await apiFetch(emailTemplatePath(key, locale), { method: 'DELETE' })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(data.error ?? 'Failed to reset email template')
