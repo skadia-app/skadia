@@ -98,6 +98,7 @@ type Config struct {
 
 	// Routing
 	BRouterURL       string // e.g. http://brouter:17777
+	MartinURL        string // e.g. http://martin:3000
 	RoutingGraphPath string // path to binary graph file
 
 	// Data directories — all with /data/ defaults, overridable via env vars
@@ -218,6 +219,7 @@ func Load() (*Config, error) {
 		MLLLMBrokerToken: getSecret("ML_LLM_BROKER_TOKEN", ""),
 
 		BRouterURL:       os.Getenv("BROUTER_URL"),
+		MartinURL:        getEnvDefault("MARTIN_URL", "http://martin:3000"),
 		RoutingGraphPath: getEnvDefault("ROUTING_GRAPH_PATH", "/data/routing/graph.bin"),
 
 		OSMDataDir:         getEnvDefault("OSM_DATA_DIR", "/data/osm"),
