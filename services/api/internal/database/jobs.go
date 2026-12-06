@@ -142,6 +142,20 @@ func (db *DB) UpdateBackgroundJobMetadata(ctx context.Context, jobID string, met
 	return err
 }
 
+// UpdateRunningBackgroundJobMetadata updates metadata only while the job is
+// still in 'running' state. Returns (false, nil) if the job was already
+// transitioned to 'failed' or 'completed' (e.g. by a peer restart).
+func (db *DB) UpdateRunningBackgroundJobMetadata(ctx context.Context, jobID string, metadata []byte) (bool, error) {
+	tag, err := db.Pool.Exec(ctx,
+		`UPDATE background_jobs SET metadata = $1, updated_at = NOW() WHERE id = $2 AND status = 'running'`,
+		metadata, jobID,
+	)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // CompleteJobOptions controls notification emission when completing a background job.
 type CompleteJobOptions struct {
 	SuppressSuccessNotification bool
@@ -154,6 +168,75 @@ type CompleteJobOptions struct {
 // notifications are not emitted. It also creates a best-effort notification.
 func (db *DB) CompleteBackgroundJob(ctx context.Context, jobID string, failed bool, errorText string) error {
 	return db.CompleteBackgroundJobWithOptions(ctx, jobID, failed, errorText, CompleteJobOptions{})
+}
+
+// GetBackgroundJobByType loads a single background job by ID, scoped to
+// (userID, jobType). Returns (nil, nil) when no matching job exists.
+func (db *DB) GetBackgroundJobByType(ctx context.Context, userID, jobType, jobID string) (*BackgroundJob, error) {
+	var j BackgroundJob
+	err := db.Pool.QueryRow(ctx, `
+		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
+		       progress_current, progress_total, started_at, finished_at, error,
+		       COALESCE(metadata, '{}'::jsonb)
+		FROM background_jobs
+		WHERE id = $1 AND user_id = $2 AND job_type = $3
+	`, jobID, userID, jobType).Scan(
+		&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
+		&j.Status, &j.Phase, &j.ProgressCurrent, &j.ProgressTotal,
+		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	applyBackgroundJobI18nMetadata(&j)
+	return &j, nil
+}
+
+// GetLatestBackgroundJobByType returns the most recently started background job
+// for (userID, jobType), or (nil, nil) when none exists.
+func (db *DB) GetLatestBackgroundJobByType(ctx context.Context, userID, jobType string) (*BackgroundJob, error) {
+	var j BackgroundJob
+	err := db.Pool.QueryRow(ctx, `
+		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
+		       progress_current, progress_total, started_at, finished_at, error,
+		       COALESCE(metadata, '{}'::jsonb)
+		FROM background_jobs
+		WHERE user_id = $1 AND job_type = $2
+		ORDER BY started_at DESC, id DESC
+		LIMIT 1
+	`, userID, jobType).Scan(
+		&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
+		&j.Status, &j.Phase, &j.ProgressCurrent, &j.ProgressTotal,
+		&j.StartedAt, &j.FinishedAt, &j.Error, &j.Metadata,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	applyBackgroundJobI18nMetadata(&j)
+	return &j, nil
+}
+
+// GetRunningBackgroundJobID returns the ID of the currently running job for
+// (userID, jobType), or ("", nil) when no job is running.
+func (db *DB) GetRunningBackgroundJobID(ctx context.Context, userID, jobType string) (string, error) {
+	var id string
+	err := db.Pool.QueryRow(ctx, `
+		SELECT id
+		FROM background_jobs
+		WHERE user_id = $1 AND job_type = $2 AND status = 'running'
+		ORDER BY started_at DESC
+		LIMIT 1
+	`, userID, jobType).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 // CompleteBackgroundJobWithOptions transitions a running or pending job to

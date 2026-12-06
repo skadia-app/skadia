@@ -307,6 +307,12 @@ func mountAPIRoutes(
 				// Best efforts batch operations
 				r.Post("/best-efforts/recalc-all", h.RecalcAllUsersBestEfforts)
 
+				// Stream timestamp deduplication maintenance
+				r.Post("/streams/dedup/dry-run", h.AdminStreamDedupDryRun)
+				r.Post("/streams/dedup/apply", h.AdminStreamDedupApply)
+				r.Get("/streams/dedup/latest", h.GetAdminStreamDedupLatest)
+				r.Get("/streams/dedup/{jobID}", h.GetAdminStreamDedupJob)
+
 				// System diagnostics
 				r.Get("/system-status", h.GetAdminSystemStatus)
 				r.Get("/system-status/export", h.GetAdminSystemStatusExport)
