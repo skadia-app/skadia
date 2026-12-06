@@ -1,19 +1,35 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useEffectEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Activity } from '@/api/types'
+import type { Activity } from '@/api/types'
 import { apiFetch } from '@/lib/auth'
-import { resolveSportConflict, type ResolveSportConflictPayload } from '@/api/sportConflict'
+import { throwOnApiResponse } from '@/api/client'
+import { isInvalidSportTupleError, resolveSportConflict, type ResolveSportConflictPayload } from '@/api/sportConflict'
 import { useToast } from '@/lib/toast'
-import { CATEGORIES, SPORT_DEFS, normalizeSportTuple, sportDetailLabel } from '@/lib/sportTaxonomy'
-import { modifierLabel } from '@/lib/sportModifiers'
+import { CATEGORIES, SPORT_DEFS, getSportDef, normalizeSportTuple, sportDetailLabel } from '@/lib/sportTaxonomy'
+import {
+  isSelectableSportConflictSource,
+  sportConflictSourcePayload,
+  sportConflictSources,
+  sportConflictTupleLabel,
+  type SportConflictSide,
+} from '@/lib/sportConflict'
 import { ModalShell } from '@/components/ui/ModalShell'
 import { localizeString, supportedLanguageFrom } from '@/i18n/localizedString'
 
+/** Fields the dialog reads; a bare id with `sport_conflict_pending` makes it load the rest. */
+export type SportConflictModalActivity = Pick<Activity, 'id'> &
+  Partial<Pick<Activity, 'sport_type' | 'sub_type' | 'sport_conflict' | 'sport_conflict_pending'>>
+
 interface SportConflictModalProps {
-  activity: Activity
+  activity: SportConflictModalActivity
   open: boolean
   onClose: () => void
   onResolved: () => void
+  /**
+   * Source whose sport family the picker starts on, used when a caller routes
+   * a non-selectable source tuple here.
+   */
+  initialFocusSide?: SportConflictSide
 }
 
 type Selection = {
@@ -28,30 +44,51 @@ type SportPickerEntry = {
   label: string
   displayLabel: string
   category: string
+  categoryKey: string
 }
 
-export default function SportConflictModal({ activity, open, onClose, onResolved }: SportConflictModalProps) {
+export default function SportConflictModal({
+  activity,
+  open,
+  onClose,
+  onResolved,
+  initialFocusSide,
+}: SportConflictModalProps) {
   const { t, i18n } = useTranslation()
   const language = supportedLanguageFrom(i18n.language)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [selection, setSelection] = useState<Selection | null>(null)
+  // Source whose non-selectable tuple narrowed the picker to its sport family.
+  const [focusSide, setFocusSide] = useState<SportConflictSide | null>(initialFocusSide ?? null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const sportListRef = useRef<HTMLDivElement>(null)
   const { addToast } = useToast()
 
   // If opened from ActivitiesPage (list), sport_conflict meta may be null
   // (ListActivities doesn't JOIN import_queue). Fetch full activity if needed.
-  const [fullActivity, setFullActivity] = useState<Activity | null>(null)
+  const [fullActivity, setFullActivity] = useState<SportConflictModalActivity | null>(null)
   const effectiveActivity = fullActivity ?? activity
+
+  // Without conflict data the dialog cannot offer a valid choice, so a failed
+  // load closes it; the conflict stays pending.
+  const onLoadFailed = useEffectEvent(() => {
+    addToast({ type: 'error', title: t('activityOperations.sportConflict.toasts.loadFailed'), duration: 0 })
+    onClose()
+  })
 
   useEffect(() => {
     const abortCtrl = new AbortController()
     if (open && !activity.sport_conflict && activity.sport_conflict_pending) {
-      apiFetch(`/api/v1/activities/${activity.id}`, { signal: abortCtrl.signal })
-        .then(r => r.json())
+      throwOnApiResponse<SportConflictModalActivity>(
+        apiFetch(`/api/v1/activities/${activity.id}`, { signal: abortCtrl.signal }),
+      )
         .then(a => {
           if (!abortCtrl.signal.aborted) setFullActivity(a)
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!abortCtrl.signal.aborted) onLoadFailed()
+        })
     }
     if (!open) {
       setFullActivity(null)
@@ -61,10 +98,14 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
     return () => abortCtrl.abort()
   }, [open, activity.id, activity.sport_conflict, activity.sport_conflict_pending])
 
-  const conflict = effectiveActivity.sport_conflict
-  const hasConflictMeta = conflict && conflict.file_sport && conflict.platform_sport
+  useEffect(() => {
+    if (!open) setFocusSide(initialFocusSide ?? null)
+  }, [open, initialFocusSide])
 
-  const bothGeneric = hasConflictMeta && conflict.file_sport === 'generic' && conflict.platform_sport === 'generic'
+  const conflict = effectiveActivity.sport_conflict
+  const sources = sportConflictSources(conflict)
+
+  const bothGeneric = sources && sources.file.sportType === 'generic' && sources.platform.sportType === 'generic'
 
   const allSports = useMemo(() => {
     // Deduplicate top-level entries that share label+category (e.g. strength vs strength_training).
@@ -79,7 +120,14 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
         if (!seenTopLevel.has(topKey)) {
           seenTopLevel.add(topKey)
           const label = localizeString(sd.labels, language)
-          entries.push({ sportType: sd.sportType, subType: '', label, displayLabel: label, category })
+          entries.push({
+            sportType: sd.sportType,
+            subType: '',
+            label,
+            displayLabel: label,
+            category,
+            categoryKey: sd.categoryKey,
+          })
         }
       }
       for (const st of sd.subTypes) {
@@ -92,6 +140,7 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
             label: subTypeLabel,
             displayLabel: `${parentLabel} › ${subTypeLabel}`,
             category,
+            categoryKey: sd.categoryKey,
           })
         }
       }
@@ -99,8 +148,22 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
     })
   }, [language])
 
+  const focusTuple = focusSide && sources ? sources[focusSide] : null
+
+  // Selectable entries of the focused source's sport type, else of its
+  // category; null when neither has a selectable entry.
+  const focusEntries = useMemo(() => {
+    if (!focusTuple) return null
+    const normalized = normalizeSportTuple(focusTuple.sportType, focusTuple.subType)
+    const sameSport = allSports.filter(s => s.sportType === normalized.sportType)
+    if (sameSport.length > 0) return sameSport
+    const categoryKey = getSportDef(normalized.sportType)?.categoryKey
+    const sameCategory = categoryKey ? allSports.filter(s => s.categoryKey === categoryKey) : []
+    return sameCategory.length > 0 ? sameCategory : null
+  }, [allSports, focusTuple])
+
   const filtered = useMemo(() => {
-    if (!search) return allSports
+    if (!search) return focusEntries ?? allSports
     const q = search.toLowerCase()
     return allSports.filter(
       s =>
@@ -109,7 +172,15 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
         s.sportType.includes(q) ||
         s.subType.includes(q),
     )
-  }, [allSports, search])
+  }, [allSports, focusEntries, search])
+
+  const focusPicker = (side: SportConflictSide) => {
+    setSelection(null)
+    setSearch('')
+    setFocusSide(side)
+    if (sportListRef.current) sportListRef.current.scrollTop = 0
+    searchInputRef.current?.focus()
+  }
 
   const payloadForSport = (sportType: string, subType = ''): ResolveSportConflictPayload => {
     const tuple = normalizeSportTuple(sportType, subType)
@@ -120,34 +191,19 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
       is_indoor: tuple.modifiers.isIndoor,
     }
   }
-  const platformPayload = (): ResolveSportConflictPayload => ({
-    sport_type: conflict!.platform_sport,
-    sub_type: conflict!.platform_sub_type || undefined,
-    is_electric: conflict!.platform_is_electric,
-    is_indoor: conflict!.platform_is_indoor,
-    is_virtual: conflict!.platform_is_virtual,
-  })
-  const filePayload = (): ResolveSportConflictPayload => ({
-    sport_type: conflict!.file_sport,
-    sub_type: conflict!.file_sub_type || undefined,
-    is_electric: conflict!.file_is_electric,
-    is_indoor: conflict!.file_is_indoor,
-    is_virtual: conflict!.file_is_virtual,
-  })
-
-  const conflictLabel = (
-    sportType: string,
-    subType?: string,
-    isElectric?: boolean,
-    isIndoor?: boolean,
-    isVirtual?: boolean,
-  ) => {
-    const modifiers = [
-      isElectric ? modifierLabel('is_electric', language) : '',
-      isIndoor ? modifierLabel('is_indoor', language) : '',
-      isVirtual ? modifierLabel('is_virtual', language) : '',
-    ].filter(Boolean)
-    return [sportDetailLabel(sportType, subType || null, language), ...modifiers].join(' · ')
+  const selectSource = (side: SportConflictSide) => {
+    if (!sources) return
+    const tuple = sources[side]
+    if (!isSelectableSportConflictSource(tuple)) {
+      focusPicker(side)
+      return
+    }
+    setFocusSide(null)
+    setSelection({
+      key: side,
+      payload: sportConflictSourcePayload(tuple),
+      label: sportConflictTupleLabel(tuple, language),
+    })
   }
 
   const handleConfirm = async () => {
@@ -163,8 +219,23 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
       })
       onResolved()
       onClose()
-    } catch {
-      addToast({ type: 'error', title: t('activityOperations.sportConflict.toasts.resolveFailed'), duration: 0 })
+    } catch (err) {
+      if (isInvalidSportTupleError(err)) {
+        // The conflict stays pending; send the user back to the picker.
+        addToast({
+          type: 'error',
+          title: t('activityOperations.sportConflict.toasts.invalidSport'),
+          message: t('activityOperations.sportConflict.toasts.invalidSportHint'),
+          duration: 0,
+        })
+        if (selection.key === 'platform' || selection.key === 'file') {
+          focusPicker(selection.key)
+        } else {
+          setSelection(null)
+        }
+      } else {
+        addToast({ type: 'error', title: t('activityOperations.sportConflict.toasts.resolveFailed'), duration: 0 })
+      }
     } finally {
       setLoading(false)
     }
@@ -223,97 +294,51 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
         </div>
 
         {/* Conflict info cards */}
-        {hasConflictMeta && !bothGeneric && (
+        {sources && !bothGeneric && (
           <div className="grid grid-cols-2 gap-3">
-            <div className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                {sourceLabel(conflict.platform_source)}
+            {(['platform', 'file'] as const).map(side => (
+              <div key={side} className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+                  {sourceLabel((side === 'platform' ? conflict?.platform_source : conflict?.file_source) ?? '')}
+                </div>
+                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                  {sportConflictTupleLabel(sources[side], language)}
+                </div>
               </div>
-              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {conflictLabel(
-                  conflict.platform_sport,
-                  conflict.platform_sub_type,
-                  conflict.platform_is_electric,
-                  conflict.platform_is_indoor,
-                  conflict.platform_is_virtual,
-                )}
-              </div>
-            </div>
-            <div className="bg-neutral-100 dark:bg-neutral-800 rounded-lg p-3 text-center">
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1">
-                {sourceLabel(conflict.file_source)}
-              </div>
-              <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {conflictLabel(
-                  conflict.file_sport,
-                  conflict.file_sub_type,
-                  conflict.file_is_electric,
-                  conflict.file_is_indoor,
-                  conflict.file_is_virtual,
-                )}
-              </div>
-            </div>
+            ))}
           </div>
         )}
 
-        {/* Quick select buttons */}
-        {hasConflictMeta && !bothGeneric && (
+        {/* Quick select buttons. A non-selectable source tuple (e.g. a broad
+            fallback without subtype) cannot be applied as is, so its button
+            narrows the picker to that sport family instead. */}
+        {sources && !bothGeneric && (
           <div className="flex gap-2">
-            <button
-              disabled={loading}
-              onClick={() =>
-                setSelection({
-                  key: 'platform',
-                  payload: platformPayload(),
-                  label: conflictLabel(
-                    conflict.platform_sport,
-                    conflict.platform_sub_type,
-                    conflict.platform_is_electric,
-                    conflict.platform_is_indoor,
-                    conflict.platform_is_virtual,
-                  ),
-                })
-              }
-              className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass('platform')}`}
-            >
-              {conflictLabel(
-                conflict.platform_sport,
-                conflict.platform_sub_type,
-                conflict.platform_is_electric,
-                conflict.platform_is_indoor,
-                conflict.platform_is_virtual,
-              )}
-            </button>
-            <button
-              disabled={loading}
-              onClick={() =>
-                setSelection({
-                  key: 'file',
-                  payload: filePayload(),
-                  label: conflictLabel(
-                    conflict.file_sport,
-                    conflict.file_sub_type,
-                    conflict.file_is_electric,
-                    conflict.file_is_indoor,
-                    conflict.file_is_virtual,
-                  ),
-                })
-              }
-              className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass('file')}`}
-            >
-              {conflictLabel(
-                conflict.file_sport,
-                conflict.file_sub_type,
-                conflict.file_is_electric,
-                conflict.file_is_indoor,
-                conflict.file_is_virtual,
-              )}
-            </button>
+            {(['platform', 'file'] as const).map(side => {
+              const selectable = isSelectableSportConflictSource(sources[side])
+              return (
+                <button
+                  key={side}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => selectSource(side)}
+                  className={`flex-1 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${selectionButtonClass(side)}`}
+                >
+                  <span className="block">{sportConflictTupleLabel(sources[side], language)}</span>
+                  {!selectable && (
+                    <span className="block text-xs opacity-80">
+                      {t('activityOperations.sportConflict.chooseSpecificSport')}
+                    </span>
+                  )}
+                </button>
+              )
+            })}
           </div>
         )}
 
         {/* Search */}
         <input
+          ref={searchInputRef}
           type="text"
           placeholder={t('activityOperations.sportConflict.searchPlaceholder')}
           value={search}
@@ -321,8 +346,31 @@ export default function SportConflictModal({ activity, open, onClose, onResolved
           className="w-full px-3 py-2 rounded-lg bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-600 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-neutral-400 dark:focus:border-neutral-500"
         />
 
+        {focusTuple && !search && (
+          <div className="flex items-start justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-400">
+            <p>
+              {t('activityOperations.sportConflict.nonSelectableHint', {
+                sport: sportConflictTupleLabel(focusTuple, language),
+              })}
+            </p>
+            {focusEntries && (
+              <button
+                type="button"
+                onClick={() => setFocusSide(null)}
+                className="shrink-0 cursor-pointer text-accent-DEFAULT hover:underline"
+              >
+                {t('activityOperations.sportConflict.showAllSports')}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Sport list */}
-        <div className="space-y-0.5 max-h-48 overflow-y-auto">
+        <div
+          ref={sportListRef}
+          data-testid="sport-conflict-sport-list"
+          className="space-y-0.5 max-h-48 overflow-y-auto"
+        >
           {filtered.map(s => {
             const key = `sport:${s.sportType}:${s.subType}`
             return (

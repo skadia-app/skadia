@@ -7737,12 +7737,18 @@
       "description": "Se detectaron deportes diferentes. Elige qué deporte se debe aplicar.",
       "currentPrefix": "Configurado actualmente:",
       "searchPlaceholder": "Buscar deporte...",
+      "chooseSpecificSport": "Elige un deporte concreto",
+      "nonSelectableHint": "{{sport}} no se puede aplicar tal cual. Elige un deporte concreto de la lista.",
+      "showAllSports": "Mostrar todos los deportes",
       "keepImported": "Mantener deporte importado",
       "apply": "Aplicar",
       "toasts": {
         "updated": "Tipo de deporte actualizado",
         "resolved": "Conflicto de deporte resuelto",
-        "resolveFailed": "No se pudo resolver"
+        "resolveFailed": "No se pudo resolver",
+        "loadFailed": "No se pudo cargar el conflicto de deporte",
+        "invalidSport": "Este deporte no se puede aplicar",
+        "invalidSportHint": "El conflicto sigue abierto. Elige un deporte concreto de la lista y vuelve a aplicarlo."
       },
       "sources": {
         "fit": "Archivo FIT",
