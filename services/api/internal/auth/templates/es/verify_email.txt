@@ -1,0 +1,13 @@
+{{.AppName}} — Confirma tu dirección de correo electrónico
+
+Hola, {{.Username}}:
+
+Gracias por registrarte en {{.AppName}}. Confirma tu dirección de correo
+electrónico mediante el siguiente enlace:
+
+{{.ActionURL}}
+
+Si no te has registrado en {{.AppName}}, puedes ignorar este correo.
+
+---
+{{.AppName}} — {{.AppURL}}

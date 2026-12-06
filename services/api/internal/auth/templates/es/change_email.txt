@@ -1,0 +1,16 @@
+{{.AppName}} — Cambiar tu dirección de correo electrónico
+
+Hola, {{.Username}}:
+
+Has solicitado cambiar tu dirección de correo electrónico en {{.AppName}}.
+Confirma la nueva dirección mediante el siguiente enlace:
+
+{{.ActionURL}}
+
+Este enlace es válido durante 24 horas y solo se puede usar una vez.
+
+Si no has solicitado cambiar tu dirección de correo electrónico, puedes
+ignorar este correo. Tu dirección actual no cambiará.
+
+---
+{{.AppName}} — {{.AppURL}}

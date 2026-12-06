@@ -1,0 +1,15 @@
+{{.AppName}} — Nuova registrazione in attesa di approvazione
+
+Ciao,
+
+Un nuovo utente si è registrato su {{.AppName}} e attende la tua approvazione:
+
+  Nome utente: {{.Username}}
+  E-mail:      {{.Email}}
+
+Apri la gestione utenti:
+
+{{.AdminURL}}
+
+---
+{{.AppName}} — {{.AppURL}}

@@ -7,7 +7,7 @@ um dein Passwort festzulegen und dein Konto zu aktivieren:
 
 {{.ActionURL}}
 
-Dieser Link ist 24 Stunden gueltig und kann nur einmal verwendet werden.
+Dieser Link ist 24 Stunden gültig und kann nur einmal verwendet werden.
 
 ---
 {{.AppName}} — {{.AppURL}}

@@ -1,0 +1,13 @@
+{{.AppName}} — Invito
+
+Ciao {{.Username}},
+
+Hai ricevuto un invito a {{.AppName}}. Usa il seguente link
+per impostare la tua password e attivare il tuo account:
+
+{{.ActionURL}}
+
+Questo link è valido per 24 ore e può essere usato una sola volta.
+
+---
+{{.AppName}} — {{.AppURL}}

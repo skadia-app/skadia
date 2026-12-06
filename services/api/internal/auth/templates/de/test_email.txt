@@ -1,0 +1,10 @@
+{{.AppName}} — SMTP-Test
+
+Hallo {{.Username}},
+
+diese Test-E-Mail bestätigt, dass die SMTP-Konfiguration von {{.AppName}}
+korrekt funktioniert. E-Mail-Benachrichtigungen (Verifizierung,
+Passwort-Reset, Einladungen) sind einsatzbereit.
+
+---
+{{.AppName}} — {{.AppURL}}

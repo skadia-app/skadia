@@ -38,7 +38,7 @@ func (w *EmailWorker) ProcessOnce(ctx context.Context) error {
 		return err
 	}
 	for _, job := range jobs {
-		if err := w.mailer.sendTemplate(job.Recipient, job.TemplateKey, job.Payload); err != nil {
+		if err := w.mailer.sendTemplate(job.Recipient, job.TemplateKey, job.Locale, job.Payload); err != nil {
 			retryAt := time.Now().Add(emailRetryBackoff(job.Attempts))
 			if markErr := w.mailer.outbox.MarkFailed(ctx, job.ID, err, retryAt); markErr != nil {
 				return markErr

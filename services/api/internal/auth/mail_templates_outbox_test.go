@@ -36,7 +36,7 @@ func TestEmailTemplateStoreFallsBackToEmbeddedDefault(t *testing.T) {
 	cleanupMailTables(t, db)
 	store := NewEmailTemplateStore(db)
 
-	template, err := store.GetEffective(context.Background(), EmailTemplatePasswordReset)
+	template, err := store.GetEffective(context.Background(), EmailTemplatePasswordReset, DefaultEmailLocale)
 	if err != nil {
 		t.Fatalf("GetEffective: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestEmailTemplateStoreFallsBackToEmbeddedDefault(t *testing.T) {
 		t.Fatalf("expected default template source, got %q", template.Source)
 	}
 
-	rendered, err := store.Render(context.Background(), EmailTemplatePasswordReset, map[string]string{
+	rendered, err := store.Render(context.Background(), EmailTemplatePasswordReset, DefaultEmailLocale, map[string]string{
 		"AppName":   "Skadia",
 		"AppURL":    "https://fit.example.test",
 		"Username":  "ada",
@@ -69,7 +69,7 @@ func TestEmailTemplateStoreRejectsUnknownVariables(t *testing.T) {
 	cleanupMailTables(t, db)
 	store := NewEmailTemplateStore(db)
 
-	err := store.SaveOverride(context.Background(), EmailTemplatePasswordReset, EmailTemplateOverride{
+	err := store.SaveOverride(context.Background(), EmailTemplatePasswordReset, DefaultEmailLocale, EmailTemplateOverride{
 		Subject: "{{.Unknown}}",
 		HTML:    "<p>{{.Username}}</p>",
 		Text:    "{{.Username}}",
@@ -85,7 +85,7 @@ func TestEmailTemplateStoreRejectsDisablingMandatoryTemplates(t *testing.T) {
 	cleanupMailTables(t, db)
 	store := NewEmailTemplateStore(db)
 
-	err := store.SaveOverride(context.Background(), EmailTemplatePasswordReset, EmailTemplateOverride{
+	err := store.SaveOverride(context.Background(), EmailTemplatePasswordReset, DefaultEmailLocale, EmailTemplateOverride{
 		Subject: "[{{.AppName}}] reset",
 		HTML:    "<p>{{.ActionURL}}</p>",
 		Text:    "{{.ActionURL}}",
@@ -204,7 +204,7 @@ func TestAdminApprovalNotificationStoresPendingUserID(t *testing.T) {
 	})
 	mailer := NewMailerWithDB(db, st, testOutboxEncryptionKey)
 
-	mailer.SendAdminApprovalNeeded(pendingUserID, "admin@example.test", "pending-user", "pending-user@example.test")
+	mailer.SendAdminApprovalNeeded(pendingUserID, "admin@example.test", DefaultEmailLocale, "pending-user", "pending-user@example.test")
 
 	var storedUserID string
 	if err := db.Pool.QueryRow(ctx,

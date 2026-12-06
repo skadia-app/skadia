@@ -1,0 +1,10 @@
+{{.AppName}} — Prueba de SMTP
+
+Hola, {{.Username}}:
+
+Este correo de prueba confirma que la configuración SMTP de {{.AppName}}
+funciona correctamente. Las notificaciones por correo (verificación,
+restablecimiento de contraseña, invitaciones) están listas para usarse.
+
+---
+{{.AppName}} — {{.AppURL}}

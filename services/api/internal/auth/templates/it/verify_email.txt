@@ -1,0 +1,13 @@
+{{.AppName}} — Conferma il tuo indirizzo e-mail
+
+Ciao {{.Username}},
+
+Grazie per la registrazione su {{.AppName}}. Conferma il tuo indirizzo
+e-mail tramite il seguente link:
+
+{{.ActionURL}}
+
+Se non hai effettuato la registrazione su {{.AppName}}, puoi ignorare questa e-mail.
+
+---
+{{.AppName}} — {{.AppURL}}

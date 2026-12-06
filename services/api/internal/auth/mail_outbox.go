@@ -14,10 +14,13 @@ type EmailJob struct {
 	ID          string
 	UserID      string
 	TemplateKey EmailTemplateKey
-	Recipient   string
-	Payload     map[string]string
-	ExpiresAt   time.Time
-	Attempts    int
+	// Locale is the language the job is rendered in. Empty resolves to
+	// DefaultEmailLocale on enqueue.
+	Locale    EmailLocale
+	Recipient string
+	Payload   map[string]string
+	ExpiresAt time.Time
+	Attempts  int
 }
 
 type EmailOutboxStore struct {
@@ -62,10 +65,10 @@ func (s *EmailOutboxStore) Enqueue(ctx context.Context, job EmailJob) (string, e
 		expiresAt = job.ExpiresAt
 	}
 	if err := s.db.Pool.QueryRow(ctx,
-		`INSERT INTO email_outbox (user_id, template_key, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at)
-		 VALUES ($1, $2, '', '{}'::jsonb, $3, $4, COALESCE($5, now() + interval '24 hours'))
+		`INSERT INTO email_outbox (user_id, template_key, locale, recipient, payload, recipient_ciphertext, payload_ciphertext, expires_at)
+		 VALUES ($1, $2, $6, '', '{}'::jsonb, $3, $4, COALESCE($5, now() + interval '24 hours'))
 		 RETURNING id`,
-		userID, string(job.TemplateKey), recipientCiphertext, payloadCiphertext, expiresAt,
+		userID, string(job.TemplateKey), recipientCiphertext, payloadCiphertext, expiresAt, string(ResolveEmailLocale(string(job.Locale))),
 	).Scan(&id); err != nil {
 		return "", fmt.Errorf("enqueue email: %w", err)
 	}
@@ -95,7 +98,7 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 		        updated_at = now()
 		   FROM picked
 		  WHERE o.id = picked.id
-				  RETURNING o.id, COALESCE(o.user_id::text, ''), o.template_key, o.recipient_ciphertext, o.payload_ciphertext, o.attempt_count`,
+				  RETURNING o.id, COALESCE(o.user_id::text, ''), o.template_key, o.locale, o.recipient_ciphertext, o.payload_ciphertext, o.attempt_count`,
 		workerID, limit, now,
 	)
 	if err != nil {
@@ -108,7 +111,7 @@ func (s *EmailOutboxStore) Claim(ctx context.Context, workerID string, limit int
 		var job EmailJob
 		var recipientCiphertext string
 		var payloadCiphertext string
-		if err := rows.Scan(&job.ID, &job.UserID, &job.TemplateKey, &recipientCiphertext, &payloadCiphertext, &job.Attempts); err != nil {
+		if err := rows.Scan(&job.ID, &job.UserID, &job.TemplateKey, &job.Locale, &recipientCiphertext, &payloadCiphertext, &job.Attempts); err != nil {
 			return nil, fmt.Errorf("scan claimed email job: %w", err)
 		}
 		recipient, err := crypto.Decrypt(recipientCiphertext, s.encryptionKey)

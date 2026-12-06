@@ -205,3 +205,228 @@ func assertAuthAuditEvent(t *testing.T, pool *pgxpool.Pool, adminID, eventType, 
 		t.Fatalf("auth audit event %s/%s count=%d, want 1", eventType, templateKey, count)
 	}
 }
+
+func insertEmailTemplateAdmin(t *testing.T, pool *pgxpool.Pool, locale string) string {
+	t.Helper()
+	adminID := uuid.NewString()
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO users (id, username, email, email_verified, registration_source, is_admin, locale)
+		 VALUES ($1, $2, $3, true, 'test', true, $4)`,
+		adminID, "admin-"+adminID, "admin-"+adminID+"@example.test", locale,
+	); err != nil {
+		t.Fatalf("insert admin: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, adminID) })
+	return adminID
+}
+
+func localizedEmailTemplateSettings() *settings.SettingsStore {
+	return settings.NewStoreForTest(map[string]string{
+		"app.name":  "Skadia",
+		"app.url":   "https://fit.example.test",
+		"smtp.host": "smtp.example.test",
+		"smtp.port": "587",
+		"smtp.from": "noreply@example.test",
+		"smtp.tls":  "starttls",
+	})
+}
+
+func TestAdminEmailTemplatesPerLocale(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	defer pool.Close()
+	db := &database.DB{Pool: pool}
+	adminID := insertEmailTemplateAdmin(t, pool, "en")
+	const key = "change_email"
+	cleanup := func() { _, _ = pool.Exec(context.Background(), `DELETE FROM email_templates WHERE key = $1`, key) }
+	cleanup()
+	t.Cleanup(cleanup)
+	st := localizedEmailTemplateSettings()
+	h := &Handler{DB: db, Settings: st, Mailer: auth.NewMailerWithDB(db, st)}
+	base := "/api/v1/admin/email/templates/" + key
+
+	req, rr := emailTemplateTestRequest(http.MethodPut, base+"?locale=fr", key,
+		`{"subject":"FR {{.Username}}","html":"<p>{{.ActionURL}}</p>","text":"{{.ActionURL}}","enabled":true}`, adminID)
+	h.AdminPutEmailTemplate(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("put fr status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	get := func(query string) auth.EmailTemplate {
+		t.Helper()
+		req, rr := emailTemplateTestRequest(http.MethodGet, base+query, key, "", adminID)
+		h.AdminGetEmailTemplate(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("get %s status=%d body=%s", query, rr.Code, rr.Body.String())
+		}
+		var tpl auth.EmailTemplate
+		if err := json.Unmarshal(rr.Body.Bytes(), &tpl); err != nil {
+			t.Fatalf("decode get: %v", err)
+		}
+		return tpl
+	}
+	if tpl := get("?locale=fr"); tpl.Source != "db" || tpl.Subject != "FR {{.Username}}" || tpl.Locale != "fr" {
+		t.Fatalf("fr template = %+v, want the French override", tpl)
+	}
+	// Other languages keep their built-in default.
+	if tpl := get("?locale=it"); tpl.Source != "default" || tpl.Locale != "it" {
+		t.Fatalf("it template = %+v, want the Italian default", tpl)
+	}
+	// Without ?locale= the endpoint addresses German, the language of overrides
+	// that predate localization.
+	legacy := get("")
+	if legacy.Source != "default" || legacy.Locale != "de" {
+		t.Fatalf("legacy template = %+v, want the German default", legacy)
+	}
+	if len(legacy.OverrideLocales) != 1 || legacy.OverrideLocales[0] != "fr" {
+		t.Fatalf("override_locales = %v, want [fr]", legacy.OverrideLocales)
+	}
+
+	req, rr = emailTemplateTestRequest(http.MethodGet, "/api/v1/admin/email/templates?locale=es", "", "", adminID)
+	h.AdminListEmailTemplates(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var list struct {
+		Templates []auth.EmailTemplate `json:"templates"`
+		Locales   []string             `json:"locales"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if strings.Join(list.Locales, ",") != "de,en,fr,it,es" {
+		t.Fatalf("list locales = %v", list.Locales)
+	}
+	var found bool
+	for _, tpl := range list.Templates {
+		if tpl.Locale != "es" {
+			t.Fatalf("list item %s locale = %q, want es", tpl.Key, tpl.Locale)
+		}
+		if tpl.OverrideLocales == nil {
+			t.Fatalf("list item %s has no override_locales", tpl.Key)
+		}
+		if tpl.Key == key {
+			found = true
+			if tpl.Source != "default" || len(tpl.OverrideLocales) != 1 || tpl.OverrideLocales[0] != "fr" {
+				t.Fatalf("list item %s = %+v, want the Spanish default with a French override", key, tpl)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("list does not contain %s", key)
+	}
+
+	req, rr = emailTemplateTestRequest(http.MethodPost, base+"/preview?locale=fr", key,
+		`{"payload":{"AppName":"Skadia","AppURL":"https://fit.example.test","Username":"ada","ActionURL":"https://fit.example.test/x"}}`, adminID)
+	h.AdminPreviewEmailTemplate(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"subject":"FR ada"`) {
+		t.Fatalf("preview fr status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	for _, invalid := range []string{"pt", "xx"} {
+		req, rr = emailTemplateTestRequest(http.MethodGet, base+"?locale="+invalid, key, "", adminID)
+		h.AdminGetEmailTemplate(rr, req)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "unsupported_locale") {
+			t.Fatalf("get ?locale=%s status=%d body=%s, want 400 unsupported_locale", invalid, rr.Code, rr.Body.String())
+		}
+	}
+
+	// Resetting German leaves the French override in place.
+	req, rr = emailTemplateTestRequest(http.MethodDelete, base+"?locale=de", key, "", adminID)
+	h.AdminResetEmailTemplate(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("reset de status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if tpl := get("?locale=fr"); tpl.Source != "db" {
+		t.Fatalf("fr override was removed by resetting de")
+	}
+	req, rr = emailTemplateTestRequest(http.MethodDelete, base+"?locale=fr", key, "", adminID)
+	h.AdminResetEmailTemplate(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("reset fr status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if tpl := get("?locale=fr"); tpl.Source != "default" || len(tpl.OverrideLocales) != 0 {
+		t.Fatalf("after reset fr template = %+v, want default without overrides", tpl)
+	}
+	var auditLocale string
+	if err := pool.QueryRow(ctx,
+		`SELECT details->>'locale' FROM auth_audit_log
+		  WHERE user_id = $1 AND event_type = 'admin_email_template_update'`, adminID,
+	).Scan(&auditLocale); err != nil {
+		t.Fatalf("read audit locale: %v", err)
+	}
+	if auditLocale != "fr" {
+		t.Fatalf("audit locale = %q, want fr", auditLocale)
+	}
+}
+
+func TestAdminTemplateTestEmailLocale(t *testing.T) {
+	pool := testdb.Open(t)
+	defer pool.Close()
+	db := &database.DB{Pool: pool}
+	st := localizedEmailTemplateSettings()
+	mailer := auth.NewMailerWithDB(db, st)
+	var subject string
+	mailer.SetDeliverRawForTest(func(to, s, templateName, htmlBody, textBody string) error {
+		subject = s
+		return nil
+	})
+	h := &Handler{DB: db, Settings: st, Mailer: mailer}
+	const key = "verify_email"
+	_, _ = pool.Exec(context.Background(), `DELETE FROM email_templates WHERE key = $1`, key)
+
+	cases := []struct {
+		adminLocale string
+		query       string
+		want        string
+	}{
+		// Without ?locale= the admin's own language is used.
+		{"it", "", "[Skadia] Verifica il tuo indirizzo e-mail"},
+		// An explicit language wins over the admin's language.
+		{"it", "?locale=es", "[Skadia] Verifica tu dirección de correo electrónico"},
+	}
+	for _, tc := range cases {
+		adminID := insertEmailTemplateAdmin(t, pool, tc.adminLocale)
+		subject = ""
+		req, rr := emailTemplateTestRequest(http.MethodPost, "/api/v1/admin/email/templates/"+key+"/test"+tc.query, key, "", adminID)
+		h.AdminTestEmailTemplate(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("test %q status=%d body=%s", tc.query, rr.Code, rr.Body.String())
+		}
+		if subject != tc.want {
+			t.Fatalf("test %q subject = %q, want %q", tc.query, subject, tc.want)
+		}
+	}
+
+	adminID := insertEmailTemplateAdmin(t, pool, "de")
+	req, rr := emailTemplateTestRequest(http.MethodPost, "/api/v1/admin/email/templates/"+key+"/test?locale=pt", key, "", adminID)
+	h.AdminTestEmailTemplate(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("test ?locale=pt status=%d body=%s, want 400", rr.Code, rr.Body.String())
+	}
+}
+
+func TestAdminSMTPTestEmailUsesAdminLocale(t *testing.T) {
+	pool := testdb.Open(t)
+	defer pool.Close()
+	db := &database.DB{Pool: pool}
+	st := localizedEmailTemplateSettings()
+	mailer := auth.NewMailerWithDB(db, st)
+	var subject string
+	mailer.SetDeliverRawForTest(func(to, s, templateName, htmlBody, textBody string) error {
+		subject = s
+		return nil
+	})
+	h := &Handler{DB: db, Settings: st, Mailer: mailer}
+	_, _ = pool.Exec(context.Background(), `DELETE FROM email_templates WHERE key = 'test_email'`)
+	adminID := insertEmailTemplateAdmin(t, pool, "es")
+
+	req, rr := emailTemplateTestRequest(http.MethodPost, "/api/v1/admin/settings/test-email", "", "", adminID)
+	h.AdminTestEmail(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("test email status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if subject != "[Skadia] Prueba de SMTP" {
+		t.Fatalf("subject = %q, want the Spanish test subject", subject)
+	}
+}

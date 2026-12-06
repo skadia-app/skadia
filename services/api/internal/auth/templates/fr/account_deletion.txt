@@ -1,0 +1,16 @@
+{{.AppName}} — Suppression du compte confirmée
+
+Bonjour {{.Username}},
+
+Ton compte {{.AppName}} sera définitivement supprimé dans 30 jours.
+Toutes tes activités, données de santé et paramètres seront effacés.
+
+Si tu veux annuler la suppression, clique sur le lien suivant :
+
+{{.ActionURL}}
+
+Si tu ne veux pas annuler la suppression, tu n’as rien à faire.
+Ton compte sera supprimé automatiquement à la fin du délai de 30 jours.
+
+---
+{{.AppName}} — {{.AppURL}}

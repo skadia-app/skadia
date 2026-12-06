@@ -349,7 +349,7 @@ func (h *Handler) AdminResetPassword(w http.ResponseWriter, r *http.Request) {
 		if _, err := h.DB.RevokeAllUserAPIKeys(r.Context(), targetID, adminID); err != nil {
 			slog.Warn("admin reset-password (email): revoke api keys failed", "error", err, "user_id", targetID)
 		}
-		go h.Mailer.SendResetEmail(targetID, *targetUser.Email, targetUser.Username, token)
+		go h.Mailer.SendResetEmail(targetID, *targetUser.Email, ResolveEmailLocale(targetUser.Locale), targetUser.Username, token)
 		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_reset_password", ip, r.UserAgent(),
 			map[string]string{"target_user_id": targetID, "method": "email"})
 		slog.Info("admin reset password (email)", "target_user_id", targetID, "admin_id", adminID)
@@ -603,25 +603,30 @@ func (h *Handler) AdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 // Must be called in a goroutine — uses shutdownCtx so the query is cancelled on shutdown.
 func (h *Handler) notifyAdminsNewRegistration(user *model.User) {
 	rows, err := h.DB.Pool.Query(h.shutdownCtx,
-		`SELECT email FROM users WHERE is_admin = true AND is_active = true AND email IS NOT NULL AND deleted_at IS NULL`)
+		`SELECT email, COALESCE(locale, '') FROM users WHERE is_admin = true AND is_active = true AND email IS NOT NULL AND deleted_at IS NULL`)
 	if err != nil {
 		slog.Warn("notifyAdminsNewRegistration: query admins failed", "error", err)
 		return
 	}
 	defer rows.Close()
 
-	var admins []string
+	type adminRecipient struct {
+		email  string
+		locale EmailLocale
+	}
+	var admins []adminRecipient
 	for rows.Next() {
-		var email string
-		if err := rows.Scan(&email); err == nil {
-			admins = append(admins, email)
+		var email, locale string
+		if err := rows.Scan(&email, &locale); err == nil {
+			// Each admin receives the notification in their own language.
+			admins = append(admins, adminRecipient{email: email, locale: ResolveEmailLocale(locale)})
 		}
 	}
 
 	if user.Email == nil {
 		return
 	}
-	for _, email := range admins {
-		h.Mailer.SendAdminApprovalNeeded(user.ID, email, user.Username, *user.Email)
+	for _, admin := range admins {
+		h.Mailer.SendAdminApprovalNeeded(user.ID, admin.email, admin.locale, user.Username, *user.Email)
 	}
 }
