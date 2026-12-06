@@ -44,6 +44,10 @@ type ValueCheckSiblingKey struct {
 	StartedAt         time.Time
 	EndedAt           time.Time // zero when unset
 	RecordingDeviceID string    // empty when unset
+	// AltitudeIsDEM marks the sibling's stored altitude as rewritten from
+	// the elevation model (its elevation_source mirror). It changes the
+	// sibling's motion options and with them its GPS distance.
+	AltitudeIsDEM bool
 }
 
 // ValueCheckKey holds every input of the plausibility check except the
@@ -85,6 +89,7 @@ type canonSibling struct {
 	StartedAt  string `json:"started_at"`
 	EndedAt    string `json:"ended_at"`
 	DeviceID   string `json:"device_id"`
+	DEM        bool   `json:"altitude_is_dem"`
 }
 
 type canonKey struct {
@@ -174,6 +179,7 @@ func (k ValueCheckKey) Hash() string {
 			StartedAt:  canonTime(s.StartedAt),
 			EndedAt:    canonTime(s.EndedAt),
 			DeviceID:   s.RecordingDeviceID,
+			DEM:        s.AltitudeIsDEM,
 		}
 	}
 	// Strings, bools, ints and slices of them cannot fail to marshal.
@@ -396,7 +402,8 @@ func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID stri
 // recording group, at most valueCheckMaxSiblings, in id order.
 func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string) ([]ValueCheckSiblingKey, error) {
 	rows, err := q.Query(ctx, `
-		SELECT a.id::text, a.streams_rev, a.started_at, a.ended_at, a.recording_device_id::text
+		SELECT a.id::text, a.streams_rev, a.started_at, a.ended_at, a.recording_device_id::text,
+		       COALESCE(a.elevation_source = 'dem', false)
 		FROM recording_group_members m1
 		JOIN recording_group_members m2 ON m2.group_id = m1.group_id AND m2.activity_id <> m1.activity_id
 		JOIN activities a ON a.id = m2.activity_id
@@ -412,7 +419,7 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		var s ValueCheckSiblingKey
 		var ended *time.Time
 		var dev *string
-		if err := rows.Scan(&s.ActivityID, &s.StreamsRev, &s.StartedAt, &ended, &dev); err != nil {
+		if err := rows.Scan(&s.ActivityID, &s.StreamsRev, &s.StartedAt, &ended, &dev, &s.AltitudeIsDEM); err != nil {
 			return nil, fmt.Errorf("value check siblings scan: %w", err)
 		}
 		if ended != nil {
@@ -442,12 +449,6 @@ func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSib
 		if len(points) == 0 {
 			continue
 		}
-		// Until the sibling's own elevation decision is read here, the
-		// stored mirror says whether its altitude came from the DEM.
-		var elevSrc *string
-		if err := q.QueryRow(ctx, `SELECT elevation_source FROM activities WHERE id = $1`, sk.ActivityID).Scan(&elevSrc); err != nil {
-			return nil, fmt.Errorf("value check sibling %s: %w", sk.ActivityID, err)
-		}
 		paused, lifts, edited, err := loadValueCheckWindowContext(ctx, q, sk.ActivityID, sk.EndedAt)
 		if err != nil {
 			return nil, err
@@ -456,8 +457,9 @@ func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSib
 			Points: points, Start: sk.StartedAt, End: sk.EndedAt,
 			Paused: paused, Lifts: lifts, WindowEdited: edited,
 		}
-		dem := elevSrc != nil && *elevSrc == valuecheck.AltitudeSourceDEM
-		d := valuecheck.CleanGPSDistance(sin, valuecheck.MotionOptionsFor(valuecheck.DeriveElevation(sin, dem)))
+		// The elevation_source mirror (written with the elevation decision)
+		// says whether the sibling's stored altitude came from the DEM.
+		d := valuecheck.CleanGPSDistance(sin, valuecheck.MotionOptionsFor(valuecheck.DeriveElevation(sin, sk.AltitudeIsDEM)))
 		gq := valuecheck.AssessGPS(sin, d)
 		out = append(out, valuecheck.Sibling{
 			ActivityID:   sk.ActivityID,
