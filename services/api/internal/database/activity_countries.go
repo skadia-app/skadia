@@ -43,10 +43,13 @@ func countryCodeFromRegion(region string) string {
 // the activity's track intersects. Activities without codes or track keep an
 // empty list.
 func (db *DB) RefreshActivityVisitedCountries(ctx context.Context, activityID string) error {
-	return refreshActivityVisitedCountries(ctx, db.Pool, activityID)
+	_, err := withOSMBoundaryColumns(ctx, db, func(cols osmBoundaryColumns) (struct{}, error) {
+		return struct{}{}, refreshActivityVisitedCountries(ctx, db.Pool, cols, activityID)
+	})
+	return err
 }
 
-func refreshActivityVisitedCountries(ctx context.Context, q countryQuerier, activityID string) error {
+func refreshActivityVisitedCountries(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) error {
 	var pointCodes []string
 	if err := q.QueryRow(ctx, `
 		SELECT COALESCE(array_agg(code ORDER BY code), '{}')::text[]
@@ -64,7 +67,7 @@ func refreshActivityVisitedCountries(ctx context.Context, q countryQuerier, acti
 
 	// Countries crossed by the track, so border-crossing activities list
 	// every country even when only the start or end point has a code.
-	trackCodes, err := trackCountryCodes(ctx, q, activityID)
+	trackCodes, err := trackCountryCodes(ctx, q, cols, activityID)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,8 @@ package database
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
@@ -16,26 +19,55 @@ import (
 
 func strPtr(s string) *string { return &s }
 
-func TestCountryCodeForBoundary(t *testing.T) {
+// Catalog boxes (osm/regions.go) and boundary boxes as observed on an import.
+var (
+	italyMainBox     = bbox{6.6272658, 35.2889616, 18.7844746, 47.0921485}
+	sanMarinoBox     = bbox{12.402433, 43.893632, 12.5169591, 43.992042}
+	liechtensteinBox = bbox{9.4715658, 47.0484291, 9.6357143, 47.270581}
+)
+
+func TestIsRegionMainCountry(t *testing.T) {
 	tests := []struct {
-		name          string
-		stored        *string
-		region        *string
-		regionPrimary bool
-		want          string
+		name   string
+		region string
+		box    bbox
+		want   bool
 	}{
-		{"stored code wins", strPtr("pe"), strPtr("nepal"), true, "PE"},
-		{"stored code without region", strPtr(" DE "), nil, false, "DE"},
-		{"invalid stored code falls back to region", strPtr("DEU"), strPtr("germany"), true, "DE"},
-		{"empty stored code falls back to region", strPtr(""), strPtr("italy"), true, "IT"},
-		{"region fallback only for the primary boundary", nil, strPtr("italy"), false, ""},
-		{"unknown region", nil, strPtr("europe"), true, ""},
-		{"no data", nil, nil, true, ""},
+		{"main country", "italy", italyMainBox, true},
+		{"region id is normalized", " Italy ", italyMainBox, true},
+		{"enclave inside the region", "italy", sanMarinoBox, false},
+		{"small country region", "liechtenstein", liechtensteinBox, true},
+		{"box outside the region", "liechtenstein", sanMarinoBox, false},
+		{"region outside the catalog", "united-kingdom", italyMainBox, false},
+		{"empty box", "italy", bbox{}, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := countryCodeForBoundary(tc.stored, tc.region, tc.regionPrimary); got != tc.want {
-				t.Fatalf("countryCodeForBoundary() = %q, want %q", got, tc.want)
+			if got := isRegionMainCountry(tc.region, tc.box); got != tc.want {
+				t.Fatalf("isRegionMainCountry(%q) = %v, want %v", tc.region, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCountryBoundaryRowCode(t *testing.T) {
+	tests := []struct {
+		name string
+		row  countryBoundaryRow
+		want string
+	}{
+		{"stored code wins", countryBoundaryRow{strPtr("pe"), strPtr("italy"), italyMainBox}, "PE"},
+		{"stored code without region", countryBoundaryRow{strPtr(" DE "), nil, bbox{}}, "DE"},
+		{"invalid stored code falls back to region", countryBoundaryRow{strPtr("ITA"), strPtr("italy"), italyMainBox}, "IT"},
+		{"empty stored code falls back to region", countryBoundaryRow{strPtr(""), strPtr("italy"), italyMainBox}, "IT"},
+		{"enclave does not inherit the region code", countryBoundaryRow{nil, strPtr("italy"), sanMarinoBox}, ""},
+		{"multi-country region", countryBoundaryRow{nil, strPtr("europe"), italyMainBox}, ""},
+		{"no data", countryBoundaryRow{}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.row.code(); got != tc.want {
+				t.Fatalf("code() = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -88,22 +120,24 @@ func TestRegionToISOCoversSingleCountryImportRegions(t *testing.T) {
 	}
 }
 
-// Synthetic country boundaries in the Southern Ocean (no real land):
-//   - "Testland A" (region italy, no stored code) with a hole for
-//   - "Enclave E" (region italy, no stored code), and
-//   - "Testland B" (region nepal, stored code "pe").
+// Synthetic country boundaries around the new-zealand catalog box
+// (166.43,-47.29 – 178.58,-34.39):
+//   - "Testland A" (no stored code) spans the region box, with a hole for
+//   - "Enclave E" (no stored code), and
+//   - "Testland B" (stored code "pe") east of A.
 //
-// Region fallback: A is italy's largest country boundary → IT; E is not → "".
-// B's stored code wins over its region → PE.
+// All rows belong to region new-zealand. Region fallback: A covers the region
+// box → NZ; E and B cover a negligible share → no region code. B's stored
+// code → PE.
 const (
-	testlandA = "POLYGON((150 -60, 155 -60, 155 -50, 150 -50, 150 -60), (152 -56, 153 -56, 153 -55, 152 -55, 152 -56))"
-	enclaveE  = "POLYGON((152 -56, 153 -56, 153 -55, 152 -55, 152 -56))"
-	testlandB = "POLYGON((155 -60, 160 -60, 160 -50, 155 -50, 155 -60))"
+	testlandA = "POLYGON((166.43 -47.29, 178.58 -47.29, 178.58 -34.39, 166.43 -34.39, 166.43 -47.29), (170 -42, 171 -42, 171 -41, 170 -41, 170 -42))"
+	enclaveE  = "POLYGON((170 -42, 171 -42, 171 -41, 170 -41, 170 -42))"
+	testlandB = "POLYGON((179 -47, 180 -47, 180 -34, 179 -34, 179 -47))"
 )
 
 // countryBoundaryTestTx opens a rolled-back transaction holding the synthetic
 // country boundaries. Country rows of the fixture regions are removed inside
-// the transaction so the region-primary rule only sees the fixtures.
+// the transaction so only the fixtures are visible there.
 func countryBoundaryTestTx(t *testing.T) (context.Context, pgx.Tx) {
 	t.Helper()
 	pool := testdb.Open(t)
@@ -114,33 +148,45 @@ func countryBoundaryTestTx(t *testing.T) (context.Context, pgx.Tx) {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 
-	if _, err := tx.Exec(ctx, `DELETE FROM public.osm_boundaries WHERE admin_level = 2 AND source_region IN ('italy', 'nepal', 'san-marino')`); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM public.osm_boundaries WHERE admin_level = 2 AND source_region IN ('new-zealand', 'san-marino')`); err != nil {
 		t.Fatalf("clear fixture regions: %v", err)
 	}
 	for _, row := range []struct {
-		osmID  int64
-		name   string
-		code   *string
-		region string
-		wkt    string
+		osmID int64
+		name  string
+		code  *string
+		wkt   string
 	}{
-		{990000001, "Testland A", nil, "italy", testlandA},
-		{990000002, "Enclave E", nil, "italy", enclaveE},
-		{990000003, "Testland B", strPtr("pe"), "nepal", testlandB},
+		{990000001, "Testland A", nil, testlandA},
+		{990000002, "Enclave E", nil, enclaveE},
+		{990000003, "Testland B", strPtr("pe"), testlandB},
 	} {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO public.osm_boundaries (osm_id, name, boundary_type, admin_level, country_code, source_region, geom)
-			VALUES ($1, $2, 'administrative', 2, $3, $4, ST_GeomFromText($5, 4326))`,
-			row.osmID, row.name, row.code, row.region, row.wkt); err != nil {
+			VALUES ($1, $2, 'administrative', 2, $3, 'new-zealand', ST_GeomFromText($4, 4326))`,
+			row.osmID, row.name, row.code, row.wkt); err != nil {
 			t.Fatalf("insert boundary %s: %v", row.name, err)
 		}
 	}
 	return ctx, tx
 }
 
+func probeColumns(t *testing.T, ctx context.Context, tx pgx.Tx) osmBoundaryColumns {
+	t.Helper()
+	cols, err := probeOSMBoundaryColumns(ctx, tx)
+	if err != nil {
+		t.Fatalf("probe columns: %v", err)
+	}
+	return cols
+}
+
 func assertCountryAt(t *testing.T, ctx context.Context, q countryQuerier, lat, lng float64, wantName, wantCode string) {
 	t.Helper()
-	got, err := countryAtPoint(ctx, q, lat, lng)
+	cols, err := probeOSMBoundaryColumns(ctx, q)
+	if err != nil {
+		t.Fatalf("probe columns: %v", err)
+	}
+	got, err := countryAtPoint(ctx, q, cols, lat, lng)
 	if err != nil {
 		t.Fatalf("countryAtPoint(%v, %v): %v", lat, lng, err)
 	}
@@ -158,18 +204,28 @@ func assertCountryAt(t *testing.T, ctx context.Context, q countryQuerier, lat, l
 func TestCountryAtPointDerivesISOCode(t *testing.T) {
 	ctx, tx := countryBoundaryTestTx(t)
 
-	assertCountryAt(t, ctx, tx, -58, 151, "Testland A", "IT")
-	assertCountryAt(t, ctx, tx, -55.5, 152.5, "Enclave E", "")
-	assertCountryAt(t, ctx, tx, -58, 158, "Testland B", "PE")
-	assertCountryAt(t, ctx, tx, -58, 170, "", "")
+	assertCountryAt(t, ctx, tx, -45, 168, "Testland A", "NZ")
+	assertCountryAt(t, ctx, tx, -41.5, 170.5, "Enclave E", "")
+	assertCountryAt(t, ctx, tx, -40, 179.5, "Testland B", "PE")
+	assertCountryAt(t, ctx, tx, -58, 151, "", "")
 
-	// The same enclave imported from its own region carries the code.
+	// The same enclave imported with its stored code wins over the codeless row.
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO public.osm_boundaries (osm_id, name, boundary_type, admin_level, source_region, geom)
-		VALUES (990000002, 'Enclave E', 'administrative', 2, 'san-marino', ST_GeomFromText($1, 4326))`, enclaveE); err != nil {
+		INSERT INTO public.osm_boundaries (osm_id, name, boundary_type, admin_level, country_code, source_region, geom)
+		VALUES (990000002, 'Enclave E', 'administrative', 2, 'SM', 'san-marino', ST_GeomFromText($1, 4326))`, enclaveE); err != nil {
 		t.Fatalf("insert duplicate enclave: %v", err)
 	}
-	assertCountryAt(t, ctx, tx, -55.5, 152.5, "Enclave E", "SM")
+	assertCountryAt(t, ctx, tx, -41.5, 170.5, "Enclave E", "SM")
+}
+
+func TestCountryAtPointEnclaveWithoutMainCountry(t *testing.T) {
+	ctx, tx := countryBoundaryTestTx(t)
+	// Main country relation missing from the import: the contained smaller
+	// country must still not inherit the region code.
+	if _, err := tx.Exec(ctx, `DELETE FROM public.osm_boundaries WHERE osm_id = 990000001`); err != nil {
+		t.Fatalf("delete main country: %v", err)
+	}
+	assertCountryAt(t, ctx, tx, -41.5, 170.5, "Enclave E", "")
 }
 
 func TestCountryAtPointWithoutCountryCodeColumn(t *testing.T) {
@@ -178,14 +234,14 @@ func TestCountryAtPointWithoutCountryCodeColumn(t *testing.T) {
 		t.Fatalf("drop country_code: %v", err)
 	}
 
-	assertCountryAt(t, ctx, tx, -58, 151, "Testland A", "IT")
-	// Without the stored code, B falls back to its region's code.
-	assertCountryAt(t, ctx, tx, -58, 158, "Testland B", "NP")
+	assertCountryAt(t, ctx, tx, -45, 168, "Testland A", "NZ")
+	// Without the stored code, B is not the region's main country.
+	assertCountryAt(t, ctx, tx, -40, 179.5, "Testland B", "")
 
 	if _, err := tx.Exec(ctx, `ALTER TABLE public.osm_boundaries DROP COLUMN source_region`); err != nil {
 		t.Fatalf("drop source_region: %v", err)
 	}
-	assertCountryAt(t, ctx, tx, -58, 151, "Testland A", "")
+	assertCountryAt(t, ctx, tx, -45, 168, "Testland A", "")
 }
 
 func TestCountryAtPointWithoutBoundaryTable(t *testing.T) {
@@ -234,18 +290,18 @@ func visitedCountries(t *testing.T, ctx context.Context, tx pgx.Tx, activityID s
 }
 
 // trackAcrossFixtures crosses Testland A, Enclave E and Testland B.
-const trackAcrossFixtures = "LINESTRING(151 -55.5, 158 -55.5)"
+const trackAcrossFixtures = "LINESTRING(169 -41.5, 179.5 -41.5)"
 
 func TestRefreshVisitedCountriesFromTrackBoundaries(t *testing.T) {
 	ctx, tx := countryBoundaryTestTx(t)
 	activityID := insertCountryTestActivity(t, ctx, tx, trackAcrossFixtures, strPtr("ch"))
 
-	if err := refreshActivityVisitedCountries(ctx, tx, activityID); err != nil {
+	if err := refreshActivityVisitedCountries(ctx, tx, probeColumns(t, ctx, tx), activityID); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	// CH from the start point; IT and PE from the crossed boundaries; the
+	// CH from the start point; NZ and PE from the crossed boundaries; the
 	// enclave contributes no code.
-	if got, want := visitedCountries(t, ctx, tx, activityID), []string{"CH", "IT", "PE"}; !slices.Equal(got, want) {
+	if got, want := visitedCountries(t, ctx, tx, activityID), []string{"CH", "NZ", "PE"}; !slices.Equal(got, want) {
 		t.Fatalf("visited_country_codes = %#v, want %#v", got, want)
 	}
 }
@@ -257,10 +313,10 @@ func TestRefreshVisitedCountriesWithoutCountryCodeColumn(t *testing.T) {
 		t.Fatalf("drop country_code: %v", err)
 	}
 
-	if err := refreshActivityVisitedCountries(ctx, tx, activityID); err != nil {
+	if err := refreshActivityVisitedCountries(ctx, tx, probeColumns(t, ctx, tx), activityID); err != nil {
 		t.Fatalf("refresh without country_code column: %v", err)
 	}
-	if got, want := visitedCountries(t, ctx, tx, activityID), []string{"IT", "NP"}; !slices.Equal(got, want) {
+	if got, want := visitedCountries(t, ctx, tx, activityID), []string{"NZ"}; !slices.Equal(got, want) {
 		t.Fatalf("visited_country_codes = %#v, want %#v", got, want)
 	}
 }
@@ -269,9 +325,10 @@ func TestRefreshVisitedCountriesWithoutTrackOrMatch(t *testing.T) {
 	ctx, tx := countryBoundaryTestTx(t)
 
 	noTrack := insertCountryTestActivity(t, ctx, tx, "", nil)
-	noMatch := insertCountryTestActivity(t, ctx, tx, "LINESTRING(170 -58, 171 -58)", nil)
+	noMatch := insertCountryTestActivity(t, ctx, tx, "LINESTRING(150 -58, 151 -58)", nil)
+	cols := probeColumns(t, ctx, tx)
 	for _, id := range []string{noTrack, noMatch} {
-		if err := refreshActivityVisitedCountries(ctx, tx, id); err != nil {
+		if err := refreshActivityVisitedCountries(ctx, tx, cols, id); err != nil {
 			t.Fatalf("refresh %s: %v", id, err)
 		}
 		if got := visitedCountries(t, ctx, tx, id); len(got) != 0 {
@@ -287,10 +344,60 @@ func TestRefreshVisitedCountriesWithoutBoundaryTable(t *testing.T) {
 		t.Fatalf("rename osm_boundaries: %v", err)
 	}
 
-	if err := refreshActivityVisitedCountries(ctx, tx, activityID); err != nil {
+	if err := refreshActivityVisitedCountries(ctx, tx, probeColumns(t, ctx, tx), activityID); err != nil {
 		t.Fatalf("refresh without osm_boundaries: %v", err)
 	}
 	if got, want := visitedCountries(t, ctx, tx, activityID), []string{"AT"}; !slices.Equal(got, want) {
 		t.Fatalf("visited_country_codes = %#v, want %#v", got, want)
+	}
+}
+
+func TestIsSchemaDriftError(t *testing.T) {
+	for code, want := range map[string]bool{"42703": true, "42P01": true, "23505": false} {
+		err := fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: code})
+		if got := isSchemaDriftError(err); got != want {
+			t.Errorf("isSchemaDriftError(%s) = %v, want %v", code, got, want)
+		}
+	}
+	if isSchemaDriftError(errors.New("plain")) {
+		t.Error("isSchemaDriftError(plain error) = true, want false")
+	}
+}
+
+func TestOSMBoundaryColumnsCacheAndDriftRetry(t *testing.T) {
+	db := &DB{Pool: testdb.Open(t)}
+	ctx := context.Background()
+
+	// A fresh cached value is reused without probing.
+	db.osmBoundaryCols.cols = osmBoundaryColumns{}
+	db.osmBoundaryCols.probedAt = time.Now()
+	if cols, err := db.osmBoundaryColumns(ctx); err != nil || cols.table {
+		t.Fatalf("cached columns = %+v, %v; want cached empty set", cols, err)
+	}
+
+	// A schema-drift error invalidates the cache and retries with a fresh probe.
+	var seen []osmBoundaryColumns
+	got, err := withOSMBoundaryColumns(ctx, db, func(cols osmBoundaryColumns) (int, error) {
+		seen = append(seen, cols)
+		if len(seen) == 1 {
+			return 0, &pgconn.PgError{Code: "42703"}
+		}
+		return 7, nil
+	})
+	if err != nil || got != 7 {
+		t.Fatalf("withOSMBoundaryColumns = %d, %v; want 7, nil", got, err)
+	}
+	if len(seen) != 2 || seen[0].table || !seen[1].table {
+		t.Fatalf("calls saw %+v; want stale cached set, then a fresh probe with the table", seen)
+	}
+
+	// Other errors are returned without a retry.
+	calls := 0
+	_, err = withOSMBoundaryColumns(ctx, db, func(osmBoundaryColumns) (int, error) {
+		calls++
+		return 0, errors.New("boom")
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("non-drift error: calls=%d err=%v; want 1 call and the error", calls, err)
 	}
 }

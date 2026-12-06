@@ -16,6 +16,8 @@ type DB struct {
 	Pool          *pgxpool.Pool
 	ReadonlyPool  *pgxpool.Pool
 	terraInflight singleflight.Group // deduplicates concurrent terra incognita computations per user
+	// osmBoundaryCols caches which optional osm_boundaries columns exist.
+	osmBoundaryCols osmBoundaryColumnsCache
 	// syncMetrics holds Prometheus instruments for WithSystemModifierTagSyncSuspended.
 	// Nil means "use the package default". Tests inject an isolated registry.
 	syncMetrics *systemModifierTagSyncMetrics
