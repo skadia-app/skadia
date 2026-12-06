@@ -1,16 +1,45 @@
+import { useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { updateMe } from '@/api/auth'
 import CountryFlag from '@/components/CountryFlag'
 import { setLanguagePreference } from '@/i18n/i18n'
-import { getLanguageAccessibleName, LANGUAGE_OPTIONS } from '@/i18n/languages'
+import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import { restoreSessionQuietly } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
 /**
- * Language picker for pages shown before sign-in. It only changes the browser's
- * saved language; the signed-in profile locale is applied once the user loads.
+ * Language picker for pages reachable without a session. The page switches
+ * immediately and the choice is saved in the browser. If a session exists
+ * (probed quietly, since public pages do not restore it themselves, e.g. an
+ * email link opened in a new tab) the choice is also saved to the profile like
+ * the in-app selector, because the profile locale would otherwise override it
+ * on the next load. Profile saves run one at a time and only the latest choice
+ * is sent, so quick clicks cannot leave the UI and the profile out of sync.
  */
 export default function PublicLanguageSelector({ className }: { className?: string }) {
   const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
   const current = i18n.language.split('-')[0]
+  const latestChoice = useRef(0)
+  const saveQueue = useRef<Promise<void>>(Promise.resolve())
+
+  async function saveToProfile(language: SupportedLanguage, choice: number) {
+    if (choice !== latestChoice.current) return
+    try {
+      if (!(await restoreSessionQuietly()) || choice !== latestChoice.current) return
+      const me = await updateMe({ locale: language })
+      if (choice === latestChoice.current) queryClient.setQueryData(['me'], me)
+    } catch {
+      // The page keeps the chosen language; the profile keeps its previous locale.
+    }
+  }
+
+  function selectLanguage(language: SupportedLanguage) {
+    const choice = ++latestChoice.current
+    void setLanguagePreference(language)
+    saveQueue.current = saveQueue.current.then(() => saveToProfile(language, choice))
+  }
 
   return (
     <div role="group" aria-label={t('common.language')} className={cn('flex items-center gap-1', className)}>
@@ -23,9 +52,7 @@ export default function PublicLanguageSelector({ className }: { className?: stri
             title={option.nativeLabel}
             aria-label={getLanguageAccessibleName(option)}
             aria-pressed={selected}
-            onClick={() => {
-              void setLanguagePreference(option.code)
-            }}
+            onClick={() => selectLanguage(option.code)}
             className={cn(
               'flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors',
               'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-DEFAULT',
