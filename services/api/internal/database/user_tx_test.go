@@ -2,7 +2,6 @@ package database
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -13,13 +12,14 @@ import (
 func TestOpenReadonlyPoolUsesReadonlyRole(t *testing.T) {
 	ctx := context.Background()
 	dsn := testdb.RequireSafeDSN(t)
+	roDSN := testdb.ReadonlyDSN(t)
 	db, err := New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(db.Close)
 
-	if err := db.OpenReadonly(ctx, readonlyDSNFromTestDSN(t, dsn)); err != nil {
+	if err := db.OpenReadonly(ctx, roDSN); err != nil {
 		t.Fatalf("OpenReadonly: %v", err)
 	}
 
@@ -84,17 +84,4 @@ func TestWithUserTxRejectsMissingUserID(t *testing.T) {
 	if !strings.Contains(err.Error(), "RLS context not initialized") {
 		t.Fatalf("error = %q, want RLS context not initialized", err.Error())
 	}
-}
-
-func readonlyDSNFromTestDSN(t *testing.T, dsn string) string {
-	t.Helper()
-	if _, err := pgx.ParseConfig(dsn); err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	u.User = url.UserPassword("skadia_readonly", "skadia_readonly_password")
-	return u.String()
 }

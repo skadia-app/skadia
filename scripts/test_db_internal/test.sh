@@ -305,6 +305,45 @@ SQL
   echo "  PASS: gc drops zombie DB"
 }
 
+test_gc_drops_expired_readonly_roles() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local expired_role="skadia_test_ro_000000000001"
+  local active_role="skadia_test_ro_000000000002"
+  psql_admin --set=expired="$expired_role" --set=active="$active_role" <<'SQL' >/dev/null
+DROP ROLE IF EXISTS :"expired";
+DROP ROLE IF EXISTS :"active";
+CREATE ROLE :"expired" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT VALID UNTIL '2000-01-01 00:00:00+00';
+CREATE ROLE :"active" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT VALID UNTIL '2099-01-01 00:00:00+00';
+SQL
+
+  "$TEST_DB_SH" gc >/dev/null
+
+  local expired_exists active_exists
+  expired_exists="$(psql_admin --set=r="$expired_role" <<'SQL' 2>/dev/null || true
+SELECT 1 FROM pg_roles WHERE rolname = :'r';
+SQL
+)"
+  active_exists="$(psql_admin --set=r="$active_role" <<'SQL' 2>/dev/null || true
+SELECT 1 FROM pg_roles WHERE rolname = :'r';
+SQL
+)"
+  psql_admin --set=expired="$expired_role" --set=active="$active_role" <<'SQL' >/dev/null
+DROP ROLE IF EXISTS :"expired";
+DROP ROLE IF EXISTS :"active";
+SQL
+
+  if [ -n "$expired_exists" ]; then
+    echo "  FAIL: gc did not drop expired readonly role"
+    return 1
+  fi
+  if [ "$active_exists" != "1" ]; then
+    echo "  FAIL: gc dropped non-expired readonly role"
+    return 1
+  fi
+  echo "  PASS: gc drops expired readonly roles and preserves active ones"
+}
+
 run_test test_help_exits_zero
 run_test test_emit_url_format
 run_test test_slug_stable
@@ -320,6 +359,7 @@ run_test test_drop_removes_db
 run_test test_drop_idempotent
 run_test test_inspect_lists_current_db
 run_test test_gc_drops_zombie_db
+run_test test_gc_drops_expired_readonly_roles
 
 echo ""
 echo "=== all tests passed ==="

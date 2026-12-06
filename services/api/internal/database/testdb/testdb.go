@@ -4,13 +4,22 @@ package testdb
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	readonlyRoleTimeout = 30 * time.Second
+	readonlyRoleTTL     = time.Hour
 )
 
 // RequireSafeDSN returns TEST_DATABASE_URL after asserting that it points at a
@@ -76,4 +85,143 @@ func Open(t testing.TB) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// ReadonlyDSN provisions an ephemeral login role in the test cluster that is a
+// member of skadia_readonly, switches to role skadia_readonly on connect, and
+// mirrors skadia_readonly's role-level configuration parameters. This avoids
+// touching the cluster-global skadia_readonly password, which may be owned by a
+// running Skadia instance sharing the same PostgreSQL cluster.
+//
+// Cleanup ordering: t.Cleanup runs LIFO. Callers opening a pool or database.DB
+// against the returned DSN must register their Close cleanup AFTER calling
+// ReadonlyDSN(t) so client connections close before the ephemeral role is
+// dropped.
+func ReadonlyDSN(t testing.TB) string {
+	t.Helper()
+	dsn := RequireSafeDSN(t)
+
+	var suffixBytes [6]byte
+	if _, err := rand.Read(suffixBytes[:]); err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: random role suffix: %v", err)
+	}
+	var passwordBytes [16]byte
+	if _, err := rand.Read(passwordBytes[:]); err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: random password: %v", err)
+	}
+	role := "skadia_test_ro_" + hex.EncodeToString(suffixBytes[:])
+	password := hex.EncodeToString(passwordBytes[:])
+
+	roDSN, err := buildReadonlyDSN(dsn, role, password)
+	if err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), readonlyRoleTimeout)
+	defer cancel()
+
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: connect admin: %v", err)
+	}
+	defer conn.Close(ctx)
+
+	var canLogin bool
+	var roleConfig []string
+	if err := conn.QueryRow(ctx,
+		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = 'skadia_readonly'`,
+	).Scan(&canLogin, &roleConfig); err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: inspect skadia_readonly: %v", err)
+	}
+	if !canLogin {
+		t.Fatal("testdb.ReadonlyDSN: role skadia_readonly does not have LOGIN attribute")
+	}
+
+	roleIdent := pgx.Identifier{role}.Sanitize()
+	validUntil := time.Now().UTC().Add(readonlyRoleTTL).Format(time.RFC3339)
+	createStmt := fmt.Sprintf(
+		`CREATE ROLE %s LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT CONNECTION LIMIT 16 VALID UNTIL %s IN ROLE skadia_readonly`,
+		roleIdent,
+		pgQuoteLiteral(password),
+		pgQuoteLiteral(validUntil),
+	)
+	if _, err := conn.Exec(ctx, createStmt); err != nil {
+		t.Fatalf("testdb.ReadonlyDSN: create role %s: %v", role, err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), readonlyRoleTimeout)
+		defer cleanupCancel()
+
+		cleanupConn, err := pgx.Connect(cleanupCtx, dsn)
+		if err != nil {
+			t.Errorf("testdb.ReadonlyDSN: cleanup connect: %v", err)
+			return
+		}
+		defer cleanupConn.Close(cleanupCtx)
+
+		if _, err := cleanupConn.Exec(cleanupCtx,
+			`SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE usename = $1 AND pid <> pg_backend_pid()`,
+			role,
+		); err != nil {
+			t.Errorf("testdb.ReadonlyDSN: terminate backends for %s: %v", role, err)
+		}
+		if _, err := cleanupConn.Exec(cleanupCtx, fmt.Sprintf(`DROP ROLE IF EXISTS %s`, roleIdent)); err != nil {
+			t.Errorf("testdb.ReadonlyDSN: drop role %s: %v", role, err)
+		}
+	})
+
+	alterStmts := make([]string, 0, 1+len(roleConfig))
+	alterStmts = append(alterStmts, fmt.Sprintf(`ALTER ROLE %s SET role = 'skadia_readonly'`, roleIdent))
+	for _, entry := range roleConfig {
+		param, value, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(param) == "" {
+			t.Fatalf("testdb.ReadonlyDSN: invalid skadia_readonly rolconfig entry %q", entry)
+		}
+		alterStmts = append(alterStmts, fmt.Sprintf(
+			`ALTER ROLE %s SET %s = %s`,
+			roleIdent,
+			pgx.Identifier{param}.Sanitize(),
+			pgQuoteLiteral(value),
+		))
+	}
+	for _, stmt := range alterStmts {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("testdb.ReadonlyDSN: %s: %v", stmt, err)
+		}
+	}
+
+	return roDSN
+}
+
+// OpenReadonly returns a connected pool backed by ReadonlyDSN, or skips the
+// test if TEST_DATABASE_URL is unset.
+func OpenReadonly(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), ReadonlyDSN(t))
+	if err != nil {
+		t.Fatalf("testdb.OpenReadonly: pgxpool.New: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func buildReadonlyDSN(dsn, role, password string) (string, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return "", fmt.Errorf("parse dsn url: %w", err)
+	}
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return "", fmt.Errorf("TEST_DATABASE_URL must use postgres:// or postgresql:// URI scheme, got %q", u.Scheme)
+	}
+	q := u.Query()
+	q.Del("user")
+	q.Del("password")
+	u.RawQuery = q.Encode()
+	u.User = url.UserPassword(role, password)
+	return u.String(), nil
+}
+
+func pgQuoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -337,12 +336,13 @@ func (s *toolsCaptureSink) OnChunk(func(string)) {}
 func TestExecutionEnvelopePreviewCannotWriteThroughReadonlyDeps(t *testing.T) {
 	ctx := context.Background()
 	dsn := testdb.RequireSafeDSN(t)
+	roDSN := testdb.ReadonlyDSN(t)
 	db, err := database.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("database.New: %v", err)
 	}
 	t.Cleanup(db.Close)
-	if err := db.OpenReadonly(ctx, readonlyExecutionDSN(t, dsn)); err != nil {
+	if err := db.OpenReadonly(ctx, roDSN); err != nil {
 		t.Fatalf("OpenReadonly: %v", err)
 	}
 	userID := uuid.NewString()
@@ -443,19 +443,6 @@ func confirmEnvelopeTool(t *testing.T, envelope *ExecutionEnvelope, sessionID, t
 	if !envelope.Deps.Confirm.Resolve(sessionID, toolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
 		t.Fatalf("Resolve(%s, %s) returned false", sessionID, toolCallID)
 	}
-}
-
-func readonlyExecutionDSN(t *testing.T, dsn string) string {
-	t.Helper()
-	if _, err := pgx.ParseConfig(dsn); err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatalf("parse dsn url: %v", err)
-	}
-	u.User = url.UserPassword("skadia_readonly", "skadia_readonly_password")
-	return u.String()
 }
 
 func executionEnvelopeTestDB(t *testing.T) (*database.DB, string) {

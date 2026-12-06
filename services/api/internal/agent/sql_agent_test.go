@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -211,26 +210,14 @@ func openSQLAgentTestDB(t *testing.T) *database.DB {
 	t.Helper()
 	ctx := context.Background()
 	dsn := testdb.RequireSafeDSN(t)
+	roDSN := testdb.ReadonlyDSN(t)
 	db, err := database.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("database.New: %v", err)
 	}
 	t.Cleanup(db.Close)
-	if err := db.OpenReadonly(ctx, readonlyDSN(t, dsn)); err != nil {
+	if err := db.OpenReadonly(ctx, roDSN); err != nil {
 		t.Fatalf("OpenReadonly: %v", err)
 	}
 	return db
-}
-
-func readonlyDSN(t *testing.T, dsn string) string {
-	t.Helper()
-	if _, err := pgx.ParseConfig(dsn); err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatalf("parse dsn url: %v", err)
-	}
-	u.User = url.UserPassword("skadia_readonly", "skadia_readonly_password")
-	return u.String()
 }
