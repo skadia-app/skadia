@@ -10,6 +10,7 @@ import {
   aggregateSurfaces,
   aggregateHighways,
   surfaceGroupLabels,
+  highwayLabels,
 } from '@/lib/surfaceConstants'
 import StackedBar from '@/components/shared/StackedBar'
 import { useActiveJobs } from '@/lib/useActiveJobs'
@@ -110,13 +111,9 @@ export default function SurfacesSection({
   const displayedSurfaces = localizedAggregated(aggregatedSurfaces)
   const displayedHighways = localizedAggregated(aggregatedHighways)
   const surfaceLabels = surfaceGroupLabels()
-  const highwayLabels = t('activityOperations.surfaces.highwayLabels', { returnObjects: true }) as Record<
-    string,
-    string
-  >
   const otherLabel = t('activityOperations.surfaces.other')
   const displayedSurfaceLabels = { ...surfaceLabels, [OTHER_DISPLAY_KEY]: otherLabel }
-  const displayedHighwayLabels = { ...highwayLabels, [OTHER_DISPLAY_KEY]: otherLabel }
+  const displayedHighwayLabels = { ...highwayLabels(), [OTHER_DISPLAY_KEY]: otherLabel }
   const displayedSurfaceColors = { ...SURFACE_COLORS, [OTHER_DISPLAY_KEY]: '#6b7280' }
   const displayedHighwayColors = { ...HIGHWAY_COLORS, [OTHER_DISPLAY_KEY]: '#6b7280' }
 
