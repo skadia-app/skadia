@@ -85,6 +85,8 @@ func WriteMetaCompanionFor(
 		}
 	}
 
+	attachValueDecisions(ctx, db, activityID, meta)
+
 	metaBytes, err := meta.Marshal()
 	if err != nil {
 		slog.Warn("sidecar: WriteMetaCompanionFor marshal failed",
@@ -100,6 +102,34 @@ func WriteMetaCompanionFor(
 		slog.Warn("sidecar: WriteMetaCompanionFor PutCompanionAt failed",
 			"activity_id", activityID, "path", logicalPath, "error", err)
 	}
+}
+
+// attachValueDecisions fills meta.ValueDecisions from the activity's user
+// decisions. The database read happens here, not in GenerateMetaFull, so the
+// generator stays free of queries. A failed read leaves the field as it is.
+func attachValueDecisions(ctx context.Context, db *database.DB, activityID string, meta *MetaFile) {
+	if db == nil || db.Pool == nil || meta.ValueDecisions != nil {
+		return
+	}
+	rows, err := db.ListUserValueDecisions(ctx, activityID)
+	if err != nil {
+		slog.Warn("sidecar: read value decisions failed", "activity_id", activityID, "error", err)
+		return
+	}
+	meta.ValueDecisions = MetaValueDecisionsFrom(rows)
+}
+
+// MetaValueDecisionsFrom converts decision rows to their meta form; nil for
+// no rows.
+func MetaValueDecisionsFrom(rows []database.UserValueDecision) []MetaValueDecision {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]MetaValueDecision, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, MetaValueDecision{Metric: r.Metric, Source: r.Source, SourceActivityID: r.SourceActivityID})
+	}
+	return out
 }
 
 // writeMetaToCompanion is the shared write path for both WriteMetaCompanion and
@@ -120,6 +150,8 @@ func writeMetaToCompanion(
 			meta.GearName = gearName
 		}
 	}
+
+	attachValueDecisions(ctx, db, activityID, meta)
 
 	metaBytes, err := meta.Marshal()
 	if err != nil {
