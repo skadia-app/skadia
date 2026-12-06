@@ -428,6 +428,14 @@ function BatchEntryList({
   onOpenActivity: (path: string) => void
 }) {
   const { t } = useTranslation()
+  const listRef = useRef<HTMLUListElement>(null)
+  const processingIndex = entries.findIndex(entry => entry.state === 'processing')
+  // Keep the file being processed in view without moving focus.
+  useEffect(() => {
+    if (processingIndex < 0) return
+    const item = listRef.current?.children[processingIndex]
+    item?.scrollIntoView?.({ block: 'nearest' })
+  }, [processingIndex])
   const stateLabels: Record<UploadEntryState, string> = {
     waiting: t('importHub.batch.state.waiting'),
     processing: t('importHub.batch.state.processing'),
@@ -440,7 +448,7 @@ function BatchEntryList({
   }
 
   return (
-    <ul className="space-y-1.5 max-h-52 overflow-y-auto">
+    <ul ref={listRef} className="space-y-1.5 max-h-52 overflow-y-auto">
       {entries.map((entry, i) => (
         <li key={i} className="flex items-start gap-2 text-xs">
           <EntryStateIcon state={entry.state} />
@@ -490,16 +498,23 @@ function BatchProgress({ entries }: { entries: UploadBatchEntry[] }) {
     .join(' · ')
   const percent = summary.total > 0 ? Math.round((summary.settled / summary.total) * 100) : 0
 
+  const finishedText = t('importHub.batch.finished', { count: summary.total })
+  const details = [finishedText, breakdown].filter(Boolean).join(' · ')
+
   return (
     <div className="space-y-1.5">
-      {/* Polite live region: announces the counter while running and the outcome tally at the end. */}
-      <div role="status" aria-live="polite" className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
-        <span className="block">
-          {summary.finished ? t('importHub.batch.finished', { count: summary.total }) : progressText}
-        </span>
+      {/* Visual counter only; the progressbar below exposes the value to assistive technology. */}
+      <div aria-hidden="true" className="text-xs font-medium text-neutral-700 dark:text-neutral-200">
+        <span className="block">{summary.finished ? finishedText : progressText}</span>
         {summary.finished && breakdown && (
           <span className="block font-normal text-neutral-500 dark:text-neutral-400">{breakdown}</span>
         )}
+      </div>
+      {/* The only live region: changes when the batch size changes and once when it ends, not per file. */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {summary.finished
+          ? t('importHub.batch.announce.finished', { details })
+          : t('importHub.batch.announce.running', { count: summary.total })}
       </div>
       <div
         role="progressbar"
@@ -843,10 +858,7 @@ function UploadStateView({
           {uploadState.activityEntries && (
             <BatchPanel entries={uploadState.activityEntries} onOpenActivity={onNavigate} />
           )}
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300"
-          >
+          <div className="flex items-center gap-2 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-3 text-sm text-neutral-600 dark:text-neutral-300">
             <SpinnerIcon className="w-4 h-4 animate-spin shrink-0 text-accent-DEFAULT" />
             <span className="truncate">{uploadState.filename}</span>
           </div>

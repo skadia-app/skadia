@@ -179,6 +179,11 @@
       "progress_other": "{{completed}} sur {{count}} fichiers traités",
       "progressLabel": "Progression du téléversement",
       "errorHttp": "Le serveur n'a pas accepté le fichier (HTTP {{status}})",
+      "announce": {
+        "running_one": "Téléversement en cours : {{count}} fichier",
+        "running_other": "Téléversement en cours : {{count}} fichiers",
+        "finished": "Téléversement terminé : {{details}}"
+      },
       "finished_one": "{{count}} fichier traité",
       "finished_other": "{{count}} fichiers traités",
       "state": {

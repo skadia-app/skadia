@@ -179,6 +179,11 @@
       "progress_other": "{{completed}} of {{count}} files processed",
       "progressLabel": "Upload progress",
       "errorHttp": "The server did not accept the file (HTTP {{status}})",
+      "announce": {
+        "running_one": "Upload running: {{count}} file",
+        "running_other": "Upload running: {{count}} files",
+        "finished": "Upload finished: {{details}}"
+      },
       "finished_one": "{{count}} file processed",
       "finished_other": "{{count}} files processed",
       "state": {
