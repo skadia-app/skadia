@@ -216,8 +216,20 @@ func ReplaceActivity(ctx context.Context, db *database.DB, existingID string, ne
 	if err := db.UpdateEnrichmentFields(ctx, existingID, buildReplaceFields(existing, newData)); err != nil {
 		return err
 	}
+	// The activity now stands for the new file: later re-imports compare
+	// against its hash (duplicate detection, isDifferentFile).
+	if err := db.SetReplacedFileIdentity(ctx, existingID, newData.FileHash, newData.FileFormat, newData.OriginalName); err != nil {
+		return err
+	}
+	// The stored format may still describe the previously stored original
+	// until post-processing links the new one, so the default origins of
+	// the new values follow the replacing file's own format.
+	file := FileTotals(newData)
+	if newData.FileFormat != "" {
+		file.Origins = file.Origins.OrDefault(newData.FileFormat, false)
+	}
 	if _, err := db.ApplyActivityTotals(ctx, existingID, database.TotalsOptions{
-		File:         FileTotals(newData),
+		File:         file,
 		ReplacedFile: isDifferentFile(existing, newData),
 		SkipCheck:    true,
 	}); err != nil {

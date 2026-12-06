@@ -382,6 +382,112 @@ func TestImportValueDecisions_ReImport(t *testing.T) {
 	})
 }
 
+func (e *ivEnv) fileHash(id string) string {
+	e.t.Helper()
+	var h *string
+	if err := e.db.Pool.QueryRow(e.ctx, `SELECT file_hash FROM activities WHERE id = $1`, id).Scan(&h); err != nil {
+		e.t.Fatalf("load file hash: %v", err)
+	}
+	return ivStr(h)
+}
+
+func TestImportValueDecisions_ReplacedFileIdentity(t *testing.T) {
+	t.Run("re-import of the replacing file keeps auto and review", func(t *testing.T) {
+		e := newIVEnv(t)
+		e.setSwitch(true)
+		ref := ivReference(t, ivStart)
+		id, _ := e.importNew(e.hikeData(ivStart, ref, ref.GPS*0.5, "iv-a-"+uuid.NewString()), "")
+
+		hashB := "iv-b-" + uuid.NewString()
+		fileB := e.hikeData(ivStart, ref, ref.GPS*0.55, hashB)
+		fileB.FileFormat, fileB.OriginalName = "fit", "replacement.fit"
+		if err := ReplaceActivity(e.ctx, e.db, id, fileB); err != nil {
+			t.Fatalf("ReplaceActivity: %v", err)
+		}
+		if got := e.fileHash(id); got != hashB {
+			t.Fatalf("file_hash after replace = %q, want the replacing file's %q", got, hashB)
+		}
+		if err := e.svc.PostProcess(e.ctx, e.user, id, fileB, "", "fit", "replacement.fit"); err != nil {
+			t.Fatalf("PostProcess: %v", err)
+		}
+		d, _ := e.row(id, valuecheck.MetricDistance)
+		if ivStr(d.Source) != "gps" || ivStr(d.Origin) != "auto" {
+			t.Fatalf("after replace: distance %s/%s, want gps/auto", ivStr(d.Source), ivStr(d.Origin))
+		}
+		e.exec(`UPDATE activity_value_decisions SET review_state = 'acknowledged', acknowledged_at = now()
+		        WHERE activity_id = $1 AND metric = 'distance'`, id)
+		before := d.Version
+
+		id2, status := e.importNew(e.hikeData(ivStart, ref, ref.GPS*0.55, hashB), StrategyReplaceAll)
+		if id2 != id || status != "replaced" {
+			t.Fatalf("re-import of B = %s/%s, want replaced %s", id2, status, id)
+		}
+		d, _ = e.row(id, valuecheck.MetricDistance)
+		if ivStr(d.Source) != "gps" || ivStr(d.Origin) != "auto" || ivStr(d.Review) != "acknowledged" || d.Version != before {
+			t.Fatalf("after re-import of B: distance %s/%s review %s v%d, want gps/auto acknowledged v%d",
+				ivStr(d.Source), ivStr(d.Origin), ivStr(d.Review), d.Version, before)
+		}
+	})
+
+	t.Run("a hash held by another activity is kept", func(t *testing.T) {
+		e := newIVEnv(t)
+		e.setSwitch(true)
+		ref := ivReference(t, ivStart)
+		hashA := "iv-a-" + uuid.NewString()
+		id, _ := e.importNew(e.hikeData(ivStart, ref, ref.GPS, hashA), "")
+		taken := "iv-taken-" + uuid.NewString()
+		other := ivStart.Add(240 * time.Hour)
+		e.exec(`INSERT INTO activities (user_id, sport_type, started_at, file_hash) VALUES ($1, 'hiking', $2, $3)`,
+			e.user, other, taken)
+		if err := ReplaceActivity(e.ctx, e.db, id, e.hikeData(ivStart, ref, ref.GPS, taken)); err != nil {
+			t.Fatalf("ReplaceActivity: %v", err)
+		}
+		if got := e.fileHash(id); got != hashA {
+			t.Fatalf("file_hash = %q, want the stored %q kept", got, hashA)
+		}
+	})
+
+	t.Run("a stored original keeps its format and name; origins follow the new file", func(t *testing.T) {
+		e := newIVEnv(t)
+		e.setSwitch(true)
+		ref := ivReference(t, ivStart)
+		first := e.hikeData(ivStart, ref, ref.GPS, "iv-a-"+uuid.NewString())
+		first.FileFormat, first.OriginalName = "gpx", "stored.gpx"
+		first.TotalsOrigins = model.TotalsOrigins{}
+		id, _ := e.importNew(first, "")
+		var fileID string
+		if err := e.db.Pool.QueryRow(e.ctx, `
+			INSERT INTO user_files (user_id, file_type, storage_backend, storage_path, content_type, file_name, size_bytes, parent_type, parent_id)
+			VALUES ($1, 'activity', 'local', 'synthetic/stored.gpx', 'application/gpx+xml', 'stored.gpx', 1, 'activity', $2)
+			RETURNING id::text`, e.user, id).Scan(&fileID); err != nil {
+			t.Fatalf("insert stored original: %v", err)
+		}
+		e.exec(`UPDATE activities SET file_id = $2, original_file_format = 'gpx', original_filename = 'stored.gpx' WHERE id = $1`, id, fileID)
+
+		hashB := "iv-b-" + uuid.NewString()
+		fileB := e.hikeData(ivStart, ref, ref.GPS, hashB)
+		fileB.FileFormat, fileB.OriginalName = "fit", "replacement.fit"
+		fileB.TotalsOrigins = model.TotalsOrigins{}
+		if err := ReplaceActivity(e.ctx, e.db, id, fileB); err != nil {
+			t.Fatalf("ReplaceActivity: %v", err)
+		}
+		var format, name string
+		if err := e.db.Pool.QueryRow(e.ctx, `SELECT original_file_format, original_filename FROM activities WHERE id = $1`, id).Scan(&format, &name); err != nil {
+			t.Fatalf("load file info: %v", err)
+		}
+		if format != "gpx" || name != "stored.gpx" {
+			t.Fatalf("file info = %s/%s, want the stored original's gpx/stored.gpx", format, name)
+		}
+		if got := e.fileHash(id); got != hashB {
+			t.Fatalf("file_hash = %q, want the replacing file's %q", got, hashB)
+		}
+		d, _ := e.row(id, valuecheck.MetricDistance)
+		if got := ivStr(d.FileOrigin); got != string(model.OriginDeviceSession) {
+			t.Fatalf("distance file origin = %q, want %q from the replacing fit file", got, model.OriginDeviceSession)
+		}
+	})
+}
+
 func TestImportValueDecisions_Enrich(t *testing.T) {
 	t.Run("fills only missing file values", func(t *testing.T) {
 		e := newIVEnv(t)
