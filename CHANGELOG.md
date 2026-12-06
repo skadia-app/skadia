@@ -16,6 +16,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Multi-file activity uploads show their progress (N of M) and the state of every file (waiting, processing, imported, updated, duplicate, no activity, unsupported, failed) with the reason for failures; files dropped while an upload runs are added to it, and closing the upload panel stops it (#159).
 - The summit collection shows summits, passes and saddles together: passes and saddles carry a pass icon and label, and a toggle hides them from the list and both maps (#167).
 - Administrators can fill in missing country names and ISO country codes of existing activities from local boundary data with `POST /api/v1/admin/backfill-activity-countries` (`dry_run`, `force`) (#127, #161).
+- System emails (account verification, password reset, invitation, email change, account deletion, approval requests, test emails) arrive in your account language (`de`, `en`, `fr`, `it`, `es`), with English as the fallback; invitations are sent in English. Administrators can customise each email per language (#180).
 
 ### Changed
 
@@ -36,6 +37,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The summit collection country filter matches by ISO country code; regions without a previous mapping work now (#161).
 - The readiness backfill and import debug snapshot scripts moved to `scripts/dev/` and run through `scripts/compose.sh`; the readiness backfill uses a pinned one-shot tools service. The deployment smoke check waits on `/readyz` (#178).
 - **Upgrade note:** Values of scaled developer data fields imported before this version are re-read once in the background from the original files. The run is paced, logs its progress, leaves activities without a readable original file unchanged (logged with their ID) and retries after storage or database errors at the next start (#176).
+- Email templates customised by an administrator before this version are kept as the German version; the other languages use the built-in texts until they are customised (#180).
+- **Upgrade note:** Restart all API instances together after this update; instances of the previous version cannot save email templates or register devices once the migrations for localized emails and device serial numbers have run (#180, #199).
 
 ### Security
 
@@ -66,6 +69,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Moving time of GPX, FIT and TCX files uses the sport the activity ends up with, also after a platform import, a manual sport change or a reprocess. In GPX tracks, standing still with GPS position noise no longer counts as moving, activities without a specific sport count standstill as stopped, and moving time never exceeds the elapsed time (#207).
 - Reprocessing a file without a sport keeps the activity's sport and its e-bike, indoor, virtual and commute flags, and a FIT file with several sessions of the same sport stays one activity with its combined totals (#207).
 - Recordings with several samples per second no longer lose a second of moving time (#207).
+- Labels for surfaces, road types, reprocessing options, library file-name variables and sport filters switch immediately when you change the language, and the multisport view shows surface types again instead of "Unknown" (#188).
+- Recording devices and sensors from different manufacturers that report the same serial number are kept as separate devices instead of being merged into one, so a device no longer takes over the name of another manufacturer's device (#199).
 
 ---
 
