@@ -139,7 +139,6 @@
     "retry": "Try again",
     "uploadMore": "Upload more",
     "openActivity": "Open activity",
-    "fusionCandidate": "fusion candidate",
     "manualActivity": "Manual activity",
     "createManualActivity": "Create activity manually",
     "bulkImporter": "Bulk importer",
@@ -171,11 +170,34 @@
         "error": "Error"
       }
     },
-    "fusion": "Fusion",
     "hotfolderLabel": "Hotfolder",
     "unsupportedFile_one": "Unsupported file format: {{names}}",
     "unsupportedFile_other": "{{count}} unsupported files: {{names}}",
-    "unsupportedFormatShort": "Unsupported file format"
+    "unsupportedFormatShort": "Unsupported file format",
+    "batch": {
+      "progress_one": "{{completed}} of {{count}} file processed",
+      "progress_other": "{{completed}} of {{count}} files processed",
+      "progressLabel": "Upload progress",
+      "finished_one": "{{count}} file processed",
+      "finished_other": "{{count}} files processed",
+      "state": {
+        "waiting": "Waiting",
+        "processing": "Processing…",
+        "imported": "Imported",
+        "duplicate": "Duplicate",
+        "failed": "Failed"
+      },
+      "summary": {
+        "imported_one": "{{count}} imported",
+        "imported_other": "{{count}} imported",
+        "duplicate_one": "{{count}} duplicate",
+        "duplicate_other": "{{count}} duplicates",
+        "unsupported_one": "{{count}} unsupported",
+        "unsupported_other": "{{count}} unsupported",
+        "failed_one": "{{count}} failed",
+        "failed_other": "{{count}} failed"
+      }
+    }
   },
   "importQueue": {
     "loading": "Loading queue...",

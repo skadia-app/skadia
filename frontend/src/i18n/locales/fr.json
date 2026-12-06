@@ -139,7 +139,6 @@
     "retry": "Réessayer",
     "uploadMore": "Téléverser d'autres fichiers",
     "openActivity": "Ouvrir l'activité",
-    "fusionCandidate": "candidat de fusion",
     "manualActivity": "Activité manuelle",
     "createManualActivity": "Créer une activité manuellement",
     "bulkImporter": "Import en masse",
@@ -171,11 +170,34 @@
         "error": "Erreur"
       }
     },
-    "fusion": "Fusion",
     "hotfolderLabel": "Dossier surveillé",
     "unsupportedFile_one": "Format de fichier non pris en charge : {{names}}",
     "unsupportedFile_other": "{{count}} fichiers non pris en charge : {{names}}",
-    "unsupportedFormatShort": "Format de fichier non pris en charge"
+    "unsupportedFormatShort": "Format de fichier non pris en charge",
+    "batch": {
+      "progress_one": "{{completed}} sur {{count}} fichier traité",
+      "progress_other": "{{completed}} sur {{count}} fichiers traités",
+      "progressLabel": "Progression du téléversement",
+      "finished_one": "{{count}} fichier traité",
+      "finished_other": "{{count}} fichiers traités",
+      "state": {
+        "waiting": "En attente",
+        "processing": "Traitement en cours…",
+        "imported": "Importé",
+        "duplicate": "Doublon",
+        "failed": "Échec"
+      },
+      "summary": {
+        "imported_one": "{{count}} importé",
+        "imported_other": "{{count}} importés",
+        "duplicate_one": "{{count}} doublon",
+        "duplicate_other": "{{count}} doublons",
+        "unsupported_one": "{{count}} non pris en charge",
+        "unsupported_other": "{{count}} non pris en charge",
+        "failed_one": "{{count}} échec",
+        "failed_other": "{{count}} échecs"
+      }
+    }
   },
   "importQueue": {
     "loading": "Chargement de la file...",

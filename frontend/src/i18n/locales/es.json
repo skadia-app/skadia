@@ -139,7 +139,6 @@
     "retry": "Intentar de nuevo",
     "uploadMore": "Subir más",
     "openActivity": "Abrir actividad",
-    "fusionCandidate": "candidato de fusión",
     "manualActivity": "Actividad manual",
     "createManualActivity": "Crear actividad manualmente",
     "bulkImporter": "Importación masiva",
@@ -171,11 +170,34 @@
         "error": "Error"
       }
     },
-    "fusion": "Fusión",
     "hotfolderLabel": "Carpeta vigilada",
     "unsupportedFile_one": "Formato de archivo no compatible: {{names}}",
     "unsupportedFile_other": "{{count}} archivos no compatibles: {{names}}",
-    "unsupportedFormatShort": "Formato de archivo no compatible"
+    "unsupportedFormatShort": "Formato de archivo no compatible",
+    "batch": {
+      "progress_one": "{{completed}} de {{count}} archivo procesado",
+      "progress_other": "{{completed}} de {{count}} archivos procesados",
+      "progressLabel": "Progreso de la subida",
+      "finished_one": "{{count}} archivo procesado",
+      "finished_other": "{{count}} archivos procesados",
+      "state": {
+        "waiting": "En espera",
+        "processing": "Procesando…",
+        "imported": "Importado",
+        "duplicate": "Duplicado",
+        "failed": "Error"
+      },
+      "summary": {
+        "imported_one": "{{count}} importado",
+        "imported_other": "{{count}} importados",
+        "duplicate_one": "{{count}} duplicado",
+        "duplicate_other": "{{count}} duplicados",
+        "unsupported_one": "{{count}} no compatible",
+        "unsupported_other": "{{count}} no compatibles",
+        "failed_one": "{{count}} con error",
+        "failed_other": "{{count}} con error"
+      }
+    }
   },
   "importQueue": {
     "loading": "Cargando cola...",
