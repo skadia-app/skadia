@@ -15,6 +15,7 @@ import (
 type Config struct {
 	DatabaseURL         string
 	ReadonlyDatabaseURL string
+	TilesDatabaseURL    string // tile server DSN; only its skadia_tiles password is applied at startup
 	NatsURL             string
 	GarageEndpoint      string
 	GarageAccessKey     string
@@ -149,6 +150,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
 		ReadonlyDatabaseURL: os.Getenv("READONLY_DATABASE_URL"),
+		TilesDatabaseURL:    os.Getenv("TILES_DATABASE_URL"),
 		NatsURL:             getEnvDefault("NATS_URL", "nats://localhost:4222"),
 		GarageEndpoint:      getEnvDefault("GARAGE_ENDPOINT", "http://localhost:3900"),
 		GarageAccessKey:     os.Getenv("GARAGE_ACCESS_KEY"),

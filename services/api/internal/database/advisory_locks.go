@@ -19,4 +19,8 @@ const (
 	// LockGDPRTransferAdmission serializes GDPR export/import admission checks
 	// that enforce server-wide active transfer limits.
 	LockGDPRTransferAdmission int64 = 0x6669747069705f02
+
+	// LockTilesRolePassword serializes the startup update of the tile server
+	// role password across API replicas (EnsureTilesRolePassword).
+	LockTilesRolePassword int64 = 0x6669747069705f03
 )

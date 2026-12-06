@@ -1,0 +1,239 @@
+package database
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+)
+
+func TestTilesRolePasswordFromDSN(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		wantOK   bool
+		wantPass string
+	}{
+		{"tiles role", "postgres://skadia_tiles:tile-secret@postgres:5432/skadia?sslmode=disable", true, "tile-secret"},
+		{"owner role is never touched", "postgres://skadia:owner-secret@postgres:5432/skadia?sslmode=disable", false, ""},
+		{"readonly role is never touched", "postgres://skadia_readonly:ro-secret@postgres:5432/skadia?sslmode=disable", false, ""},
+		{"no password", "postgres://skadia_tiles@postgres:5432/skadia?sslmode=disable", false, ""},
+		{"empty password", "postgres://skadia_tiles:@postgres:5432/skadia?sslmode=disable", false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			password, ok, err := TilesRolePasswordFromDSN(tt.dsn)
+			if err != nil {
+				t.Fatalf("TilesRolePasswordFromDSN: %v", err)
+			}
+			if ok != tt.wantOK || password != tt.wantPass {
+				t.Fatalf("got (%q, %v), want (%q, %v)", password, ok, tt.wantPass, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestTilesRolePasswordFromDSNRejectsInvalidURL(t *testing.T) {
+	_, ok, err := TilesRolePasswordFromDSN("postgres://skadia_tiles:secret@postgres:notaport/skadia")
+	if err == nil {
+		t.Fatal("err = nil, want parse error")
+	}
+	if ok {
+		t.Fatal("ok = true, want false")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("parse error leaks the password: %v", err)
+	}
+}
+
+// A connection string for another role must return before the database is
+// used, so it can never change that role's password.
+func TestEnsureTilesRolePasswordSkipsOtherRoles(t *testing.T) {
+	db := &DB{} // no pool: any database access would panic
+	applied, err := db.EnsureTilesRolePassword(context.Background(), "postgres://skadia:owner-secret@postgres:5432/skadia?sslmode=disable")
+	if err != nil {
+		t.Fatalf("EnsureTilesRolePassword: %v", err)
+	}
+	if applied {
+		t.Fatal("applied = true for the owner role, want false")
+	}
+}
+
+func TestTilesPasswordMatchesOwner(t *testing.T) {
+	const owner = "postgres://skadia:shared-secret@postgres:5432/skadia?sslmode=disable"
+	tests := []struct {
+		name  string
+		tiles string
+		want  bool
+	}{
+		{"compose fallback to the owner password", "postgres://skadia_tiles:shared-secret@postgres:5432/skadia?sslmode=disable", true},
+		{"own password", "postgres://skadia_tiles:tiles-secret@postgres:5432/skadia?sslmode=disable", false},
+		{"no tiles password", "postgres://skadia_tiles@postgres:5432/skadia?sslmode=disable", false},
+		{"unparsable", "postgres://skadia_tiles:shared-secret@postgres:notaport/skadia", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := TilesPasswordMatchesOwner(owner, tt.tiles); got != tt.want {
+				t.Fatalf("TilesPasswordMatchesOwner = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsConcurrentRoleUpdate(t *testing.T) {
+	concurrent := fmt.Errorf("alter role: %w", &pgconn.PgError{Code: "XX000", Message: "tuple concurrently updated"})
+	if !isConcurrentRoleUpdate(concurrent) {
+		t.Fatal("isConcurrentRoleUpdate = false for a concurrent pg_authid update")
+	}
+	for _, err := range []error{
+		nil,
+		errors.New("tuple concurrently updated"),
+		&pgconn.PgError{Code: "XX000", Message: "could not open file"},
+		&pgconn.PgError{Code: "42501", Message: "permission denied to alter role"},
+	} {
+		if isConcurrentRoleUpdate(err) {
+			t.Fatalf("isConcurrentRoleUpdate(%v) = true, want false", err)
+		}
+	}
+}
+
+var scramVerifierRe = regexp.MustCompile(`^SCRAM-SHA-256\$4096:([A-Za-z0-9+/=]+)\$([A-Za-z0-9+/=]+):([A-Za-z0-9+/=]+)$`)
+
+func TestScramSHA256VerifierFormat(t *testing.T) {
+	const password = "synthetic-tiles-password"
+	first, err := scramSHA256Verifier(password)
+	if err != nil {
+		t.Fatalf("scramSHA256Verifier: %v", err)
+	}
+	second, err := scramSHA256Verifier(password)
+	if err != nil {
+		t.Fatalf("scramSHA256Verifier: %v", err)
+	}
+	for _, v := range []string{first, second} {
+		m := scramVerifierRe.FindStringSubmatch(v)
+		if m == nil {
+			t.Fatalf("verifier %q does not have the PostgreSQL SCRAM-SHA-256 format", v)
+		}
+		if salt, err := base64.StdEncoding.DecodeString(m[1]); err != nil || len(salt) != scramSaltLen {
+			t.Fatalf("salt %q: len %d, err %v; want %d bytes", m[1], len(salt), err, scramSaltLen)
+		}
+		if strings.Contains(v, password) {
+			t.Fatal("verifier contains the clear-text password")
+		}
+	}
+	if first == second {
+		t.Fatal("two verifiers for the same password share a salt")
+	}
+}
+
+// TestScramSHA256VerifierRFC7677 checks the derived keys against the
+// SCRAM-SHA-256 exchange in RFC 7677 section 3: the server signature and the
+// client proof of that exchange must verify with StoredKey and ServerKey.
+func TestScramSHA256VerifierRFC7677(t *testing.T) {
+	salt, err := base64.StdEncoding.DecodeString("W22ZaJ0SNY7soEsUEjb6gQ==")
+	if err != nil {
+		t.Fatalf("decode salt: %v", err)
+	}
+	verifier, err := scramSHA256VerifierWithSalt("pencil", salt, 4096)
+	if err != nil {
+		t.Fatalf("scramSHA256VerifierWithSalt: %v", err)
+	}
+	m := scramVerifierRe.FindStringSubmatch(verifier)
+	if m == nil {
+		t.Fatalf("verifier %q has the wrong format", verifier)
+	}
+	storedKey, _ := base64.StdEncoding.DecodeString(m[2])
+	serverKey, _ := base64.StdEncoding.DecodeString(m[3])
+
+	const authMessage = "n=user,r=rOprNGfwEbeRWgbNEkqO," +
+		"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096," +
+		"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+	if got := base64.StdEncoding.EncodeToString(hmacSHA256(serverKey, authMessage)); got != "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=" {
+		t.Fatalf("server signature = %s, want the RFC 7677 value", got)
+	}
+	proof, _ := base64.StdEncoding.DecodeString("dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
+	clientSignature := hmacSHA256(storedKey, authMessage)
+	clientKey := make([]byte, len(proof))
+	for i := range proof {
+		clientKey[i] = proof[i] ^ clientSignature[i]
+	}
+	if sum := sha256.Sum256(clientKey); !hmac.Equal(sum[:], storedKey) {
+		t.Fatal("RFC 7677 client proof does not verify against StoredKey")
+	}
+}
+
+// TestSetRolePasswordVerifierLogin stores a verifier for a throwaway role and
+// logs in with the clear-text password. It does not touch skadia_tiles: roles
+// are shared by every database of the test cluster.
+func TestSetRolePasswordVerifierLogin(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatalf("random suffix: %v", err)
+	}
+	role := "skadia_test_scram_" + hex.EncodeToString(suffix)
+	if _, err := pool.Exec(ctx, "CREATE ROLE "+role+" LOGIN"); err != nil {
+		t.Fatalf("create role: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DROP ROLE IF EXISTS "+role); err != nil {
+			t.Errorf("drop role %s: %v", role, err)
+		}
+	})
+
+	connect := func(password string) error {
+		cfg, err := pgx.ParseConfig(pool.Config().ConnConfig.ConnString())
+		if err != nil {
+			return err
+		}
+		cfg.User = role
+		cfg.Password = password
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			return err
+		}
+		return conn.Close(ctx)
+	}
+
+	for _, password := range []string{"0123456789abcdef0123456789abcdef", "synthetic Pässwörd with 'quotes'"} {
+		verifier, err := scramSHA256Verifier(password)
+		if err != nil {
+			t.Fatalf("scramSHA256Verifier: %v", err)
+		}
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			return setRolePasswordVerifier(ctx, tx, role, verifier)
+		}); err != nil {
+			t.Fatalf("setRolePasswordVerifier: %v", err)
+		}
+
+		var stored string
+		if err := pool.QueryRow(ctx, `SELECT rolpassword FROM pg_authid WHERE rolname = $1`, role).Scan(&stored); err == nil && stored != verifier {
+			t.Fatalf("stored verifier differs from the one sent: PostgreSQL re-hashed it")
+		}
+
+		wrongErr := connect("wrong-" + password)
+		if wrongErr == nil {
+			t.Skip("the test server does not check passwords for this connection (trust authentication)")
+		}
+		if pgErr, ok := errors.AsType[*pgconn.PgError](wrongErr); !ok || pgErr.Code != "28P01" {
+			t.Fatalf("login with a wrong password: %v, want 28P01", wrongErr)
+		}
+		if err := connect(password); err != nil {
+			t.Fatalf("login with password %q: %v", password, err)
+		}
+	}
+}
