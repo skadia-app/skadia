@@ -1292,6 +1292,8 @@
     "cancelImport": "Cancelar import",
     "runningJobs": "Jobs en ejecución",
     "panelTitle": "Jobs",
+    "sectionRunning": "En ejecución",
+    "sectionRecent": "Finalizados recientemente",
     "noneRunning": "No hay jobs en ejecución",
     "enrichment": {
       "doneWithErrors": "Completado ({{count}} errores)",

@@ -1292,6 +1292,8 @@
     "cancelImport": "Annuler l'import",
     "runningJobs": "Tâches en cours",
     "panelTitle": "Jobs",
+    "sectionRunning": "En cours",
+    "sectionRecent": "Terminés récemment",
     "noneRunning": "Aucune tâche en cours",
     "enrichment": {
       "doneWithErrors": "Terminé ({{count}} erreurs)",
