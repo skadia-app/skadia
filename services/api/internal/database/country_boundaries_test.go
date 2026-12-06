@@ -142,12 +142,19 @@ func countryBoundaryTestTx(t *testing.T) (context.Context, pgx.Tx) {
 	t.Helper()
 	pool := testdb.Open(t)
 	ctx := context.Background()
+	lockCountryIndexTests(t, pool)
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		t.Fatalf("begin tx: %v", err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
 
+	// Take every lock the tests need up front: upgrading a lock later
+	// (ALTER, DROP) can deadlock with tests of other packages.
+	if _, err := tx.Exec(ctx, `LOCK TABLE public.osm_boundaries, public.osm_country_boundary_sources, public.osm_country_boundary_edges,
+		public.osm_country_boundary_cells IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("lock boundary tables: %v", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM public.osm_boundaries WHERE admin_level = 2 AND source_region IN ('new-zealand', 'san-marino')`); err != nil {
 		t.Fatalf("clear fixture regions: %v", err)
 	}
