@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,6 +30,57 @@ type ImportResult struct {
 	Warnings         []string
 	Duration         time.Duration
 	importedFileIDs  []string
+	// clearedRefs counts imported rows per table and column whose optional
+	// reference was cleared because the target row was not imported.
+	clearedRefs map[clearedRefKey]int
+}
+
+// clearedRefKey identifies one optional reference column (see
+// optionalRefColumns).
+type clearedRefKey struct {
+	table  string
+	column string
+}
+
+// recordClearedRefs counts the optional reference columns that prepareRow
+// cleared on one row that was actually inserted.
+func (r *ImportResult) recordClearedRefs(table string, columns []string) {
+	if len(columns) == 0 {
+		return
+	}
+	if r.clearedRefs == nil {
+		r.clearedRefs = make(map[clearedRefKey]int)
+	}
+	for _, col := range columns {
+		r.clearedRefs[clearedRefKey{table: table, column: col}]++
+	}
+}
+
+// flushClearedRefWarnings turns the counted reference clears into one log line
+// and one user-facing warning per table and column, then resets the counters.
+func (r *ImportResult) flushClearedRefWarnings() {
+	if len(r.clearedRefs) == 0 {
+		return
+	}
+	keys := make([]clearedRefKey, 0, len(r.clearedRefs))
+	for k := range r.clearedRefs {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].table != keys[j].table {
+			return keys[i].table < keys[j].table
+		}
+		return keys[i].column < keys[j].column
+	})
+	for _, k := range keys {
+		n := r.clearedRefs[k]
+		slog.Warn("dataimport: optional references not in import, cleared",
+			"table", k.table, "column", k.column, "rows", n)
+		r.Warnings = append(r.Warnings, fmt.Sprintf(
+			"table %s column %s: %d rows referenced a row that is not in the export or failed to import — reference cleared",
+			k.table, k.column, n))
+	}
+	r.clearedRefs = nil
 }
 
 // ImportError captures a single row-level import failure.
@@ -168,7 +221,8 @@ func (e *Engine) importTable(
 
 		rowIDMap := idMap.Clone()
 		var localDeferred []deferredFK
-		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred)
+		var localCleared []string
+		prepared := e.prepareRow(spec, rawRow, rowIDMap, userID, insertCols, &localDeferred, &localCleared)
 
 		if _, err := tx.Exec(ctx, "SAVEPOINT import_row"); err != nil {
 			return fmt.Errorf("importTable %s row %d: savepoint: %w", spec.Name, rowIndex, err)
@@ -196,6 +250,7 @@ func (e *Engine) importTable(
 		switch res {
 		case inserted:
 			result.EntitiesImported++
+			result.recordClearedRefs(spec.Name, localCleared)
 		case skipped:
 			result.EntitiesSkipped++
 		case skippedWithWarning:
@@ -264,6 +319,8 @@ func exportColumnsForTable(source Source, table string) []string {
 //   - replaces user column with target userID
 //   - remaps PK through IDMap (generating a new UUID)
 //   - remaps FK columns; deferred FKs are set to nil and recorded
+//   - clears optional references whose target was not imported and records
+//     the column in clearedRefsOut (may be nil)
 //   - applies table-specific field overrides
 //   - remaps embedded UUIDs in JSONB columns
 func (e *Engine) prepareRow(
@@ -273,6 +330,7 @@ func (e *Engine) prepareRow(
 	userID string,
 	insertCols []string,
 	deferredFKsOut *[]deferredFK,
+	clearedRefsOut *[]string,
 ) map[string]any {
 	out := make(map[string]any, len(row))
 	for k, v := range row {
@@ -308,6 +366,19 @@ func (e *Engine) prepareRow(
 					out[fk] = newRef
 				} else {
 					out[fk] = nil // File missing from export
+				}
+			} else if isOptionalRefColumn(spec.Name, fk) {
+				if newRef, exists := idMap.GetIfExists(oldRef); exists {
+					out[fk] = newRef
+				} else {
+					// Per row at Debug only; the caller aggregates the
+					// counts into one warning per table and column.
+					slog.Debug("dataimport: optional reference not in import, cleared",
+						"table", spec.Name, "column", fk)
+					out[fk] = nil
+					if clearedRefsOut != nil {
+						*clearedRefsOut = append(*clearedRefsOut, fk)
+					}
 				}
 			} else {
 				out[fk] = idMap.Get(oldRef)
@@ -486,6 +557,11 @@ func (e *Engine) insertRow(
 			return failed, err
 		}
 		if found {
+			if spec.Name == "devices" {
+				if err := fillMergedDevice(ctx, tx, existingID, row); err != nil {
+					return failed, err
+				}
+			}
 			// Re-map oldID → existingID so all downstream FK references resolve to
 			// the pre-existing row rather than a fresh UUID that was never inserted.
 			if oldID != "" {

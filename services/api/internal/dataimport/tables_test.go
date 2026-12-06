@@ -2,6 +2,7 @@ package dataimport
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -179,6 +180,60 @@ func TestFileRefColumnsCompleteness(t *testing.T) {
 		t.Errorf("FK columns referencing user_files missing from fileRefColumns (would generate phantom UUIDs):")
 		for _, m := range missing {
 			t.Errorf("  - %s", m)
+		}
+	}
+}
+
+// TestOptionalRefColumnsRules guards the invariants prepareRow relies on when
+// it resolves optionalRefColumns with IDMap.GetIfExists: the target must
+// already be imported when the referencing row is prepared, otherwise a valid
+// reference would be cleared silently.
+func TestOptionalRefColumnsRules(t *testing.T) {
+	tables := append(allTables(), healthTables()...)
+	position := make(map[string]int, len(tables))
+	for i, spec := range tables {
+		position[spec.Name] = i
+	}
+
+	for table, cols := range optionalRefColumns {
+		pos, ok := position[table]
+		if !ok {
+			t.Errorf("optionalRefColumns: table %q is not an import table", table)
+			continue
+		}
+		spec := tables[pos]
+		if spec.Skip {
+			t.Errorf("optionalRefColumns: table %q is skipped on import", table)
+		}
+		for col, target := range cols {
+			name := table + "." + col
+			if !slices.Contains(spec.FKFields, col) {
+				t.Errorf("%s: not listed in FKFields, prepareRow never resolves it", name)
+			}
+			if isDeferred(spec, col) {
+				t.Errorf("%s: also listed in Deferred", name)
+			}
+			if isFileRefColumn(table, col) {
+				t.Errorf("%s: also listed in fileRefColumns", name)
+			}
+			if target == table {
+				t.Errorf("%s: same-table reference needs Deferred", name)
+				continue
+			}
+			targetPos, ok := position[target]
+			if !ok {
+				t.Errorf("%s: target table %q is not an import table", name, target)
+				continue
+			}
+			targetSpec := tables[targetPos]
+			if targetSpec.Skip {
+				t.Errorf("%s: target table %q is skipped on import", name, target)
+			}
+			if targetSpec.Phase > spec.Phase ||
+				(targetSpec.Phase == spec.Phase && targetPos > pos) {
+				t.Errorf("%s: target %q (phase %d) is imported after %q (phase %d)",
+					name, target, targetSpec.Phase, table, spec.Phase)
+			}
 		}
 	}
 }

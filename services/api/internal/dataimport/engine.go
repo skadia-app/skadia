@@ -632,6 +632,8 @@ func (e *Engine) runSingleTXPhase(
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("phase %d commit: %w", phase, err)
 	}
+	// Report reference clears only once the rows they belong to are committed.
+	result.flushClearedRefWarnings()
 	return nil
 }
 
@@ -745,7 +747,8 @@ func (e *Engine) runPhase5Activities(
 
 		rowIDMap := idMap.Clone()
 		var localDeferred []deferredFK
-		prepared := e.prepareRow(activitySpec, rawRow, rowIDMap, input.TargetUserID, insertCols, &localDeferred)
+		var localCleared []string
+		prepared := e.prepareRow(activitySpec, rawRow, rowIDMap, input.TargetUserID, insertCols, &localDeferred, &localCleared)
 
 		res, insertErr := e.insertRow(ctx, tx, activitySpec, prepared, rowIDMap, oldID, input.TargetUserID, insertCols, geometryCols, targetCols)
 
@@ -783,6 +786,7 @@ func (e *Engine) runPhase5Activities(
 		case inserted:
 			result.EntitiesImported++
 			activityCount++
+			result.recordClearedRefs(activitySpec.Name, localCleared)
 		case skipped:
 			result.EntitiesSkipped++
 		case skippedWithWarning:
@@ -824,6 +828,7 @@ func (e *Engine) runPhase5Activities(
 		result.Warnings = append(result.Warnings,
 			fmt.Sprintf("%d activities reference files not found in the export — sensor data (streams) cannot be reconstructed", activitiesWithMissingFile))
 	}
+	result.flushClearedRefWarnings()
 
 	return activityCount, legacyGearAssignments, nil
 }
