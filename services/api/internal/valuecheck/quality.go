@@ -1,0 +1,258 @@
+package valuecheck
+
+import (
+	"slices"
+	"time"
+)
+
+// Tier is the quality of a candidate value.
+type Tier string
+
+// Quality tiers.
+const (
+	TierGood Tier = "good"
+	TierFair Tier = "fair"
+	TierPoor Tier = "poor"
+)
+
+// Reason explains a quality tier (or carries an informational note).
+type Reason string
+
+// GPS reason codes, in the order they are reported.
+const (
+	// ReasonNoGPS: no usable fix inside the activity window.
+	ReasonNoGPS Reason = "no_gps"
+	// ReasonGPSCoverageLow: less than 90 % of the window has a fix nearby.
+	ReasonGPSCoverageLow Reason = "gps_coverage_low"
+	// ReasonLargeGaps: a gap without fixes longer than 10 min.
+	ReasonLargeGaps Reason = "large_gaps"
+	// ReasonGPSRejectedHigh: 2 % or more of the fixes were rejected as
+	// outliers.
+	ReasonGPSRejectedHigh Reason = "gps_rejected_high"
+	// ReasonStationaryHeavy: half or more of the window is stop-gated.
+	// Informational; it does not lower the tier.
+	ReasonStationaryHeavy Reason = "stationary_heavy"
+)
+
+// Quality is a tier plus the reasons behind it.
+type Quality struct {
+	Tier    Tier
+	Reasons []Reason
+}
+
+// GPSQuality is the quality of the GPS recording and the figures it is
+// derived from.
+type GPSQuality struct {
+	Quality
+	// Coverage is the share of the activity window (minus timer pauses)
+	// that lies within coverageFixRadius of a usable fix.
+	Coverage float64
+	// LargestGap is the longest stretch between usable fixes (window
+	// boundaries included), not counting paused time.
+	LargestGap time.Duration
+	// RejectedShare is DistanceResult.RejectedShare.
+	RejectedShare float64
+	// StationaryShare is the share of the window inside stop windows.
+	StationaryShare float64
+	// MeanAccuracyM is the mean reported accuracy of the usable fixes that
+	// carry one; nil when none does.
+	MeanAccuracyM *float64
+}
+
+// AssessGPS rates the GPS recording:
+//
+//   - good: coverage ≥ 90 %, no gap > 10 min, rejected share < 2 %;
+//   - poor: no usable fix, coverage < 50 %, or rejected share ≥ 10 %;
+//   - fair: everything else.
+//
+// d must be CleanGPSDistance(in).
+func AssessGPS(in Input, d DistanceResult) GPSQuality {
+	var times []time.Time
+	accSum, accN := 0.0, 0
+	for _, seg := range usablePoints(in) {
+		for _, i := range seg {
+			p := &in.Points[i]
+			if !validPosition(p) {
+				continue
+			}
+			times = append(times, p.Time)
+			if p.GpsAccuracyM != nil && *p.GpsAccuracyM > 0 {
+				accSum += float64(*p.GpsAccuracyM)
+				accN++
+			}
+		}
+	}
+	slices.SortFunc(times, time.Time.Compare)
+
+	q := GPSQuality{RejectedShare: d.RejectedShare}
+	if accN > 0 {
+		q.MeanAccuracyM = new(accSum / float64(accN))
+	}
+	if len(times) == 0 {
+		q.Quality = Quality{Tier: TierPoor, Reasons: []Reason{ReasonNoGPS}}
+		return q
+	}
+
+	start, end := in.Start, in.End
+	if start.IsZero() || end.IsZero() {
+		lo, hi, ok := windowBounds(in)
+		if !ok {
+			lo, hi = times[0], times[len(times)-1]
+		}
+		if start.IsZero() {
+			start = lo
+		}
+		if end.IsZero() {
+			end = hi
+		}
+	}
+	pauses := mergeRanges(clipRanges(in.Paused, start, end))
+	active := subtractRanges(TimeRange{Start: start, End: end}, pauses)
+	activeDur := totalDuration(active)
+
+	cover := make([]TimeRange, len(times))
+	for i, t := range times {
+		cover[i] = TimeRange{Start: t.Add(-coverageFixRadius), End: t.Add(coverageFixRadius)}
+	}
+	if activeDur > 0 {
+		q.Coverage = float64(intersectDuration(active, mergeRanges(cover))) / float64(activeDur)
+		q.StationaryShare = float64(totalDuration(d.StopWindows)) / float64(activeDur)
+	} else {
+		q.Coverage = 1
+	}
+
+	bounds := append(append([]time.Time{start}, times...), end)
+	for k := 1; k < len(bounds); k++ {
+		a, b := bounds[k-1], bounds[k]
+		if !b.After(a) {
+			continue
+		}
+		gap := b.Sub(a) - intersectDuration([]TimeRange{{Start: a, End: b}}, pauses)
+		q.LargestGap = max(q.LargestGap, gap)
+	}
+
+	var reasons []Reason
+	if q.Coverage < goodMinCoverage {
+		reasons = append(reasons, ReasonGPSCoverageLow)
+	}
+	if q.LargestGap > goodMaxGap {
+		reasons = append(reasons, ReasonLargeGaps)
+	}
+	if q.RejectedShare >= goodMaxRejectedRate {
+		reasons = append(reasons, ReasonGPSRejectedHigh)
+	}
+	switch {
+	case q.Coverage < poorMinCoverage || q.RejectedShare >= poorMaxRejectedRate:
+		q.Tier = TierPoor
+	case len(reasons) > 0:
+		q.Tier = TierFair
+	default:
+		q.Tier = TierGood
+	}
+	if q.StationaryShare >= stationaryHeavyShare {
+		reasons = append(reasons, ReasonStationaryHeavy)
+	}
+	q.Reasons = reasons
+	return q
+}
+
+// windowBounds returns the first and last timestamps of the points inside
+// the activity window.
+func windowBounds(in Input) (lo, hi time.Time, ok bool) {
+	for i := range in.Points {
+		p := &in.Points[i]
+		if !in.inWindow(p.Time) {
+			continue
+		}
+		if !ok || p.Time.Before(lo) {
+			lo = p.Time
+		}
+		if !ok || p.Time.After(hi) {
+			hi = p.Time
+		}
+		ok = true
+	}
+	return lo, hi, ok
+}
+
+func clipRanges(rs []TimeRange, start, end time.Time) []TimeRange {
+	var out []TimeRange
+	for _, r := range rs {
+		s, e := maxTime(r.Start, start), minTime(r.End, end)
+		if e.After(s) {
+			out = append(out, TimeRange{Start: s, End: e})
+		}
+	}
+	return out
+}
+
+// mergeRanges sorts the ranges and merges overlapping ones.
+func mergeRanges(rs []TimeRange) []TimeRange {
+	rs = slices.Clone(rs)
+	slices.SortFunc(rs, func(a, b TimeRange) int { return a.Start.Compare(b.Start) })
+	var out []TimeRange
+	for _, r := range rs {
+		if n := len(out); n > 0 && !r.Start.After(out[n-1].End) {
+			out[n-1].End = maxTime(out[n-1].End, r.End)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// subtractRanges returns w minus the sorted, disjoint ranges rs.
+func subtractRanges(w TimeRange, rs []TimeRange) []TimeRange {
+	var out []TimeRange
+	cur := w.Start
+	for _, r := range rs {
+		if r.Start.After(cur) {
+			out = append(out, TimeRange{Start: cur, End: minTime(r.Start, w.End)})
+		}
+		cur = maxTime(cur, r.End)
+	}
+	if w.End.After(cur) {
+		out = append(out, TimeRange{Start: cur, End: w.End})
+	}
+	return out
+}
+
+// intersectDuration is the total overlap of two sorted, disjoint range lists.
+func intersectDuration(a, b []TimeRange) time.Duration {
+	var total time.Duration
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		s, e := maxTime(a[i].Start, b[j].Start), minTime(a[i].End, b[j].End)
+		if e.After(s) {
+			total += e.Sub(s)
+		}
+		if a[i].End.Before(b[j].End) {
+			i++
+		} else {
+			j++
+		}
+	}
+	return total
+}
+
+func totalDuration(rs []TimeRange) time.Duration {
+	var total time.Duration
+	for _, r := range rs {
+		total += r.End.Sub(r.Start)
+	}
+	return total
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
