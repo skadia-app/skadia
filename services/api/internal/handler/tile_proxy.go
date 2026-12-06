@@ -1,12 +1,17 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -48,7 +53,241 @@ var martinClient = &http.Client{
 	},
 }
 
-// ProxyMartinTile reverse-proxies tile requests to the internal Martin tile server.
+const (
+	martinCatalogCacheTTL            = 30 * time.Second
+	martinCatalogMissRefreshCooldown = 2 * time.Second
+	martinCatalogProbeTimeout        = 5 * time.Second
+	// martinCatalogFailureCooldown suppresses new /catalog fetches after a
+	// failed refresh, so an unreachable Martin costs one probe per cooldown
+	// instead of one probe per queued tile request.
+	martinCatalogFailureCooldown = 5 * time.Second
+	martinCatalogMaxBytes        = 1 << 20
+)
+
+type martinCatalogCache struct {
+	mu          sync.Mutex
+	refreshMu   sync.Mutex // serializes /catalog refreshes across concurrent tile requests
+	sources     map[string]struct{}
+	expiresAt   time.Time
+	lastRefresh time.Time
+	failedAt    time.Time // time of the last failed refresh
+	failErr     error     // error of the last failed refresh
+}
+
+// recentFailureLocked reports whether a refresh failed within the failure
+// cooldown. When it did, the caller answers from the last snapshot or returns
+// the stored error instead of fetching /catalog again. Callers hold mu.
+func (c *martinCatalogCache) recentFailureLocked(now time.Time, source string) (handled, allowed bool, err error) {
+	if c.failErr == nil || now.Sub(c.failedAt) >= martinCatalogFailureCooldown {
+		return false, false, nil
+	}
+	if c.sources != nil {
+		_, ok := c.sources[source]
+		return true, ok, nil
+	}
+	return true, false, c.failErr
+}
+
+type parsedTileProxyPath struct {
+	isCatalog bool
+	source    string
+	hasCoords bool
+	z, x, y   string
+}
+
+// parseTileProxyPath validates that the path after /api/v1/tiles/ matches one of:
+//   - "catalog"
+//   - "<source>"
+//   - "<source>/{z}/{x}/{y}" (with canonical non-negative integer coordinates)
+func parseTileProxyPath(raw string) (parsedTileProxyPath, bool) {
+	if raw == "" || strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/") || strings.Contains(raw, "..") {
+		return parsedTileProxyPath{}, false
+	}
+	if raw == "catalog" {
+		return parsedTileProxyPath{isCatalog: true}, true
+	}
+
+	parts := strings.Split(raw, "/")
+	switch len(parts) {
+	case 1:
+		if !isSafeMartinSourceSegment(parts[0]) {
+			return parsedTileProxyPath{}, false
+		}
+		return parsedTileProxyPath{source: parts[0]}, true
+	case 4:
+		if !isSafeMartinSourceSegment(parts[0]) {
+			return parsedTileProxyPath{}, false
+		}
+		if !isCanonicalNonNegativeInt(parts[1]) || !isCanonicalNonNegativeInt(parts[2]) || !isCanonicalNonNegativeInt(parts[3]) {
+			return parsedTileProxyPath{}, false
+		}
+		return parsedTileProxyPath{
+			source:    parts[0],
+			hasCoords: true,
+			z:         parts[1],
+			x:         parts[2],
+			y:         parts[3],
+		}, true
+	default:
+		return parsedTileProxyPath{}, false
+	}
+}
+
+func isSafeMartinSourceSegment(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c <= 0x20 || c >= 0x7f || c == '/' || c == '\\' || c == '?' || c == '#' || c == '%' {
+			return false
+		}
+	}
+	return true
+}
+
+func isCanonicalNonNegativeInt(s string) bool {
+	if s == "" || len(s) > 10 {
+		return false
+	}
+	if len(s) > 1 && s[0] == '0' {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	_, err := strconv.ParseUint(s, 10, 32)
+	return err == nil
+}
+
+func (p parsedTileProxyPath) upstreamPath() string {
+	if p.isCatalog {
+		return "/catalog"
+	}
+	if p.hasCoords {
+		return "/" + url.PathEscape(p.source) + "/" + p.z + "/" + p.x + "/" + p.y
+	}
+	return "/" + url.PathEscape(p.source)
+}
+
+func (h *Handler) isAllowedMartinSource(ctx context.Context, source string) (bool, error) {
+	now := time.Now()
+
+	h.martinCatalog.mu.Lock()
+	cacheFresh := h.martinCatalog.sources != nil && now.Before(h.martinCatalog.expiresAt)
+	if cacheFresh {
+		if _, ok := h.martinCatalog.sources[source]; ok {
+			h.martinCatalog.mu.Unlock()
+			return true, nil
+		}
+		if now.Sub(h.martinCatalog.lastRefresh) < martinCatalogMissRefreshCooldown {
+			h.martinCatalog.mu.Unlock()
+			return false, nil
+		}
+	}
+	if handled, allowed, err := h.martinCatalog.recentFailureLocked(now, source); handled {
+		h.martinCatalog.mu.Unlock()
+		return allowed, err
+	}
+	h.martinCatalog.mu.Unlock()
+
+	// Coalesce concurrent catalog refreshes when TTL expires or on cache miss.
+	h.martinCatalog.refreshMu.Lock()
+	defer h.martinCatalog.refreshMu.Unlock()
+
+	now = time.Now()
+	h.martinCatalog.mu.Lock()
+	staleSources := h.martinCatalog.sources
+	cacheFresh = staleSources != nil && now.Before(h.martinCatalog.expiresAt)
+	if cacheFresh {
+		if _, ok := staleSources[source]; ok {
+			h.martinCatalog.mu.Unlock()
+			return true, nil
+		}
+		if now.Sub(h.martinCatalog.lastRefresh) < martinCatalogMissRefreshCooldown {
+			h.martinCatalog.mu.Unlock()
+			return false, nil
+		}
+	}
+	if handled, allowed, err := h.martinCatalog.recentFailureLocked(now, source); handled {
+		h.martinCatalog.mu.Unlock()
+		return allowed, err
+	}
+	h.martinCatalog.mu.Unlock()
+
+	// The refresh is shared by every request queued on refreshMu, so it must
+	// not be aborted when the requesting client cancels its tile request.
+	sources, err := h.fetchMartinTileSources(context.WithoutCancel(ctx))
+	if err != nil {
+		h.martinCatalog.mu.Lock()
+		h.martinCatalog.failedAt = time.Now()
+		h.martinCatalog.failErr = err
+		h.martinCatalog.mu.Unlock()
+		// Fall back to the last known catalog snapshot on transient Martin errors
+		// so a brief hiccup does not fail all tile requests with 502.
+		if staleSources != nil {
+			slog.Warn("tile proxy: martin catalog refresh failed; using cached sources", "err", err)
+			_, allowed := staleSources[source]
+			return allowed, nil
+		}
+		return false, err
+	}
+
+	refreshedAt := time.Now()
+	h.martinCatalog.mu.Lock()
+	h.martinCatalog.sources = sources
+	h.martinCatalog.expiresAt = refreshedAt.Add(martinCatalogCacheTTL)
+	h.martinCatalog.lastRefresh = refreshedAt
+	h.martinCatalog.failedAt = time.Time{}
+	h.martinCatalog.failErr = nil
+	_, allowed := sources[source]
+	h.martinCatalog.mu.Unlock()
+
+	return allowed, nil
+}
+
+func (h *Handler) fetchMartinTileSources(ctx context.Context) (map[string]struct{}, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, martinCatalogProbeTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, h.martinBaseURL()+"/catalog", nil)
+	if err != nil {
+		return nil, fmt.Errorf("create catalog request: %w", err)
+	}
+	resp, err := martinClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch martin catalog: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("martin catalog returned status %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, martinCatalogMaxBytes))
+	if err != nil {
+		return nil, fmt.Errorf("read martin catalog: %w", err)
+	}
+
+	var catalog struct {
+		Tiles map[string]json.RawMessage `json:"tiles"`
+	}
+	if err := json.Unmarshal(body, &catalog); err != nil {
+		return nil, fmt.Errorf("decode martin catalog: %w", err)
+	}
+
+	sources := make(map[string]struct{}, len(catalog.Tiles))
+	for name := range catalog.Tiles {
+		sources[name] = struct{}{}
+	}
+	return sources, nil
+}
+
+// ProxyMartinTile reverse-proxies tile and catalog requests to the internal Martin tile server.
+// Only `catalog`, `<source>` (TileJSON), and `<source>/{z}/{x}/{y}` for sources listed in
+// Martin's `/catalog` are allowed; all other paths return 404.
 // It enforces per-user isolation by always overriding the user_id query parameter
 // with the authenticated user's ID for every proxied source.
 //
@@ -59,17 +298,28 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Extract the path after /api/v1/tiles/
+	// Extract and validate the path after /api/v1/tiles/ against the allowlist.
 	tilePath := chi.URLParam(r, "*")
-	if tilePath == "" {
+	parsed, valid := parseTileProxyPath(tilePath)
+	if !valid {
 		http.Error(w, "Not Found", http.StatusNotFound)
 		return
 	}
 
-	// #7: Path-traversal guard.
-	if strings.Contains(tilePath, "..") {
-		http.Error(w, "Bad Request", http.StatusBadRequest)
-		return
+	if !parsed.isCatalog {
+		allowed, err := h.isAllowedMartinSource(r.Context(), parsed.source)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+				return
+			}
+			slog.Error("tile proxy: martin catalog lookup failed", "err", err)
+			http.Error(w, "Bad Gateway", http.StatusBadGateway)
+			return
+		}
+		if !allowed {
+			http.Error(w, "Not Found", http.StatusNotFound)
+			return
+		}
 	}
 
 	// #4: Always inject the authenticated user_id for every proxied source.
@@ -77,7 +327,7 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 	q.Set("user_id", userID)
 
 	upstream := h.martinBaseURL()
-	targetURL := upstream + "/" + tilePath
+	targetURL := upstream + parsed.upstreamPath()
 	if encoded := q.Encode(); encoded != "" {
 		targetURL += "?" + encoded
 	}
@@ -91,6 +341,9 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := martinClient.Do(req)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+			return
+		}
 		slog.Error("tile proxy: martin request failed", "err", err, "url", targetURL)
 		http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		return
@@ -107,18 +360,30 @@ func (h *Handler) ProxyMartinTile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// #12: Cache-Control only on 200 responses. Use `private` because every
+	contentType := resp.Header.Get("Content-Type")
+	isJSON := strings.Contains(contentType, "application/json")
+
+	// #12: Every response gets a `private` Cache-Control because every
 	// proxied tile request is scoped to the authenticated user_id.
-	if resp.StatusCode == http.StatusOK {
+	// Catalog and TileJSON use `no-cache` so replacing a PMTiles extract
+	// immediately updates bounds/maxzoom in browsers.
+	// Other statuses (e.g. 204 for an empty tile) must not keep Martin's
+	// shareable Cache-Control either.
+	switch {
+	case resp.StatusCode != http.StatusOK:
+		w.Header().Set("Cache-Control", "private, no-cache")
+	case isJSON || parsed.isCatalog || !parsed.hasCoords:
+		w.Header().Set("Cache-Control", "private, no-cache")
+	default:
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	}
-	// The response depends on the authenticated user, so a cache must not
-	// serve it to a request carrying different credentials.
+	// The response depends on the authenticated user (JWT or API key), so a cache
+	// must not serve it to a request carrying different credentials.
 	w.Header().Add("Vary", "Authorization")
+	w.Header().Add("Vary", "X-API-Key")
 
-	// #2/#9: URL-rewriting for JSON responses (style.json, TileJSON).
-	contentType := resp.Header.Get("Content-Type")
-	if strings.Contains(contentType, "application/json") {
+	// #2/#9: URL-rewriting for JSON responses (TileJSON, catalog).
+	if isJSON {
 		// Determine and strictly validate the public base URL; forwarded headers are only
 		// honored when the direct peer matched TRUSTED_PROXY_CIDRS so untrusted clients
 		// cannot spoof host/scheme values into rewritten TileJSON URLs.

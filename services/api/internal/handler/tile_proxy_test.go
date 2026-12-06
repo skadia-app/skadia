@@ -8,7 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -162,6 +165,11 @@ func TestProxyMartinTile_OverridesForeignUserID(t *testing.T) {
 	var gotPath string
 	var gotQuery url.Values
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":{"summits":{"content_type":"application/x-protobuf"}}}`))
+			return
+		}
 		gotPath = r.URL.Path
 		gotQuery = r.URL.Query()
 		w.Header().Set("Content-Type", "application/x-protobuf")
@@ -228,6 +236,10 @@ func TestProxyMartinTile_RewritesUpstreamURLsInCatalogJSON(t *testing.T) {
 	var upstreamURL string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/catalog" {
+			_, _ = w.Write([]byte(`{"tiles":{"summits":{"content_type":"application/x-protobuf"}}}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"tiles":["` + upstreamURL + `/summits/{z}/{x}/{y}"]}`))
 	}))
 	defer upstream.Close()
@@ -246,5 +258,355 @@ func TestProxyMartinTile_RewritesUpstreamURLsInCatalogJSON(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "Authorization") {
 		t.Errorf("Vary = %v, want Authorization", rec.Header().Values("Vary"))
+	}
+	if !strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), "X-API-Key") {
+		t.Errorf("Vary = %v, want X-API-Key", rec.Header().Values("Vary"))
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-cache" {
+		t.Errorf("TileJSON Cache-Control = %q, want private, no-cache", got)
+	}
+}
+
+func TestProxyMartinTile_Allowlist(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+
+	var mu sync.Mutex
+	var forwarded []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":{"summits":{},"basemap":{}},"sprites":{"default":{}},"fonts":{"Noto":{}}}`))
+			return
+		}
+		mu.Lock()
+		forwarded = append(forwarded, r.URL.Path)
+		mu.Unlock()
+		if strings.Count(r.URL.Path, "/") == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":[]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte("pbf"))
+	}))
+	defer upstream.Close()
+
+	router := newTileProxyRouter(upstream.URL, authUser)
+
+	allowedPaths := []string{
+		"/api/v1/tiles/catalog",
+		"/api/v1/tiles/summits",
+		"/api/v1/tiles/basemap",
+		"/api/v1/tiles/basemap/0/0/0",
+		"/api/v1/tiles/basemap/10/529/349",
+	}
+	for _, p := range allowedPaths {
+		t.Run("allows "+p, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://skadia.local"+p, nil)
+			req.Host = "skadia.local"
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d, want 200", p, rec.Code)
+			}
+		})
+	}
+
+	mu.Lock()
+	forwarded = nil
+	mu.Unlock()
+
+	rejectedPaths := []string{
+		"/api/v1/tiles/",
+		"/api/v1/tiles/metrics",
+		"/api/v1/tiles/health",
+		"/api/v1/tiles/style.json",
+		"/api/v1/tiles/_/health",
+		"/api/v1/tiles/unknown",
+		"/api/v1/tiles/unknown/10/529/349",
+		"/api/v1/tiles/default",
+		"/api/v1/tiles/sprite/default.json",
+		"/api/v1/tiles/font/Noto/0-255",
+		"/api/v1/tiles/basemap/10/529",
+		"/api/v1/tiles/basemap/10/529/349/extra",
+		"/api/v1/tiles/basemap/abc/529/349",
+		"/api/v1/tiles/basemap/-1/0/0",
+		"/api/v1/tiles/basemap/01/0/0",
+		"/api/v1/tiles/basemap/10/529/349/",
+		"/api/v1/tiles/basemap/..%2Fmetrics",
+	}
+	for _, p := range rejectedPaths {
+		t.Run("rejects "+p, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://skadia.local"+p, nil)
+			req.Host = "skadia.local"
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("GET %s = %d, want 404", p, rec.Code)
+			}
+		})
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forwarded) != 0 {
+		t.Fatalf("rejected paths reached upstream: %v", forwarded)
+	}
+}
+
+func TestProxyMartinTile_RefreshesCatalogOnHotReload(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+
+	var mu sync.Mutex
+	hasBasemap := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			w.Header().Set("Content-Type", "application/json")
+			mu.Lock()
+			enabled := hasBasemap
+			mu.Unlock()
+			if enabled {
+				_, _ = w.Write([]byte(`{"tiles":{"summits":{},"basemap":{}}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"tiles":{"summits":{}}}`))
+			}
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte("pbf"))
+	}))
+	defer upstream.Close()
+
+	h := &Handler{MartinBaseURL: upstream.URL}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, authUser))
+			next.ServeHTTP(w, req)
+		})
+	})
+	r.Get("/api/v1/tiles/*", h.ProxyMartinTile)
+
+	// Populate cache with summits only.
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/summits/10/1/1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initial summits = %d, want 200", rec.Code)
+	}
+
+	// basemap not yet present -> 404.
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/10/1/1", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("before hot-reload basemap = %d, want 404", rec.Code)
+	}
+
+	// Simulate hot-reload of basemap.pmtiles after miss-refresh cooldown.
+	mu.Lock()
+	hasBasemap = true
+	mu.Unlock()
+	h.martinCatalog.mu.Lock()
+	h.martinCatalog.lastRefresh = time.Now().Add(-martinCatalogMissRefreshCooldown - time.Second)
+	h.martinCatalog.mu.Unlock()
+
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/10/1/1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("after hot-reload basemap = %d, want 200", rec.Code)
+	}
+}
+
+func TestProxyMartinTile_CatalogUnreachableReturns502(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer upstream.Close()
+
+	rec := httptest.NewRecorder()
+	newTileProxyRouter(upstream.URL, authUser).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/0/0/0", nil))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", rec.Code)
+	}
+}
+
+func TestProxyMartinTile_CoalescesCatalogRefreshAndFallsBackToStaleOnError(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+
+	var catalogHits atomic.Int32
+	var failCatalog atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			catalogHits.Add(1)
+			time.Sleep(25 * time.Millisecond)
+			if failCatalog.Load() {
+				http.Error(w, "transient error", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":{"basemap":{}}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte("pbf"))
+	}))
+	defer upstream.Close()
+
+	h := &Handler{MartinBaseURL: upstream.URL}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, authUser))
+			next.ServeHTTP(w, req)
+		})
+	})
+	r.Get("/api/v1/tiles/*", h.ProxyMartinTile)
+
+	// Fire 8 concurrent tile requests on a cold cache — catalog should be fetched only once.
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/10/529/349", nil)
+			r.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("req %d status = %d, want 200", i, rec.Code)
+			}
+		})
+	}
+	wg.Wait()
+
+	if hits := catalogHits.Load(); hits != 1 {
+		t.Fatalf("concurrent catalog hits = %d, want 1", hits)
+	}
+
+	// Expire cache and simulate transient /catalog error -> stale snapshot still serves basemap.
+	failCatalog.Store(true)
+	h.martinCatalog.mu.Lock()
+	h.martinCatalog.expiresAt = time.Now().Add(-time.Second)
+	h.martinCatalog.mu.Unlock()
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/10/529/349", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stale fallback status = %d, want 200", rec.Code)
+	}
+}
+
+func TestProxyMartinTile_FailedCatalogRefreshIsNotRepeatedPerRequest(t *testing.T) {
+	const authUser = "00000000-0000-0000-0000-0000000000a1"
+
+	var catalogHits atomic.Int32
+	var tileHits atomic.Int32
+	var failCatalog atomic.Bool
+	failCatalog.Store(true)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			catalogHits.Add(1)
+			time.Sleep(25 * time.Millisecond)
+			if failCatalog.Load() {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":{"basemap":{}}}`))
+			return
+		}
+		tileHits.Add(1)
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte("pbf"))
+	}))
+	defer upstream.Close()
+
+	h := &Handler{MartinBaseURL: upstream.URL}
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, authUser))
+			next.ServeHTTP(w, req)
+		})
+	})
+	r.Get("/api/v1/tiles/*", h.ProxyMartinTile)
+
+	serve := func() int {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tiles/basemap/10/529/349", nil))
+		return rec.Code
+	}
+
+	// Cold cache, catalog down: concurrent requests share one failed probe.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if code := serve(); code != http.StatusBadGateway {
+				t.Errorf("status = %d, want 502", code)
+			}
+		})
+	}
+	wg.Wait()
+	if hits := catalogHits.Load(); hits != 1 {
+		t.Fatalf("catalog hits with cold cache = %d, want 1", hits)
+	}
+	if hits := tileHits.Load(); hits != 0 {
+		t.Fatalf("tile hits without catalog = %d, want 0", hits)
+	}
+
+	// Once the catalog recovers and the cooldown has passed, the next request refreshes.
+	failCatalog.Store(false)
+	h.martinCatalog.mu.Lock()
+	h.martinCatalog.failedAt = time.Now().Add(-martinCatalogFailureCooldown)
+	h.martinCatalog.mu.Unlock()
+	if code := serve(); code != http.StatusOK {
+		t.Fatalf("status after recovery = %d, want 200", code)
+	}
+	if hits := catalogHits.Load(); hits != 2 {
+		t.Fatalf("catalog hits after recovery = %d, want 2", hits)
+	}
+
+	// Expired snapshot, catalog down again: the stale snapshot keeps serving
+	// and further requests within the cooldown do not probe again.
+	failCatalog.Store(true)
+	h.martinCatalog.mu.Lock()
+	h.martinCatalog.expiresAt = time.Now().Add(-time.Second)
+	h.martinCatalog.mu.Unlock()
+	for range 5 {
+		if code := serve(); code != http.StatusOK {
+			t.Fatalf("stale fallback status = %d, want 200", code)
+		}
+	}
+	if hits := catalogHits.Load(); hits != 3 {
+		t.Fatalf("catalog hits with stale snapshot = %d, want 3", hits)
+	}
+}
+
+func TestProxyMartinTile_RefreshSurvivesCancelledClient(t *testing.T) {
+	var catalogHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/catalog" {
+			catalogHits.Add(1)
+			time.Sleep(50 * time.Millisecond)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tiles":{"basemap":{}}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		_, _ = w.Write([]byte("pbf"))
+	}))
+	defer upstream.Close()
+
+	h := &Handler{MartinBaseURL: upstream.URL}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(10*time.Millisecond, cancel)
+	if _, err := h.isAllowedMartinSource(ctx, "basemap"); err != nil {
+		t.Fatalf("isAllowedMartinSource with cancelled client: %v", err)
+	}
+
+	allowed, err := h.isAllowedMartinSource(context.Background(), "basemap")
+	if err != nil || !allowed {
+		t.Fatalf("allowed = %v, err = %v; want true, nil", allowed, err)
+	}
+	if hits := catalogHits.Load(); hits != 1 {
+		t.Fatalf("catalog hits = %d, want 1 (refresh must survive the cancelled client)", hits)
 	}
 }
