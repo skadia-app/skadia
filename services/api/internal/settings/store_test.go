@@ -258,12 +258,8 @@ func TestSettingsStoreInvalidRuntimeLimitValuesFallback(t *testing.T) {
 	}
 
 	pool := settingsTestPool(t)
-	defer pool.Close()
 	ctx := context.Background()
 	setSetting(t, pool, "limits.max_activity_photos_per_activity", "-5")
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, "limits.max_activity_photos_per_activity")
-	})
 
 	store := newTestSettingsStore(t, pool)
 	if err := store.Reload(ctx); err != nil {
@@ -277,7 +273,6 @@ func TestSettingsStoreInvalidRuntimeLimitValuesFallback(t *testing.T) {
 
 func TestSettingsStoreOpenRegistrationRequiresCompleteSMTP(t *testing.T) {
 	pool := settingsTestPool(t)
-	defer pool.Close()
 	ctx := context.Background()
 	keys := []string{"registration.mode", "smtp.host", "smtp.port", "smtp.username", "smtp.password", "smtp.from", "smtp.tls"}
 	_, _ = pool.Exec(ctx, `DELETE FROM server_settings WHERE key = ANY($1)`, keys)
@@ -312,6 +307,9 @@ func TestSettingsStoreTTLRefresh(t *testing.T) {
 		`INSERT INTO server_settings (key, value, encrypted, updated_at) VALUES ($1, $2, false, NOW())
 		 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
 		"library.user_can_edit_schemas", "true")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, "library.user_can_edit_schemas")
+	})
 
 	// Force cache rebuild
 	_ = store.Reload(ctx)
@@ -372,7 +370,6 @@ func TestSettingsStoreStartupRecoversFromLoadCacheFailure(t *testing.T) {
 
 func TestSettingsStoreSingleFlightConcurrentGet(t *testing.T) {
 	pool := settingsTestPool(t)
-	defer pool.Close()
 	store := newTestSettingsStore(t, pool)
 
 	// Trigger TTL expiry

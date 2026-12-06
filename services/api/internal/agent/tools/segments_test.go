@@ -49,7 +49,7 @@ func TestQuerySegmentsFiltersBySegmentEffortUserID(t *testing.T) {
 	})
 
 	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
-		Query:          "Hill",
+		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           365,
 		Limit:          5,
@@ -118,7 +118,7 @@ func TestQuerySegmentsDefaultWindowExcludesOldPR(t *testing.T) {
 	}
 
 	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
-		Query:          "Hill",
+		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           365,
 		Limit:          5,
@@ -228,7 +228,7 @@ func TestQuerySegmentsCanUseWiderWindowForHistoricalPR(t *testing.T) {
 	}
 
 	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
-		Query:          "Hill",
+		Query:          "Hill Repeat",
 		IncludeEfforts: true,
 		Days:           1000,
 		Limit:          5,
@@ -264,7 +264,7 @@ func TestQuerySegmentsAppliesEffortFilters(t *testing.T) {
 	})
 
 	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{
-		Query:         "Hill",
+		Query:         "Hill Repeat",
 		Days:          365,
 		Limit:         5,
 		SportType:     "running",
@@ -316,7 +316,7 @@ func TestQuerySegmentsDefaultsToLeaderboardEfforts(t *testing.T) {
 		t.Fatalf("insert excluded effort: %v", err)
 	}
 
-	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{Query: "Hill", IncludeEfforts: true, Limit: 5})
+	got, err := querySegments(ctx, pool, ownerID, querySegmentsArgs{Query: "Hill Repeat", IncludeEfforts: true, Limit: 5})
 	if err != nil {
 		t.Fatalf("querySegments: %v", err)
 	}
@@ -391,7 +391,7 @@ func insertToolTestSegmentFixture(t *testing.T, pool *pgxpool.Pool, ownerID, oth
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO segments (id, created_by, name, sport_group, allowed_predicates, distance_m, elevation_gain_m)
-		VALUES ($1::uuid, $2::uuid, 'Hill Repeat', 'cycling', '[{"sport":"cycling","sub_type":"road"}]'::jsonb, 1234, 56)
+		VALUES ($1::uuid, $2::uuid, 'Hill Repeat Fixture', 'cycling', '[{"sport":"cycling","sub_type":"road"}]'::jsonb, 1234, 56)
 	`, ids.segmentID, ownerID); err != nil {
 		t.Fatalf("insert segment: %v", err)
 	}
