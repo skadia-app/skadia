@@ -1,0 +1,316 @@
+package database
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// Lease jobs are background_jobs rows that any API process may run and
+// resume. A lease job carries run_params (never NULL for a lease job), a
+// cursor (cursor_activity_id, the last processed activity in id order) and
+// a lease (locked_by, lease_until). A process claims a job whose lease is
+// absent or expired, renews the lease with every step and loses the job
+// when another process claims it after the lease expired. Lease jobs are
+// exempt from the startup fail path and the resume age limit: a running
+// lease job may belong to another live process.
+
+// ErrLeaseLost: the job's lease belongs to another worker now, or the job
+// is no longer running. The worker must stop without writing further.
+var ErrLeaseLost = errors.New("background job lease lost")
+
+// LeaseJob is a claimed lease job.
+type LeaseJob struct {
+	ID, UserID, JobType string
+	// Cursor is the last processed activity id; "" before the first step.
+	Cursor          string
+	ProgressCurrent int64
+	ProgressTotal   int64
+	// Params are run_params as stored by InsertLeaseJob.
+	Params []byte
+	// Metadata is the job's metadata ({} when unset).
+	Metadata  []byte
+	StartedAt time.Time
+	// LockedBy is the worker that holds the lease.
+	LockedBy   string
+	LeaseUntil time.Time
+}
+
+func leaseTTL(ttl time.Duration) string {
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	return fmt.Sprintf("%d milliseconds", ttl.Milliseconds())
+}
+
+// InsertLeaseJob inserts a running lease job without a lease; a worker
+// claims it with ClaimLeaseJob. Like InsertBackgroundJobGuarded it
+// returns ("", false, nil) when a job of the same type is already running
+// for the user. params is stored as run_params ({} when empty).
+func (db *DB) InsertLeaseJob(ctx context.Context, userID, jobType string, params []byte) (string, bool, error) {
+	if len(params) == 0 {
+		params = []byte("{}")
+	}
+	id := uuid.New().String()
+	// Predicate matches idx_bg_jobs_one_running (migration 000358_lift_review_state.up.sql).
+	tag, err := db.Pool.Exec(ctx, `
+		INSERT INTO background_jobs (id, user_id, job_type, status, run_params, updated_at)
+		VALUES ($1, $2, $3, 'running', $4::jsonb, NOW())
+		ON CONFLICT (user_id, job_type) WHERE status = 'running' AND job_type <> 'lift_recompute' DO NOTHING
+	`, id, userID, jobType, string(params))
+	if err != nil {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", false, nil
+	}
+	return id, true, nil
+}
+
+// ClaimLeaseJob claims the oldest running lease job of one of the given
+// types whose lease is absent or expired, and leases it to workerID for
+// ttl. It returns (nil, nil) when there is none. A job whose lease is
+// still valid is never returned, so two workers never hold the same job.
+func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration) (*LeaseJob, error) {
+	if workerID == "" {
+		return nil, errors.New("claim lease job: empty worker id")
+	}
+	if len(types) == 0 {
+		return nil, nil
+	}
+	var j LeaseJob
+	var cursor *string
+	err := db.Pool.QueryRow(ctx, `
+		WITH picked AS (
+			SELECT id
+			FROM background_jobs
+			WHERE status = 'running'
+			  AND run_params IS NOT NULL
+			  AND job_type = ANY($1::text[])
+			  AND (lease_until IS NULL OR lease_until < NOW())
+			ORDER BY started_at, id
+			FOR UPDATE SKIP LOCKED
+			LIMIT 1
+		)
+		UPDATE background_jobs b
+		SET locked_by = $2,
+		    lease_until = NOW() + $3::interval,
+		    updated_at = NOW()
+		FROM picked
+		WHERE b.id = picked.id
+		RETURNING b.id::text, b.user_id, b.job_type, b.cursor_activity_id::text,
+		          b.progress_current, b.progress_total, b.run_params,
+		          COALESCE(b.metadata, '{}'::jsonb), b.started_at, b.locked_by, b.lease_until
+	`, types, workerID, leaseTTL(ttl)).Scan(
+		&j.ID, &j.UserID, &j.JobType, &cursor,
+		&j.ProgressCurrent, &j.ProgressTotal, &j.Params,
+		&j.Metadata, &j.StartedAt, &j.LockedBy, &j.LeaseUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("claim lease job: %w", err)
+	}
+	j.Cursor = strOrEmpty(cursor)
+	return &j, nil
+}
+
+// AdvanceLeaseJob stores the cursor and progress of workerID's job and
+// renews its lease for ttl. It returns ErrLeaseLost when workerID no
+// longer holds the job.
+func (db *DB) AdvanceLeaseJob(ctx context.Context, jobID, workerID string, cursor string, progress int64, ttl time.Duration) error {
+	return db.AdvanceLeaseJobMetadata(ctx, jobID, workerID, cursor, progress, nil, ttl)
+}
+
+// AdvanceLeaseJobMetadata is AdvanceLeaseJob that also replaces the job's
+// metadata in the same statement (nil keeps it), so counters and cursor
+// stay consistent across a takeover. A successful advance is progress: it
+// resets the consecutive transient-failure count (LeaseJobRetries).
+func (db *DB) AdvanceLeaseJobMetadata(ctx context.Context, jobID, workerID string, cursor string, progress int64, metadata []byte, ttl time.Duration) error {
+	var meta *string
+	if metadata != nil {
+		meta = new(string(metadata))
+	}
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET cursor_activity_id = NULLIF($3, '')::uuid,
+		    progress_current = $4,
+		    metadata = COALESCE($5::jsonb, metadata) - '`+leaseRetriesKey+`',
+		    lease_until = NOW() + $6::interval,
+		    updated_at = NOW()
+		WHERE id = $1
+		  AND locked_by = $2
+		  AND status = 'running'
+	`, jobID, workerID, cursor, progress, meta, leaseTTL(ttl))
+	if err != nil {
+		return fmt.Errorf("advance lease job: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// SetLeaseJobTotal stores progress_total of workerID's job; ErrLeaseLost
+// when workerID no longer holds it.
+func (db *DB) SetLeaseJobTotal(ctx context.Context, jobID, workerID string, total int64) error {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE background_jobs SET progress_total = $3, updated_at = NOW()
+		WHERE id = $1 AND locked_by = $2 AND status = 'running'
+	`, jobID, workerID, total)
+	if err != nil {
+		return fmt.Errorf("set lease job total: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// ReleaseLeaseJob gives up workerID's lease without finishing the job (for
+// a graceful shutdown), so another process can claim it at once.
+func (db *DB) ReleaseLeaseJob(ctx context.Context, jobID, workerID string) error {
+	_, err := db.Pool.Exec(ctx, `
+		UPDATE background_jobs SET locked_by = NULL, lease_until = NULL, updated_at = NOW()
+		WHERE id = $1 AND locked_by = $2 AND status = 'running'
+	`, jobID, workerID)
+	if err != nil {
+		return fmt.Errorf("release lease job: %w", err)
+	}
+	return nil
+}
+
+// leaseRetriesKey is the metadata key holding the number of consecutive
+// transient failures of a lease job since its last advance.
+const leaseRetriesKey = "lease_retries"
+
+// LeaseJobRetries returns the consecutive transient-failure count stored in
+// a lease job's metadata (0 when none).
+func LeaseJobRetries(metadata []byte) int {
+	if len(metadata) == 0 {
+		return 0
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(metadata, &m); err != nil {
+		return 0
+	}
+	var n int
+	if raw, ok := m[leaseRetriesKey]; ok {
+		_ = json.Unmarshal(raw, &n)
+	}
+	return n
+}
+
+// RetryLeaseJobLater gives up workerID's lease after a transient failure
+// without finishing the job: the cursor, progress and metadata stay as
+// last advanced, the failure count becomes retries, and nobody can claim
+// the job before backoff has passed (the expiry of the released lease is
+// the not-before time). It returns ErrLeaseLost when workerID no longer
+// holds the job.
+func (db *DB) RetryLeaseJobLater(ctx context.Context, jobID, workerID string, retries int, backoff time.Duration) error {
+	tag, err := db.Pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET locked_by = NULL,
+		    lease_until = NOW() + $4::interval,
+		    metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{`+leaseRetriesKey+`}', to_jsonb($3::int)),
+		    updated_at = NOW()
+		WHERE id = $1 AND locked_by = $2 AND status = 'running'
+	`, jobID, workerID, retries, leaseTTL(backoff))
+	if err != nil {
+		return fmt.Errorf("retry lease job later: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+
+// IsTransientDBError reports whether err is a database failure that may
+// pass on its own: a connection or network failure, a timeout or query
+// cancellation on the server side, a serialization failure or deadlock,
+// insufficient resources, or a server shutting down. Errors in the data or
+// the statement (and every other SQLSTATE class) are not transient.
+func IsTransientDBError(err error) bool {
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		switch pgErr.Code[:2] {
+		case "08", // connection exception
+			"40", // transaction rollback: serialization failure, deadlock
+			"53", // insufficient resources
+			"57", // operator intervention: query canceled (statement timeout), admin shutdown
+			"58": // system error
+			return true
+		}
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err) || pgconn.SafeToRetry(err) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var connErr *pgconn.ConnectError
+	return errors.As(err, &connErr)
+}
+
+// LeaseJobCompletion describes how a lease job ends.
+type LeaseJobCompletion struct {
+	Failed bool
+	Error  string
+	// Metadata replaces the job's metadata when not nil.
+	Metadata []byte
+	Notify   CompleteJobOptions
+}
+
+// CompleteLeaseJob finishes workerID's job as completed or failed and
+// clears the lease. It returns ErrLeaseLost when workerID no longer holds
+// the job. The in-app completion notification follows c.Notify.
+func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c LeaseJobCompletion) error {
+	status := "completed"
+	if c.Failed {
+		status = "failed"
+	}
+	var meta *string
+	if c.Metadata != nil {
+		meta = new(string(c.Metadata))
+	}
+	var userID, jobType string
+	var entityName *string
+	err := db.Pool.QueryRow(ctx, `
+		UPDATE background_jobs
+		SET status = $3,
+		    finished_at = NOW(),
+		    error = NULLIF($4, ''),
+		    metadata = COALESCE($5::jsonb, metadata),
+		    lease_until = NULL,
+		    updated_at = NOW()
+		WHERE id = $1
+		  AND locked_by = $2
+		  AND status = 'running'
+		RETURNING user_id, job_type, entity_name
+	`, jobID, workerID, status, c.Error, meta).Scan(&userID, &jobType, &entityName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrLeaseLost
+	}
+	if err != nil {
+		return fmt.Errorf("complete lease job: %w", err)
+	}
+	if (!c.Failed && c.Notify.SuppressSuccessNotification) || (c.Failed && c.Notify.SuppressFailureNotification) {
+		return nil
+	}
+	db.notifyJobCompletion(ctx, userID, jobType, entityName, c.Failed)
+	return nil
+}
