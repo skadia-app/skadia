@@ -215,6 +215,14 @@ jobs:
         working-directory: frontend
         run: npm test -- --run
 
+      - name: Cache basemap assets
+        # actions/cache v6.1.0 — pinned by SHA.
+        if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: frontend/public/basemap-assets
+          key: basemap-assets-${{ hashFiles('frontend/basemap-assets.manifest.json') }}
+
       - name: Build frontend
         if: ${{ success() || steps.lint.outcome == 'failure' || steps.format.outcome == 'failure' }}
         working-directory: frontend

@@ -25,6 +25,7 @@ tmp/
 
 # Frontend npm commands must run from frontend/; ignore accidental root lockfile.
 /package-lock.json
+frontend/public/basemap-assets/
 
 # Python
 __pycache__/

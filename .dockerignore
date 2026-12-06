@@ -34,6 +34,7 @@ frontend/node_modules/
 frontend/dist/
 frontend/.vite/
 frontend/.cache/
+frontend/public/basemap-assets/
 
 services/api/vendor/
 services/api/.config/
