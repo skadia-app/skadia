@@ -11,6 +11,11 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Self-hosted offline vector base maps now render end-to-end across all maps in Skadia from a local `data/tiles/basemap.pmtiles` archive, with self-hosted fonts and map icons served directly from the Skadia instance, zero external map requests, automatic light/dark palette matching your app theme, and labels in your selected language (`de`, `en`, `fr`, `it`, `es`).
 - When an external base map is unreachable (offline or behind a captive portal) and an offline base map is available, Skadia automatically falls back to the offline base map for the session and displays a one-time notice without overwriting your saved default or changing your dark/light theme.
 - All maps in Skadia — including activity detail maps, multisport maps, segment minimaps, track editors, comparison maps, tag/privacy/zone editors, and static activity track thumbnails — now follow your configured default base layer from Settings and preserve overlays across theme, language, and base-layer switches.
+- Login, registration, password reset, email verification and the other pages you can open without signing in now have a language selector; the choice applies immediately and is saved to your profile when you are signed in (#168).
+- New accounts start in the language picked before signing up or signing in with a social account (#168).
+- Multi-file activity uploads show their progress (N of M) and the state of every file (waiting, processing, imported, updated, duplicate, no activity, unsupported, failed) with the reason for failures; files dropped while an upload runs are added to it, and closing the upload panel stops it (#159).
+- The summit collection shows summits, passes and saddles together: passes and saddles carry a pass icon and label, and a toggle hides them from the list and both maps (#167).
+- Administrators can fill in missing country names and ISO country codes of existing activities from local boundary data with `POST /api/v1/admin/backfill-activity-countries` (`dry_run`, `force`) (#127, #161).
 
 ### Changed
 
@@ -21,6 +26,20 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Removed the legacy `VITE_MARTIN_URL` frontend environment variable and dropped `https://protomaps.github.io` from the Content-Security-Policy header.
 - Automatic fusion-candidate checks after imports now coalesce behind a 15-second trailing debounce and complete silently when no new candidates are found; a notification appears in the Notification Center only when genuinely new multi-device fusion candidates are discovered (#117).
 - A database migration sets new accounts to start with a non-stale fusion cache, adds a wall-clock invalidation timestamp for cross-replica debouncing, backfills empty accounts still on the legacy initial counter, and normalizes legacy non-canonical `fusion_candidates` pairs so dismissing them works reliably (#117).
+- `scripts/setup.sh` generates a `TILES_DB_PASSWORD` secret for the tile server role. Until it is set, the tile server uses the database owner password and the API logs a warning at startup (#165).
+- **Upgrade note:** The PostgreSQL container joins the new internal `tiles` network, so the first `./scripts/compose.sh up -d` after this update recreates and restarts it together with the API and the tile server. Run `scripts/setup.sh` again (or set `TILES_DB_PASSWORD` in `.env`) to give the tile server its own password. The `skadia_tiles` role, like `skadia_readonly`, is global to the PostgreSQL cluster; run one Skadia installation per cluster (#165, #187).
+- Skadia defaults to English when no saved language and no supported browser language is found, and new accounts default to English. Existing accounts keep their language (#168).
+- Saddles count as passes: summit statistics, the "Highest summit" card, badges and the summit count in rules no longer include them (#167).
+- The summit activity list (`GET /api/v1/summits/{id}/activities`) accepts `osm_type`; `osm_type=unknown` selects visits without a known OSM type (#166).
+- **Upgrade note:** Stop all API replicas of the previous version before the migrations for summit identity and saddles run. The first of them reads the whole points-of-interest table once while it is locked (about 20–30 s on a large import); the API starts after it finishes (#166, #167).
+- **Upgrade note:** After the update, run `POST /api/v1/admin/backfill-activity-countries` once (optionally first with `dry_run=true`), and again with `force=true` after a boundary re-import that adds country codes (#127, #161).
+- The summit collection country filter matches by ISO country code; regions without a previous mapping work now (#161).
+- The readiness backfill and import debug snapshot scripts moved to `scripts/dev/` and run through `scripts/compose.sh`; the readiness backfill uses a pinned one-shot tools service. The deployment smoke check waits on `/readyz` (#178).
+- **Upgrade note:** Values of scaled developer data fields imported before this version are re-read once in the background from the original files. The run is paced, logs its progress, leaves activities without a readable original file unchanged (logged with their ID) and retries after storage or database errors at the next start (#176).
+
+### Security
+
+- The tile server is reachable only on an internal network that the API and the database join, and every tile request goes through the authenticated API tile proxy. It connects with its own least-privilege database role (`skadia_tiles`); heatmap tiles are empty when a request carries no valid user id instead of containing the heatmaps of all users (#165).
 
 ### Fixed
 
@@ -32,6 +51,17 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Empty accounts and accounts with fewer than two GPS activities no longer spawn empty fusion-queue background jobs or notifications, and uploading multiple files no longer fires one fusion job per file (#117).
 - The Active Jobs popover now pins running jobs above recently finished jobs inside a scrollable viewport-bounded panel so long-running jobs are no longer buried below newer completions (#123).
 - Fusion candidate detection now requires real temporal overlap whenever both activities have a valid end time or elapsed duration instead of matching consecutive non-overlapping activities recorded from the same start area, while still matching late-started second devices (#124).
+- Activities store ISO country codes from local boundary data, the visited-country list fills again for GPS activities, the end country is saved, and near borders a country name is no longer paired with a neighbouring country's code (#127, #161).
+- A summit and an unrelated OpenStreetMap object with the same number no longer share their visited state (#166).
+- Saddles are no longer counted and drawn as summits (#167).
+- Values of scaled developer data fields are shown with the correct magnitude; activities from very early imports get the names of their developer data fields, and runs with power from a developer data field get their training load recalculated (#176).
+- Running smoothness, glucose and radar vehicle count and distance appear in the charts also when the device records them as whole numbers (#176).
+- Correcting the elevation from the terrain model keeps all other recorded data, and concurrent changes to an activity's track no longer overwrite each other (#184).
+- Creating, extending, reverting or dissolving a recording group refreshes gear totals and the heatmap, and a dissolved group stays dissolved (#179).
+- The sport conflict dialog and the import queue resolve conflicts with the complete sport (type, subtype and modifiers); a rejected choice shows an actionable message, and resolving a conflict keeps a manual heatmap exclusion (#164).
+- Uploads repeat once after a token refresh during a long batch without importing a file twice (#159).
+- After a full OSM re-import or an automatic table repair, the points-of-interest layer keeps its read permissions for the tile server and the SQL assistant (#165).
+- Sign-in and account error messages from the server are translated instead of showing a generic error (#168).
 
 ---
 
