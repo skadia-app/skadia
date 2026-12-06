@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"log/slog"
 	"net/http"
@@ -1621,9 +1620,7 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	// IMPORTANT: The lock connection must be pinned (Acquire) because advisory locks
 	// are session-level — if we used Pool.QueryRow, pgx would return the connection
 	// to the pool immediately and the lock would be held on an arbitrary connection.
-	h := fnv.New32a()
-	h.Write([]byte(regionID))
-	lockKey := int64(h.Sum32())
+	lockKey := regionImportLockKey(regionID)
 
 	lockConn, err := p.Pool.Acquire(ctx)
 	if err != nil {
@@ -2056,6 +2053,10 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 			slog.Warn("osm import: ST_MakeValid failed (non-fatal)", "table", table, "error", err)
 		}
 	}
+
+	// The merge and the geometry validation rewrote osm_boundaries rows of
+	// this region; index them (only rows without a current index row).
+	p.refreshCountryBoundaryIndex(ctx, regionID)
 
 	// NOTE: reporter.Complete() is NOT called here — the caller manages job completion
 	// because multiple regions share one reporter in sequential mode.
