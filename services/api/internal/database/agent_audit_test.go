@@ -3,7 +3,6 @@ package database
 import (
 	"context"
 	"encoding/json"
-	"net/url"
 	"testing"
 
 	"github.com/google/uuid"
@@ -188,15 +187,5 @@ func agentAuditTestDB(t *testing.T) (*DB, string) {
 
 func agentAuditReadonlyPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	u, err := url.Parse(testdb.RequireSafeDSN(t))
-	if err != nil {
-		t.Fatalf("parse TEST_DATABASE_URL: %v", err)
-	}
-	u.User = url.UserPassword("skadia_readonly", "skadia_readonly_password")
-	pool, err := pgxpool.New(context.Background(), u.String())
-	if err != nil {
-		t.Fatalf("connect readonly pool: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
+	return testdb.OpenReadonly(t)
 }
