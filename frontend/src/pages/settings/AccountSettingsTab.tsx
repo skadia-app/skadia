@@ -33,7 +33,7 @@ import {
 import { triggerNativeDownload } from '@/api/client'
 import { fmtDateTime, parseUserAgent } from '@/lib/format'
 import type { UnitSystem } from '@/lib/units'
-import { LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
 import CountryFlag from '@/components/CountryFlag'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import ApiKeysSection from './ApiKeysSection'
@@ -112,10 +112,6 @@ function ProfileSection() {
       </form>
     </Section>
   )
-}
-
-function getLanguageAccessibleName(option: { label: string; nativeLabel: string }): string {
-  return option.nativeLabel === option.label ? option.label : `${option.nativeLabel}, ${option.label}`
 }
 
 // Preferences section.
