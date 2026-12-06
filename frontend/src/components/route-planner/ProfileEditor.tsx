@@ -10,7 +10,7 @@ import {
 import { PROFILE_ORDER } from '@/lib/profileLabels'
 import { getProfileDefaults as fetchProfileDefaults, type ProfileDefaultsResponse } from '@/api/routes'
 import { routeSportOptions } from '@/lib/sportTaxonomy'
-import { ROUTE_MODIFIER_LABELS } from '@/lib/routeModifierLabels'
+import { getRouteModifierLabels } from '@/lib/routeModifierLabels'
 import type { ModifierFilters, SportPredicate } from '@/lib/sportPredicates'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
@@ -66,12 +66,10 @@ const HIGHWAY_COST_DEFS: HighwayCostDef[] = [
 ]
 
 const VISIBLE_MODIFIER_FILTER_KEYS = ['is_electric'] as const satisfies readonly (keyof ModifierFilters)[]
-const MODIFIER_FILTER_OPTIONS: { key: keyof ModifierFilters; label: string }[] = [
-  ...VISIBLE_MODIFIER_FILTER_KEYS.map(key => ({
-    key,
-    label: ROUTE_MODIFIER_LABELS[key],
-  })),
-]
+function modifierFilterOptions(): { key: keyof ModifierFilters; label: string }[] {
+  const labels = getRouteModifierLabels()
+  return VISIBLE_MODIFIER_FILTER_KEYS.map(key => ({ key, label: labels[key] }))
+}
 type ModifierFilterValue = 'any' | 'true' | 'false'
 
 // ─── Sub-components ────────────────────────────────────────────────────────
@@ -645,7 +643,7 @@ export default function ProfileEditor({ config, onChange }: ProfileEditorProps) 
           </button>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
-          {MODIFIER_FILTER_OPTIONS.map(option => (
+          {modifierFilterOptions().map(option => (
             <label key={option.key} className="space-y-1 text-xs text-neutral-700 dark:text-neutral-300">
               <span>{option.label}</span>
               <select
