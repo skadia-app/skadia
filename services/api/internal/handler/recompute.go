@@ -645,7 +645,13 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			if err := h.DB.DeleteTrackTx(ctx, tx, activityID); err != nil {
 				return err
 			}
-			return h.DB.InsertTrackTx(ctx, tx, activityID, data.TrackPoints)
+			if err := h.DB.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
+				return err
+			}
+			if len(data.TrackPoints) >= 2 {
+				return h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID)
+			}
+			return nil
 		})
 		if err != nil {
 			return err

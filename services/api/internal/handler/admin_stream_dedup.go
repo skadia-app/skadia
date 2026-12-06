@@ -742,14 +742,51 @@ func (h *Handler) applyStreamDedupActivity(
 		// commit does not leave derived rows half-updated.
 		recomputeCtx, cancel := context.WithTimeout(context.Background(), streamDedupRecomputeTimeout)
 		defer cancel()
-		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, cand.HasGPS); err != nil {
+
+		effectiveHasGPS := cand.HasGPS
+		var recomputeErrs []error
+		if conflictItem.ConflictGroups > 0 && hasGPSConflictColumn(conflictItem.Columns) {
+			hasGPS, trackErr := h.DB.RebuildActivityTrackAndPublic(recomputeCtx, cand.ActivityID, cand.UserID)
+			if trackErr != nil {
+				slog.Warn("stream dedup: rebuild activity track and privacy mask failed",
+					"job_id", jobID, "activity_id", cand.ActivityID, "error", trackErr)
+				recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild track: %w", trackErr))
+			} else {
+				effectiveHasGPS = hasGPS
+				if hasGPS {
+					if hmErr := h.DB.RebuildHeatmapData(recomputeCtx, cand.ActivityID); hmErr != nil {
+						slog.Warn("stream dedup: rebuild heatmap after GPS conflict failed",
+							"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
+						recomputeErrs = append(recomputeErrs, fmt.Errorf("rebuild heatmap: %w", hmErr))
+					}
+				} else if hmErr := h.DB.DeleteHeatmapData(recomputeCtx, cand.ActivityID); hmErr != nil {
+					slog.Warn("stream dedup: delete heatmap after GPS cleared failed",
+						"job_id", jobID, "activity_id", cand.ActivityID, "error", hmErr)
+					recomputeErrs = append(recomputeErrs, fmt.Errorf("delete heatmap: %w", hmErr))
+				}
+			}
+		}
+
+		if err := h.recomputeDerivedFromStoredStreams(recomputeCtx, cand.ActivityID, cand.UserID, cand.SportType, effectiveHasGPS); err != nil {
+			recomputeErrs = append(recomputeErrs, err)
+		}
+		if len(recomputeErrs) > 0 {
 			report.RecomputeFailedActivities++
 			appendCappedActivityID(&report.RecomputeFailedIDs, cand.ActivityID)
-			appendStreamDedupError(report, fmt.Sprintf("activity %s: derived recompute: %v", cand.ActivityID, err))
+			appendStreamDedupError(report, fmt.Sprintf("activity %s: derived recompute: %v", cand.ActivityID, errors.Join(recomputeErrs...)))
 		}
 		return true, true
 	}
 	return false, true
+}
+
+func hasGPSConflictColumn(cols []string) bool {
+	for _, col := range cols {
+		if col == "lat" || col == "lng" || col == "lat_lng_partial" {
+			return true
+		}
+	}
+	return false
 }
 
 func buildStreamDedupConflictItem(cand database.StreamDedupCandidate, rep activityutil.ConsolidateReport) StreamDedupConflictItem {

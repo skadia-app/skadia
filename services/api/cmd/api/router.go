@@ -399,6 +399,7 @@ func mountAPIRoutes(
 			r.Post("/activities/{id}/correct-distance", h.CorrectActivityDistance)
 			r.Post("/activities/{id}/reset-distance", h.ResetActivityDistance)
 			r.Get("/activities/{id}/streams", h.GetStreams)
+			r.Get("/activities/{id}/track", h.GetActivityTrack)
 			r.Get("/activities/{id}/developer-fields", h.GetActivityDeveloperFields)
 			r.Get("/activities/{id}/sensors", h.GetSensors)
 			r.Get("/activities/{id}/laps", h.GetLaps)

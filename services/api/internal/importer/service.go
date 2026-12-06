@@ -284,10 +284,17 @@ func (s *Service) PostProcess(
 			go s.runWeatherStreamRefinement(activityID, userID, data)
 		}
 
-		// Track (fatal on error)
-		if err := s.DB.InsertTrack(gCtx, activityID, data.TrackPoints); err != nil {
+		// Track + privacy mask (fatal on error so active privacy zones are
+		// applied before heatmap generation).
+		if err := s.DB.InsertTrackWithRate(gCtx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
 			slog.Error("insert track failed", "error", err)
 			return fmt.Errorf("insert track: %w", err)
+		}
+		if len(data.TrackPoints) >= 2 {
+			if err := s.DB.SyncTrackPublicIfNeeded(gCtx, activityID, userID); err != nil {
+				slog.Error("sync track_public failed", "error", err)
+				return fmt.Errorf("sync track_public: %w", err)
+			}
 		}
 
 		// Heatmap (best-effort, logged only; skip for heatmap-excluded and group-secondary activities)
