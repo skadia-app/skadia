@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -124,11 +125,23 @@ func (db *DB) SyncWeatherTagsToActivityTags(ctx context.Context, activityID, use
 }
 
 // InsertWeatherReadings replaces all weather readings for an activity atomically.
+// Locks the parent activity row FOR NO KEY UPDATE before modifying
+// activity_weather so concurrent activity deletion cannot AB-BA deadlock or hit
+// a foreign-key violation. Returns nil when the activity no longer exists.
 func (db *DB) InsertWeatherReadings(ctx context.Context, activityID string, readings []model.WeatherReading) error {
 	if len(readings) == 0 {
 		return nil
 	}
 	return pgx.BeginFunc(ctx, db.Pool, func(tx pgx.Tx) error {
+		var one int
+		if err := tx.QueryRow(ctx,
+			`SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID,
+		).Scan(&one); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("lock activity for weather readings: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
 			`DELETE FROM activity_weather WHERE activity_id = $1`, activityID,
 		); err != nil {

@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/edgetags"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
@@ -101,5 +104,18 @@ func TestComputeScalePercentagesByDistance_UsesRangeDistance(t *testing.T) {
 	}
 	if math.Abs(got.Sac["T2"]-90.0) > 0.001 {
 		t.Fatalf("Sac[T2] = %.6f, want 90.0", got.Sac["T2"])
+	}
+}
+
+func TestEnrichTrackAnalysis_MissingActivityNoOp(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &database.DB{Pool: pool}
+	settings := &model.EnrichmentSettings{
+		EnableSurfaceDetection: true,
+		EnableDifficultyScales: true,
+	}
+
+	if err := EnrichTrackAnalysis(context.Background(), db, uuid.NewString(), settings, nil, nil); err != nil {
+		t.Fatalf("EnrichTrackAnalysis for deleted/missing activity returned error: %v", err)
 	}
 }
