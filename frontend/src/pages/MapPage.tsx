@@ -32,11 +32,12 @@ import { displayActivityTitle } from '@/lib/activityTitle'
 import { useRouteEditor } from '@/components/route-planner/useRouteEditor'
 import { getAllSportKeys, DEFAULT_SPORT_COLORS } from '@/lib/sportOptions'
 import { buildMapLineColor } from '@/lib/mapSportColors'
-import { buildLayerStyle, expandSwitch, opacityPercentToFloat, type BaseStyle } from '@/lib/mapStyles'
+import { expandSwitch, opacityPercentToFloat, type BaseStyle } from '@/lib/mapStyles'
+import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
 import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { mapLayerStackDiff } from '@/lib/mapLayerStackDiff'
-import { useMapLayersMerged } from '@/hooks/useMapLayers'
+import { useBaseMapStyleMerged } from '@/hooks/useBaseMapStyle'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { useUserMapLayers, useUserMapLayersMutations } from '@/hooks/useUserMapLayers'
 import { LayerPanel } from '@/components/LayerPanel'
@@ -227,7 +228,6 @@ function loadHeatmapColor(): string {
 
 // ── Viewport persistence ─────────────────────────────────────────────────
 const VIEWPORT_KEY = 'skadia-map-viewport'
-const MAP_DEFAULTS_KEY = 'skadia-map-defaults'
 
 interface StoredViewport {
   center: [number, number]
@@ -251,20 +251,6 @@ function saveViewport(v: StoredViewport) {
   } catch {
     /* ignore */
   }
-}
-
-function loadDefaultBaseStyle(): BaseStyle {
-  try {
-    const s = localStorage.getItem(MAP_DEFAULTS_KEY)
-    if (s) {
-      const p = JSON.parse(s)
-      // Key validity is checked at render time via selectedBaseLayer; return as-is.
-      if (p.defaultBaseStyle) return p.defaultBaseStyle as BaseStyle
-    }
-  } catch {
-    /* ignore */
-  }
-  return 'osm'
 }
 
 function buildTileUrl(
@@ -327,10 +313,17 @@ export default function MapPage() {
   const themeBeforeDarkMap = useRef<'light' | 'dark'>('light')
   const [savedViewport] = useState<StoredViewport | null>(loadViewport)
 
-  // DB-driven layer catalog, merged with user-owned custom layers.
-  // base/overlay include user layers (appended after system layers by sort_order).
-  // raw / systemBase / systemOverlay stay system-only for the overlay diff pipeline.
-  const { base: baseLayers, systemOverlay: systemOverlayLayers, disabled: disabledLayers } = useMapLayersMerged()
+  const [baseStyle, setBaseStyle] = useState<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
+  // DB-driven layer catalog, merged with user-owned custom layers, gated on
+  // both map-layers and capabilities loading before resolving a style.
+  const {
+    layer: selectedBaseLayer,
+    style: resolvedBaseStyle,
+    styleKey: resolvedStyleKey,
+    baseLayers,
+    systemOverlay: systemOverlayLayers,
+    disabledLayers,
+  } = useBaseMapStyleMerged({ selectedKey: baseStyle })
   const { data: caps } = useCapabilities()
   // Overlay re-apply: track the previous stack to compute minimal diffs.
   const prevOverlayStackRef = useRef<MapLayer[]>([])
@@ -353,10 +346,6 @@ export default function MapPage() {
   const applyOrderRef = useRef(applyOrder)
   applyOrderRef.current = applyOrder
 
-  const [baseStyle, setBaseStyle] = useState<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
-  // Resolve the currently-selected base MapLayer from the DB catalog.
-  // Falls back to null while loading (map init guard handles this).
-  const selectedBaseLayer = baseLayers.find(l => l.key === baseStyle) ?? baseLayers[0] ?? null
   // Ref for accessing the current baseStyle in unmount cleanup (closure would be stale)
   const baseStyleRef = useRef<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
   const [filters, setFilters] = useState<MapFilterState>({
@@ -1664,7 +1653,8 @@ export default function MapPage() {
   const viewModeRef = useRef(viewMode)
   const teleportRef = useRef(teleportThresholdM)
   const samplingRef = useRef(samplingIntervalM)
-  const prevBaseStyleRef = useRef<BaseStyle>(savedViewport?.baseStyle ?? loadDefaultBaseStyle())
+  const appliedStyleKeyRef = useRef<string | null>(resolvedStyleKey)
+  const lastPersistedBaseStyleRef = useRef<BaseStyle>(baseStyle)
   // Save camera state before setStyle() → persistent style.load handler restores it.
   const pendingCameraRestoreRef = useRef<{ center: maplibregl.LngLat; zoom: number } | null>(null)
   useEffect(() => {
@@ -1692,12 +1682,7 @@ export default function MapPage() {
   }, [samplingIntervalM])
 
   const initialMapStyle = useMemo(
-    () =>
-      selectedBaseLayer
-        ? (buildLayerStyle(selectedBaseLayer, (caps ?? {}) as import('@/lib/mapStyles').Capabilities) as
-            | import('maplibre-gl').StyleSpecification
-            | string)
-        : ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
+    () => resolvedBaseStyle ?? ({ version: 8, sources: {}, layers: [] } as import('maplibre-gl').StyleSpecification),
     // Initial style is consumed only by RoutePlannerMap's mount effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -1724,7 +1709,7 @@ export default function MapPage() {
       center: savedViewport ? savedViewport.center : ([10.45, 51.16] as [number, number]),
       zoom: savedViewport ? savedViewport.zoom : 6,
       viewMode: viewModeRef.current,
-      baseStyle: prevBaseStyleRef.current,
+      baseStyle: baseStyleRef.current,
     }),
     [savedViewport],
   )
@@ -1762,46 +1747,32 @@ export default function MapPage() {
     }
   }, [])
 
-  // ── Catalog-load: apply real base style once the DB catalog arrives ─────
-  // When MapPage renders before the first fetch completes, the map is initialized
-  // with a minimal placeholder style (see init effect above). This effect fires
-  // once the catalog provides a valid selectedBaseLayer and swaps it in.
-  const catalogAppliedRef = useRef(false)
+  // ── Apply / switch map style whenever the resolved styleKey changes ──────
+  // Waits until both map layers and capabilities have loaded (resolvedStyleKey
+  // is null while loading) so cold loads never get stuck on an interim base.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !selectedBaseLayer || catalogAppliedRef.current) return
-    catalogAppliedRef.current = true
-    const mapCaps = (caps ?? {}) as import('@/lib/mapStyles').Capabilities
-    try {
-      map.setStyle(buildLayerStyle(selectedBaseLayer, mapCaps) as import('maplibre-gl').StyleSpecification | string)
-    } catch {
-      /* capability mismatch during cold start — ignore, user can switch manually */
+    if (!map || !resolvedBaseStyle || !resolvedStyleKey) return
+    if (appliedStyleKeyRef.current === resolvedStyleKey) return
+    const hadAppliedStyle = appliedStyleKeyRef.current !== null
+    appliedStyleKeyRef.current = resolvedStyleKey
+
+    if (hadAppliedStyle) {
+      // Save camera before setStyle() — persistent style.load handler restores it.
+      pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
     }
-  }, [baseLayers]) // eslint-disable-line react-hooks/exhaustive-deps
+    map.setStyle(resolvedBaseStyle)
+  }, [resolvedBaseStyle, resolvedStyleKey])
 
-  // ── Switch map style ───────────────────────────────────────────────────────
-  // prevBaseStyleRef prevents the redundant setStyle() call on the first render
-  // (baseStyle='osm' == initial style of the map instance). Without this guard,
-  // MapLibre would throw "Style is not done loading.. Rebuilding from scratch".
+  // Persist explicit user baseStyle selections only (never session fallbacks).
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || !selectedBaseLayer || prevBaseStyleRef.current === baseStyle) return
-    prevBaseStyleRef.current = baseStyle
-
-    // Save camera before setStyle() — persistent style.load handler restores it.
-    // map.once() would not solve the race condition: with inline StyleSpecification objects,
-    // style.load can fire synchronously before map.once() is registered.
-    pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-
-    const mapCaps = (caps ?? {}) as import('@/lib/mapStyles').Capabilities
-    map.setStyle(buildLayerStyle(selectedBaseLayer, mapCaps) as import('maplibre-gl').StyleSpecification | string)
-
-    // Persist baseStyle change to viewport
+    if (lastPersistedBaseStyleRef.current === baseStyle) return
+    lastPersistedBaseStyleRef.current = baseStyle
     const stored = loadViewport()
     if (stored) {
       saveViewport({ ...stored, baseStyle })
     }
-  }, [baseStyle]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [baseStyle])
 
   // ── Update overlay on filter/mode/settings changes ────────────────────────
   // Intentionally do NOT include showLocationTags in deps — that flag affects only

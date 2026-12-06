@@ -4,9 +4,7 @@ import * as maplibregl from '@/lib/maplibre'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { StreamPoint } from '@/api/types'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useCapabilities } from '@/hooks/useCapabilities'
-import { useMapLayers } from '@/hooks/useMapLayers'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { lineStringToSvgPoints } from '@/lib/trackSvg'
 
 interface ActivityQuickEditMiniMapProps {
@@ -29,27 +27,30 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
   const mapRef = useRef<maplibregl.Map | null>(null)
   const coords = useMemo(() => trackCoordsFromStreams(streams), [streams])
   const fallbackPoints = useMemo(() => fallbackSvgPoints(coords), [coords])
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const selectedLayer = base[0]
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     const el = mapContainerRef.current
-    if (!el || coords.length < 2 || mapRef.current || !selectedLayer) return
-
-    const initStyle = buildLayerStyle(selectedLayer, caps ?? {})
-    if (!initStyle) return
+    const initStyle = resolvedStyleRef.current
+    if (!el || coords.length < 2 || mapRef.current || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]))
 
     let fitDone = false
     const map = new maplibregl.Map({
       container: el,
-      style: initStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: coords[0],
       zoom: 12,
       interactive: false,
-      attributionControl: false,
+      attributionControl: { compact: true },
       transformRequest: mapRequestTransform,
     })
     mapRef.current = map
@@ -91,7 +92,14 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
       map.remove()
       mapRef.current = null
     }
-  }, [caps, coords, selectedLayer])
+  }, [coords, hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   if (loading) {
     return (
@@ -111,7 +119,7 @@ export default function ActivityQuickEditMiniMap({ streams, loading }: ActivityQ
 
   return (
     <>
-      {selectedLayer ? (
+      {hasStyle ? (
         <div ref={mapContainerRef} className="h-full w-full" />
       ) : fallbackPoints ? (
         <svg viewBox="0 0 200 200" className="h-full w-full bg-neutral-100 dark:bg-neutral-800">

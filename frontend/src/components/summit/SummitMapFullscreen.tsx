@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useMemo } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import * as maplibregl from '@/lib/maplibre'
@@ -7,9 +7,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { type SummitVisit } from '@/api/summits'
 import SummitActivityList from './SummitActivityList'
 import { ELEV_CLASSES, type ElevClass } from './summitConstants'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { createSummitMarker, type SummitMarker } from './markerUtils'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
@@ -59,21 +57,22 @@ export default function SummitMapFullscreen({
     yearFilter,
   })
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const defaultLayer = base[0]
-  const mapStyle = useMemo(
-    () => (defaultLayer ? buildLayerStyle(defaultLayer, caps ?? {}) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [defaultLayer?.key, caps],
-  )
+  const { style: mapStyle, styleKey } = useBaseMapStyle()
+  const mapStyleRef = useRef(mapStyle)
+  const styleKeyRef = useRef(styleKey)
+  mapStyleRef.current = mapStyle
+  styleKeyRef.current = styleKey
+  const hasStyle = mapStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   // Initialize MapLibre
   useEffect(() => {
-    if (!mapContainer.current || mapRef.current || !mapStyle) return
+    const initStyle = mapStyleRef.current
+    if (!mapContainer.current || mapRef.current || !initStyle) return
+    appliedStyleKeyRef.current = styleKeyRef.current
     const map = new maplibregl.Map({
       container: mapContainer.current,
-      style: mapStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: [11.4, 47.3],
       zoom: 7,
       transformRequest: mapRequestTransform,
@@ -84,9 +83,16 @@ export default function SummitMapFullscreen({
       map.remove()
       mapRef.current = null
     }
-    // mapStyle triggers init once layers arrive; mapRef.current guard prevents re-init.
+    // hasStyle flips false -> true once layers+capabilities finish loading; mapRef.current guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapStyle])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
+    appliedStyleKeyRef.current = styleKey
+    map.setStyle(mapStyle)
+  }, [mapStyle, styleKey])
 
   // Update markers when filters change
   useEffect(() => {

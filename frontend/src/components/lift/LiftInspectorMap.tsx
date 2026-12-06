@@ -3,14 +3,10 @@ import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { HelpCircle, Flame } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { buildLayerStyle } from '@/lib/mapStyles'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
-import { useTheme } from '@/lib/theme'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
 import { useCurrentUserId } from '@/providers/UserProvider'
-import type { MapLayer } from '@/api/mapLayers'
 import type { LiftCandidate, StreamPoint } from '@/api/types'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
@@ -90,31 +86,8 @@ export function splitTrackAtGaps(streams: StreamPoint[], gapThresholdS: number):
   return segments
 }
 
-/**
- * Selects the most appropriate base layer for the inspector given the active
- * UI theme.
- *
- * Rules (in priority order):
- *   1. Dark mode → prefer a layer with key === 'dark' (matches MapPage.tsx:333
- *      convention for the SCOPE-GAP dark-layer check).
- *   2. Light mode → skip layers whose key or name matches
- *      /satellite|aerial|imagery|sat\b/i (satellite tiles hide OSM lift
- *      glyphs). Pick the first remaining layer (respects existing sort_order).
- *   3. Fallback → return layers[0] (or undefined if the array is empty).
- */
-export function pickDefaultBase(layers: MapLayer[], theme: 'light' | 'dark'): MapLayer | undefined {
-  if (layers.length === 0) return undefined
-  if (theme === 'dark') {
-    const dark = layers.find(l => l.key === 'dark')
-    if (dark) return dark
-  }
-  // Light mode (or dark with no 'dark' key): skip satellite-type layers so OSM
-  // lift glyphs and labels remain readable by default.
-  const satelliteRe = /satellite|aerial|imagery|\bsat\b/i
-  const notSat = layers.find(l => !satelliteRe.test(l.key) && !satelliteRe.test(l.name))
-  if (notSat) return notSat
-  return layers[0]
-}
+// LiftInspectorMap uses useBaseMapStyle() so the user's stored default base
+// layer (and session offline fallback) applies here just like on every other map.
 
 /**
  * Display labels keyed by (source / confidence) — never exposes backend IDs.
@@ -318,15 +291,17 @@ export default function LiftInspectorMap({
   const continuousTrackCoordsRef = useRef<[number, number][]>([])
   const gapBridgesRef = useRef<[number, number][][]>([])
   const lastFitTrackKeyRef = useRef<string | null>(null)
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-  const { theme } = useTheme()
   const userId = useCurrentUserId()
 
-  // A. Base-layer picker — component-local state; resets to smart default when
-  // modal session closes (the component unmounts). Initial pick synchronised
-  // when base[] first becomes non-empty via the effect below.
-  const [selectedBaseLayer, setSelectedBaseLayer] = useState<MapLayer | undefined>(undefined)
+  // A. Base-layer picker — starts on the stored default base layer via
+  // useBaseMapStyle; an explicit picker click overrides it for this session.
+  const [pickedLayerKey, setPickedLayerKey] = useState<string | null>(null)
+  const {
+    baseLayers: base,
+    layer: baseLayer,
+    style: resolvedStyle,
+    styleKey: resolvedStyleKey,
+  } = useBaseMapStyle({ selectedKey: pickedLayerKey })
 
   // F. Heatmap toggle — off by default; no color-picker per scope (user didn't ask).
   const [showHeatmap, setShowHeatmap] = useState(false)
@@ -335,25 +310,11 @@ export default function LiftInspectorMap({
   // re-run after a style switch even when their other deps haven't changed.
   const [styleVersion, setStyleVersion] = useState(0)
 
-  // Synchronise selectedBaseLayer when base[] resolves: if not yet set (or if
-  // the previously selected layer disappeared from the list), pick the smart
-  // default. A user's explicit picker choice is preserved as long as the layer
-  // stays in the list.
-  useEffect(() => {
-    if (base.length === 0) return
-    setSelectedBaseLayer(prev => {
-      if (prev && base.some(l => l.id === prev.id)) return prev
-      return pickDefaultBase(base, theme)
-    })
-    // Re-run when the layer list or theme changes. Only replaces if the layer vanished.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [base, theme])
-
-  const baseLayer = selectedBaseLayer ?? base[0]
-  const baseLayerRef = useRef<MapLayer | undefined>(undefined)
-  const capsRef = useRef<typeof caps>(undefined)
-  baseLayerRef.current = baseLayer
-  capsRef.current = caps
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   const gpsStreams = useMemo(
     () => streams.filter((s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null),
@@ -487,14 +448,16 @@ export default function LiftInspectorMap({
         },
       })
 
-      // Fit to all GPS points.
-      if (coords.length >= 2) {
+      // Fit to all GPS points on initial load only (preserve user pan/zoom across style switches).
+      if (!initialFitDone && coords.length >= 2) {
+        initialFitDone = true
         const bounds = new maplibregl.LngLatBounds()
         for (const coord of coords) bounds.extend(coord)
         m.fitBounds(bounds, { padding: 40, maxZoom: 16, animate: false })
       }
     }
 
+    let initialFitDone = false
     const onLoad = () => {
       if (!map) return
       map.resize()
@@ -520,13 +483,13 @@ export default function LiftInspectorMap({
       if (disposed || map) return
       if (el.clientWidth === 0 || el.clientHeight === 0) return
 
-      const latestBaseLayer = baseLayerRef.current
-      const style = latestBaseLayer ? buildLayerStyle(latestBaseLayer, capsRef.current ?? {}) : null
+      const style = resolvedStyleRef.current
       if (!style) return
+      appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
       map = new maplibregl.Map({
         container: el,
-        style: style as import('maplibre-gl').StyleSpecification | string,
+        style,
         attributionControl: {},
         transformRequest: mapRequestTransform,
       })
@@ -568,7 +531,7 @@ export default function LiftInspectorMap({
   useEffect(() => {
     if (mapRef.current) return
     initMapRef.current?.()
-  }, [baseLayer, caps])
+  }, [resolvedStyleKey])
 
   useEffect(() => {
     const m = mapRef.current
@@ -600,21 +563,13 @@ export default function LiftInspectorMap({
   // window where Effect 2 tries to add lift-line layers — which then silently
   // skips because the style isn't ready. So on the first render after the map
   // exists we just snapshot the initial baseLayer.id and bail.
-  const prevBaseLayerIdRef = useRef<number | undefined>(undefined)
   useEffect(() => {
     const m = mapRef.current
-    if (!m || !baseLayer) return
-    if (prevBaseLayerIdRef.current === undefined) {
-      prevBaseLayerIdRef.current = baseLayer.id
-      return
-    }
-    if (prevBaseLayerIdRef.current === baseLayer.id) return
-    prevBaseLayerIdRef.current = baseLayer.id
-    const style = buildLayerStyle(baseLayer, caps ?? {})
-    if (style) {
-      m.setStyle(style as import('maplibre-gl').StyleSpecification | string)
-    }
-  }, [baseLayer, caps])
+    if (!m || !resolvedStyle || !resolvedStyleKey) return
+    if (appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    m.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // ── Effect 2: candidates — re-renders lift polylines when the prop changes ────
   // Triggered by changes to candidates (e.g. soft-reject mid-session) so the
@@ -918,10 +873,10 @@ export default function LiftInspectorMap({
             {base.map(l => (
               <button
                 key={l.id}
-                onClick={() => setSelectedBaseLayer(l)}
+                onClick={() => setPickedLayerKey(l.key)}
                 className={[
                   'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
-                  selectedBaseLayer?.id === l.id
+                  baseLayer?.id === l.id
                     ? 'bg-accent-DEFAULT text-white'
                     : 'text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700',
                 ].join(' ')}

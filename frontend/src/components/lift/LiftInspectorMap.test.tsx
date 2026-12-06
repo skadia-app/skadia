@@ -622,121 +622,61 @@ describe('LiftInspectorMap — F16: legend overlay', () => {
   })
 })
 
-// ── Phase 11.7: B — pickDefaultBase unit tests ──────────────────────────────
+// ── Stored default base layer selection ────────────────────────────────────
 
-describe('pickDefaultBase', () => {
-  it('returns undefined for empty layer list', async () => {
-    const { pickDefaultBase } = await import('./LiftInspectorMap')
-    expect(pickDefaultBase([], 'light')).toBeUndefined()
-    expect(pickDefaultBase([], 'dark')).toBeUndefined()
-  })
+describe('LiftInspectorMap stored default base layer', () => {
+  it('uses the stored defaultBaseStyle from skadia-map-defaults', async () => {
+    const { useMapLayers } = await import('@/hooks/useMapLayers')
+    const { buildLayerStyle } = await import('@/lib/mapStyles')
+    const topo = {
+      id: 2,
+      key: 'topo',
+      name: 'Topo',
+      role: 'base' as const,
+      source_kind: 'raster_tiles' as const,
+      default_opacity: 100,
+      is_system: true,
+      enabled: true,
+      sort_order: 2,
+      proxy_through_backend: false,
+      created_at: '',
+      updated_at: '',
+    }
+    const osm = {
+      ...topo,
+      id: 1,
+      key: 'osm',
+      name: 'OSM',
+      sort_order: 1,
+    }
+    localStorage.setItem('skadia-map-defaults', JSON.stringify({ defaultBaseStyle: 'topo' }))
+    vi.mocked(useMapLayers).mockReturnValue({
+      base: [osm, topo],
+      overlay: [],
+      disabled: [],
+      raw: [osm, topo],
+      systemVisibility: {},
+      isLoading: false,
+      capabilitiesLoading: false,
+    })
+    vi.mocked(buildLayerStyle).mockClear()
 
-  it('returns layer with key==="dark" in dark mode', async () => {
-    const { pickDefaultBase } = await import('./LiftInspectorMap')
-    const layers = [
-      {
-        id: 1,
-        key: 'osm',
-        name: 'OpenStreetMap',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 1,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-      {
-        id: 2,
-        key: 'dark',
-        name: 'Dark',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 2,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-    ]
-    const result = pickDefaultBase(layers, 'dark')
-    expect(result?.key).toBe('dark')
-  })
+    const { default: LiftInspectorMap } = await import('./LiftInspectorMap')
+    render(
+      <LiftInspectorMap
+        candidates={[]}
+        streams={[
+          { time: '2024-01-01T09:00:00Z', lat: 47.0, lng: 11.0 },
+          { time: '2024-01-01T09:01:00Z', lat: 47.01, lng: 11.01 },
+        ]}
+        highlightedCandidateId={null}
+        onCandidateClick={() => {}}
+      />,
+      { wrapper },
+    )
 
-  it('skips satellite-named layers in light mode', async () => {
-    const { pickDefaultBase } = await import('./LiftInspectorMap')
-    const layers = [
-      {
-        id: 1,
-        key: 'satellite',
-        name: 'Satellite',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 1,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-      {
-        id: 2,
-        key: 'osm',
-        name: 'OpenStreetMap',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 2,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-    ]
-    const result = pickDefaultBase(layers, 'light')
-    expect(result?.key).toBe('osm')
-  })
-
-  it('falls back to base[0] if all layers are satellite-named in light mode', async () => {
-    const { pickDefaultBase } = await import('./LiftInspectorMap')
-    const layers = [
-      {
-        id: 1,
-        key: 'satellite',
-        name: 'Satellite Imagery',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 1,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-      {
-        id: 2,
-        key: 'aerial',
-        name: 'Aerial',
-        role: 'base' as const,
-        source_kind: 'raster_tiles' as const,
-        default_opacity: 1,
-        is_system: true,
-        enabled: true,
-        sort_order: 2,
-        proxy_through_backend: false,
-        created_at: '',
-        updated_at: '',
-      },
-    ]
-    const result = pickDefaultBase(layers, 'light')
-    expect(result?.key).toBe('satellite') // fallback to base[0]
+    expect(buildLayerStyle).toHaveBeenCalledWith(expect.objectContaining({ key: 'topo' }), expect.any(Object))
+    localStorage.removeItem('skadia-map-defaults')
   })
 })
 
