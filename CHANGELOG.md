@@ -4,6 +4,21 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## 2026-12-06
+
+### Changed
+
+- Automatic fusion-candidate checks after imports now coalesce behind a 15-second trailing debounce and complete silently when no new candidates are found; a notification appears in the Notification Center only when genuinely new multi-device fusion candidates are discovered (#117).
+- A database migration sets new accounts to start with a non-stale fusion cache, adds a wall-clock invalidation timestamp for cross-replica debouncing, backfills empty accounts still on the legacy initial counter, and normalizes legacy non-canonical `fusion_candidates` pairs so dismissing them works reliably (#117).
+
+### Fixed
+
+- Empty accounts and accounts with fewer than two GPS activities no longer spawn empty fusion-queue background jobs or notifications, and uploading multiple files no longer fires one fusion job per file (#117).
+- The Active Jobs popover now pins running jobs above recently finished jobs inside a scrollable viewport-bounded panel so long-running jobs are no longer buried below newer completions (#123).
+- Fusion candidate detection now requires real temporal overlap whenever both activities have a valid end time or elapsed duration instead of matching consecutive non-overlapping activities recorded from the same start area, while still matching late-started second devices (#124).
+
+---
+
 ## 2026-12-05
 
 ### Added

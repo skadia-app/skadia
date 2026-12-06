@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fusion"
@@ -136,15 +140,18 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check staleness + maybe trigger background recompute.
-	// Use triggerFusionQueueCompute directly to avoid a second IsFusionCacheStale call.
-	stale, invalidationSeq, err := h.DB.IsFusionCacheStale(r.Context(), userID)
+	// Check staleness and trigger an immediate background recompute when the user
+	// explicitly opens the Fusion Queue page.
+	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
 	if err != nil {
 		slog.Error("fusion queue: cache check failed", "error", err)
 	}
-	computing := stale
-	if err == nil && stale {
-		h.triggerFusionQueueCompute(r.Context(), userID, invalidationSeq)
+	computing := false
+	if err == nil && state.Stale {
+		computing = h.triggerFusionQueueCompute(r.Context(), userID, state, true)
+	} else if err == nil {
+		running, _ := h.DB.HasRunningJob(r.Context(), userID, "fusion_queue_compute")
+		computing = running
 	}
 
 	// Return cached results (may be empty on first load)
@@ -166,122 +173,493 @@ func (h *Handler) GetFusionQueue(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// MaybeTriggerFusionQueueCompute startet einen Fusion-Queue-Recompute im Hintergrund,
-// wenn der Cache stale ist und kein Job läuft. Wird nach Imports und vom GET-Endpoint aufgerufen.
-func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID string) {
-	stale, invalidationSeq, err := h.DB.IsFusionCacheStale(ctx, userID)
-	if err != nil || !stale {
+const (
+	defaultFusionQueueDebounce = 15 * time.Second
+	fusionQueueRescheduleSlack = 100 * time.Millisecond
+	fusionJobCompleteTimeout   = 5 * time.Second
+	fusionFailureNotifyWindow  = 30 * time.Minute
+	maxFusionCatchupPasses     = 2
+	maxFusionReplaceRetries    = 3
+)
+
+func (h *Handler) fusionQueueDebounce() time.Duration {
+	if h.FusionQueueDebounce < 0 {
+		return 0
+	}
+	if h.FusionQueueDebounce > 0 {
+		return h.FusionQueueDebounce
+	}
+	return defaultFusionQueueDebounce
+}
+
+// StopPendingTimers stops and clears all pending debounced fusion-queue timers
+// and prevents new timers from being armed during graceful shutdown.
+func (h *Handler) StopPendingTimers() {
+	h.fusionQueueMu.Lock()
+	h.fusionQueueClosed = true
+	for userID, timer := range h.fusionQueueTimers {
+		timer.Stop()
+		delete(h.fusionQueueTimers, userID)
+	}
+	h.fusionQueueMu.Unlock()
+}
+
+// scheduleFusionQueueCompute arms a process-local trailing timer for userID.
+// Note: in multi-replica deployments, a timer lives only in the scheduling
+// process and is lost on pod eviction/restart; users.fusion_invalidated_at
+// remains stale in PostgreSQL so the next trigger or queue visit reconciles it
+// (per-replica startup recovery is tracked separately in issue #172).
+func (h *Handler) scheduleFusionQueueCompute(userID string, delay time.Duration) {
+	if userID == "" || shutdown.IsClosed() {
 		return
 	}
-	h.triggerFusionQueueCompute(ctx, userID, invalidationSeq)
+	if delay < 0 {
+		delay = 0
+	}
+	h.fusionQueueMu.Lock()
+	if h.fusionQueueClosed {
+		h.fusionQueueMu.Unlock()
+		return
+	}
+	if h.fusionQueueTimers == nil {
+		h.fusionQueueTimers = make(map[string]*time.Timer)
+	}
+	if existing := h.fusionQueueTimers[userID]; existing != nil {
+		existing.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		h.fusionQueueMu.Lock()
+		if h.fusionQueueClosed || h.fusionQueueTimers[userID] != timer {
+			h.fusionQueueMu.Unlock()
+			return
+		}
+		delete(h.fusionQueueTimers, userID)
+		h.fusionQueueMu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		h.MaybeTriggerFusionQueueCompute(ctx, userID)
+	})
+	h.fusionQueueTimers[userID] = timer
+	h.fusionQueueMu.Unlock()
+}
+
+func (h *Handler) cancelPendingFusionQueueTimer(userID string) {
+	h.fusionQueueMu.Lock()
+	if existing := h.fusionQueueTimers[userID]; existing != nil {
+		existing.Stop()
+		delete(h.fusionQueueTimers, userID)
+	}
+	h.fusionQueueMu.Unlock()
+}
+
+// MaybeTriggerFusionQueueCompute starts a background fusion-queue recompute when
+// the user's fusion cache is stale and the trailing debounce window has elapsed.
+func (h *Handler) MaybeTriggerFusionQueueCompute(ctx context.Context, userID string) {
+	state, err := h.DB.GetFusionCacheState(ctx, userID)
+	if err != nil || !state.Stale {
+		return
+	}
+	h.triggerFusionQueueCompute(ctx, userID, state, false)
 }
 
 // triggerFusionQueueCompute enqueues a background fusion-queue recompute job using an
-// already-known invalidation sequence number, skipping the staleness re-check.
-// Callers that already hold the stale flag + sequence should use this directly.
-func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, invalidationSeq int64) {
-	running, _ := h.DB.HasRunningJob(ctx, userID, "fusion_queue_compute")
-	if running {
-		return
+// already-loaded FusionCacheState. It returns true when a recompute job is running
+// (newly started or already in progress), and false when skipped, fast-pathed (< 2
+// eligible activities), or deferred by the trailing debounce window.
+func (h *Handler) triggerFusionQueueCompute(ctx context.Context, userID string, state database.FusionCacheState, forceImmediate bool) bool {
+	if !state.Stale || shutdown.IsClosed() {
+		return false
 	}
-	jobID, err := h.DB.InsertBackgroundJob(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+
+	// Fast-path when fewer than 2 eligible GPS activities exist: no fusion pair can
+	// exist, so atomically clear any stale non-dismissed cache entries and advance
+	// fusion_computed_seq synchronously without creating a background_jobs row or
+	// notification.
+	sampleIDs, err := h.DB.GetFusionQueueActivities(ctx, userID, 2)
 	if err != nil {
-		return
+		slog.Warn("fusion queue compute: count candidate activities failed", "user_id", userID, "error", err)
+		return false
 	}
-	shutdown.Go("fusion-queue-compute-"+userID, func(ctx context.Context) {
-		h.runFusionQueueCompute(ctx, jobID, userID, invalidationSeq)
+	if len(sampleIDs) < 2 {
+		running, err := h.DB.HasRunningJob(ctx, userID, "fusion_queue_compute")
+		if err != nil {
+			slog.Warn("fusion queue compute: check running job failed", "user_id", userID, "error", err)
+			return false
+		}
+		if running {
+			return true
+		}
+		synced, err := h.DB.SyncEmptyFusionCandidatesIfUnchanged(ctx, userID, state.InvalidationSeq)
+		if err != nil {
+			slog.Warn("fusion queue compute: fast-path cache sync failed", "user_id", userID, "error", err)
+			return false
+		}
+		if !synced {
+			running, _ = h.DB.HasRunningJob(ctx, userID, "fusion_queue_compute")
+			return running
+		}
+		return false
+	}
+
+	// Respect the DB-backed trailing debounce window for automatic/background triggers
+	// so multi-file uploads coalesce even across multiple API replicas or concurrent
+	// GET /recording-groups polls.
+	debounce := h.fusionQueueDebounce()
+	if !forceImmediate && debounce > 0 && state.InvalidatedAt != nil {
+		age := state.DBNow.Sub(*state.InvalidatedAt)
+		if age < 0 {
+			age = 0
+		}
+		if age < debounce {
+			remaining := debounce - age + fusionQueueRescheduleSlack
+			h.scheduleFusionQueueCompute(userID, remaining)
+			return false
+		}
+	}
+
+	jobID, created, err := h.DB.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
+	if err != nil {
+		slog.Warn("fusion queue compute: insert job failed", "user_id", userID, "error", err)
+		return false
+	}
+	if !created {
+		return true
+	}
+
+	h.cancelPendingFusionQueueTimer(userID)
+	shutdown.Go("fusion-queue-compute-"+jobID, func(bgCtx context.Context) {
+		h.runFusionQueueCompute(bgCtx, jobID, userID, state.InvalidationSeq)
+	})
+	return true
+}
+
+func isFusionCtxCancelled(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isRetryableFusionReplaceError(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return false
+	}
+	return pgErr.Code == "40P01" || pgErr.Code == "40001" || pgErr.Code == "23503"
+}
+
+func isTransientFusionTier2Error(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil {
+		return true
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		if pgErr.Code == "40P01" || pgErr.Code == "40001" {
+			return true
+		}
+		// Class 08 (connection exception), 53 (insufficient resources),
+		// 57 (operator intervention / admin shutdown).
+		if strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "53") || strings.HasPrefix(pgErr.Code, "57") {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) completeFusionJob(jobID string, failed bool, errorText string, opts database.CompleteJobOptions) {
+	completeCtx, cancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
+	defer cancel()
+	if err := h.DB.CompleteBackgroundJobWithOptions(completeCtx, jobID, failed, errorText, opts); err != nil {
+		slog.Warn("fusion queue compute: complete job failed", "job_id", jobID, "failed", failed, "error", err)
+	}
+}
+
+func (h *Handler) completeFusionJobFailed(userID, jobID, errorText string) {
+	suppressNotif := false
+	checkCtx, cancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
+	recent, err := h.DB.HasRecentJobFailureNotification(checkCtx, userID, "fusion_queue_compute", fusionFailureNotifyWindow)
+	cancel()
+	if err == nil && recent {
+		suppressNotif = true
+	}
+	h.completeFusionJob(jobID, true, errorText, database.CompleteJobOptions{
+		SuppressFailureNotification: suppressNotif,
 	})
 }
 
-// runFusionQueueCompute führt die Tier-2-Berechnung im Hintergrund aus und
-// speichert die Ergebnisse im Cache (fusion_candidates).
+func (h *Handler) completeFusionJobCancelled(jobID string) {
+	slog.Info("fusion queue compute: cancelled", "job_id", jobID)
+	h.completeFusionJob(jobID, true, "cancelled", database.CompleteJobOptions{
+		SuppressFailureNotification: true,
+	})
+}
+
+func (h *Handler) replaceFusionCandidatesWithRetry(ctx context.Context, userID string, candidates []database.FusionCandidateInsert, computedSeq int64) (int, error) {
+	var lastErr error
+	for attempt := 0; attempt < maxFusionReplaceRetries; attempt++ {
+		newCount, err := h.DB.ReplaceFusionCandidatesReturningNewCount(ctx, userID, candidates, computedSeq)
+		if err == nil {
+			return newCount, nil
+		}
+		lastErr = err
+		if isFusionCtxCancelled(ctx, err) || !isRetryableFusionReplaceError(err) || attempt == maxFusionReplaceRetries-1 {
+			return 0, err
+		}
+		slog.Warn("fusion queue compute: retryable DB error replacing candidates, retrying replace step",
+			"user_id", userID, "attempt", attempt+1, "error", err)
+		backoff := time.Duration(25*(1<<attempt)) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return 0, lastErr
+}
+
+// runFusionQueueCompute executes Tier-2 duplicate detection in the background,
+// updates fusion_candidates, runs clique integration, and handles bounded
+// catch-up if new activities arrive while the job is running.
 func (h *Handler) runFusionQueueCompute(ctx context.Context, jobID, userID string, startSeq int64) {
 	start := time.Now()
 
 	defer func() {
 		if rec := recover(); rec != nil {
 			slog.Error("fusion queue compute panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(context.Background(), jobID, true, fmt.Sprintf("panic: %v", rec)) //nolint:errcheck
+			h.completeFusionJobFailed(userID, jobID, fmt.Sprintf("panic: %v", rec))
 		}
 	}()
 
 	slog.Info("fusion queue compute: starting", "job_id", jobID, "user_id", userID)
 
-	settings, _ := h.DB.GetImportSettings(ctx, userID)
-	threshold := 75.0
-	timeWindowMin := 30
-	if settings != nil {
-		threshold = float64(settings.GPSDuplicateThreshold)
-		if settings.FusionTimeWindowMin > 0 {
-			timeWindowMin = settings.FusionTimeWindowMin
-		}
-	}
+	currentSeq := startSeq
+	totalNewCandidates := 0
+	lastCandidateCount := 0
+	var followUpDelay time.Duration
 
-	activityIDs, err := h.DB.GetFusionQueueActivities(ctx, userID, 0)
-	if err != nil {
-		slog.Error("fusion queue compute: load activities failed", "error", err)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error()) //nolint:errcheck
-		return
-	}
-
-	maxDurationSec, err := h.DB.GetMaxFusionActivityDurationSec(ctx, userID)
-	if err != nil {
-		slog.Warn("fusion queue compute: load max activity duration failed, computing on demand", "error", err)
-		maxDurationSec = 0
-	}
-
-	h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(len(activityIDs))) //nolint:errcheck
-
-	seen := make(map[string]bool)
-	var candidates []database.FusionCandidateInsert
-
-	for i, actID := range activityIDs {
+	for pass := 0; pass <= maxFusionCatchupPasses; pass++ {
 		if ctx.Err() != nil {
-			slog.Info("fusion queue compute: cancelled", "job_id", jobID)
-			h.DB.CompleteBackgroundJob(context.Background(), jobID, true, "cancelled") //nolint:errcheck
+			h.completeFusionJobCancelled(jobID)
 			return
 		}
 
-		matches, err := importer.CheckTier2WithMaxDuration(ctx, h.DB, userID, actID, threshold, timeWindowMin, maxDurationSec)
+		settings, err := h.DB.GetImportSettings(ctx, userID)
+		if err != nil && isFusionCtxCancelled(ctx, err) {
+			h.completeFusionJobCancelled(jobID)
+			return
+		}
+		threshold := 75.0
+		timeWindowMin := 30
+		if settings != nil {
+			threshold = float64(settings.GPSDuplicateThreshold)
+			if settings.FusionTimeWindowMin > 0 {
+				timeWindowMin = settings.FusionTimeWindowMin
+			}
+		}
+
+		activityIDs, err := h.DB.GetFusionQueueActivities(ctx, userID, 0)
 		if err != nil {
-			slog.Warn("fusion queue compute: tier-2 check failed", "id", actID, "error", err)
-			continue
-		}
-		for _, c := range matches {
-			key := c.ActivityIDA + ":" + c.ActivityIDB
-			if c.ActivityIDA > c.ActivityIDB {
-				key = c.ActivityIDB + ":" + c.ActivityIDA
+			if isFusionCtxCancelled(ctx, err) {
+				h.completeFusionJobCancelled(jobID)
+				return
 			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			candidates = append(candidates, database.FusionCandidateInsert{
-				ActivityIDA:    c.ActivityIDA,
-				ActivityIDB:    c.ActivityIDB,
-				OverlapPercent: c.OverlapPercent,
-				FieldRichnessA: c.FieldRichnessA,
-				FieldRichnessB: c.FieldRichnessB,
-				TimeDiffSec:    c.TimeDiffSec,
-			})
+			slog.Error("fusion queue compute: load activities failed", "error", err)
+			h.completeFusionJobFailed(userID, jobID, err.Error())
+			return
 		}
-		h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)) //nolint:errcheck
+
+		if len(activityIDs) < 2 {
+			if _, err := h.replaceFusionCandidatesWithRetry(ctx, userID, nil, currentSeq); err != nil {
+				if isFusionCtxCancelled(ctx, err) {
+					h.completeFusionJobCancelled(jobID)
+					return
+				}
+				slog.Error("fusion queue compute: clear candidates failed", "error", err)
+				h.completeFusionJobFailed(userID, jobID, err.Error())
+				return
+			}
+			lastCandidateCount = 0
+		} else {
+			maxDurationSec, err := h.DB.GetMaxFusionActivityDurationSec(ctx, userID)
+			if err != nil {
+				if isFusionCtxCancelled(ctx, err) {
+					h.completeFusionJobCancelled(jobID)
+					return
+				}
+				slog.Warn("fusion queue compute: load max activity duration failed, computing on demand", "error", err)
+				maxDurationSec = 0
+			}
+
+			h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(len(activityIDs))) //nolint:errcheck
+			if pass > 0 {
+				h.DB.UpdateBackgroundJobProgress(ctx, jobID, 0) //nolint:errcheck
+			}
+
+			seen := make(map[string]bool)
+			var candidates []database.FusionCandidateInsert
+			var transientTier2Err error
+
+			for i, actID := range activityIDs {
+				if ctx.Err() != nil {
+					h.completeFusionJobCancelled(jobID)
+					return
+				}
+
+				matches, err := importer.CheckTier2WithMaxDuration(ctx, h.DB, userID, actID, threshold, timeWindowMin, maxDurationSec)
+				if err != nil {
+					if isFusionCtxCancelled(ctx, err) {
+						h.completeFusionJobCancelled(jobID)
+						return
+					}
+					slog.Warn("fusion queue compute: tier-2 check failed", "id", actID, "error", err)
+					if isTransientFusionTier2Error(err) && transientTier2Err == nil {
+						transientTier2Err = err
+					}
+					continue
+				}
+				for _, c := range matches {
+					actA, actB := c.ActivityIDA, c.ActivityIDB
+					richA, richB := c.FieldRichnessA, c.FieldRichnessB
+					if actA > actB {
+						actA, actB = actB, actA
+						richA, richB = richB, richA
+					}
+					key := actA + ":" + actB
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+					candidates = append(candidates, database.FusionCandidateInsert{
+						ActivityIDA:    actA,
+						ActivityIDB:    actB,
+						OverlapPercent: c.OverlapPercent,
+						FieldRichnessA: richA,
+						FieldRichnessB: richB,
+						TimeDiffSec:    c.TimeDiffSec,
+					})
+				}
+				h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(i+1)) //nolint:errcheck
+			}
+
+			if ctx.Err() != nil {
+				h.completeFusionJobCancelled(jobID)
+				return
+			}
+
+			if transientTier2Err != nil {
+				// Retry transient DB/network errors within the catch-up budget without
+				// advancing fusion_computed_seq on partial results; non-transient
+				// per-activity errors are logged and skipped above.
+				if pass < maxFusionCatchupPasses {
+					continue
+				}
+				slog.Error("fusion queue compute: persistent transient tier-2 error", "job_id", jobID, "error", transientTier2Err)
+				h.completeFusionJobFailed(userID, jobID, transientTier2Err.Error())
+				return
+			}
+
+			newCount, err := h.replaceFusionCandidatesWithRetry(ctx, userID, candidates, currentSeq)
+			if err != nil {
+				if isFusionCtxCancelled(ctx, err) {
+					h.completeFusionJobCancelled(jobID)
+					return
+				}
+				slog.Error("fusion queue compute: replace candidates failed", "error", err)
+				h.completeFusionJobFailed(userID, jobID, err.Error())
+				return
+			}
+			totalNewCandidates += newCount
+			lastCandidateCount = len(candidates)
+
+			// Clique integration: automatically group duplicate cliques into RecordingGroups.
+			if len(candidates) > 0 {
+				if err := h.runCliqueIntegration(ctx, userID, threshold); err != nil {
+					if isFusionCtxCancelled(ctx, err) {
+						h.completeFusionJobCancelled(jobID)
+						return
+					}
+					// Non-fatal: clique integration does not fail the job.
+					slog.Warn("fusion queue compute: clique integration failed", "error", err)
+				}
+			}
+		}
+
+		// Re-check staleness in case additional uploads arrived during this run.
+		nextState, err := h.DB.GetFusionCacheState(ctx, userID)
+		if err != nil {
+			if isFusionCtxCancelled(ctx, err) {
+				h.completeFusionJobCancelled(jobID)
+				return
+			}
+			slog.Warn("fusion queue compute: staleness re-check failed, scheduling follow-up", "user_id", userID, "error", err)
+			followUpDelay = max(h.fusionQueueDebounce(), fusionQueueRescheduleSlack)
+			break
+		}
+		if !nextState.Stale {
+			break
+		}
+		debounce := h.fusionQueueDebounce()
+		if debounce > 0 && nextState.InvalidatedAt != nil {
+			age := nextState.DBNow.Sub(*nextState.InvalidatedAt)
+			if age < 0 {
+				age = 0
+			}
+			if age < debounce {
+				// Writes are still arriving; finish this job and schedule a debounced follow-up.
+				followUpDelay = debounce - age + fusionQueueRescheduleSlack
+				break
+			}
+		}
+		if pass == maxFusionCatchupPasses {
+			followUpDelay = max(debounce, fusionQueueRescheduleSlack)
+			break
+		}
+		currentSeq = nextState.InvalidationSeq
 	}
 
-	if err := h.DB.ReplaceFusionCandidates(ctx, userID, candidates, startSeq); err != nil {
-		slog.Error("fusion queue compute: replace candidates failed", "error", err)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error()) //nolint:errcheck
-		return
+	slog.Info("fusion queue compute: done",
+		"user_id", userID,
+		"candidates", lastCandidateCount,
+		"new_candidates", totalNewCandidates,
+		"duration", time.Since(start),
+	)
+
+	// Emit the user-facing notification BEFORE marking the job completed so clients
+	// observing completion immediately see the updated unread count.
+	if totalNewCandidates > 0 {
+		fallbackTitle := fmt.Sprintf("%d possible fusion candidates found", totalNewCandidates)
+		if totalNewCandidates == 1 {
+			fallbackTitle = "1 possible fusion candidate found"
+		}
+		notifCtx, notifCancel := context.WithTimeout(context.Background(), fusionJobCompleteTimeout)
+		if err := h.DB.CreateNotificationKeyed(
+			notifCtx,
+			userID,
+			"fusion",
+			fallbackTitle,
+			"",
+			"notifications.fusion.candidatesFound",
+			map[string]any{"count": totalNewCandidates},
+		); err != nil {
+			slog.Warn("fusion queue compute: create candidates notification failed", "user_id", userID, "error", err)
+		}
+		notifCancel()
 	}
 
-	// Clique-Integration: Gruppen von Duplikaten automatisch als RecordingGroups anlegen.
-	if err := h.runCliqueIntegration(ctx, userID, threshold); err != nil {
-		// Nicht-fataler Fehler: Clique-Integration schlägt den Job nicht fehl.
-		slog.Warn("fusion queue compute: clique integration failed", "error", err)
-	}
+	h.completeFusionJob(jobID, false, "", database.CompleteJobOptions{
+		SuppressSuccessNotification: true,
+	})
 
-	slog.Info("fusion queue compute: done", "user_id", userID, "candidates", len(candidates), "duration", time.Since(start))
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "") //nolint:errcheck
+	if followUpDelay > 0 && ctx.Err() == nil {
+		h.scheduleFusionQueueCompute(userID, followUpDelay)
+	}
 }
 
 // runCliqueIntegration lädt alle Fusion-Kandidatenpaare, baut Cliquen und

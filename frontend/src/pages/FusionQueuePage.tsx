@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -142,12 +142,32 @@ export default function FusionQueuePage() {
   })
   const groups = data ?? []
 
+  const computingPollsRef = useRef(0)
   const { data: queueData, isLoading: queueLoading } = useQuery({
     queryKey: ['fusion-queue'],
     queryFn: () => getFusionQueue(50),
+    refetchInterval: query => {
+      if (!query.state.data?.computing) {
+        computingPollsRef.current = 0
+        return false
+      }
+      computingPollsRef.current += 1
+      return computingPollsRef.current <= 15 ? 2000 : 10000
+    },
   })
   const queueItems = queueData?.items ?? []
   const queueComputing = queueData?.computing ?? false
+
+  // When background fusion recomputation finishes on this page, refresh
+  // recording groups even if SSE was unavailable or disconnected.
+  const prevComputingRef = useRef(false)
+  useEffect(() => {
+    if (prevComputingRef.current && !queueComputing) {
+      queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
+      queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
+    }
+    prevComputingRef.current = queueComputing
+  }, [queueComputing, queryClient])
 
   function handleDismissed() {
     queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })

@@ -2,7 +2,7 @@ import { useState, useRef } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Bell, CheckCircle2, XCircle, Settings, AlertTriangle, Wrench, MessageCircle, X } from 'lucide-react'
+import { Bell, CheckCircle2, XCircle, Settings, AlertTriangle, Wrench, MessageCircle, GitMerge, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { apiClient } from '@/api/client'
 import { i18n } from '@/i18n/i18n'
@@ -52,9 +52,9 @@ export function localizeNotification(notification: NotificationItem): { title: s
   if (key) {
     const titleKey = `${key}.title`
     const bodyKey = `${key}.body`
-    if (i18n.exists(titleKey)) {
+    if (i18n.exists(titleKey, params)) {
       const title = i18n.t(titleKey, params)
-      const body = i18n.exists(bodyKey) ? i18n.t(bodyKey, params) : ''
+      const body = i18n.exists(bodyKey, params) ? i18n.t(bodyKey, params) : ''
       return { title, body: body || null }
     }
   }
@@ -76,6 +76,8 @@ function NotificationIcon({ category }: { category: string }) {
       return <Wrench className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
     case 'chat':
       return <MessageCircle className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
+    case 'fusion':
+      return <GitMerge className="w-4 h-4 text-accent-DEFAULT shrink-0 mt-0.5" />
     default:
       return <Bell className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5" />
   }
@@ -215,7 +217,7 @@ export default function NotificationCenter() {
                     <div className="flex items-start gap-2">
                       <NotificationIcon category={n.category} />
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{localized.title}</p>
+                        <p className="text-sm font-medium line-clamp-2">{localized.title}</p>
                         {localized.body && (
                           <p className="text-xs text-neutral-500 dark:text-neutral-400 line-clamp-2">
                             {localized.body}
