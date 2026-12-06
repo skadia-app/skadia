@@ -697,6 +697,10 @@
       "save": "Speichern"
     },
     "ownMapAria": "{{name}} (eigene Karte)",
+    "offlineFallback": {
+      "title": "Offline-Karte aktiv",
+      "message": "Externe Karte nicht erreichbar — Offline-Karte wird für diese Sitzung verwendet."
+    },
     "markerPrompt": {
       "title": "Marker-Name",
       "placeholder": "z. B. \"Lieblingskaffee\""
