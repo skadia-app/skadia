@@ -323,6 +323,10 @@ type Activity struct {
 	SuuntoPeakEPOC      *float64 `json:"suunto_peak_epoc,omitempty"`
 	SuuntoRecoveryTimeH *float64 `json:"suunto_recovery_time_h,omitempty"`
 
+	// Track geometry metadata (populated from activity_tracks on detail fetch).
+	TrackPointCount  int  `json:"track_point_count,omitempty"`
+	HasHighRateTrack bool `json:"has_high_rate_track,omitempty"`
+
 	// Running Form — computed from stream (GCT, VO, stance balance, cadence).
 	RunningFormDutyFactor    *float64 `json:"running_form_duty_factor,omitempty"`
 	RunningFormVerticalRatio *float64 `json:"running_form_vertical_ratio,omitempty"`

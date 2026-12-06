@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -9,33 +10,122 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RebuildActivityTrack rebuilds track_full, track_simplified, and bbox
-// from the activity_streams coordinates.
+// ActivityTrack is the full-resolution track geometry response for an activity.
+type ActivityTrack struct {
+	PointCount  int             `json:"point_count"`
+	Coordinates json.RawMessage `json:"coordinates"`
+}
+
+// GetActivityTrack returns the full-resolution track coordinates ([lng, lat],
+// 6 decimal digits ≈ 0.11 m precision) stored in activity_tracks.track_full
+// for activityID. Returns an empty ActivityTrack when no track row exists.
+func (db *DB) GetActivityTrack(ctx context.Context, activityID string) (*ActivityTrack, error) {
+	var (
+		pointCount  int
+		geoJSONText string
+	)
+	err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(ST_NPoints(track_full), 0),
+		       COALESCE(ST_AsGeoJSON(track_full, 6), '')
+		FROM activity_tracks
+		WHERE activity_id = $1 AND track_full IS NOT NULL
+	`, activityID).Scan(&pointCount, &geoJSONText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get activity track: %w", err)
+	}
+	if geoJSONText == "" {
+		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
+	}
+	var geom struct {
+		Coordinates json.RawMessage `json:"coordinates"`
+	}
+	if err := json.Unmarshal([]byte(geoJSONText), &geom); err != nil {
+		return nil, fmt.Errorf("parse activity track geojson: %w", err)
+	}
+	if len(geom.Coordinates) == 0 {
+		return &ActivityTrack{PointCount: 0, Coordinates: json.RawMessage(`[]`)}, nil
+	}
+	return &ActivityTrack{
+		PointCount:  pointCount,
+		Coordinates: geom.Coordinates,
+	}, nil
+}
+
+// RebuildActivityTrack atomically rebuilds track_full, track_simplified, bbox,
+// and point_count from activity_streams under the activity's stream lock,
+// resetting is_high_rate = false and clearing any stale track_public. When
+// fewer than 2 valid GPS points remain, any stale activity_tracks row is
+// deleted and activities.has_gps is cleared.
+//
+// Callers with a userID should prefer RebuildActivityTrackAndPublic so active
+// privacy zones are re-applied atomically in the same transaction.
 func (db *DB) RebuildActivityTrack(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `
-		UPDATE activity_tracks SET
-			track_full = sub.full_track,
-			track_simplified = ST_Simplify(sub.full_track, 0.0001),
-			bbox = ST_Envelope(ST_Expand(sub.full_track, 0.0000001))
-		FROM (
-			SELECT ST_MakeLine(
-				ST_SetSRID(ST_MakePoint(lng, lat), 4326) ORDER BY time
-			) AS full_track
-			FROM activity_streams
-			WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
-		) sub
-		WHERE activity_id = $1`, activityID)
+	_, err := db.rebuildActivityTrack(ctx, activityID, "")
 	return err
 }
 
-// EnsureActivityTrack creates or updates the activity track from GPS streams.
-// Unlike RebuildActivityTrack (which only UPDATEs an existing row), this uses
-// INSERT ON CONFLICT to handle activities that have streams but no
-// activity_tracks row yet (e.g. GPX imports where TrackPoints was empty).
-// The HAVING COUNT(*) >= 2 ensures we don't create degenerate single-point
-// tracks. Returns nil if no GPS points exist (no row created).
+// RebuildActivityTrackAndPublic atomically rebuilds activity_tracks from
+// activity_streams under the activity's stream lock AND re-applies active user
+// privacy zones in the same transaction (fail-closed: any privacy lookup or
+// masking error rolls back the entire transaction so track_public is never left
+// NULL when active zones exist). Returns whether the rebuilt activity still has
+// at least 2 valid GPS points.
+func (db *DB) RebuildActivityTrackAndPublic(ctx context.Context, activityID, userID string) (bool, error) {
+	return db.rebuildActivityTrack(ctx, activityID, userID)
+}
+
+func (db *DB) rebuildActivityTrack(ctx context.Context, activityID, userID string) (bool, error) {
+	var hasGPS bool
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var gpsCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM activity_streams
+			WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
+		`, activityID).Scan(&gpsCount); err != nil {
+			return fmt.Errorf("rebuild activity track count: %w", err)
+		}
+		if gpsCount < 2 {
+			if _, err := tx.Exec(ctx, `DELETE FROM activity_tracks WHERE activity_id = $1`, activityID); err != nil {
+				return fmt.Errorf("rebuild activity track delete: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE activities
+				SET has_gps = false, start_location = NULL, end_location = NULL
+				WHERE id = $1
+			`, activityID); err != nil {
+				return fmt.Errorf("rebuild activity track clear has_gps: %w", err)
+			}
+			hasGPS = false
+			return nil
+		}
+		if err := ensureActivityTrackOn(ctx, tx, activityID); err != nil {
+			return err
+		}
+		if userID != "" {
+			if err := syncTrackPublicIfNeededOn(ctx, tx, activityID, userID); err != nil {
+				return err
+			}
+		}
+		hasGPS = true
+		return nil
+	})
+	return hasGPS, err
+}
+
+// EnsureActivityTrack creates or updates the activity track from GPS streams,
+// resetting is_high_rate = false and track_public = NULL so stale privacy-masked
+// tracks are never kept. The HAVING COUNT(*) >= 2 ensures degenerate single-point
+// tracks are skipped.
 func (db *DB) EnsureActivityTrack(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `
+	return ensureActivityTrackOn(ctx, db.Pool, activityID)
+}
+
+func ensureActivityTrackOn(ctx context.Context, q Querier, activityID string) error {
+	_, err := q.Exec(ctx, `
 		WITH pts AS (
 			SELECT ST_SetSRID(ST_MakePoint(lng, lat), 4326) AS geom,
 			       time AS ts
@@ -50,17 +140,21 @@ func (db *DB) EnsureActivityTrack(ctx context.Context, activityID string) error 
 			FROM pts
 			HAVING COUNT(*) >= 2
 		)
-		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
+		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, is_high_rate, track_public)
 		SELECT $1, full_track,
 		       ST_Simplify(full_track, 0.0001),
 		       ST_Envelope(ST_Expand(full_track, 0.0000001)),
-		       cnt
+		       cnt,
+		       false,
+		       NULL
 		FROM track
 		ON CONFLICT (activity_id) DO UPDATE SET
 		    track_full = EXCLUDED.track_full,
 		    track_simplified = EXCLUDED.track_simplified,
 		    bbox = EXCLUDED.bbox,
-		    point_count = EXCLUDED.point_count`,
+		    point_count = EXCLUDED.point_count,
+		    is_high_rate = false,
+		    track_public = NULL`,
 		activityID)
 	return err
 }
