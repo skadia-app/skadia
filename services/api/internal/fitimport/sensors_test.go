@@ -35,3 +35,43 @@ func TestExtractSensorsResolvesNonGarminProductIDs(t *testing.T) {
 		t.Fatalf("DeviceUpsert.Type = %q, want sensor", got)
 	}
 }
+
+func TestExtractSensorsKeepsSameSerialOfDifferentFamiliesApart(t *testing.T) {
+	sensors := ExtractSensors([]*mesgdef.DeviceInfo{
+		{
+			DeviceIndex:  1,
+			SourceType:   typedef.SourceTypeAntplus,
+			DeviceType:   uint8(typedef.AntplusDeviceTypeHeartRate),
+			Manufacturer: typedef.ManufacturerGarmin,
+			SerialNumber: 700001,
+		},
+		{
+			DeviceIndex:  2,
+			SourceType:   typedef.SourceTypeAntplus,
+			DeviceType:   uint8(typedef.AntplusDeviceTypeBikePower),
+			Manufacturer: typedef.ManufacturerWahooFitness,
+			SerialNumber: 700001,
+		},
+		// Same physical device as index 1, reported without a valid
+		// manufacturer under another device index: same family, merged.
+		{
+			DeviceIndex:  3,
+			SourceType:   typedef.SourceTypeAntplus,
+			DeviceType:   uint8(typedef.AntplusDeviceTypeBikeSpeedCadence),
+			Manufacturer: typedef.ManufacturerInvalid,
+			SerialNumber: 700001,
+		},
+	})
+
+	if len(sensors) != 2 {
+		t.Fatalf("ExtractSensors returned %d sensors, want 2: %+v", len(sensors), sensors)
+	}
+	if sensors[0].ManufacturerID != int16(typedef.ManufacturerGarmin) || len(sensors[0].AllDeviceTypes) != 2 {
+		t.Errorf("family sensor = mfr %d types %v, want garmin with 2 merged types",
+			sensors[0].ManufacturerID, sensors[0].AllDeviceTypes)
+	}
+	if sensors[1].ManufacturerID != int16(typedef.ManufacturerWahooFitness) || len(sensors[1].AllDeviceTypes) != 1 {
+		t.Errorf("other sensor = mfr %d types %v, want wahoo with 1 type",
+			sensors[1].ManufacturerID, sensors[1].AllDeviceTypes)
+	}
+}

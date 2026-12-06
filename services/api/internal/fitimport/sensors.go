@@ -13,14 +13,16 @@ import (
 )
 
 func ExtractSensors(deviceInfos []*mesgdef.DeviceInfo) []model.SensorRecord {
-	type sensorKey struct {
-		serial    uint32
-		devIndex  uint8
-		hasSerial bool
+	// serialKey scopes a serial number by manufacturer family, the same
+	// identity rule as model.DeviceManufacturerFamily / idx_devices_serial:
+	// sensors of different families may report the same serial number.
+	type serialKey struct {
+		family int
+		serial uint32
 	}
 
-	seenBySerial := make(map[uint32]int) // serial → index in result
-	seenByIndex := make(map[uint8]int)   // deviceIndex → index in result
+	seenBySerial := make(map[serialKey]int) // (family, serial) → index in result
+	seenByIndex := make(map[uint8]int)      // deviceIndex → index in result
 	var result []model.SensorRecord
 
 	for _, di := range deviceInfos {
@@ -42,11 +44,14 @@ func ExtractSensors(deviceInfos []*mesgdef.DeviceInfo) []model.SensorRecord {
 
 		serial := di.SerialNumber
 		hasValidSerial := serial != 0 && serial != 0xFFFFFFFF
+		// Family of the manufacturer ID as stored (signed 16-bit, see
+		// SensorRecord.ManufacturerID), so 65535 maps like the stored -1.
+		key := serialKey{family: model.DeviceManufacturerFamily(int(int16(di.Manufacturer))), serial: serial}
 
 		// Try to find existing sensor entry
 		existingIdx := -1
 		if hasValidSerial {
-			if idx, ok := seenBySerial[serial]; ok {
+			if idx, ok := seenBySerial[key]; ok {
 				existingIdx = idx
 			}
 		}
@@ -156,7 +161,7 @@ func ExtractSensors(deviceInfos []*mesgdef.DeviceInfo) []model.SensorRecord {
 		result = append(result, rec)
 
 		if hasValidSerial {
-			seenBySerial[serial] = idx
+			seenBySerial[key] = idx
 		}
 		seenByIndex[uint8(di.DeviceIndex)] = idx
 	}
