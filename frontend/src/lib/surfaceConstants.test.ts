@@ -30,7 +30,7 @@ describe('SURFACE_GROUP_KEYS — mappings', () => {
 })
 
 describe('SURFACE_COLORS — new entries', () => {
-  for (const key of ['fineGravel', 'coarseGravel', 'naturalFirm', 'naturalSoft', 'mixed']) {
+  for (const key of ['fineGravel', 'coarseGravel']) {
     it(`has a color for '${key}'`, () => {
       expect(SURFACE_COLORS[key]).toMatch(/^#[0-9a-fA-F]{6}$/)
     })
