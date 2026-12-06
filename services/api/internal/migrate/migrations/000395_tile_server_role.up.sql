@@ -60,6 +60,10 @@
 -- while an existing installation has not generated TILES_DB_PASSWORD yet; the
 -- API logs a warning while both passwords are equal.
 --
+-- Rebuilding osm_pois (osm2pgsql in create mode, table repair) drops its
+-- grants; the OSM import code and scripts/import-osm.sh grant SELECT to
+-- skadia_tiles again.
+--
 -- A later migration that redefines one of these functions with
 -- CREATE OR REPLACE resets SECURITY DEFINER and SET search_path; it must
 -- repeat both, in its up and in its down file.
