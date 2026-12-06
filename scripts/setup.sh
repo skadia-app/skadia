@@ -1067,6 +1067,20 @@ else
     ok "READONLY_PASSWORD already set."
 fi
 
+# TILES_DB_PASSWORD (tile server role skadia_tiles) has no
+# postgres_cluster_initialized() guard either: the API applies the password
+# from TILES_DATABASE_URL to the role on every start, before the tile server
+# starts. Without it, docker-compose.yml falls back to POSTGRES_PASSWORD.
+if [ -z "$(env_get "TILES_DB_PASSWORD")" ]; then
+    _tiles_new="$(gen_hex_bytes 16)"
+    require_secret "$_tiles_new" "TILES_DB_PASSWORD"
+    env_set "TILES_DB_PASSWORD" "$_tiles_new"
+    GENERATED_SECRETS["TILES_DB_PASSWORD"]="$_tiles_new"
+    ok "TILES_DB_PASSWORD generated."
+else
+    ok "TILES_DB_PASSWORD already set."
+fi
+
 # Secrets that are never overwritten
 for key in JWT_SECRET OAUTH_ENCRYPTION_KEY LLM_ENCRYPTION_KEY KOMOOT_ENCRYPTION_KEY SETTINGS_ENCRYPTION_KEY ML_CALLBACK_SECRET GARAGE_RPC_SECRET GARAGE_ADMIN_TOKEN; do
     if [[ "$key" == "GARAGE_RPC_SECRET" || "$key" == "GARAGE_ADMIN_TOKEN" ]]; then

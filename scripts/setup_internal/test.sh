@@ -338,6 +338,7 @@ test_compose_local_is_not_vite_dev() {
     assert_env "$tmp/.env" "SKADIA_DEPLOYMENT_PROFILE" "full"
     assert_env "$tmp/.env" "COMPOSE_FILE" "docker-compose.yml"
     assert_env_matches "$tmp/.env" "READONLY_PASSWORD" '^[0-9a-f]{32}$'
+    assert_env_matches "$tmp/.env" "TILES_DB_PASSWORD" '^[0-9a-f]{32}$'
     assert_not_contains "localhost:5173" "$tmp/.env"
     assert_contains "Ports 8080 are free." "$tmp/out"
     assert_not_contains "Ports 80, 443, 8080 are free." "$tmp/out"
@@ -1391,6 +1392,37 @@ ENV
     fi
 }
 
+test_tiles_db_password_generated_on_upgrade_and_kept_afterwards() {
+    local tmp
+    local first
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    # An installation from before the tile server role: no TILES_DB_PASSWORD key.
+    cat > "$tmp/.env" <<'ENV'
+POSTGRES_PASSWORD=existing-postgres
+READONLY_PASSWORD=existing-readonly
+ENV
+
+    run_setup "$tmp"
+    assert_env_matches "$tmp/.env" "TILES_DB_PASSWORD" '^[0-9a-f]{32}$'
+    assert_env "$tmp/.env" "POSTGRES_PASSWORD" "existing-postgres"
+    first="$(grep '^TILES_DB_PASSWORD=' "$tmp/.env")"
+
+    run_setup "$tmp"
+    [ "$(grep '^TILES_DB_PASSWORD=' "$tmp/.env")" = "$first" ] || fail "setup.sh replaced an existing TILES_DB_PASSWORD"
+}
+
+test_compose_tile_server_uses_tiles_role() {
+    local martin_block
+    local api_block
+    martin_block="$(awk '/^  martin:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    api_block="$(awk '/^  api:/{flag=1; next} /^  [a-zA-Z0-9_-]+:/{flag=0} flag' "$ROOT/docker-compose.yml")"
+    grep -Fq 'DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@' <<<"$martin_block" \
+        || fail "martin does not connect as skadia_tiles"
+    grep -Fq 'TILES_DATABASE_URL: postgres://skadia_tiles:${TILES_DB_PASSWORD:-${POSTGRES_PASSWORD}}@' <<<"$api_block" \
+        || fail "api does not receive TILES_DATABASE_URL with the same password as martin"
+}
+
 test_compose_tile_server_only_on_internal_tiles_network() {
     local martin_block
     local api_block
@@ -1629,6 +1661,7 @@ test_windows_git_bash_setup_handles_ntfs_crlf_and_container_user() {
     assert_env_matches "$tmp/.env" "JWT_SECRET" '^[0-9a-f]{64}$'
     assert_env_matches "$tmp/.env" "POSTGRES_PASSWORD" '^[0-9a-f]{32}$'
     assert_env_matches "$tmp/.env" "READONLY_PASSWORD" '^[0-9a-f]{32}$'
+    assert_env_matches "$tmp/.env" "TILES_DB_PASSWORD" '^[0-9a-f]{32}$'
     if grep -q $'\r' "$tmp/.env"; then
         fail ".env contains CR characters after Windows Git Bash secret generation"
     fi
@@ -2507,6 +2540,7 @@ test_hook_activation_supports_git_worktrees
 test_generated_postgres_password_updates_direct_database_url
 test_existing_postgres_cluster_does_not_rotate_placeholder_password
 test_generated_readonly_password_updates_direct_readonly_database_url
+test_tiles_db_password_generated_on_upgrade_and_kept_afterwards
 test_api_writable_runtime_paths_keep_host_owner_for_keep_id
 test_database_tuning_uses_env_not_compose_command_override
 test_env_updates_preserve_secret_metacharacters
@@ -2518,6 +2552,7 @@ test_windows_git_bash_allows_refs_and_rejects_fat32_and_exfat
 test_linux_rejects_exfat_vfat_and_refs
 test_martin_waits_for_healthy_api_in_compose
 test_compose_tile_server_only_on_internal_tiles_network
+test_compose_tile_server_uses_tiles_role
 test_setup_ram_aware_postgres_memory_tiers_for_full_and_core
 test_setup_preserves_existing_custom_postgres_memory_settings
 test_interactive_port_collision_offers_fallback_and_updates_urls
