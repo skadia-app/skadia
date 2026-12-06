@@ -2,6 +2,9 @@ export const SUPPORTED_LANGUAGES = ['de', 'en', 'fr', 'it', 'es'] as const
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]
 
+/** Language used when no preference matches and for catalog keys missing in the active language. */
+export const FALLBACK_LANGUAGE: SupportedLanguage = 'en'
+
 export interface LanguageOption {
   code: SupportedLanguage
   locale: string
@@ -23,5 +26,12 @@ export function isSupportedLanguage(value: string): value is SupportedLanguage {
 }
 
 export function localeForLanguage(language: SupportedLanguage): string {
-  return LANGUAGE_OPTIONS.find(option => option.code === language)?.locale ?? 'de-DE'
+  const option =
+    LANGUAGE_OPTIONS.find(candidate => candidate.code === language) ??
+    LANGUAGE_OPTIONS.find(candidate => candidate.code === FALLBACK_LANGUAGE)
+  return option?.locale ?? 'en-US'
+}
+
+export function getLanguageAccessibleName(option: Pick<LanguageOption, 'label' | 'nativeLabel'>): string {
+  return option.nativeLabel === option.label ? option.label : `${option.nativeLabel}, ${option.label}`
 }

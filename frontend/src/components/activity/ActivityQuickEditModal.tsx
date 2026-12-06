@@ -30,7 +30,7 @@ import { displaySystemTagName, displayTagName } from '@/lib/i18nDisplay'
 import { fmtTime } from '@/lib/format'
 import { modifierLabel, type SportModifierKey } from '@/lib/sportModifiers'
 import { QuickEditApplicableModifierKeys } from '@/lib/generatedQuickEditApplicableModifiers'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface ActivityQuickEditModalProps {
   activity: Activity
@@ -64,7 +64,7 @@ function activityLocationText(activity: Activity): string | null {
 
 function currentLanguage(language: string): SupportedLanguage {
   const code = language.split('-')[0]
-  return isSupportedLanguage(code) ? code : 'de'
+  return isSupportedLanguage(code) ? code : FALLBACK_LANGUAGE
 }
 
 function visibilityLabel(value: Activity['visibility'], t: TFunction): string {

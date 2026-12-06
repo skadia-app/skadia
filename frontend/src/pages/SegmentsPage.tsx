@@ -28,7 +28,7 @@ import DifficultyBadge from '@/components/DifficultyBadge'
 import { Lock, Trash2, FilterX, ChevronDown, ChevronUp, Users } from 'lucide-react'
 import { SAC_SCALE_OPTIONS, MTB_SCALE_OPTIONS, SURFACE_DROPDOWN_OPTIONS } from '@/components/segment-editor/constants'
 import { Pill } from '@/components/ui/Pill'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 const SPORT_GROUP_ICONS: Record<string, string> = {
   bike: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z',
@@ -75,7 +75,7 @@ export default function SegmentsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { t, i18n } = useTranslation()
   const { formatDistance, formatElevation } = useUnitFormatters()
-  const dateLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : 'de')
+  const dateLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
 
   const sportGroup = searchParams.get('sport_group') ?? ''
   const segmentTypesParam = searchParams.get('segment_types')

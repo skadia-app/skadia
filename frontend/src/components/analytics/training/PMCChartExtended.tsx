@@ -19,6 +19,7 @@ import { toLocalISO } from '@/lib/dateUtils'
 import { useChangepoints, changepointsToMarkLines } from '@/components/analytics/ChangepointMarkers'
 import { useECharts } from '@/hooks/useECharts'
 import { cn } from '@/lib/utils'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([
   LineChart,
@@ -151,7 +152,7 @@ function buildDateMap(days: PMCDay[]): Map<string, PMCDay> {
 
 export default function PMCChartExtended() {
   const { t, i18n } = useTranslation()
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const formatZeroDecimals = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
   const formatOneDecimal = useMemo(
     () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),

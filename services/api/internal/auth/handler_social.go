@@ -22,6 +22,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // --- OAuth2 Config Builders ---
@@ -109,6 +110,16 @@ func (h *Handler) SocialLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   300,                  // 5 minutes
 	})
 
+	// Remember the interface language chosen before sign-in so a newly created
+	// account starts in it. Unsupported values are ignored: the redirect flow
+	// has no way to show an API error. A leftover cookie from an earlier attempt
+	// is cleared so it cannot leak into this one.
+	if locale := r.URL.Query().Get("locale"); model.IsSupportedUserLocale(locale) {
+		http.SetCookie(w, h.socialLocaleCookie(locale, 300))
+	} else {
+		http.SetCookie(w, h.socialLocaleCookie("", -1))
+	}
+
 	url := oauthCfg.AuthCodeURL(state)
 	http.Redirect(w, r, url, http.StatusTemporaryRedirect)
 }
@@ -129,6 +140,12 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
+
+	var initialLocale string
+	if c, err := r.Cookie(socialLocaleCookieName); err == nil && model.IsSupportedUserLocale(c.Value) {
+		initialLocale = c.Value
+	}
+	http.SetCookie(w, h.socialLocaleCookie("", -1))
 
 	provider := chi.URLParam(r, "provider")
 
@@ -197,7 +214,8 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 	user, isNewUser, err := h.DB.GetOrCreateUserByOAuthSeeded(r.Context(),
 		provider, providerID, providerEmail, providerEmailVerified, username,
 		[]byte(token.AccessToken), []byte(token.RefreshToken),
-		&token.Expiry, h.Config.OAuthEncryptionKey, isActive, !isActive, h.seedSystemArtifactsTx)
+		&token.Expiry, h.Config.OAuthEncryptionKey, isActive, !isActive, h.seedSystemArtifactsTx,
+		database.WithInitialLocale(initialLocale))
 	if err != nil {
 		if errors.Is(err, database.ErrEmailCollision) {
 			// Account linking is not implemented yet; users with an existing
@@ -245,6 +263,22 @@ func (h *Handler) SocialCallback(w http.ResponseWriter, r *http.Request) {
 
 	// Redirect to frontend callback page with the auth code (URL-encoded for defense-in-depth).
 	http.Redirect(w, r, h.Settings.Get("app.url").Value+"/callback?code="+url.QueryEscape(authCode), http.StatusTemporaryRedirect)
+}
+
+const socialLocaleCookieName = "oauth_locale"
+
+// socialLocaleCookie builds the short-lived cookie that carries the pre-login
+// interface language through the provider round trip. maxAge < 0 clears it.
+func (h *Handler) socialLocaleCookie(locale string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     socialLocaleCookieName,
+		Value:    locale,
+		Path:     "/api/v1/auth/social",
+		HttpOnly: true,
+		Secure:   h.isHTTPS,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   maxAge,
+	}
 }
 
 // socialError redirects to the frontend login page with an error code.

@@ -1,20 +1,21 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { resources } from './resources'
-import { isSupportedLanguage } from './languages'
+import { FALLBACK_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from './languages'
+import { resolveInitialLanguage, storeLanguage } from './languagePreference'
 
 export function syncDocumentLanguage(language: string): void {
   if (typeof document === 'undefined') return
 
   const baseLanguage = language.split('-')[0] ?? ''
-  document.documentElement.lang = isSupportedLanguage(baseLanguage) ? baseLanguage : 'de'
+  document.documentElement.lang = isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE
 }
 
 void i18n
   .use(initReactI18next)
   .init({
-    fallbackLng: 'de',
-    lng: 'de',
+    fallbackLng: FALLBACK_LANGUAGE,
+    lng: resolveInitialLanguage(),
     interpolation: {
       escapeValue: false,
     },
@@ -29,5 +30,11 @@ void i18n
   .then(() => syncDocumentLanguage(i18n.language))
 
 i18n.on('languageChanged', syncDocumentLanguage)
+
+/** Applies a language and remembers it as the saved preference for later startups. */
+export async function setLanguagePreference(language: SupportedLanguage): Promise<void> {
+  storeLanguage(language)
+  await i18n.changeLanguage(language)
+}
 
 export { i18n }

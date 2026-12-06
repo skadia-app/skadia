@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next'
 import { fetchRunningFormBaseline, fetchRunningFormTrend } from '@/api/analytics'
 import { useECharts } from '@/hooks/useECharts'
 import { toLocalISO } from '@/lib/dateUtils'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([
   LineChart,
@@ -60,7 +61,7 @@ function fmt(v: number | null | undefined, locale: string, decimals = 1): string
 export default function RunningFormTrend() {
   const { t, i18n } = useTranslation()
   const [range, setRange] = useState<TimeRange>('3m')
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const dutyFactorLabel = t('analyticsHealthInsights.runningForm.dutyFactor')
   const verticalRatioLabel = t('analyticsHealthInsights.runningForm.verticalRatioShort')
   const gctAsymmetryLabel = t('analyticsHealthInsights.runningForm.gctAsymmetryShort')

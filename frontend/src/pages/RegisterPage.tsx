@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { register, getAuthConfig, type AuthConfig } from '@/api/auth'
 import { isAuthenticated } from '@/lib/auth'
+import { activeLanguage } from '@/i18n/localizedString'
 import { AUTH_INPUT_CLASS } from '@/pages/auth/styles'
 import { getAuthErrorMessage } from '@/pages/auth/errorMessages'
 
@@ -50,7 +51,7 @@ export default function RegisterPage() {
 
     setLoading(true)
     try {
-      const res = await register(email, username, password)
+      const res = await register(email, username, password, activeLanguage())
       setRegistrationStatus(res.status)
       setSuccess(true)
     } catch (err) {

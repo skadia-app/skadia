@@ -18,6 +18,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { cn } from '@/lib/utils'
 import PureAggregateRangePicker from '@/components/analytics/filters/PureAggregateRangePicker'
 import { type DateRange } from '@/components/analytics/filters/RangePresetBar'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([
   LineChart,
@@ -36,7 +37,7 @@ export default function HRVAnalysisChart() {
   const [range, setRange] = useState<DateRange | null>(null)
   const changepoints = useChangepoints('hrv_rmssd', 180)
   const baselineLabel = t('analyticsHealthInsights.hrvAnalysis.baselineBand')
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const formatOneDecimal = (value: number) =>
     new Intl.NumberFormat(locale, {
       minimumFractionDigits: 1,

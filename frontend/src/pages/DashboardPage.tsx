@@ -16,7 +16,7 @@ import type { HRVAnalysis } from '@/api/analytics'
 import { ReadinessCardCompact } from '@/components/analytics/ReadinessCard'
 import { toLocalISO } from '@/lib/dateUtils'
 import MaintenanceAlerts from '@/components/MaintenanceAlerts'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,7 @@ export default function DashboardPage() {
   const { t, i18n } = useTranslation()
   const { formatDistance, formatDistanceCompact, formatElevation, formatElevationGain } = useUnitFormatters()
   const navigate = useNavigate()
-  const activeLanguage = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const activeLanguage = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const locale = localeForLanguage(activeLanguage)
 
   // ── Data Fetching ──────────────────────────────────────────────────────────

@@ -2,9 +2,10 @@ import { createContext, useContext, useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getMe, updateMe, type MeData } from '@/api/auth'
-import { i18n } from '@/i18n/i18n'
+import { setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface UserContextType {
   user: MeData | undefined
@@ -33,12 +34,13 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     mutationFn: updateMe,
     onSuccess: updatedUser => {
       queryClient.setQueryData(['me'], updatedUser)
-      void i18n.changeLanguage(updatedUser.locale)
+      void setLanguagePreference(updatedUser.locale)
     },
   })
 
+  // The profile locale wins over a language picked on the public pages before login.
   useEffect(() => {
-    if (user?.locale) void i18n.changeLanguage(user.locale)
+    if (user?.locale) void setLanguagePreference(user.locale)
   }, [user?.locale])
 
   if (isLoading) {
@@ -49,7 +51,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
-  const locale = user?.locale ?? 'de'
+  const locale = user?.locale ?? FALLBACK_LANGUAGE
   const units = user?.units ?? 'metric'
 
   return (

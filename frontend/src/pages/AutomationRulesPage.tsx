@@ -21,7 +21,7 @@ import RuleEditor from '@/components/RuleEditor'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
 import { sportDetailLabel, sportLabel } from '@/lib/sportTaxonomy'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { displayAutomationRuleName, displaySystemTagName, displayTagName } from '@/lib/i18nDisplay'
 import {
@@ -90,7 +90,7 @@ const TEMPERATURE_FIELDS = new Set([
 
 function currentLanguage(language: string): SupportedLanguage {
   const code = language.split('-')[0]
-  return isSupportedLanguage(code) ? code : 'de'
+  return isSupportedLanguage(code) ? code : FALLBACK_LANGUAGE
 }
 
 function fieldLabel(field: string, t: TFunction): string {

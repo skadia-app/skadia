@@ -11,14 +11,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-var supportedUserLocales = map[string]bool{
-	"de": true,
-	"en": true,
-	"fr": true,
-	"it": true,
-	"es": true,
-}
-
 var supportedUserUnits = map[string]bool{
 	"metric":   true,
 	"imperial": true,
@@ -60,7 +52,7 @@ func (h *Handler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Locale != nil && !supportedUserLocales[*req.Locale] {
+	if req.Locale != nil && !model.IsSupportedUserLocale(*req.Locale) {
 		httputil.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_locale"})
 		return
 	}
