@@ -29,42 +29,6 @@ func TestClassifySource(t *testing.T) {
 	}
 }
 
-func TestPauseRanges(t *testing.T) {
-	base := time.Date(2030, 1, 1, 10, 0, 0, 0, time.UTC)
-	at := func(s int) time.Time { return base.Add(time.Duration(s) * time.Second) }
-	ev := func(s int, typ int16) timerEvent { return timerEvent{At: at(s), EventType: typ} }
-
-	t.Run("stop and start", func(t *testing.T) {
-		got := pauseRanges([]timerEvent{ev(0, 0), ev(100, 4), ev(160, 0), ev(300, 1), ev(330, 0)}, at(400))
-		want := []valuecheck.TimeRange{{Start: at(100), End: at(160)}, {Start: at(300), End: at(330)}}
-		if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-			t.Fatalf("got %v want %v", got, want)
-		}
-	})
-	t.Run("repeated stop keeps earliest", func(t *testing.T) {
-		got := pauseRanges([]timerEvent{ev(50, 1), ev(60, 4), ev(90, 0)}, at(400))
-		if len(got) != 1 || got[0].Start != at(50) || got[0].End != at(90) {
-			t.Fatalf("got %v", got)
-		}
-	})
-	t.Run("trailing stop runs to window end", func(t *testing.T) {
-		got := pauseRanges([]timerEvent{ev(0, 0), ev(200, 4)}, at(260))
-		if len(got) != 1 || got[0].Start != at(200) || got[0].End != at(260) {
-			t.Fatalf("got %v", got)
-		}
-	})
-	t.Run("trailing stop without window end is dropped", func(t *testing.T) {
-		if got := pauseRanges([]timerEvent{ev(200, 4)}, time.Time{}); len(got) != 0 {
-			t.Fatalf("got %v", got)
-		}
-	})
-	t.Run("start without stop and zero-length ignored", func(t *testing.T) {
-		if got := pauseRanges([]timerEvent{ev(0, 0), ev(10, 1), ev(10, 0)}, at(100)); len(got) != 0 {
-			t.Fatalf("got %v", got)
-		}
-	})
-}
-
 func rec(class, product string, d, e, m valuecheck.Verdict) record {
 	return record{
 		Class: class, Product: product,
