@@ -258,6 +258,21 @@ export function normalizeSportTuple(sportType: string, subType: string | null = 
   return tuple
 }
 
+/**
+ * Whether a raw sport tuple can be stored by user-facing write APIs. IDs are
+ * lowercased and legacy aliases normalized first; unknown sport types and subtypes are not
+ * selectable. Broad fallback and system tuples (for example `training`
+ * without a subtype) are known but not selectable.
+ */
+export function isSelectableSportTuple(sportType: string, subType: string | null = null): boolean {
+  // The API compares lowercase IDs.
+  const tuple = normalizeSportTuple(sportType.toLowerCase(), subType?.toLowerCase() ?? null)
+  const sport = sportMap.get(tuple.sportType)
+  if (!sport) return false
+  if (!tuple.subType) return sport.selectable
+  return sport.subTypes.some(st => st.subType === tuple.subType && st.selectable)
+}
+
 export function modifierDefaultsForTuple(sportType: string, subType = ''): ModifierDefaults {
   const sport = sportMap.get(sportType.trim())
   if (!sport) return {}

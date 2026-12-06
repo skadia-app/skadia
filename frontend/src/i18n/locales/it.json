@@ -7737,12 +7737,18 @@
       "description": "Sono stati rilevati sport diversi. Scegli quale sport applicare.",
       "currentPrefix": "Attualmente impostato:",
       "searchPlaceholder": "Cerca sport...",
+      "chooseSpecificSport": "Scegli uno sport specifico",
+      "nonSelectableHint": "{{sport}} non può essere applicato così com'è. Scegli uno sport specifico dall'elenco.",
+      "showAllSports": "Mostra tutti gli sport",
       "keepImported": "Mantieni sport importato",
       "apply": "Applica",
       "toasts": {
         "updated": "Tipo sport aggiornato",
         "resolved": "Conflitto sport risolto",
-        "resolveFailed": "Risoluzione non riuscita"
+        "resolveFailed": "Risoluzione non riuscita",
+        "loadFailed": "Impossibile caricare il conflitto sport",
+        "invalidSport": "Questo sport non può essere applicato",
+        "invalidSportHint": "Il conflitto è ancora aperto. Scegli uno sport specifico dall'elenco e applicalo di nuovo."
       },
       "sources": {
         "fit": "File FIT",

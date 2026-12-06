@@ -7737,12 +7737,18 @@
       "description": "Es wurden unterschiedliche Sportarten erkannt. Bitte wähle, welche Sportart übernommen werden soll.",
       "currentPrefix": "Aktuell gesetzt:",
       "searchPlaceholder": "Sportart suchen...",
+      "chooseSpecificSport": "Genaue Sportart wählen",
+      "nonSelectableHint": "{{sport}} kann so nicht übernommen werden. Wähle eine genaue Sportart aus der Liste.",
+      "showAllSports": "Alle Sportarten anzeigen",
       "keepImported": "Importierte Sportart behalten",
       "apply": "Übernehmen",
       "toasts": {
         "updated": "Sport-Typ aktualisiert",
         "resolved": "Sport-Konflikt aufgelöst",
-        "resolveFailed": "Fehler beim Auflösen"
+        "resolveFailed": "Fehler beim Auflösen",
+        "loadFailed": "Sport-Konflikt konnte nicht geladen werden",
+        "invalidSport": "Diese Sportart kann nicht übernommen werden",
+        "invalidSportHint": "Der Konflikt ist weiterhin offen. Wähle eine genaue Sportart aus der Liste und übernimm sie erneut."
       },
       "sources": {
         "fit": "FIT-Datei",

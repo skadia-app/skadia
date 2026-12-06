@@ -7,6 +7,7 @@ import {
   SPORT_DEFS,
   canonicalSportOptions,
   categoryForSport,
+  isSelectableSportTuple,
   manualActivitySportOptions,
   modifierDefaultsForTuple,
   normalizeSportTuple,
@@ -337,6 +338,25 @@ describe('sport taxonomy aliases', () => {
     expect(tupleValues).not.toContain('skiing/')
     expect(tupleValues).not.toContain('training/')
     expect(tupleValues).not.toContain('fitness_equipment/')
+  })
+
+  it('checks raw tuples against the selectable taxonomy after alias normalization', () => {
+    expect(isSelectableSportTuple('cycling')).toBe(true)
+    expect(isSelectableSportTuple('cycling', 'road')).toBe(true)
+    expect(isSelectableSportTuple('cycling', 'generic')).toBe(true)
+    expect(isSelectableSportTuple('training', 'flexibility_training')).toBe(true)
+    expect(isSelectableSportTuple('mountain_biking')).toBe(true)
+    expect(isSelectableSportTuple('Cycling', ' ROAD ')).toBe(true)
+    expect(isSelectableSportTuple('TRAINING')).toBe(false)
+
+    expect(isSelectableSportTuple('training')).toBe(false)
+    expect(isSelectableSportTuple('training', '')).toBe(false)
+    expect(isSelectableSportTuple('training', 'strength_training')).toBe(false)
+    expect(isSelectableSportTuple('skiing')).toBe(false)
+    expect(isSelectableSportTuple('transition', 'bike_to_run_transition')).toBe(false)
+    expect(isSelectableSportTuple('unknown')).toBe(false)
+    expect(isSelectableSportTuple('cycling', 'not_a_subtype')).toBe(false)
+    expect(isSelectableSportTuple('totally_unknown')).toBe(false)
   })
 
   it('keeps generated category colors as hex defaults', () => {
