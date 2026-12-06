@@ -28,4 +28,8 @@ const (
 	// LockDeveloperFieldReimport lets only one API instance run the one-off
 	// developer field re-import (session-level pg_try_advisory_lock).
 	LockDeveloperFieldReimport int64 = 0x6669747069705f04
+
+	// LockAdminStreamDedup ensures at most one admin stream deduplication job
+	// runs across all API replicas at a time (session-level pg_try_advisory_lock).
+	LockAdminStreamDedup int64 = 0x6669747069705f05
 )

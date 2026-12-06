@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -79,12 +78,12 @@ type Store interface {
 	DeleteOrphanedBestEfforts(ctx context.Context, userID string, keepActivityIDs []string) error
 	// AcquireBestEffortLock acquires a session-level advisory lock on a pinned
 	// connection. Blocks until the lock is obtained.
-	// The caller MUST call conn.Release() when done (typically via defer).
-	AcquireBestEffortLock(ctx context.Context, userID string) (*pgxpool.Conn, error)
-	// TryAcquireBestEffortLock is a non-blocking variant. Returns (conn, true, nil)
+	// The caller MUST call the returned unlock function when done (typically via defer).
+	AcquireBestEffortLock(ctx context.Context, userID string) (func(), error)
+	// TryAcquireBestEffortLock is a non-blocking variant. Returns (unlock, true, nil)
 	// when the lock was obtained, (nil, false, nil) when it is already held by
-	// another session. The caller MUST call conn.Release() when acquired.
-	TryAcquireBestEffortLock(ctx context.Context, userID string) (*pgxpool.Conn, bool, error)
+	// another session. The caller MUST call unlock when acquired.
+	TryAcquireBestEffortLock(ctx context.Context, userID string) (func(), bool, error)
 	GetBestEffortsForActivityRec(ctx context.Context, activityID, userID string) ([]BestEffortRankedRecord, error)
 	// GetBestEffortRecalcActivities replaces the former GetBestEffortRecalcIDs +
 	// GetBestEffortActivityInfo pair used in RecalcAll. A single query returns
@@ -211,7 +210,7 @@ func computeBestEffortRecordsForSportGroup[T model.BestEffortPoint](info Activit
 // the lock for this user, the call is a no-op (returns nil, nil) — RecalcAll
 // will cover this activity in its own full pass.
 func (s *Service) ComputeForActivity(ctx context.Context, info ActivityInfo, stream []model.StreamPoint) ([]BestEffortRankedRecord, error) {
-	conn, acquired, err := s.Store.TryAcquireBestEffortLock(ctx, info.UserID)
+	unlock, acquired, err := s.Store.TryAcquireBestEffortLock(ctx, info.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("try acquire best effort lock: %w", err)
 	}
@@ -221,7 +220,7 @@ func (s *Service) ComputeForActivity(ctx context.Context, info ActivityInfo, str
 			"activity_id", info.ID, "user_id", info.UserID)
 		return nil, nil
 	}
-	defer conn.Release()
+	defer unlock()
 
 	return computeForActivityInner(ctx, s.Store, info, stream)
 }
@@ -245,13 +244,11 @@ func (s *Service) RecalcAll(ctx context.Context, userID string, progressFn Recal
 func (s *Service) RecalcAllFromCheckpoint(ctx context.Context, userID, afterActivityID string, progressFn RecalcProgressFunc) error {
 	// Acquire per-user advisory lock on a pinned connection — blocks until no
 	// other RecalcAll or ComputeForActivity is running for this user.
-	// conn.Release() returns the connection to the pool, which ends the session
-	// and automatically releases all session-scoped advisory locks.
-	conn, err := s.Store.AcquireBestEffortLock(ctx, userID)
+	unlock, err := s.Store.AcquireBestEffortLock(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("acquire best effort lock: %w", err)
 	}
-	defer conn.Release()
+	defer unlock()
 
 	// E-1: single query instead of GetBestEffortRecalcIDs + per-activity
 	// GetBestEffortActivityInfo — eliminates the N+1 DB round-trips.
