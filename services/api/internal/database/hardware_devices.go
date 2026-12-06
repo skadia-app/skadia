@@ -377,8 +377,8 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 
 	// 2c. Move the source's value rules to the target; where both have a rule
 	// for a metric the target's wins. Decisions that cite the source as rule
-	// device follow to the target. They are not re-evaluated: the merged
-	// device's policy is the target's.
+	// device follow to the target. The affected activities are re-checked
+	// detached after commit, because their effective rule may have changed.
 	if _, err = tx.Exec(ctx,
 		`INSERT INTO device_value_rules (user_id, device_id, metric, policy, firmware)
 		 SELECT user_id, $1, metric, policy, firmware
@@ -393,6 +393,34 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 		targetID, sourceID,
 	); err != nil {
 		return fmt.Errorf("merge hw devices (repoint value decisions): %w", err)
+	}
+
+	// Activities of either device whose effective rule may change: the ones
+	// with a stored decision and, when the target has rules, all of them.
+	recheckRows, err := tx.Query(ctx,
+		`SELECT a.id::text
+		   FROM activities a
+		  WHERE a.user_id = $3
+		    AND a.recording_device_id IN ($1, $2)
+		    AND (EXISTS (SELECT 1 FROM activity_value_decisions d
+		                  WHERE d.activity_id = a.id AND d.source IS NOT NULL)
+		         OR EXISTS (SELECT 1 FROM device_value_rules r WHERE r.device_id = $1))`,
+		targetID, sourceID, userID)
+	if err != nil {
+		return fmt.Errorf("merge hw devices (list activities to re-check): %w", err)
+	}
+	var recheckIDs []string
+	for recheckRows.Next() {
+		var id string
+		if err = recheckRows.Scan(&id); err != nil {
+			recheckRows.Close()
+			return fmt.Errorf("merge hw devices (scan activity to re-check): %w", err)
+		}
+		recheckIDs = append(recheckIDs, id)
+	}
+	recheckRows.Close()
+	if err = recheckRows.Err(); err != nil {
+		return fmt.Errorf("merge hw devices (list activities to re-check): %w", err)
 	}
 
 	// 3. Reassign recording device references.
@@ -421,7 +449,11 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 		return fmt.Errorf("merge hw devices (delete source): %w", err)
 	}
 
-	return tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	db.ScheduleActivityTotalsReapply(recheckIDs)
+	return nil
 }
 
 // ListDeviceActivities returns paginated activities for a hardware device.

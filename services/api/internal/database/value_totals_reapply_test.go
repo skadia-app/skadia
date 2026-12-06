@@ -179,3 +179,39 @@ func TestMergeHWDevices_MovesValueRules(t *testing.T) {
 		t.Fatalf("rule_device_id %q, %v; want %q", ruleDev, err, dst)
 	}
 }
+
+func TestMergeHWDevices_ReappliesAffectedActivities(t *testing.T) {
+	e := newVTEnv(t)
+	e.setSwitch(false)
+	ref := vtReference(t, vtDefaultHike())
+	src := vcDevice(t, e.ctx, e.pool, e.user)
+	dst := vcDevice(t, e.ctx, e.pool, e.user)
+	id := e.activity(vtAct{deviceID: src})
+	other := e.activity(vtAct{}) // no recording device: must stay untouched
+
+	// Notable distance without any rule: no decision yet.
+	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
+	e.apply(other, TotalsOptions{File: vtNotableDistance(ref)})
+	if d := e.rows(id)[valuecheck.MetricDistance]; d.Decision != nil {
+		t.Fatalf("setup: %s", vtDecision(d))
+	}
+	e.setRule(src, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+
+	if err := e.db.MergeHWDevices(e.ctx, e.user, src, dst); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		d := e.rows(id)[valuecheck.MetricDistance]
+		if vtDecision(d) == "device_rule/gps" && d.Decision.RuleDeviceID == dst {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no re-check after merge: %s", vtDecision(d))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if d := e.rows(other)[valuecheck.MetricDistance]; d.Decision != nil {
+		t.Fatalf("unrelated activity changed: %s", vtDecision(d))
+	}
+}

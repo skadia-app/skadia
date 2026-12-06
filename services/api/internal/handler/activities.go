@@ -629,6 +629,13 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("delete activity: restore sources failed", "error", err)
 		}
 	} else if sourcesMode == "delete" {
+		if len(childIDs) > 0 {
+			childDeps, childDepErr := h.DB.ValueDecisionDependents(deleteCtx, userID, append([]string{id}, childIDs...))
+			if childDepErr != nil {
+				slog.Warn("delete activity: load child value decision dependents failed", "id", id, "error", childDepErr)
+			}
+			dependents = append(dependents, childDeps...)
+		}
 		for _, cid := range childIDs {
 			h.cleanupActivityFiles(deleteCtx, userID, cid)
 			if err := h.DB.DeleteActivity(deleteCtx, userID, cid); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
