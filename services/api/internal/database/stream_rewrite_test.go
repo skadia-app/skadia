@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -243,4 +245,142 @@ func TestCorrectActivityElevationFromDEM_PreservesStreamColumns(t *testing.T) {
 		t.Fatalf("GetStreamPoints: %v", err)
 	}
 	assertStreamsEqual(t, "after DEM correction", read, want)
+}
+
+func countStreamRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, activityID string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM activity_streams WHERE activity_id = $1`, activityID).Scan(&n); err != nil {
+		t.Fatalf("count stream rows: %v", err)
+	}
+	return n
+}
+
+// TestReplaceStreams_ConcurrentRewritesDoNotDuplicate verifies that parallel
+// rewrites of the same activity are serialized: without the stream lock both
+// deletes run before either insert commits and the rows end up twice.
+// Requires TEST_DATABASE_URL to be set.
+func TestReplaceStreams_ConcurrentRewritesDoNotDuplicate(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	points := make([]model.StreamPoint, 200)
+	for i := range points {
+		points[i] = fullStreamPoint(t, start.Add(time.Duration(i)*time.Second), i)
+	}
+	if err := db.InsertStreams(ctx, activityID, points); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	for round := range 5 {
+		errs := make(chan error, 4)
+		for range 4 {
+			go func() { errs <- db.ReplaceStreams(ctx, activityID, points) }()
+		}
+		for range 4 {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: ReplaceStreams: %v", round, err)
+			}
+		}
+		if n := countStreamRows(t, ctx, pool, activityID); n != len(points) {
+			t.Fatalf("round %d: %d stream rows after concurrent rewrites, want %d", round, n, len(points))
+		}
+	}
+}
+
+// TestRewriteStreams_ConcurrentWriterIsNotLost verifies that a locked stream
+// writer starting while a rewrite holds the stream waits for it and applies
+// its change afterwards instead of being overwritten.
+// Requires TEST_DATABASE_URL to be set.
+func TestRewriteStreams_ConcurrentWriterIsNotLost(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 14, 0, 0, 0, time.UTC)
+	activityID := insertRewriteTestActivity(t, ctx, pool, start)
+	points := []model.StreamPoint{
+		fullStreamPoint(t, start, 6),
+		fullStreamPoint(t, start.Add(time.Second), 7),
+	}
+	if err := db.InsertStreams(ctx, activityID, points); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+
+	const newSpeed, newAltitude = 9.5, 777.5
+	speedDone := make(chan error, 1)
+	err := db.RewriteStreams(ctx, activityID, func(_ pgx.Tx, streams []model.StreamPoint) (bool, error) {
+		speeds := make([]model.StreamPoint, len(streams))
+		for i := range streams {
+			v := newSpeed
+			speeds[i] = model.StreamPoint{Time: streams[i].Time, SpeedMS: &v}
+		}
+		go func() { speedDone <- db.UpdateStreamSpeeds(ctx, activityID, speeds) }()
+		select {
+		case err := <-speedDone:
+			return false, fmt.Errorf("speed update finished while the rewrite held the stream (err=%v)", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		for i := range streams {
+			v := newAltitude
+			streams[i].AltitudeM = &v
+		}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("RewriteStreams: %v", err)
+	}
+	select {
+	case err := <-speedDone:
+		if err != nil {
+			t.Fatalf("UpdateStreamSpeeds: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("speed update did not finish after the rewrite")
+	}
+
+	read, err := db.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		t.Fatalf("GetStreamPoints: %v", err)
+	}
+	if len(read) != len(points) {
+		t.Fatalf("%d points, want %d", len(read), len(points))
+	}
+	for i, p := range read {
+		if p.AltitudeM == nil || *p.AltitudeM != newAltitude {
+			t.Errorf("point %d altitude = %v, want %v", i, p.AltitudeM, newAltitude)
+		}
+		if p.SpeedMS == nil || *p.SpeedMS != newSpeed {
+			t.Errorf("point %d speed = %v, want %v (concurrent update lost)", i, p.SpeedMS, newSpeed)
+		}
+	}
+}
+
+// TestReplaceStreams_EmptyInput verifies that an empty replacement never
+// deletes a stored stream. Requires TEST_DATABASE_URL to be set.
+func TestReplaceStreams_EmptyInput(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	start := time.Date(2026, 4, 3, 16, 0, 0, 0, time.UTC)
+	empty := insertRewriteTestActivity(t, ctx, pool, start)
+	if err := db.ReplaceStreams(ctx, empty, nil); err != nil {
+		t.Fatalf("ReplaceStreams on an activity without stream: %v", err)
+	}
+
+	stored := insertRewriteTestActivity(t, ctx, pool, start)
+	points := []model.StreamPoint{fullStreamPoint(t, start, 8)}
+	if err := db.InsertStreams(ctx, stored, points); err != nil {
+		t.Fatalf("InsertStreams: %v", err)
+	}
+	if err := db.ReplaceStreams(ctx, stored, nil); !errors.Is(err, ErrEmptyStreamReplacement) {
+		t.Fatalf("ReplaceStreams with empty input = %v, want ErrEmptyStreamReplacement", err)
+	}
+	if n := countStreamRows(t, ctx, pool, stored); n != len(points) {
+		t.Fatalf("%d stream rows after refused replacement, want %d", n, len(points))
+	}
 }

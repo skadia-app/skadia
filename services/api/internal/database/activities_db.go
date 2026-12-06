@@ -596,29 +596,6 @@ func copyStreams(ctx context.Context, q streamCopier, activityID string, streams
 	return err
 }
 
-// ReplaceStreams atomically replaces all stream points of an activity: the
-// delete and the insert run in one transaction, so a failure leaves the
-// stored stream unchanged. DELETE and INSERT also work on compressed
-// TimescaleDB chunks.
-func (db *DB) ReplaceStreams(ctx context.Context, activityID string, streams []model.StreamPoint) error {
-	tx, err := db.Pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("replace streams: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if err := db.DeleteStreamsTx(ctx, tx, activityID); err != nil {
-		return fmt.Errorf("replace streams: %w", err)
-	}
-	if err := db.InsertStreamsTx(ctx, tx, activityID, streams); err != nil {
-		return fmt.Errorf("replace streams: insert: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("replace streams: commit: %w", err)
-	}
-	return nil
-}
-
 // UpdateStreamSpeeds writes smoothed speed_ms values back to activity_streams.
 // Uses a single UPDATE with unnest arrays for performance (~36k points in one query).
 func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams []model.StreamPoint) error {
@@ -634,13 +611,16 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 	if len(times) == 0 {
 		return nil
 	}
-	_, err := db.Pool.Exec(ctx, `
-		UPDATE activity_streams AS a
-		SET speed_ms = v.speed
-		FROM unnest($1::timestamptz[], $2::float8[]) AS v(t, speed)
-		WHERE a.activity_id = $3 AND a.time = v.t`,
-		times, speeds, activityID,
-	)
+	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE activity_streams AS a
+			SET speed_ms = v.speed
+			FROM unnest($1::timestamptz[], $2::float8[]) AS v(t, speed)
+			WHERE a.activity_id = $3 AND a.time = v.t`,
+			times, speeds, activityID,
+		)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("update stream speeds: %w", err)
 	}
@@ -648,6 +628,15 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 }
 
 func (db *DB) InsertTrack(ctx context.Context, activityID string, trackPoints []model.TrackPoint) error {
+	return insertTrack(ctx, db.Pool, activityID, trackPoints)
+}
+
+// InsertTrackTx is InsertTrack within a caller-managed transaction.
+func (db *DB) InsertTrackTx(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint) error {
+	return insertTrack(ctx, tx, activityID, trackPoints)
+}
+
+func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints []model.TrackPoint) error {
 	if len(trackPoints) < 2 {
 		return nil
 	}
@@ -660,7 +649,7 @@ func (db *DB) InsertTrack(ctx context.Context, activityID string, trackPoints []
 		return fmt.Errorf("marshal track ewkb: %w", err)
 	}
 
-	_, err = db.Pool.Exec(ctx, `
+	_, err = q.Exec(ctx, `
 		WITH g AS (SELECT ST_GeomFromEWKB($2) AS geom)
 		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
 			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3
@@ -1934,7 +1923,16 @@ func (db *DB) GetStreams(ctx context.Context, activityID string) ([]model.Stream
 // which is the type required by activityutil.CalcMovingTime.
 // All stored stream fields are returned (80+ columns).
 func (db *DB) GetStreamPoints(ctx context.Context, activityID string) ([]model.StreamPoint, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getStreamPoints(ctx, db.Pool, activityID)
+}
+
+// GetStreamPointsTx is GetStreamPoints within a caller-managed transaction.
+func (db *DB) GetStreamPointsTx(ctx context.Context, tx pgx.Tx, activityID string) ([]model.StreamPoint, error) {
+	return getStreamPoints(ctx, tx, activityID)
+}
+
+func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model.StreamPoint, error) {
+	rows, err := q.Query(ctx, `
 		SELECT
 			time, lat, lng, altitude_m, speed_ms, distance_m,
 			heart_rate, power_w, cadence, temperature_c,
@@ -2385,7 +2383,16 @@ func deleteStreams(ctx context.Context, q Querier, activityID string) error {
 
 // DeleteTrack removes the track geometry for an activity.
 func (db *DB) DeleteTrack(ctx context.Context, activityID string) error {
-	_, err := db.Pool.Exec(ctx, `DELETE FROM activity_tracks WHERE activity_id = $1`, activityID)
+	return deleteTrack(ctx, db.Pool, activityID)
+}
+
+// DeleteTrackTx is DeleteTrack within a caller-managed transaction.
+func (db *DB) DeleteTrackTx(ctx context.Context, tx pgx.Tx, activityID string) error {
+	return deleteTrack(ctx, tx, activityID)
+}
+
+func deleteTrack(ctx context.Context, q Querier, activityID string) error {
+	_, err := q.Exec(ctx, `DELETE FROM activity_tracks WHERE activity_id = $1`, activityID)
 	if err != nil {
 		return fmt.Errorf("delete track: %w", err)
 	}
