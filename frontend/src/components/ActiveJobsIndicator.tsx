@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
@@ -311,6 +311,37 @@ function EnrichmentRow({ entry }: { entry: EnrichmentActivityProgress }) {
   )
 }
 
+export function sortActiveJobsForDisplay(jobs: ActiveJob[]): ActiveJob[] {
+  return [...jobs].sort((a, b) => {
+    const aRunning = a.status === 'running'
+    const bRunning = b.status === 'running'
+    if (aRunning !== bRunning) {
+      return aRunning ? -1 : 1
+    }
+    const tsA = Date.parse(aRunning ? a.started_at : (a.finished_at ?? a.started_at)) || 0
+    const tsB = Date.parse(bRunning ? b.started_at : (b.finished_at ?? b.started_at)) || 0
+    if (tsA !== tsB) {
+      return tsB - tsA
+    }
+    const startA = Date.parse(a.started_at) || 0
+    const startB = Date.parse(b.started_at) || 0
+    if (startA !== startB) {
+      return startB - startA
+    }
+    return a.id.localeCompare(b.id)
+  })
+}
+
+export function isEnrichmentRunning(entry: EnrichmentActivityProgress): boolean {
+  const vals = Object.values(entry.modules)
+  return vals.some(s => s === 'running' || s === 'pending') && vals.some(s => s !== 'pending')
+}
+
+export function isEnrichmentActive(entry: EnrichmentActivityProgress): boolean {
+  const vals = Object.values(entry.modules)
+  return vals.some(s => s === 'running' || s === 'pending')
+}
+
 export default function ActiveJobsIndicator() {
   const { t } = useTranslation()
   const { user } = useUser()
@@ -321,20 +352,34 @@ export default function ActiveJobsIndicator() {
 
   const enrichmentMap = useEnrichmentProgress(activities => activities)
   const enrichmentEntries = Array.from(enrichmentMap.values())
+  const activeEnrichments = enrichmentEntries.filter(isEnrichmentActive)
+  const finishedEnrichments = enrichmentEntries.filter(e => !isEnrichmentActive(e))
   const hasEnrichment = enrichmentEntries.length > 0
-  const runningEnrichmentCount = enrichmentEntries.filter(e => {
-    const vals = Object.values(e.modules)
-    return vals.some(s => s === 'running' || s === 'pending') && vals.some(s => s !== 'pending')
-  }).length
+  const runningEnrichmentCount = enrichmentEntries.filter(isEnrichmentRunning).length
 
   // Close on outside click.
   useClickOutside(ref, () => setOpen(false), open)
 
-  // Hide when there are no active or recently completed jobs.
-  if (!isAnyActive && jobs.length === 0 && !hasEnrichment) return null
+  // Reset popover open state when the indicator hides so it does not reopen
+  // unprompted when the next job starts.
+  const isEmpty = !isAnyActive && jobs.length === 0 && !hasEnrichment
+  useEffect(() => {
+    if (isEmpty && open) {
+      setOpen(false)
+    }
+  }, [isEmpty, open])
 
-  const runningJobCount = jobs.filter(j => j.status === 'running').length
+  // Hide when there are no active or recently completed jobs.
+  if (isEmpty) return null
+
+  const sortedJobs = sortActiveJobsForDisplay(jobs)
+  const runningJobs = sortedJobs.filter(j => j.status === 'running')
+  const recentJobs = sortedJobs.filter(j => j.status !== 'running')
+  const runningJobCount = runningJobs.length
   const totalRunning = runningJobCount + runningEnrichmentCount
+  const hasActiveSection = activeEnrichments.length > 0 || runningJobs.length > 0
+  const hasRecentSection = finishedEnrichments.length > 0 || recentJobs.length > 0
+  const showSectionHeaders = hasActiveSection && hasRecentSection
 
   return (
     <div ref={ref} className="relative">
@@ -353,22 +398,52 @@ export default function ActiveJobsIndicator() {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-1 w-64 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-50 p-3">
-          <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
-            {t('jobs.panelTitle')}
-          </p>
+        <div className="absolute right-0 top-full mt-1 w-72 max-w-[calc(100vw-2rem)] max-h-[min(24rem,70vh)] flex flex-col rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg z-50 overflow-hidden">
+          <div className="px-3 pt-3 pb-2 border-b border-neutral-100 dark:border-neutral-800 shrink-0">
+            <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide">
+              {t('jobs.panelTitle')}
+            </p>
+          </div>
 
-          {enrichmentEntries.map(entry => (
-            <EnrichmentRow key={entry.activityId} entry={entry} />
-          ))}
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1.5">
+            {hasActiveSection && (
+              <div>
+                {showSectionHeaders && (
+                  <p className="text-[10px] font-semibold text-neutral-400 dark:text-neutral-500 uppercase tracking-wide pt-1 pb-0.5">
+                    {t('jobs.sectionRunning')}
+                  </p>
+                )}
+                {activeEnrichments.map(entry => (
+                  <EnrichmentRow key={entry.activityId} entry={entry} />
+                ))}
+                {runningJobs.map(job => (
+                  <JobRow key={job.id} job={job} />
+                ))}
+              </div>
+            )}
 
-          {jobs.map(job => (
-            <JobRow key={job.id} job={job} />
-          ))}
+            {hasRecentSection && (
+              <div
+                className={showSectionHeaders ? 'mt-2 pt-2 border-t border-neutral-100 dark:border-neutral-800' : ''}
+              >
+                {showSectionHeaders && (
+                  <p className="text-[10px] font-semibold text-neutral-400 dark:text-neutral-500 uppercase tracking-wide pb-0.5">
+                    {t('jobs.sectionRecent')}
+                  </p>
+                )}
+                {finishedEnrichments.map(entry => (
+                  <EnrichmentRow key={entry.activityId} entry={entry} />
+                ))}
+                {recentJobs.map(job => (
+                  <JobRow key={job.id} job={job} />
+                ))}
+              </div>
+            )}
 
-          {jobs.length === 0 && !hasEnrichment && (
-            <p className="text-xs text-neutral-400 dark:text-neutral-500">{t('jobs.noneRunning')}</p>
-          )}
+            {jobs.length === 0 && !hasEnrichment && (
+              <p className="text-xs text-neutral-400 dark:text-neutral-500 py-2">{t('jobs.noneRunning')}</p>
+            )}
+          </div>
         </div>
       )}
     </div>

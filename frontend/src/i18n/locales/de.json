@@ -1292,6 +1292,8 @@
     "cancelImport": "Import abbrechen",
     "runningJobs": "Laufende Jobs",
     "panelTitle": "Jobs",
+    "sectionRunning": "Laufend",
+    "sectionRecent": "Kürzlich beendet",
     "noneRunning": "Keine laufenden Jobs",
     "enrichment": {
       "doneWithErrors": "Fertig ({{count}} Fehler)",
