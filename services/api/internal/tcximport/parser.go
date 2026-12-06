@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/activityutil"
-	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/elevfilter"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	sporttax "github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -377,7 +377,7 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		avgSpeed = totalDistance / totalTime
 	}
 	if len(allElevations) > 0 {
-		elevGain, elevLoss = enrichment.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
+		elevGain, elevLoss = elevfilter.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
 	}
 
 	data.ElevationGainM = elevGain

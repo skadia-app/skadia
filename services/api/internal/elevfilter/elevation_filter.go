@@ -1,4 +1,4 @@
-package enrichment
+package elevfilter
 
 // FilterElevationGainLoss applies the unified elevation filter pipeline:
 // SmoothElevation (resample + SG) -> DetectElevationSource -> HysteresisGainLoss.
