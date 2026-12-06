@@ -121,7 +121,25 @@ type StreamPoint struct {
 	GlucoseMgDl          *float64 `json:"glucose_mg_dl,omitempty"`
 	// FIT SDK — Developer Fields
 	DeveloperFields map[string]any `json:"developer_fields,omitempty"`
+	// DeveloperFieldsFormat is the stored format version of DeveloperFields:
+	// 0 for legacy values, DeveloperFieldsFormatScaled for integer values with
+	// the FIT developer field Scale and Offset applied. The FIT importer sets
+	// it; storage persists it as DeveloperFieldsFormatKey inside the JSONB
+	// column and restores it on read, so rewrites keep the stored version.
+	DeveloperFieldsFormat int `json:"-"`
 }
+
+// DeveloperFieldsFormatKey is a reserved key inside
+// activity_streams.developer_fields that records the format of the stored
+// values. Rows without it hold legacy values; rows with
+// DeveloperFieldsFormatScaled hold integer values with Scale and Offset
+// applied. The key never appears in StreamPoint.DeveloperFields or in API
+// responses, and FIT developer fields with this name are not imported.
+const DeveloperFieldsFormatKey = "_skadia_format"
+
+// DeveloperFieldsFormatScaled is the DeveloperFieldsFormatKey value for rows
+// whose integer developer field values have Scale and Offset applied.
+const DeveloperFieldsFormatScaled = 1
 
 // BestEffortPoint methods on StreamPoint.
 func (p StreamPoint) BETime() time.Time      { return p.Time }
@@ -259,4 +277,7 @@ type StreamResponse struct {
 	GlucoseMgDl          *float64 `json:"glucose_mg_dl,omitempty"`
 	// FIT SDK — Developer Fields
 	DeveloperFields map[string]any `json:"developer_fields,omitempty"`
+	// DeveloperFieldsFormat mirrors StreamPoint.DeveloperFieldsFormat; it is
+	// not part of the API response.
+	DeveloperFieldsFormat int `json:"-"`
 }

@@ -60,14 +60,14 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 			    ORDER BY activity_id
 			) s
 			JOIN developer_field_definitions dfd
-			    ON dfd.field_name IN (SELECT jsonb_object_keys(s.developer_fields))
+			    ON dfd.field_name IN (SELECT jsonb_object_keys(s.developer_fields - $1::text))
 			WHERE dfd.application_id IS NOT NULL
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM activity_developer_apps ada WHERE ada.activity_id = a.id
 		)
 		ORDER BY a.started_at DESC
-	`)
+	`, model.DeveloperFieldsFormatKey)
 	if err != nil {
 		slog.Error("backfill developer apps: failed to list activities", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list activities", r.URL.Path)
@@ -150,11 +150,11 @@ func (h *Handler) BackfillDeveloperApps(w http.ResponseWriter, r *http.Request) 
 				    ORDER BY activity_id
 				) s
 				JOIN developer_field_definitions dfd
-				    ON dfd.field_name IN (SELECT jsonb_object_keys(s.developer_fields))
+				    ON dfd.field_name IN (SELECT jsonb_object_keys(s.developer_fields - $2::text))
 				JOIN activities a ON a.id = s.activity_id
 				WHERE dfd.application_id IS NOT NULL
 				ORDER BY s.activity_id
-			`, activityIDs)
+			`, activityIDs, model.DeveloperFieldsFormatKey)
 			if err != nil {
 				slog.Error("backfill developer apps: batch query failed",
 					"batch_start", batchStart, "error", err)
