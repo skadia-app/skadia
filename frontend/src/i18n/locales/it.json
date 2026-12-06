@@ -233,11 +233,13 @@
       "starting": "Avvio...",
       "resolve": "Risolvi",
       "resolving": "Risoluzione...",
+      "chooseSpecificSport": "{{sport}} – scegli uno sport specifico…",
       "openActivity": "Apri attività →"
     },
     "errors": {
       "assignFailed": "Errore durante l'assegnazione",
       "resolveConflictFailed": "Impossibile risolvere il conflitto",
+      "invalidSportTuple": "Questo sport non può essere applicato così com'è. Scegli uno sport specifico.",
       "loadFailed": "Errore nel caricamento della coda."
     },
     "page": {

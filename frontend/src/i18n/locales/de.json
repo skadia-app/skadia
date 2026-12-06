@@ -233,11 +233,13 @@
       "starting": "Wird gestartet...",
       "resolve": "Auflösen",
       "resolving": "Wird aufgelöst...",
+      "chooseSpecificSport": "{{sport}} – genaue Sportart wählen…",
       "openActivity": "Zur Aktivität →"
     },
     "errors": {
       "assignFailed": "Fehler beim Zuordnen",
       "resolveConflictFailed": "Konflikt konnte nicht aufgelöst werden",
+      "invalidSportTuple": "Diese Sportart kann so nicht übernommen werden. Wähle eine genaue Sportart.",
       "loadFailed": "Fehler beim Laden der Warteschlange."
     },
     "page": {

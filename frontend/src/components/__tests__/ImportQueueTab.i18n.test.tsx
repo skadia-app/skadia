@@ -27,7 +27,8 @@ vi.mock('@/api/gear', () => ({
   fetchGear: vi.fn(async () => []),
 }))
 
-vi.mock('@/api/sportConflict', () => ({
+vi.mock('@/api/sportConflict', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/api/sportConflict')>()),
   resolveSportConflict: vi.fn(),
 }))
 
