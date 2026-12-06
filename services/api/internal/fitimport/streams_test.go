@@ -737,3 +737,67 @@ func TestExtractStreams_DeveloperFieldsFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractStreams_RadarNearestRange(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	radarDesc := func(scale uint8, offset int8) []*mesgdef.FieldDescription {
+		return []*mesgdef.FieldDescription{{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 3,
+			FieldName:             []string{"radar_ranges"},
+			Units:                 []string{"m"},
+			FitBaseTypeId:         basetype.Sint16,
+			Scale:                 scale,
+			Offset:                offset,
+		}}
+	}
+	nearest := func(t *testing.T, descs []*mesgdef.FieldDescription, ranges []int16) *int16 {
+		t.Helper()
+		streams := ExtractStreams([]*mesgdef.Record{{
+			Timestamp: now,
+			DeveloperFields: []proto.DeveloperField{
+				{DeveloperDataIndex: 0, Num: 3, Value: proto.SliceInt16(ranges)},
+			},
+		}}, descs)
+		if len(streams) != 1 {
+			t.Fatalf("expected 1 stream point, got %d", len(streams))
+		}
+		return streams[0].RadarNearestRangeM
+	}
+	const invalid = basetype.Sint16Invalid
+
+	for _, tc := range []struct {
+		name   string
+		scale  uint8
+		offset int8
+		ranges []int16
+		want   *int16
+	}{
+		{"unscaled skips empty slots and sentinels", basetype.Uint8Invalid, basetype.Sint8Invalid,
+			[]int16{-1, invalid, 12, 30}, ptrInt16(12)},
+		{"unscaled no target", basetype.Uint8Invalid, basetype.Sint8Invalid,
+			[]int16{-1, -1, invalid}, nil},
+		{"unscaled zero range is a target", basetype.Uint8Invalid, basetype.Sint8Invalid,
+			[]int16{-1, 0, 5}, ptrInt16(0)},
+		{"scaled skips empty slots and sentinels", 10, basetype.Sint8Invalid,
+			[]int16{-1, invalid, 125, 300}, ptrInt16(13)},
+		{"scaled no target", 10, basetype.Sint8Invalid,
+			[]int16{-1, invalid}, nil},
+		{"scaled with offset", 2, 5,
+			[]int16{4, 40}, ptrInt16(15)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := nearest(t, radarDesc(tc.scale, tc.offset), tc.ranges)
+			switch {
+			case tc.want == nil && got != nil:
+				t.Errorf("RadarNearestRangeM = %d, want nil", *got)
+			case tc.want != nil && got == nil:
+				t.Errorf("RadarNearestRangeM = nil, want %d", *tc.want)
+			case tc.want != nil && *got != *tc.want:
+				t.Errorf("RadarNearestRangeM = %d, want %d", *got, *tc.want)
+			}
+		})
+	}
+}
+
+func ptrInt16(v int16) *int16 { return &v }
