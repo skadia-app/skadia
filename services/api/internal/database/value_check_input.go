@@ -212,7 +212,7 @@ func ValueCheckKeyTx(ctx context.Context, q Querier, activityID string, file val
 		       COALESCE(a.is_manual_entry, false), COALESCE(a.is_virtual, false),
 		       COALESCE(a.is_indoor, false),
 		       a.recording_device_id::text,
-		       EXISTS (SELECT 1 FROM activities c WHERE c.parent_id = a.id),
+		       `+multisportParentSQL+`,
 		       EXISTS (SELECT 1 FROM activity_sensors s
 		               WHERE s.activity_id = a.id AND s.antplus_device_type = ANY($2))
 		FROM activities a
