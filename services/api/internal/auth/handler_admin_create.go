@@ -131,7 +131,9 @@ func (h *Handler) AdminCreateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		go h.Mailer.SendInviteEmail(user.ID, req.Email, req.Username, token)
+		// The invited person has not chosen a language yet, so the invitation
+		// goes out in the default email language.
+		go h.Mailer.SendInviteEmail(user.ID, req.Email, DefaultEmailLocale, req.Username, token)
 
 		go h.DB.LogAuthEvent(h.shutdownCtx, adminID, "admin_create_user", ip, r.UserAgent(),
 			map[string]string{"target_email": req.Email, "method": "invite"})

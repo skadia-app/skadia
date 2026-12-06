@@ -1,0 +1,13 @@
+{{.AppName}} — Invitation
+
+Bonjour {{.Username}},
+
+Tu as reçu une invitation à rejoindre {{.AppName}}. Utilise le lien
+suivant pour définir ton mot de passe et activer ton compte :
+
+{{.ActionURL}}
+
+Ce lien est valable 24 heures et ne peut être utilisé qu’une seule fois.
+
+---
+{{.AppName}} — {{.AppURL}}

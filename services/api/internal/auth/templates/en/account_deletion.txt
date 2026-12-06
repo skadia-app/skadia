@@ -1,0 +1,16 @@
+{{.AppName}} — Account deletion confirmed
+
+Hello {{.Username}},
+
+Your {{.AppName}} account will be permanently deleted in 30 days.
+All your activities, health data and settings will be removed.
+
+If you want to undo this, click the following link:
+
+{{.ActionURL}}
+
+If you do not want to cancel the deletion, you do not need to do anything.
+Your account will be deleted automatically when the 30-day period ends.
+
+---
+{{.AppName}} — {{.AppURL}}

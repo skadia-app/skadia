@@ -1,0 +1,16 @@
+{{.AppName}} — Modifica il tuo indirizzo e-mail
+
+Ciao {{.Username}},
+
+Hai chiesto di modificare il tuo indirizzo e-mail su {{.AppName}}.
+Conferma il nuovo indirizzo tramite il seguente link:
+
+{{.ActionURL}}
+
+Questo link è valido per 24 ore e può essere usato una sola volta.
+
+Se non hai richiesto la modifica del tuo indirizzo e-mail, puoi ignorare
+questa e-mail. Il tuo indirizzo e-mail attuale resta invariato.
+
+---
+{{.AppName}} — {{.AppURL}}

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/auth"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
@@ -276,7 +277,7 @@ func (h *Handler) AdminTestEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Mailer.SendTestEmail(*admin.Email, admin.Username); err != nil {
+	if err := h.Mailer.SendTestEmail(*admin.Email, auth.ResolveEmailLocale(admin.Locale), admin.Username); err != nil {
 		slog.Error("admin test email failed", "error", err, "admin_id", adminID)
 		httputil.WriteJSONNoCache(w, http.StatusBadGateway, map[string]string{"error": "smtp_send_failed"})
 		return

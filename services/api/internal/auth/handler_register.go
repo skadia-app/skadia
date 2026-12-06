@@ -202,7 +202,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 
 		// Send verification email (async) — send the RAW token, not the hash.
 		if h.Mailer.IsConfigured() {
-			h.Mailer.SendVerificationEmail(user.ID, req.Email, req.Username, verificationToken)
+			h.Mailer.SendVerificationEmail(user.ID, req.Email, ResolveEmailLocale(user.Locale), req.Username, verificationToken)
 			httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]string{"status": "verification_email_sent"})
 		} else {
 			httputil.WriteJSONNoCache(w, http.StatusCreated, map[string]string{"status": "created"})
@@ -245,7 +245,7 @@ func (h *Handler) ResendVerification(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSONNoCache(w, http.StatusBadRequest, map[string]string{"error": "no_email_configured"})
 		return
 	}
-	go h.Mailer.SendVerificationEmail(userID, *user.Email, user.Username, token)
+	go h.Mailer.SendVerificationEmail(userID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
 	httputil.WriteJSONNoCache(w, http.StatusOK, map[string]string{"status": "verification_email_sent"})
 }
 
@@ -300,7 +300,7 @@ func (h *Handler) ResendVerificationByEmail(w http.ResponseWriter, r *http.Reque
 			slog.Error("resend-verification-email: create email token failed", "error", err)
 			return
 		}
-		h.Mailer.SendVerificationEmail(user.ID, *user.Email, user.Username, token)
+		h.Mailer.SendVerificationEmail(user.ID, *user.Email, ResolveEmailLocale(user.Locale), user.Username, token)
 	}()
 }
 
