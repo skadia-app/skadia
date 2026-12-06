@@ -137,6 +137,52 @@ describe('throwOnApiResponse', () => {
     expect(calls.some(call => call.url.endsWith('/auth/refresh'))).toBe(true)
   })
 
+  it('retries an upload once after a token refresh when it carries an idempotency key', async () => {
+    setToken('old-token')
+    const uploadCalls: Array<{ headers: Record<string, string> }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('/auth/refresh')) {
+        return jsonResponse({ token: 'new-token' }, { status: 200 })
+      }
+      uploadCalls.push({ headers: init?.headers as Record<string, string> })
+      if (uploadCalls.length === 1) return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
+      return jsonResponse({ activity: { id: 'act-1' } }, { status: 201 })
+    })
+
+    const fd = new FormData()
+    fd.append('file', new Blob(['payload']), 'payload.fit')
+    await expect(apiUpload('/activities/upload', fd, { idempotencyKey: 'key-1' })).resolves.toEqual({
+      activity: { id: 'act-1' },
+    })
+
+    expect(uploadCalls).toHaveLength(2)
+    expect(uploadCalls[0].headers['Idempotency-Key']).toBe('key-1')
+    expect(uploadCalls[1].headers['Idempotency-Key']).toBe('key-1')
+    expect(uploadCalls[0].headers.Authorization).toBe('Bearer old-token')
+    expect(uploadCalls[1].headers.Authorization).toBe('Bearer new-token')
+  })
+
+  it('gives up after a second 401 on a retried upload', async () => {
+    setToken('old-token')
+    let uploadCalls = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('/auth/refresh')) {
+        return jsonResponse({ token: 'new-token' }, { status: 200 })
+      }
+      uploadCalls += 1
+      return jsonResponse({ error_code: 'token_expired' }, { status: 401 })
+    })
+
+    const fd = new FormData()
+    fd.append('file', new Blob(['payload']), 'payload.fit')
+    await expect(apiUpload('/activities/upload', fd, { idempotencyKey: 'key-1' })).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(uploadCalls).toBe(2)
+  })
+
   it('handles empty 204 responses after an idempotent retry', async () => {
     setToken('old-token')
     const calls: Array<{ url: string; init?: RequestInit }> = []

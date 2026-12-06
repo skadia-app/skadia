@@ -223,28 +223,49 @@ export function apiUploadWithProgress<T>(path: string, formData: FormData, onUpl
   })
 }
 
-/** Upload FormData with automatic token refresh on 401 */
-export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
-  const url = resolveApiRequestUrl(path)
-  const token = getToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
+export interface ApiUploadOptions {
+  /**
+   * Sent as `Idempotency-Key`. The server then replays the stored response for a
+   * repeated key, which makes a single retry after a token refresh safe. Without
+   * a key the 401 is surfaced as an error and the request is never repeated.
+   */
+  idempotencyKey?: string
+  signal?: AbortSignal
+}
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    credentials: 'include',
-    body: formData,
-  })
+/** Upload FormData with automatic token refresh on 401 */
+export async function apiUpload<T>(path: string, formData: FormData, options: ApiUploadOptions = {}): Promise<T> {
+  const url = resolveApiRequestUrl(path)
+  const send = () => {
+    const token = getToken()
+    const headers: Record<string, string> = {}
+    if (token) headers['Authorization'] = `Bearer ${token}`
+    if (options.idempotencyKey) headers['Idempotency-Key'] = options.idempotencyKey
+    return fetch(url, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: formData,
+      signal: options.signal,
+    })
+  }
+
+  let res = await send()
 
   if (res.status === 401) {
     const refreshed = await refreshToken()
-    if (refreshed) {
-      throw await apiErrorFromResponse(res)
+    if (!refreshed) {
+      clearToken()
+      redirectToLogin()
+      throw new ApiError(401, 'Unauthorized')
     }
-    clearToken()
-    redirectToLogin()
-    throw new ApiError(401, 'Unauthorized')
+    if (!options.idempotencyKey) throw await apiErrorFromResponse(res)
+    res = await send()
+    if (res.status === 401) {
+      clearToken()
+      redirectToLogin()
+      throw new ApiError(401, 'Unauthorized')
+    }
   }
 
   if (!res.ok) throw await apiErrorFromResponse(res)
