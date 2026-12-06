@@ -1,8 +1,11 @@
 package database
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -213,5 +216,103 @@ func TestMergeHWDevices_ReappliesAffectedActivities(t *testing.T) {
 	}
 	if d := e.rows(other)[valuecheck.MetricDistance]; d.Decision != nil {
 		t.Fatalf("unrelated activity changed: %s", vtDecision(d))
+	}
+}
+
+func (e *vtEnv) valueCheckJobs() []ValueCheckJobParams {
+	e.t.Helper()
+	rows, err := e.pool.Query(e.ctx, `
+		SELECT run_params FROM background_jobs
+		WHERE user_id = $1 AND job_type = $2 AND status = 'running'`, e.user, JobTypeValueCheck)
+	if err != nil {
+		e.t.Fatalf("query jobs: %v", err)
+	}
+	defer rows.Close()
+	var out []ValueCheckJobParams
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			e.t.Fatal(err)
+		}
+		var p ValueCheckJobParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func TestScheduleActivityTotalsRecheck_SmallSetRunsDetached(t *testing.T) {
+	e := newVTEnv(t)
+	e.setSwitch(false)
+	ref := vtReference(t, vtDefaultHike())
+	dev := vcDevice(t, e.ctx, e.pool, e.user)
+	id := e.activity(vtAct{deviceID: dev})
+	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
+	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+
+	e.db.ScheduleActivityTotalsRecheck(e.ctx, e.user, []string{id})
+	if jobs := e.valueCheckJobs(); len(jobs) != 0 {
+		t.Fatalf("small set enqueued a job: %+v", jobs)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		d := e.rows(id)[valuecheck.MetricDistance]
+		if vtDecision(d) == "device_rule/gps" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no detached re-check: %s", vtDecision(d))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestScheduleActivityTotalsRecheck_LargeSetUsesBatchJob(t *testing.T) {
+	e := newVTEnv(t)
+	ids := make([]string, valueRecheckInlineMax+1)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	e.db.ScheduleActivityTotalsRecheck(e.ctx, e.user, ids)
+	jobs := e.valueCheckJobs()
+	if len(jobs) != 1 {
+		t.Fatalf("jobs = %d, want 1", len(jobs))
+	}
+	if jobs[0].UserID != e.user || jobs[0].DryRun || len(jobs[0].ActivityIDs) != len(ids) {
+		t.Fatalf("job params = user %q dry %v ids %d", jobs[0].UserID, jobs[0].DryRun, len(jobs[0].ActivityIDs))
+	}
+}
+
+func TestScheduleActivityTotalsRecheck_RunningJobFallsBackToDetached(t *testing.T) {
+	e := newVTEnv(t)
+	e.setSwitch(false)
+	ref := vtReference(t, vtDefaultHike())
+	dev := vcDevice(t, e.ctx, e.pool, e.user)
+	id := e.activity(vtAct{deviceID: dev})
+	e.apply(id, TotalsOptions{File: vtNotableDistance(ref)})
+	e.setRule(dev, valuecheck.MetricDistance, valuecheck.PolicyStrict)
+
+	existing, started, err := e.db.InsertLeaseJob(e.ctx, e.user, JobTypeValueCheck, []byte(`{}`))
+	if err != nil || !started {
+		t.Fatalf("setup job: %v started=%v", err, started)
+	}
+	// Bound of zero sends the single activity down the batch-job branch.
+	e.db.scheduleActivityTotalsRecheck(e.ctx, e.user, []string{id}, 0)
+	jobs := e.valueCheckJobs()
+	if len(jobs) != 1 {
+		t.Fatalf("jobs = %d, want only the existing one (%s)", len(jobs), existing)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		d := e.rows(id)[valuecheck.MetricDistance]
+		if vtDecision(d) == "device_rule/gps" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no fallback re-check: %s", vtDecision(d))
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }

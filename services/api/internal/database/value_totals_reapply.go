@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,6 +14,13 @@ import (
 
 // valueReapplyTimeout bounds one detached batch of re-evaluations.
 const valueReapplyTimeout = 10 * time.Minute
+
+// valueRecheckInlineMax is the largest set of activities re-checked by one
+// detached, non-resumable batch. A re-check reads the streams of the
+// activity, so a batch of this size stays well inside valueReapplyTimeout;
+// larger sets go through the resumable value_check job, which survives a
+// restart and reports progress.
+const valueRecheckInlineMax = 200
 
 // ReapplyActivityTotals re-evaluates the governed totals of the activities
 // after one of their check inputs changed (lifts, sport/indoor flags, group
@@ -111,4 +119,37 @@ func (db *DB) ScheduleGroupTotalsReapply(ctx context.Context, groupID string) {
 		return
 	}
 	db.ScheduleActivityTotalsReapply(members)
+}
+
+// ScheduleActivityTotalsRecheck re-checks the activities after a change
+// that can affect an unbounded number of them (a device merge). Up to
+// valueRecheckInlineMax activities run as a detached batch; more are handed
+// to a resumable value_check job restricted to exactly these activities.
+// The job never covers the whole account: ActivityIDs is non-empty on this
+// path, because an empty list means "every activity of the user" and starts
+// only on an explicit request. When a value_check job of the user is
+// already running, the detached batch runs instead so no activity is lost.
+func (db *DB) ScheduleActivityTotalsRecheck(ctx context.Context, userID string, activityIDs []string) {
+	db.scheduleActivityTotalsRecheck(ctx, userID, activityIDs, valueRecheckInlineMax)
+}
+
+func (db *DB) scheduleActivityTotalsRecheck(ctx context.Context, userID string, activityIDs []string, inlineMax int) {
+	if len(activityIDs) == 0 {
+		return
+	}
+	if len(activityIDs) <= inlineMax {
+		db.ScheduleActivityTotalsReapply(activityIDs)
+		return
+	}
+	params, err := json.Marshal(ValueCheckJobParams{UserID: userID, ActivityIDs: activityIDs})
+	if err == nil {
+		var started bool
+		if _, started, err = db.InsertLeaseJob(ctx, userID, JobTypeValueCheck, params); err == nil && started {
+			return
+		}
+	}
+	if err != nil {
+		slog.Warn("re-check activity totals: enqueue batch job failed, running detached", "user_id", userID, "error", err)
+	}
+	db.ScheduleActivityTotalsReapply(activityIDs)
 }

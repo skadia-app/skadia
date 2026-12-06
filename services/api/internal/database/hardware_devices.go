@@ -452,7 +452,7 @@ func (db *DB) MergeHWDevices(ctx context.Context, userID, sourceID, targetID str
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	db.ScheduleActivityTotalsReapply(recheckIDs)
+	db.ScheduleActivityTotalsRecheck(ctx, userID, recheckIDs)
 	return nil
 }
 
