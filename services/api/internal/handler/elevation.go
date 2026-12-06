@@ -21,7 +21,7 @@ import (
 
 // ResetActivityElevation restores the GPS-recorded altitude values for an activity
 // by re-parsing the original file (streams + metrics scope) and then explicitly
-// setting elevation_source = 'gps'. Runs as a background job.
+// setting elevation_source = 'device'. Runs as a background job.
 //
 // POST /api/v1/activities/{id}/reset-elevation
 //
@@ -59,8 +59,8 @@ func (h *Handler) runElevationResetJob(jobID, activityID, userID string) {
 	}
 	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
 
-	// Phase 2: Explicitly mark elevation_source = 'gps'.
-	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"elevation_source": "gps"}); err != nil {
+	// Mark the recorded altitude as the device value.
+	if err := h.DB.UpdateEnrichmentFields(ctx, activityID, map[string]any{"elevation_source": "device"}); err != nil {
 		slog.Error("elevation reset: failed to update elevation_source", "error", err, "activity_id", activityID)
 		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
 		return
