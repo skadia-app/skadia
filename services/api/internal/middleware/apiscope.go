@@ -470,6 +470,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/admin/backfill-sunrise-sunset", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-timezones", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-activity-enrichments", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/backfill-activity-countries", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/phash-backfill", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-developer-apps", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/backfill-developer-field-columns", adminScope(ScopeAdminOps))
