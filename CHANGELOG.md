@@ -62,6 +62,10 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Uploads repeat once after a token refresh during a long batch without importing a file twice (#159).
 - After a full OSM re-import or an automatic table repair, the points-of-interest layer keeps its read permissions for the tile server and the SQL assistant (#165).
 - Sign-in and account error messages from the server are translated instead of showing a generic error (#168).
+- FIT activities whose file closes the session early, writes it before the records or has no session end time get their full duration and end time; records written after the timer stopped or with a far-off timestamp no longer stretch the activity (#207).
+- Moving time of GPX, FIT and TCX files uses the sport the activity ends up with, also after a platform import, a manual sport change or a reprocess. In GPX tracks, standing still with GPS position noise no longer counts as moving, activities without a specific sport count standstill as stopped, and moving time never exceeds the elapsed time (#207).
+- Reprocessing a file without a sport keeps the activity's sport and its e-bike, indoor, virtual and commute flags, and a FIT file with several sessions of the same sport stays one activity with its combined totals (#207).
+- Recordings with several samples per second no longer lose a second of moving time (#207).
 
 ---
 
