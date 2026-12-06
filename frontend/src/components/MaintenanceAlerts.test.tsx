@@ -71,7 +71,7 @@ describe('MaintenanceAlerts', () => {
     expect(screen.getByText('Tauschen: 279.6 mi / 310.7 mi')).toBeInTheDocument()
     expect(screen.getByText('Prüfen: 12 h / 10 h')).toBeInTheDocument()
     expect(swapLink).toHaveTextContent('90%')
-    expect(checkLink).toHaveTextContent('Überfällig um 2 h')
+    expect(checkLink).toHaveTextContent('2 h überfällig')
   })
 
   it('shows overdue amounts in the selected units and keeps a one-second threshold visible', async () => {
