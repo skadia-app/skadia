@@ -300,7 +300,10 @@ func ResolveProductName(manufacturerID, productID uint16, productName string) st
 		return productName
 	}
 
-	// 2. GarminProduct SDK resolution (Garmin, Dynastream, DynastreamOem, Tacx)
+	// 2. GarminProduct SDK resolution (Garmin, Dynastream, DynastreamOem, Tacx).
+	// Device identity by serial uses the same manufacturers, plus unknown and
+	// invalid IDs, as one family: model.DeviceManufacturerFamily mirrors the
+	// SQL function skadia_device_manufacturer_family behind idx_devices_serial.
 	isGarminFamily := mfr == typedef.ManufacturerGarmin ||
 		mfr == typedef.ManufacturerDynastream ||
 		mfr == typedef.ManufacturerDynastreamOem ||
