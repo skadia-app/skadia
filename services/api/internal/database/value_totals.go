@@ -37,6 +37,11 @@ const (
 	// any more; the file value applies until the source returns or the
 	// user decides again.
 	valueReasonSourceUnavailable = "source_unavailable"
+	// valueReasonDEMUnavailable: the elevation decision is dem, but the
+	// last stream rewrite could not re-apply the elevation model, so the
+	// stored altitude is the recorded one; the file value applies until a
+	// later rewrite corrects the altitude again or the user decides again.
+	valueReasonDEMUnavailable = "dem_unavailable"
 	// valueParamFileElapsedFallback (moving time, value 1): the file
 	// moving time is the elapsed time a platform reported for lack of a
 	// moving time. It is stored but checked as absent.
@@ -55,6 +60,30 @@ const (
 func (r valueRow) migrated() bool {
 	return r.ReasonCode == valueReasonMigrated || r.ReasonParams[valueParamMigrated] == 1
 }
+
+// isValueFallbackReason reports whether a stored reason code marks an
+// availability fallback (the decision stays, the file value applies).
+func isValueFallbackReason(code string) bool {
+	return code == valueReasonSourceUnavailable || code == valueReasonDEMUnavailable
+}
+
+// DEMStreamState tells ApplyActivityTotalsTx what the caller's stream
+// rewrite did to the altitude of an activity whose elevation decision is
+// dem.
+type DEMStreamState int
+
+const (
+	// DEMStreamUnchanged: the altitude was not rewritten by the caller; the
+	// stored state applies (DEM altitude unless the last rewrite could not
+	// re-apply it).
+	DEMStreamUnchanged DEMStreamState = iota
+	// DEMStreamApplied: the rewrite re-applied the elevation model.
+	DEMStreamApplied
+	// DEMStreamUncorrected: the rewrite stored the recorded altitude and
+	// the elevation model corrected no point; the dem decision falls back
+	// to the file value (reason dem_unavailable).
+	DEMStreamUncorrected
+)
 
 // Review states of activity_value_decisions.review_state ("" = NULL).
 const (
@@ -95,6 +124,10 @@ type TotalsOptions struct {
 	SkipCheck bool
 	// UserDecision sets or clears the user's decision for one metric.
 	UserDecision *UserDecision
+	// DEMStream reports a stream rewrite of the caller in the same
+	// transaction; it matters only while the elevation decision is dem and
+	// needs the check (not SkipCheck).
+	DEMStream DEMStreamState
 }
 
 // UserDecision is an explicit choice of the effective source of a metric.
@@ -177,6 +210,9 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 // the commit.
 func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions) (TotalsChange, error) {
 	ch := TotalsChange{ActivityID: activityID}
+	if opt.SkipCheck && opt.DEMStream != DEMStreamUnchanged {
+		return ch, errors.New("apply activity totals: DEMStream needs the check")
+	}
 	if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
 		return ch, err
 	}
@@ -207,6 +243,7 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 		st.dropAutomaticDecisions()
 	}
 	st.UserDecision = opt.UserDecision
+	st.DEMStream = opt.DEMStream
 
 	var res *valuecheck.Result
 	if !opt.SkipCheck {
@@ -349,6 +386,8 @@ type totalsState struct {
 	Columns           totalsColumns
 	RecordingDeviceID string
 	UserDecision      *UserDecision
+	// DEMStream is TotalsOptions.DEMStream.
+	DEMStream DEMStreamState
 	// Stream is the stored stream; nil when the check result came from
 	// the cache (planActivityTotals then asks for it via NeedsStream).
 	Stream *totalsStream
@@ -492,13 +531,25 @@ func (st *totalsState) checkFile() valuecheck.FileValues {
 // altitudeIsDEM reports whether the stored altitude is DEM altitude: the
 // stored elevation decision is dem (the altitude stays DEM until the
 // switch-back re-reads the file, even when the user now chooses another
-// source), or the user is setting dem (the DEM rewrite ran before).
+// source), or the user is setting dem (the DEM rewrite ran before). A
+// stream rewrite that could not re-apply the elevation model stored the
+// recorded altitude: DEMStreamUncorrected now, the dem_unavailable
+// fallback of the stored row later, until a rewrite applies DEM again.
 func (st *totalsState) altitudeIsDEM() bool {
 	if ud := st.UserDecision; ud != nil && ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM {
 		return true
 	}
 	d := st.Decisions[valuecheck.MetricElevation]
-	return d != nil && d.Source == valuecheck.SourceDEM
+	if d == nil || d.Source != valuecheck.SourceDEM {
+		return false
+	}
+	switch st.DEMStream {
+	case DEMStreamApplied:
+		return true
+	case DEMStreamUncorrected:
+		return false
+	}
+	return st.Rows[valuecheck.MetricElevation].ReasonCode != valueReasonDEMUnavailable
 }
 
 // ---------------------------------------------------------------------------
@@ -682,7 +733,7 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 		// Not checked: the stored verdict still describes the stored file
 		// values.
 		p.Verdict, p.ReasonCode, p.ReasonParams = row.Verdict, row.ReasonCode, cloneParams(row.ReasonParams)
-		if row.ReasonCode == valueReasonSourceUnavailable {
+		if isValueFallbackReason(row.ReasonCode) {
 			p.ReasonCode = ""
 		}
 	}
@@ -707,9 +758,10 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 		} else {
 			p.KeepColumns = true
 		}
-		if row.ReasonCode == valueReasonSourceUnavailable && row.Decision.equal(p.Decision) {
+		if isValueFallbackReason(row.ReasonCode) && row.Decision.equal(p.Decision) {
 			// The stored fallback stands until the next check.
 			p.Fallback, p.Effective, p.Value, p.Loss, p.KeepColumns = true, valuecheck.SourceFile, nil, nil, false
+			p.ReasonCode = row.ReasonCode
 		}
 	}
 	if p.Effective == valuecheck.SourceFile {
@@ -719,8 +771,11 @@ func planMetric(st totalsState, m valuecheck.Metric, existing *valueDecision, mr
 			p.KeepColumns = true
 		}
 	}
-	if p.Fallback {
+	if p.Fallback && !isValueFallbackReason(p.ReasonCode) {
 		p.ReasonCode = valueReasonSourceUnavailable
+		if m == valuecheck.MetricElevation && p.Decision.Source == valuecheck.SourceDEM && !st.altitudeIsDEM() {
+			p.ReasonCode = valueReasonDEMUnavailable
+		}
 	}
 	if row.migrated() && row.Decision.equal(p.Decision) && (st.UserDecision == nil || st.UserDecision.Metric != m) {
 		// The carried-over decision stands: keep its marker. A new user
@@ -749,14 +804,14 @@ func reviewState(row valueRow, p *metricPlan) string {
 	sameDecision := row.Exists && row.Decision.equal(p.Decision)
 	switch {
 	case p.Fallback:
-		if sameDecision && row.ReasonCode == valueReasonSourceUnavailable && row.ReviewState == valueReviewAcknowledged {
+		if sameDecision && row.ReasonCode == p.ReasonCode && row.ReviewState == valueReviewAcknowledged {
 			return valueReviewAcknowledged
 		}
 		return valueReviewOpen
 	case p.Decision != nil && p.Decision.Origin == valuecheck.OriginUser:
 		return valueReviewAcknowledged
 	case p.Decision != nil:
-		if sameDecision && row.ReasonCode != valueReasonSourceUnavailable && row.ReviewState != "" {
+		if sameDecision && !isValueFallbackReason(row.ReasonCode) && row.ReviewState != "" {
 			return row.ReviewState
 		}
 		return valueReviewOpen
