@@ -21,7 +21,7 @@ const (
 // Algorithm:
 //
 //	Phase 1: Linear interpolation to 5m grid
-//	Phase 2: SG filter (window=7 = 35m, poly=2)
+//	Phase 2: SG filter (window=21 = 105m, poly=2)
 //	Phase 3: Linear interpolation back to original distance positions
 func SmoothElevation(altitudes, distances []float64) []float64 {
 	n := len(altitudes)

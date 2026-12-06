@@ -129,6 +129,91 @@ func TestCheckGPSOnlyAltitudeDowngrade(t *testing.T) {
 	}
 }
 
+func TestDeviceFrozenCatchUp(t *testing.T) {
+	// The device writes its counter only every third sample, catching up
+	// with the full distance each time: the counter stands still on two of
+	// three steps, but no distance is lost.
+	ps := genLine(0, 1, 3600, 0, 0, 1.2)
+	for k := range ps {
+		ps[k].deviceDistM, ps[k].hasDeviceDst = 1.2*float64(k-k%3), true
+	}
+	in := genInput(ps)
+	fs := DeviceFrozen(in, CleanGPSDistance(in, MotionOptions{}))
+	if fs.Points < 2000 {
+		t.Fatalf("frozen points = %d, want the stand-still steps counted", fs.Points)
+	}
+	// Only the trailing run, which the recording ends before the counter
+	// moves again, stays uncounted (two steps).
+	if fs.DisplacementM > 2*1.2+0.1 {
+		t.Fatalf("uncounted displacement = %.1f m, want ≈ 0 (caught up)", fs.DisplacementM)
+	}
+	res := checkOf(ps, func(ci *CheckInput) { ci.File.DistanceM = new(deviceTotal(ps)) })
+	if hasRule(res.Distance, RuleDistFrozen) || res.Distance.Verdict != VerdictPlausible {
+		t.Fatalf("verdict %s rules %+v, want plausible", res.Distance.Verdict, res.Distance.Rules)
+	}
+
+	t.Run("noisy catch-up", func(t *testing.T) {
+		// The device measures each burst slightly differently from the
+		// cleaned GPS track (±1 m, alternating): no distance is lost.
+		ps := genLine(0, 1, 3600, 0, 0, 1.2)
+		dev := 0.0
+		for k := range ps {
+			if k > 0 && k%3 == 0 {
+				dev += 3 * 1.2
+				if (k/3)%2 == 0 {
+					dev += 1
+				} else {
+					dev -= 1
+				}
+			}
+			ps[k].deviceDistM, ps[k].hasDeviceDst = dev, true
+		}
+		in := genInput(ps)
+		fs := DeviceFrozen(in, CleanGPSDistance(in, MotionOptions{}))
+		if fs.DisplacementM > 5 {
+			t.Fatalf("uncounted displacement = %.1f m, want ≈ 0", fs.DisplacementM)
+		}
+	})
+
+	t.Run("partial catch-up keeps the shortfall", func(t *testing.T) {
+		// Frozen for 300 s at 1.2 m/s (360 m), then the counter jumps by
+		// only 60 m: 300 m were never counted.
+		ps := genLine(0, 1, 1200, 0, 0, 1.2)
+		dev := 0.0
+		for k := range ps {
+			switch {
+			case k == 0:
+			case k > 300 && k < 600:
+			case k == 600:
+				dev += 60 + 1.2
+			default:
+				dev += 1.2
+			}
+			ps[k].deviceDistM, ps[k].hasDeviceDst = dev, true
+		}
+		in := genInput(ps)
+		fs := DeviceFrozen(in, CleanGPSDistance(in, MotionOptions{}))
+		if math.Abs(fs.DisplacementM-300) > 2 {
+			t.Fatalf("uncounted displacement = %.1f m, want ≈ 300", fs.DisplacementM)
+		}
+	})
+}
+
+func TestDeviceFrozenSameTimestamp(t *testing.T) {
+	// Four records per second at 2 m/s with the device counter frozen
+	// throughout: steps between records that share a timestamp are frozen
+	// steps like any other.
+	ps := withDevice(genSubSecond(600, 4, 2), 1, func(int) bool { return true })
+	in := genInput(ps)
+	fs := DeviceFrozen(in, CleanGPSDistance(in, MotionOptions{}))
+	if want := len(ps) - 1; fs.Points != want {
+		t.Fatalf("frozen points = %d, want %d", fs.Points, want)
+	}
+	if want := 2 * (599 + 0.75); relErr(fs.DisplacementM, want) > 1e-3 {
+		t.Fatalf("frozen displacement = %.1f, want %.1f", fs.DisplacementM, want)
+	}
+}
+
 func TestCheckFrozenRuleExclusions(t *testing.T) {
 	// Walk 50 min, then 200 s at 3 m/s with the device counter frozen
 	// (600 m, shorter than a gap so only the exclusion under test can
@@ -149,6 +234,17 @@ func TestCheckFrozenRuleExclusions(t *testing.T) {
 		res := checkOf(ps, func(ci *CheckInput) { ci.File.DistanceM = new(deviceTotal(ps)) })
 		if !hasRule(res.Distance, RuleDistFrozen) {
 			t.Fatalf("frozen rule did not fire: %+v", res.Distance.Rules)
+		}
+	})
+
+	t.Run("frozen stream counter with a correct total does not fire", func(t *testing.T) {
+		// The per-point counter froze, but the session total still holds
+		// the full distance: the total is not impossible.
+		ps, _ := build()
+		gps := CleanGPSDistance(genInput(ps), MotionOptions{}).TotalM
+		res := checkOf(ps, func(ci *CheckInput) { ci.File.DistanceM = new(gps) })
+		if hasRule(res.Distance, RuleDistFrozen) || res.Distance.Verdict != VerdictPlausible {
+			t.Fatalf("verdict %s rules %+v, want plausible", res.Distance.Verdict, res.Distance.Rules)
 		}
 	})
 
@@ -235,22 +331,33 @@ func TestCheckSiblingEvidence(t *testing.T) {
 	la := lastPos(a)
 	b := genLine(la.sec+720, 1, 3600, 0, la.north+864, 1.2)
 	ps := append(a, b...)
-	gps := CleanGPSDistance(genInput(ps)).TotalM
+	gps := CleanGPSDistance(genInput(ps), MotionOptions{}).TotalM
 	ownTS := make([]time.Time, len(ps))
 	for i, p := range ps {
 		ownTS[i] = genTime(p.sec)
 	}
+	span := TimeRange{Start: ownTS[0], End: ownTS[len(ownTS)-1]}
 
 	tests := []struct {
 		name    string
 		sib     Sibling
 		verdict Verdict
 	}{
-		{"independent good sibling", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood,
+		{"independent good sibling", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood, GPSCoverage: 1, Span: span,
 			Recording: RecordingFingerprint{DeviceID: "dev-b", Timestamps: ownTS}}, VerdictNotable},
-		{"re-export is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood,
+		{"re-export is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood, GPSCoverage: 1, Span: span,
 			Recording: RecordingFingerprint{DeviceID: "dev-a", Timestamps: ownTS}}, VerdictPlausible},
-		{"fair sibling is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierFair,
+		{"fair sibling is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierFair, GPSCoverage: 1, Span: span,
+			Recording: RecordingFingerprint{DeviceID: "dev-b", Timestamps: ownTS}}, VerdictPlausible},
+		// A sibling that recorded only part of the activity measured a
+		// different distance; it is no evidence about this total.
+		{"sibling covering half the activity is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood, GPSCoverage: 1,
+			Span:      TimeRange{Start: span.Start, End: span.Start.Add(span.End.Sub(span.Start) / 2)},
+			Recording: RecordingFingerprint{DeviceID: "dev-b", Timestamps: ownTS}}, VerdictPlausible},
+		{"sibling covering 92 % of the activity is evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood, GPSCoverage: 1,
+			Span:      TimeRange{Start: span.Start.Add(span.End.Sub(span.Start) * 8 / 100), End: span.End},
+			Recording: RecordingFingerprint{DeviceID: "dev-b", Timestamps: ownTS}}, VerdictNotable},
+		{"sibling without a span is no evidence", Sibling{ActivityID: "sib-1", GPSDistanceM: gps, GPSQuality: TierGood, GPSCoverage: 1,
 			Recording: RecordingFingerprint{DeviceID: "dev-b", Timestamps: ownTS}}, VerdictPlausible},
 	}
 	for _, tc := range tests {
@@ -270,12 +377,72 @@ func TestCheckSiblingEvidence(t *testing.T) {
 			if tc.verdict == VerdictNotable && d.ReasonCode != RuleDistGroupEvidence {
 				t.Fatalf("reason = %s, want %s", d.ReasonCode, RuleDistGroupEvidence)
 			}
+			// Only a sibling that covers the same time is a candidate
+			// (groupCandidate).
 			g := candidate(d, SourceGroup)
+			if !SameSpan(TimeRange{Start: ownTS[0], End: ownTS[len(ownTS)-1]}, tc.sib.Span) {
+				if g != nil {
+					t.Fatalf("group candidate = %+v, want none", g)
+				}
+				return
+			}
 			if g == nil || g.SourceActivityID != "sib-1" || g.Value != gps {
 				t.Fatalf("group candidate = %+v", g)
 			}
 		})
 	}
+}
+
+func TestCheckSiblingConsensus(t *testing.T) {
+	sib := func(id string, value float64, span TimeRange) Sibling {
+		return Sibling{ActivityID: id, GPSDistanceM: value, GPSQuality: TierGood, GPSCoverage: 1, Span: span,
+			Recording: RecordingFingerprint{DeviceID: "dev-" + id}}
+	}
+	t.Run("own fair GPS", func(t *testing.T) {
+		// Own GPS is only fair (a 12 min gap).
+		a := genLine(0, 1, 3600, 0, 0, 1.2)
+		la := lastPos(a)
+		ps := append(a, genLine(la.sec+720, 1, 3600, 0, la.north+864, 1.2)...)
+		span := TimeRange{Start: genTime(0), End: genTime(lastPos(ps).sec)}
+		gps := CleanGPSDistance(genInput(ps), MotionOptions{}).TotalM
+		file := 1.12 * gps
+		tests := []struct {
+			name    string
+			sibs    []Sibling
+			verdict Verdict
+		}{
+			{"all siblings differ", []Sibling{sib("b", gps, span), sib("c", 0.99*gps, span)}, VerdictNotable},
+			{"one sibling agrees with the file", []Sibling{sib("b", gps, span), sib("c", file, span)}, VerdictPlausible},
+			{"siblings differ in opposite directions", []Sibling{sib("b", gps, span), sib("c", 1.3*file, span)}, VerdictPlausible},
+		}
+		for _, tc := range tests {
+			t.Run(tc.name, func(t *testing.T) {
+				res := checkOf(ps, func(ci *CheckInput) {
+					ci.File.DistanceM = new(file)
+					ci.DeviceID = "dev-a"
+					ci.Siblings = tc.sibs
+				})
+				if res.Distance.Verdict != tc.verdict {
+					t.Fatalf("verdict %s rules %+v, want %s", res.Distance.Verdict, res.Distance.Rules, tc.verdict)
+				}
+			})
+		}
+	})
+	t.Run("own good GPS decides", func(t *testing.T) {
+		// Own good GPS agrees with the file; a sibling that differs is not
+		// evidence against both.
+		ps := genLine(0, 1, 7200, 0, 0, 1.2)
+		span := TimeRange{Start: genTime(0), End: genTime(lastPos(ps).sec)}
+		gps := CleanGPSDistance(genInput(ps), MotionOptions{}).TotalM
+		res := checkOf(ps, func(ci *CheckInput) {
+			ci.File.DistanceM = new(gps)
+			ci.DeviceID = "dev-a"
+			ci.Siblings = []Sibling{sib("b", 0.85*gps, span)}
+		})
+		if res.Distance.Verdict != VerdictPlausible {
+			t.Fatalf("verdict %s rules %+v, want plausible", res.Distance.Verdict, res.Distance.Rules)
+		}
+	})
 }
 
 func TestCheckEligibilityAndElapsed(t *testing.T) {
@@ -394,5 +561,143 @@ func BenchmarkCheck50k(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		Check(ci)
+	}
+}
+
+func elevationOf(ps []genPos, gain float64, dem bool) Result {
+	return checkOf(ps, func(ci *CheckInput) {
+		ci.File = FileValues{ElevationGainM: new(gain)}
+		ci.AltitudeIsDEM = dem
+	})
+}
+
+func TestCheckElevationBand(t *testing.T) {
+	ps := genRolling(7200, 60, 2)
+	er := DeriveElevation(genInput(ps), false)
+	strict, loose := er.GainM, er.LooseGainM
+	if er.Quality.Tier != TierGood || loose < 1.5*strict || strict < 400 {
+		t.Fatalf("fixture: strict %.1f loose %.1f quality %+v", strict, loose, er.Quality)
+	}
+	tests := []struct {
+		name string
+		file float64
+		want Verdict
+	}{
+		{"at the strict edge", strict, VerdictPlausible},
+		{"inside the band", (strict + loose) / 2, VerdictPlausible},
+		{"at the loose edge", loose, VerdictPlausible},
+		{"above the loose edge within the margin", loose * 1.14, VerdictPlausible},
+		{"above the loose edge beyond the margin", loose * 1.16, VerdictNotable},
+		{"below the strict edge within the margin", strict * 0.86, VerdictPlausible},
+		{"below the strict edge beyond the margin", strict * 0.84, VerdictNotable},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := elevationOf(ps, tc.file, false).Elevation
+			if e.Verdict != tc.want {
+				t.Fatalf("file %.1f in [%.1f, %.1f]: verdict %s, want %s; rules %+v", tc.file, strict, loose, e.Verdict, tc.want, e.Rules)
+			}
+			if tc.want == VerdictNotable {
+				if e.ReasonCode != RuleElevGainDiffers {
+					t.Fatalf("reason = %s, want %s", e.ReasonCode, RuleElevGainDiffers)
+				}
+				if e.ReasonParams[ParamCandidateValue] != strict || e.ReasonParams[ParamBandUpper] != loose {
+					t.Fatalf("reason params = %v, want candidate %.1f and band upper %.1f", e.ReasonParams, strict, loose)
+				}
+			}
+		})
+	}
+
+	t.Run("altitude summary carries the loose edge", func(t *testing.T) {
+		res := elevationOf(ps, strict, false)
+		if res.Altitude == nil || res.Altitude.LooseGainM != loose || res.Altitude.LooseLossM != er.LooseLossM {
+			t.Fatalf("altitude summary = %+v, want loose %.1f/%.1f", res.Altitude, loose, er.LooseLossM)
+		}
+	})
+
+	t.Run("loss uses the same band", func(t *testing.T) {
+		res := checkOf(ps, func(ci *CheckInput) {
+			ci.File = FileValues{ElevationLossM: new(er.LooseLossM * 1.16)}
+		})
+		if e := res.Elevation; e.Verdict != VerdictNotable || e.ReasonCode != RuleElevLossDiffers {
+			t.Fatalf("loss above the band: %s/%s, want notable/%s", e.Verdict, e.ReasonCode, RuleElevLossDiffers)
+		}
+		res = checkOf(ps, func(ci *CheckInput) {
+			ci.File = FileValues{ElevationLossM: new(er.LooseLossM)}
+		})
+		if e := res.Elevation; e.Verdict != VerdictPlausible {
+			t.Fatalf("loss at the loose edge: %s %+v, want plausible", e.Verdict, e.Rules)
+		}
+	})
+}
+
+func TestCheckElevationDEMHasNoUpperEdge(t *testing.T) {
+	ps := genRolling(7200, 60, 2)
+	er := DeriveElevation(genInput(ps), true)
+	if er.Quality.Tier != TierGood {
+		t.Fatalf("fixture quality = %+v, want good", er.Quality)
+	}
+	e := elevationOf(ps, 3*er.LooseGainM, true).Elevation
+	if e.Verdict != VerdictPlausible {
+		t.Fatalf("far above the loose edge on DEM altitude: %s %+v, want plausible", e.Verdict, e.Rules)
+	}
+	e = elevationOf(ps, 0.8*er.GainM, true).Elevation
+	if e.Verdict != VerdictNotable || e.ReasonCode != RuleElevGainDiffers {
+		t.Fatalf("below the strict edge on DEM altitude: %s/%s, want notable/%s", e.Verdict, e.ReasonCode, RuleElevGainDiffers)
+	}
+	if _, ok := e.ReasonParams[ParamBandUpper]; ok {
+		t.Fatalf("band upper reported without an upper edge: %v", e.ReasonParams)
+	}
+	if _, err := json.Marshal(e); err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+}
+
+func TestCheckElevationInterleavedHasNoRules(t *testing.T) {
+	var ps []genPos
+	for i, p := range genRolling(7200, 100, 0) {
+		a, b := p, p
+		b.altitudeM += 3
+		b.east += 0.1
+		if i%2 == 1 {
+			a, b = b, a // consecutive timestamps continue the same series
+		}
+		ps = append(ps, a, b)
+	}
+	for _, file := range []float64{1, 10000} {
+		res := elevationOf(ps, file, false)
+		if res.Altitude == nil || res.Altitude.Tier != TierPoor || !slices.Contains(res.Altitude.Reasons, ReasonAltitudeAmbiguous) {
+			t.Fatalf("altitude = %+v, want poor with %s", res.Altitude, ReasonAltitudeAmbiguous)
+		}
+		if e := res.Elevation; len(e.Rules) != 0 || e.Verdict != VerdictPlausible {
+			t.Fatalf("file %.0f: %s rules %+v, want plausible without rules", file, e.Verdict, e.Rules)
+		}
+	}
+}
+
+func TestCheckElevationFlatNoisyNotOverReported(t *testing.T) {
+	// Two hours of riding on flat ground at 5 m/s. The barometric altitude
+	// wanders ±0.8 m with a 60 s period plus sensor noise, stored at 0.2 m.
+	// The recording counts nothing; a device counting the stored altitude
+	// with a 1.2 m deadband counts the wander. That is a noise convention,
+	// not an over-report.
+	r := rand.New(rand.NewPCG(5, 17))
+	ps := genLine(0, 1, 7200, 0, 0, 5)
+	for i := range ps {
+		ps[i].altitudeM = quantise(300 + 0.8*math.Sin(2*math.Pi*ps[i].sec/60) + 0.25*r.NormFloat64())
+		ps[i].hasAltitude = true
+	}
+	device, _ := deadbandGainLoss(altitudesOf(ps), 1.2)
+	res := elevationOf(ps, device, false)
+	if res.Altitude == nil || res.Altitude.Tier != TierGood {
+		t.Fatalf("altitude = %+v, want good", res.Altitude)
+	}
+	rec := candidate(res.Elevation, SourceRecording)
+	if rec == nil || device < rec.Value+100 || device < 1.5*rec.Value {
+		t.Fatalf("fixture: device %.1f vs recording %+v; want the device well above the recording", device, rec)
+	}
+	if e := res.Elevation; e.Verdict != VerdictPlausible {
+		t.Fatalf("device %.1f, recording %.1f, loose %.1f: %s %+v, want plausible",
+			device, rec.Value, res.Altitude.LooseGainM, e.Verdict, e.Rules)
 	}
 }

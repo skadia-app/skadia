@@ -6,7 +6,17 @@ import (
 )
 
 func movingOf(in Input, opt MovingTimeOptions) MovingTimeResult {
-	return RecordingMovingTime(in, CleanGPSDistance(in), opt)
+	return RecordingMovingTime(in, CleanGPSDistance(in, MotionOptions{}), opt)
+}
+
+// withClimb gives every sample a barometric-like altitude climbing at
+// rateMS from 500 m.
+func withClimb(ps []genPos, rateMS float64) []genPos {
+	for i := range ps {
+		ps[i].altitudeM = 500 + rateMS*ps[i].sec
+		ps[i].hasAltitude = true
+	}
+	return ps
 }
 
 func TestRecordingMovingTimeDisplacement(t *testing.T) {
@@ -21,7 +31,8 @@ func TestRecordingMovingTimeDisplacement(t *testing.T) {
 		if !mt.Available || mt.Method != MovingMethodDisplacement {
 			t.Fatalf("result = %+v, want displacement", mt)
 		}
-		// 1199 s of walking; window edges at the stop cost up to ~15 s each.
+		// 1199 s of walking; the approach to the stop (the last fixes
+		// within stopDisplacement of it) is classified as stopped.
 		if math.Abs(mt.Seconds-1199) > 40 {
 			t.Fatalf("moving = %.0f s, want ≈ 1199", mt.Seconds)
 		}
@@ -54,12 +65,13 @@ func TestRecordingMovingTimeDisplacement(t *testing.T) {
 		}
 	})
 
-	t.Run("displacement boundary", func(t *testing.T) {
-		// 15 m over 30 s is 0.5 m/s.
+	t.Run("stop boundary", func(t *testing.T) {
+		// A stop is stopDisplacement (15 m) within stopWindow (60 s), so
+		// the boundary lies at 0.25 m/s.
 		for _, tc := range []struct {
 			speed  float64
 			moving bool
-		}{{0.52, true}, {0.48, false}} {
+		}{{0.27, true}, {0.23, false}} {
 			mt := movingOf(genInput(genLine(0, 1, 1200, 0, 0, tc.speed)), MovingTimeOptions{})
 			if got := mt.Seconds > 1000; got != tc.moving {
 				t.Fatalf("speed %.2f: moving = %.0f s, want moving=%v", tc.speed, mt.Seconds, tc.moving)
@@ -68,18 +80,46 @@ func TestRecordingMovingTimeDisplacement(t *testing.T) {
 	})
 
 	t.Run("barometric vertical movement counts", func(t *testing.T) {
-		// Standing horizontally while climbing 0.2 m/s (6 m per 30 s).
-		ps := genStationary(0, 1, 600, 0, 0, 5)
-		for i := range ps {
-			ps[i].altitudeM = 500 + 0.2*ps[i].sec
-			ps[i].hasAltitude = true
+		// Standing horizontally while climbing 0.2 m/s (12 m per minute).
+		in := genInput(withClimb(genStationary(0, 1, 600, 0, 0, 5), 0.2))
+		vertical := RecordingMovingTime(in, CleanGPSDistance(in, MotionOptions{Vertical: true}), MovingTimeOptions{})
+		if vertical.Seconds < 590 {
+			t.Fatalf("vertical: moving = %.0f s, want ≈ 599", vertical.Seconds)
 		}
-		in := genInput(ps)
-		if mt := movingOf(in, MovingTimeOptions{Vertical: true}); mt.Seconds < 550 {
-			t.Fatalf("vertical: moving = %.0f s, want ≈ 599", mt.Seconds)
-		}
-		if mt := movingOf(in, MovingTimeOptions{Vertical: false}); mt.Seconds > 30 {
+		if mt := movingOf(in, MovingTimeOptions{}); mt.Seconds > 30 {
 			t.Fatalf("without barometric altitude: moving = %.0f s, want ≈ 0", mt.Seconds)
+		}
+	})
+
+	t.Run("steep slow climb counts", func(t *testing.T) {
+		// 0.15 m/s horizontally while climbing 0.08 m/s: below the
+		// horizontal stop threshold, but the barometer shows progress.
+		in := genInput(withClimb(genLine(0, 1, 1200, 0, 0, 0.15), 0.08))
+		d := CleanGPSDistance(in, MotionOptions{Vertical: true})
+		if mt := RecordingMovingTime(in, d, MovingTimeOptions{}); mt.Seconds < 1190 {
+			t.Fatalf("moving = %.0f s, want ≈ 1199", mt.Seconds)
+		}
+	})
+
+	t.Run("moving time is the complement of the stop windows", func(t *testing.T) {
+		// One stationarity classification serves distance and moving
+		// time: every counted second is either moving or inside a stop
+		// window.
+		a := walk(0, 600, 0)
+		la := lastPos(a)
+		stop := genStationary(la.sec+1, 1, 400, 0, la.north, 9)
+		slow := genLine(lastPos(stop).sec+1, 1, 300, 0, la.north, 0.4)
+		ps := append(append(a, stop...), slow...)
+		in := genInput(ps)
+		d := CleanGPSDistance(in, MotionOptions{})
+		mt := RecordingMovingTime(in, d, MovingTimeOptions{})
+		var stopped float64
+		for _, w := range d.StopWindows {
+			stopped += w.End.Sub(w.Start).Seconds()
+		}
+		active := lastPos(ps).sec
+		if math.Abs(mt.Seconds+stopped-active) > 1 {
+			t.Fatalf("moving %.0f s + stopped %.0f s != active %.0f s", mt.Seconds, stopped, active)
 		}
 	})
 

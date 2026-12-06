@@ -46,7 +46,7 @@ func TestLowerBound(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			res := CleanGPSDistance(genInput(tc.ps))
+			res := CleanGPSDistance(genInput(tc.ps), MotionOptions{})
 			lo, hi := tc.lbWant(res)
 			if res.LowerBoundM < lo || res.LowerBoundM > hi {
 				t.Fatalf("lower bound = %.1f, want [%.1f, %.1f] (cleaned %.1f)", res.LowerBoundM, lo, hi, res.TotalM)
@@ -63,7 +63,7 @@ func TestPointSpeeds(t *testing.T) {
 		for _, v := range []float64{0.6, 1.4, 8} {
 			ps := genLine(0, 1, 600, 0, 0, v)
 			in := genInput(ps)
-			res := CleanGPSDistance(in)
+			res := CleanGPSDistance(in, MotionOptions{})
 			sp := PointSpeeds(in, res.CumulativeM, res.StopWindows, 0)
 			for i := 20; i < len(ps)-20; i++ {
 				if sp[i] == nil || math.Abs(*sp[i]-v) > 0.05*v {
@@ -79,7 +79,7 @@ func TestPointSpeeds(t *testing.T) {
 		ps = append(ps, genStationary(p.sec+1, 1, 600, p.east, p.north, 3)...)
 		ps = append(ps, genLine(lastPos(ps).sec+1, 1, 300, p.east, p.north, 2)...)
 		in := genInput(ps)
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		sp := PointSpeeds(in, res.CumulativeM, res.StopWindows, 2)
 		for i := 400; i < 800; i++ {
 			if sp[i] == nil || *sp[i] != 0 {
@@ -97,7 +97,7 @@ func TestPointSpeeds(t *testing.T) {
 			End:    genTime(1499),
 			Paused: []TimeRange{{Start: genTime(1350), End: genTime(1400)}},
 		}
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		sp := PointSpeeds(in, res.CumulativeM, res.StopWindows, 2)
 		if sp[5] != nil {
 			t.Fatalf("point before window has speed %v", *sp[5])
@@ -250,12 +250,23 @@ func TestAssessGPS(t *testing.T) {
 			"no GPS",
 			func() Input { return genInput(withoutGPS(line(600), 0, 600)) },
 			TierPoor, []Reason{ReasonNoGPS},
+		}, {
+			// An activity window of zero length (end equal to start) holds
+			// at most one fix: there is no recording to rate, and the
+			// window leaves the recording outside.
+			"zero-length window",
+			func() Input {
+				in := genInput(line(600))
+				in.End = in.Start
+				return in
+			},
+			TierPoor, []Reason{ReasonGPSCoverageLow, ReasonWindowMismatch},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			in := tc.in()
-			q := AssessGPS(in, CleanGPSDistance(in))
+			q := AssessGPS(in, CleanGPSDistance(in, MotionOptions{}))
 			if q.Tier != tc.tier || !slices.Equal(q.Reasons, tc.reasons) {
 				t.Fatalf("quality = %s %v, want %s %v (coverage %.3f gap %v rejected %.3f stationary %.3f)",
 					q.Tier, q.Reasons, tc.tier, tc.reasons, q.Coverage, q.LargestGap, q.RejectedShare, q.StationaryShare)
@@ -269,7 +280,7 @@ func TestAssessGPS(t *testing.T) {
 			ps[i].accuracyM, ps[i].hasAccuracy = int16(2+i%3*2), i%2 == 0 // 2, 4, 6 on even points
 		}
 		in := genInput(withoutGPS(ps, 600, 900))
-		q := AssessGPS(in, CleanGPSDistance(in))
+		q := AssessGPS(in, CleanGPSDistance(in, MotionOptions{}))
 		if q.MeanAccuracyM == nil || math.Abs(*q.MeanAccuracyM-4) > 0.05 {
 			t.Fatalf("mean accuracy = %v, want 4", deref(q.MeanAccuracyM))
 		}
@@ -314,7 +325,7 @@ func BenchmarkDerive50k(b *testing.B) {
 	in := genInput(ps)
 	b.ResetTimer()
 	for b.Loop() {
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		PointSpeeds(in, res.CumulativeM, res.StopWindows, 0)
 		PointGrades(in, res.CumulativeM)
 		AssessGPS(in, res)

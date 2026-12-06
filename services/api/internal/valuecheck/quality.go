@@ -29,6 +29,10 @@ const (
 	// ReasonGPSRejectedHigh: 2 % or more of the fixes were rejected as
 	// outliers.
 	ReasonGPSRejectedHigh Reason = "gps_rejected_high"
+	// ReasonGPSBridged: the straight lines across fix gaps exceed the soft
+	// distance margin of the cleaned GPS distance (bridgesWithinMargin).
+	// Set on the gps distance candidate only, which is then at best fair.
+	ReasonGPSBridged Reason = "gps_bridged"
 	// ReasonStationaryHeavy: half or more of the window is stop-gated.
 	// Informational; it does not lower the tier.
 	ReasonStationaryHeavy Reason = "stationary_heavy"
@@ -47,6 +51,19 @@ const (
 	// ReasonAltitudeStartDrift: the altitude drifts during the first
 	// minutes compared with the rest of the recording.
 	ReasonAltitudeStartDrift Reason = "altitude_start_drift"
+	// ReasonAltitudeAmbiguous: two altitude series are stored under the
+	// same timestamps, so the stored altitude has no defined gain.
+	ReasonAltitudeAmbiguous Reason = "altitude_ambiguous"
+)
+
+// Window reason code, set on the GPS recording, the altitude and every
+// candidate derived from them.
+const (
+	// ReasonWindowMismatch: more than siblingDiffShare of the usable samples
+	// of the stored stream lie outside the activity window
+	// (windowMismatch). Every candidate is derived inside the window, so
+	// none of them describes the recording; the tier is poor.
+	ReasonWindowMismatch Reason = "window_mismatch"
 )
 
 // Moving-time reason codes.
@@ -85,7 +102,8 @@ type GPSQuality struct {
 // AssessGPS rates the GPS recording:
 //
 //   - good: coverage ≥ 90 %, no gap > 10 min, rejected share < 2 %;
-//   - poor: no usable fix, coverage < 50 %, or rejected share ≥ 10 %;
+//   - poor: no usable fix, coverage < 50 %, rejected share ≥ 10 %, or a
+//     window that leaves much of the recording outside (windowMismatch);
 //   - fair: everything else.
 //
 // d must be CleanGPSDistance(in).
@@ -111,8 +129,12 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	if accN > 0 {
 		q.MeanAccuracyM = new(accSum / float64(accN))
 	}
+	mismatch := windowMismatch(in)
 	if len(times) == 0 {
 		q.Quality = Quality{Tier: TierPoor, Reasons: []Reason{ReasonNoGPS}}
+		if mismatch {
+			q.Reasons = append(q.Reasons, ReasonWindowMismatch)
+		}
 		return q
 	}
 
@@ -140,9 +162,9 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	if activeDur > 0 {
 		q.Coverage = float64(intersectDuration(active, mergeRanges(cover))) / float64(activeDur)
 		q.StationaryShare = float64(totalDuration(d.StopWindows)) / float64(activeDur)
-	} else {
-		q.Coverage = 1
 	}
+	// A window of zero length covers no recording time: coverage stays 0,
+	// so the activity is rated poor and is not checked (no usable GPS).
 
 	bounds := append(append([]time.Time{start}, times...), end)
 	for k := 1; k < len(bounds); k++ {
@@ -164,8 +186,11 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	if q.RejectedShare >= goodMaxRejectedRate {
 		reasons = append(reasons, ReasonGPSRejectedHigh)
 	}
+	if mismatch {
+		reasons = append(reasons, ReasonWindowMismatch)
+	}
 	switch {
-	case q.Coverage < poorMinCoverage || q.RejectedShare >= poorMaxRejectedRate:
+	case q.Coverage < poorMinCoverage || q.RejectedShare >= poorMaxRejectedRate || mismatch:
 		q.Tier = TierPoor
 	case len(reasons) > 0:
 		q.Tier = TierFair
@@ -177,6 +202,37 @@ func AssessGPS(in Input, d DistanceResult) GPSQuality {
 	}
 	q.Reasons = reasons
 	return q
+}
+
+// windowMismatch reports whether the activity window leaves more than
+// siblingDiffShare of the usable samples of the stored stream outside
+// (usable: exact duplicates dropped, not strictly inside a timer pause).
+//
+// Every candidate is derived inside the window, and its coverage is
+// measured there too. A window that excludes much of the recording (an end
+// a few seconds after the start of a recording of hours) yields candidates
+// that describe the window, not the recording the file totals come from;
+// such a candidate must not replace a file value. The tolerance is the one
+// SameSpan allows between two windows that cover the same time: a window
+// and the recording it delimits must agree as closely as two recordings of
+// the same activity. A window set by a trim or split (WindowEdited) leaves
+// samples out on purpose.
+func windowMismatch(in Input) bool {
+	if in.WindowEdited || (in.Start.IsZero() && in.End.IsZero()) {
+		return false
+	}
+	count := func(in Input) int {
+		n := 0
+		for _, seg := range usablePoints(in) {
+			n += len(seg)
+		}
+		return n
+	}
+	inside := count(in)
+	whole := in
+	whole.Start, whole.End = time.Time{}, time.Time{}
+	total := count(whole)
+	return total > 0 && float64(total-inside) > siblingDiffShare*float64(total)
 }
 
 // windowBounds returns the first and last timestamps of the points inside
