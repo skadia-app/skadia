@@ -49,7 +49,7 @@ func insertTestMapLayer(t *testing.T, h *Handler, key, name string) int64 {
 	return id
 }
 
-func TestGetMapLayers_Returns7PlusSeed(t *testing.T) {
+func TestGetMapLayers_ReturnsSeededLayers(t *testing.T) {
 	h := newMapLayerHandler(t)
 	req := httptest.NewRequest(http.MethodGet, "/map-layers", nil)
 	req = req.WithContext(withUserAndAdmin(req.Context(), "any-user", false))
@@ -66,8 +66,18 @@ func TestGetMapLayers_Returns7PlusSeed(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(resp.Layers) < 7 {
-		t.Errorf("expected at least 7 layers (seed), got %d", len(resp.Layers))
+	systemKeys := map[string]bool{}
+	for _, layer := range resp.Layers {
+		if isSys, _ := layer["is_system"].(bool); isSys {
+			if key, _ := layer["key"].(string); key != "" {
+				systemKeys[key] = true
+			}
+		}
+	}
+	for _, wantKey := range []string{"cyclosm", "dark", "offline", "osm", "satellite", "topo"} {
+		if !systemKeys[wantKey] {
+			t.Errorf("missing seeded system map layer %q (got system keys: %v)", wantKey, systemKeys)
+		}
 	}
 	if len(resp.SystemVisibility) != 14 {
 		t.Errorf("expected 14 system_visibility entries, got %d", len(resp.SystemVisibility))

@@ -475,13 +475,14 @@ func TestFusionGDPRRoundtrip(t *testing.T) {
 		t.Fatalf("iterate imported activity rows: %v", err)
 	}
 
-	// 6d. Cross-user integrity: no membership references activities outside tgtUserID.
+	// 6d. Cross-user integrity: no membership touching tgtUserID references activities outside tgtUserID.
 	var crossUserCount int
 	if err := pool.QueryRow(ctx,
 		`SELECT COUNT(*) FROM activity_fusion_memberships afm
 		 JOIN activities merged ON merged.id = afm.merged_id
 		 JOIN activities src    ON src.id    = afm.source_id
-		 WHERE merged.user_id != $1 OR src.user_id != $1`, tgtUserID,
+		 WHERE (afm.user_id = $1 OR merged.user_id = $1 OR src.user_id = $1)
+		   AND (afm.user_id != $1 OR merged.user_id != $1 OR src.user_id != $1)`, tgtUserID,
 	).Scan(&crossUserCount); err != nil {
 		t.Fatalf("cross-user membership check: %v", err)
 	}

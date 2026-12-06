@@ -63,6 +63,9 @@ func resolverSetSetting(t *testing.T, pool *pgxpool.Pool, key, value string) {
 	if err != nil {
 		t.Fatalf("setSetting %q: %v", key, err)
 	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM server_settings WHERE key = $1`, key)
+	})
 }
 
 func TestResolveUserSchemaUserOverrideEditable(t *testing.T) {
