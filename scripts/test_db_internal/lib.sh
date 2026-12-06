@@ -33,6 +33,10 @@ worktree_slug() {
 worktree_db_name() {
   local slug
   slug="$(worktree_slug)" || return 1
+  [ -n "$slug" ] || {
+    echo "test_db.sh: could not derive a test-DB name" >&2
+    return 1
+  }
   printf 'skadia_test_%s' "$slug"
 }
 
@@ -45,16 +49,18 @@ psql_admin() {
 
 psql_test() {
   local db
-  db="$(worktree_db_name)"
+  db="$(worktree_db_name)" || return 1
   PGPASSWORD="$SKADIA_TEST_PG_PASSWORD" psql \
     -h "$SKADIA_TEST_PG_HOST" -p "$SKADIA_TEST_PG_PORT" \
     -U "$SKADIA_TEST_PG_USER" -d "$db" \
     -v ON_ERROR_STOP=1 --no-psqlrc -tA "$@"
 }
 
+# worktree_dsn fails instead of printing a DSN without a database name: such a
+# DSN connects to the role's default database, which is not a test database.
 worktree_dsn() {
   local db
-  db="$(worktree_db_name)"
+  db="$(worktree_db_name)" || return 1
   printf 'postgres://%s:%s@%s:%s/%s?sslmode=disable' \
     "$SKADIA_TEST_PG_USER" "$SKADIA_TEST_PG_PASSWORD" \
     "$SKADIA_TEST_PG_HOST" "$SKADIA_TEST_PG_PORT" "$db"
@@ -163,7 +169,11 @@ SQL
 cmd_ensure() {
   cmd_with_worktree_db_lock cmd_ensure_locked
 }
-cmd_emit_url() { printf 'export TEST_DATABASE_URL="%s"\n' "$(worktree_dsn)"; }
+cmd_emit_url() {
+  local dsn
+  dsn="$(worktree_dsn)" || return 1
+  printf 'export TEST_DATABASE_URL="%s"\n' "$dsn"
+}
 cmd_run() {
   if [ "${1:-}" != "--" ]; then
     echo "test_db.sh run: missing '--' separator before command" >&2
@@ -176,7 +186,7 @@ cmd_run() {
   fi
   cmd_with_worktree_db_lock cmd_ensure_locked
   local dsn
-  dsn="$(worktree_dsn)"
+  dsn="$(worktree_dsn)" || return 1
   TEST_DATABASE_URL="$dsn" DATABASE_URL="$dsn" exec "$@"
 }
 cmd_drop() {
