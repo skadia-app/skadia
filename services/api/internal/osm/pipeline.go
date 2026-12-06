@@ -795,6 +795,15 @@ func (p *Pipeline) clearOSMData(ctx context.Context, categories []string) error 
 			return err
 		}
 	}
+	// Saddles are passes (category 'pass', subtype 'saddle') but are imported
+	// with the summits as well (skadia-osm.lua): a summit import must replace
+	// them too, otherwise the previous saddles stay next to the new ones.
+	if slices.Contains(categories, "summits") && !slices.Contains(categories, "passes") {
+		if _, err := p.Pool.Exec(ctx,
+			"DELETE FROM osm_pois WHERE category = 'pass' AND subtype = 'saddle'"); err != nil {
+			return err
+		}
+	}
 	for _, table := range tablesToTruncate {
 		_, err := p.Pool.Exec(ctx, "TRUNCATE "+table+" CASCADE")
 		if err != nil {

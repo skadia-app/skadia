@@ -146,3 +146,80 @@ func TestSummitsKeepNodeAndWayWithSameIDApart(t *testing.T) {
 		t.Errorf("GetSummitActivities(any type) = %+v, want all 3 activities", acts)
 	}
 }
+
+// The collection returns summits and passes together and tells them apart by
+// category and subtype; saddles are passes with subtype "saddle".
+func TestSummitCollectionReturnsCategoryAndSubtype(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+
+	const (
+		peakID   = int64(990000000311)
+		saddleID = int64(990000000312)
+		roadID   = int64(990000000313)
+	)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO osm_pois (osm_id, osm_type, name, category, type, subtype, ele, geom) VALUES
+		($1, 'N', 'Synthetic Peak',   'summit', 'natural', 'peak',   2100, ST_SetSRID(ST_MakePoint(11.1000, 47.1000), 4326)),
+		($2, 'N', 'Synthetic Saddle', 'pass',   'natural', 'saddle', 1900, ST_SetSRID(ST_MakePoint(11.1010, 47.1000), 4326)),
+		($3, 'N', 'Synthetic Road Pass', 'pass', 'highway', 'road',  1800, ST_SetSRID(ST_MakePoint(11.1020, 47.1000), 4326))`,
+		peakID, saddleID, roadID); err != nil {
+		t.Fatalf("insert osm_pois: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM osm_pois WHERE osm_id IN ($1, $2, $3)`, peakID, saddleID, roadID)
+	})
+
+	suffix := uuid.NewString()
+	var userID, activityID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (username, email, registration_source)
+		VALUES ($1, $2, 'test') RETURNING id`,
+		"summit-category-"+suffix, "summit-category-"+suffix+"@example.test").Scan(&userID); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+	})
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO activities (user_id, sport_type, started_at) VALUES ($1, 'hiking', now()) RETURNING id`,
+		userID).Scan(&activityID); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO activity_geo_tags (activity_id, category, name, osm_type, osm_id, ele_m) VALUES
+		($1, 'summit', 'Synthetic Peak',      'N', $2, 2100),
+		($1, 'pass',   'Synthetic Saddle',    'N', $3, 1900),
+		($1, 'pass',   'Synthetic Road Pass', 'N', $4, 1800)`,
+		activityID, peakID, saddleID, roadID); err != nil {
+		t.Fatalf("insert geo tags: %v", err)
+	}
+
+	collection, err := db.GetSummitCollection(ctx, userID, SummitCollectionFilter{})
+	if err != nil {
+		t.Fatalf("GetSummitCollection: %v", err)
+	}
+	type entry struct{ category, subtype string }
+	got := map[string]entry{}
+	for _, s := range collection {
+		sub := ""
+		if s.Subtype != nil {
+			sub = *s.Subtype
+		}
+		got[s.Name] = entry{s.Category, sub}
+	}
+	want := map[string]entry{
+		"Synthetic Peak":      {"summit", "peak"},
+		"Synthetic Saddle":    {"pass", "saddle"},
+		"Synthetic Road Pass": {"pass", "road"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("collection = %v, want %v", got, want)
+	}
+	for name, w := range want {
+		if got[name] != w {
+			t.Errorf("%s = %+v, want %+v", name, got[name], w)
+		}
+	}
+}

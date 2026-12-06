@@ -18,14 +18,14 @@ type OSMLandmark struct {
 }
 
 // QueryOSMPassLandmarks returns top-N highest passes/saddles within bbox.
-// Covers category='pass' (mountain_pass=yes) AND category='summit' with natural=saddle.
+// category='pass' covers mountain_pass=yes and natural=saddle (subtype 'saddle').
 // Uses the ele column (float, set by skadia-osm.lua), NOT tags->>'ele'.
 func QueryOSMPassLandmarks(ctx context.Context, pool *pgxpool.Pool,
 	west, south, east, north float64, limit int) ([]OSMLandmark, error) {
 	rows, err := pool.Query(ctx, `
 		SELECT osm_id, COALESCE(name, ''), ST_Y(geom), ST_X(geom), ele
 		FROM osm_pois
-		WHERE (category = 'pass' OR (category = 'summit' AND subtype = 'saddle'))
+		WHERE category = 'pass'
 		  AND ST_Within(geom, ST_MakeEnvelope($1, $2, $3, $4, 4326))
 		  AND ele IS NOT NULL AND ele > 800
 		ORDER BY ele DESC
@@ -48,7 +48,7 @@ func QueryOSMPassLandmarks(ctx context.Context, pool *pgxpool.Pool,
 
 // QueryOutdoorCrossings returns all outdoor crossings (passes, saddles, named cols)
 // within the given bounding box. These are candidates for landmark seed selection.
-// Uses: category='pass' (mountain passes), subtype='saddle' (geographical saddles),
+// Uses: category='pass' (mountain passes and geographical saddles),
 // and name-based matching for Joch/Scharte/Sattel/Forcella/etc.
 // Requires ele > 500m to include Mittelgebirge crossings.
 // NOTE: ele > 500 excludes coastal crossings (Cinque Terre ~200-400m, Norwegian
@@ -64,7 +64,6 @@ func QueryOutdoorCrossings(ctx context.Context, pool *pgxpool.Pool,
 		  AND geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
 		  AND (
 		    category = 'pass'
-		    OR (category = 'summit' AND subtype = 'saddle')
 		    OR (category = 'summit' AND (
 		      name ILIKE '%joch%' OR name ILIKE '%scharte%'
 		      OR name ILIKE '%sattel%' OR name ILIKE '%forcella%'
@@ -114,10 +113,7 @@ func SelectCrossingSeedsSQL(ctx context.Context, pool *pgxpool.Pool,
 			FROM osm_pois
 			WHERE ele IS NOT NULL AND ele > 800
 			  AND geom && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-			  AND (
-			    category = 'pass'
-			    OR (category = 'summit' AND subtype = 'saddle')
-			  )
+			  AND category = 'pass'
 		),
 		medians AS (
 			SELECT
