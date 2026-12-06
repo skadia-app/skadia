@@ -182,28 +182,82 @@ func (db *DB) DeletePrivacyZone(ctx context.Context, zoneID, userID string) erro
 
 // ComputeTrackPublic calculates the public track by removing privacy zone areas.
 // Uses PostGIS ST_Difference to subtract buffered privacy zones from the full track.
+// Because activity_tracks.track_public is typed as GEOMETRY(LineString, 4326),
+// multi-part difference results are merged where connected or reduced to the
+// longest outside LineString component (never bridging through a zone), and
+// fully masked tracks are stored as LINESTRING EMPTY so COALESCE(track_public,
+// track_full) cannot fall back to the unmasked geometry.
 func (db *DB) ComputeTrackPublic(ctx context.Context, activityID, userID string) error {
-	_, err := db.Pool.Exec(ctx, `
-		UPDATE activity_tracks SET track_public = (
-			SELECT ST_Difference(
-				t.track_full,
-				COALESCE(
-					(SELECT ST_Union(
-						CASE
-							WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
-								THEN z.polygon
-							ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-						END
-					)
-					FROM user_privacy_zones z
-					WHERE z.user_id = $2 AND z.is_active = true),
-					ST_GeomFromText('GEOMETRYCOLLECTION EMPTY', 4326)
-				)
-			)
+	return computeTrackPublicOn(ctx, db.Pool, activityID, userID)
+}
+
+// SyncTrackPublicIfNeeded recomputes track_public for activityID when userID
+// has at least one active privacy zone. Returns any database error (fail-closed)
+// so callers never proceed to heatmap rebuilds with an unmasked track.
+func (db *DB) SyncTrackPublicIfNeeded(ctx context.Context, activityID, userID string) error {
+	return syncTrackPublicIfNeededOn(ctx, db.Pool, activityID, userID)
+}
+
+// SyncTrackPublicIfNeededTx is the transactional variant of SyncTrackPublicIfNeeded.
+func (db *DB) SyncTrackPublicIfNeededTx(ctx context.Context, tx pgx.Tx, activityID, userID string) error {
+	return syncTrackPublicIfNeededOn(ctx, tx, activityID, userID)
+}
+
+func syncTrackPublicIfNeededOn(ctx context.Context, q Querier, activityID, userID string) error {
+	var hasActiveZones bool
+	if err := q.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM user_privacy_zones WHERE user_id = $1 AND is_active = true)`,
+		userID,
+	).Scan(&hasActiveZones); err != nil {
+		return fmt.Errorf("check active privacy zones: %w", err)
+	}
+	if !hasActiveZones {
+		return nil
+	}
+	return computeTrackPublicOn(ctx, q, activityID, userID)
+}
+
+func computeTrackPublicOn(ctx context.Context, q Querier, activityID, userID string) error {
+	_, err := q.Exec(ctx, `
+		WITH zones AS (
+			SELECT ST_Union(
+				CASE
+					WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
+						THEN z.polygon
+					ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
+				END
+			) AS geom
+			FROM user_privacy_zones z
+			WHERE z.user_id = $2 AND z.is_active = true
+		),
+		masked AS (
+			SELECT t.activity_id,
+				CASE
+					WHEN z.geom IS NULL THEN t.track_full
+					ELSE ST_LineMerge(ST_CollectionExtract(ST_Difference(t.track_full, z.geom), 2))
+				END AS geom
 			FROM activity_tracks t
+			CROSS JOIN zones z
 			WHERE t.activity_id = $1
+			  AND t.track_full IS NOT NULL
 		)
-		WHERE activity_id = $1`,
+		UPDATE activity_tracks t
+		SET track_public = CASE
+			WHEN m.geom IS NULL OR ST_IsEmpty(m.geom)
+				THEN ST_GeomFromText('LINESTRING EMPTY', 4326)
+			WHEN ST_GeometryType(m.geom) = 'ST_LineString'
+				THEN m.geom
+			ELSE COALESCE(
+				(SELECT (d).geom
+				 FROM ST_Dump(m.geom) d
+				 WHERE ST_GeometryType((d).geom) = 'ST_LineString'
+				 ORDER BY ST_Length((d).geom::geography) DESC
+				 LIMIT 1),
+				ST_GeomFromText('LINESTRING EMPTY', 4326)
+			)
+		END
+		FROM masked m
+		WHERE t.activity_id = m.activity_id`,
 		activityID, userID,
 	)
 	if err != nil {
@@ -246,40 +300,83 @@ func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, use
 func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error {
 	// Step 1: Recompute track_public for all user activities
 	_, err := db.Pool.Exec(ctx, `
-		UPDATE activity_tracks SET track_public = (
-			SELECT ST_Difference(
-				activity_tracks.track_full,
-				COALESCE(
-					(SELECT ST_Union(
-						CASE
-							WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
-								THEN z.polygon
-							ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-						END
-					)
-					FROM user_privacy_zones z
-					WHERE z.user_id = $1 AND z.is_active = true),
-					ST_GeomFromText('GEOMETRYCOLLECTION EMPTY', 4326)
-				)
-			)
+		WITH zones AS (
+			SELECT ST_Union(
+				CASE
+					WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
+						THEN z.polygon
+					ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
+				END
+			) AS geom
+			FROM user_privacy_zones z
+			WHERE z.user_id = $1 AND z.is_active = true
+		),
+		masked AS (
+			SELECT t.activity_id,
+				CASE
+					WHEN z.geom IS NULL THEN t.track_full
+					ELSE ST_LineMerge(ST_CollectionExtract(ST_Difference(t.track_full, z.geom), 2))
+				END AS geom
+			FROM activity_tracks t
+			JOIN activities a ON a.id = t.activity_id
+			CROSS JOIN zones z
+			WHERE a.user_id = $1
+			  AND t.track_full IS NOT NULL
 		)
-		WHERE activity_id IN (SELECT id FROM activities WHERE user_id = $1)`,
+		UPDATE activity_tracks t
+		SET track_public = CASE
+			WHEN m.geom IS NULL OR ST_IsEmpty(m.geom)
+				THEN ST_GeomFromText('LINESTRING EMPTY', 4326)
+			WHEN ST_GeometryType(m.geom) = 'ST_LineString'
+				THEN m.geom
+			ELSE COALESCE(
+				(SELECT (d).geom
+				 FROM ST_Dump(m.geom) d
+				 WHERE ST_GeometryType((d).geom) = 'ST_LineString'
+				 ORDER BY ST_Length((d).geom::geography) DESC
+				 LIMIT 1),
+				ST_GeomFromText('LINESTRING EMPTY', 4326)
+			)
+		END
+		FROM masked m
+		WHERE t.activity_id = m.activity_id`,
 		userID,
 	)
 	if err != nil {
 		return fmt.Errorf("recompute all track public: %w", err)
 	}
 
-	// Step 2: Refresh heatmap_lines with updated geometries
-	_, err = db.Pool.Exec(ctx, `
-		UPDATE heatmap_lines h SET geom = COALESCE(t.track_public, t.track_full)
+	// Step 2: Rebuild heatmap_lines (including geom_3857 and teleport splits)
+	// and heatmap_points for all tracked activities of this user so privacy
+	// changes apply consistently to MVT tiles and point heatmaps.
+	rows, err := db.Pool.Query(ctx, `
+		SELECT t.activity_id::text
 		FROM activity_tracks t
-		WHERE t.activity_id = h.activity_id
-		  AND h.user_id = $1`,
+		JOIN activities a ON a.id = t.activity_id
+		WHERE a.user_id = $1
+		  AND t.track_full IS NOT NULL`,
 		userID,
 	)
 	if err != nil {
-		return fmt.Errorf("refresh heatmap lines: %w", err)
+		return fmt.Errorf("list activities for heatmap privacy refresh: %w", err)
+	}
+	var actIDs []string
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			rows.Close()
+			return fmt.Errorf("scan activity id for heatmap privacy refresh: %w", scanErr)
+		}
+		actIDs = append(actIDs, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate activities for heatmap privacy refresh: %w", err)
+	}
+	for _, actID := range actIDs {
+		if err := db.RebuildHeatmapData(ctx, actID); err != nil {
+			return fmt.Errorf("refresh heatmap for activity %s: %w", actID, err)
+		}
 	}
 
 	return nil
