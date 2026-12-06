@@ -226,3 +226,54 @@ func TestSetSensorDeviceID_SameSerialDifferentFamiliesInOneActivity(t *testing.T
 		t.Fatalf("sensor rows = %d, want 2", n)
 	}
 }
+
+// TestHWDeviceInsertSerialSQL_ConflictStaysInFamily exercises the ON CONFLICT
+// branch directly (UpsertHWDevice normally finds the row in its lookup first;
+// the conflict path covers concurrent imports).
+func TestHWDeviceInsertSerialSQL_ConflictStaysInFamily(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := hwDeviceTestUser(t, db)
+
+	serial := int64(818181)
+	seen := time.Date(2024, 8, 1, 8, 0, 0, 0, time.UTC)
+	existing := upsertHWDeviceForTest(t, db, model.DeviceUpsert{
+		UserID: userID, Type: "recorder",
+		Manufacturer: "Garmin", ManufacturerID: 1,
+		ProductName: "Family Recorder", ProductID: 3000,
+		SerialNumber: &serial, SeenAt: seen,
+	})
+
+	insert := func(mfrID int, name string) string {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, hwDeviceInsertSerialSQL,
+			userID, "recorder", "Some Maker", mfrID, name, 1,
+			serial, nil, []string{}, "", seen.Add(time.Hour),
+		).Scan(&id); err != nil {
+			t.Fatalf("insert mfr=%d: %v", mfrID, err)
+		}
+		return id
+	}
+
+	// Same family, different manufacturer_id: the conflict resolves to the
+	// existing row and keeps its manufacturer fields.
+	if got := insert(14, "Family Recorder"); got != existing {
+		t.Fatalf("same-family conflict returned %s, want existing %s", got, existing)
+	}
+	var mfrID int
+	var mfr string
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT manufacturer_id, manufacturer FROM devices WHERE id = $1`, existing,
+	).Scan(&mfrID, &mfr); err != nil {
+		t.Fatalf("read existing: %v", err)
+	}
+	if mfrID != 1 || mfr != "Garmin" {
+		t.Fatalf("existing manufacturer changed to %d/%q", mfrID, mfr)
+	}
+
+	// Another family never hits the conflict: it inserts a new row.
+	if got := insert(32, "Other Recorder"); got == existing {
+		t.Fatalf("other-family insert merged into %s", existing)
+	}
+}
