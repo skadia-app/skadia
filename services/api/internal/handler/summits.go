@@ -16,6 +16,8 @@ import (
 type summitVisitResponse struct {
 	OsmType      *string  `json:"osm_type"`
 	OsmID        *int64   `json:"osm_id"`
+	Category     string   `json:"category"`
+	Subtype      *string  `json:"subtype"`
 	Name         string   `json:"name"`
 	ElevationM   *float64 `json:"elevation_m"`
 	VisitCount   int      `json:"visit_count"`
@@ -26,8 +28,9 @@ type summitVisitResponse struct {
 	CountryCodes []string `json:"country_codes"`
 }
 
-// GetSummitCollection returns all summits visited by the authenticated user,
-// grouped by OSM identity (osm_type, osm_id) with visit statistics.
+// GetSummitCollection returns all summits and passes (including saddles)
+// visited by the authenticated user, grouped by OSM identity (osm_type,
+// osm_id) with visit statistics and their category.
 // Optional query parameters: country (comma-separated ISO codes), min_elevation, max_elevation, year.
 func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -81,6 +84,8 @@ func (h *Handler) GetSummitCollection(w http.ResponseWriter, r *http.Request) {
 		resp = append(resp, summitVisitResponse{
 			OsmType:      s.OsmType,
 			OsmID:        s.OsmID,
+			Category:     s.Category,
+			Subtype:      s.Subtype,
 			Name:         s.Name,
 			ElevationM:   s.ElevationM,
 			VisitCount:   s.VisitCount,
