@@ -117,12 +117,67 @@ func TestExecuteCreateRoutingProfileVariantCreatesNewUserProfile(t *testing.T) {
 		t.Fatalf("unexpected result: %#v", got)
 	}
 
+	var sportTypes []string
+	var predicatesRaw []byte
 	var config map[string]any
-	if err := pool.QueryRow(context.Background(), `SELECT config FROM routing_profiles WHERE user_id = $1 AND name = 'MTB S2 Test'`, userID).Scan(&config); err != nil {
-		t.Fatalf("select profile config: %v", err)
+	if err := pool.QueryRow(context.Background(), `SELECT sport_types, predicates, config FROM routing_profiles WHERE user_id = $1 AND name = 'MTB S2 Test'`, userID).Scan(&sportTypes, &predicatesRaw, &config); err != nil {
+		t.Fatalf("select profile: %v", err)
+	}
+	if len(sportTypes) != 1 || sportTypes[0] != "cycling" {
+		t.Fatalf("sport_types = %#v, want [cycling]", sportTypes)
+	}
+	var predicates []sport.Predicate
+	if err := json.Unmarshal(predicatesRaw, &predicates); err != nil {
+		t.Fatalf("unmarshal predicates: %v", err)
+	}
+	if len(predicates) != 1 || predicates[0].Sport != "cycling" || predicates[0].SubType == nil || *predicates[0].SubType != "mountain" {
+		t.Fatalf("predicates = %#v, want cycling/mountain", predicates)
 	}
 	if config["profile"] != "mtb" || config["max_mtb_scale"].(float64) != 2 {
 		t.Fatalf("config = %#v", config)
+	}
+}
+
+func TestRoutingProfileVariantBaseFromProfileDefaultsWithoutDBProfile(t *testing.T) {
+	cases := []struct {
+		baseProfile string
+		wantSport   string
+		wantSubType string
+	}{
+		{baseProfile: "mtb", wantSport: "cycling", wantSubType: "mountain"},
+		{baseProfile: "gravel", wantSport: "cycling", wantSubType: "gravel_cycling"},
+		{baseProfile: "road", wantSport: "cycling"},
+		{baseProfile: "trekking", wantSport: "cycling"},
+		{baseProfile: "hiking", wantSport: "hiking"},
+		{baseProfile: "unknown", wantSport: "generic"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.baseProfile, func(t *testing.T) {
+			got, err := routingProfileVariantBaseFromProfile(context.Background(), nil, "", tc.baseProfile)
+			if err != nil {
+				t.Fatalf("routingProfileVariantBaseFromProfile: %v", err)
+			}
+			if got.BaseProfile != tc.baseProfile {
+				t.Fatalf("BaseProfile = %q, want %q", got.BaseProfile, tc.baseProfile)
+			}
+			if got.Config["profile"] != tc.baseProfile {
+				t.Fatalf("Config[profile] = %#v, want %q", got.Config["profile"], tc.baseProfile)
+			}
+			if len(got.Predicates) != 1 {
+				t.Fatalf("Predicates = %#v, want 1 predicate", got.Predicates)
+			}
+			if got.Predicates[0].Sport != tc.wantSport {
+				t.Fatalf("Predicates[0].Sport = %q, want %q", got.Predicates[0].Sport, tc.wantSport)
+			}
+			gotSub := ""
+			if got.Predicates[0].SubType != nil {
+				gotSub = *got.Predicates[0].SubType
+			}
+			if gotSub != tc.wantSubType {
+				t.Fatalf("Predicates[0].SubType = %q, want %q", gotSub, tc.wantSubType)
+			}
+		})
 	}
 }
 
