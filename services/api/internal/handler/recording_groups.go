@@ -139,7 +139,15 @@ func (h *Handler) DissolveRecordingGroup(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := h.DB.DissolveRecordingGroup(r.Context(), groupID); err != nil {
+	if err := h.DB.DissolveRecordingGroup(r.Context(), userID, groupID); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrFusionOperationInProgress) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is in progress for this user", r.URL.Path)
+			return
+		}
 		slog.Error("dissolve recording group", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to dissolve recording group", r.URL.Path)
 		return
@@ -171,7 +179,19 @@ func (h *Handler) SetRecordingGroupPrimary(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := h.DB.SetRecordingGroupPrimary(r.Context(), groupID, body.ActivityID); err != nil {
+	if err := h.DB.SetRecordingGroupPrimary(r.Context(), userID, groupID, body.ActivityID); err != nil {
+		if errors.Is(err, database.ErrNotFound) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "recording group not found", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrNotGroupMember) {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "activity is not a member of this recording group", r.URL.Path)
+			return
+		}
+		if errors.Is(err, database.ErrFusionOperationInProgress) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "another fusion operation is in progress for this user", r.URL.Path)
+			return
+		}
 		slog.Error("set recording group primary", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to set primary activity", r.URL.Path)
 		return
@@ -348,6 +368,15 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Snapshot is_group_secondary before the insert; the deferred membership
+	// trigger settles the flags at commit, so the refresh compares after commit.
+	flagsBefore, err := database.SnapshotRecordingGroupFlags(r.Context(), tx, userID, []string{groupID}, []string{body.ActivityID})
+	if err != nil {
+		slog.Error("add group member: snapshot group flags", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
+		return
+	}
+
 	if _, err := tx.Exec(r.Context(), "SAVEPOINT sp_add_member"); err != nil {
 		slog.Error("add group member: savepoint", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to add group member", r.URL.Path)
@@ -394,6 +423,8 @@ func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to commit transaction", r.URL.Path)
 		return
 	}
+
+	h.DB.ScheduleRecordingGroupFlagRefresh(flagsBefore, "source", "add group member", "group_id", groupID, "activity_id", body.ActivityID)
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
