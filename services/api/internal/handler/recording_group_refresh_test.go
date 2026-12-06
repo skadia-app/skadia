@@ -273,11 +273,72 @@ func TestFusionMerge_GroupMode_RefreshesDemotedPrimaryGear(t *testing.T) {
 	}
 }
 
+// insertGroupRefreshCandidate stores an undismissed fusion candidate pair.
+func insertGroupRefreshCandidate(t *testing.T, pool *pgxpool.Pool, userID, a, b string) {
+	t.Helper()
+	if b < a {
+		a, b = b, a
+	}
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b)
+		VALUES ($1, $2, $3, 99, 1, 1)`, userID, a, b,
+	); err != nil {
+		t.Fatalf("insert fusion candidate: %v", err)
+	}
+}
+
 // removeHeatmapRows simulates a secondary whose rows an earlier rebuild removed.
 func removeHeatmapRows(t *testing.T, db *database.DB, activityID string) {
 	t.Helper()
 	if err := db.DeleteHeatmapData(context.Background(), activityID); err != nil {
 		t.Fatalf("delete heatmap rows: %v", err)
+	}
+}
+
+func TestDissolveRecordingGroup_NotRecreatedByCliqueIntegration(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+	userID := insertTestUser(t, pool)
+	h := &Handler{DB: db}
+
+	gearA := insertGroupRefreshGear(t, pool, userID)
+	gearB := insertGroupRefreshGear(t, pool, userID)
+	actA := insertGroupRefreshGPSActivity(t, db, userID, gearA, 20000)
+	actB := insertGroupRefreshGPSActivity(t, db, userID, gearB, 19000)
+	insertGroupRefreshCandidate(t, pool, userID, actA, actB)
+
+	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+		t.Fatalf("first runCliqueIntegration: %v", err)
+	}
+	groups, err := db.GetRecordingGroupsForActivities(ctx, []string{actA})
+	if err != nil || groups[actA] == nil {
+		t.Fatalf("clique integration did not group the pair: %v", err)
+	}
+	groupID := groups[actA].ID
+
+	if err := db.DissolveRecordingGroup(ctx, userID, groupID); err != nil {
+		t.Fatalf("DissolveRecordingGroup: %v", err)
+	}
+	if err := h.runCliqueIntegration(ctx, userID, 75); err != nil {
+		t.Fatalf("second runCliqueIntegration: %v", err)
+	}
+	groups, err = db.GetRecordingGroupsForActivities(ctx, []string{actA, actB})
+	if err != nil {
+		t.Fatalf("GetRecordingGroupsForActivities: %v", err)
+	}
+	if len(groups) != 0 {
+		t.Fatalf("dissolved group was recreated by clique integration")
+	}
+
+	// An explicit re-group still works after the pair was dismissed.
+	actX := insertMinimalActivity(t, db, userID)
+	group, err := db.CreateRecordingGroup(ctx, userID, []string{actB, actX}, actX, "")
+	if err != nil {
+		t.Fatalf("CreateRecordingGroup: %v", err)
+	}
+	if code := doAddGroupMember(t, h, userID, group.ID, actA); code != http.StatusOK {
+		t.Fatalf("AddGroupMember after dissolve: expected 200, got %d", code)
 	}
 }
 

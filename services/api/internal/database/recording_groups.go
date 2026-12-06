@@ -590,6 +590,10 @@ func recordingGroupSecondaryFlags(ctx context.Context, q Querier, groupID string
 // Must be done in a transaction: CASCADE delete removes members before the
 // trigger can find their IDs to reset the flag.
 //
+// Fusion candidate pairs between two members of the group are dismissed in the
+// same transaction. Otherwise the next fusion queue compute would rebuild the
+// group from those pairs; an explicit AddGroupMember still works.
+//
 // Former secondaries count toward gear usage again, so the stored gear totals
 // of their gear are recomputed in the same transaction. Gear usage rules and
 // missing heatmap rows are refreshed after commit in the background.
@@ -644,7 +648,21 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return err
 	}
 
-	// Step 2: Delete the group (CASCADE removes members, trigger won't find IDs anymore).
+	// Step 2: Dismiss candidate pairs whose two activities were both members,
+	// so clique integration does not recreate the group.
+	if _, err := tx.Exec(ctx, `
+		UPDATE fusion_candidates fc
+		   SET dismissed_at = NOW()
+		 WHERE fc.user_id = $2
+		   AND fc.dismissed_at IS NULL
+		   AND fc.activity_id_a IN (SELECT activity_id FROM recording_group_members WHERE group_id = $1)
+		   AND fc.activity_id_b IN (SELECT activity_id FROM recording_group_members WHERE group_id = $1)`,
+		groupID, userID,
+	); err != nil {
+		return fmt.Errorf("dismiss recording group fusion candidates: %w", err)
+	}
+
+	// Step 3: Delete the group (CASCADE removes members, trigger won't find IDs anymore).
 	tag, err := tx.Exec(ctx,
 		`DELETE FROM recording_groups WHERE id = $1 AND user_id = $2`,
 		groupID, userID,
@@ -656,7 +674,7 @@ func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string
 		return ErrNotFound
 	}
 
-	// Step 3: Recompute stored gear totals with the cleared flags.
+	// Step 4: Recompute stored gear totals with the cleared flags.
 	if err := db.refreshRecordingGroupGearOn(ctx, tx, targets); err != nil {
 		return err
 	}
