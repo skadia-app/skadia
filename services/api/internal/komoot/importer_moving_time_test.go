@@ -1,10 +1,16 @@
 package komoot
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/muktihari/fit/encoder"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
 )
@@ -53,6 +59,71 @@ func TestPlatformSportMappingRecomputesGPXMovingTime(t *testing.T) {
 	}
 	if data.SportType != "unknown" {
 		t.Fatalf("parsed SportType = %q, want unknown", data.SportType)
+	}
+
+	applyKomootSportMapping(data, mapping)
+
+	if data.SportType != "cycling" {
+		t.Fatalf("SportType = %q, want cycling", data.SportType)
+	}
+	if data.MovingTimeS != 600 {
+		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
+	}
+}
+
+// buildKomootMovingTimeTestFIT returns a synthetic untyped (generic) FIT file
+// without positions, a speed record every 10 s: 600 s at 3 m/s, then 600 s
+// at 0.3 m/s. The device timer runs for all 1200 s.
+func buildKomootMovingTimeTestFIT(t *testing.T) []byte {
+	t.Helper()
+	start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type = typedef.FileActivity
+	fileID.Manufacturer = typedef.ManufacturerDevelopment
+	fileID.TimeCreated = start
+	messages := []proto.Message{fileID.ToMesg(nil)}
+	for off := time.Duration(0); off <= 20*time.Minute; off += 10 * time.Second {
+		rec := mesgdef.NewRecord(nil)
+		rec.Timestamp = start.Add(off)
+		rec.Speed = 3000 // 3 m/s
+		if off > 10*time.Minute {
+			rec.Speed = 300 // 0.3 m/s
+		}
+		messages = append(messages, rec.ToMesg(nil))
+	}
+	sess := mesgdef.NewSession(nil)
+	sess.StartTime = start
+	sess.Timestamp = start.Add(20 * time.Minute)
+	sess.Sport = typedef.SportGeneric
+	sess.TotalElapsedTime = 1_200_000
+	sess.TotalTimerTime = 1_200_000
+	messages = append(messages, sess.ToMesg(nil))
+
+	buf := new(bytes.Buffer)
+	if err := encoder.New(buf).Encode(&proto.FIT{Messages: messages}); err != nil {
+		t.Fatalf("encode synthetic FIT: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// A platform FIT download without a sport is refined with the placeholder
+// sport's threshold at parse time. Once the platform sport is applied, moving
+// time follows that sport, still bounded by the device timer.
+func TestPlatformSportMappingRecomputesFITMovingTime(t *testing.T) {
+	data, mapping, mapped := activityDataFromKomootTourWithRecorder(Tour{
+		ID:    8,
+		Type:  "tour_recorded",
+		Sport: "touringbicycle",
+	}, buildKomootMovingTimeTestFIT(t), "fit", "user-1", func(importmetrics.Source) {})
+	if !mapped {
+		t.Fatal("platform sport not mapped")
+	}
+	if data.FileFormat != "fit" {
+		t.Fatalf("FileFormat = %q, want fit", data.FileFormat)
+	}
+	if data.MovingTimeS != 1200 {
+		t.Fatalf("parsed MovingTimeS = %d, want 1200", data.MovingTimeS)
 	}
 
 	applyKomootSportMapping(data, mapping)

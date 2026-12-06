@@ -85,14 +85,16 @@ func TestMergeSessionTotals_TwoSessions(t *testing.T) {
 		s1.ToMesg(nil),
 	}
 
-	// ad starts with sessions[0] values (as buildActivityData would set them)
+	// ad starts with sessions[0] values (as buildActivityData would set them,
+	// including the session timer as the device moving time)
 	ad := &model.ActivityData{
-		DistanceM:      5000.0,
-		ElapsedTimeS:   1800,
-		MovingTimeS:    1600,
-		ElevationGainM: 200.0,
-		ElevationLossM: 150.0,
-		MaxHeartRate:   170,
+		DistanceM:         5000.0,
+		ElapsedTimeS:      1800,
+		MovingTimeS:       1600,
+		DeviceMovingTimeS: 1600,
+		ElevationGainM:    200.0,
+		ElevationLossM:    150.0,
+		MaxHeartRate:      170,
 	}
 
 	mergeSessionTotals(ad, msgs)

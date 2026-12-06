@@ -569,6 +569,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	}
 	if session.TotalTimerTime != 0xFFFFFFFF {
 		data.MovingTimeS = int(session.TotalTimerTime / 1000)
+		data.DeviceMovingTimeS = data.MovingTimeS
 	}
 
 	// Distance (uint32, Scale: 100 → meters)
@@ -1526,18 +1527,11 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	// Our stream-based calculation may produce a lower value when the device
 	// did not pause but the athlete was actually stopped (e.g. red lights,
 	// waiting at a summit). We take the minimum of both to stay conservative.
-	if activityutil.HasSpeedData(data.Streams) || activityutil.HasGPSData(data.Streams) {
-		streamMoving := activityutil.CalcMovingTimeForTuple(data.Streams, data.SportType, data.SubType)
-		if streamMoving > 0 {
-			data.MovingTimeS = activityutil.MinMovingTime(data.MovingTimeS, streamMoving)
-		}
-	}
-
-	// Moving time cannot exceed elapsed time. The timer raise and the bounded
-	// recording-time cap above already ensure it; this guards the invariant.
-	if data.ElapsedTimeS > 0 && data.MovingTimeS > data.ElapsedTimeS {
-		data.MovingTimeS = data.ElapsedTimeS
-	}
+	// Moving time cannot exceed elapsed time; the timer raise and the bounded
+	// recording-time cap above already ensure it, the helper guards it.
+	// Importers and the reprocess that replace the parsed sport recompute
+	// this with the final tuple (activityutil.RecomputeMovingTimeForSport).
+	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
 
 	// Start position from Session (fallback if no trackpoints)
 	if session.StartPositionLat != basetype.Sint32Invalid &&
@@ -2080,7 +2074,7 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 			timerS = int(s.TotalTimerTime / 1000)
 		}
 		ad.ElapsedTimeS += max(elapsedS, timerS)
-		ad.MovingTimeS += timerS
+		ad.DeviceMovingTimeS += timerS
 		if s.TotalAscent != 0xFFFF {
 			ad.ElevationGainM += float64(s.TotalAscent)
 		}
@@ -2147,9 +2141,10 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 	}
 	ad.EndedAt = extendWindowEnd(ad, ad.EndedAt, timerStoppedAt(ad.Events))
 
-	if ad.ElapsedTimeS > 0 && ad.MovingTimeS > ad.ElapsedTimeS {
-		ad.MovingTimeS = ad.ElapsedTimeS
-	}
+	// The summed device timer is the bound for the merged activity; the
+	// stream refinement covers the records of all sessions, as in
+	// buildActivityData for a single session.
+	ad.MovingTimeS = activityutil.DeviceBoundedMovingTime(ad.Streams, ad.SportType, ad.SubType, ad.DeviceMovingTimeS, ad.ElapsedTimeS)
 
 	// Recalculate avg speed from merged totals (more accurate than any single session)
 	if ad.MovingTimeS > 0 && ad.DistanceM > 0 {
@@ -2158,9 +2153,7 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 
 	// Note: AvgHeartRate, AvgPower, AvgCadence, AvgTemperature are left from
 	// sessions[0]. Computing accurate weighted averages requires timer-time weights
-	// which adds complexity for marginal gain. The stream-based moving time
-	// recalculation in buildActivityData already handles MovingTimeS correctly
-	// since it operates on ALL records from the merged file.
+	// which adds complexity for marginal gain.
 }
 
 // extractTimeInZoneEntries converts a single FIT TimeInZone message into HR and power zone entries.

@@ -124,3 +124,97 @@ func TestCalcMovingTimeForTupleUnknownSportExcludesStandstill(t *testing.T) {
 		t.Fatalf("unknown moving time = %d, want 10", got)
 	}
 }
+
+// deviceTimerTrack returns synthetic speed samples every 10 s: movingSecs at
+// 3 m/s, then slowSecs at 0.3 m/s (above the unknown and generic threshold,
+// below the running and cycling threshold).
+func deviceTimerTrack(movingSecs, slowSecs int) []model.StreamPoint {
+	var pts []model.StreamPoint
+	for off := 0; off <= movingSecs+slowSecs; off += 10 {
+		v := 3.0
+		if off > movingSecs {
+			v = 0.3
+		}
+		pts = append(pts, model.StreamPoint{Time: time.Unix(int64(off), 0), SpeedMS: &v})
+	}
+	return pts
+}
+
+// The device timer is authoritative: stream moving time for the tuple only
+// refines it downwards, a stream without a usable result keeps the timer, and
+// the result never exceeds elapsed time.
+func TestDeviceBoundedMovingTime(t *testing.T) {
+	track := deviceTimerTrack(600, 600)
+	hrOnly := []model.StreamPoint{{Time: time.Unix(0, 0)}, {Time: time.Unix(10, 0)}}
+	still := 0.0
+	standing := []model.StreamPoint{
+		{Time: time.Unix(0, 0), SpeedMS: &still},
+		{Time: time.Unix(10, 0), SpeedMS: &still},
+	}
+
+	tests := []struct {
+		name           string
+		streams        []model.StreamPoint
+		sport          string
+		timer, elapsed int
+		want           int
+	}{
+		{"stream refines the timer for the tuple", track, "running", 1200, 1200, 600},
+		{"placeholder sport counts the slow stretch", track, "unknown", 1200, 1200, 1200},
+		{"timer bounds the stream moving time", track, "unknown", 900, 1200, 900},
+		{"no speed or positions keeps the timer", hrOnly, "running", 1000, 1200, 1000},
+		{"no stream movement keeps the timer", standing, "running", 1000, 1200, 1000},
+		{"timer above elapsed is capped", hrOnly, "running", 3600, 1800, 1800},
+		{"unknown elapsed leaves the timer", hrOnly, "running", 3600, 0, 3600},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := DeviceBoundedMovingTime(tc.streams, tc.sport, "", tc.timer, tc.elapsed); got != tc.want {
+				t.Fatalf("DeviceBoundedMovingTime = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// RecomputeMovingTimeForSport applies each format's moving-time rule with the
+// sport tuple the activity is stored with.
+func TestRecomputeMovingTimeForSport(t *testing.T) {
+	for _, format := range []string{"fit", "tcx"} {
+		t.Run(format, func(t *testing.T) {
+			data := &model.ActivityData{
+				FileFormat: format, ElapsedTimeS: 1200, MovingTimeS: 1200,
+				DeviceMovingTimeS: 1200, Streams: deviceTimerTrack(600, 600),
+			}
+			RecomputeMovingTimeForSport(data, "running", "")
+			if data.MovingTimeS != 600 {
+				t.Fatalf("running MovingTimeS = %d, want 600", data.MovingTimeS)
+			}
+			RecomputeMovingTimeForSport(data, "unknown", "")
+			if data.MovingTimeS != 1200 {
+				t.Fatalf("unknown MovingTimeS = %d, want 1200", data.MovingTimeS)
+			}
+		})
+	}
+
+	t.Run("device format without a timer keeps the parsed value", func(t *testing.T) {
+		data := &model.ActivityData{
+			FileFormat: "fit", ElapsedTimeS: 1200, MovingTimeS: 700,
+			Streams: deviceTimerTrack(600, 600),
+		}
+		RecomputeMovingTimeForSport(data, "running", "")
+		if data.MovingTimeS != 700 {
+			t.Fatalf("MovingTimeS = %d, want 700", data.MovingTimeS)
+		}
+	})
+
+	t.Run("gpx", func(t *testing.T) {
+		data := &model.ActivityData{
+			FileFormat: "gpx", ElapsedTimeS: 1200, MovingTimeS: 1200,
+			Streams: jitterTrack(600, 600),
+		}
+		RecomputeMovingTimeForSport(data, "running", "")
+		if data.MovingTimeS < 590 || data.MovingTimeS > 610 {
+			t.Fatalf("MovingTimeS = %d, want about 600", data.MovingTimeS)
+		}
+	})
+}

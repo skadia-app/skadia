@@ -10,6 +10,7 @@ import (
 	"github.com/muktihari/fit/profile/typedef"
 	"github.com/muktihari/fit/proto"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -606,5 +607,95 @@ func TestParseFIT_StreamRefinedMovingTimeWithinElapsed(t *testing.T) {
 	}
 	if moving != 1200 {
 		t.Errorf("MovingTimeS = %d, want 1200", moving)
+	}
+}
+
+// encodeFinalSportTestFIT builds a FIT file of the given sport with speed
+// records every 10 s: 600 s at 3 m/s, then 600 s at 0.3 m/s. The device
+// timer runs for all 1200 s. sessions splits it into that many same-sport
+// sessions of equal length.
+func encodeFinalSportTestFIT(t *testing.T, sport typedef.Sport, sessions int) []byte {
+	t.Helper()
+	var records []proto.Message
+	for off := time.Duration(0); off <= 20*time.Minute; off += 10 * time.Second {
+		rec := mesgdef.NewRecord(nil)
+		rec.Timestamp = windowTestStart.Add(off)
+		rec.HeartRate = 120
+		rec.Speed = 3000 // 3 m/s
+		if off > 10*time.Minute {
+			rec.Speed = 300 // 0.3 m/s
+		}
+		records = append(records, rec.ToMesg(nil))
+	}
+	part := 20 * time.Minute / time.Duration(sessions)
+	var sessionMsgs []proto.Message
+	for i := range sessions {
+		from := time.Duration(i) * part
+		sessionMsgs = append(sessionMsgs, windowTestSessionMesg(sport, from, from+part, part, part))
+	}
+	return encodeWindowTestMessages(t, records, sessionMsgs)
+}
+
+// An untyped FIT file is parsed with the placeholder sport's threshold, which
+// counts the 0.3 m/s stretch. When an importer or a reprocess applies the
+// final sport (running), moving time follows that sport's threshold, still
+// bounded by the device timer.
+func TestParseFIT_UntypedMovingTimeFollowsFinalSport(t *testing.T) {
+	data, err := ParseFIT(bytes.NewReader(encodeFinalSportTestFIT(t, typedef.SportGeneric, 1)), "untyped.fit")
+	if err != nil {
+		t.Fatalf("ParseFIT: %v", err)
+	}
+	if data.SportType != "generic" && data.SportType != "unknown" {
+		t.Fatalf("SportType = %q, want a placeholder sport", data.SportType)
+	}
+	if data.ElapsedTimeS != 1200 || data.MovingTimeS != 1200 {
+		t.Fatalf("parsed elapsed/moving = %d/%d, want 1200/1200", data.ElapsedTimeS, data.MovingTimeS)
+	}
+
+	activityutil.RecomputeMovingTimeForSport(data, "running", "")
+	if data.MovingTimeS != 600 {
+		t.Fatalf("running MovingTimeS = %d, want 600", data.MovingTimeS)
+	}
+
+	// Recomputing with the parsed tuple restores the import result.
+	activityutil.RecomputeMovingTimeForSport(data, "generic", "")
+	if data.MovingTimeS != 1200 {
+		t.Fatalf("generic MovingTimeS = %d, want 1200", data.MovingTimeS)
+	}
+}
+
+// A merged same-sport file applies the same rule to the summed device timer:
+// the stream refinement covers all sessions, so recomputing with the parsed
+// tuple reproduces the import result and the final sport refines it.
+func TestParseMultiSessionFIT_SameSportMovingTimeFollowsFinalSport(t *testing.T) {
+	data := parseMergedWindowTestFIT(t, encodeFinalSportTestFIT(t, typedef.SportGeneric, 2))
+	if data.ElapsedTimeS != 1200 || data.MovingTimeS != 1200 {
+		t.Fatalf("parsed elapsed/moving = %d/%d, want 1200/1200", data.ElapsedTimeS, data.MovingTimeS)
+	}
+	parsedSport := data.SportType
+
+	activityutil.RecomputeMovingTimeForSport(data, "running", "")
+	if data.MovingTimeS != 600 {
+		t.Fatalf("running MovingTimeS = %d, want 600", data.MovingTimeS)
+	}
+	activityutil.RecomputeMovingTimeForSport(data, parsedSport, "")
+	if data.MovingTimeS != 1200 {
+		t.Fatalf("%s MovingTimeS = %d, want 1200", parsedSport, data.MovingTimeS)
+	}
+}
+
+// The stream refinement of a merged same-sport file bounds the summed timer of
+// all sessions, not only the first session's timer: the 0.3 m/s stretch in
+// the second session is below the running threshold.
+func TestParseMultiSessionFIT_SameSportStreamRefinesSummedTimer(t *testing.T) {
+	data := parseMergedWindowTestFIT(t, encodeFinalSportTestFIT(t, typedef.SportRunning, 2))
+	if data.SportType != "running" {
+		t.Fatalf("SportType = %q, want running", data.SportType)
+	}
+	if data.ElapsedTimeS != 1200 {
+		t.Fatalf("ElapsedTimeS = %d, want 1200", data.ElapsedTimeS)
+	}
+	if data.MovingTimeS != 600 {
+		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
 	}
 }

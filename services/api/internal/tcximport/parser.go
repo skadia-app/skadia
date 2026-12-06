@@ -359,18 +359,13 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	// TCX laps provide TotalTimeSeconds which already excludes pauses recorded
 	// by the device. Use stream-based calculation when speed or GPS data is
 	// available to additionally filter stop-and-go situations the device did
-	// not pause for. Take the minimum to stay conservative.
-	deviceMoving := int(totalTime)
-	if activityutil.HasSpeedData(streams) || activityutil.HasGPSData(streams) {
-		streamMoving := activityutil.CalcMovingTimeForTuple(streams, sport, subType)
-		if streamMoving > 0 {
-			data.MovingTimeS = activityutil.MinMovingTime(deviceMoving, streamMoving)
-		} else {
-			data.MovingTimeS = deviceMoving
-		}
-	} else {
-		data.MovingTimeS = deviceMoving
-	}
+	// not pause for. Take the minimum to stay conservative. The lap time can
+	// exceed the recording-time capped elapsed time, so moving time is capped
+	// at elapsed time. Importers and the reprocess that replace the parsed
+	// sport recompute this with the final tuple
+	// (activityutil.RecomputeMovingTimeForSport).
+	data.DeviceMovingTimeS = int(totalTime)
+	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(streams, sport, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
 
 	// Distance / Elevation
 	data.DistanceM = totalDistance

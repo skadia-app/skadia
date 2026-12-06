@@ -371,12 +371,11 @@ func applyKomootSportMapping(data *model.ActivityData, mapping SportMapping) {
 		data.IsVirtual = true
 	}
 
-	// GPX moving time is derived from the streams with the parsed sport's
-	// threshold. The platform GPX carries no activity type, so the parser used
-	// the unknown sport; recompute with the final tuple.
-	if data.FileFormat == "gpx" && len(data.Streams) >= 2 {
-		data.MovingTimeS = activityutil.StreamMovingTime(data.Streams, data.SportType, data.SubType, data.ElapsedTimeS)
-	}
+	// Moving time is derived from the streams with the parsed sport's
+	// threshold (for FIT bounded by the device timer). A platform file
+	// without an activity type was parsed with a placeholder sport;
+	// recompute with the final tuple.
+	activityutil.RecomputeMovingTimeForSport(data, data.SportType, data.SubType)
 }
 
 type komootSportConflictSnapshot struct {
