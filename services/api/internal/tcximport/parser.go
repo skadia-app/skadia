@@ -228,6 +228,9 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 		}
 		if lap.MaximumSpeed != nil {
 			l.MaxSpeedMS = *lap.MaximumSpeed
+			if *lap.MaximumSpeed > maxSpeed {
+				maxSpeed = *lap.MaximumSpeed
+			}
 		}
 		if lap.Extensions != nil && lap.Extensions.LX != nil {
 			lx := lap.Extensions.LX
@@ -253,40 +256,28 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 
 		for _, track := range lap.Track {
 			for _, pt := range track.Points {
-				t, err := time.Parse(time.RFC3339, pt.Time)
+				t, err := time.Parse(time.RFC3339Nano, pt.Time)
 				if err != nil {
 					continue
 				}
 
 				sp := model.StreamPoint{Time: t}
 
-				if pt.Position != nil {
+				if pt.Position != nil && activityutil.IsValidGPSCoord(pt.Position.Lat, pt.Position.Lon) {
 					lat := pt.Position.Lat
 					lng := pt.Position.Lon
 					sp.Lat = &lat
 					sp.Lng = &lng
-					trackPoints = append(trackPoints, model.TrackPoint{Lat: lat, Lng: lng})
 				}
 
 				if pt.Altitude != nil {
 					alt := *pt.Altitude
 					sp.AltitudeM = &alt
-					// Only collect elevation+distance for filter when distance is present
-					if pt.Distance != nil {
-						allElevations = append(allElevations, alt)
-						allDistances = append(allDistances, *pt.Distance)
-					}
-					// min/max independent of distance availability
-					if alt < minEle {
-						minEle = alt
-					}
-					if alt > maxEle {
-						maxEle = alt
-					}
 				}
 
 				if pt.Distance != nil {
-					sp.DistanceM = pt.Distance
+					dist := *pt.Distance
+					sp.DistanceM = &dist
 				}
 
 				if pt.HR != nil {
@@ -305,13 +296,43 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 				}
 
 				if pt.Extension.TPX.Speed != nil {
-					sp.SpeedMS = pt.Extension.TPX.Speed
-					if *pt.Extension.TPX.Speed > maxSpeed {
-						maxSpeed = *pt.Extension.TPX.Speed
-					}
+					spd := *pt.Extension.TPX.Speed
+					sp.SpeedMS = &spd
 				}
 
 				streams = append(streams, sp)
+			}
+		}
+	}
+
+	// Consolidate duplicate timestamps (preserving distinct sub-second points)
+	// before computing device maxSpeed, track geometry, and summary stats.
+	// Capture device-reported TPX maxSpeed BEFORE FillMissingDistanceAndSpeed
+	// so TCX files without TPX speed do not derive inflated maxSpeed from
+	// raw unsmoothed distance deltas (especially on sub-second intervals).
+	streams = activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictLastNonNil).Points
+	for i := range streams {
+		if streams[i].SpeedMS != nil && *streams[i].SpeedMS > maxSpeed {
+			maxSpeed = *streams[i].SpeedMS
+		}
+	}
+	streams = activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(streams))
+	for i := range streams {
+		sp := &streams[i]
+		if sp.Lat != nil && sp.Lng != nil {
+			trackPoints = append(trackPoints, model.TrackPoint{Lat: *sp.Lat, Lng: *sp.Lng})
+		}
+		if sp.AltitudeM != nil {
+			alt := *sp.AltitudeM
+			if sp.DistanceM != nil {
+				allElevations = append(allElevations, alt)
+				allDistances = append(allDistances, *sp.DistanceM)
+			}
+			if alt < minEle {
+				minEle = alt
+			}
+			if alt > maxEle {
+				maxEle = alt
 			}
 		}
 	}
@@ -385,7 +406,6 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	}
 	data.MaxHeartRate = maxHR
 
-	streams = activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(streams))
 	data.Streams = streams
 	data.TrackPoints = trackPoints
 	data.HasGPS = len(trackPoints) >= 2
