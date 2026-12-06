@@ -91,6 +91,18 @@ func CalcMovingTimeForTuple(streams []model.StreamPoint, sportType, subType stri
 	return int(math.Round(movingSeconds))
 }
 
+// StreamMovingTime returns the stream-derived moving time for the given sport
+// tuple, or fallback when no interval of the streams counts as moving (for
+// example a track without positions and speed). Callers must pass the sport
+// tuple the activity is stored with: importers that replace the parsed sport
+// afterwards have to call this again with the final tuple.
+func StreamMovingTime(streams []model.StreamPoint, sportType, subType string, fallback int) int {
+	if moving := CalcMovingTimeForTuple(streams, sportType, subType); moving > 0 {
+		return moving
+	}
+	return fallback
+}
+
 // speedForInterval returns the speed in m/s for the interval between prev and
 // curr. It prefers the recorded SpeedMS of the current point (device-measured,
 // e.g. from a speed sensor or Doppler GPS). If that is unavailable but both
