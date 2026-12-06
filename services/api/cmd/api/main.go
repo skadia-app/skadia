@@ -452,6 +452,22 @@ func main() {
 	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
 		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
 	}
+	// The tile server connects as skadia_tiles, which the migrations create
+	// without a password. It starts only after the API is healthy, so the
+	// password from TILES_DATABASE_URL is in place before its first login.
+	// Tiles are optional: a failure is logged and the API keeps starting.
+	if cfg.TilesDatabaseURL == "" {
+		slog.Info("TILES_DATABASE_URL not set; the API does not manage the tile server role password")
+	} else if applied, err := db.EnsureTilesRolePassword(ctx, cfg.TilesDatabaseURL); err != nil {
+		slog.Error("failed to set the tile server role password; the tile server cannot log in", "role", database.TilesRoleName, "error", err)
+	} else if !applied {
+		slog.Warn("TILES_DATABASE_URL does not name the tile server role with a password; no role password was changed", "role", database.TilesRoleName)
+	} else if database.TilesPasswordMatchesOwner(cfg.DatabaseURL, cfg.TilesDatabaseURL) {
+		// docker-compose.yml falls back to POSTGRES_PASSWORD until
+		// TILES_DB_PASSWORD is set, which hands the owner password to the
+		// tile server container.
+		slog.Warn("the tile server role uses the database owner password; run scripts/setup.sh or set TILES_DB_PASSWORD to give it its own password", "role", database.TilesRoleName)
+	}
 	courseEligibilityProjectionReady := &atomic.Bool{}
 	if cfg.ReadonlyDatabaseURL != "" {
 		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
