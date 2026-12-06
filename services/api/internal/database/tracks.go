@@ -161,27 +161,27 @@ func ensureActivityTrackOn(ctx context.Context, q Querier, activityID string) er
 
 // RebuildHeatmapData deletes and re-inserts both heatmap_lines and heatmap_points
 // for a single activity after its track geometry has changed (e.g. following a
-// GPS merge). Uses a transaction with a shared temp table so the expensive track
-// decomposition (ST_DumpPoints + ST_Distance) runs only once.
+// GPS merge). Runs eligibility check, delete, and insert inside one transaction
+// holding a parent-row FOR NO KEY UPDATE lock on activities so concurrent
+// rebuilds cannot duplicate rows, concurrent flag updates cannot race with the
+// rebuild, and concurrent activity deletion cannot AB-BA deadlock or hit a
+// foreign-key violation. Returns nil when the activity no longer exists.
 func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
-	var excludeHeatmap, isGroupSecondary bool
-	_ = db.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap, &isGroupSecondary)
-	if excludeHeatmap || isGroupSecondary {
-		return db.DeleteHeatmapData(ctx, activityID)
+	var (
+		userID                     string
+		hasGPS, excludePre, secPre bool
+	)
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT user_id::text, has_gps, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1`,
+		activityID,
+	).Scan(&userID, &hasGPS, &excludePre, &secPre); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("rebuild heatmap data: load activity: %w", err)
 	}
-
-	// Remove existing heatmap entries for this activity.
-	if err := db.DeleteHeatmapData(ctx, activityID); err != nil {
-		return err
-	}
-
-	// Look up user's heatmap sampling interval.
-	var userID string
-	_ = db.Pool.QueryRow(ctx,
-		`SELECT user_id FROM activities WHERE id = $1`, activityID,
-	).Scan(&userID)
 	intervalM := 20 // default
-	if userID != "" {
+	if hasGPS && !excludePre && !secPre {
 		if v, err := db.GetUserHeatmapInterval(ctx, userID); err == nil {
 			intervalM = v
 		}
@@ -193,8 +193,28 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
-		return err
+	var excludeHeatmap, isGroupSecondary bool
+	if err := tx.QueryRow(ctx,
+		`SELECT has_gps, exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1 FOR NO KEY UPDATE`,
+		activityID,
+	).Scan(&hasGPS, &excludeHeatmap, &isGroupSecondary); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("rebuild heatmap data: lock activity: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); err != nil {
+		return fmt.Errorf("rebuild heatmap data: clear lines: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); err != nil {
+		return fmt.Errorf("rebuild heatmap data: clear points: %w", err)
+	}
+
+	if hasGPS && !excludeHeatmap && !isGroupSecondary {
+		if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

@@ -2,6 +2,7 @@ package enrichment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -35,6 +36,9 @@ func EnrichTrackAnalysis(
 		bbox := streamBBox(stream)
 		if graphReader.HasTilesFor(bbox.minLat, bbox.minLon, bbox.maxLat, bbox.maxLon) {
 			if err := enrichTrackAnalysisGraph(ctx, db, graphReader.GraphAt, activityID, stream, settings); err != nil {
+				if ctx.Err() != nil {
+					return err
+				}
 				slog.Warn("track_analysis: graph path failed, falling back to SQL",
 					"activity_id", activityID, "error", err)
 			} else {
@@ -44,6 +48,22 @@ func EnrichTrackAnalysis(
 	}
 
 	return enrichTrackAnalysisSQL(ctx, db, activityID, settings)
+}
+
+// lockActivityForTrackAnalysisTx takes a parent-row FOR NO KEY UPDATE lock on
+// activities before any child-table DELETE/INSERT on activity_enrichments so
+// concurrent EnrichTrackAnalysis calls serialize without duplicate-key errors
+// and lock ordering matches DELETE FROM activities -> ON DELETE CASCADE.
+// Returns (false, nil) when the activity no longer exists.
+func lockActivityForTrackAnalysisTx(ctx context.Context, tx pgx.Tx, activityID string) (bool, error) {
+	var one int
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM activities WHERE id = $1 FOR NO KEY UPDATE`, activityID).Scan(&one); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("track_analysis: lock activity row: %w", err)
+	}
+	return true, nil
 }
 
 func deleteExistingTrackAnalysisTx(ctx context.Context, tx pgx.Tx, activityID string) error {

@@ -648,3 +648,89 @@ func TestBestEffortLock_ExplicitUnlockAcrossConnections(t *testing.T) {
 	}
 	unlock3()
 }
+
+// TestAcquireActivityPostProcessLock_WaiterDoesNotPinPoolConn verifies that a
+// caller waiting on a cross-replica PG session advisory lock releases its
+// pooled connection between retries so concurrent waiters cannot starve db.Pool.
+func TestAcquireActivityPostProcessLock_WaiterDoesNotPinPoolConn(t *testing.T) {
+	ctx := context.Background()
+	dsn := testdb.RequireSafeDSN(t)
+	poolCfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	// Tiny pool (MaxConns=2): if 2 waiters pinned connections while blocked,
+	// any helper query on db.Pool would deadlock immediately.
+	poolCfg.MaxConns = 2
+	smallPool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		t.Fatalf("pgxpool.NewWithConfig: %v", err)
+	}
+	t.Cleanup(smallPool.Close)
+	db := &DB{Pool: smallPool}
+
+	// Simulate another replica holding the PostgreSQL session advisory lock on a
+	// dedicated non-pooled connection.
+	otherReplicaConn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("pgx.Connect: %v", err)
+	}
+	defer otherReplicaConn.Close(context.Background())
+
+	activityID := uuid.NewString()
+	if _, err := otherReplicaConn.Exec(ctx,
+		`SELECT pg_advisory_lock(hashtextextended('activity_postprocess:' || $1, 0))`,
+		activityID,
+	); err != nil {
+		t.Fatalf("other replica lock: %v", err)
+	}
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			_, _ = otherReplicaConn.Exec(context.Background(),
+				`SELECT pg_advisory_unlock(hashtextextended('activity_postprocess:' || $1, 0))`,
+				activityID)
+		}
+	}()
+
+	waiterDone := make(chan error, 1)
+	go func() {
+		unlock, err := db.AcquireActivityPostProcessLock(ctx, activityID)
+		if err != nil {
+			waiterDone <- err
+			return
+		}
+		unlock()
+		waiterDone <- nil
+	}()
+
+	// Give the waiter time to hit !acquired and enter backoff; meanwhile db.Pool
+	// must still serve queries freely on both of its slots without starvation.
+	time.Sleep(60 * time.Millisecond)
+	select {
+	case err := <-waiterDone:
+		t.Fatalf("waiter acquired lock prematurely while other replica held it: %v", err)
+	default:
+	}
+	var one int
+	if err := smallPool.QueryRow(ctx, `SELECT 1`).Scan(&one); err != nil {
+		t.Fatalf("smallPool starved while waiter was blocked: %v", err)
+	}
+
+	if _, err := otherReplicaConn.Exec(ctx,
+		`SELECT pg_advisory_unlock(hashtextextended('activity_postprocess:' || $1, 0))`,
+		activityID,
+	); err != nil {
+		t.Fatalf("other replica unlock: %v", err)
+	}
+	unlocked = true
+
+	select {
+	case err := <-waiterDone:
+		if err != nil {
+			t.Fatalf("waiter failed after other replica released lock: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter did not acquire lock after other replica released it")
+	}
+}

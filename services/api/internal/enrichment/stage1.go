@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
@@ -410,11 +411,13 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	// Skip virtual activities — GPS is simulated, weather at virtual location is irrelevant.
 	if data.StartLat != 0 && data.StartLng != 0 && !data.StartedAt.IsZero() && !data.IsVirtual {
 		if asyncWeather {
-			// Import path: fire-and-forget so we don't block the import pipeline.
-			// Tags are applied later by automation rules / Stage 2.
-			go fetchAndInsertWeather(db, userID, activityID, data, weatherFetcher)
+			// Import path: tracked by shutdown supervisor so graceful shutdown
+			// cancels in-flight weather fetches and waits for clean exit.
+			shutdown.Go("weather-enrichment:"+activityID, func(bgCtx context.Context) {
+				fetchAndInsertWeather(bgCtx, db, userID, activityID, data, weatherFetcher)
+			})
 		} else {
-			fetchAndInsertWeather(db, userID, activityID, data, weatherFetcher)
+			fetchAndInsertWeather(ctx, db, userID, activityID, data, weatherFetcher)
 		}
 	}
 
@@ -552,6 +555,11 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	//    fire-and-forget best-effort pattern.
 	if err := runStage1ModifierTagBlock(ctx, db, activityID, userID, fields, autoTagsToAdd, systemTagPlan); err != nil {
 		slog.Error("stage1 modifier tag block failed", "activity_id", activityID, "error", err)
+		resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = db.Pool.Exec(resetCtx,
+			`UPDATE activities SET enrichment_status = 'pending' WHERE id = $1 AND enrichment_status = 'running'`,
+			activityID)
 		return
 	}
 
@@ -574,8 +582,10 @@ func RunStage1(ctx context.Context, db *database.DB, userID, activityID string, 
 	// Best-effort: failures are logged but do not block the Stage-2 event.
 	// Skipped when caller sets skipGeo (e.g. scoped recompute without geo checkbox).
 	if !skipGeo {
-		if err := RunGeoEnrichment(ctx, db, activityID, geoSettings); err != nil {
-			slog.Warn("stage1: geo enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+		if data.HasGPS {
+			if err := RunGeoEnrichment(ctx, db, activityID, geoSettings); err != nil {
+				slog.Warn("stage1: geo enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+			}
 		}
 
 		if !skipStreamEnrichment {
@@ -746,12 +756,11 @@ func runStage1ModifierTagBlock(
 }
 
 // fetchAndInsertWeather fetches weather data for an activity and inserts readings + tags.
-// Safe to call from a goroutine (uses context.Background with 30s timeout).
-func fetchAndInsertWeather(db *database.DB, userID, activityID string, data *model.ActivityData, weather WeatherFetcher) {
+func fetchAndInsertWeather(parentCtx context.Context, db *database.DB, userID, activityID string, data *model.ActivityData, weather WeatherFetcher) {
 	if weather == nil {
 		weather = defaultWeatherFetcher{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 	defer cancel()
 
 	var minElevPtr, maxElevPtr *float64
