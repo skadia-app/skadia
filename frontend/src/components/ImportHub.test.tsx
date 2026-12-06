@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -382,6 +382,77 @@ describe('ImportHub', () => {
       expect(keys).toHaveLength(2)
       expect(keys[0]).toBeTruthy()
       expect(keys[0]).not.toBe(keys[1])
+    })
+
+    it('stops the remaining uploads when the panel unmounts', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+
+      const { container, unmount } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit', 'c.fit'])
+      expect(await screen.findByText('0 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      const signal = (mocks.apiUpload.mock.calls[0][2] as { signal: AbortSignal }).signal
+      expect(signal.aborted).toBe(false)
+
+      unmount()
+      expect(signal.aborted).toBe(true)
+
+      first.resolve({ activity: { id: 'act-a' } })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(mocks.apiUpload).toHaveBeenCalledTimes(1)
+    })
+
+    it('lets a remounted panel start its own run after an aborted one', async () => {
+      const first = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise)
+
+      const initial = renderUploadPanel()
+      dropFiles(initial.container, ['a.fit', 'b.fit'])
+      expect(await screen.findByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      initial.unmount()
+
+      const remounted = renderUploadPanel()
+      dropFiles(remounted.container, ['c.fit', 'd.fit'])
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(uploadedNames()).toEqual(['a.fit', 'c.fit', 'd.fit'])
+    })
+
+    it('does not let an earlier success confirmation timer cut a later one short', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        renderHub()
+        const fileOf = (name: string) => new File(['x'], name, { type: 'application/octet-stream' })
+        const dropOne = async (name: string) => {
+          fireEvent.drop(window, { dataTransfer: { files: [fileOf(name)], types: ['Files'] } })
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(0)
+          })
+        }
+
+        await dropOne('a.fit')
+        expect(screen.getByText('1 Aktivität importiert')).toBeInTheDocument()
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000)
+        })
+        await dropOne('b.fit')
+        expect(screen.getByText('1 Aktivität importiert')).toBeInTheDocument()
+
+        // 4.5 s after the first confirmation: its timer would have fired by now.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1500)
+        })
+        expect(screen.getByText('1 Aktivität importiert')).toBeInTheDocument()
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000)
+        })
+        expect(screen.queryByText('1 Aktivität importiert')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('keeps the compact confirmation for a single imported file', async () => {
