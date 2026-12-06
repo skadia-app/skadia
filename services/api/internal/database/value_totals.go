@@ -128,6 +128,9 @@ type TotalsOptions struct {
 	// transaction; it matters only while the elevation decision is dem and
 	// needs the check (not SkipCheck).
 	DEMStream DEMStreamState
+	// Bulk marks a call from a batch run over many activities; it is
+	// carried into TotalsChange.Bulk.
+	Bulk bool
 }
 
 // UserDecision is an explicit choice of the effective source of a metric.
@@ -152,6 +155,16 @@ type TotalsChange struct {
 	EffectiveChanged bool
 	// Metrics lists the metrics whose governed columns changed.
 	Metrics []valuecheck.Metric
+	// Bulk: the change comes from a batch run (TotalsOptions.Bulk).
+	// Follow-up steps of AfterTotalsChange must not send push or e-mail
+	// notifications for it (gear reminders show up in the gear view
+	// only). No step on that path sends such notifications today; a step
+	// that starts to must honour the flag.
+	Bulk bool
+	// Decisions counts, per metric, the decisions set or removed and the
+	// hints shown by this call compared with the stored rows (nil for a
+	// multisport parent).
+	Decisions map[valuecheck.Metric]ValueCheckMetricCounts
 }
 
 // ApplyActivityTotals runs ApplyActivityTotalsTx in its own transaction
@@ -209,32 +222,76 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 // AggregateParentMetrics owns their totals. Call AfterTotalsChange after
 // the commit.
 func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions) (TotalsChange, error) {
-	ch := TotalsChange{ActivityID: activityID}
-	if opt.SkipCheck && opt.DEMStream != DEMStreamUnchanged {
-		return ch, errors.New("apply activity totals: DEMStream needs the check")
-	}
-	if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
-		return ch, err
-	}
-	rows, err := loadValueRowsForUpdate(ctx, tx, activityID)
+	ch := TotalsChange{ActivityID: activityID, Bulk: opt.Bulk}
+	p, err := prepareActivityTotalsTx(ctx, tx, activityID, opt, true)
 	if err != nil {
 		return ch, err
 	}
-	act, err := loadTotalsActivityForUpdate(ctx, tx, activityID)
-	if err != nil {
-		return ch, err
-	}
-	ch.UserID, ch.ParentID = act.UserID, act.ParentID
-	if act.IsParent {
+	ch.UserID, ch.ParentID = p.Act.UserID, p.Act.ParentID
+	if p.Act.IsParent {
 		return ch, nil
+	}
+	st, plan := p.State, p.Plan
+	if err := writeTotalsColumns(ctx, tx, activityID, st.Columns, plan.Columns); err != nil {
+		return ch, err
+	}
+	now := time.Now().UTC()
+	for _, m := range valueMetrics {
+		if err := writeValueRow(ctx, tx, activityID, p.Act.UserID, m, st.Rows[m], st.newRow(m, plan.Metrics[m], p.Checked, now)); err != nil {
+			return ch, err
+		}
+	}
+	ch.Metrics = changedMetrics(st.Columns, plan.Columns)
+	ch.EffectiveChanged = len(ch.Metrics) > 0
+	ch.Decisions = decisionCounts(st, plan)
+	return ch, nil
+}
+
+// preparedTotals is the outcome of prepareActivityTotalsTx: the stored
+// state and the plan derived from it.
+type preparedTotals struct {
+	Act   totalsActivity
+	State totalsState
+	Plan  totalsPlan
+	// Checked: the plan rests on a check result (not SkipCheck).
+	Checked bool
+}
+
+// prepareActivityTotalsTx reads the stored state of an activity, runs the
+// check and plans the totals without writing them. With lock it takes the
+// stream lock and the row locks of the write path and stores a computed
+// check result in the cache; without lock it only reads (a read-only
+// transaction works), for previews. A multisport parent returns with
+// Act.IsParent and no plan.
+func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions, lock bool) (preparedTotals, error) {
+	var p preparedTotals
+	if opt.SkipCheck && opt.DEMStream != DEMStreamUnchanged {
+		return p, errors.New("apply activity totals: DEMStream needs the check")
+	}
+	if lock {
+		if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+			return p, err
+		}
+	}
+	rows, err := loadValueRows(ctx, tx, activityID, lock)
+	if err != nil {
+		return p, err
+	}
+	act, err := loadTotalsActivity(ctx, tx, activityID, lock)
+	if err != nil {
+		return p, err
+	}
+	p.Act = act
+	if act.IsParent {
+		return p, nil
 	}
 	settings, err := loadTotalsSettings(ctx, tx, act.UserID)
 	if err != nil {
-		return ch, err
+		return p, err
 	}
 	policy, err := loadDevicePolicies(ctx, tx, act.RecordingDeviceID)
 	if err != nil {
-		return ch, err
+		return p, err
 	}
 
 	st := newTotalsState(rows, act)
@@ -247,40 +304,29 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 
 	var res *valuecheck.Result
 	if !opt.SkipCheck {
-		r, stream, err := valueCheckResultTx(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM())
+		r, stream, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), lock)
 		if err != nil {
-			return ch, err
+			return p, err
 		}
 		res, st.Stream = &r, stream
 	}
 
 	plan, err := planActivityTotals(st, res, policy, settings)
 	if err != nil {
-		return ch, err
+		return p, err
 	}
 	if plan.NeedsStream {
 		ci, _, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
 		if err != nil {
-			return ch, err
+			return p, err
 		}
 		st.Stream = &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}
 		if plan, err = planActivityTotals(st, res, policy, settings); err != nil {
-			return ch, err
+			return p, err
 		}
 	}
-
-	if err := writeTotalsColumns(ctx, tx, activityID, st.Columns, plan.Columns); err != nil {
-		return ch, err
-	}
-	now := time.Now().UTC()
-	for _, m := range valueMetrics {
-		if err := writeValueRow(ctx, tx, activityID, act.UserID, m, st.Rows[m], st.newRow(m, plan.Metrics[m], res != nil, now)); err != nil {
-			return ch, err
-		}
-	}
-	ch.Metrics = changedMetrics(st.Columns, plan.Columns)
-	ch.EffectiveChanged = len(ch.Metrics) > 0
-	return ch, nil
+	p.State, p.Plan, p.Checked = st, plan, res != nil
+	return p, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1076,10 +1122,15 @@ func (a totalsActivity) defaultOrigins() model.TotalsOrigins {
 }
 
 func loadTotalsActivityForUpdate(ctx context.Context, tx pgx.Tx, activityID string) (totalsActivity, error) {
+	return loadTotalsActivity(ctx, tx, activityID, true)
+}
+
+// loadTotalsActivity reads the activity row; forUpdate locks it.
+func loadTotalsActivity(ctx context.Context, q Querier, activityID string, forUpdate bool) (totalsActivity, error) {
 	var a totalsActivity
 	var parentID, deviceID, format, distSrc, elevSrc *string
 	var moving *int32
-	err := tx.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT a.user_id::text, a.parent_id::text,
 		       EXISTS (SELECT 1 FROM activities c WHERE c.parent_id = a.id),
 		       a.recording_device_id::text, a.original_file_format,
@@ -1087,8 +1138,7 @@ func loadTotalsActivityForUpdate(ctx context.Context, tx pgx.Tx, activityID stri
 		       a.distance_m, a.elevation_gain_m, a.elevation_loss_m, a.moving_time_s,
 		       a.avg_speed_ms, a.max_speed_ms, a.distance_source, a.elevation_source
 		FROM activities a
-		WHERE a.id = $1
-		FOR UPDATE OF a`, activityID).Scan(
+		WHERE a.id = $1`+lockClause(forUpdate, " FOR UPDATE OF a"), activityID).Scan(
 		&a.UserID, &parentID, &a.IsParent, &deviceID, &format, &a.PlatformLinked,
 		&a.Columns.DistanceM, &a.Columns.ElevationGainM, &a.Columns.ElevationLossM, &moving,
 		&a.Columns.AvgSpeedMS, &a.Columns.MaxSpeedMS, &distSrc, &elevSrc)
@@ -1114,7 +1164,21 @@ func strOrEmpty(s *string) string {
 }
 
 func loadValueRowsForUpdate(ctx context.Context, tx pgx.Tx, activityID string) (map[valuecheck.Metric]valueRow, error) {
-	rows, err := tx.Query(ctx, `
+	return loadValueRows(ctx, tx, activityID, true)
+}
+
+// lockClause returns clause when lock is set.
+func lockClause(lock bool, clause string) string {
+	if lock {
+		return clause
+	}
+	return ""
+}
+
+// loadValueRows reads the decision rows of an activity; forUpdate locks
+// them.
+func loadValueRows(ctx context.Context, q Querier, activityID string, forUpdate bool) (map[valuecheck.Metric]valueRow, error) {
+	rows, err := q.Query(ctx, `
 		SELECT metric, source, origin, source_activity_id::text, rule_device_id::text,
 		       verdict, reason_code, reason_params,
 		       file_value, file_loss_value, file_avg_speed_ms, file_max_speed_ms, file_origin,
@@ -1122,8 +1186,7 @@ func loadValueRowsForUpdate(ctx context.Context, tx pgx.Tx, activityID string) (
 		       review_state, acknowledged_at, version
 		FROM activity_value_decisions
 		WHERE activity_id = $1
-		ORDER BY metric
-		FOR UPDATE`, activityID)
+		ORDER BY metric`+lockClause(forUpdate, " FOR UPDATE"), activityID)
 	if err != nil {
 		return nil, fmt.Errorf("load value decisions: %w", err)
 	}
@@ -1201,10 +1264,11 @@ func loadDevicePolicies(ctx context.Context, q Querier, deviceID string) (map[va
 	return out, rows.Err()
 }
 
-// valueCheckResultTx returns the check result for the given file values,
-// from the cache when its input hash matches, else computed and cached.
-// The stream is returned when it was read (nil on a cache hit).
-func valueCheckResultTx(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM bool) (valuecheck.Result, *totalsStream, error) {
+// valueCheckResult returns the check result for the given file values,
+// from the cache when its input hash matches, else computed and, with
+// store, cached. The stream is returned when it was read (nil on a cache
+// hit).
+func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM, store bool) (valuecheck.Result, *totalsStream, error) {
 	var cache ValueCheckCache = PgValueCheckCache{}
 	key, err := ValueCheckKeyTx(ctx, tx, activityID, file, altitudeIsDEM)
 	if err != nil {
@@ -1222,6 +1286,9 @@ func valueCheckResultTx(ctx context.Context, tx pgx.Tx, activityID, userID strin
 		return valuecheck.Result{}, nil, err
 	}
 	res := valuecheck.Check(ci)
+	if !store {
+		return res, &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}, nil
+	}
 	if err := cache.Put(ctx, tx, activityID, userID, k.Hash(), res); err != nil {
 		return valuecheck.Result{}, nil, err
 	}

@@ -705,12 +705,16 @@ func main() {
 	// These are leftovers from the previous server process (crash or restart).
 	// This must happen before InsertBackgroundJob calls so the partial unique
 	// background-job indexes do not block new jobs from being inserted.
+	// Lease jobs (run_params set) are left alone: another API process may
+	// hold a live lease on them, and an abandoned one is taken over once its
+	// lease expires (handler.StartLeaseJobRunner).
 	if _, cleanErr := db.Pool.Exec(context.Background(), `
 		UPDATE background_jobs
 		SET status = 'failed',
 		    finished_at = NOW(),
 		    error = 'Durch Server-Neustart unterbrochen'
-		WHERE status = 'running'`); cleanErr != nil {
+		WHERE status = 'running'
+		  AND run_params IS NULL`); cleanErr != nil {
 		slog.Warn("startup: failed to clean up stale running jobs", "error", cleanErr)
 	} else {
 		slog.Info("startup: stale running jobs marked as failed")
@@ -1468,6 +1472,10 @@ func main() {
 
 	// Resume interrupted background jobs from previous server process.
 	go h.ResumeInterruptedJobs(context.Background())
+
+	// Run lease jobs (resumable, multi-process safe): claims jobs whose lease
+	// is absent or expired, including ones a dead process left behind.
+	h.StartLeaseJobRunner()
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)

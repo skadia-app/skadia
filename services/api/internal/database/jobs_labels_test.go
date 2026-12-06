@@ -65,6 +65,7 @@ var knownJobTypes = []string{
 	"shadowfs_rename",
 	"compression_toggle",
 	"device_orphan_cleanup",
+	"value_check",
 }
 
 func TestJobCompletionNotificationDataPreservesKnownJobTypes(t *testing.T) {

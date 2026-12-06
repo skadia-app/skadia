@@ -270,24 +270,27 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 	).Scan(&userID, &jobType, &entityName); err != nil {
 		return nil // Job completion itself succeeded, notification is best-effort
 	}
+	db.notifyJobCompletion(ctx, userID, jobType, entityName, failed)
+	return nil
+}
 
+// notifyJobCompletion stores the best-effort in-app notification for a
+// finished job.
+func (db *DB) notifyJobCompletion(ctx context.Context, userID, jobType string, entityName *string, failed bool) {
 	title := jobCompletionTitle(jobType, entityName, failed)
 	payload, err := jobCompletionNotificationData(jobType, entityName, failed)
 	if err != nil {
-		return nil
+		return
 	}
 	category := "job"
 	if failed {
 		category = "job_error"
 	}
-	if _, err := db.Pool.Exec(ctx,
+	// Best-effort: a failed insert does not fail the job.
+	_, _ = db.Pool.Exec(ctx,
 		"INSERT INTO notifications (user_id, category, title, body, data) VALUES ($1, $2, $3, '', $4)",
 		userID, category, title, payload,
-	); err != nil {
-		// Best-effort: log but don't fail
-		return nil
-	}
-	return nil
+	)
 }
 
 // jobCompletionTitle returns the legacy stored title for clients that do not
@@ -410,12 +413,15 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 
 // ListStaleRunningJobs returns all jobs with status='running' — these are leftovers
 // from a previous server process and need to be either resumed or cancelled.
+// Lease jobs (run_params set) are excluded: their lease, not a restart,
+// decides whether they are abandoned (see jobs_lease.go).
 func (db *DB) ListStaleRunningJobs(ctx context.Context) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
 			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 			       progress_current, progress_total, started_at, finished_at, COALESCE(metadata, '{}'::jsonb)
 		FROM background_jobs
 		WHERE status = 'running'
+		  AND run_params IS NULL
 		ORDER BY started_at ASC
 	`)
 	if err != nil {
