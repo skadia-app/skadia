@@ -38,6 +38,127 @@ func TestNormalise(t *testing.T) {
 	}
 }
 
+// genSubSecond moves north at speedMS with perSec records per second that
+// all carry the same whole-second timestamp (sub-second recording stored
+// at one-second resolution).
+func genSubSecond(seconds, perSec int, speedMS float64) []genPos {
+	var out []genPos
+	for s := range seconds {
+		for k := range perSec {
+			north := speedMS * (float64(s) + float64(k)/float64(perSec))
+			out = append(out, genPos{sec: float64(s), north: north, altitudeM: 500 + north/100, hasAltitude: true})
+		}
+	}
+	return out
+}
+
+// doubled stores every sample twice in a row (exact duplicate rows).
+func doubled(ps []genPos) []genPos {
+	out := make([]genPos, 0, 2*len(ps))
+	for _, p := range ps {
+		out = append(out, p, p)
+	}
+	return out
+}
+
+func TestNormaliseSameTimestamp(t *testing.T) {
+	flat := func(segs [][]int) []int {
+		var out []int
+		for _, s := range segs {
+			out = append(out, s...)
+		}
+		return out
+	}
+	t.Run("exact duplicates collapse", func(t *testing.T) {
+		ps := doubled(genLine(0, 1, 5, 0, 0, 1))
+		got := normalise(genInput(ps))
+		if want := [][]int{{0, 2, 4, 6, 8}}; !slices.EqualFunc(got, want, slices.Equal[[]int]) {
+			t.Fatalf("normalise = %v, want %v", got, want)
+		}
+	})
+	t.Run("distinct same-second records are kept in stored order", func(t *testing.T) {
+		ps := genSubSecond(3, 4, 8)
+		got := normalise(genInput(ps))
+		if len(got) != 1 || len(got[0]) != 12 || !slices.IsSorted(got[0]) {
+			t.Fatalf("normalise = %v, want one segment with all 12 records in order", got)
+		}
+	})
+	t.Run("duplicated sub-second records collapse to the distinct ones", func(t *testing.T) {
+		// Each second's four records stored twice, once interleaved and
+		// once as a repeated block.
+		base := genSubSecond(2, 4, 8)
+		ps := append(doubled(base[:4]), append(append([]genPos{}, base[4:]...), base[4:]...)...)
+		got := flat(normalise(genInput(ps)))
+		if want := []int{0, 2, 4, 6, 8, 9, 10, 11}; !slices.Equal(got, want) {
+			t.Fatalf("normalise = %v, want %v", got, want)
+		}
+	})
+	t.Run("same time and position with a different altitude is kept", func(t *testing.T) {
+		ps := []genPos{
+			{sec: 0, altitudeM: 500, hasAltitude: true},
+			{sec: 0, altitudeM: 501, hasAltitude: true},
+			{sec: 1, altitudeM: 501, hasAltitude: true},
+		}
+		if got := flat(normalise(genInput(ps))); len(got) != 3 {
+			t.Fatalf("normalise = %v, want all 3", got)
+		}
+	})
+	t.Run("exact duplicate across a backward jump is dropped", func(t *testing.T) {
+		ps := []genPos{{sec: 10}, {sec: 11, north: 1}, {sec: 12, north: 2}, {sec: 11, north: 1}, {sec: 11, north: 5}, {sec: 13, north: 6}}
+		got := normalise(genInput(ps))
+		if want := [][]int{{0, 1, 2}, {4, 5}}; !slices.EqualFunc(got, want, slices.Equal[[]int]) {
+			t.Fatalf("normalise = %v, want %v", got, want)
+		}
+	})
+}
+
+func TestCleanGPSDistance_SameTimestamp(t *testing.T) {
+	t.Run("sub-second records add their distance", func(t *testing.T) {
+		ps := genSubSecond(600, 4, 8)
+		in := genInput(ps)
+		res := CleanGPSDistance(in, MotionOptions{})
+		want := 8 * (599 + 0.75)
+		if relErr(res.TotalM, want) > 1e-4 || res.FixCount != len(ps) {
+			t.Fatalf("total = %.2f over %d fixes, want %.2f over %d", res.TotalM, res.FixCount, want, len(ps))
+		}
+		if res.RejectedShare > 0 {
+			t.Fatalf("rejected share = %v, want 0", res.RejectedShare)
+		}
+		for i, v := range PointSpeeds(in, res.CumulativeM, res.StopWindows, 0) {
+			if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
+				t.Fatalf("speed[%d] = %v, want a finite value", i, v)
+			}
+			// Whole-second timestamps make the per-window speed coarse,
+			// but never zero or wildly off inside the track.
+			if i >= 40 && i < len(ps)-40 && (*v < 6 || *v > 10) {
+				t.Fatalf("speed[%d] = %.2f, want ≈ 8", i, *v)
+			}
+		}
+		mt := RecordingMovingTime(in, res, MovingTimeOptions{})
+		if math.Abs(mt.Seconds-599) > 1 {
+			t.Fatalf("moving = %.0f s, want ≈ 599", mt.Seconds)
+		}
+	})
+	t.Run("fast sub-second records are not outliers", func(t *testing.T) {
+		// Zero time steps carry no speed; they must not drag the local
+		// median down and turn regular fixes into outliers.
+		for _, perSec := range []int{2, 4} {
+			res := CleanGPSDistance(genInput(genSubSecond(300, perSec, 25)), MotionOptions{})
+			if res.RejectedShare > 0 {
+				t.Fatalf("%d per second: rejected share = %v, want 0", perSec, res.RejectedShare)
+			}
+		}
+	})
+	t.Run("every row stored twice gives the same result", func(t *testing.T) {
+		ps := genLine(0, 1, 1200, 0, 0, 1.4)
+		once := CleanGPSDistance(genInput(ps), MotionOptions{})
+		twice := CleanGPSDistance(genInput(doubled(ps)), MotionOptions{})
+		if math.Abs(once.TotalM-twice.TotalM) > 1e-6 || once.FixCount != twice.FixCount {
+			t.Fatalf("doubled: total %.3f fixes %d, single: total %.3f fixes %d", twice.TotalM, twice.FixCount, once.TotalM, once.FixCount)
+		}
+	})
+}
+
 func TestCleanGPSDistance_StraightLine(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -54,7 +175,7 @@ func TestCleanGPSDistance_StraightLine(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ps := genLine(0, tc.stepS, tc.n, 0, 0, tc.speedMS)
-			res := CleanGPSDistance(genInput(ps))
+			res := CleanGPSDistance(genInput(ps), MotionOptions{})
 			want := lastPos(ps).north
 			if e := relErr(res.TotalM, want); e > 0.005 {
 				t.Fatalf("total = %.1f, want %.1f (err %.2f%%)", res.TotalM, want, e*100)
@@ -127,7 +248,7 @@ func TestCleanGPSDistance_Outliers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			clean := base()
 			ps := tc.mutate(base())
-			res := CleanGPSDistance(genInput(ps))
+			res := CleanGPSDistance(genInput(ps), MotionOptions{})
 			want := lastPos(clean).north
 			if e := relErr(res.TotalM, want); e > 0.005 {
 				t.Fatalf("total = %.1f, want %.1f (err %.2f%%)", res.TotalM, want, e*100)
@@ -154,7 +275,7 @@ func TestCleanGPSDistance_StationaryJitter(t *testing.T) {
 	p = lastPos(ps)
 	ps = append(ps, genStationary(p.sec+1, 1, 3600, p.east, p.north, 11)...) // 60 min stop
 
-	res := CleanGPSDistance(genInput(ps))
+	res := CleanGPSDistance(genInput(ps), MotionOptions{})
 	want := 2 * 1199 * 1.4
 	if res.TotalM < want*0.995 || res.TotalM > want*1.01 {
 		t.Fatalf("total = %.1f, want %.1f within -0.5 %%/+1 %%", res.TotalM, want)
@@ -165,6 +286,124 @@ func TestCleanGPSDistance_StationaryJitter(t *testing.T) {
 	}
 	if stopped < 90*time.Minute {
 		t.Fatalf("stop windows cover %v, want >= 90 min", stopped)
+	}
+}
+
+func TestCleanGPSDistance_VerticalMotion(t *testing.T) {
+	t.Run("steep slow climb is not a stop", func(t *testing.T) {
+		// 0.15 m/s horizontally (9 m per stop window) while the barometer
+		// climbs 0.08 m/s (4.8 m per stop window).
+		ps := withClimb(genLine(0, 1, 1200, 0, 0, 0.15), 0.08)
+		want := 1199 * 0.15
+		res := CleanGPSDistance(genInput(ps), MotionOptions{Vertical: true})
+		if relErr(res.TotalM, want) > 0.02 {
+			t.Fatalf("total = %.1f, want %.1f ± 2 %%", res.TotalM, want)
+		}
+		if len(res.StopWindows) != 0 {
+			t.Fatalf("stop windows = %v, want none", res.StopWindows)
+		}
+		// Without vertical evidence the same track is horizontally a run of
+		// short stops (the distance is still kept, see StopShape).
+		if res := CleanGPSDistance(genInput(ps), MotionOptions{}); len(res.StopWindows) == 0 {
+			t.Fatalf("horizontal only: no stop windows, want short stops")
+		}
+	})
+
+	t.Run("altitude noise and interleaved series at rest stay a stop", func(t *testing.T) {
+		// Two records per second whose altitudes come from two series
+		// 3.2 m apart, in varying order, plus a single 4 m spike: the
+		// altitude range exceeds stopVerticalM, the altitude trend does not.
+		base := genStationary(0, 1, 1800, 0, 0, 23)
+		var ps []genPos
+		for i, p := range base {
+			a, b := p, p
+			a.altitudeM, a.hasAltitude = 500, true
+			b.altitudeM, b.hasAltitude = 503.2, true
+			b.east += 0.1
+			if i%3 == 0 {
+				a, b = b, a
+			}
+			if i == 900 {
+				a.altitudeM += 4
+			}
+			ps = append(ps, a, b)
+		}
+		in := genInput(ps)
+		res := CleanGPSDistance(in, MotionOptions{Vertical: true})
+		if mt := RecordingMovingTime(in, res, MovingTimeOptions{}); mt.Seconds > 60 {
+			t.Fatalf("moving = %.0f s, want ≈ 0 while standing", mt.Seconds)
+		}
+	})
+
+	t.Run("barometric noise at rest stays a stop", func(t *testing.T) {
+		ps := genStationary(0, 1, 1800, 0, 0, 21)
+		for i := range ps {
+			// ±1 m sensor noise around a constant altitude.
+			ps[i].altitudeM = 500 + math.Sin(ps[i].sec/7)*0.6 + math.Sin(ps[i].sec/3)*0.4
+			ps[i].hasAltitude = true
+		}
+		res := CleanGPSDistance(genInput(ps), MotionOptions{Vertical: true})
+		if res.TotalM > 15 {
+			t.Fatalf("total = %.1f m, want < 15 m while standing", res.TotalM)
+		}
+	})
+}
+
+func TestCleanGPSDistance_StopShape(t *testing.T) {
+	t.Run("slow walking does not chain into one long stop", func(t *testing.T) {
+		// 0.15 m/s for 20 min: every 60 s window stays within 15 m of its
+		// first fix, but the person leaves any fixed 15 m circle within
+		// about two minutes, so no stop may last much longer than that.
+		ps := genLine(0, 1, 1200, 0, 0, 0.15)
+		res := CleanGPSDistance(genInput(ps), MotionOptions{})
+		for _, w := range res.StopWindows {
+			if d := w.End.Sub(w.Start); d > 4*time.Minute {
+				t.Fatalf("stop window of %v, want none longer than 4 min", d)
+			}
+		}
+		want := 1199 * 0.15
+		if relErr(res.TotalM, want) > 0.03 {
+			t.Fatalf("total = %.1f, want %.1f ± 3 %%", res.TotalM, want)
+		}
+	})
+
+	t.Run("walking around inside a stop counts beyond the accuracy gate", func(t *testing.T) {
+		// Circling a 6 m radius at 0.5 m/s for 10 min (a summit or a
+		// viewpoint), 2 m reported accuracy: the circle never leaves the
+		// stop radius, but the walking is real and far above the gate.
+		var ps []genPos
+		for i := range 600 {
+			a := 0.5 * float64(i) / 6
+			ps = append(ps, genPos{sec: float64(i), east: 6 * math.Cos(a), north: 6 * math.Sin(a), accuracyM: 2, hasAccuracy: true})
+		}
+		res := CleanGPSDistance(genInput(ps), MotionOptions{})
+		if len(res.StopWindows) == 0 {
+			t.Fatalf("no stop window, want the circle classified as a stop")
+		}
+		want := 599 * 0.5
+		if res.TotalM < 0.9*want || res.TotalM > 1.01*want {
+			t.Fatalf("total = %.1f, want ≈ %.1f (≥ 90 %%)", res.TotalM, want)
+		}
+	})
+}
+
+func TestCleanGPSDistance_WindingSlowPath(t *testing.T) {
+	// A switchback path walked at 0.8 m/s with 1 Hz fixes: 4 m legs that
+	// turn by 90° every 5 s (net progress 0.4 m/s, so never a stop). Moving stretches count every accepted step,
+	// so the path length is kept; a chord from an anchor that waits for
+	// the noise radius would cut every corner.
+	var ps []genPos
+	e, n := 0.0, 0.0
+	dirs := [][2]float64{{1, 0}, {0, 1}, {-1, 0}, {0, 1}}
+	for i := range 2400 {
+		ps = append(ps, genPos{sec: float64(i), east: e, north: n})
+		d := dirs[(i/5)%len(dirs)]
+		e, n = e+0.8*d[0], n+0.8*d[1]
+	}
+	want := 2399 * 0.8
+	res := CleanGPSDistance(genInput(ps), MotionOptions{})
+	if relErr(res.TotalM, want) > 0.01 {
+		t.Fatalf("total = %.1f, want %.1f ± 1 %%", res.TotalM, want)
 	}
 }
 
@@ -180,7 +419,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 				dup = append(dup, q)
 			}
 		}
-		res := CleanGPSDistance(genInput(dup))
+		res := CleanGPSDistance(genInput(dup), MotionOptions{})
 		if e := relErr(res.TotalM, lastPos(ps).north); e > 0.005 {
 			t.Fatalf("total = %.1f, want %.1f", res.TotalM, lastPos(ps).north)
 		}
@@ -195,7 +434,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 		ps := append(append([]genPos{}, a...), b...)
 		in := genInput(ps)
 		in.Start, in.End = genTime(0), genTime(1200)
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		want := lastPos(a).north + lastPos(b).north
 		if e := relErr(res.TotalM, want); e > 0.005 {
 			t.Fatalf("total = %.1f, want %.1f", res.TotalM, want)
@@ -206,7 +445,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 		a := genLine(0, 1, 600, 0, 0, 3)
 		b := genLine(lastPos(a).sec+600, 1, 600, 2000, lastPos(a).north, 3)
 		ps := append(append([]genPos{}, a...), b...)
-		res := CleanGPSDistance(genInput(ps))
+		res := CleanGPSDistance(genInput(ps), MotionOptions{})
 		want := lastPos(a).north + 2000 + (lastPos(b).north - lastPos(a).north)
 		if e := relErr(res.TotalM, want); e > 0.005 {
 			t.Fatalf("total = %.1f, want %.1f", res.TotalM, want)
@@ -220,7 +459,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 		ps := append(append(append([]genPos{}, a...), moved...), b...)
 		in := genInput(ps)
 		in.Paused = []TimeRange{{Start: genTime(lastPos(a).sec), End: genTime(lastPos(moved).sec + 1)}}
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		want := lastPos(a).north + lastPos(b).north
 		if e := relErr(res.TotalM, want); e > 0.005 {
 			t.Fatalf("total = %.1f, want %.1f", res.TotalM, want)
@@ -238,7 +477,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 			ps[i].noGPS = true
 		}
 		in := Input{Points: genPoints(ps), Start: genTime(100), End: genTime(1000)}
-		res := CleanGPSDistance(in)
+		res := CleanGPSDistance(in, MotionOptions{})
 		want := 900 * 3.0
 		if e := relErr(res.TotalM, want); e > 0.005 {
 			t.Fatalf("total = %.1f, want %.1f", res.TotalM, want)
@@ -259,7 +498,7 @@ func TestCleanGPSDistance_Structure(t *testing.T) {
 }
 
 func TestCleanGPSDistance_Empty(t *testing.T) {
-	res := CleanGPSDistance(Input{})
+	res := CleanGPSDistance(Input{}, MotionOptions{})
 	if res.TotalM != 0 || res.LowerBoundM != 0 || len(res.CumulativeM) != 0 {
 		t.Fatalf("empty input: %+v", res)
 	}

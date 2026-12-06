@@ -1,6 +1,7 @@
 package valuecheck
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -18,16 +19,41 @@ func TestHardRuleBoundaries(t *testing.T) {
 		{"lower bound: margin 3 % at the edge", func() bool { _, ok := ruleLowerBound(19400, 20000); return ok }, false},
 
 		// frozen displacement ≥ max(300 m, 5 % of gps)
-		{"frozen: 300 m floor reached", func() bool { _, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 300}, 4000); return ok }, true},
-		{"frozen: below the 300 m floor", func() bool { _, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 299.9}, 4000); return ok }, false},
-		{"frozen: 5 % reached", func() bool { _, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 500}, 10000); return ok }, true},
-		{"frozen: below 5 %", func() bool { _, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 499}, 10000); return ok }, false},
+		{"frozen: 300 m floor reached", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 300}, 3700, []float64{4000})
+			return ok
+		}, true},
+		{"frozen: below the 300 m floor", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 299.9}, 3700, []float64{4000})
+			return ok
+		}, false},
+		{"frozen: 5 % reached", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 500}, 9500, []float64{10000})
+			return ok
+		}, true},
+		{"frozen: file short by less than the threshold", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 900}, 9501, []float64{10000})
+			return ok
+		}, false},
+		{"frozen: file short against every lift reference", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 900}, 9000, []float64{10000, 9400})
+			return ok
+		}, false},
+		{"frozen: below 5 %", func() bool {
+			_, ok := ruleFrozen(FrozenStats{Points: 9, DisplacementM: 499}, 9500, []float64{10000})
+			return ok
+		}, false},
 
-		// file gain < max rise − 10 m
-		{"elevation gain fires", func() bool { _, ok := ruleElevGain(789, 800); return ok }, true},
-		{"elevation gain at the edge", func() bool { _, ok := ruleElevGain(790, 800); return ok }, false},
-		{"elevation loss fires", func() bool { _, ok := ruleElevLoss(589, 600); return ok }, true},
-		{"elevation loss at the edge", func() bool { _, ok := ruleElevLoss(590, 600); return ok }, false},
+		// file gain < bound (max rise less margin, drift and transients)
+		{"elevation gain fires", func() bool { _, ok := ruleElevGain(789, 820, 790, 800); return ok }, true},
+		{"elevation gain at the edge", func() bool { _, ok := ruleElevGain(790, 820, 790, 800); return ok }, false},
+		{"elevation loss fires", func() bool { _, ok := ruleElevLoss(589, 610, 590, 600); return ok }, true},
+		{"elevation loss at the edge", func() bool { _, ok := ruleElevLoss(590, 610, 590, 600); return ok }, false},
+		// The recording candidate falls below the same bound: the bound and
+		// the recording disagree, so the file is not shown impossible.
+		{"elevation gain: recording below the bound", func() bool { _, ok := ruleElevGain(700, 789, 790, 800); return ok }, false},
+		{"elevation gain: recording at the bound", func() bool { _, ok := ruleElevGain(700, 790, 790, 800); return ok }, true},
+		{"elevation loss: recording below the bound", func() bool { _, ok := ruleElevLoss(500, 589, 590, 600); return ok }, false},
 
 		// file > elapsed (1 s rounding tolerance)
 		{"moving above elapsed fires", func() bool { _, ok := ruleMovingElapsed(3602, 3600); return ok }, true},
@@ -58,10 +84,6 @@ func TestSoftRuleBoundaries(t *testing.T) {
 		{"distance: absolute margin fires", 2301, 2000, softDistRel, softDistAbsM, true},
 		{"distance: absolute margin edge", 2300, 2000, softDistRel, softDistAbsM, false},
 		{"distance: under-reporting fires", 9199, 10000, softDistRel, softDistAbsM, true},
-		{"elevation: relative margin fires", 461, 400, softElevRel, softElevAbsM, true},
-		{"elevation: relative margin edge", 460, 400, softElevRel, softElevAbsM, false},
-		{"elevation: absolute margin fires", 251, 200, softElevRel, softElevAbsM, true},
-		{"elevation: absolute margin edge", 250, 200, softElevRel, softElevAbsM, false},
 		{"moving: relative margin fires", 12001, 10000, softMovingRel, softMovingAbsS, true},
 		{"moving: relative margin edge", 12000, 10000, softMovingRel, softMovingAbsS, false},
 		{"moving: absolute margin fires", 2601, 2000, softMovingRel, softMovingAbsS, true},
@@ -71,6 +93,39 @@ func TestSoftRuleBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := softDiffers(tc.file, tc.ref, tc.rel, tc.abs); got != tc.want {
 				t.Fatalf("softDiffers(%v, %v) = %v, want %v", tc.file, tc.ref, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestElevationSoftDiffers(t *testing.T) {
+	// The band is [strict, loose]; outside it the margin is 15 % of the
+	// nearer edge and 50 m.
+	inf := math.Inf(1)
+	tests := []struct {
+		name                string
+		file, strict, loose float64
+		want                bool
+	}{
+		{"below: relative margin fires", 339, 400, 700, true},
+		{"below: relative margin edge", 340, 400, 700, false},
+		{"below: absolute margin fires", 149, 200, 300, true},
+		{"below: absolute margin edge", 150, 200, 300, false},
+		{"inside the band near the strict edge", 401, 400, 700, false},
+		{"inside the band at three times the strict edge", 1200, 400, 1300, false},
+		{"above: relative margin fires", 576, 400, 500, true},
+		{"above: relative margin edge", 575, 400, 500, false},
+		{"above: absolute margin fires", 251, 100, 200, true},
+		{"above: absolute margin edge", 250, 100, 200, false},
+		{"loose below strict is raised to strict: fires", 461, 400, 300, true},
+		{"loose below strict is raised to strict: edge", 460, 400, 300, false},
+		{"no upper edge: far above stays plausible", 10000, 400, inf, false},
+		{"no upper edge: below still fires", 339, 400, inf, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := elevSoftDiffers(tc.file, tc.strict, tc.loose); got != tc.want {
+				t.Fatalf("elevSoftDiffers(%v, %v, %v) = %v, want %v", tc.file, tc.strict, tc.loose, got, tc.want)
 			}
 		})
 	}
@@ -101,6 +156,31 @@ func TestIndependentSibling(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := IndependentSibling(own, tc.sib); got != tc.want {
 				t.Fatalf("IndependentSibling = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSameSpan(t *testing.T) {
+	at := func(s int) time.Time { return genT0.Add(time.Duration(s) * time.Second) }
+	own := TimeRange{Start: at(0), End: at(1000)}
+	tests := []struct {
+		name string
+		sib  TimeRange
+		want bool
+	}{
+		{"identical", own, true},
+		{"90 % overlap", TimeRange{Start: at(100), End: at(1000)}, true},
+		{"89.9 % overlap", TimeRange{Start: at(101), End: at(1000)}, false},
+		{"longer sibling", TimeRange{Start: at(0), End: at(1200)}, false},
+		{"disjoint", TimeRange{Start: at(2000), End: at(3000)}, false},
+		{"empty sibling", TimeRange{}, false},
+		{"zero-length sibling", TimeRange{Start: at(10), End: at(10)}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SameSpan(own, tc.sib); got != tc.want {
+				t.Fatalf("SameSpan = %v, want %v", got, tc.want)
 			}
 		})
 	}

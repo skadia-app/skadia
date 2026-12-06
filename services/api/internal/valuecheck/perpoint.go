@@ -24,7 +24,8 @@ func usablePoints(in Input) [][]int {
 // ScaleCumulative).
 //
 // The window mirrors activityutil.SmoothSpeed: up to window points on each
-// side, stopping at a step with Δt <= 0 or Δt >= 5 min; it additionally
+// side, stopping at a step with Δt < 0 or Δt >= 5 min, and widened while
+// all its points share one timestamp; it additionally
 // stops at a timer pause and a backward time jump. The speed is the change
 // of cumulative distance across the window divided by its duration, so it
 // smooths without a separate median pass. Points inside a stop window get
@@ -36,10 +37,13 @@ func PointSpeeds(in Input, cumM []float64, stops []TimeRange, window int) []*flo
 		window = activityutil.DefaultSpeedSmoothingWindow
 	}
 	out := make([]*float64, len(in.Points))
+	// Consecutive points of a segment may share a timestamp (sub-second
+	// records at whole-second resolution); they stay in the window, and the
+	// speed is taken over the window's whole time span.
 	contiguous := func(a, b int) bool {
 		ta, tb := in.Points[a].Time, in.Points[b].Time
 		dt := tb.Sub(ta)
-		return dt > 0 && dt < gapThreshold && !in.pauseBetween(ta, tb)
+		return dt >= 0 && dt < gapThreshold && !in.pauseBetween(ta, tb)
 	}
 	for _, seg := range usablePoints(in) {
 		for k, i := range seg {
@@ -54,11 +58,28 @@ func PointSpeeds(in Input, cumM []float64, stops []TimeRange, window int) []*flo
 			for hi < len(seg)-1 && hi-k < window && contiguous(seg[hi], seg[hi+1]) {
 				hi++
 			}
-			if lo == hi {
+			span := func() float64 { return in.Points[seg[hi]].Time.Sub(in.Points[seg[lo]].Time).Seconds() }
+			// A window whose points all share one timestamp is widened
+			// until it spans time.
+			for span() <= 0 {
+				grew := false
+				if hi < len(seg)-1 && contiguous(seg[hi], seg[hi+1]) {
+					hi++
+					grew = true
+				}
+				if span() <= 0 && lo > 0 && contiguous(seg[lo-1], seg[lo]) {
+					lo--
+					grew = true
+				}
+				if !grew {
+					break
+				}
+			}
+			dt := span()
+			if dt <= 0 {
 				continue
 			}
 			a, b := seg[lo], seg[hi]
-			dt := in.Points[b].Time.Sub(in.Points[a].Time).Seconds()
 			out[i] = new(max(0, cumM[b]-cumM[a]) / dt)
 		}
 	}

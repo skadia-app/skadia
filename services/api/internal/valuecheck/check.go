@@ -1,6 +1,10 @@
 package valuecheck
 
-import "maps"
+import (
+	"maps"
+	"math"
+	"slices"
+)
 
 // Metric names a checked total.
 type Metric string
@@ -32,8 +36,18 @@ type ActivityFlags struct {
 type Sibling struct {
 	ActivityID   string
 	GPSDistanceM float64
-	GPSQuality   Tier
-	Recording    RecordingFingerprint
+	// GPSBridgedM is the part of GPSDistanceM bridged across fix gaps
+	// (DistanceResult.BridgedM); see measuredSibling.
+	GPSBridgedM float64
+	GPSQuality  Tier
+	// GPSCoverage is the sibling's own GPS coverage (GPSQuality.Coverage):
+	// the share of its active window near a usable fix; see groupCandidate.
+	GPSCoverage float64
+	Recording   RecordingFingerprint
+	// Span is the sibling's activity window. A sibling is a group
+	// candidate or evidence only when its window and this activity's
+	// window cover the same time (SameSpan); a zero span never is.
+	Span TimeRange
 }
 
 // CheckInput is everything Check reads.
@@ -91,6 +105,9 @@ type MetricResult struct {
 
 // GPSSummary carries the GPS figures behind the distance result.
 type GPSSummary struct {
+	// Quality is the quality of the GPS recording. The gps distance
+	// candidate can be rated lower (distanceQuality); the moving-time
+	// candidate carries this quality.
 	Quality
 	Coverage        float64  `json:"coverage"`
 	RejectedShare   float64  `json:"rejected_share"`
@@ -100,11 +117,15 @@ type GPSSummary struct {
 	FixCount        int      `json:"fix_count"`
 	TotalM          float64  `json:"total_m"`
 	LowerBoundM     float64  `json:"lower_bound_m"`
-	// LowerBoundChecked is false when H-dist-lower-bound was skipped
-	// (lift inclusion of the file distance unknown, or no GPS).
-	LowerBoundChecked bool        `json:"lower_bound_checked"`
-	LiftDistanceM     float64     `json:"lift_distance_m"`
-	Frozen            FrozenStats `json:"frozen"`
+	// LowerBoundChecked is false when H-dist-lower-bound was skipped: the
+	// lower bound holds lift distance and the lift inclusion of the file
+	// distance is unknown, there is no GPS, or the distance is not checked.
+	LowerBoundChecked bool    `json:"lower_bound_checked"`
+	LiftDistanceM     float64 `json:"lift_distance_m"`
+	// BridgedM is the part of TotalM bridged by straight lines across fix
+	// gaps (DistanceResult.BridgedM).
+	BridgedM float64     `json:"bridged_m"`
+	Frozen   FrozenStats `json:"frozen"`
 }
 
 // AltitudeSummary carries the altitude figures behind the elevation result.
@@ -112,6 +133,14 @@ type AltitudeSummary struct {
 	AltitudeQuality
 	MaxRiseM float64 `json:"max_rise_m"`
 	MaxDropM float64 `json:"max_drop_m"`
+	// LooseGainM and LooseLossM are the upper edge of the elevation band
+	// (see ElevationResult). They are not used as an edge on DEM altitude.
+	LooseGainM float64 `json:"loose_gain_m"`
+	LooseLossM float64 `json:"loose_loss_m"`
+	// GainBoundM and LossBoundM are the bounds of the elevation hard rules
+	// (ElevationResult.GainBoundM).
+	GainBoundM float64 `json:"gain_bound_m"`
+	LossBoundM float64 `json:"loss_bound_m"`
 }
 
 // Result is the outcome of Check. It is JSON-serialisable with stable
@@ -126,12 +155,15 @@ type Result struct {
 }
 
 // Check derives the candidates, rules and verdicts for distance, elevation
-// and moving time of one activity.
+// and moving time of one activity. A metric whose eligibility is unknown
+// carries no candidates and no replacement, so no value is ever offered for
+// a metric that was not checked; the GPS and altitude summaries are still
+// reported.
 func Check(ci CheckInput) Result {
 	in := ci.Input
-	d := CleanGPSDistance(in)
-	gq := AssessGPS(in, d)
 	er := DeriveElevation(in, ci.AltitudeIsDEM)
+	d := CleanGPSDistance(in, MotionOptionsFor(er))
+	gq := AssessGPS(in, d)
 
 	hasStreams, hasSpeed := false, false
 	for _, seg := range usablePoints(in) {
@@ -166,20 +198,23 @@ func Check(ci CheckInput) Result {
 		FixCount:        d.FixCount,
 		TotalM:          d.TotalM,
 		LowerBoundM:     d.LowerBoundM,
-		LiftDistanceM:   liftDistance(in, d.CumulativeM),
+		LiftDistanceM:   d.LiftM,
+		BridgedM:        d.BridgedM,
 		Frozen:          DeviceFrozen(in, d),
 	}
 	res := Result{AlgorithmVersion: AlgorithmVersion, GPS: gps}
 	res.Distance = checkDistance(ci, elig.Distance, d, gps)
 
 	if er.Available {
-		res.Altitude = &AltitudeSummary{AltitudeQuality: er.Quality, MaxRiseM: er.MaxRiseM, MaxDropM: er.MaxDropM}
+		res.Altitude = &AltitudeSummary{
+			AltitudeQuality: er.Quality, MaxRiseM: er.MaxRiseM, MaxDropM: er.MaxDropM,
+			LooseGainM: er.LooseGainM, LooseLossM: er.LooseLossM,
+			GainBoundM: er.GainBoundM, LossBoundM: er.LossBoundM,
+		}
 	}
 	res.Elevation = checkElevation(ci, elig.Elevation, er)
 
-	vertical := er.Available && (er.Quality.Source == "barometric" || er.Quality.Source == "likely_barometric")
 	mt := RecordingMovingTime(in, d, MovingTimeOptions{
-		Vertical:          vertical,
 		PreferDeviceSpeed: ci.Flags.IsIndoor || ci.Flags.IsVirtual,
 	})
 	res.MovingTime = checkMovingTime(ci, elig.MovingTime, mt, gq.Quality)
@@ -188,17 +223,24 @@ func Check(ci CheckInput) Result {
 
 func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GPSSummary) MetricResult {
 	m := MetricResult{Metric: MetricDistance, Eligibility: e, FileValue: ci.File.DistanceM, Candidates: []Candidate{}}
-	if d.FixCount > 0 {
-		m.Candidates = append(m.Candidates, Candidate{Source: SourceGPS, Value: d.TotalM, Quality: gps.Quality})
-	}
-	for _, s := range ci.Siblings {
-		m.Candidates = append(m.Candidates, Candidate{
-			Source: SourceGroup, SourceActivityID: s.ActivityID, Value: s.GPSDistanceM, Quality: Quality{Tier: s.GPSQuality},
-		})
-	}
 	var repl *Candidate
-	if d.FixCount > 0 {
-		repl = &m.Candidates[0]
+	q := distanceQuality(gps.Quality, d)
+	if e.Status != EligibilityUnknown {
+		if d.FixCount > 0 {
+			m.Candidates = append(m.Candidates, Candidate{Source: SourceGPS, Value: d.TotalM, Quality: q})
+		}
+		span := ownSpan(ci)
+		for _, s := range ci.Siblings {
+			if !groupCandidate(span, s) {
+				continue
+			}
+			m.Candidates = append(m.Candidates, Candidate{
+				Source: SourceGroup, SourceActivityID: s.ActivityID, Value: s.GPSDistanceM, Quality: Quality{Tier: s.GPSQuality},
+			})
+		}
+		if d.FixCount > 0 {
+			repl = &m.Candidates[0]
+		}
 	}
 
 	if e.Status != EligibilityUnknown && ci.File.DistanceM != nil {
@@ -206,48 +248,180 @@ func checkDistance(ci CheckInput, e MetricEligibility, d DistanceResult, gps *GP
 		var hard, soft []RuleHit
 		if d.FixCount > 0 {
 			if gps.Frozen.Checked {
-				if h, ok := ruleFrozen(gps.Frozen, d.TotalM); ok {
+				// Like condition (a), which never counts a step across a
+				// gap, condition (b) compares with the measured distance:
+				// the straight lines across gaps are left out of the
+				// references (and of the threshold).
+				measured := distanceRefs(d.TotalM-d.BridgedM, d.LiftM-d.LiftBridgedM, ci.LiftInclusion)
+				if h, ok := ruleFrozen(gps.Frozen, file, measured); ok {
 					hard = append(hard, h)
 				}
 			}
-			lifts := len(ci.Lifts) > 0
+			// The inclusion question matters only when the lower bound
+			// itself holds lift distance. A lift that is only bridged
+			// across a fix gap adds nothing to it (pieces are never
+			// joined), so the bound holds for either inclusion.
+			lifts := d.LowerBoundLiftM > 0
 			if !lifts || ci.LiftInclusion == LiftsIncluded || ci.LiftInclusion == LiftsExcluded {
 				gps.LowerBoundChecked = true
 				lb := d.LowerBoundM
 				if lifts && ci.LiftInclusion == LiftsExcluded {
-					lb = max(0, lb-gps.LiftDistanceM)
+					lb = max(0, lb-d.LowerBoundLiftM)
 				}
 				if h, ok := ruleLowerBound(file, lb); ok {
 					hard = append(hard, h)
 				}
 			}
-			if gps.Tier == TierGood && softDiffersAll(file, distanceRefs(d.TotalM, gps.LiftDistanceM, ci.LiftInclusion), softDistRel, softDistAbsM) {
+			if q.Tier == TierGood && softDiffersAll(file, distanceRefs(d.TotalM, gps.LiftDistanceM, ci.LiftInclusion), softDistRel, softDistAbsM) {
 				soft = append(soft, RuleHit{Rule: RuleDistDiffers, Params: map[string]float64{ParamFileValue: file, ParamCandidateValue: d.TotalM}})
 			}
 		}
-		own := ownFingerprint(ci)
-		for _, s := range ci.Siblings {
-			if s.GPSQuality != TierGood || !IndependentSibling(own, s.Recording) {
-				continue
-			}
-			if softDiffersAll(file, distanceRefs(s.GPSDistanceM, gps.LiftDistanceM, ci.LiftInclusion), softDistRel, softDistAbsM) {
-				soft = append(soft, RuleHit{
-					Rule:             RuleDistGroupEvidence,
-					Params:           map[string]float64{ParamFileValue: file, ParamSiblingValue: s.GPSDistanceM},
-					SourceActivityID: s.ActivityID,
-				})
-			}
-		}
+		soft = append(soft, siblingEvidence(ci, file, q.Tier, gps.LiftDistanceM)...)
 		m.Rules = append(hard, soft...)
 	}
 	finish(&m, repl, ci.File.DistanceM != nil)
 	return m
 }
 
+// siblingEvidence returns the dist_group_evidence hits. Siblings count
+// when they are good, measured (measuredSibling), independent
+// (IndependentSibling) and cover the same time (SameSpan). They are
+// evidence only while the own gps candidate is not good (ownTier; a good
+// own gps candidate is judged by dist_differs) and only by consensus:
+// every counting sibling differs from the file by the soft margins, all on
+// the same side of it. liftM is the own GPS lift distance.
+func siblingEvidence(ci CheckInput, file float64, ownTier Tier, liftM float64) []RuleHit {
+	if ownTier == TierGood {
+		return nil
+	}
+	own, span := ownFingerprint(ci), ownSpan(ci)
+	var hits []RuleHit
+	below, above := 0, 0
+	for _, s := range ci.Siblings {
+		if s.GPSQuality != TierGood || !measuredSibling(s) || !IndependentSibling(own, s.Recording) || !SameSpan(span, s.Span) {
+			continue
+		}
+		if !softDiffersAll(file, distanceRefs(s.GPSDistanceM, liftM, ci.LiftInclusion), softDistRel, softDistAbsM) {
+			return nil
+		}
+		if s.GPSDistanceM < file {
+			below++
+		} else {
+			above++
+		}
+		hits = append(hits, RuleHit{
+			Rule:             RuleDistGroupEvidence,
+			Params:           map[string]float64{ParamFileValue: file, ParamSiblingValue: s.GPSDistanceM},
+			SourceActivityID: s.ActivityID,
+		})
+	}
+	if below > 0 && above > 0 {
+		return nil
+	}
+	return hits
+}
+
+// bridgesWithinMargin reports whether a GPS distance was measured rather
+// than assumed: the straight lines across its fix gaps (bridged) stay
+// within the soft distance margin of its total (softDistRel or
+// softDistAbsM, whichever is larger). Across a gap the true path lies
+// anywhere between the straight line and nothing: a file exported without
+// its timer pauses shows the movement during them (a ride home with the
+// timer stopped) as gaps that the straight lines then count, while signal
+// loss under way makes the line too short. Beyond the margin that
+// uncertainty alone could make a notable difference.
+func bridgesWithinMargin(total, bridged float64) bool {
+	return bridged <= max(softDistRel*total, softDistAbsM)
+}
+
+// measuredSibling reports whether the sibling's GPS distance was measured
+// (bridgesWithinMargin). Otherwise it is neither a group candidate nor
+// evidence.
+func measuredSibling(s Sibling) bool {
+	return bridgesWithinMargin(s.GPSDistanceM, s.GPSBridgedM)
+}
+
+// groupCandidate reports whether a sibling's GPS distance can stand for
+// this activity's distance (span is ownSpan). The sibling must have
+// measured it (measuredSibling), over the same time (SameSpan): a sibling
+// that recorded only part of the activity measured a different distance,
+// and scaling this activity to it gives a wrong total. And the sibling
+// must itself have GPS by the eligibility rule (coverage ≥
+// minGPSCoverage): below it its own distance is not checked, and a
+// sibling whose fixes lie almost all outside its window carries a total of
+// a few metres that describes nothing of the activity.
+func groupCandidate(span TimeRange, s Sibling) bool {
+	return measuredSibling(s) && SameSpan(span, s.Span) && s.GPSCoverage >= minGPSCoverage
+}
+
+// distanceQuality is the quality of the gps distance candidate: the GPS
+// recording quality, at best fair with ReasonGPSBridged when the straight
+// lines across fix gaps exceed the soft margin of the total
+// (bridgesWithinMargin, the same test as measuredSibling). Such a total is
+// not a measurement of the activity, so it is never an automatic
+// replacement (only a good candidate is taken) and no soft rule compares
+// with it. The moving-time candidate keeps the recording quality: moving
+// time never counts a gap.
+func distanceQuality(gq Quality, d DistanceResult) Quality {
+	if bridgesWithinMargin(d.TotalM, d.BridgedM) {
+		return gq
+	}
+	q := Quality{Tier: gq.Tier}
+	if q.Tier == TierGood {
+		q.Tier = TierFair
+	}
+	// Reported before the informational stationary_heavy.
+	heavy := false
+	for _, r := range gq.Reasons {
+		if r == ReasonStationaryHeavy {
+			heavy = true
+			continue
+		}
+		q.Reasons = append(q.Reasons, r)
+	}
+	q.Reasons = append(q.Reasons, ReasonGPSBridged)
+	if heavy {
+		q.Reasons = append(q.Reasons, ReasonStationaryHeavy)
+	}
+	return q
+}
+
+// ownSpan is the activity window of the checked activity; an open side
+// takes the first or last point inside the window.
+func ownSpan(ci CheckInput) TimeRange {
+	sp := TimeRange{Start: ci.Start, End: ci.End}
+	if sp.Start.IsZero() || sp.End.IsZero() {
+		lo, hi, ok := windowBounds(ci.Input)
+		if !ok {
+			return TimeRange{}
+		}
+		if sp.Start.IsZero() {
+			sp.Start = lo
+		}
+		if sp.End.IsZero() {
+			sp.End = hi
+		}
+	}
+	return sp
+}
+
 func ownFingerprint(ci CheckInput) RecordingFingerprint {
-	fp := RecordingFingerprint{DeviceID: ci.DeviceID}
-	for i := range ci.Points {
-		fp.Timestamps = append(fp.Timestamps, ci.Points[i].Time)
+	return Fingerprint(ci.Input, ci.DeviceID)
+}
+
+// Fingerprint returns the recording fingerprint of in for
+// IndependentSibling: the device id and the timestamps of the normalised
+// samples inside the activity window (exact duplicate rows dropped, distinct
+// samples sharing a stored second kept). Raw rows would make an activity
+// with duplicated rows, or with rows outside its window, look independent
+// of its own clean re-export. The checked activity and its siblings must be
+// fingerprinted the same way.
+func Fingerprint(in Input, deviceID string) RecordingFingerprint {
+	fp := RecordingFingerprint{DeviceID: deviceID}
+	for _, seg := range normalise(in) {
+		for _, i := range seg {
+			fp.Timestamps = append(fp.Timestamps, in.Points[i].Time)
+		}
 	}
 	return fp
 }
@@ -258,7 +432,7 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 		FileValue: ci.File.ElevationGainM, FileLossValue: ci.File.ElevationLossM,
 	}
 	var repl *Candidate
-	if er.Available {
+	if er.Available && e.Status != EligibilityUnknown {
 		src := SourceRecording
 		if ci.AltitudeIsDEM {
 			src = SourceDEM
@@ -271,24 +445,33 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 	hasFile := ci.File.ElevationGainM != nil || ci.File.ElevationLossM != nil
 	if e.Status != EligibilityUnknown && hasFile && er.Available {
 		good := er.Quality.Tier == TierGood
+		// The band's upper edge assumes that the file and the recording
+		// count the same altitude record. DEM altitude was rewritten after
+		// recording, so a device total need not relate to it: only the
+		// lower edge applies. This is a deliberate limitation, to be
+		// verified once activities with DEM altitude exist.
+		looseGain, looseLoss := er.LooseGainM, er.LooseLossM
+		if ci.AltitudeIsDEM {
+			looseGain, looseLoss = math.Inf(1), math.Inf(1)
+		}
 		var hard, soft []RuleHit
 		if g := ci.File.ElevationGainM; g != nil {
 			if good {
-				if h, ok := ruleElevGain(*g, er.MaxRiseM); ok {
+				if h, ok := ruleElevGain(*g, er.GainM, er.GainBoundM, er.MaxRiseM); ok {
 					hard = append(hard, h)
 				}
-				if softDiffers(*g, er.GainM, softElevRel, softElevAbsM) {
-					soft = append(soft, RuleHit{Rule: RuleElevGainDiffers, Params: map[string]float64{ParamFileValue: *g, ParamCandidateValue: er.GainM}})
+				if elevSoftDiffers(*g, er.GainM, looseGain) {
+					soft = append(soft, RuleHit{Rule: RuleElevGainDiffers, Params: elevBandParams(*g, er.GainM, looseGain)})
 				}
 			}
 		}
 		if l := ci.File.ElevationLossM; l != nil {
 			if good {
-				if h, ok := ruleElevLoss(*l, er.MaxDropM); ok {
+				if h, ok := ruleElevLoss(*l, er.LossM, er.LossBoundM, er.MaxDropM); ok {
 					hard = append(hard, h)
 				}
-				if softDiffers(*l, er.LossM, softElevRel, softElevAbsM) {
-					soft = append(soft, RuleHit{Rule: RuleElevLossDiffers, Params: map[string]float64{ParamFileValue: *l, ParamCandidateValue: er.LossM}})
+				if elevSoftDiffers(*l, er.LossM, looseLoss) {
+					soft = append(soft, RuleHit{Rule: RuleElevLossDiffers, Params: elevBandParams(*l, er.LossM, looseLoss)})
 				}
 			}
 		}
@@ -298,13 +481,30 @@ func checkElevation(ci CheckInput, e MetricEligibility, er ElevationResult) Metr
 	return m
 }
 
+// elevBandParams are the parameters of an elevation soft-rule hit: the file
+// value, the recording candidate (the band's lower edge) and, when the band
+// has one, its upper edge.
+func elevBandParams(file, strict, loose float64) map[string]float64 {
+	p := map[string]float64{ParamFileValue: file, ParamCandidateValue: strict}
+	if !math.IsInf(loose, 1) {
+		p[ParamBandUpper] = max(loose, strict)
+	}
+	return p
+}
+
 func checkMovingTime(ci CheckInput, e MetricEligibility, mt MovingTimeResult, gq Quality) MetricResult {
 	m := MetricResult{Metric: MetricMovingTime, Eligibility: e, FileValue: ci.File.MovingTimeS, Candidates: []Candidate{}}
 	var repl *Candidate
-	if mt.Available {
+	if mt.Available && e.Status != EligibilityUnknown {
 		q := gq
 		if mt.Method == MovingMethodDeviceSpeed {
+			// Derived inside the window like every candidate: a window
+			// mismatch (carried by the GPS quality, which does not
+			// otherwise apply here) makes it poor.
 			q = Quality{Tier: TierFair, Reasons: []Reason{ReasonMovingDeviceSpeed}}
+			if slices.Contains(gq.Reasons, ReasonWindowMismatch) {
+				q = Quality{Tier: TierPoor, Reasons: []Reason{ReasonMovingDeviceSpeed, ReasonWindowMismatch}}
+			}
 		}
 		m.Candidates = append(m.Candidates, Candidate{Source: SourceRecording, Value: mt.Seconds, Method: mt.Method, Quality: q})
 		repl = &m.Candidates[0]

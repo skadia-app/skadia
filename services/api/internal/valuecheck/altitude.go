@@ -36,11 +36,21 @@ type ElevationResult struct {
 	// stored altitude with raw haversine cumulative distances, summed over
 	// the runs between timer pauses and backward time jumps.
 	GainM, LossM float64
+	// LooseGainM and LooseLossM are the upper edge of the elevation band:
+	// the unsmoothed stored altitude (one mean value per timestamp) counted
+	// with the looseDeadbandM deadband, summed over the same runs. They are
+	// the loosest count of this altitude that still treats every change as
+	// terrain and not as noise.
+	LooseGainM, LooseLossM float64
 	// MaxRiseM and MaxDropM are lower bounds for any gain and loss: per run
 	// (additionally split at lift segments, whose samples are left out) the
 	// largest rise and drop of the smoothed altitude, summed over the runs.
 	MaxRiseM, MaxDropM float64
-	Quality            AltitudeQuality
+	// GainBoundM and LossBoundM are the bounds of the elevation hard rules:
+	// what no counting convention, weather drift or pressure transient can
+	// explain (provableRiseDrop), summed over the same runs as MaxRiseM.
+	GainBoundM, LossBoundM float64
+	Quality                AltitudeQuality
 }
 
 // altSample is one usable sample with an altitude.
@@ -49,6 +59,9 @@ type altSample struct {
 	t    time.Time
 	alt  float64
 	rawM float64 // raw haversine cumulative distance, continuous across runs
+	// hasPos, lat and lng: the sample's own position, when valid.
+	hasPos   bool
+	lat, lng float64
 }
 
 // altitudeRuns returns the usable samples with an altitude, split into runs
@@ -82,7 +95,11 @@ func altitudeRuns(in Input) [][]altSample {
 			if p.AltitudeM == nil || math.IsNaN(*p.AltitudeM) {
 				continue
 			}
-			cur = append(cur, altSample{idx: i, t: p.Time, alt: *p.AltitudeM, rawM: raw})
+			s := altSample{idx: i, t: p.Time, alt: *p.AltitudeM, rawM: raw}
+			if validPosition(p) {
+				s.hasPos, s.lat, s.lng = true, *p.Lat, *p.Lng
+			}
+			cur = append(cur, s)
 		}
 		if len(cur) > 0 {
 			runs = append(runs, cur)
@@ -127,6 +144,9 @@ func DeriveElevation(in Input, altitudeIsDEM bool) ElevationResult {
 		g, l := elevfilter.FilterElevationGainLoss(ra, rd, avg)
 		res.GainM += g
 		res.LossM += l
+		lg, ll := elevfilter.HysteresisGainLoss(perTimestampMean(r), looseDeadbandM)
+		res.LooseGainM += lg
+		res.LooseLossM += ll
 	}
 
 	for _, r := range splitAtLifts(in, runs) {
@@ -134,17 +154,23 @@ func DeriveElevation(in Input, altitudeIsDEM bool) ElevationResult {
 			continue
 		}
 		ra, rd := runSeries(r)
-		rise, drop := MaxRiseDrop(elevfilter.SmoothElevation(ra, rd))
+		smoothed := elevfilter.SmoothElevation(ra, rd)
+		rise, drop := MaxRiseDrop(smoothed)
 		res.MaxRiseM += rise
 		res.MaxDropM += drop
+		gb, lb := provableRiseDrop(r, smoothed)
+		res.GainBoundM += gb
+		res.LossBoundM += lb
 	}
 
-	steps := 0
+	steps, conflicts := 0, 0
 	for _, r := range runs {
 		steps += altitudeSteps(r)
+		conflicts += altitudeConflicts(r)
 	}
+	ambiguous := float64(conflicts) >= altitudeConflictShare*float64(len(all))
 	trend, drift, _ := startDrift(all)
-	res.Quality = altitudeQuality(source, steps, drift)
+	res.Quality = altitudeQuality(source, steps, drift, ambiguous, windowMismatch(in))
 	res.Quality.StartDriftM = trend
 	return res
 }
@@ -156,6 +182,54 @@ func runSeries(r []altSample) (alts, dists []float64) {
 		alts[k], dists[k] = s.alt, s.rawM
 	}
 	return alts, dists
+}
+
+// perTimestampMean returns the altitudes of a run with the samples that
+// share a timestamp replaced by one sample carrying their mean.
+func perTimestampMean(r []altSample) []float64 {
+	out := make([]float64, 0, len(r))
+	for i := 0; i < len(r); {
+		j, sum := i, 0.0
+		for ; j < len(r) && r[j].t.Equal(r[i].t); j++ {
+			sum += r[j].alt
+		}
+		out = append(out, sum/float64(j-i))
+		i = j
+	}
+	return out
+}
+
+// altitudeConflicts counts the samples of a run that share their timestamp
+// with another sample whose altitude is more than altitudeConflictMinM away
+// at the same place: both positions within altitudeConflictMaxSepM of each
+// other, or both samples without a position.
+func altitudeConflicts(r []altSample) int {
+	n := 0
+	for i := 0; i < len(r); {
+		j := i + 1
+		for j < len(r) && r[j].t.Equal(r[i].t) {
+			j++
+		}
+		for k := i; j-i > 1 && k < j; k++ {
+			for m := i; m < j; m++ {
+				if m != k && altitudeConflict(&r[k], &r[m]) {
+					n++
+					break
+				}
+			}
+		}
+		i = j
+	}
+	return n
+}
+
+// altitudeConflict reports whether two samples under one timestamp carry
+// different altitudes for the same place.
+func altitudeConflict(a, b *altSample) bool {
+	if math.Abs(a.alt-b.alt) <= altitudeConflictMinM || a.hasPos != b.hasPos {
+		return false
+	}
+	return !a.hasPos || geo.DistanceHaversine(a.lat, a.lng, b.lat, b.lng) <= altitudeConflictMaxSepM
 }
 
 // splitAtLifts drops the samples strictly inside a lift segment and splits
@@ -188,6 +262,54 @@ func splitAtLifts(in Input, runs [][]altSample) [][]altSample {
 		if len(cur) > 0 {
 			out = append(out, cur)
 		}
+	}
+	return out
+}
+
+// provableRiseDrop returns the parts of a run's rise and drop that no
+// counting convention, weather drift or pressure transient explains.
+// smoothed is the run's altitude after the distance smoothing.
+//
+//   - Transients: the smoothed altitude is averaged over
+//     elevTransientWindow (centred, by time).
+//   - Drift: the rise is the largest a(j) − a(i) − elevDriftMPerH × (t(j) −
+//     t(i)) over i < j, the largest climb beyond what weather drift adds
+//     over its duration (the drop likewise). This is MaxRiseDrop of the
+//     averaged altitude minus (plus) the drift line.
+//   - Counting: elevMarginM is taken off, floored at zero. A device that
+//     counts with a deadband can miss up to that much of every climb, so
+//     the margin applies per run, not once to the sum of the runs.
+func provableRiseDrop(r []altSample, smoothed []float64) (rise, drop float64) {
+	avg := timeAverage(r, smoothed, elevTransientWindow)
+	perS := elevDriftMPerH / 3600
+	up := make([]float64, len(avg))
+	down := make([]float64, len(avg))
+	for k, a := range avg {
+		dt := r[k].t.Sub(r[0].t).Seconds()
+		up[k] = a - perS*dt
+		down[k] = a + perS*dt
+	}
+	rise, _ = MaxRiseDrop(up)
+	_, drop = MaxRiseDrop(down)
+	return max(0, rise-elevMarginM), max(0, drop-elevMarginM)
+}
+
+// timeAverage returns, per sample of the run, the mean of vals over the
+// samples within window/2 of it (the run's times are non-decreasing).
+func timeAverage(r []altSample, vals []float64, window time.Duration) []float64 {
+	half := window / 2
+	out := make([]float64, len(vals))
+	lo, hi, sum := 0, 0, 0.0
+	for k := range r {
+		for hi < len(r) && r[hi].t.Sub(r[k].t) <= half {
+			sum += vals[hi]
+			hi++
+		}
+		for r[k].t.Sub(r[lo].t) > half {
+			sum -= vals[lo]
+			lo++
+		}
+		out[k] = sum / float64(hi-lo)
 	}
 	return out
 }
@@ -304,7 +426,11 @@ func blockTrend(ss []altSample) (trend float64, ok bool) {
 // altitudeQuality rates the altitude: barometric or DEM altitude starts at
 // good, GPS-only or flat altitude at fair, an undetectable source at poor.
 // A detected step and a detected start drift each lower the tier by one.
-func altitudeQuality(source string, steps int, drift bool) AltitudeQuality {
+// Interleaved altitude series (ambiguous) make the tier poor outright: the
+// altitude is then no reference for any elevation rule. So does a window
+// that leaves much of the recording outside (windowMismatch): the altitude
+// inside it does not describe the recording.
+func altitudeQuality(source string, steps int, drift, ambiguous, windowMismatch bool) AltitudeQuality {
 	q := AltitudeQuality{Source: source, Steps: steps}
 	level := 0 // 0 good, 1 fair, 2 poor
 	switch source {
@@ -326,6 +452,14 @@ func altitudeQuality(source string, steps int, drift bool) AltitudeQuality {
 	if drift {
 		level++
 		q.Reasons = append(q.Reasons, ReasonAltitudeStartDrift)
+	}
+	if ambiguous {
+		level = 2
+		q.Reasons = append(q.Reasons, ReasonAltitudeAmbiguous)
+	}
+	if windowMismatch {
+		level = 2
+		q.Reasons = append(q.Reasons, ReasonWindowMismatch)
 	}
 	q.Tier = [...]Tier{TierGood, TierFair, TierPoor}[min(level, 2)]
 	return q

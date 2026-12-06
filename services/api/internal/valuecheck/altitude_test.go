@@ -219,3 +219,181 @@ func TestAltitudeQualityStartDrift(t *testing.T) {
 		}
 	})
 }
+
+// quantise rounds an altitude to the 0.2 m storage resolution of a
+// barometric recorder.
+func quantise(a float64) float64 { return math.Round(a*5) / 5 }
+
+// genRolling walks north at 1.2 m/s for n seconds over a 2 km rolling wave
+// of ±waveM with short bumps of ±bumpM every 30 m on top, quantised to
+// 0.2 m. The bumps are shorter than the recording smoothing, so the
+// recording candidate ignores them while a device counting the stored
+// altitude with a 1 m deadband counts them.
+func genRolling(n int, waveM, bumpM float64) []genPos {
+	ps := genLine(0, 1, n, 0, 0, 1.2)
+	for i := range ps {
+		d := ps[i].north
+		ps[i].altitudeM = quantise(500 + waveM*math.Sin(2*math.Pi*d/2000) + bumpM*math.Sin(2*math.Pi*d/30))
+		ps[i].hasAltitude = true
+	}
+	return ps
+}
+
+// deadbandGainLoss is the test's own reference count: gain and loss of the
+// values with a deadband of h metres.
+func deadbandGainLoss(alts []float64, h float64) (gain, loss float64) {
+	ref := alts[0]
+	for _, a := range alts[1:] {
+		switch d := a - ref; {
+		case d > h:
+			gain, ref = gain+d, a
+		case d < -h:
+			loss, ref = loss-d, a
+		}
+	}
+	return gain, loss
+}
+
+func altitudesOf(ps []genPos) []float64 {
+	out := make([]float64, len(ps))
+	for i, p := range ps {
+		out[i] = p.altitudeM
+	}
+	return out
+}
+
+func TestDeriveElevationLooseEdge(t *testing.T) {
+	t.Run("short bumps count in the loose edge only", func(t *testing.T) {
+		ps := genRolling(7200, 60, 2)
+		er := DeriveElevation(genInput(ps), false)
+		if er.Quality.Tier != TierGood {
+			t.Fatalf("quality = %+v, want good", er.Quality)
+		}
+		wantG, wantL := deadbandGainLoss(altitudesOf(ps), looseDeadbandM)
+		if relErr(er.LooseGainM, wantG) > 0.01 || relErr(er.LooseLossM, wantL) > 0.01 {
+			t.Fatalf("loose gain/loss = %.1f/%.1f, want %.1f/%.1f", er.LooseGainM, er.LooseLossM, wantG, wantL)
+		}
+		if er.LooseGainM < 1.5*er.GainM {
+			t.Fatalf("loose gain %.1f not well above the recording gain %.1f", er.LooseGainM, er.GainM)
+		}
+	})
+
+	t.Run("one mean value per timestamp", func(t *testing.T) {
+		// Every sample stored twice under its timestamp, 0.4 m apart: the
+		// loose count uses the mean and equals the count of the mean series.
+		base := genRolling(3600, 60, 2)
+		var ps, mean []genPos
+		for _, p := range base {
+			a, b := p, p
+			b.altitudeM += 0.4
+			b.east += 0.1
+			ps = append(ps, a, b)
+			m := p
+			m.altitudeM += 0.2
+			mean = append(mean, m)
+		}
+		er := DeriveElevation(genInput(ps), false)
+		wantG, wantL := deadbandGainLoss(altitudesOf(mean), looseDeadbandM)
+		if relErr(er.LooseGainM, wantG) > 0.01 || relErr(er.LooseLossM, wantL) > 0.01 {
+			t.Fatalf("loose gain/loss = %.1f/%.1f, want %.1f/%.1f", er.LooseGainM, er.LooseLossM, wantG, wantL)
+		}
+	})
+
+	t.Run("summed per run", func(t *testing.T) {
+		// A 300 m altitude jump across a timer pause is no loose gain.
+		a := genClimb(0, 1667, 0, 1.2, 500, 0.10)
+		la := lastPos(a)
+		b := genClimb(la.sec+600, 1667, la.north+10, 1.2, la.altitudeM+300, 0.10)
+		in := genInput(append(a, b...))
+		in.Paused = []TimeRange{{Start: genTime(la.sec), End: genTime(la.sec + 600)}}
+		er := DeriveElevation(in, false)
+		if math.Abs(er.LooseGainM-400) > 10 {
+			t.Fatalf("loose gain = %.1f, want ≈ 400 (no gain across the pause)", er.LooseGainM)
+		}
+	})
+}
+
+func TestAltitudeQualityAmbiguous(t *testing.T) {
+	t.Run("interleaved series is poor", func(t *testing.T) {
+		// Two altitude series 3 m apart under every timestamp.
+		var ps []genPos
+		for i, p := range genRolling(3600, 100, 0) {
+			a, b := p, p
+			b.altitudeM += 3
+			b.east += 0.1
+			if i%2 == 1 {
+				a, b = b, a // consecutive timestamps continue the same series
+			}
+			ps = append(ps, a, b)
+		}
+		er := DeriveElevation(genInput(ps), false)
+		if er.Quality.Tier != TierPoor || !slices.Contains(er.Quality.Reasons, ReasonAltitudeAmbiguous) {
+			t.Fatalf("quality = %+v, want poor with %s", er.Quality, ReasonAltitudeAmbiguous)
+		}
+	})
+
+	t.Run("isolated conflicts stay good", func(t *testing.T) {
+		// 3 samples out of 10 000 carry a second altitude 3 m away.
+		base := genRolling(10000, 100, 0)
+		var ps []genPos
+		for i, p := range base {
+			ps = append(ps, p)
+			if i == 1000 || i == 5000 || i == 9000 {
+				q := p
+				q.altitudeM += 3
+				q.east += 0.1
+				ps = append(ps, q)
+			}
+		}
+		er := DeriveElevation(genInput(ps), false)
+		if er.Quality.Tier != TierGood || slices.Contains(er.Quality.Reasons, ReasonAltitudeAmbiguous) {
+			t.Fatalf("quality = %+v, want good", er.Quality)
+		}
+	})
+
+	t.Run("fast sub-second descent at distinct positions stays good", func(t *testing.T) {
+		// 5 records per whole second while descending at 10 m/s on a 25 %
+		// grade: the altitudes under one timestamp span 2 m, but every
+		// record lies 2 m further along the track.
+		var ps []genPos
+		for i := range 5 * 600 {
+			north := 10 * float64(i) / 5
+			ps = append(ps, genPos{sec: float64(i / 5), north: north, altitudeM: quantise(2000 - 0.25*north), hasAltitude: true})
+		}
+		er := DeriveElevation(genInput(ps), false)
+		if er.Quality.Tier != TierGood || slices.Contains(er.Quality.Reasons, ReasonAltitudeAmbiguous) {
+			t.Fatalf("quality = %+v, want good", er.Quality)
+		}
+	})
+
+	t.Run("interleaved series without positions is poor", func(t *testing.T) {
+		var ps []genPos
+		for i, p := range genRolling(3600, 100, 0) {
+			a, b := p, p
+			a.noGPS, b.noGPS = true, true
+			b.altitudeM += 3
+			if i%2 == 1 {
+				a, b = b, a
+			}
+			ps = append(ps, a, b)
+		}
+		er := DeriveElevation(genInput(ps), false)
+		if !slices.Contains(er.Quality.Reasons, ReasonAltitudeAmbiguous) {
+			t.Fatalf("quality = %+v, want %s", er.Quality, ReasonAltitudeAmbiguous)
+		}
+	})
+
+	t.Run("shared timestamps within the conflict distance stay good", func(t *testing.T) {
+		var ps []genPos
+		for _, p := range genRolling(3600, 100, 0) {
+			a, b := p, p
+			b.altitudeM += 0.8 * altitudeConflictMinM
+			b.east += 0.1
+			ps = append(ps, a, b)
+		}
+		er := DeriveElevation(genInput(ps), false)
+		if er.Quality.Tier != TierGood {
+			t.Fatalf("quality = %+v, want good", er.Quality)
+		}
+	})
+}

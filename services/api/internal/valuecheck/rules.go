@@ -55,8 +55,14 @@ const (
 	ParamFrozenDistance = "frozen_distance_m"
 	ParamMaxRise        = "max_rise_m"
 	ParamMaxDrop        = "max_drop_m"
-	ParamElapsed        = "elapsed_s"
-	ParamSiblingValue   = "sibling_value"
+	// ParamElevBound is the bound an elevation hard rule compared with
+	// (ElevationResult.GainBoundM or LossBoundM).
+	ParamElevBound    = "elev_bound_m"
+	ParamElapsed      = "elapsed_s"
+	ParamSiblingValue = "sibling_value"
+	// ParamBandUpper is the upper edge of the elevation band (the loose
+	// count); absent when the band has no upper edge.
+	ParamBandUpper = "band_upper_value"
 )
 
 // RuleHit is a rule that fired, with its parameters.
@@ -82,11 +88,21 @@ func ruleLowerBound(file, lb float64) (RuleHit, bool) {
 }
 
 // ruleFrozen is H-dist-frozen: the device counter stood still over
-// segments whose cleaned GPS displacement totals at least
-// max(frozenAbsM, frozenRel × gps).
-func ruleFrozen(fs FrozenStats, gpsM float64) (RuleHit, bool) {
-	if fs.DisplacementM < max(frozenAbsM, frozenRel*gpsM) {
+// segments whose uncounted cleaned GPS displacement totals at least
+// frozenThreshold(gps), and the file total falls short of the GPS distance
+// by at least the same threshold against every reference in refs (gross
+// and/or net of lifts, see distanceRefs; refs[0] sets the displacement
+// threshold).
+// The second condition keeps a frozen per-point counter whose session total
+// is still complete from making that total impossible.
+func ruleFrozen(fs FrozenStats, file float64, refs []float64) (RuleHit, bool) {
+	if len(refs) == 0 || fs.DisplacementM < frozenThreshold(refs[0]) {
 		return RuleHit{}, false
+	}
+	for _, r := range refs {
+		if r-file < frozenThreshold(r) {
+			return RuleHit{}, false
+		}
 	}
 	return hardHit(RuleDistFrozen, map[string]float64{
 		ParamFrozenPoints:   float64(fs.Points),
@@ -94,20 +110,27 @@ func ruleFrozen(fs FrozenStats, gpsM float64) (RuleHit, bool) {
 	}), true
 }
 
-// ruleElevGain is H-elev-gain: file gain < max rise − elevMarginM.
-func ruleElevGain(file, maxRise float64) (RuleHit, bool) {
-	if file >= maxRise-elevMarginM {
+// frozenThreshold is max(frozenAbsM, frozenRel × gps).
+func frozenThreshold(gpsM float64) float64 { return max(frozenAbsM, frozenRel*gpsM) }
+
+// ruleElevGain is H-elev-gain: file gain < bound (ElevationResult.
+// GainBoundM, margin, drift and transients already taken off), while the
+// recording gain reaches the bound. A recording gain below the bound means
+// the bound and the recording disagree (smoothing, an altitude artefact);
+// the file is then not shown to be impossible. maxRise is reported only.
+func ruleElevGain(file, recording, bound, maxRise float64) (RuleHit, bool) {
+	if bound <= 0 || file >= bound || recording < bound {
 		return RuleHit{}, false
 	}
-	return hardHit(RuleElevGain, map[string]float64{ParamFileValue: file, ParamMaxRise: maxRise}), true
+	return hardHit(RuleElevGain, map[string]float64{ParamFileValue: file, ParamElevBound: bound, ParamMaxRise: maxRise}), true
 }
 
-// ruleElevLoss is H-elev-loss: file loss < max drop − elevMarginM.
-func ruleElevLoss(file, maxDrop float64) (RuleHit, bool) {
-	if file >= maxDrop-elevMarginM {
+// ruleElevLoss is H-elev-loss, the mirror of ruleElevGain for the loss.
+func ruleElevLoss(file, recording, bound, maxDrop float64) (RuleHit, bool) {
+	if bound <= 0 || file >= bound || recording < bound {
 		return RuleHit{}, false
 	}
-	return hardHit(RuleElevLoss, map[string]float64{ParamFileValue: file, ParamMaxDrop: maxDrop}), true
+	return hardHit(RuleElevLoss, map[string]float64{ParamFileValue: file, ParamElevBound: bound, ParamMaxDrop: maxDrop}), true
 }
 
 // ruleMovingElapsed is the first H-moving condition: file > elapsed (with
@@ -128,6 +151,25 @@ func ruleMovingBelow(file, recording float64) (RuleHit, bool) {
 	return hardHit(RuleMovingBelowRecording, map[string]float64{ParamFileValue: file, ParamCandidateValue: recording}), true
 }
 
+// elevSoftDiffers is the elevation soft-rule test: the file value lies
+// outside the band [strict, loose] by more than softElevRel × the nearer
+// edge and softElevAbsM. strict is the recording candidate (the strictest
+// noise convention in use), loose the unsmoothed count of the same
+// altitude with the looseDeadbandM deadband (the loosest convention that
+// still counts terrain). A file value inside the band is explained by a
+// noise convention applied to this recording. A loose edge below strict is
+// raised to strict; an infinite loose edge disables the upper test.
+func elevSoftDiffers(file, strict, loose float64) bool {
+	loose = max(loose, strict)
+	switch {
+	case file < strict:
+		return softDiffers(file, strict, softElevRel, softElevAbsM)
+	case file > loose:
+		return softDiffers(file, loose, softElevRel, softElevAbsM)
+	}
+	return false
+}
+
 // softDiffers is the soft-rule test: |file − ref| exceeds both rel × ref
 // and abs.
 func softDiffers(file, ref, rel, abs float64) bool {
@@ -136,48 +178,89 @@ func softDiffers(file, ref, rel, abs float64) bool {
 }
 
 // FrozenStats describes where the device distance counter stood still
-// while the cleaned GPS position moved.
+// while the cleaned GPS position moved, and how much of that movement the
+// device never counted.
 type FrozenStats struct {
 	// Checked is false without a device distance stream.
 	Checked bool `json:"checked"`
 	// Points is the number of samples whose device distance equals the
 	// previous sample's while the cleaned GPS distance grew.
 	Points int `json:"points"`
-	// DisplacementM is the cleaned GPS distance over those steps.
+	// DisplacementM is the cleaned GPS distance of the frozen runs that the
+	// device did not make up when its counter moved again.
 	DisplacementM float64 `json:"displacement_m"`
 }
 
 // DeviceFrozen finds the steps where the device cumulative distance stays
-// constant while the cleaned GPS distance grows. d must be
-// CleanGPSDistance(in).
+// constant while the cleaned GPS distance grows, and the distance the
+// device lost over them. d must be CleanGPSDistance(in, opt).
 //
 // Steps are taken between consecutive usable samples that carry a device
 // distance. A step is skipped when it crosses a timer pause, overlaps a lift
-// segment, spans more than gapThreshold or runs backward in time. A device
-// value that decreases is a counter restart, not a frozen counter.
+// segment, spans more than gapThreshold or runs backward in time; a zero
+// time step (records sharing a stored timestamp) counts like any other. A
+// device value that decreases is a counter restart, not a frozen counter.
+//
+// Consecutive frozen steps form a run. Many devices write their counter
+// only every few samples and then add the whole distance at once, so a run
+// is closed by the step that advances the counter again, and the run's
+// shortfall is the GPS distance over the run and the closing step minus
+// the device increase of the closing step. The shortfalls are summed with
+// their sign, because the device measures each catch-up a little
+// differently from the cleaned track and the differences cancel; only a
+// positive total is reported. A run that ends without such a step (skipped
+// step, end of segment) falls short by its whole GPS distance.
 func DeviceFrozen(in Input, d DistanceResult) FrozenStats {
 	var fs FrozenStats
+	shortfall := 0.0
 	for _, seg := range usablePoints(in) {
 		prev := -1
+		runGPS, inRun := 0.0, false
+		closeRun := func(lost float64) {
+			if inRun {
+				shortfall += lost
+			}
+			runGPS, inRun = 0, false
+		}
 		for _, i := range seg {
 			if in.Points[i].DistanceM == nil {
 				continue
 			}
 			fs.Checked = true
-			if prev >= 0 && frozenStep(in, d, prev, i) {
-				fs.Points++
-				fs.DisplacementM += d.CumulativeM[i] - d.CumulativeM[prev]
+			if prev >= 0 {
+				gps := d.CumulativeM[i] - d.CumulativeM[prev]
+				dev := *in.Points[i].DistanceM - *in.Points[prev].DistanceM
+				switch {
+				case !countedStep(in, prev, i):
+					closeRun(runGPS)
+				case frozenStep(in, d, prev, i):
+					fs.Points++
+					runGPS += gps
+					inRun = true
+				case dev > 0:
+					closeRun(runGPS + gps - dev)
+				default:
+					// Counter restart or both standing still.
+					closeRun(runGPS)
+				}
 			}
 			prev = i
 		}
+		closeRun(runGPS)
 	}
+	fs.DisplacementM = max(0, shortfall)
 	return fs
 }
 
-func frozenStep(in Input, d DistanceResult, a, b int) bool {
+// countedStep reports whether the step a→b takes part in the frozen test:
+// not backward in time, within gapThreshold, not across a timer pause and
+// not overlapping a lift segment.
+func countedStep(in Input, a, b int) bool {
 	pa, pb := &in.Points[a], &in.Points[b]
+	// A zero time step (records sharing a stored timestamp) is a step like
+	// any other; only a backward step is skipped.
 	dt := pb.Time.Sub(pa.Time)
-	if dt <= 0 || dt > gapThreshold || in.pauseBetween(pa.Time, pb.Time) {
+	if dt < 0 || dt > gapThreshold || in.pauseBetween(pa.Time, pb.Time) {
 		return false
 	}
 	for _, l := range in.Lifts {
@@ -185,25 +268,28 @@ func frozenStep(in Input, d DistanceResult, a, b int) bool {
 			return false
 		}
 	}
-	return *pb.DistanceM == *pa.DistanceM && d.CumulativeM[b] > d.CumulativeM[a]
+	return true
 }
 
-// liftDistance is the cleaned GPS distance inside the lift segments.
-func liftDistance(in Input, cum []float64) float64 {
-	at := func(t time.Time) float64 {
-		v := 0.0
-		for i := range in.Points {
-			if !in.Points[i].Time.After(t) {
-				v = max(v, cum[i])
-			}
-		}
-		return v
+func frozenStep(in Input, d DistanceResult, a, b int) bool {
+	return countedStep(in, a, b) &&
+		*in.Points[b].DistanceM == *in.Points[a].DistanceM && d.CumulativeM[b] > d.CumulativeM[a]
+}
+
+// SameSpan reports whether two activity windows cover the same time: their
+// intersection is at least 1 − siblingDiffShare of their union. A sibling
+// that recorded only part of the activity measured a different distance.
+// Empty windows never match.
+func SameSpan(a, b TimeRange) bool {
+	if !a.End.After(a.Start) || !b.End.After(b.Start) {
+		return false
 	}
-	total := 0.0
-	for _, l := range in.Lifts {
-		total += max(0, at(l.End)-at(l.Start))
+	lo, hi := maxTime(a.Start, b.Start), minTime(a.End, b.End)
+	if !hi.After(lo) {
+		return false
 	}
-	return total
+	union := maxTime(a.End, b.End).Sub(minTime(a.Start, b.Start))
+	return float64(hi.Sub(lo)) >= (1-siblingDiffShare)*float64(union)
 }
 
 // LiftInclusion says whether the file distance includes lift distance.
