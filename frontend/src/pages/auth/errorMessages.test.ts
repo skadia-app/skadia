@@ -18,6 +18,7 @@ describe('getAuthErrorMessage for codes the backend returns on public flows', ()
   beforeEach(() => i18n.changeLanguage('en'))
 
   it.each([
+    ['invalid_locale', 'The selected language is not supported.'],
     ['admin_already_created', 'The first account has already been created. Please sign in.'],
     ['email_change_expired', 'The confirmation link has expired.'],
     ['email, username, and password required', 'Email, username and password are required.'],

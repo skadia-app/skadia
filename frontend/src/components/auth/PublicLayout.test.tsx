@@ -7,11 +7,13 @@ import { ToastProvider } from '@/lib/toast'
 
 const authMock = vi.hoisted(() => ({
   getAuthConfig: vi.fn(),
+  register: vi.fn(),
 }))
 
 vi.mock('@/api/auth', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/auth')>()),
   getAuthConfig: authMock.getAuthConfig,
+  register: authMock.register,
 }))
 
 import ForgotPasswordPage from '@/pages/ForgotPasswordPage'
@@ -37,6 +39,8 @@ function renderPublicRoutes(initialPath: string) {
 
 describe('public language selector', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
+    authMock.register.mockResolvedValue({ status: 'verification_email_sent' })
     authMock.getAuthConfig.mockResolvedValue({
       registration_mode: 'open',
       social_providers: [],
@@ -89,5 +93,22 @@ describe('public language selector', () => {
 
     renderPublicRoutes('/forgot-password')
     expect(screen.getByRole('group', { name: 'Sprache' })).toBeInTheDocument()
+  })
+
+  it('registers the new account with the language chosen before sign-in', async () => {
+    const { container } = renderPublicRoutes('/register')
+    await waitFor(() => expect(authMock.getAuthConfig).toHaveBeenCalled())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Italiano, Italian' }))
+    await userEvent.type(container.querySelector('input[type="email"]')!, 'new@example.test')
+    await userEvent.type(container.querySelector('input[autocomplete="username"]')!, 'new_user')
+    const passwords = container.querySelectorAll('input[type="password"]')
+    await userEvent.type(passwords[0]!, 'long enough password')
+    await userEvent.type(passwords[1]!, 'long enough password')
+    await userEvent.click(container.querySelector('button[type="submit"]')!)
+
+    await waitFor(() => {
+      expect(authMock.register).toHaveBeenCalledWith('new@example.test', 'new_user', 'long enough password', 'it')
+    })
   })
 })

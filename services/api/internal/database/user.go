@@ -225,6 +225,36 @@ func scanUser(row pgx.Row) (*model.User, error) {
 	return &u, err
 }
 
+// UserCreateOption customizes a user-create transaction.
+type UserCreateOption func(*userCreateOptions)
+
+type userCreateOptions struct {
+	locale string
+}
+
+// WithInitialLocale stores the given interface language on the new user.
+// An empty value keeps the column default. Validation is the caller's job; the
+// users_locale_supported_chk constraint rejects unsupported values.
+func WithInitialLocale(locale string) UserCreateOption {
+	return func(o *userCreateOptions) { o.locale = locale }
+}
+
+// applyUserCreateOptions applies opts to the freshly inserted user inside tx.
+func applyUserCreateOptions(ctx context.Context, tx pgx.Tx, u *model.User, opts []UserCreateOption) error {
+	var o userCreateOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.locale == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET locale = $1 WHERE id = $2`, o.locale, u.ID); err != nil {
+		return fmt.Errorf("set initial locale: %w", err)
+	}
+	u.Locale = o.locale
+	return nil
+}
+
 // UserCreateSeeder runs required per-user seed work inside a caller-owned
 // user-create transaction.
 type UserCreateSeeder func(ctx context.Context, tx pgx.Tx, userID string) error
@@ -271,7 +301,7 @@ func (db *DB) CreateUserWithPassword(ctx context.Context, email, username, passw
 }
 
 // CreateUserWithPasswordSeeded creates a new password user and seed data in one transaction.
-func (db *DB) CreateUserWithPasswordSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, seeder UserCreateSeeder) (*model.User, error) {
+func (db *DB) CreateUserWithPasswordSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create user with password: begin tx: %w", err)
@@ -286,6 +316,9 @@ func (db *DB) CreateUserWithPasswordSeeded(ctx context.Context, email, username,
 	if err != nil {
 		return nil, fmt.Errorf("create user with password: %w", err)
 	}
+	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
+		return nil, err
+	}
 	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
 		return nil, err
 	}
@@ -297,7 +330,7 @@ func (db *DB) CreateUserWithPasswordSeeded(ctx context.Context, email, username,
 
 // CreateUserWithPasswordAndEmailTokenSeeded creates a password user, email token,
 // and seed data in one transaction.
-func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, tokenHash, tokenType string, expiresAt time.Time, seeder UserCreateSeeder) (*model.User, error) {
+func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, email, username, passwordHash, registrationSrc string, ipAddress net.IP, isActive bool, pendingApproval bool, tokenHash, tokenType string, expiresAt time.Time, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("create user with password and token: begin tx: %w", err)
@@ -311,6 +344,9 @@ func (db *DB) CreateUserWithPasswordAndEmailTokenSeeded(ctx context.Context, ema
 		username, email, passwordHash, registrationSrc, isActive, pendingApproval, ipAddress))
 	if err != nil {
 		return nil, fmt.Errorf("create user with password and token: %w", err)
+	}
+	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
+		return nil, err
 	}
 	if err := CreateEmailTokenTx(ctx, tx, uuid.MustParse(u.ID), tokenHash, tokenType, expiresAt); err != nil {
 		return nil, err
@@ -340,7 +376,7 @@ func (db *DB) HasActiveUsers(ctx context.Context) (bool, error) {
 }
 
 // CreateBootstrapAdminSeeded creates the first admin and seed data in one transaction.
-func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder) (*model.User, error) {
+func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, passwordHash string, ipAddress net.IP, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -371,6 +407,9 @@ func (db *DB) CreateBootstrapAdminSeeded(ctx context.Context, email, username, p
 	if err != nil {
 		return nil, fmt.Errorf("create bootstrap admin: %w", err)
 	}
+	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
+		return nil, err
+	}
 	if err := runUserCreateSeeder(ctx, tx, u.ID, seeder); err != nil {
 		return nil, err
 	}
@@ -389,7 +428,7 @@ func (db *DB) GetOrCreateUserByOAuth(ctx context.Context, provider, providerID, 
 }
 
 // GetOrCreateUserByOAuthSeeded creates seed data in the same transaction as a new OAuth user.
-func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string, isActive bool, pendingApproval bool, seeder UserCreateSeeder) (*model.User, bool, error) {
+func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, providerID, providerEmail string, providerEmailVerified bool, username string, accessToken, refreshToken []byte, tokenExpiry *time.Time, oauthEncKey string, isActive bool, pendingApproval bool, seeder UserCreateSeeder, opts ...UserCreateOption) (*model.User, bool, error) {
 	// 1. Check oauth_connections for existing link.
 	var userID string
 	err := db.Pool.QueryRow(ctx,
@@ -455,6 +494,9 @@ func (db *DB) GetOrCreateUserByOAuthSeeded(ctx context.Context, provider, provid
 		newID, username, emailPtr, emailVerified, provider, isActive, pendingApproval))
 	if err != nil {
 		return nil, false, fmt.Errorf("create oauth user: %w", err)
+	}
+	if err := applyUserCreateOptions(ctx, tx, u, opts); err != nil {
+		return nil, false, err
 	}
 
 	if err := db.CreateOAuthConnection(ctx, tx, u.ID, provider, providerID, providerEmail, "", accessToken, refreshToken, tokenExpiry, oauthEncKey); err != nil {

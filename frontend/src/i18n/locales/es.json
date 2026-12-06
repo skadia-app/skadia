@@ -1185,6 +1185,7 @@
       "too_many_requests": "Demasiadas solicitudes. Espera un momento.",
       "internal_error": "Se produjo un error interno.",
       "invalid_request": "Solicitud inválida.",
+      "invalid_locale": "El idioma seleccionado no es compatible.",
       "not_implemented": "Esta función aún no está disponible.",
       "unauthorized": "No autorizado.",
       "missing_token": "Token inválido o ausente.",
