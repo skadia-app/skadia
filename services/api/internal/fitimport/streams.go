@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/muktihari/fit/kit/scaleoffset"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
@@ -24,16 +25,19 @@ type devFieldKey struct {
 }
 
 func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescription) []model.StreamPoint {
-	// Build lookup: (devDataIndex, fieldNum) → clear-text name
+	// Build lookup: (devDataIndex, fieldNum) → clear-text name and field description metadata.
 	devFieldNames := make(map[devFieldKey]string, len(fieldDescs))
+	devFieldDescs := make(map[devFieldKey]*mesgdef.FieldDescription, len(fieldDescs))
 	for _, fd := range fieldDescs {
 		if fd.DeveloperDataIndex == basetype.Uint8Invalid || fd.FieldDefinitionNumber == basetype.Uint8Invalid {
 			continue
 		}
+		k := devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}
+		devFieldDescs[k] = fd
 		if len(fd.FieldName) > 0 {
 			name := strings.Join(fd.FieldName, "")
 			if name != "" {
-				devFieldNames[devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}] = name
+				devFieldNames[k] = name
 			}
 		}
 	}
@@ -531,11 +535,15 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		if len(rec.DeveloperFields) > 0 {
 			devFields := make(map[string]any, len(rec.DeveloperFields))
 			for _, df := range rec.DeveloperFields {
+				k := devFieldKey{df.DeveloperDataIndex, df.Num}
 				key := strconv.Itoa(int(df.Num))
-				if name, ok := devFieldNames[devFieldKey{df.DeveloperDataIndex, df.Num}]; ok {
+				if name, ok := devFieldNames[k]; ok {
 					key = name
 				}
-				val := df.Value.Any()
+				val, ok := extractDevFieldValue(df.Value, devFieldDescs[k])
+				if !ok {
+					continue
+				}
 				// Sanitize NaN/Inf — JSONB cannot encode IEEE 754 special values
 				switch v := val.(type) {
 				case float64:
@@ -675,4 +683,44 @@ func devFieldInt16(fields map[string]any, key string) *int16 {
 		return &i
 	}
 	return nil
+}
+
+// extractDevFieldValue returns the decoded developer field value, applying FIT
+// Scale and Offset from the FieldDescription when defined for integer fields
+// (formula: raw / scale - offset). Returns ok=false when a scaled integer field
+// holds its FIT invalid sentinel (e.g. 0xFFFF for uint16).
+func extractDevFieldValue(val proto.Value, fd *mesgdef.FieldDescription) (any, bool) {
+	if fd == nil {
+		return val.Any(), true
+	}
+
+	scale := 1.0
+	if fd.Scale != basetype.Uint8Invalid && fd.Scale != 0 {
+		scale = float64(fd.Scale)
+	}
+	offset := 0.0
+	if fd.Offset != basetype.Sint8Invalid {
+		offset = float64(fd.Offset)
+	}
+	if scale == 1.0 && offset == 0.0 {
+		return val.Any(), true
+	}
+
+	// FIT spec applies scale/offset to integer (binary) fields only.
+	switch val.Type() {
+	case proto.TypeInt8, proto.TypeUint8,
+		proto.TypeInt16, proto.TypeUint16,
+		proto.TypeInt32, proto.TypeUint32,
+		proto.TypeInt64, proto.TypeUint64,
+		proto.TypeSliceInt8, proto.TypeSliceUint8,
+		proto.TypeSliceInt16, proto.TypeSliceUint16,
+		proto.TypeSliceInt32, proto.TypeSliceUint32,
+		proto.TypeSliceInt64, proto.TypeSliceUint64:
+		if fd.FitBaseTypeId.Valid() && val.Align(fd.FitBaseTypeId) && !val.Valid(fd.FitBaseTypeId) {
+			return nil, false
+		}
+		return scaleoffset.ApplyValue(val, scale, offset).Any(), true
+	default:
+		return val.Any(), true
+	}
 }

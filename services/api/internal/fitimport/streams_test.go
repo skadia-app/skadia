@@ -445,3 +445,99 @@ func TestExtractStreams_DeveloperFieldFallbackNumeric(t *testing.T) {
 		t.Errorf("expected numeric fallback key '5', got keys: %v", df)
 	}
 }
+
+func TestExtractStreams_DeveloperFieldScaleOffset(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	fieldDescs := []*mesgdef.FieldDescription{
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 1,
+			FieldName:             []string{"skin_temperature"},
+			Units:                 []string{"C"},
+			FitBaseTypeId:         basetype.Uint16,
+			Scale:                 100,
+			Offset:                basetype.Sint8Invalid,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 2,
+			FieldName:             []string{"heat_strain_index"},
+			Units:                 []string{"a.u."},
+			FitBaseTypeId:         basetype.Uint8,
+			Scale:                 10,
+			Offset:                basetype.Sint8Invalid,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 3,
+			FieldName:             []string{"shifted_temp"},
+			FitBaseTypeId:         basetype.Uint16,
+			Scale:                 2,
+			Offset:                10,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 4,
+			FieldName:             []string{"invalid_sentinel"},
+			FitBaseTypeId:         basetype.Uint16,
+			Scale:                 100,
+			Offset:                basetype.Sint8Invalid,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 5,
+			FieldName:             []string{"float_with_scale"},
+			FitBaseTypeId:         basetype.Float32,
+			Scale:                 10,
+			Offset:                basetype.Sint8Invalid,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 6,
+			FieldName:             []string{"unscaled_int"},
+			FitBaseTypeId:         basetype.Uint16,
+			Scale:                 basetype.Uint8Invalid,
+			Offset:                basetype.Sint8Invalid,
+		},
+	}
+
+	records := []*mesgdef.Record{
+		{
+			Timestamp: now,
+			DeveloperFields: []proto.DeveloperField{
+				{DeveloperDataIndex: 0, Num: 1, Value: proto.Uint16(3302)},
+				{DeveloperDataIndex: 0, Num: 2, Value: proto.Uint8(14)},
+				{DeveloperDataIndex: 0, Num: 3, Value: proto.Uint16(50)},
+				{DeveloperDataIndex: 0, Num: 4, Value: proto.Uint16(basetype.Uint16Invalid)},
+				{DeveloperDataIndex: 0, Num: 5, Value: proto.Float32(37.5)},
+				{DeveloperDataIndex: 0, Num: 6, Value: proto.Uint16(250)},
+			},
+		},
+	}
+
+	streams := ExtractStreams(records, fieldDescs)
+	if len(streams) != 1 {
+		t.Fatalf("expected 1 stream point, got %d", len(streams))
+	}
+	df := streams[0].DeveloperFields
+
+	if got, ok := df["skin_temperature"].(float64); !ok || math.Abs(got-33.02) > 1e-9 {
+		t.Errorf("skin_temperature = %#v, want 33.02", df["skin_temperature"])
+	}
+	if got, ok := df["heat_strain_index"].(float64); !ok || math.Abs(got-1.4) > 1e-9 {
+		t.Errorf("heat_strain_index = %#v, want 1.4", df["heat_strain_index"])
+	}
+	if got, ok := df["shifted_temp"].(float64); !ok || math.Abs(got-15.0) > 1e-9 {
+		t.Errorf("shifted_temp = %#v, want 15.0", df["shifted_temp"])
+	}
+	if _, exists := df["invalid_sentinel"]; exists {
+		t.Errorf("invalid_sentinel should be skipped, got %#v", df["invalid_sentinel"])
+	}
+	if got, ok := df["float_with_scale"].(float32); !ok || got != 37.5 {
+		t.Errorf("float_with_scale = %#v, want float32(37.5)", df["float_with_scale"])
+	}
+	if got, ok := df["unscaled_int"].(uint16); !ok || got != 250 {
+		t.Errorf("unscaled_int = %#v, want uint16(250)", df["unscaled_int"])
+	}
+}
