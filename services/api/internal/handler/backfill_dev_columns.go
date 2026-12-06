@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
@@ -81,10 +82,13 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 // Returns the number of activity rows updated.
 //
 // Stream values are used as stored: the importer applies developer field
-// Scale and Offset and marks the rows, while older imports may still hold raw
-// values. A value is skipped when its row lacks the scaled-format marker and
-// any known definition of the field is an integer field with a Scale or
-// Offset, because such a value may still be raw.
+// Scale and Offset and marks the rows, and RunDeveloperFieldReimport re-reads
+// older imports from their original FIT files. A value is skipped when its row
+// lacks the scaled-format marker and any known definition of the field is an
+// integer field with a Scale or Offset, because such a value may still be raw.
+// This is not narrowed per activity via activity_developer_apps: that table
+// lists known apps only, stream keys do not record their app, and one app can
+// define the same field both scaled and unscaled.
 //
 // recovery_time is converted to hours using the units declared by the
 // activity's developer field definition, mirroring normalizeRecoveryTimeHours
@@ -93,17 +97,14 @@ func (h *Handler) BackfillDeveloperFieldColumns(w http.ResponseWriter, r *http.R
 func backfillSuuntoColumnsForUser(ctx context.Context, h *Handler, userID string) (int64, error) {
 	tag, err := h.DB.Pool.Exec(ctx, `
 		WITH possibly_raw AS (
-		    -- Fields with an integer definition that applies Scale or Offset
-		    -- (NULL, 0 and 255 mean scale 1; NULL and 127 mean offset 0).
+		    -- Fields with an integer definition that applies Scale or Offset.
 		    SELECT
 		        COALESCE(bool_or(d.field_name = 'estimated_vo2_max'), false) AS vo2max,
 		        COALESCE(bool_or(d.field_name = 'peak_epoc'), false) AS epoc,
 		        COALESCE(bool_or(d.field_name = 'recovery_time'), false) AS recovery
 		    FROM developer_field_definitions d
 		    WHERE d.field_name IN ('estimated_vo2_max', 'peak_epoc', 'recovery_time')
-		      AND d.fit_base_type IN (0, 1, 2, 10, 13, 131, 132, 133, 134, 139, 140, 142, 143, 144)
-		      AND ((d.scale IS NOT NULL AND d.scale NOT IN (0, 1, 255))
-		           OR (d."offset" IS NOT NULL AND d."offset" NOT IN (0, 127)))
+		      AND `+database.DeveloperFieldScalesIntegerSQL+`
 		),
 		suunto_raw AS (
 		    SELECT s.activity_id,
