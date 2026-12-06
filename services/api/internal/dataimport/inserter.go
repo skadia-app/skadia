@@ -364,11 +364,13 @@ func (e *Engine) prepareRow(
 		if oldRef, ok := stringVal(val); ok && oldRef != "" {
 			// File-reference columns: use GetIfExists to avoid phantom UUIDs
 			// for files that weren't in the export.
-			if isFileRefColumn(spec.Name, fk) {
+			// Required references resolve the same way: a target that was
+			// not imported becomes NULL, and insertRow skips the row.
+			if isFileRefColumn(spec.Name, fk) || isRequiredRefColumn(spec.Name, fk) {
 				if newRef, exists := idMap.GetIfExists(oldRef); exists {
 					out[fk] = newRef
 				} else {
-					out[fk] = nil // File missing from export
+					out[fk] = nil // Target missing from the export or not imported
 				}
 			} else if isOptionalRefColumn(spec.Name, fk) {
 				if newRef, exists := idMap.GetIfExists(oldRef); exists {
@@ -537,6 +539,9 @@ func (e *Engine) insertRow(
 	targetCols []targetColumn,
 ) (insertResult, error) {
 	if spec.Name == "file_attachments" && (row["file_id"] == nil || row["entity_id"] == nil) {
+		return skippedWithWarning, nil
+	}
+	if missingRequiredRef(spec.Name, row) {
 		return skippedWithWarning, nil
 	}
 	if spec.Name == "automation_rules" {
