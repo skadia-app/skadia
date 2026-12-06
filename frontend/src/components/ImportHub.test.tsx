@@ -373,6 +373,17 @@ describe('ImportHub', () => {
       expect(mocks.apiUpload).toHaveBeenCalledTimes(2)
     })
 
+    it('sends a distinct idempotency key with every activity upload', async () => {
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit'])
+
+      expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+      const keys = mocks.apiUpload.mock.calls.map(call => (call[2] as { idempotencyKey?: string }).idempotencyKey)
+      expect(keys).toHaveLength(2)
+      expect(keys[0]).toBeTruthy()
+      expect(keys[0]).not.toBe(keys[1])
+    })
+
     it('keeps the compact confirmation for a single imported file', async () => {
       const { container } = renderUploadPanel()
       dropFiles(container, ['ride.fit'])

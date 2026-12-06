@@ -214,7 +214,9 @@ function KomootBadge() {
 async function uploadActivityFile(file: File): Promise<unknown> {
   const fd = new FormData()
   fd.append('file', file)
-  return apiUpload<unknown>('/activities/upload', fd)
+  // One key per file lets the client repeat the request once after a token
+  // refresh without risking a second import.
+  return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: crypto.randomUUID() })
 }
 
 async function uploadMediaFiles(files: File[]): Promise<MediaUploadResult> {
