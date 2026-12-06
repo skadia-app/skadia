@@ -777,6 +777,35 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 	return nil
 }
 
+// SetReplacedFileIdentity records the file a re-import replaced the
+// activity with. The file hash is stored so later re-imports recognise the
+// replacing file; it is kept when another activity of the user already holds
+// it (unique per user), so the replace itself never fails on it. Format and
+// filename are recorded only for activities without a stored original: an
+// existing file_id keeps describing the stored file until post-processing
+// links the newly stored original (LinkActivityOriginalFile). Empty values
+// keep the stored ones.
+func (db *DB) SetReplacedFileIdentity(ctx context.Context, id, fileHash, format, filename string) error {
+	_, err := db.Pool.Exec(ctx, `
+		UPDATE activities a SET
+			file_hash = CASE
+				WHEN $2::text IS NULL THEN a.file_hash
+				WHEN EXISTS (SELECT 1 FROM activities o
+				             WHERE o.user_id = a.user_id AND o.file_hash = $2 AND o.id <> a.id) THEN a.file_hash
+				ELSE $2 END,
+			original_file_format = CASE WHEN a.file_id IS NULL
+				THEN COALESCE($3, a.original_file_format) ELSE a.original_file_format END,
+			original_filename = CASE WHEN a.file_id IS NULL
+				THEN COALESCE($4, a.original_filename) ELSE a.original_filename END
+		WHERE a.id = $1`,
+		id, nilIfEmpty(fileHash), nilIfEmpty(format), nilIfEmpty(filename),
+	)
+	if err != nil {
+		return fmt.Errorf("set replaced file identity: %w", err)
+	}
+	return nil
+}
+
 // UpdateActivityFileInfoWithoutStoredFile records the original format and
 // filename of an activity that has no stored original file. Activities with a
 // file_id are left unchanged: their format and filename describe that stored
