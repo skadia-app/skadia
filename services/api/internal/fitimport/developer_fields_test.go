@@ -1,11 +1,16 @@
 package fitimport
 
 import (
+	"bytes"
+	"math"
 	"testing"
+	"time"
 
+	"github.com/muktihari/fit/encoder"
 	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
 )
 
 func TestExtractDeveloperFieldDefs_BasicFields(t *testing.T) {
@@ -149,5 +154,184 @@ func TestExtractDeveloperFieldDefs_MultipleFieldNames(t *testing.T) {
 	// Scale should be nil (invalid)
 	if result[0].Scale != nil {
 		t.Errorf("Scale: expected nil, got %v", *result[0].Scale)
+	}
+}
+
+func TestParseFIT_SuuntoSessionDeveloperFields_ScaledUint16(t *testing.T) {
+	base := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	appID := []byte("SuuntoFitExport1")
+
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type = typedef.FileActivity
+	fileID.Manufacturer = typedef.ManufacturerSuunto
+	fileID.TimeCreated = base
+
+	ddi := mesgdef.NewDeveloperDataId(nil)
+	ddi.DeveloperDataIndex = 0
+	ddi.ApplicationId = appID
+
+	fdRec := mesgdef.NewFieldDescription(nil)
+	fdRec.DeveloperDataIndex = 0
+	fdRec.FieldDefinitionNumber = 1
+	fdRec.FieldName = []string{"recovery_time"}
+	fdRec.Units = []string{"s"}
+	fdRec.FitBaseTypeId = basetype.Uint32
+	fdRec.Scale = 1
+
+	fdEpoc := mesgdef.NewFieldDescription(nil)
+	fdEpoc.DeveloperDataIndex = 0
+	fdEpoc.FieldDefinitionNumber = 4
+	fdEpoc.FieldName = []string{"peak_epoc"}
+	fdEpoc.Units = []string{"l/kg"}
+	fdEpoc.FitBaseTypeId = basetype.Uint16
+	fdEpoc.Scale = 10
+
+	fdVO2 := mesgdef.NewFieldDescription(nil)
+	fdVO2.DeveloperDataIndex = 0
+	fdVO2.FieldDefinitionNumber = 9
+	fdVO2.FieldName = []string{"estimated_vo2_max"}
+	fdVO2.Units = []string{"ml/min/kg"}
+	fdVO2.FitBaseTypeId = basetype.Uint16
+	fdVO2.Scale = 10
+
+	rec := mesgdef.NewRecord(nil)
+	rec.Timestamp = base.Add(10 * time.Second)
+	rec.HeartRate = 150
+
+	sess := mesgdef.NewSession(nil)
+	sess.Sport = typedef.SportRunning
+	sess.StartTime = base
+	sess.Timestamp = base.Add(time.Hour)
+	sess.TotalElapsedTime = 3_600_000
+	sess.TotalTimerTime = 3_600_000
+	sess.SetDeveloperFields(
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 1, Value: proto.Uint32(86400)}, // 24.0 h
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 4, Value: proto.Uint16(1619)},  // 161.9
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 9, Value: proto.Uint16(540)},   // 54.0
+	)
+
+	act := mesgdef.NewActivity(nil)
+	act.Timestamp = base.Add(time.Hour)
+	act.NumSessions = 1
+	act.Type = typedef.ActivityManual
+
+	var buf bytes.Buffer
+	enc := encoder.New(&buf, encoder.WithProtocolVersion(proto.V2))
+	if err := enc.Encode(&proto.FIT{
+		Messages: []proto.Message{
+			fileID.ToMesg(nil),
+			ddi.ToMesg(nil),
+			fdRec.ToMesg(nil),
+			fdEpoc.ToMesg(nil),
+			fdVO2.ToMesg(nil),
+			rec.ToMesg(nil),
+			sess.ToMesg(nil),
+			act.ToMesg(nil),
+		},
+	}); err != nil {
+		t.Fatalf("encode Suunto FIT: %v", err)
+	}
+
+	ad, err := ParseFIT(bytes.NewReader(buf.Bytes()), "suunto_uint16.fit")
+	if err != nil {
+		t.Fatalf("ParseFIT failed: %v", err)
+	}
+
+	if ad.SuuntoVO2max == nil || math.Abs(*ad.SuuntoVO2max-54.0) > 1e-6 {
+		t.Errorf("SuuntoVO2max = %v, want 54.0", ad.SuuntoVO2max)
+	}
+	if ad.SuuntoPeakEPOC == nil || math.Abs(*ad.SuuntoPeakEPOC-161.9) > 1e-6 {
+		t.Errorf("SuuntoPeakEPOC = %v, want 161.9", ad.SuuntoPeakEPOC)
+	}
+	if ad.SuuntoRecoveryTimeH == nil || math.Abs(*ad.SuuntoRecoveryTimeH-24.0) > 1e-6 {
+		t.Errorf("SuuntoRecoveryTimeH = %v, want 24.0", ad.SuuntoRecoveryTimeH)
+	}
+}
+
+func TestParseFIT_SuuntoSessionDeveloperFields_Float32AndInvalidSentinel(t *testing.T) {
+	base := time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)
+	appID := []byte("SuuntoFitExport1")
+
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type = typedef.FileActivity
+	fileID.Manufacturer = typedef.ManufacturerSuunto
+	fileID.TimeCreated = base
+
+	ddi := mesgdef.NewDeveloperDataId(nil)
+	ddi.DeveloperDataIndex = 0
+	ddi.ApplicationId = appID
+
+	fdRec := mesgdef.NewFieldDescription(nil)
+	fdRec.DeveloperDataIndex = 0
+	fdRec.FieldDefinitionNumber = 1
+	fdRec.FieldName = []string{"recovery_time"}
+	fdRec.Units = []string{"s"}
+	fdRec.FitBaseTypeId = basetype.Uint32
+
+	fdEpoc := mesgdef.NewFieldDescription(nil)
+	fdEpoc.DeveloperDataIndex = 0
+	fdEpoc.FieldDefinitionNumber = 4
+	fdEpoc.FieldName = []string{"peak_epoc"}
+	fdEpoc.Units = []string{"l/kg"}
+	fdEpoc.FitBaseTypeId = basetype.Float32
+
+	fdVO2 := mesgdef.NewFieldDescription(nil)
+	fdVO2.DeveloperDataIndex = 0
+	fdVO2.FieldDefinitionNumber = 9
+	fdVO2.FieldName = []string{"estimated_vo2_max"}
+	fdVO2.Units = []string{"ml/min/kg"}
+	fdVO2.FitBaseTypeId = basetype.Float32
+
+	rec := mesgdef.NewRecord(nil)
+	rec.Timestamp = base.Add(10 * time.Second)
+	rec.HeartRate = 155
+
+	sess := mesgdef.NewSession(nil)
+	sess.Sport = typedef.SportRunning
+	sess.StartTime = base
+	sess.Timestamp = base.Add(time.Hour)
+	sess.TotalElapsedTime = 3_600_000
+	sess.TotalTimerTime = 3_600_000
+	sess.SetDeveloperFields(
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 1, Value: proto.Uint32(basetype.Uint32Invalid)}, // invalid → skipped
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 4, Value: proto.Float32(120.6)},
+		proto.DeveloperField{DeveloperDataIndex: 0, Num: 9, Value: proto.Float32(52.2)},
+	)
+
+	act := mesgdef.NewActivity(nil)
+	act.Timestamp = base.Add(time.Hour)
+	act.NumSessions = 1
+	act.Type = typedef.ActivityManual
+
+	var buf bytes.Buffer
+	enc := encoder.New(&buf, encoder.WithProtocolVersion(proto.V2))
+	if err := enc.Encode(&proto.FIT{
+		Messages: []proto.Message{
+			fileID.ToMesg(nil),
+			ddi.ToMesg(nil),
+			fdRec.ToMesg(nil),
+			fdEpoc.ToMesg(nil),
+			fdVO2.ToMesg(nil),
+			rec.ToMesg(nil),
+			sess.ToMesg(nil),
+			act.ToMesg(nil),
+		},
+	}); err != nil {
+		t.Fatalf("encode Suunto float32 FIT: %v", err)
+	}
+
+	ad, err := ParseFIT(bytes.NewReader(buf.Bytes()), "suunto_float32.fit")
+	if err != nil {
+		t.Fatalf("ParseFIT failed: %v", err)
+	}
+
+	if ad.SuuntoVO2max == nil || math.Abs(*ad.SuuntoVO2max-52.2) > 1e-4 {
+		t.Errorf("SuuntoVO2max = %v, want 52.2", ad.SuuntoVO2max)
+	}
+	if ad.SuuntoPeakEPOC == nil || math.Abs(*ad.SuuntoPeakEPOC-120.6) > 1e-4 {
+		t.Errorf("SuuntoPeakEPOC = %v, want 120.6", ad.SuuntoPeakEPOC)
+	}
+	if ad.SuuntoRecoveryTimeH != nil {
+		t.Errorf("SuuntoRecoveryTimeH = %v, want nil for invalid sentinel", *ad.SuuntoRecoveryTimeH)
 	}
 }
