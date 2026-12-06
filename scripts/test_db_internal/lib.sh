@@ -222,6 +222,23 @@ DROP DATABASE IF EXISTS :"db";
 SQL
     fi
   done <<< "$dbs"
+
+  local roles
+  roles="$(psql_admin -c "
+    SELECT r.rolname
+    FROM pg_roles r
+    WHERE r.rolname LIKE 'skadia\_test\_ro\_%' ESCAPE '\'
+      AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil < now())
+      AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.usename = r.rolname)
+      AND NOT EXISTS (SELECT 1 FROM pg_shdepend d WHERE d.refobjid = r.oid)
+    ORDER BY r.rolname")"
+  while IFS= read -r role; do
+    [ -n "$role" ] || continue
+    echo "test_db.sh: dropping orphaned readonly role $role" >&2
+    psql_admin --set=role="$role" <<'SQL' >/dev/null
+DROP ROLE IF EXISTS :"role";
+SQL
+  done <<< "$roles"
 }
 
 cmd_inspect() {

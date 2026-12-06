@@ -3,11 +3,14 @@ package testdb_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 )
 
@@ -87,6 +90,85 @@ func TestOpenReturnsPoolWhenEnvSet(t *testing.T) {
 	pool := testdb.Open(t)
 	if err := pool.Ping(context.Background()); err != nil {
 		t.Fatalf("Ping: %v", err)
+	}
+}
+
+func TestOpenReadonlyUsesSkadiaReadonlyRole(t *testing.T) {
+	ctx := context.Background()
+	adminPool := testdb.Open(t)
+
+	var canLogin bool
+	var roleConfig []string
+	if err := adminPool.QueryRow(ctx,
+		`SELECT rolcanlogin, COALESCE(rolconfig, ARRAY[]::text[]) FROM pg_roles WHERE rolname = 'skadia_readonly'`,
+	).Scan(&canLogin, &roleConfig); err != nil {
+		t.Fatalf("inspect skadia_readonly catalog entry: %v", err)
+	}
+	if !canLogin {
+		t.Fatal("skadia_readonly must have rolcanlogin = true")
+	}
+	if !slices.Contains(roleConfig, "statement_timeout=5000") {
+		t.Fatalf("skadia_readonly rolconfig = %v, want statement_timeout=5000", roleConfig)
+	}
+
+	var loginRole string
+	t.Run("ephemeral_role", func(t *testing.T) {
+		roPool := testdb.OpenReadonly(t)
+		var currentUser, statementTimeout string
+		if err := roPool.QueryRow(ctx,
+			`SELECT current_user, session_user, current_setting('statement_timeout')`,
+		).Scan(&currentUser, &loginRole, &statementTimeout); err != nil {
+			t.Fatalf("query role metadata: %v", err)
+		}
+		if currentUser != "skadia_readonly" {
+			t.Fatalf("current_user = %q, want skadia_readonly", currentUser)
+		}
+		if !strings.HasPrefix(loginRole, "skadia_test_ro_") {
+			t.Fatalf("session_user = %q, want skadia_test_ro_* prefix", loginRole)
+		}
+		if statementTimeout != "5s" {
+			t.Fatalf("statement_timeout = %q, want 5s", statementTimeout)
+		}
+
+		// Positive check: whitelisted public table is readable.
+		var segmentCount int
+		if err := roPool.QueryRow(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM segments LIMIT 1) t`).Scan(&segmentCount); err != nil {
+			t.Fatalf("readonly role should be able to select from segments: %v", err)
+		}
+
+		// Negative check: non-whitelisted table is denied with SQLSTATE 42501.
+		var userCount int
+		err := roPool.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount)
+		assertPGCode(t, err, "42501", "SELECT FROM users")
+
+		// Negative check: DDL is denied with SQLSTATE 42501.
+		_, err = roPool.Exec(ctx, `CREATE TABLE skadia_ro_should_fail (id INT)`)
+		assertPGCode(t, err, "42501", "CREATE TABLE")
+	})
+
+	if loginRole == "" {
+		t.Fatal("ephemeral loginRole was not captured by subtest")
+	}
+	var stillExists bool
+	if err := adminPool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, loginRole).Scan(&stillExists); err != nil {
+		t.Fatalf("check role cleanup: %v", err)
+	}
+	if stillExists {
+		t.Fatalf("ephemeral role %q was not dropped by t.Cleanup", loginRole)
+	}
+}
+
+func assertPGCode(t *testing.T, err error, wantCode, op string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s unexpectedly succeeded; want SQLSTATE %s", op, wantCode)
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		t.Fatalf("%s returned non-PgError %T (%v); want SQLSTATE %s", op, err, err, wantCode)
+	}
+	if pgErr.Code != wantCode {
+		t.Fatalf("%s returned SQLSTATE %s (%s); want %s", op, pgErr.Code, pgErr.Message, wantCode)
 	}
 }
 
