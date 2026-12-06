@@ -455,6 +455,62 @@ describe('ImportHub', () => {
       }
     })
 
+    it('announces through a single live region that changes only when the batch size changes or ends', async () => {
+      const first = deferred<unknown>()
+      const second = deferred<unknown>()
+      mocks.apiUpload.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['a.fit', 'b.fit'])
+      expect(await screen.findByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+
+      const region = screen.getByRole('status')
+      expect(screen.getAllByRole('status')).toHaveLength(1)
+      expect(region).toHaveAttribute('aria-live', 'polite')
+      expect(region).toHaveTextContent('Upload läuft: 2 Dateien')
+
+      first.resolve({ activity: { id: 'act-a' } })
+      expect(await screen.findByText('1 von 2 Dateien verarbeitet')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload läuft: 2 Dateien')
+
+      dropFiles(container, ['c.fit'])
+      expect(await screen.findByText('1 von 3 Dateien verarbeitet')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload läuft: 3 Dateien')
+
+      mocks.apiUpload.mockResolvedValueOnce({ activity: { id: 'act-c' } })
+      second.resolve({ activity: { id: 'act-b' } })
+      expect(await screen.findByText('3 Dateien verarbeitet')).toBeInTheDocument()
+      expect(region).toHaveTextContent('Upload abgeschlossen: 3 Dateien verarbeitet · 3 importiert')
+      expect(screen.getAllByRole('status')).toHaveLength(1)
+    })
+
+    it('scrolls the file being processed into view without moving focus', async () => {
+      const scrolled: Array<string | null> = []
+      const original = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = vi.fn(function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+        expect(options).toEqual({ block: 'nearest' })
+        scrolled.push(this.querySelector('[title]')?.getAttribute('title') ?? null)
+      })
+      try {
+        const first = deferred<unknown>()
+        const second = deferred<unknown>()
+        mocks.apiUpload.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+
+        const { container } = renderUploadPanel()
+        dropFiles(container, ['a.fit', 'b.fit'])
+        expect(await screen.findByText('0 von 2 Dateien verarbeitet')).toBeInTheDocument()
+        expect(scrolled).toEqual(['a.fit'])
+
+        first.resolve({ activity: { id: 'act-a' } })
+        await waitFor(() => expect(scrolled).toEqual(['a.fit', 'b.fit']))
+        second.resolve({ activity: { id: 'act-b' } })
+        expect(await screen.findByText('2 Dateien verarbeitet')).toBeInTheDocument()
+        expect(document.body).toHaveFocus()
+      } finally {
+        Element.prototype.scrollIntoView = original
+      }
+    })
+
     it('keeps the compact confirmation for a single imported file', async () => {
       const { container } = renderUploadPanel()
       dropFiles(container, ['ride.fit'])

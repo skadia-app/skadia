@@ -179,6 +179,11 @@
       "progress_other": "{{completed}} di {{count}} file elaborati",
       "progressLabel": "Avanzamento del caricamento",
       "errorHttp": "Il server non ha accettato il file (HTTP {{status}})",
+      "announce": {
+        "running_one": "Caricamento in corso: {{count}} file",
+        "running_other": "Caricamento in corso: {{count}} file",
+        "finished": "Caricamento completato: {{details}}"
+      },
       "finished_one": "{{count}} file elaborato",
       "finished_other": "{{count}} file elaborati",
       "state": {
