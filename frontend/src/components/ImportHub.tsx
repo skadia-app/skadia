@@ -211,18 +211,18 @@ function KomootBadge() {
 // Upload helpers
 // ---------------------------------------------------------------------------
 
-async function uploadActivityFile(file: File): Promise<unknown> {
+async function uploadActivityFile(file: File, signal: AbortSignal): Promise<unknown> {
   const fd = new FormData()
   fd.append('file', file)
   // One key per file lets the client repeat the request once after a token
   // refresh without risking a second import.
-  return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: crypto.randomUUID() })
+  return apiUpload<unknown>('/activities/upload', fd, { idempotencyKey: crypto.randomUUID(), signal })
 }
 
-async function uploadMediaFiles(files: File[]): Promise<MediaUploadResult> {
+async function uploadMediaFiles(files: File[], signal: AbortSignal): Promise<MediaUploadResult> {
   const fd = new FormData()
   for (const f of files) fd.append('files', f)
-  return apiUpload<MediaUploadResult>('/upload/media', fd)
+  return apiUpload<MediaUploadResult>('/upload/media', fd, { signal })
 }
 
 // ---------------------------------------------------------------------------
@@ -667,6 +667,21 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
   const { t } = useTranslation()
   const [uploadState, setUploadState] = useState<UploadState>({ type: 'idle' })
   const runRef = useRef<UploadRun | null>(null)
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // The run state is local to this hook instance. Leaving the page aborts the
+  // remaining requests instead of letting an invisible run continue (and a
+  // remounted panel start a parallel one). The server finishes a file it has
+  // already accepted, so an aborted in-flight file may still be imported.
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    abortRef.current = controller
+    return () => {
+      controller.abort()
+      clearTimeout(successTimerRef.current)
+    }
+  }, [])
 
   const handleFiles = useCallback(
     async (files: File[]) => {
@@ -698,6 +713,9 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
         return
       }
 
+      clearTimeout(successTimerRef.current)
+      abortRef.current ??= new AbortController()
+      const { signal } = abortRef.current
       const run = createUploadRun()
       appendToRun(run, files)
       runRef.current = run
@@ -705,6 +723,7 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
 
       try {
         for (;;) {
+          if (signal.aborted) return
           const index = run.entries.findIndex(entry => entry.state === 'waiting')
           const file = index >= 0 ? run.files[index] : undefined
           if (file) {
@@ -715,8 +734,11 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
             run.phase = 'activity'
             settle({ state: 'processing' })
             try {
-              settle(classifyUploadResponse(await uploadActivityFile(file)))
+              const outcome = classifyUploadResponse(await uploadActivityFile(file, signal))
+              if (signal.aborted) return
+              settle(outcome)
             } catch (err) {
+              if (signal.aborted) return
               settle(classifyUploadError(err))
             }
             continue
@@ -730,11 +752,13 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
             run.media.attempted = true
             publish()
             try {
-              const result = await uploadMediaFiles(mediaFiles)
+              const result = await uploadMediaFiles(mediaFiles, signal)
+              if (signal.aborted) return
               run.media.results.push(...result.results)
               run.media.succeeded = true
               refetchQueueCount()
             } catch (err) {
+              if (signal.aborted) return
               const msg = err instanceof Error ? err.message : String(err)
               run.media.failure = msg
               run.media.results.push(
@@ -754,7 +778,10 @@ function useImportHubUpload(refetchQueueCount: () => unknown) {
           const only = entries[0]
           if (entries.length === 1 && (only.state === 'imported' || only.state === 'duplicate')) {
             setUploadState({ type: 'success', count: only.state === 'imported' ? 1 : 0 })
-            setTimeout(() => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)), 4000)
+            successTimerRef.current = setTimeout(
+              () => setUploadState(prev => (prev.type === 'success' ? { type: 'idle' } : prev)),
+              4000,
+            )
           } else {
             publish()
           }
