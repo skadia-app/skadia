@@ -83,3 +83,82 @@ const (
 	// at which the stationary_heavy reason is reported (informational).
 	stationaryHeavyShare = 0.50
 )
+
+// Altitude quality.
+const (
+	// altitudeStepMinM and altitudeStepWindow: an altitude change larger
+	// than altitudeStepMinM within altitudeStepWindow is a step unless the
+	// horizontal (raw) displacement over the same samples is at least as
+	// large, i.e. the implied grade stays within 100 %.
+	altitudeStepMinM   = 30.0
+	altitudeStepWindow = 2 * time.Second
+
+	// Start drift: the altitude trend over the first startDriftWindow is
+	// compared with the trends of the following startDriftWindow blocks.
+	// The trend of a stretch is its least-squares slope times
+	// startDriftWindow. Drift is reported when the start trend is at least
+	// startDriftMinM and more than startDriftFactor times the median
+	// absolute trend of the later blocks (floored at startDriftRestFloorM).
+	// Blocks shorter than startDriftMinBlock are ignored; without a later
+	// block the test is skipped.
+	startDriftWindow     = 5 * time.Minute
+	startDriftMinM       = 10.0
+	startDriftFactor     = 3.0
+	startDriftRestFloorM = 1.0
+	startDriftMinBlock   = time.Minute
+)
+
+// Moving time (recording).
+const (
+	// movingWindow is the width of the centred window over which
+	// displacement is measured for one second.
+	movingWindow = 30 * time.Second
+	// movingHorizontalM and movingVerticalM: a second is moving when the
+	// cleaned horizontal displacement or the barometric vertical
+	// displacement over movingWindow reaches these values.
+	movingHorizontalM = 15.0
+	movingVerticalM   = 3.0
+	// deviceSpeedMovingMS: without GPS, a second is moving when the device
+	// speed exceeds this value.
+	deviceSpeedMovingMS = 0.3
+)
+
+// Eligibility.
+const (
+	// minGPSCoverage: below this share of the active window covered by
+	// fixes the activity counts as "no GPS".
+	minGPSCoverage = 0.20
+)
+
+// Hard rules.
+const (
+	// H-dist-lower-bound: file < LB − max(lbRel × LB, lbAbsM).
+	lbRel  = 0.03
+	lbAbsM = 300.0
+	// H-dist-frozen: frozen displacement ≥ max(frozenAbsM, frozenRel × gps).
+	frozenAbsM = 300.0
+	frozenRel  = 0.05
+	// H-elev-gain / H-elev-loss: file < max rise (drop) − elevMarginM.
+	elevMarginM = 10.0
+	// H-moving: file > elapsed + movingElapsedTolS (rounding of whole
+	// seconds), or file < recording × movingMinRatio.
+	movingElapsedTolS = 1.0
+	movingMinRatio    = 0.5
+)
+
+// Soft rules: |file − candidate| > rel × candidate and > abs.
+const (
+	softDistRel    = 0.08
+	softDistAbsM   = 300.0
+	softElevRel    = 0.15
+	softElevAbsM   = 50.0
+	softMovingRel  = 0.20
+	softMovingAbsS = 600.0
+)
+
+// Recording-group siblings: a sibling is independent evidence when its
+// device differs, or when at least siblingDiffShare of the timestamps
+// (symmetric difference over union) or of the point count differ.
+const (
+	siblingDiffShare = 0.10
+)

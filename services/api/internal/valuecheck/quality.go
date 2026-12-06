@@ -34,10 +34,33 @@ const (
 	ReasonStationaryHeavy Reason = "stationary_heavy"
 )
 
+// Altitude reason codes.
+const (
+	// ReasonAltitudeGPSOnly: the altitude has the noise signature of GPS
+	// altitude; the quality is at best fair.
+	ReasonAltitudeGPSOnly Reason = "altitude_gps_only"
+	// ReasonAltitudeSourceUnknown: the altitude source cannot be told apart
+	// (flat terrain or too few moving samples).
+	ReasonAltitudeSourceUnknown Reason = "altitude_source_unknown"
+	// ReasonAltitudeSteps: an altitude step not matched by movement.
+	ReasonAltitudeSteps Reason = "altitude_steps"
+	// ReasonAltitudeStartDrift: the altitude drifts during the first
+	// minutes compared with the rest of the recording.
+	ReasonAltitudeStartDrift Reason = "altitude_start_drift"
+)
+
+// Moving-time reason codes.
+const (
+	// ReasonMovingDeviceSpeed: moving time derived from the device speed
+	// (no usable GPS); the device value under test is its own reference,
+	// so the quality is at best fair.
+	ReasonMovingDeviceSpeed Reason = "moving_time_device_speed"
+)
+
 // Quality is a tier plus the reasons behind it.
 type Quality struct {
-	Tier    Tier
-	Reasons []Reason
+	Tier    Tier     `json:"tier"`
+	Reasons []Reason `json:"reasons,omitempty"`
 }
 
 // GPSQuality is the quality of the GPS recording and the figures it is
