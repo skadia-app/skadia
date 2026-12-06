@@ -18,7 +18,7 @@ import { useECharts } from '@/hooks/useECharts'
 import { aggregateScaleLevels } from '@/lib/scaleAggregation'
 import { ScaleBadge } from './ScaleBadge'
 import { SummitBadge } from './SummitBadge'
-import { HIGHWAY_LABELS, SURFACE_GROUPS } from '@/lib/surfaceConstants'
+import { highwayLabel, surfaceGroupKey, surfaceGroupLabel } from '@/lib/surfaceConstants'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 echarts.use([
@@ -390,8 +390,8 @@ function RouteProfileChart({
             if (!pt) return ''
 
             const ws = lookupWaySurface(subSegmentRanges, pt.distanceKm * 1000)
-            const wayLabel = ws ? (HIGHWAY_LABELS[ws.highway] ?? ws.highway) : null
-            const surfaceLabel = ws ? (SURFACE_GROUPS[ws.surface] ?? ws.surface) : null
+            const wayLabel = ws ? highwayLabel(ws.highway) : null
+            const surfaceLabel = ws ? surfaceGroupLabel(surfaceGroupKey(ws.surface)) : null
 
             return `
               <div style="font-size:11px;line-height:1.7">

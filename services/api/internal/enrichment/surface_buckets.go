@@ -2,7 +2,7 @@ package enrichment
 
 // surfaceIDToGroup maps OSM-surface-enum-IDs (1..37, see routing/graph/tags.go
 // surfaceEnum) onto the German parent-group labels used by
-// frontend/src/lib/surfaceConstants.ts SURFACE_GROUPS. Backend persists only
+// frontend/src/lib/surfaceConstants.ts SURFACE_GROUP_KEYS. Backend persists only
 // these parent-group strings into segment_type_meta.surface — never raw OSM IDs,
 // never user-only sub-types ("Naturweg (fest)"/"Wechselnd"/...).
 //

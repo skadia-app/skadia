@@ -2,10 +2,11 @@ import { memo, useMemo, useState, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import StackedBar from '@/components/shared/StackedBar'
 import {
-  SURFACE_GROUPS,
+  surfaceGroupKey,
+  surfaceGroupLabels,
+  highwayLabels,
   SURFACE_COLORS,
   HIGHWAY_COLORS,
-  HIGHWAY_LABELS,
   type AggregatedSurface,
   MAX_DISPLAYED,
   MIN_SHOWN,
@@ -31,11 +32,11 @@ interface Props {
 
 function buildAggregated(
   items: { key: string; distanceM: number; percentage: number }[],
-  groupMap?: Record<string, string>,
+  groupKeyOf?: (key: string) => string,
 ): AggregatedSurface[] {
   const merged = new Map<string, number>()
   for (const item of items) {
-    const group = groupMap ? (groupMap[item.key] ?? item.key) : item.key
+    const group = groupKeyOf ? groupKeyOf(item.key) : item.key
     merged.set(group, (merged.get(group) ?? 0) + item.distanceM)
   }
 
@@ -85,7 +86,7 @@ function RouteSurfacesBar({ segments, onHighlight, pinnedType = null, onPin }: P
 
     return {
       highways: buildAggregated(hwRaw),
-      surfaces: buildAggregated(sfRaw, SURFACE_GROUPS),
+      surfaces: buildAggregated(sfRaw, surfaceGroupKey),
     }
   }, [segments])
 
@@ -147,7 +148,7 @@ function RouteSurfacesBar({ segments, onHighlight, pinnedType = null, onPin }: P
         <StackedBar
           aggregated={highways}
           colorMap={HIGHWAY_COLORS}
-          labelMap={HIGHWAY_LABELS}
+          labelMap={highwayLabels()}
           title={t('routePlanner.surfaces.highways')}
           compact
           onHover={handleHwHover}
@@ -159,6 +160,7 @@ function RouteSurfacesBar({ segments, onHighlight, pinnedType = null, onPin }: P
         <StackedBar
           aggregated={surfaces}
           colorMap={SURFACE_COLORS}
+          labelMap={surfaceGroupLabels()}
           title={t('routePlanner.surfaces.surfaces')}
           compact
           onHover={handleSfHover}

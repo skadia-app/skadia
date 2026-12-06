@@ -4,7 +4,13 @@ import { useTranslation } from 'react-i18next'
 import { Info, Loader2 } from 'lucide-react'
 import type { ActivityTrackSummary, TrackSummarySurfaceItem } from '@/api/trackSummary'
 import type { HighlightKind } from '@/hooks/useStickyHighlight'
-import { SURFACE_COLORS, HIGHWAY_COLORS, aggregateSurfaces, aggregateHighways } from '@/lib/surfaceConstants'
+import {
+  SURFACE_COLORS,
+  HIGHWAY_COLORS,
+  aggregateSurfaces,
+  aggregateHighways,
+  surfaceGroupLabels,
+} from '@/lib/surfaceConstants'
 import StackedBar from '@/components/shared/StackedBar'
 import { useActiveJobs } from '@/lib/useActiveJobs'
 
@@ -103,10 +109,7 @@ export default function SurfacesSection({
   const aggregatedHighways = aggregateHighways(highwayRows)
   const displayedSurfaces = localizedAggregated(aggregatedSurfaces)
   const displayedHighways = localizedAggregated(aggregatedHighways)
-  const surfaceLabels = t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }) as Record<
-    string,
-    string
-  >
+  const surfaceLabels = surfaceGroupLabels()
   const highwayLabels = t('activityOperations.surfaces.highwayLabels', { returnObjects: true }) as Record<
     string,
     string
