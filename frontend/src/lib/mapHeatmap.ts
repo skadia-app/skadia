@@ -1,9 +1,5 @@
 import type { Map as MaplibreMap } from 'maplibre-gl'
-
-/** Tile base URL — routed through the Go API for authentication + per-user heatmap isolation. */
-const MARTIN_BASE: string =
-  (import.meta as unknown as { env: Record<string, string> }).env?.VITE_MARTIN_URL ??
-  `${window.location.origin}/api/v1/tiles`
+import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 
 export const HEATMAP_SOURCE_ID = 'heatmap'
 
@@ -67,7 +63,7 @@ export function deriveHeatmapGlowColors(hex: string): [string, string, string, s
 /** Builds the Martin tile URL for one user's heatmap_lines tiles. */
 export function buildHeatmapTileUrl(userID: string): string {
   const params = new URLSearchParams({ user_id: userID, _v: '125' })
-  return `${MARTIN_BASE}/heatmap_lines/{z}/{x}/{y}?${params.toString()}`
+  return `${getTileBaseUrl()}/heatmap_lines/{z}/{x}/{y}?${params.toString()}`
 }
 
 /**

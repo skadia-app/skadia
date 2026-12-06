@@ -1,0 +1,373 @@
+import { renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MapLayer } from '@/api/mapLayers'
+import { MAP_DEFAULTS_STORAGE_KEY } from '@/lib/mapDefaults'
+import { resetOfflineFallbackProbeForTests } from '@/lib/offlineFallbackProbe'
+
+const useMapLayersMock = vi.fn()
+const useMapLayersMergedMock = vi.fn()
+const useCapabilitiesMock = vi.fn()
+const addToastMock = vi.fn()
+const mockThemeState = { theme: 'light' as 'light' | 'dark' }
+const mockI18nState = { language: 'de-CH' }
+
+vi.mock('@/hooks/useMapLayers', () => ({
+  useMapLayers: () => useMapLayersMock(),
+  useMapLayersMerged: () => useMapLayersMergedMock(),
+}))
+
+vi.mock('@/hooks/useCapabilities', () => ({
+  useCapabilities: () => useCapabilitiesMock(),
+}))
+
+vi.mock('@/lib/theme', () => ({
+  useTheme: () => ({ theme: mockThemeState.theme, setTheme: vi.fn(), toggle: vi.fn() }),
+}))
+
+vi.mock('@/lib/toast', () => ({
+  useOptionalToast: () => ({
+    toasts: [],
+    addToast: addToastMock,
+    removeToast: vi.fn(),
+    clearGroup: vi.fn(),
+  }),
+}))
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ i18n: mockI18nState, t: (k: string) => k }),
+}))
+
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
+
+function makeLayer(key: string, overrides: Partial<MapLayer> = {}): MapLayer {
+  return {
+    id: key === 'osm' ? 1 : 2,
+    key,
+    role: 'base',
+    name: key,
+    source_kind: 'raster_tiles',
+    url_template: `https://tiles.example.test/${key}/{z}/{x}/{y}.png`,
+    attribution: 'Test',
+    default_opacity: 100,
+    is_system: true,
+    enabled: true,
+    sort_order: 1,
+    proxy_through_backend: false,
+    created_at: '',
+    updated_at: '',
+    ...overrides,
+  }
+}
+
+describe('useBaseMapStyle', () => {
+  const osmLayer = makeLayer('osm', { id: 1 })
+  const topoLayer = makeLayer('topo', { id: 2 })
+
+  beforeEach(() => {
+    localStorage.clear()
+    resetOfflineFallbackProbeForTests()
+    mockThemeState.theme = 'light'
+    mockI18nState.language = 'de-CH'
+    useMapLayersMock.mockReset()
+    useMapLayersMergedMock.mockReset()
+    useCapabilitiesMock.mockReset()
+    addToastMock.mockReset()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns null style while map layers or capabilities are loading', () => {
+    useMapLayersMock.mockReturnValue({
+      isLoading: true,
+      capabilitiesLoading: true,
+      base: [osmLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: undefined, isLoading: true })
+
+    const { result } = renderHook(() => useBaseMapStyle())
+    expect(result.current.isLoading).toBe(true)
+    expect(result.current.layer).toBeNull()
+    expect(result.current.style).toBeNull()
+    expect(result.current.styleKey).toBeNull()
+  })
+
+  it('uses the stored defaultBaseStyle from skadia-map-defaults when no selectedKey is given', () => {
+    localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, topoLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: {}, isLoading: false })
+
+    const { result } = renderHook(() => useBaseMapStyle())
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.layer?.key).toBe('topo')
+    expect(result.current.styleKey).toBe('topo')
+    expect(result.current.style).not.toBeNull()
+  })
+
+  it('prefers an explicit selectedKey over the stored default', () => {
+    localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, topoLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: {}, isLoading: false })
+
+    const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+    expect(result.current.layer?.key).toBe('osm')
+    expect(result.current.styleKey).toBe('osm')
+  })
+
+  it('falls back to base[0] without mutating localStorage when the stored key is absent', () => {
+    localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'local' }))
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, topoLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: {}, isLoading: false })
+
+    const { result } = renderHook(() => useBaseMapStyle())
+    expect(result.current.layer?.key).toBe('osm')
+    expect(JSON.parse(localStorage.getItem(MAP_DEFAULTS_STORAGE_KEY) ?? '{}')).toEqual({
+      defaultBaseStyle: 'local',
+    })
+  })
+
+  it('switches cleanly once capabilities finish loading and reveal a capability-gated default', () => {
+    localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
+    useMapLayersMock.mockReturnValue({
+      isLoading: true,
+      capabilitiesLoading: true,
+      base: [osmLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: undefined, isLoading: true })
+
+    const { result, rerender } = renderHook(() => useBaseMapStyle())
+    expect(result.current.style).toBeNull()
+
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, topoLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: {}, isLoading: false })
+
+    rerender()
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.layer?.key).toBe('topo')
+    expect(result.current.styleKey).toBe('topo')
+  })
+
+  it('includes theme flavor and normalized language in styleKey for protomaps_offline', () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    const { result, rerender } = renderHook(() => useBaseMapStyle({ selectedKey: 'offline' }))
+    expect(result.current.styleKey).toBe('offline:light:de')
+
+    mockThemeState.theme = 'dark'
+    rerender()
+    expect(result.current.styleKey).toBe('offline:dark:de')
+
+    mockI18nState.language = 'fr-FR'
+    rerender()
+    expect(result.current.styleKey).toBe('offline:dark:fr')
+  })
+
+  it('keeps the external layer when reachable and emits no fallback toast', async () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    const fetchMock = vi.fn(async () => new Response('', { status: 200, headers: { 'content-type': 'image/png' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false)
+      expect(result.current.layer?.key).toBe('osm')
+    })
+    expect(result.current.isFallbackActive).toBe(false)
+    expect(addToastMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to offline for the session, toasts once across maps, and never mutates localStorage', async () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    localStorage.setItem(MAP_DEFAULTS_STORAGE_KEY, JSON.stringify({ defaultBaseStyle: 'topo' }))
+    localStorage.setItem('skadia-map-viewport', JSON.stringify({ baseStyle: 'topo', center: [10, 50], zoom: 8 }))
+
+    const fetchMock = vi.fn(
+      async () =>
+        new Response('<html>captive portal</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, topoLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, topoLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    const first = renderHook(() => useBaseMapStyle())
+    const second = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+
+    await waitFor(() => {
+      expect(first.result.current.isLoading).toBe(false)
+      expect(first.result.current.layer?.key).toBe('offline')
+      expect(second.result.current.layer?.key).toBe('offline')
+    })
+
+    expect(first.result.current.isFallbackActive).toBe(true)
+    expect(second.result.current.isFallbackActive).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(addToastMock).toHaveBeenCalledTimes(1)
+    expect(addToastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'info',
+        title: 'map.offlineFallback.title',
+      }),
+    )
+
+    // Stored defaults and viewport must remain untouched.
+    expect(JSON.parse(localStorage.getItem(MAP_DEFAULTS_STORAGE_KEY) ?? '{}')).toEqual({ defaultBaseStyle: 'topo' })
+    expect(JSON.parse(localStorage.getItem('skadia-map-viewport') ?? '{}').baseStyle).toBe('topo')
+
+    // Simulated reload with internet restores the stored choice.
+    first.unmount()
+    second.unmount()
+    resetOfflineFallbackProbeForTests()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 200, headers: { 'content-type': 'image/png' } })),
+    )
+
+    const reloaded = renderHook(() => useBaseMapStyle())
+    await waitFor(() => {
+      expect(reloaded.result.current.isLoading).toBe(false)
+      expect(reloaded.result.current.layer?.key).toBe('topo')
+    })
+    expect(reloaded.result.current.isFallbackActive).toBe(false)
+  })
+
+  it('keeps the current layer while a newly selected external host is probed', async () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    const otherHostLayer = makeLayer('other', {
+      id: 4,
+      url_template: 'https://other.example.test/{z}/{x}/{y}.png',
+    })
+    const pending: { release: (() => void) | null } = { release: null }
+    const fetchMock = vi.fn((url: string) => {
+      if (new URL(url).host === 'other.example.test') {
+        return new Promise<Response>(resolve => {
+          pending.release = () => resolve(new Response('', { status: 200, headers: { 'content-type': 'image/png' } }))
+        })
+      }
+      return Promise.resolve(new Response('', { status: 200, headers: { 'content-type': 'image/png' } }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, otherHostLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, otherHostLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    const { result, rerender } = renderHook(({ key }) => useBaseMapStyle({ selectedKey: key }), {
+      initialProps: { key: 'osm' },
+    })
+    await waitFor(() => {
+      expect(result.current.layer?.key).toBe('osm')
+    })
+
+    rerender({ key: 'other' })
+    // While the new host is probed the map keeps a style instead of getting null.
+    expect(result.current.isLoading).toBe(false)
+    expect(result.current.layer?.key).toBe('osm')
+    expect(result.current.style).not.toBeNull()
+
+    await waitFor(() => expect(pending.release).not.toBeNull())
+    pending.release?.()
+    await waitFor(() => {
+      expect(result.current.layer?.key).toBe('other')
+    })
+  })
+})

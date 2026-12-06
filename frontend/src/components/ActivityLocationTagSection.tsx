@@ -1,16 +1,8 @@
-import {
-  useState,
-  useEffect,
-  useRef,
-  useCallback,
-  useMemo,
-  useTransition,
-  type ChangeEvent,
-  type KeyboardEvent,
-} from 'react'
+import { useState, useEffect, useRef, useCallback, useTransition, type ChangeEvent, type KeyboardEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { assignActivitiesToTag, unassignActivitiesFromTag } from '@/api/tags'
 import type { Tag } from '@/api/tags'
@@ -19,9 +11,7 @@ import { useCreateLocationTag } from '@/hooks/useCreateLocationTag'
 import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useToast } from '@/lib/toast'
 import ColorPicker from '@/components/ColorPicker'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { apiFetch } from '@/lib/auth'
 
 interface GeoSearchResult {
@@ -215,32 +205,27 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
   const mountedRef = useRef(true)
   const [pendingCoords, setPendingCoords] = useState<{ lat: number; lng: number } | null>(null)
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-
-  // Compute the initial base style once layers have loaded; fall back to
-  // the first available layer so the map renders as soon as data arrives.
-  // useMemo stabilizes the style object reference so the init effect only
-  // fires once (when base[0] and caps both arrive), not on every render.
-  const defaultLayer = base[0]
-  const mapStyle = useMemo(
-    () => (defaultLayer ? buildLayerStyle(defaultLayer, caps ?? {}) : null),
-    // Re-derive only when the layer key or caps reference changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [defaultLayer?.key, caps],
-  )
+  const { style: mapStyle, styleKey } = useBaseMapStyle()
+  const mapStyleRef = useRef(mapStyle)
+  const styleKeyRef = useRef(styleKey)
+  mapStyleRef.current = mapStyle
+  styleKeyRef.current = styleKey
+  const hasStyle = mapStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
-    // Guard: mapStyle is null until layers load; also skip if map already exists.
-    if (!mapContainer.current || !mapStyle || mapRef.current) return
+    const initStyle = mapStyleRef.current
+    if (!mapContainer.current || !initStyle || mapRef.current) return
+    appliedStyleKeyRef.current = styleKeyRef.current
 
     const map = new maplibregl.Map({
       container: mapContainer.current,
-      style: mapStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: [10, 47],
       zoom: 4,
       interactive: true,
+      transformRequest: mapRequestTransform,
     })
 
     mapRef.current = map
@@ -262,10 +247,18 @@ function LocationPickerMap({ onConfirm, onCancel }: LocationPickerMapProps) {
       markerRef.current?.remove()
       markerRef.current = null
       map.remove()
+      mapRef.current = null
     }
-    // mapStyle triggers init once layers arrive; mapRef guard prevents re-init.
+    // hasStyle flips false -> true once layers+capabilities finish loading; mapRef guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapStyle])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapStyle || !styleKey || appliedStyleKeyRef.current === styleKey) return
+    appliedStyleKeyRef.current = styleKey
+    map.setStyle(mapStyle)
+  }, [mapStyle, styleKey])
 
   const handleGeoSelect = useCallback((lat: number, lng: number) => {
     if (!mountedRef.current) return

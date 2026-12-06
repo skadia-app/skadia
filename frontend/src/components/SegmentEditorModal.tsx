@@ -5,7 +5,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
-import type { RequestParameters } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // @ts-ignore — maplibre-gl-draw has no bundled TS types for default import
 import MapboxDraw from 'maplibre-gl-draw'
@@ -22,12 +21,12 @@ import { cn } from '@/lib/utils'
 import { haversineM } from '@/lib/geoUtils'
 import { detectLapCrossings } from './segment-editor/TrackMode'
 import { addHeatmapLayers, removeHeatmapLayers, buildHeatmapTileUrl, loadHeatmapColor } from '@/lib/mapHeatmap'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
+import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
 import { apiClient } from '@/api/client'
-import { getToken } from '@/lib/auth'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import {
   createCheckpointCourse,
   createSegment,
@@ -300,21 +299,30 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     trackPointsRef.current = trackPoints
   }, [trackPoints])
 
-  const { base } = useMapLayers()
-  const supportedBase = useMemo(() => base.filter(l => l.source_kind !== 'protomaps_offline'), [base])
   const { data: caps } = useCapabilities()
   const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
-  const [mapStyle, setMapStyle] = useState<string>('osm')
+  const [mapStyle, setMapStyle] = useState<string>(loadDefaultBaseStyle)
+  const {
+    baseLayers: supportedBase,
+    style: resolvedStyle,
+    styleKey: resolvedStyleKey,
+    isLoading: baseStyleLoading,
+  } = useBaseMapStyle({ selectedKey: mapStyle })
 
-  // Sync styleKey to DB reality: if the persisted key is no longer in supportedBase
-  // (admin disabled it or it is protomaps_offline), fall back to supportedBase[0].
+  // Sync styleKey to DB reality once loaded: if the persisted key is no longer
+  // in supportedBase (admin disabled it), fall back to supportedBase[0].
   useEffect(() => {
-    if (supportedBase.length > 0 && !supportedBase.find(l => l.key === mapStyle)) {
+    if (!baseStyleLoading && supportedBase.length > 0 && !supportedBase.find(l => l.key === mapStyle)) {
       setMapStyle(supportedBase[0].key)
     }
-  }, [supportedBase, mapStyle])
+  }, [baseStyleLoading, supportedBase, mapStyle])
 
-  const selectedBaseLayer = supportedBase.find(l => l.key === mapStyle) ?? supportedBase[0]
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
   const [heatmapOn, setHeatmapOn] = useState(false)
 
   // ── styleVersion: bumped by persistent style.load handler (A4) ───────────
@@ -566,22 +574,16 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     const pts = trackPointsRef.current
     const initialCenter: [number, number] = pts && pts.length > 0 ? [pts[0].lng, pts[0].lat] : [11.0, 48.0]
 
-    const initLayer = supportedBase.find(l => l.key === mapStyle) ?? supportedBase[0]
-    const initStyle = initLayer ? buildLayerStyle(initLayer, caps ?? {}) : null
+    const initStyle = resolvedStyleRef.current
     if (!initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container,
-      style: initStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: initialCenter,
       zoom: 12,
-      transformRequest: (url: string): RequestParameters => {
-        if (url.includes('/api/v1/tiles/')) {
-          const token = getToken()
-          if (token) return { url, headers: { Authorization: `Bearer ${token}` } }
-        }
-        return { url }
-      },
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 
@@ -709,22 +711,21 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
       map.remove()
       mapRef.current = null
     }
-    // supportedBase[0]?.key triggers init once layers arrive; mapRef.current guard prevents re-init.
+    // hasStyle flips false -> true once layers+capabilities finish loading; mapRef.current guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supportedBase[0]?.key])
+  }, [hasStyle])
 
   // ── Map style switch (A4) ──────────────────────────────────────────────────
   // When mapStyle changes, save camera position then call setStyle().
   // The persistent style.load handler (registered in map init) restores camera
   // and bumps styleVersion, which triggers the layer-rebuild effect below.
-  const prevMapStyleRef = useRef<string>('osm')
   useEffect(() => {
     const map = mapRef.current
-    if (!map || prevMapStyleRef.current === mapStyle || !selectedBaseLayer) return
-    prevMapStyleRef.current = mapStyle
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
     pendingCameraRestoreRef.current = { center: map.getCenter(), zoom: map.getZoom() }
-    map.setStyle(buildLayerStyle(selectedBaseLayer, caps ?? {}) as import('maplibre-gl').StyleSpecification | string)
-  }, [mapStyle, selectedBaseLayer, caps])
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // ── Layer rebuild after style switch (A4) ─────────────────────────────────
   // setStyle() wipes all custom sources + layers. styleVersion bumps whenever

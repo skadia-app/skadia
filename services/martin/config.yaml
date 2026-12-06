@@ -1,4 +1,10 @@
-cache_size_mb: 0
+# Disable the main tile cache so per-user Postgres function sources
+# (heatmap_lines, heatmap_points, summits) can never serve one user's tiles
+# to another.
+cache:
+  size_mb: 0
+
+web_ui: disable
 
 postgres:
   connection_string: ${DATABASE_URL}
@@ -39,13 +45,9 @@ postgres:
         ele: float4
       bounds: [-180, -90, 180, 90]
 
-    # HINWEIS: Die folgenden Table-Sources sind temporär deaktiviert, weil Martin
-    # v1.3.1 nach dem Software-Update bei SRID-Mismatch (erkennt 3857, Config sagt 4326)
-    # und unsupportedem 'sql:'-Key mit Exit-Code 1 crasht.
-    # osm_roads verwendet 'sql:' (unsupported in Martin table sources).
-    # osm_ways, osm_routes, pistes_mvt: Martin-SRID-Erkennungs-Bug (Daten sind 4326).
-    # Heatmap/Tracks funktionieren über Function-Sources (heatmap_lines, heatmap_points).
-    # TODO: Untersuchen warum Martin SRID=3857 für geometry(LineString,4326) meldet.
+    # Note: The following table sources remain disabled until their SRID
+    # detection and query requirements are reworked.
+    # Heatmap/track overlays are served via Postgres function sources above.
     #
     # osm_ways:
     #   schema: public
@@ -123,7 +125,14 @@ postgres:
 #         water: varchar
 #         name: varchar
 
-# Lokale Base-Map MBTiles/PMTiles
+# Local base-map PMTiles / MBTiles archives
+pmtiles:
+  # Directory metadata cache only; PMTiles archives are instance-wide and user-independent.
+  directory_cache:
+    size_mb: 64
+  paths:
+    - /data/tiles/
+
 mbtiles:
   paths:
     - /data/tiles/

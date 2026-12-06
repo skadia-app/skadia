@@ -12,6 +12,20 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => mockUserPrefs,
 }))
 
+vi.mock('@/hooks/useBaseMapStyle', () => ({
+  useBaseMapStyle: () => ({
+    style: { version: 8, sources: {}, layers: [] },
+    styleKey: 'osm',
+    layerKey: 'osm',
+    layer: null,
+    isLoading: false,
+    isFallbackActive: false,
+    baseLayers: [],
+    overlays: [],
+    disabled: [],
+  }),
+}))
+
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, params?: Record<string, unknown>) => {

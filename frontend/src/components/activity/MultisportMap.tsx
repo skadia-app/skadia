@@ -1,5 +1,7 @@
 import { useRef, useEffect, useImperativeHandle, forwardRef } from 'react'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { apiFetch } from '@/lib/auth'
 import { sportChartColor } from '@/lib/sportColors'
@@ -64,33 +66,100 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
     [],
   )
 
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
+  const combinedDataRef = useRef<FeatureCollection | null>(null)
+
   useEffect(() => {
     const el = containerRef.current
-    if (!el) return
+    const initStyle = resolvedStyleRef.current
+    if (!el || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: el,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '© OpenStreetMap contributors',
-          },
-        },
-        layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
-      },
+      style: initStyle,
       zoom: 10,
       center: [10, 48],
-      attributionControl: false,
+      attributionControl: { compact: true },
+      transformRequest: mapRequestTransform,
     })
 
     mapRef.current = map
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
+
+    let fitDone = false
+    let disposed = false
+
+    const renderCombinedTracks = (data: FeatureCollection) => {
+      if (disposed || !data.features?.length) return
+      const bounds = new maplibregl.LngLatBounds()
+      data.features.forEach(f => {
+        const coords = f.geometry.coordinates
+        if (f.geometry.type === 'LineString') {
+          ;(coords as number[][]).forEach(([lng, lat]) => bounds.extend([lng, lat]))
+        } else if (f.geometry.type === 'MultiLineString') {
+          ;(coords as number[][][]).forEach(line => line.forEach(([lng, lat]) => bounds.extend([lng, lat])))
+        }
+      })
+
+      featureIdsRef.current = []
+      data.features.forEach((feature, i) => {
+        const sourceId = `ms-track-${i}`
+        const color = sportChartColor(feature.properties.sport_type)
+
+        if (!map.getSource(sourceId)) {
+          map.addSource(sourceId, {
+            type: 'geojson',
+            data: {
+              type: 'Feature',
+              geometry: feature.geometry as GeoJSON.Geometry,
+              properties: feature.properties,
+            },
+          })
+        }
+
+        if (!map.getLayer(`${sourceId}-glow`)) {
+          map.addLayer({
+            id: `${sourceId}-glow`,
+            type: 'line',
+            source: sourceId,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': color, 'line-width': 8, 'line-opacity': 0.22 },
+          })
+        }
+
+        if (!map.getLayer(`${sourceId}-line`)) {
+          map.addLayer({
+            id: `${sourceId}-line`,
+            type: 'line',
+            source: sourceId,
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': color, 'line-width': 3 },
+          })
+        }
+
+        featureIdsRef.current.push({ sourceId, activityId: feature.properties.activity_id })
+      })
+
+      if (!fitDone && !bounds.isEmpty()) {
+        map.fitBounds(bounds, { padding: 48, animate: false, maxZoom: 15 })
+        fitDone = true
+      }
+    }
+
+    map.on('style.load', () => {
+      if (combinedDataRef.current) {
+        renderCombinedTracks(combinedDataRef.current)
+      }
+    })
 
     map.on('load', async () => {
       let data: FeatureCollection
@@ -101,71 +170,28 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
       } catch {
         return
       }
-
-      if (!data.features?.length) return
-
-      // Compute bounds across all features.
-      const bounds = new maplibregl.LngLatBounds()
-      data.features.forEach(f => {
-        const coords = f.geometry.coordinates
-        // LineString: coords is number[][]
-        // MultiLineString: coords is number[][][]
-        if (f.geometry.type === 'LineString') {
-          ;(coords as number[][]).forEach(([lng, lat]) => bounds.extend([lng, lat]))
-        } else if (f.geometry.type === 'MultiLineString') {
-          ;(coords as number[][][]).forEach(line => line.forEach(([lng, lat]) => bounds.extend([lng, lat])))
-        }
-      })
-
-      // Add one source+layer pair per child track so each gets its own color.
-      featureIdsRef.current = []
-      data.features.forEach((feature, i) => {
-        const sourceId = `ms-track-${i}`
-        const color = sportChartColor(feature.properties.sport_type)
-
-        map.addSource(sourceId, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            geometry: feature.geometry as GeoJSON.Geometry,
-            properties: feature.properties,
-          },
-        })
-
-        // Soft glow layer underneath.
-        map.addLayer({
-          id: `${sourceId}-glow`,
-          type: 'line',
-          source: sourceId,
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': color, 'line-width': 8, 'line-opacity': 0.22 },
-        })
-
-        // Main track line.
-        map.addLayer({
-          id: `${sourceId}-line`,
-          type: 'line',
-          source: sourceId,
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': color, 'line-width': 3 },
-        })
-
-        featureIdsRef.current.push({ sourceId, activityId: feature.properties.activity_id })
-      })
-
-      if (!bounds.isEmpty()) {
-        map.fitBounds(bounds, { padding: 48, animate: false, maxZoom: 15 })
-      }
+      if (disposed) return
+      combinedDataRef.current = data
+      renderCombinedTracks(data)
     })
 
     return () => {
+      disposed = true
+      combinedDataRef.current = null
       hoverMarkerRef.current?.remove()
       hoverMarkerRef.current = null
       mapRef.current = null
       featureIdsRef.current = []
       map.remove()
     }
-  }, [activityId])
+  }, [activityId, hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   useEffect(() => {
     const map = mapRef.current

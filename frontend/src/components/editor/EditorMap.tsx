@@ -1,5 +1,7 @@
-import { useRef, useEffect } from 'react'
+import { useRef, useEffect, useState } from 'react'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 type EditorMapMode = 'trim' | 'split'
@@ -29,168 +31,216 @@ export function EditorMap({
 }: EditorMapProps) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const [styleVersion, setStyleVersion] = useState(0)
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
   // Keep stable refs for callbacks to avoid re-creating the map
   const onTrackClickRef = useRef(onTrackClick)
   onTrackClickRef.current = onTrackClick
   const trackRef = useRef(trackGeoJSON)
   trackRef.current = trackGeoJSON
 
-  // Map einmalig erstellen
+  // Create map once style is resolved
   useEffect(() => {
-    if (!containerRef.current) return
+    const initStyle = resolvedStyleRef.current
+    if (!containerRef.current || !initStyle) return
     if (trackGeoJSON.coordinates.length < 2) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const bounds = getBounds(trackGeoJSON.coordinates)
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: 'https://tiles.openfreemap.org/styles/liberty',
+      style: initStyle,
       bounds: bounds as maplibregl.LngLatBoundsLike,
       fitBoundsOptions: { padding: 40 },
+      transformRequest: mapRequestTransform,
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-    map.on('load', () => {
+    let clickHandlersBound = false
+    const addEditorOverlays = () => {
       // Full track (grey, thin)
-      map.addSource('track-full', {
-        type: 'geojson',
-        data: { type: 'Feature', geometry: trackRef.current, properties: {} },
-      })
-      map.addLayer({
-        id: 'track-full-line',
-        type: 'line',
-        source: 'track-full',
-        paint: { 'line-color': '#6b7280', 'line-width': 2, 'line-opacity': 0.4 },
-      })
+      if (!map.getSource('track-full')) {
+        map.addSource('track-full', {
+          type: 'geojson',
+          data: { type: 'Feature', geometry: trackRef.current, properties: {} },
+        })
+      }
+      if (!map.getLayer('track-full-line')) {
+        map.addLayer({
+          id: 'track-full-line',
+          type: 'line',
+          source: 'track-full',
+          paint: { 'line-color': '#6b7280', 'line-width': 2, 'line-opacity': 0.4 },
+        })
+      }
 
       // Active segment after trim (blue, thick)
       const activeCoords = trackRef.current.coordinates.slice(
         trimStart ?? 0,
         (trimEnd ?? trackRef.current.coordinates.length - 1) + 1,
       )
-      map.addSource('track-active', {
-        type: 'geojson',
-        data: {
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: activeCoords },
-          properties: {},
-        },
-      })
-      map.addLayer({
-        id: 'track-active-line',
-        type: 'line',
-        source: 'track-active',
-        paint: { 'line-color': '#3b82f6', 'line-width': 3 },
-      })
+      if (!map.getSource('track-active')) {
+        map.addSource('track-active', {
+          type: 'geojson',
+          data: {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: activeCoords },
+            properties: {},
+          },
+        })
+      }
+      if (!map.getLayer('track-active-line')) {
+        map.addLayer({
+          id: 'track-active-line',
+          type: 'line',
+          source: 'track-active',
+          paint: { 'line-color': '#3b82f6', 'line-width': 3 },
+        })
+      }
 
-      // Start/End-Marker Quellen
-      map.addSource('trim-markers', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'trim-marker-start',
-        type: 'circle',
-        source: 'trim-markers',
-        filter: ['==', ['get', 'role'], 'start'],
-        paint: {
-          'circle-radius': 7,
-          'circle-color': '#22c55e',
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#fff',
-        },
-      })
-      map.addLayer({
-        id: 'trim-marker-end',
-        type: 'circle',
-        source: 'trim-markers',
-        filter: ['==', ['get', 'role'], 'end'],
-        paint: {
-          'circle-radius': 7,
-          'circle-color': '#ef4444',
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#fff',
-        },
-      })
+      // Start/End marker sources
+      if (!map.getSource('trim-markers')) {
+        map.addSource('trim-markers', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('trim-marker-start')) {
+        map.addLayer({
+          id: 'trim-marker-start',
+          type: 'circle',
+          source: 'trim-markers',
+          filter: ['==', ['get', 'role'], 'start'],
+          paint: {
+            'circle-radius': 7,
+            'circle-color': '#22c55e',
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#fff',
+          },
+        })
+      }
+      if (!map.getLayer('trim-marker-end')) {
+        map.addLayer({
+          id: 'trim-marker-end',
+          type: 'circle',
+          source: 'trim-markers',
+          filter: ['==', ['get', 'role'], 'end'],
+          paint: {
+            'circle-radius': 7,
+            'circle-color': '#ef4444',
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#fff',
+          },
+        })
+      }
 
-      // Split-point marker source (yellow/orange diamond)
-      map.addSource('split-marker', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'split-marker-point',
-        type: 'circle',
-        source: 'split-marker',
-        paint: {
-          'circle-radius': 9,
-          'circle-color': '#f59e0b',
-          'circle-stroke-width': 2.5,
-          'circle-stroke-color': '#fff',
-        },
-      })
-      // Split label
-      map.addLayer({
-        id: 'split-marker-label',
-        type: 'symbol',
-        source: 'split-marker',
-        layout: {
-          'text-field': '\u2702',
-          'text-size': 14,
-          'text-offset': [0, -1.4],
-          'text-allow-overlap': true,
-        },
-      })
+      // Split-point marker source
+      if (!map.getSource('split-marker')) {
+        map.addSource('split-marker', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('split-marker-point')) {
+        map.addLayer({
+          id: 'split-marker-point',
+          type: 'circle',
+          source: 'split-marker',
+          paint: {
+            'circle-radius': 9,
+            'circle-color': '#f59e0b',
+            'circle-stroke-width': 2.5,
+            'circle-stroke-color': '#fff',
+          },
+        })
+      }
+      if (!map.getLayer('split-marker-label')) {
+        map.addLayer({
+          id: 'split-marker-label',
+          type: 'symbol',
+          source: 'split-marker',
+          layout: {
+            'text-field': '\u2702',
+            'text-font': ['Noto Sans Regular'],
+            'text-size': 14,
+            'text-offset': [0, -1.4],
+            'text-allow-overlap': true,
+          },
+        })
+      }
 
-      // GPS-Outlier Source
-      map.addSource('outliers', {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      })
-      map.addLayer({
-        id: 'outlier-points',
-        type: 'circle',
-        source: 'outliers',
-        paint: {
-          'circle-radius': 6,
-          'circle-color': '#f97316',
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#fff',
-        },
-      })
+      // GPS outlier source
+      if (!map.getSource('outliers')) {
+        map.addSource('outliers', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        })
+      }
+      if (!map.getLayer('outlier-points')) {
+        map.addLayer({
+          id: 'outlier-points',
+          type: 'circle',
+          source: 'outliers',
+          paint: {
+            'circle-radius': 6,
+            'circle-color': '#f97316',
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#fff',
+          },
+        })
+      }
 
-      // Klick auf Track-Linie -> nachsten Punkt finden und Callback auslosen
-      map.on('click', 'track-full-line', e => {
-        if (!e.lngLat) return
-        const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
-        const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
-        onTrackClickRef.current?.(nearest.index, '')
-      })
-      // Auch Klick auf aktive Linie abfangen
-      map.on('click', 'track-active-line', e => {
-        if (!e.lngLat) return
-        const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
-        const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
-        onTrackClickRef.current?.(nearest.index, '')
-      })
+      if (!clickHandlersBound) {
+        clickHandlersBound = true
+        map.on('click', 'track-full-line', e => {
+          if (!e.lngLat) return
+          const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
+          const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
+          onTrackClickRef.current?.(nearest.index, '')
+        })
+        map.on('click', 'track-active-line', e => {
+          if (!e.lngLat) return
+          const clickedCoord = [e.lngLat.lng, e.lngLat.lat]
+          const nearest = findNearestIndex(trackRef.current.coordinates, clickedCoord)
+          onTrackClickRef.current?.(nearest.index, '')
+        })
+      }
 
       map.getCanvas().style.cursor = 'crosshair'
-    })
+      setStyleVersion(v => v + 1)
+    }
+
+    map.on('style.load', addEditorOverlays)
+    map.on('load', addEditorOverlays)
 
     mapRef.current = map
     return () => {
       map.remove()
       mapRef.current = null
     }
-    // Only recreate map if the track itself changes (different activity)
+    // Only recreate map if the track itself changes (different activity) or style first resolves
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackGeoJSON])
+  }, [trackGeoJSON, hasStyle])
 
-  // Trim-Bereich aktualisieren (OHNE Map-Neuerstellung)
   useEffect(() => {
     const map = mapRef.current
-    if (!map?.isStyleLoaded()) return
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
+
+  // Update trim / split region without recreating map
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
 
     const coords = trackGeoJSON.coordinates
 
@@ -261,12 +311,12 @@ export function EditorMap({
         splitSource?.setData({ type: 'FeatureCollection', features: [] })
       }
     }
-  }, [trimStart, trimEnd, splitIndex, trackGeoJSON, mode])
+  }, [trimStart, trimEnd, splitIndex, trackGeoJSON, mode, styleVersion])
 
-  // Outlier-Punkte aktualisieren
+  // Update outlier points
   useEffect(() => {
     const map = mapRef.current
-    if (!map?.isStyleLoaded()) return
+    if (!map || styleVersion === 0) return
 
     const source = map.getSource('outliers') as maplibregl.GeoJSONSource | undefined
     source?.setData({
@@ -277,7 +327,7 @@ export function EditorMap({
         properties: { time: p.time },
       })),
     })
-  }, [outlierPoints])
+  }, [outlierPoints, styleVersion])
 
   return <div ref={containerRef} className={className ?? 'h-64 rounded-lg overflow-hidden'} />
 }

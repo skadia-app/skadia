@@ -100,6 +100,12 @@ still carry attribution and usage obligations:
   applicable.
 - Protomaps PMTiles are used for offline basemap workflows. Preserve the
   Protomaps and OpenStreetMap attribution required by the downloaded data.
+- Protomaps basemap assets (fetched and checksum-verified at build time from
+  `protomaps/basemaps-assets`, served under `/basemap-assets/`):
+  - Pre-rendered Noto Sans glyph PBFs are licensed under the SIL Open Font
+    License 1.1 (`OFL.txt` is shipped alongside the glyphs).
+  - Map sprites (`v4` light and dark themes) are MIT-licensed and derived from
+    `tangrams/icons`.
 - Copernicus GLO-30 DEM tiles are downloaded from the AWS Open Data mirror for
   elevation workflows.
 - BRouter RD5 segment files are downloaded from `brouter.de` when operators use

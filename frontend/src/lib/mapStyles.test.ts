@@ -1,6 +1,14 @@
+import type { StyleSpecification } from 'maplibre-gl'
 import { describe, expect, it } from 'vitest'
-import { buildLayerStyle, expandSwitch, opacityPercentToFloat } from './mapStyles'
 import type { MapLayer } from '@/api/mapLayers'
+import { BASEMAP_ASSETS_VERSION, BASEMAP_SPRITE_VERSION } from '@/lib/generatedBasemapAssets'
+import {
+  DEFAULT_OFFLINE_ATTRIBUTION,
+  buildLayerStyle,
+  expandSwitch,
+  normalizeBasemapLang,
+  opacityPercentToFloat,
+} from './mapStyles'
 
 const baseLayer = (overrides: Partial<MapLayer>): MapLayer => ({
   id: 1,
@@ -51,21 +59,39 @@ describe('expandSwitch', () => {
   })
 })
 
+describe('normalizeBasemapLang', () => {
+  it('normalizes regional language tags and falls back to en', () => {
+    expect(normalizeBasemapLang('de-CH')).toBe('de')
+    expect(normalizeBasemapLang('fr_FR')).toBe('fr')
+    expect(normalizeBasemapLang('IT')).toBe('it')
+    expect(normalizeBasemapLang('es-MX')).toBe('es')
+    expect(normalizeBasemapLang('en-US')).toBe('en')
+    expect(normalizeBasemapLang('ja-JP')).toBe('en')
+    expect(normalizeBasemapLang(undefined)).toBe('en')
+  })
+})
+
 describe('buildLayerStyle', () => {
-  it('builds raster_tiles style with attribution + minzoom', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const style = buildLayerStyle(baseLayer({ min_zoom: 1, max_zoom: 18, attribution: '&copy; OSM' }), {}) as any
-    expect(style.sources.osm.tiles[0]).toContain('https://tile.example.org/')
-    expect(style.sources.osm.attribution).toBe('&copy; OSM')
-    expect(style.sources.osm.minzoom).toBe(1)
-    expect(style.sources.osm.maxzoom).toBe(18)
+  it('builds raster_tiles style with local glyphs, attribution, and min/max zoom', () => {
+    const origin = 'https://skadia.local'
+    const style = buildLayerStyle(
+      baseLayer({ min_zoom: 1, max_zoom: 18, attribution: '&copy; OSM' }),
+      {},
+      { origin },
+    ) as StyleSpecification
+    const source = style.sources.osm as { tiles: string[]; attribution: string; minzoom?: number; maxzoom?: number }
+    expect(source.tiles[0]).toContain('https://tile.example.org/')
+    expect(source.attribution).toBe('&copy; OSM')
+    expect(source.minzoom).toBe(1)
+    expect(source.maxzoom).toBe(18)
+    expect(style.glyphs).toBe(`${origin}/basemap-assets/${BASEMAP_ASSETS_VERSION}/fonts/{fontstack}/{range}.pbf`)
   })
 
   it('omits minzoom/maxzoom when not set', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const style = buildLayerStyle(baseLayer({}), {}) as any
-    expect(style.sources.osm.minzoom).toBeUndefined()
-    expect(style.sources.osm.maxzoom).toBeUndefined()
+    const style = buildLayerStyle(baseLayer({}), {}) as StyleSpecification
+    const source = style.sources.osm as { minzoom?: number; maxzoom?: number }
+    expect(source.minzoom).toBeUndefined()
+    expect(source.maxzoom).toBeUndefined()
   })
 
   it('returns style URL for vector_style', () => {
@@ -76,10 +102,55 @@ describe('buildLayerStyle', () => {
     expect(style).toBe('/style.json')
   })
 
-  it('returns protomaps sentinel for protomaps_offline', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const style = buildLayerStyle(baseLayer({ source_kind: 'protomaps_offline', url_template: undefined }), {}) as any
-    expect(style.__protomaps_offline).toBe(true)
+  it('builds a complete same-origin StyleSpecification for protomaps_offline', () => {
+    const origin = 'https://skadia.lan:8443'
+    const lightStyle = buildLayerStyle(
+      baseLayer({
+        key: 'offline',
+        source_kind: 'protomaps_offline',
+        url_template: undefined,
+        attribution: DEFAULT_OFFLINE_ATTRIBUTION,
+      }),
+      { offline_map: true },
+      { flavor: 'light', lang: 'de-CH', origin },
+    ) as StyleSpecification
+
+    expect(lightStyle.version).toBe(8)
+    expect(lightStyle.glyphs).toBe(`${origin}/basemap-assets/${BASEMAP_ASSETS_VERSION}/fonts/{fontstack}/{range}.pbf`)
+    expect(lightStyle.sprite).toBe(
+      `${origin}/basemap-assets/${BASEMAP_ASSETS_VERSION}/sprites/${BASEMAP_SPRITE_VERSION}/light`,
+    )
+    const src = lightStyle.sources.protomaps as { type: string; url: string; attribution: string }
+    expect(src.type).toBe('vector')
+    expect(src.url).toBe(`${origin}/api/v1/tiles/basemap`)
+    expect(src.attribution).toBe(DEFAULT_OFFLINE_ATTRIBUTION)
+    expect(lightStyle.layers.length).toBeGreaterThan(20)
+
+    // Ensure no external URLs appear anywhere in the offline style specification
+    // (attribution links are HTML strings inside sources.protomaps.attribution, not resource URLs).
+    expect(new URL(lightStyle.glyphs!).origin).toBe(origin)
+    expect(new URL(lightStyle.sprite as string).origin).toBe(origin)
+    expect(new URL(src.url).origin).toBe(origin)
+    // German label expression should reference name:de.
+    expect(JSON.stringify(lightStyle.layers)).toContain('name:de')
+
+    // Dark flavor switches sprite and background paint, and empty attribution uses default.
+    const darkStyle = buildLayerStyle(
+      baseLayer({
+        key: 'offline',
+        source_kind: 'protomaps_offline',
+        url_template: undefined,
+        attribution: '',
+      }),
+      { offline_map: true },
+      { flavor: 'dark', lang: 'fr-CA', origin },
+    ) as StyleSpecification
+    expect(darkStyle.sprite).toBe(
+      `${origin}/basemap-assets/${BASEMAP_ASSETS_VERSION}/sprites/${BASEMAP_SPRITE_VERSION}/dark`,
+    )
+    expect((darkStyle.sources.protomaps as { attribution: string }).attribution).toBe(DEFAULT_OFFLINE_ATTRIBUTION)
+    expect(JSON.stringify(darkStyle.layers)).toContain('name:fr')
+    expect(darkStyle.layers).not.toEqual(lightStyle.layers)
   })
 
   it('throws when requires_capability missing from caps', () => {

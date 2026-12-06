@@ -2,6 +2,8 @@ import { useRef, useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { listPrivacyZones, deletePrivacyZone, updatePrivacyZone, type PrivacyZone } from '@/api/privacy'
 import { createCommuteRuleFromZones } from '@/api/rules'
@@ -101,28 +103,27 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
   const markersRef = useRef<maplibregl.Marker[]>([])
   // Separate GeoJSON sources per zone for individual colors
   const zoneSourceIdsRef = useRef<string[]>([])
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
-  // Init map once
+  // Init map once style resolves
   useEffect(() => {
-    if (!containerRef.current) return
+    const initStyle = resolvedStyleRef.current
+    if (!containerRef.current || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-          },
-        },
-        layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
-      },
+      style: initStyle,
       center: [10.45, 51.16],
       zoom: 5,
       attributionControl: {},
+      transformRequest: mapRequestTransform,
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
@@ -131,7 +132,14 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
       map.remove()
       mapRef.current = null
     }
-  }, [])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // Update circles + markers whenever zones change
   useEffect(() => {
@@ -237,8 +245,9 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
         markersRef.current.push(marker)
       })
 
-      // Fit bounds to all zones
-      if (zones.length > 0) {
+      // Fit bounds only on initial zone load / zone changes, not on style.load theme switches.
+      if (!didFit && zones.length > 0) {
+        didFit = true
         const bounds = new maplibregl.LngLatBounds()
         zones.forEach(z => {
           if (z.zone_type === 'polygon' && z.polygon) {
@@ -260,9 +269,13 @@ function OverviewMap({ zones, onZoneClick }: OverviewMapProps) {
       }
     }
 
+    let didFit = false
     if (map.isStyleLoaded()) apply()
-    else map.once('style.load', apply)
-  }, [zones, onZoneClick, formatDistanceCompact])
+    map.on('style.load', apply)
+    return () => {
+      map.off('style.load', apply)
+    }
+  }, [zones, onZoneClick, formatDistanceCompact, hasStyle])
 
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">

@@ -43,8 +43,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Node for basemap assets
+        # actions/setup-node v7.1.0 — pinned by SHA.
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: Cache basemap assets
+        # actions/cache v6.1.0 — pinned by SHA.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: frontend/public/basemap-assets
+          key: basemap-assets-${{ hashFiles('frontend/basemap-assets.manifest.json') }}
+
+      - name: Fetch and verify basemap assets
+        working-directory: frontend
+        run: npm run assets:basemap
+
       - name: Build api image
-        run: docker build --file services/api/Dockerfile --tag skadia-api:ci .
+        run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file services/api/Dockerfile --tag skadia-api:ci .
 
   frontend-image:
     name: Images / frontend
@@ -58,8 +75,25 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Node for basemap assets
+        # actions/setup-node v7.1.0 — pinned by SHA.
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: Cache basemap assets
+        # actions/cache v6.1.0 — pinned by SHA.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: frontend/public/basemap-assets
+          key: basemap-assets-${{ hashFiles('frontend/basemap-assets.manifest.json') }}
+
+      - name: Fetch and verify basemap assets
+        working-directory: frontend
+        run: npm run assets:basemap
+
       - name: Build frontend image
-        run: docker build --file frontend/Dockerfile --tag skadia-frontend:ci frontend
+        run: docker build --build-context basemap-cache=frontend/public/basemap-assets --file frontend/Dockerfile --tag skadia-frontend:ci frontend
 
       - name: Check the nginx configuration
         run: docker run --rm skadia-frontend:ci nginx -t

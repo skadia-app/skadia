@@ -1,22 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Segment } from '@/api/segments'
-
-const MAP_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    basemap: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxzoom: 19,
-    },
-  },
-  layers: [{ id: 'basemap-tiles', type: 'raster', source: 'basemap' }],
-}
 
 interface SegmentMinimapProps {
   segment: Segment
@@ -26,9 +14,18 @@ export function SegmentMinimap({ segment }: SegmentMinimapProps) {
   const { t } = useTranslation()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!mapContainer.current || !segment.track_geojson) return
+    const initStyle = resolvedStyleRef.current
+    if (!mapContainer.current || !segment.track_geojson || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     let geometry: GeoJSON.Geometry
     try {
@@ -46,89 +43,116 @@ export function SegmentMinimap({ segment }: SegmentMinimapProps) {
 
     if (coords.length === 0) return
 
-    // Berechne Bounds VOR der Map-Erstellung, damit kein Zoom-Sprung passiert
     const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]))
 
-    mapRef.current = new maplibregl.Map({
+    const map = new maplibregl.Map({
       container: mapContainer.current,
-      style: MAP_STYLE,
+      style: initStyle,
       bounds,
       fitBoundsOptions: { padding: 40 },
       interactive: true,
+      transformRequest: mapRequestTransform,
     })
+    mapRef.current = map
 
-    mapRef.current.on('load', () => {
-      const map = mapRef.current
-      if (!map) return
-
-      map.addSource('segment', {
-        type: 'geojson',
-        data: { type: 'Feature', properties: {}, geometry },
-      })
-      map.addLayer({
-        id: 'segment-line',
-        type: 'line',
-        source: 'segment',
-        paint: {
-          'line-color': segment.course_kind === 'checkpoint_sequence' ? '#0F766E' : '#FF6B35',
-          'line-width': segment.course_kind === 'checkpoint_sequence' ? 2 : 3,
-          ...(segment.course_kind === 'checkpoint_sequence' ? { 'line-dasharray': [1.5, 2.5] } : {}),
-        },
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-      })
+    const addSegmentOverlays = () => {
+      if (!map.getSource('segment')) {
+        map.addSource('segment', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry },
+        })
+      }
+      if (!map.getLayer('segment-line')) {
+        map.addLayer({
+          id: 'segment-line',
+          type: 'line',
+          source: 'segment',
+          paint: {
+            'line-color': segment.course_kind === 'checkpoint_sequence' ? '#0F766E' : '#FF6B35',
+            'line-width': segment.course_kind === 'checkpoint_sequence' ? 2 : 3,
+            ...(segment.course_kind === 'checkpoint_sequence' ? { 'line-dasharray': [1.5, 2.5] } : {}),
+          },
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+        })
+      }
       if (segment.course_kind === 'checkpoint_sequence') {
         const controlFeatures = checkpointControlFeatures(segment, {
           start: t('segmentDetail.controls.start'),
           finish: t('segmentDetail.controls.finish'),
         })
         if (controlFeatures.length > 0) {
-          map.addSource('checkpoint-controls', {
-            type: 'geojson',
-            data: { type: 'FeatureCollection', features: controlFeatures },
-          })
-          map.addLayer({
-            id: 'checkpoint-control-areas',
-            type: 'fill',
-            source: 'checkpoint-controls',
-            filter: ['==', ['get', 'kind'], 'area'],
-            paint: { 'fill-color': '#0F766E', 'fill-opacity': 0.16 },
-          })
-          map.addLayer({
-            id: 'checkpoint-control-area-outlines',
-            type: 'line',
-            source: 'checkpoint-controls',
-            filter: ['==', ['get', 'kind'], 'area'],
-            paint: { 'line-color': '#0F766E', 'line-width': 1.5, 'line-opacity': 0.8 },
-          })
-          map.addLayer({
-            id: 'checkpoint-control-points',
-            type: 'circle',
-            source: 'checkpoint-controls',
-            filter: ['==', ['get', 'kind'], 'point'],
-            paint: {
-              'circle-radius': 9,
-              'circle-color': '#ffffff',
-              'circle-stroke-width': 2,
-              'circle-stroke-color': '#0F766E',
-            },
-          })
-          map.addLayer({
-            id: 'checkpoint-control-labels',
-            type: 'symbol',
-            source: 'checkpoint-controls',
-            filter: ['==', ['get', 'kind'], 'point'],
-            layout: { 'text-field': ['get', 'label'], 'text-size': 10, 'text-allow-overlap': true },
-            paint: { 'text-color': '#0f172a' },
-          })
+          if (!map.getSource('checkpoint-controls')) {
+            map.addSource('checkpoint-controls', {
+              type: 'geojson',
+              data: { type: 'FeatureCollection', features: controlFeatures },
+            })
+          }
+          if (!map.getLayer('checkpoint-control-areas')) {
+            map.addLayer({
+              id: 'checkpoint-control-areas',
+              type: 'fill',
+              source: 'checkpoint-controls',
+              filter: ['==', ['get', 'kind'], 'area'],
+              paint: { 'fill-color': '#0F766E', 'fill-opacity': 0.16 },
+            })
+          }
+          if (!map.getLayer('checkpoint-control-area-outlines')) {
+            map.addLayer({
+              id: 'checkpoint-control-area-outlines',
+              type: 'line',
+              source: 'checkpoint-controls',
+              filter: ['==', ['get', 'kind'], 'area'],
+              paint: { 'line-color': '#0F766E', 'line-width': 1.5, 'line-opacity': 0.8 },
+            })
+          }
+          if (!map.getLayer('checkpoint-control-points')) {
+            map.addLayer({
+              id: 'checkpoint-control-points',
+              type: 'circle',
+              source: 'checkpoint-controls',
+              filter: ['==', ['get', 'kind'], 'point'],
+              paint: {
+                'circle-radius': 9,
+                'circle-color': '#ffffff',
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#0F766E',
+              },
+            })
+          }
+          if (!map.getLayer('checkpoint-control-labels')) {
+            map.addLayer({
+              id: 'checkpoint-control-labels',
+              type: 'symbol',
+              source: 'checkpoint-controls',
+              filter: ['==', ['get', 'kind'], 'point'],
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-font': ['Noto Sans Regular'],
+                'text-size': 10,
+                'text-allow-overlap': true,
+              },
+              paint: { 'text-color': '#0f172a' },
+            })
+          }
         }
       }
-    })
+    }
+
+    map.on('style.load', addSegmentOverlays)
+    map.on('load', addSegmentOverlays)
 
     return () => {
-      mapRef.current?.remove()
+      map.remove()
       mapRef.current = null
     }
-  }, [segment])
+  }, [segment, hasStyle, t])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   if (!segment.track_geojson) {
     return (
