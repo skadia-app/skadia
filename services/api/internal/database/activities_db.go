@@ -665,15 +665,26 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 }
 
 func (db *DB) InsertTrack(ctx context.Context, activityID string, trackPoints []model.TrackPoint) error {
-	return insertTrack(ctx, db.Pool, activityID, trackPoints)
+	return insertTrack(ctx, db.Pool, activityID, trackPoints, false)
+}
+
+// InsertTrackWithRate stores the activity track geometry and records whether
+// track_full contains sub-second high-rate GPS vertices beyond 1 Hz streams.
+func (db *DB) InsertTrackWithRate(ctx context.Context, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
+	return insertTrack(ctx, db.Pool, activityID, trackPoints, isHighRate)
 }
 
 // InsertTrackTx is InsertTrack within a caller-managed transaction.
 func (db *DB) InsertTrackTx(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint) error {
-	return insertTrack(ctx, tx, activityID, trackPoints)
+	return insertTrack(ctx, tx, activityID, trackPoints, false)
 }
 
-func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints []model.TrackPoint) error {
+// InsertTrackWithRateTx is InsertTrackWithRate within a caller-managed transaction.
+func (db *DB) InsertTrackWithRateTx(ctx context.Context, tx pgx.Tx, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
+	return insertTrack(ctx, tx, activityID, trackPoints, isHighRate)
+}
+
+func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints []model.TrackPoint, isHighRate bool) error {
 	if len(trackPoints) < 2 {
 		return nil
 	}
@@ -688,15 +699,17 @@ func insertTrack(ctx context.Context, q Querier, activityID string, trackPoints 
 
 	_, err = q.Exec(ctx, `
 		WITH g AS (SELECT ST_GeomFromEWKB($2) AS geom)
-		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count)
-			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3
+		INSERT INTO activity_tracks (activity_id, track_full, track_simplified, bbox, point_count, is_high_rate, track_public)
+			SELECT $1, g.geom, ST_Simplify(g.geom, 0.0001), ST_Envelope(ST_Expand(g.geom, 0.0000001)), $3, $4, NULL
 		FROM g
 		ON CONFLICT (activity_id) DO UPDATE SET
 			track_full       = EXCLUDED.track_full,
 			track_simplified = EXCLUDED.track_simplified,
 			bbox             = EXCLUDED.bbox,
-			point_count      = EXCLUDED.point_count`,
-		activityID, ewkb, len(trackPoints),
+			point_count      = EXCLUDED.point_count,
+			is_high_rate     = EXCLUDED.is_high_rate,
+			track_public     = NULL`,
+		activityID, ewkb, len(trackPoints), isHighRate,
 	)
 	if err != nil {
 		return fmt.Errorf("insert track: %w", err)
@@ -854,7 +867,9 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 		rgm.group_id,
 		a.running_form_duty_factor, a.running_form_vertical_ratio, a.running_form_gct_asymmetry_pct,
 		a.running_form_fatigue_duty, a.running_form_fatigue_vr, a.running_form_tier,
-		a.suunto_vo2max, a.suunto_peak_epoc, a.suunto_recovery_time_h
+		a.suunto_vo2max, a.suunto_peak_epoc, a.suunto_recovery_time_h,
+		COALESCE(at.point_count, 0),
+		COALESCE(at.is_high_rate, false)
 		FROM activities a
 		LEFT JOIN LATERAL (
 			SELECT metadata FROM import_queue iq
@@ -866,6 +881,7 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 		) iq ON true
 		LEFT JOIN devices rd ON rd.id = a.recording_device_id
 		LEFT JOIN recording_group_members rgm ON rgm.activity_id = a.id
+		LEFT JOIN activity_tracks at ON at.activity_id = a.id
 		WHERE a.id = $1`, id,
 	).Scan(
 		&a.ID, &a.UserID, &a.FileHash, &a.FileID, &a.Title, &a.DisplayTitle, &a.TitleAuto, &a.Description,
@@ -957,6 +973,8 @@ func (db *DB) GetActivity(ctx context.Context, id string) (*model.Activity, erro
 		&a.RunningFormDutyFactor, &a.RunningFormVerticalRatio, &a.RunningFormGCTAsymmetry,
 		&a.RunningFormFatigueDuty, &a.RunningFormFatigueVR, &a.RunningFormTier,
 		&a.SuuntoVO2max, &a.SuuntoPeakEPOC, &a.SuuntoRecoveryTimeH,
+		&a.TrackPointCount,
+		&a.HasHighRateTrack,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
