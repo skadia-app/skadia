@@ -676,3 +676,64 @@ func TestParseMultiSessionFIT_PreservesDeveloperFields(t *testing.T) {
 		t.Errorf("run should not have numeric fallback key '0': %#v", run.Streams[0].DeveloperFields)
 	}
 }
+
+func TestExtractStreams_DeveloperFieldsFormat(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	fieldDescs := []*mesgdef.FieldDescription{
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 1,
+			FieldName:             []string{"synthetic_value"},
+			FitBaseTypeId:         basetype.Uint16,
+			Scale:                 10,
+			Offset:                basetype.Sint8Invalid,
+		},
+		{
+			DeveloperDataIndex:    0,
+			FieldDefinitionNumber: 2,
+			FieldName:             []string{model.DeveloperFieldsFormatKey},
+			FitBaseTypeId:         basetype.Uint8,
+			Scale:                 basetype.Uint8Invalid,
+			Offset:                basetype.Sint8Invalid,
+		},
+	}
+	records := []*mesgdef.Record{
+		{
+			Timestamp: now,
+			DeveloperFields: []proto.DeveloperField{
+				{DeveloperDataIndex: 0, Num: 1, Value: proto.Uint16(125)},
+				{DeveloperDataIndex: 0, Num: 2, Value: proto.Uint8(7)},
+			},
+		},
+		{
+			Timestamp: now.Add(time.Second),
+			DeveloperFields: []proto.DeveloperField{
+				{DeveloperDataIndex: 0, Num: 2, Value: proto.Uint8(7)},
+			},
+		},
+		{Timestamp: now.Add(2 * time.Second)},
+	}
+
+	streams := ExtractStreams(records, fieldDescs)
+	if len(streams) != 3 {
+		t.Fatalf("expected 3 stream points, got %d", len(streams))
+	}
+
+	first := streams[0]
+	if first.DeveloperFieldsFormat != model.DeveloperFieldsFormatScaled {
+		t.Error("point with developer fields should be flagged as scaled")
+	}
+	if _, exists := first.DeveloperFields[model.DeveloperFieldsFormatKey]; exists {
+		t.Errorf("reserved key must not be imported: %#v", first.DeveloperFields)
+	}
+	if got, ok := first.DeveloperFields["synthetic_value"].(float64); !ok || math.Abs(got-12.5) > 1e-9 {
+		t.Errorf("synthetic_value = %#v, want 12.5", first.DeveloperFields["synthetic_value"])
+	}
+
+	for i, sp := range streams[1:] {
+		if sp.DeveloperFields != nil || sp.DeveloperFieldsFormat != 0 {
+			t.Errorf("point %d without importable developer fields: fields=%#v scaled=%v",
+				i+1, sp.DeveloperFields, sp.DeveloperFieldsFormat)
+		}
+	}
+}

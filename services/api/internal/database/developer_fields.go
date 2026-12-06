@@ -3,11 +3,51 @@ package database
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+// storedDeveloperFields returns the developer_fields JSONB value to persist
+// for a stream point. A non-zero format version is written as the format
+// marker; the caller's map is never modified.
+func storedDeveloperFields(fields map[string]any, format int) map[string]any {
+	if len(fields) == 0 {
+		return nil
+	}
+	if format == 0 {
+		return fields
+	}
+	stored := make(map[string]any, len(fields)+1)
+	for k, v := range fields {
+		stored[k] = v
+	}
+	stored[model.DeveloperFieldsFormatKey] = format
+	return stored
+}
+
+// splitStoredDeveloperFields removes the format marker from a freshly scanned
+// developer_fields value and returns its format version unchanged (0 without
+// marker), so a rewrite stores the same version again. A marker that is not a
+// positive whole number is treated as legacy.
+func splitStoredDeveloperFields(stored map[string]any) (map[string]any, int) {
+	marker, ok := stored[model.DeveloperFieldsFormatKey]
+	if !ok {
+		return stored, 0
+	}
+	delete(stored, model.DeveloperFieldsFormatKey)
+	if len(stored) == 0 {
+		stored = nil
+	}
+	// JSON numbers decode as float64.
+	version, isNumber := marker.(float64)
+	if !isNumber || version < 1 || version != math.Trunc(version) || version > math.MaxInt32 {
+		return stored, 0
+	}
+	return stored, int(version)
+}
 
 // DeveloperFieldInfo describes a single developer field key present in an activity's streams.
 type DeveloperFieldInfo struct {
@@ -29,7 +69,8 @@ func (db *DB) GetDeveloperFieldsForActivity(ctx context.Context, activityID stri
 		WITH stream_keys AS (
 			SELECT DISTINCT jsonb_object_keys(developer_fields) AS field_key
 			FROM (
-				SELECT developer_fields
+				-- Drop the stored format marker; it is not a developer field.
+				SELECT developer_fields - $2::text AS developer_fields
 				FROM activity_streams
 				WHERE activity_id = $1
 				  AND developer_fields IS NOT NULL
@@ -75,7 +116,7 @@ func (db *DB) GetDeveloperFieldsForActivity(ctx context.Context, activityID stri
 			)
 		)
 		ORDER BY sk.field_key, dfd.units DESC NULLS LAST
-	`, activityID)
+	`, activityID, model.DeveloperFieldsFormatKey)
 	if err != nil {
 		return nil, fmt.Errorf("get developer fields for activity: %w", err)
 	}

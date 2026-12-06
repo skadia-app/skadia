@@ -52,6 +52,8 @@ func fullStreamPoint(t *testing.T, at time.Time, seed int) model.StreamPoint {
 			f.Set(reflect.ValueOf(&x))
 		case bool:
 			f.SetBool(true)
+		case int:
+			f.SetInt(1) // a format version the storage keeps
 		case map[string]any:
 			f.Set(reflect.ValueOf(map[string]any{
 				"synthetic_field": float64(n) + 0.5,
