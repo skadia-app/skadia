@@ -5,7 +5,13 @@ import { type SummitVisit } from '@/api/summits'
 import SummitBadges from '@/components/summit/SummitBadges'
 import SummitMap from '@/components/summit/SummitMap'
 import SummitMapFullscreen from '@/components/summit/SummitMapFullscreen'
-import { ELEV_CLASSES, findElevationClass, type ElevClass } from '@/components/summit/summitConstants'
+import {
+  ELEV_CLASSES,
+  findElevationClass,
+  summitKind,
+  type ElevClass,
+  type SummitKind,
+} from '@/components/summit/summitConstants'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable } from '@/lib/deploymentCapabilities'
@@ -20,6 +26,8 @@ type SummitCollectionPageProps = { defaultView?: 'list' | 'map' }
 const SUMMIT_COUNTRY_PARAM = 'summit_country'
 const SUMMIT_YEAR_PARAM = 'summit_year'
 const SUMMIT_ELEV_PARAM = 'summit_elev'
+const SUMMIT_PASSES_PARAM = 'summit_passes'
+const PASSES_HIDDEN = 'hidden'
 
 function formatDate(iso: string, locale: string): string {
   if (!iso) return '-'
@@ -72,6 +80,18 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
   const elevClassValue =
     searchParams.get(SUMMIT_ELEV_PARAM) ?? (allowLegacySummitParams ? searchParams.get('elev') : null)
   const elevClass = findElevationClass(elevClassValue)
+  // Passes and saddles are listed by default; the toggle hides them.
+  const showPasses = searchParams.get(SUMMIT_PASSES_PARAM) !== PASSES_HIDDEN
+
+  const setShowPasses = (show: boolean) =>
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        show ? next.delete(SUMMIT_PASSES_PARAM) : next.set(SUMMIT_PASSES_PARAM, PASSES_HIDDEN)
+        return next
+      },
+      { replace: true },
+    )
 
   const setCountryFilter = (v: string) =>
     setSearchParams(
@@ -107,16 +127,23 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
     )
 
   const {
-    allSummits,
-    displaySummits: summits,
+    allSummits: allEntries,
+    displaySummits: entries,
     isLoading,
     isFiltered,
     availableCountries,
     availableYears,
   } = useSummitCollection({ countryFilter, elevClass, yearFilter })
 
+  // Stats and badges count summits only; passes (including saddles) are
+  // listed alongside them and shown as a secondary count.
+  const summits = useMemo(() => entries.filter(s => summitKind(s) === 'summit'), [entries])
+  const allSummits = useMemo(() => allEntries.filter(s => summitKind(s) === 'summit'), [allEntries])
+  const passCount = entries.length - summits.length
+  const listedEntries = showPasses ? entries : summits
+
   const sortedSummits = useMemo(() => {
-    const sorted = [...summits]
+    const sorted = [...listedEntries]
     sorted.sort((a, b) => {
       let cmp = 0
       switch (sortField) {
@@ -139,7 +166,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
       return sortDir === 'asc' ? cmp : -cmp
     })
     return sorted
-  }, [summits, sortField, sortDir])
+  }, [listedEntries, sortField, sortDir])
 
   // Client-side name filter on top of sorted results.
   const displaySummits = useMemo(
@@ -172,7 +199,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
     return <span className="ml-1">{sortDir === 'asc' ? '\u25B2' : '\u25BC'}</span>
   }
 
-  if (isLoading && !summits.length) {
+  if (isLoading && !entries.length) {
     return (
       <div className="flex items-center justify-center h-64">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-neutral-300 border-t-accent-DEFAULT" />
@@ -194,6 +221,11 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           label={t('summitCollection.stats.visitedSummits')}
           value={summits.length.toString()}
           sub={isFiltered ? t('summitCollection.stats.ofTotal', { total: allSummits.length }) : undefined}
+          extra={
+            showPasses && passCount > 0
+              ? t('summitCollection.stats.plusPassesAndSaddles', { count: passCount })
+              : undefined
+          }
         />
         <StatCard
           label={t('summitCollection.stats.highestSummit')}
@@ -275,6 +307,20 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           </select>
         )}
 
+        {/* Passes and saddles toggle */}
+        <button
+          type="button"
+          aria-pressed={showPasses}
+          onClick={() => setShowPasses(!showPasses)}
+          className={`px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer transition-colors ${
+            showPasses
+              ? 'border-accent-DEFAULT bg-accent-DEFAULT text-white'
+              : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+          }`}
+        >
+          {t('summitCollection.filters.showPasses')}
+        </button>
+
         {/* Summit name search */}
         <input
           type="text"
@@ -345,6 +391,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
           initialElevClass={elevClass}
           initialCountry={countryFilter}
           initialYear={yearFilter}
+          showPasses={showPasses}
           onClose={() => {
             setIsFullscreen(false)
             setSelectedSummit(null)
@@ -410,10 +457,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
                   className="border-b border-neutral-100 dark:border-neutral-800/50 hover:bg-neutral-50 dark:hover:bg-neutral-900/30 transition-colors cursor-pointer"
                 >
                   <td className="px-4 py-3 font-medium text-neutral-900 dark:text-neutral-100">
-                    <div className="flex items-center gap-2">
-                      <MountainIconSmall />
-                      {summit.name}
-                    </div>
+                    <SummitNameCell name={summit.name} kind={summitKind(summit)} />
                   </td>
                   <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400 tabular-nums">
                     {summit.elevation_m != null ? formatElevation(summit.elevation_m) : '-'}
@@ -453,12 +497,34 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
 
 // --------------- Sub-components ---------------
 
-function StatCard({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function SummitNameCell({ name, kind }: { name: string; kind: SummitKind }) {
+  const { t } = useTranslation()
+  if (kind === 'summit') {
+    return (
+      <div className="flex items-center gap-2">
+        <MountainIconSmall />
+        {name}
+      </div>
+    )
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <PassIconSmall />
+      {name}
+      <span className="rounded-full bg-orange-100 dark:bg-orange-900/40 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-300">
+        {t(kind === 'saddle' ? 'summitCollection.kind.saddle' : 'summitCollection.kind.pass')}
+      </span>
+    </div>
+  )
+}
+
+function StatCard({ label, value, sub, extra }: { label: string; value: string; sub?: string; extra?: string }) {
   return (
     <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-4">
       <div className="text-sm text-neutral-500 dark:text-neutral-400">{label}</div>
       <div className="text-2xl font-semibold text-neutral-900 dark:text-neutral-100 mt-1">{value}</div>
       {sub && <div className="text-xs text-neutral-400 mt-0.5 truncate">{sub}</div>}
+      {extra && <div className="text-xs text-neutral-400 mt-0.5 truncate">{extra}</div>}
     </div>
   )
 }
@@ -501,6 +567,22 @@ function MountainIconSmall() {
       strokeWidth={2}
     >
       <path strokeLinecap="round" strokeLinejoin="round" d="M3 20l6.5-11L13 15l4-6 4 11H3z" />
+    </svg>
+  )
+}
+
+function PassIconSmall() {
+  return (
+    <svg
+      className="w-4 h-4 text-orange-500 shrink-0"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      aria-hidden="true"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 3l9 9-9 9-9-9 9-9z" />
+      <path strokeLinecap="round" d="M7.5 10.5Q12 15.5 16.5 10.5" />
     </svg>
   )
 }

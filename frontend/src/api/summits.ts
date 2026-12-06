@@ -4,6 +4,10 @@ export interface SummitVisit {
   /** OSM object type ('N', 'W', 'R'); null when unknown for older visits. With osm_id the summit's identity. */
   osm_type: string | null
   osm_id: number | null
+  /** 'summit' or 'pass'; passes include saddles. */
+  category: 'summit' | 'pass'
+  /** POI subtype, e.g. 'peak', 'volcano', 'saddle', 'road'; null when the POI is not imported. */
+  subtype: string | null
   name: string
   elevation_m: number | null
   visit_count: number

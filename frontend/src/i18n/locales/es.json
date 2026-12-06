@@ -4968,14 +4968,17 @@
       "ofTotal": "de {{total}} en total",
       "highestSummit": "Cumbre más alta",
       "totalAscents": "Ascensos totales",
-      "over3000": "Más de {{threshold}}"
+      "over3000": "Más de {{threshold}}",
+      "plusPassesAndSaddles_one": "+ {{count}} paso o collado",
+      "plusPassesAndSaddles_other": "+ {{count}} pasos y collados"
     },
     "filters": {
       "allCountries": "Todos los países",
       "allYears": "Todos los años",
       "searchPlaceholder": "Buscar cumbres…",
       "resetAria": "Restablecer todos los filtros",
-      "reset": "✕ Restablecer filtros"
+      "reset": "✕ Restablecer filtros",
+      "showPasses": "Pasos y collados"
     },
     "table": {
       "name": "Nombre",
@@ -4983,6 +4986,10 @@
       "firstVisit": "Primera visita",
       "lastVisit": "Última visita",
       "visits": "Visitas"
+    },
+    "kind": {
+      "pass": "Paso",
+      "saddle": "Collado"
     },
     "badges": {
       "elevationClasses": "Clases de altitud",

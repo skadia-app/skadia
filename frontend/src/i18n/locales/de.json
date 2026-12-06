@@ -4968,14 +4968,17 @@
       "ofTotal": "von {{total}} gesamt",
       "highestSummit": "Höchster Gipfel",
       "totalAscents": "Gesamte Besteigungen",
-      "over3000": "Über {{threshold}}"
+      "over3000": "Über {{threshold}}",
+      "plusPassesAndSaddles_one": "+ {{count}} Pass oder Sattel",
+      "plusPassesAndSaddles_other": "+ {{count}} Pässe & Sättel"
     },
     "filters": {
       "allCountries": "Alle Länder",
       "allYears": "Alle Jahre",
       "searchPlaceholder": "Gipfel suchen…",
       "resetAria": "Alle Filter zurücksetzen",
-      "reset": "✕ Filter zurücksetzen"
+      "reset": "✕ Filter zurücksetzen",
+      "showPasses": "Pässe & Sättel"
     },
     "table": {
       "name": "Name",
@@ -4983,6 +4986,10 @@
       "firstVisit": "Erstbesuch",
       "lastVisit": "Letzter Besuch",
       "visits": "Besuche"
+    },
+    "kind": {
+      "pass": "Pass",
+      "saddle": "Sattel"
     },
     "badges": {
       "elevationClasses": "Höhenklassen",

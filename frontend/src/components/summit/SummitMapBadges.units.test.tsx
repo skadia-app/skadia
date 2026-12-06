@@ -38,6 +38,8 @@ function summit(overrides: Partial<SummitVisit> = {}): SummitVisit {
   return {
     osm_type: 'N',
     osm_id: 1,
+    category: 'summit',
+    subtype: 'peak',
     name: 'Synthetic Summit',
     elevation_m: 1500,
     visit_count: 1,
