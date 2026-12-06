@@ -24,6 +24,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -456,6 +457,12 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 // SQL string concatenation is intentional and safe: col is derived exclusively from
 // the switch statement below which acts as an allowlist — no user input reaches the query.
 func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID string, fields []string) error {
+	return h.DB.WithActivityStreamsLock(ctx, targetID, func(tx pgx.Tx) error {
+		return mergeStreamFieldsTx(ctx, tx, targetID, sourceID, fields)
+	})
+}
+
+func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID string, fields []string) error {
 	for _, field := range fields {
 		var col string
 		switch field {
@@ -478,7 +485,7 @@ func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID stri
 		default:
 			continue
 		}
-		_, err := h.DB.Pool.Exec(ctx, `
+		_, err := tx.Exec(ctx, `
 			UPDATE activity_streams t
 			SET `+col+` = s.`+col+`
 			FROM activity_streams s

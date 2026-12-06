@@ -3,6 +3,10 @@ package database
 import (
 	"context"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // ElevationPoint represents a single point in an elevation profile.
@@ -109,28 +113,39 @@ func (db *DB) GetElevationProfile(ctx context.Context, geojson string, numPoints
 const demCorrectionThresholdM = 50.0
 
 // CorrectActivityElevationFromDEM queries PostGIS DEM elevations for all GPS-bearing
-// stream points of an activity and applies corrections in-memory, then replaces the
-// stream in one transaction (DELETE + INSERT, which also works on TimescaleDB
-// compressed chunks). Only altitude values change; every other stream column and
+// stream points of an activity and writes the corrected altitudes back. Reading,
+// correcting and writing run in one transaction under the activity's stream lock
+// (RewriteStreams), so concurrent locked stream writers are neither overwritten
+// nor duplicated. Only altitude values change; every other stream column and
 // developer_fields are written back as read.
 //
 // Returns the number of stream points whose altitude was corrected and the DEM source
 // identifier of the last successfully queried raster tile.
 func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID string) (corrected int, source string, err error) {
-	// 1. Load all stream points for the activity. GetStreamPoints reads every
-	// column InsertStreams writes, so the rewrite below preserves them.
-	streams, err := db.GetStreamPoints(ctx, activityID)
-	if err != nil {
-		return 0, "none", fmt.Errorf("load streams for DEM correction: %w", err)
-	}
-	if len(streams) == 0 {
-		return 0, "none", nil
-	}
-
-	// 2. Collect GPS-bearing points and their indices for a single batch DEM query.
 	source = "none"
-	corrected = 0
+	err = db.RewriteStreams(ctx, activityID, func(tx pgx.Tx, streams []model.StreamPoint) (bool, error) {
+		corrected, source = 0, "none"
+		n, src, err := applyDEMCorrection(ctx, tx, streams)
+		if err != nil {
+			return false, err
+		}
+		corrected, source = n, src
+		return n > 0, nil
+	})
+	if err != nil {
+		return 0, "none", fmt.Errorf("DEM elevation correction: %w", err)
+	}
+	return corrected, source, nil
+}
 
+// applyDEMCorrection replaces the altitude of GPS-bearing stream points with
+// the DEM elevation where DEM coverage exists and the deviation from the
+// recorded altitude stays within demCorrectionThresholdM. It returns the number
+// of corrected points and the DEM source of the last correction.
+func applyDEMCorrection(ctx context.Context, q Querier, streams []model.StreamPoint) (corrected int, source string, err error) {
+	source = "none"
+
+	// Collect GPS-bearing points and their indices for a single batch DEM query.
 	type gpsIdx struct {
 		streamIdx int
 		lat, lng  float64
@@ -143,7 +158,7 @@ func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID st
 		gpsPoints = append(gpsPoints, gpsIdx{streamIdx: i, lat: *streams[i].Lat, lng: *streams[i].Lng})
 	}
 	if len(gpsPoints) == 0 {
-		return 0, "none", nil
+		return 0, source, nil
 	}
 
 	// Build parallel arrays for unnest batch query.
@@ -154,7 +169,7 @@ func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID st
 		lngs[i] = p.lng
 	}
 
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT
 			COALESCE(dem.get_elevation(ST_SetSRID(ST_MakePoint(lng, lat), 4326)), -9999),
 			COALESCE((
@@ -204,15 +219,5 @@ func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID st
 	if err := rows.Err(); err != nil {
 		return 0, "none", fmt.Errorf("batch DEM correction rows: %w", err)
 	}
-
-	if corrected == 0 {
-		return 0, source, nil
-	}
-
-	// 3. Rewrite the stream with the corrected altitudes atomically.
-	if err := db.ReplaceStreams(ctx, activityID, streams); err != nil {
-		return 0, source, fmt.Errorf("rewrite streams after elevation correction: %w", err)
-	}
-
 	return corrected, source, nil
 }

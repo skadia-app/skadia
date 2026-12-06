@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -517,6 +518,7 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 
 // applyGPSEditsToStreams writes interpolated or nulled GPS coordinates back to the DB.
 func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) error {
+	var updates []int
 	for i := range modified {
 		if i >= len(original) {
 			break
@@ -534,19 +536,27 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 			continue
 		}
 
-		_, err := h.DB.Pool.Exec(ctx,
-			`UPDATE activity_streams SET lat = $1, lng = $2 WHERE activity_id = $3 AND time = $4`,
-			modLat, modLng, activityID, modified[i].Time,
-		)
-		if err != nil {
-			return fmt.Errorf("update GPS at %v: %w", modified[i].Time, err)
-		}
+		updates = append(updates, i)
 	}
-	return nil
+	if len(updates) == 0 {
+		return nil
+	}
+	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		for _, i := range updates {
+			if _, err := tx.Exec(ctx,
+				`UPDATE activity_streams SET lat = $1, lng = $2 WHERE activity_id = $3 AND time = $4`,
+				modified[i].Lat, modified[i].Lng, activityID, modified[i].Time,
+			); err != nil {
+				return fmt.Errorf("update GPS at %v: %w", modified[i].Time, err)
+			}
+		}
+		return nil
+	})
 }
 
 // applyHREditsToStreams writes smoothed or nulled HR values back to the DB.
 func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) error {
+	var updates []int
 	for i := range modified {
 		if i >= len(original) {
 			break
@@ -559,15 +569,22 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 			continue
 		}
 
-		_, err := h.DB.Pool.Exec(ctx,
-			`UPDATE activity_streams SET heart_rate = $1 WHERE activity_id = $2 AND time = $3`,
-			modHR, activityID, modified[i].Time,
-		)
-		if err != nil {
-			return fmt.Errorf("update HR at %v: %w", modified[i].Time, err)
-		}
+		updates = append(updates, i)
 	}
-	return nil
+	if len(updates) == 0 {
+		return nil
+	}
+	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		for _, i := range updates {
+			if _, err := tx.Exec(ctx,
+				`UPDATE activity_streams SET heart_rate = $1 WHERE activity_id = $2 AND time = $3`,
+				modified[i].HeartRate, activityID, modified[i].Time,
+			); err != nil {
+				return fmt.Errorf("update HR at %v: %w", modified[i].Time, err)
+			}
+		}
+		return nil
+	})
 }
 
 // recalcActivityMetricsFromStreams reloads streams from DB and recalculates
