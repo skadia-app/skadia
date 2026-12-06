@@ -615,16 +615,20 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
 	}
 
-	// 4. Delete + re-insert streams & track.
+	// 4. Replace streams and track together: one transaction under the
+	// activity's stream lock, so a failure keeps both as stored.
 	if doStreams {
-		if err := h.DB.DeleteStreams(ctx, activityID); err != nil {
-			return fmt.Errorf("delete streams: %w", err)
-		}
-		if err := h.DB.DeleteTrack(ctx, activityID); err != nil {
-			return fmt.Errorf("delete track: %w", err)
-		}
-		if err := h.DB.InsertStreams(ctx, activityID, data.Streams); err != nil {
-			return fmt.Errorf("insert streams: %w", err)
+		err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+			if err := h.DB.ReplaceStreamsTx(ctx, tx, activityID, data.Streams); err != nil {
+				return fmt.Errorf("replace streams: %w", err)
+			}
+			if err := h.DB.DeleteTrackTx(ctx, tx, activityID); err != nil {
+				return err
+			}
+			return h.DB.InsertTrackTx(ctx, tx, activityID, data.TrackPoints)
+		})
+		if err != nil {
+			return err
 		}
 		if len(data.RRIntervals) > 0 {
 			if err := h.DB.InsertRRIntervals(ctx, activityID, data.RRIntervals); err != nil {
@@ -632,9 +636,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 
-		if err := h.DB.InsertTrack(ctx, activityID, data.TrackPoints); err != nil {
-			return fmt.Errorf("insert track: %w", err)
-		}
+		// Heatmap rows are derived data, rebuilt best-effort below; failures
+		// are logged and do not affect streams or track.
 		// Refresh heatmap data (lines + points)
 		if err := h.DB.DeleteHeatmapData(ctx, activityID); err != nil {
 			slog.Error("reprocess: delete heatmap data failed", "id", activityID, "error", err)
