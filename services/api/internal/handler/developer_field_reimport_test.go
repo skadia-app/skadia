@@ -379,25 +379,28 @@ func TestDeveloperFieldReimport_RewritesUnmarkedActivity(t *testing.T) {
 }
 
 // TestDeveloperFieldReimport_DuplicateTimestamps verifies that every unmarked
-// copy of a timestamp that holds developer fields gets the file point, and
-// copies without developer fields stay without (duplicated streams, issue
-// #189). Requires TEST_DATABASE_URL to be set.
+// copy of a timestamp that holds developer fields gets the file point: lossless
+// duplicates/complements collapse via copyStreams's lossless guard, while
+// genuine non-nil conflicting rows (differing heart_rate) are both rewritten
+// and preserved untouched. Requires TEST_DATABASE_URL to be set.
 func TestDeveloperFieldReimport_DuplicateTimestamps(t *testing.T) {
 	f := newReimportFixture(t)
-	id := f.activity(t, activityOpts{file: f.tempFile(t, 3302, 3310)},
+	id := f.activity(t, activityOpts{file: f.tempFile(t, 3302, 3310, 3325)},
 		storedRow{Offset: 0, Fields: f.tempJSON("3302")},
 		storedRow{Offset: 0},
 		storedRow{Offset: 1, Fields: f.tempJSON("3310")},
-		storedRow{Offset: 1, Fields: f.tempJSON("3310")})
+		storedRow{Offset: 1, Fields: f.tempJSON("3310")},
+		storedRow{Offset: 2, Fields: f.tempJSON("3325"), HeartRate: 141},
+		storedRow{Offset: 2, Fields: f.tempJSON("3325"), HeartRate: 165})
 
-	if res := f.mustReimport(t, id); res.Rewritten != 3 {
-		t.Fatalf("result = %+v, want 3 rewritten", res)
+	if res := f.mustReimport(t, id); res.Rewritten != 5 {
+		t.Fatalf("result = %+v, want 5 rewritten", res)
 	}
 	assertRows(t, "after reimport", f.rows(t, id), []gotRow{
 		{0, f.canonical(t, f.tempJSON("33.02")), "1", 141, 512.5, "NULL", "NULL"},
-		{0, "NULL", "", 141, 512.5, "NULL", "NULL"},
 		{1, f.canonical(t, f.tempJSON("33.1")), "1", 141, 512.5, "NULL", "NULL"},
-		{1, f.canonical(t, f.tempJSON("33.1")), "1", 141, 512.5, "NULL", "NULL"},
+		{2, f.canonical(t, f.tempJSON("33.25")), "1", 141, 512.5, "NULL", "NULL"},
+		{2, f.canonical(t, f.tempJSON("33.25")), "1", 165, 512.5, "NULL", "NULL"},
 	})
 }
 

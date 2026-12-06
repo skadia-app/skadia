@@ -542,6 +542,9 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 		return nil
 	}
 	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
+			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		}
 		for _, i := range updates {
 			if _, err := tx.Exec(ctx,
 				`UPDATE activity_streams SET lat = $1, lng = $2 WHERE activity_id = $3 AND time = $4`,
@@ -575,6 +578,9 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 		return nil
 	}
 	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
+			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		}
 		for _, i := range updates {
 			if _, err := tx.Exec(ctx,
 				`UPDATE activity_streams SET heart_rate = $1 WHERE activity_id = $2 AND time = $3`,

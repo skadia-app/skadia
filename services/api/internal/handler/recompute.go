@@ -624,6 +624,17 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
 	}
 
+	// Serialize destructive child-table rewrites (streams, track, sensors, laps)
+	// against concurrent importer PostProcess runs using the outer per-activity
+	// postprocess lock (strictly outer -> inner before activity_streams).
+	if doStreams || doSensors || doDetails {
+		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+		if lockErr != nil {
+			return fmt.Errorf("acquire postprocess lock: %w", lockErr)
+		}
+		defer unlockPostProcess()
+	}
+
 	// 4. Replace streams and track together: one transaction under the
 	// activity's stream lock, so a failure keeps both as stored.
 	if doStreams {
@@ -1114,53 +1125,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 	// 8d+8e. Shared stream load for Best Efforts and Running Form.
 	// Both blocks need stream points — load once to avoid a redundant DB round-trip.
-	var sharedStream []model.StreamPoint
-	var sharedStreamErr error
 	if (doBestEfforts && h.BestEfforts != nil) || doRunningForm {
-		sharedStream, sharedStreamErr = h.DB.GetStreamPoints(ctx, activityID)
-		if sharedStreamErr != nil {
-			slog.Error("reprocess: get stream points failed", "id", activityID, "error", sharedStreamErr)
-		}
-	}
-
-	// 8d. Best Efforts — recompute for this activity.
-	if doBestEfforts && h.BestEfforts != nil {
-		info, beErr := h.DB.GetBestEffortActivityInfo(ctx, activityID)
-		if beErr != nil {
-			slog.Error("reprocess: get best effort activity info failed", "id", activityID, "error", beErr)
-		} else if info != nil {
-			if sharedStreamErr != nil {
-				slog.Error("reprocess: get stream points for best efforts failed", "id", activityID, "error", sharedStreamErr)
-			} else {
-				if _, beComputeErr := h.BestEfforts.ComputeForActivity(ctx, *info, sharedStream); beComputeErr != nil {
-					slog.Error("reprocess: compute best efforts failed", "id", activityID, "error", beComputeErr)
-				}
-			}
-		}
-	}
-
-	// 8e. Running Form — compute duty factor, vertical ratio, GCT asymmetry + fatigue indices.
-	// Restricted to canonical top-level running, not walk/hike.
-	if doRunningForm {
-		cat := sport.CategoryForSport(data.SportType)
-		isRunning := cat.Key == "run" && data.SportType == "running"
-		if isRunning {
-			if sharedStreamErr != nil {
-				slog.Error("reprocess: load streams for running form failed", "id", activityID, "error", sharedStreamErr)
-			} else {
-				rfResult := runningform.Compute(sharedStream)
-				if rfResult != nil {
-					tier := rfResult.Tier
-					fatigueDuty := nilIfNaN(rfResult.FatigueDuty)
-					fatigueVR := nilIfNaN(rfResult.FatigueVR)
-					if err := h.DB.UpdateRunningForm(ctx, activityID,
-						&rfResult.DutyFactor, &rfResult.VerticalRatio, &rfResult.GCTAsymmetry,
-						fatigueDuty, fatigueVR, &tier); err != nil {
-						slog.Error("reprocess: update running form failed", "id", activityID, "error", err)
-					}
-				}
-			}
-		}
+		_ = h.recomputeBestEffortsAndRunningForm(ctx, activityID, data.SportType, doBestEfforts, doRunningForm)
 	}
 
 	// 8f. Speed smoothing — opt-in only (not part of "all").
@@ -1337,4 +1303,94 @@ func recomputeWorkerCount() int {
 		}
 	}
 	return 4
+}
+
+// recomputeBestEffortsAndRunningForm loads an activity's stored stream once
+// and recomputes Best Efforts and/or Running Form from it.
+func (h *Handler) recomputeBestEffortsAndRunningForm(
+	ctx context.Context,
+	activityID, sportType string,
+	doBestEfforts, doRunningForm bool,
+) error {
+	needBestEfforts := doBestEfforts && h.BestEfforts != nil
+	cat := sport.CategoryForSport(sportType)
+	needRunningForm := doRunningForm && cat.Key == "run" && sportType == "running"
+	if !needBestEfforts && !needRunningForm {
+		return nil
+	}
+
+	var errs []error
+	sharedStream, sharedStreamErr := h.DB.GetStreamPoints(ctx, activityID)
+	if sharedStreamErr != nil {
+		slog.Error("reprocess: get stream points failed", "id", activityID, "error", sharedStreamErr)
+		errs = append(errs, fmt.Errorf("load streams: %w", sharedStreamErr))
+	}
+
+	if needBestEfforts {
+		info, beErr := h.DB.GetBestEffortActivityInfo(ctx, activityID)
+		if beErr != nil {
+			slog.Error("reprocess: get best effort activity info failed", "id", activityID, "error", beErr)
+			errs = append(errs, fmt.Errorf("best efforts info: %w", beErr))
+		} else if info != nil {
+			if sharedStreamErr != nil {
+				slog.Error("reprocess: get stream points for best efforts failed", "id", activityID, "error", sharedStreamErr)
+			} else {
+				if _, beComputeErr := h.BestEfforts.ComputeForActivity(ctx, *info, sharedStream); beComputeErr != nil {
+					slog.Error("reprocess: compute best efforts failed", "id", activityID, "error", beComputeErr)
+					errs = append(errs, fmt.Errorf("compute best efforts: %w", beComputeErr))
+				}
+			}
+		}
+	}
+
+	if needRunningForm {
+		if sharedStreamErr != nil {
+			slog.Error("reprocess: load streams for running form failed", "id", activityID, "error", sharedStreamErr)
+		} else {
+			rfResult := runningform.Compute(sharedStream)
+			if rfResult != nil {
+				tier := rfResult.Tier
+				fatigueDuty := nilIfNaN(rfResult.FatigueDuty)
+				fatigueVR := nilIfNaN(rfResult.FatigueVR)
+				if err := h.DB.UpdateRunningForm(ctx, activityID,
+					&rfResult.DutyFactor, &rfResult.VerticalRatio, &rfResult.GCTAsymmetry,
+					fatigueDuty, fatigueVR, &tier); err != nil {
+					slog.Error("reprocess: update running form failed", "id", activityID, "error", err)
+					errs = append(errs, fmt.Errorf("update running form: %w", err))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// recomputeDerivedFromStoredStreams recomputes only the derived consumers that
+// read directly from activity_streams (Best Efforts, GPS Stream Enrichment,
+// and Running Form). It intentionally does NOT recalculate session summary
+// metrics (distance_m, avg/max speed, avg/max heart rate) and does NOT rebuild
+// activity_tracks or heatmap data.
+//
+// Callers MUST invoke this outside WithActivityStreamsLock so no nested
+// transaction or lock re-entry occurs.
+func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
+	var errs []error
+	if err := h.recomputeBestEffortsAndRunningForm(ctx, activityID, sportType, true, true); err != nil {
+		errs = append(errs, err)
+	}
+
+	if !hasGPS {
+		return errors.Join(errs...)
+	}
+
+	streamSettings := enrichment.AllStreamEnabled()
+	if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
+		streamSettings = enrichment.StreamSettingsFromModel(userSettings)
+	}
+	streamSettings.SkipGearRefresh = true
+	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
+		slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+		errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
+	}
+	return errors.Join(errs...)
 }

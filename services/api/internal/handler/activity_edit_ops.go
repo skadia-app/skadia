@@ -463,6 +463,42 @@ func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID stri
 }
 
 func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID string, fields []string) error {
+	if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
+		return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+	}
+
+	// Keep lat/lng paired atomically when both are requested so duplicate
+	// source timestamps never synthesize a mismatched (lat, lng) coordinate.
+	hasLat, hasLng := false, false
+	for _, field := range fields {
+		switch field {
+		case "lat":
+			hasLat = true
+		case "lng":
+			hasLng = true
+		}
+	}
+	if hasLat && hasLng {
+		if _, err := tx.Exec(ctx, `
+			UPDATE activity_streams t
+			SET lat = s.lat,
+			    lng = s.lng
+			FROM (
+				SELECT DISTINCT ON (time) time, lat, lng
+				FROM activity_streams
+				WHERE activity_id = $2
+				  AND lat IS NOT NULL
+				  AND lng IS NOT NULL
+				ORDER BY time, lat DESC, lng DESC
+			) s
+			WHERE t.activity_id = $1
+			  AND t.time = s.time`,
+			targetID, sourceID,
+		); err != nil {
+			return err
+		}
+	}
+
 	for _, field := range fields {
 		var col string
 		switch field {
@@ -475,8 +511,14 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 		case "temperature":
 			col = "temperature_c"
 		case "lat":
+			if hasLat && hasLng {
+				continue
+			}
 			col = "lat"
 		case "lng":
+			if hasLat && hasLng {
+				continue
+			}
 			col = "lng"
 		case "altitude":
 			col = "altitude_m"
@@ -488,11 +530,15 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 		_, err := tx.Exec(ctx, `
 			UPDATE activity_streams t
 			SET `+col+` = s.`+col+`
-			FROM activity_streams s
+			FROM (
+				SELECT DISTINCT ON (time) time, `+col+`
+				FROM activity_streams
+				WHERE activity_id = $2
+				  AND `+col+` IS NOT NULL
+				ORDER BY time, `+col+` DESC
+			) s
 			WHERE t.activity_id = $1
-			  AND s.activity_id = $2
-			  AND t.time = s.time
-			  AND s.`+col+` IS NOT NULL`,
+			  AND t.time = s.time`,
 			targetID, sourceID,
 		)
 		if err != nil {

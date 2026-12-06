@@ -210,11 +210,35 @@ func (s *Service) PostProcess(
 	data *model.ActivityData,
 	fileID, format, filename string,
 ) error {
+	// Serialize the entire PostProcess pipeline per activity (local keyed lock
+	// + bounded semaphore + cross-replica session advisory lock, strictly outer
+	// to activity_streams:<id>) so concurrent imports/re-imports cannot
+	// interleave clear + insert or starve the DB connection pool.
+	unlockPostProcess, err := s.acquirePostProcessLocks(ctx, activityID)
+	if err != nil {
+		return err
+	}
+	defer unlockPostProcess()
+
 	// Resolve activity from DB to get full model (GearID etc.)
 	activity, err := s.DB.GetActivity(ctx, activityID)
 	if err != nil || activity == nil {
 		slog.Error("postprocess: failed to fetch activity", "id", activityID, "error", err)
 		return err
+	}
+
+	// Guard against wiping child tables / stored streams when an incoming
+	// replacement carries no stream points for an activity that already has streams.
+	if len(data.Streams) == 0 {
+		hasStreams, checkErr := s.DB.HasStreamPoints(ctx, activityID)
+		if checkErr != nil {
+			return fmt.Errorf("postprocess check existing streams: %w", checkErr)
+		}
+		if hasStreams {
+			slog.Warn("postprocess: refusing empty stream replacement for activity with stored streams",
+				"activity_id", activityID)
+			return fmt.Errorf("postprocess activity %s: %w", activityID, database.ErrEmptyStreamReplacement)
+		}
 	}
 
 	if err := s.clearPostProcessData(ctx, activityID); err != nil {
@@ -247,10 +271,12 @@ func (s *Service) PostProcess(
 
 	// Group A (sequential): Streams → Track → Heatmap
 	g.Go(func() error {
-		// Streams (fatal on error — downstream depends on it)
-		if err := s.DB.InsertStreams(gCtx, activityID, data.Streams); err != nil {
-			slog.Error("insert streams failed", "error", err)
-			return fmt.Errorf("insert streams: %w", err)
+		// Streams (fatal on error — downstream depends on it). ReplaceStreams
+		// atomically deletes + inserts under activity_streams:<id> (inner to
+		// activity_postprocess:<id>), preventing unlocked clear/insert races.
+		if err := s.DB.ReplaceStreams(gCtx, activityID, data.Streams); err != nil {
+			slog.Error("replace streams failed", "error", err)
+			return fmt.Errorf("replace streams: %w", err)
 		}
 
 		// Weather stream refinement (background, non-blocking)
@@ -778,7 +804,6 @@ func (s *Service) clearPostProcessData(ctx context.Context, activityID string) e
 	}{
 		{"heatmap data", s.DB.DeleteHeatmapData},
 		{"segment efforts", s.DB.DeleteSegmentEffortsByActivity},
-		{"streams", s.DB.DeleteStreams},
 		{"track", s.DB.DeleteTrack},
 		{"sensors", s.DB.DeleteSensors},
 		{"developer apps", s.DB.DeleteDeveloperApps},
@@ -835,13 +860,46 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 	}
 
 	if match != nil {
-		// Duplicate found — always backfill platform IDs regardless of strategy
-		backfilled, _ := s.backfillPlatformIDs(ctx, match.ExistingActivityID, meta)
-
 		strategy := meta.ConflictStrategy
 		if strategy == "" {
 			strategy = StrategyEnrichMissing
 		}
+
+		if strategy == StrategyReplaceAll {
+			// Guard against wiping stored streams and serialize metadata
+			// replacement under the per-activity PostProcess lock BEFORE
+			// mutating platform IDs, metadata, or child tables.
+			unlockReplace, lockErr := s.acquirePostProcessLocks(ctx, match.ExistingActivityID)
+			if lockErr != nil {
+				return nil, lockErr
+			}
+			defer unlockReplace()
+
+			if len(data.Streams) == 0 {
+				hasStreams, checkErr := s.DB.HasStreamPoints(ctx, match.ExistingActivityID)
+				if checkErr != nil {
+					return nil, fmt.Errorf("check existing streams: %w", checkErr)
+				}
+				if hasStreams {
+					slog.Warn("refusing StrategyReplaceAll with empty streams for activity with stored streams",
+						"activity", match.ExistingActivityID)
+					return nil, fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, database.ErrEmptyStreamReplacement)
+				}
+			}
+			backfilled, _ := s.backfillPlatformIDs(ctx, match.ExistingActivityID, meta)
+			if err := ReplaceActivity(ctx, s.DB, match.ExistingActivityID, data); err != nil {
+				return nil, fmt.Errorf("replace activity %s: %w", match.ExistingActivityID, err)
+			}
+			return &ActivityResult{
+				ActivityID:            match.ExistingActivityID,
+				Status:                "replaced",
+				PlatformIDsBackfilled: backfilled,
+				PostProcessRequired:   true,
+			}, nil
+		}
+
+		// Duplicate found — always backfill platform IDs for non-replace strategies.
+		backfilled, _ := s.backfillPlatformIDs(ctx, match.ExistingActivityID, meta)
 
 		switch strategy {
 		case StrategySkip:
@@ -854,20 +912,6 @@ func (s *Service) ProcessActivity(ctx context.Context, userID string, data *mode
 				ActivityID:            match.ExistingActivityID,
 				Status:                status,
 				PlatformIDsBackfilled: backfilled,
-			}, nil
-
-		case StrategyReplaceAll:
-			// Replace all stream/child data unconditionally.
-			// Note: caller must run PostProcess on "replaced" status to rebuild
-			// heatmap, segments, and other derived data.
-			if err := ReplaceActivity(ctx, s.DB, match.ExistingActivityID, data); err != nil {
-				slog.Warn("replace activity streams failed", "activity", match.ExistingActivityID, "err", err)
-			}
-			return &ActivityResult{
-				ActivityID:            match.ExistingActivityID,
-				Status:                "replaced",
-				PlatformIDsBackfilled: backfilled,
-				PostProcessRequired:   true,
 			}, nil
 
 		default: // enrich_missing

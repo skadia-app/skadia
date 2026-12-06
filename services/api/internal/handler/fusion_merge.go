@@ -862,11 +862,15 @@ func fusionMergeStreamColumn(ctx context.Context, q database.Querier, tempName, 
 	query := fmt.Sprintf(`
 		UPDATE %s t
 		SET %s = s.%s
-		FROM activity_streams s
-		WHERE t.time = s.time
-		  AND s.activity_id = $1
-		  AND s.%s IS NOT NULL`,
-		tempName, column, column, column)
+		FROM (
+			SELECT DISTINCT ON (time) time, %s
+			FROM activity_streams
+			WHERE activity_id = $1
+			  AND %s IS NOT NULL
+			ORDER BY time, %s DESC
+		) s
+		WHERE t.time = s.time`,
+		tempName, column, column, column, column, column)
 	_, err := q.Exec(ctx, query, sourceID)
 	return err
 }
@@ -890,11 +894,22 @@ func fusionMergeGPSFromSource(ctx context.Context, q database.Querier, tempName,
 		    speed_ms       = COALESCE(s.speed_ms,       t.speed_ms),
 		    gps_accuracy_m = COALESCE(s.gps_accuracy_m, t.gps_accuracy_m),
 		    heading        = COALESCE(s.heading,        t.heading)
-		FROM activity_streams s
-		WHERE t.time = s.time
-		  AND s.activity_id = $1
-		  AND s.lat IS NOT NULL
-		  AND s.lng IS NOT NULL`, tempName),
+		FROM (
+			SELECT DISTINCT ON (time)
+			       time, lat, lng, altitude_m, distance_m, speed_ms, gps_accuracy_m, heading
+			FROM activity_streams
+			WHERE activity_id = $1
+			  AND lat IS NOT NULL
+			  AND lng IS NOT NULL
+			ORDER BY time,
+			         altitude_m DESC NULLS LAST,
+			         distance_m DESC NULLS LAST,
+			         speed_ms DESC NULLS LAST,
+			         gps_accuracy_m ASC NULLS LAST,
+			         heading DESC NULLS LAST,
+			         lat, lng
+		) s
+		WHERE t.time = s.time`, tempName),
 		sourceID)
 	return err
 }
@@ -2748,11 +2763,10 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 	// Clean up ShadowFS files before deleting the fusion result.
 	h.cleanupActivityFiles(ctx, userID, id)
 
-	// Streams explizit löschen bevor die Aktivität gelöscht wird.
-	// TimescaleDB compressed chunks (nach >7 Tagen) unterstützen DELETE ab v2.11 —
-	// explizites DELETE ist zuverlässiger als auf CASCADE vom Hypertable zu warten.
-	// Fehler sind nicht-fatal: die Activity-Löschung wird trotzdem versucht.
-	if _, err := h.DB.Pool.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = $1`, id); err != nil {
+	// Delete streams explicitly under the activity's stream lock before deleting
+	// the activity row (reliable on compressed TimescaleDB chunks). Non-fatal:
+	// activity deletion is still attempted on error.
+	if err := h.DB.DeleteStreamsLocked(ctx, id); err != nil {
 		slog.Warn("revert-fusion: delete streams failed (continuing with activity delete)", "error", err)
 	}
 
