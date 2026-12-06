@@ -7,9 +7,14 @@ import (
 	"time"
 )
 
-// regionToISO maps single-country OSM import regions (source_region values)
-// to ISO 3166-1 alpha-2 codes. Regions spanning several countries are
-// intentionally absent.
+// regionToISO maps OSM import regions (source_region values) to the ISO
+// 3166-1 alpha-2 code of the region's main country. Regions without a main
+// country (europe, central-asia, gcc-states, …) are intentionally absent.
+// Some mapped extracts also contain smaller countries — south-africa includes
+// Lesotho, ireland includes Northern Ireland, italy includes San Marino and
+// Vatican City — so a region code is only an approximation for points; the
+// country-boundary fallback additionally requires the boundary to be the
+// region's main country (see isRegionMainCountry).
 var regionToISO = map[string]string{
 	"germany": "DE", "austria": "AT", "switzerland": "CH",
 	"italy": "IT", "france": "FR", "liechtenstein": "LI",
