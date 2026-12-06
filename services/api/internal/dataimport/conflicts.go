@@ -12,7 +12,12 @@ import (
 // (spec.NaturalKey columns plus the user column) and returns its ID.
 // Returns ("", false, nil) when no natural key is defined, when the user
 // column is absent ("none"), or when any natural-key value in row is nil.
+// devices use a dedicated lookup (findDeviceByNaturalKey) because their
+// identity is not plain column equality.
 func findByNaturalKey(ctx context.Context, tx pgx.Tx, spec tableSpec, userID string, row map[string]any) (string, bool, error) {
+	if spec.Name == "devices" {
+		return findDeviceByNaturalKey(ctx, tx, userID, row)
+	}
 	if len(spec.NaturalKey) == 0 {
 		return "", false, nil
 	}
@@ -54,6 +59,60 @@ func findByNaturalKey(ctx context.Context, tx pgx.Tx, spec tableSpec, userID str
 		return "", false, fmt.Errorf("findByNaturalKey %s: %w", spec.Name, err)
 	}
 
+	return existingID, true, nil
+}
+
+// findDeviceByNaturalKey returns the target user's device that an exported
+// device row would collide with on one of the per-user unique indexes. The
+// lookup mirrors those indexes and the device lookup in
+// (*database.DB).UpsertHWDevice, so the import merges into the same device
+// that a file upload of that device would update:
+//
+//   - serial_number set: idx_devices_serial, (user_id, type,
+//     skadia_device_manufacturer_family(manufacturer_id), serial_number)
+//   - else ant_device_number set: idx_devices_ant, (user_id, type,
+//     manufacturer_id, ant_device_number)
+//   - else: idx_devices_name, (user_id, type, COALESCE(manufacturer_id, 0),
+//     product_name)
+//
+// A NULL in a compared column never matches, as in the unique indexes, where
+// such rows cannot conflict either.
+func findDeviceByNaturalKey(ctx context.Context, tx pgx.Tx, userID string, row map[string]any) (string, bool, error) {
+	var (
+		query string
+		args  []any
+	)
+	switch {
+	case row["serial_number"] != nil:
+		query = `SELECT id FROM devices
+			 WHERE user_id = $1 AND type = $2 AND serial_number = $3::bigint
+			   AND skadia_device_manufacturer_family(manufacturer_id) = skadia_device_manufacturer_family($4::integer)
+			 LIMIT 1`
+		args = []any{userID, row["type"], row["serial_number"], row["manufacturer_id"]}
+	case row["ant_device_number"] != nil:
+		query = `SELECT id FROM devices
+			 WHERE user_id = $1 AND type = $2 AND manufacturer_id = $3::integer
+			   AND ant_device_number = $4::integer AND serial_number IS NULL
+			 LIMIT 1`
+		args = []any{userID, row["type"], row["manufacturer_id"], row["ant_device_number"]}
+	default:
+		query = `SELECT id FROM devices
+			 WHERE user_id = $1 AND type = $2
+			   AND COALESCE(manufacturer_id, 0) = COALESCE($3::integer, 0)
+			   AND product_name = $4::text
+			   AND serial_number IS NULL AND ant_device_number IS NULL
+			 LIMIT 1`
+		args = []any{userID, row["type"], row["manufacturer_id"], row["product_name"]}
+	}
+
+	var existingID string
+	err := tx.QueryRow(ctx, query, args...).Scan(&existingID)
+	if err == pgx.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("findDeviceByNaturalKey: %w", err)
+	}
 	return existingID, true, nil
 }
 

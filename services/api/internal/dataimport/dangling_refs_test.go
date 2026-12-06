@@ -236,3 +236,123 @@ func TestImportDanglingOptionalReferencesKeepsRows(t *testing.T) {
 		}
 	}
 }
+
+// TestImportMergesDevicesIntoExistingDevices imports devices that the target
+// account already holds (for example after an earlier upload whose activities
+// were deleted). Each exported device must merge into the existing row on the
+// key of its unique index, and references must point to that row.
+func TestImportMergesDevicesIntoExistingDevices(t *testing.T) {
+	pool := testDB(t)
+	ctx := context.Background()
+	userID := createTestUser(t, pool)
+	schemaMig := currentSchemaMigration(t, pool)
+	srcUser := uuid.New().String()
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	var serialDev, antDev, nameDev string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO devices (user_id, type, manufacturer_id, product_name, serial_number)
+		 VALUES ($1, 'recorder', 1, 'Synthetic Serial Recorder', 515151) RETURNING id::text`,
+		userID).Scan(&serialDev); err != nil {
+		t.Fatalf("seed serial device: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO devices (user_id, type, manufacturer_id, product_name, ant_device_number)
+		 VALUES ($1, 'sensor', 9001, 'Synthetic ANT Sensor', 4321) RETURNING id::text`,
+		userID).Scan(&antDev); err != nil {
+		t.Fatalf("seed ant device: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO devices (user_id, type, product_name)
+		 VALUES ($1, 'recorder', 'Synthetic Named Recorder') RETURNING id::text`,
+		userID).Scan(&nameDev); err != nil {
+		t.Fatalf("seed named device: %v", err)
+	}
+
+	oldSerial, oldAnt, oldName := uuid.New().String(), uuid.New().String(), uuid.New().String()
+	actSerial := uuid.New().String()
+	activity := func(id, title, deviceID string) map[string]any {
+		return map[string]any{
+			"id": id, "user_id": srcUser, "title": title, "sport_type": "cycling",
+			"started_at": now, "recording_device_id": deviceID,
+		}
+	}
+	device := func(id, typ string, manufacturerID, serial, ant any, product string) map[string]any {
+		return map[string]any{
+			"id": id, "user_id": srcUser, "type": typ, "manufacturer_id": manufacturerID,
+			"product_name": product, "serial_number": serial, "ant_device_number": ant,
+		}
+	}
+
+	zipPath := buildExportZip(t, zipBuildOpts{
+		sourceUserID:    srcUser,
+		schemaMigration: schemaMig,
+		activities: []map[string]any{
+			activity(actSerial, "Merged Serial", oldSerial),
+			activity(uuid.New().String(), "Merged Ant", oldAnt),
+			activity(uuid.New().String(), "Merged Name", oldName),
+		},
+		extraFiles: map[string][]byte{
+			"data/devices.json": mustMarshalJSON(t, []map[string]any{
+				// 65535 ("invalid") is in the same manufacturer family as 1.
+				device(oldSerial, "recorder", 65535, 515151, nil, "Synthetic Serial Recorder"),
+				device(oldAnt, "sensor", 9001, nil, 4321, "Synthetic ANT Sensor"),
+				device(oldName, "recorder", nil, nil, nil, "Synthetic Named Recorder"),
+			}),
+			"data/activity_developer_apps.json": mustMarshalJSON(t, []map[string]any{{
+				"activity_id":    actSerial,
+				"application_id": "AQID",
+				"device_id":      oldSerial,
+			}}),
+		},
+	})
+
+	result, err := newEngine(pool).RunImport(ctx, ImportInput{Source: openZipSource(t, zipPath), TargetUserID: userID})
+	if err != nil {
+		t.Fatalf("RunImport: %v", err)
+	}
+	if result.EntitiesFailed != 0 {
+		t.Fatalf("EntitiesFailed = %d, want 0: %+v", result.EntitiesFailed, result.Errors)
+	}
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "reference cleared") {
+			t.Errorf("unexpected cleared reference: %s", w)
+		}
+	}
+
+	var devices int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM devices WHERE user_id = $1`, userID).Scan(&devices); err != nil {
+		t.Fatal(err)
+	}
+	if devices != 3 {
+		t.Errorf("devices = %d, want 3 (exported devices merged, none inserted)", devices)
+	}
+
+	for title, want := range map[string]string{
+		"Merged Serial": serialDev,
+		"Merged Ant":    antDev,
+		"Merged Name":   nameDev,
+	} {
+		var got *string
+		if err := pool.QueryRow(ctx,
+			`SELECT recording_device_id::text FROM activities WHERE user_id = $1 AND title = $2`,
+			userID, title).Scan(&got); err != nil {
+			t.Fatalf("activity %q not imported: %v", title, err)
+		}
+		if got == nil || *got != want {
+			t.Errorf("activity %q recording_device_id = %v, want %s", title, got, want)
+		}
+	}
+
+	var appDevice *string
+	if err := pool.QueryRow(ctx,
+		`SELECT d.device_id::text FROM activity_developer_apps d
+		   JOIN activities a ON a.id = d.activity_id
+		  WHERE a.user_id = $1 AND a.title = 'Merged Serial'`,
+		userID).Scan(&appDevice); err != nil {
+		t.Fatalf("developer app row not imported: %v", err)
+	}
+	if appDevice == nil || *appDevice != serialDev {
+		t.Errorf("developer app device_id = %v, want %s", appDevice, serialDev)
+	}
+}

@@ -58,9 +58,13 @@ func allTables() []tableSpec {
 			Conflict: cmReplace,
 		},
 		{
-			Name:    "devices",
-			Phase:   2,
-			PKField: "id",
+			// Merged into an existing device of the target user on the key of
+			// the per-user unique indexes (see findDeviceByNaturalKey), so the
+			// row does not fail and references to it resolve to that device.
+			Name:     "devices",
+			Phase:    2,
+			PKField:  "id",
+			Conflict: cmMergeID,
 		},
 		{
 			Name:     "recording_groups",
