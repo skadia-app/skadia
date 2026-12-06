@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { useQueries } from '@tanstack/react-query'
 import { i18n } from '@/i18n/i18n'
 import type { Activity } from '@/api/types'
@@ -50,7 +50,7 @@ describe('MultisportEnrichments', () => {
         return [
           {
             data: {
-              surfaces: [{ type: 'Beton', length_m: 100 }],
+              surfaces: [{ type: 'concrete', length_m: 100 }],
               highways: [{ type: 'service', length_m: 100 }],
             },
           },
@@ -163,7 +163,7 @@ describe('MultisportEnrichments', () => {
         return [
           {
             data: {
-              surfaces: [{ type: 'Beton', length_m: 3218.688 }],
+              surfaces: [{ type: 'concrete', length_m: 3218.688 }],
               highways: [],
             },
           },
@@ -179,5 +179,47 @@ describe('MultisportEnrichments', () => {
     expect(screen.getByText('(2.0 mi)')).toBeInTheDocument()
     expect(screen.queryByText('(100 m)')).not.toBeInTheDocument()
     expect(screen.queryByText('1.6 km')).not.toBeInTheDocument()
+  })
+
+  it('groups raw surface types, colors them by group and follows a language switch', async () => {
+    await i18n.changeLanguage('en')
+
+    vi.mocked(useQueries).mockImplementation((input: { queries: Array<{ queryKey: readonly unknown[] }> }) => {
+      const { queries } = input
+      const queryKey = queries[0]?.queryKey[0]
+      if (queryKey === 'activity-track-summary') {
+        return [
+          {
+            data: {
+              surfaces: [
+                { type: 'asphalt', length_m: 300 },
+                { type: 'chipseal', length_m: 100 },
+                { type: 'paving_stones', length_m: 100 },
+              ],
+              highways: [],
+            },
+          },
+        ] as never
+      }
+      return [{ data: [] }] as never
+    })
+
+    const { container } = render(
+      <MultisportEnrichments childActivities={[{ id: 'activity-1' } as Activity]} timezone="UTC" />,
+    )
+
+    expect(screen.getAllByText('Asphalt')).toHaveLength(1)
+    expect(screen.getByText('80%')).toBeInTheDocument()
+    const dotColor = () => container.querySelector<HTMLElement>('span.rounded-full')?.style.backgroundColor
+    const colorBefore = dotColor()
+    expect(colorBefore).not.toBe('')
+
+    await act(async () => {
+      await i18n.changeLanguage('de')
+    })
+
+    expect(screen.getByText('Asphalt')).toBeInTheDocument()
+    expect(screen.getByText('Pflaster')).toBeInTheDocument()
+    expect(dotColor()).toBe(colorBefore)
   })
 })

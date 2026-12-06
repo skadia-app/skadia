@@ -7,6 +7,13 @@ import { fmtDuration, fmtTime } from '@/lib/format'
 import type { Activity, GeoTag, ActivityStop } from '@/api/types'
 import type { TrackSummarySurfaceItem } from '@/api/trackSummary'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import {
+  HIGHWAY_COLORS,
+  SURFACE_COLORS,
+  aggregateSurfaces,
+  highwayLabels,
+  surfaceGroupLabels,
+} from '@/lib/surfaceConstants'
 
 interface Props {
   childActivities: Activity[]
@@ -221,23 +228,18 @@ function PoiIcon({ poiType }: { poiType?: string }) {
 
 // ── Surfaces helpers ──────────────────────────────────────────────────────────
 
-const SURFACE_COLORS: Record<string, string> = {
-  Asphalt: '#374151',
-  Beton: '#9ca3af',
-  Befestigt: '#6b7280',
-  Pflaster: '#78716c',
-  Schotter: '#94a3b8',
-  Naturweg: '#8b6c42',
-  Sand: '#dbb778',
-  Gras: '#4d7c0f',
-  Holz: '#92400e',
-  Fels: '#6b7280',
-  Metall: '#71717a',
-  Schnee: '#e2e8f0',
-  Sportbelag: '#dc2626',
-  Unbefestigt: '#a8885a',
-  Unbekannt: '#d1d5db',
-  Offroad: '#b91c1c',
+const OTHER_COLOR = '#6b7280'
+
+function translationRecord(value: unknown): Record<string, string> {
+  return value != null && typeof value === 'object' ? (value as Record<string, string>) : {}
+}
+
+function labelForKey(labels: Record<string, string>, key: string): string {
+  return labels[key] ?? labels.unknown ?? labels.Unbekannt ?? ''
+}
+
+function localizedFallbackLabel(labels: Record<string, string>, key: string): string {
+  return labelForKey(labels, key)
 }
 
 // ── Section wrapper ───────────────────────────────────────────────────────────
@@ -322,17 +324,17 @@ export default function MultisportEnrichments({ childActivities, timezone }: Pro
       addSummaryLength(surfaceMap, item)
     }
   }
-  const totalSurfaceLength = [...surfaceMap.values()].reduce((sum, l) => sum + l, 0)
-  const mergedSurfaces: SurfaceDisplayRow[] = [...surfaceMap.entries()]
-    .map(([surface_type, length_m]) => ({
-      id: surface_type,
-      category: 'surface' as const,
-      surface_type,
-      path_type: '',
-      length_m,
-      percentage: totalSurfaceLength > 0 ? (length_m / totalSurfaceLength) * 100 : 0,
-    }))
-    .sort((a, b) => b.length_m - a.length_m)
+  // Raw OSM types are merged into display groups (same grouping as SurfacesSection).
+  const mergedSurfaces: SurfaceDisplayRow[] = aggregateSurfaces(
+    [...surfaceMap.entries()].map(([surface_type, length_m]) => ({ surface_type, length_m })),
+  ).map(item => ({
+    id: item.surface_type,
+    category: 'surface' as const,
+    surface_type: item.surface_type,
+    path_type: '',
+    length_m: item.length_m,
+    percentage: item.percentage,
+  }))
 
   // Highway dimension
   const highwayMap = new Map<string, number>()
@@ -499,45 +501,6 @@ function StopsDisplay({ stops, timezone }: { stops: ActivityStop[]; timezone?: s
   )
 }
 
-const HIGHWAY_COLORS: Record<string, string> = {
-  motorway: '#1f2937',
-  trunk: '#374151',
-  primary: '#c4a30a',
-  primary_link: '#c4a30a',
-  secondary: '#6b7280',
-  tertiary: '#9ca3af',
-  unclassified: '#9ca3af',
-  residential: '#d1d5db',
-  living_street: '#d1d5db',
-  service: '#9ca3af',
-  motorway_link: '#1f2937',
-  trunk_link: '#374151',
-  secondary_link: '#6b7280',
-  tertiary_link: '#9ca3af',
-  track: '#c2956a',
-  path: '#92400e',
-  bridleway: '#854d0e',
-  footway: '#1d4ed8',
-  cycleway: '#2563eb',
-  pedestrian: '#3b82f6',
-  steps: '#78716c',
-  via_ferrata: '#a21caf',
-  offroad: '#b91c1c',
-  unknown: '#d1d5db',
-}
-
-function translationRecord(value: unknown): Record<string, string> {
-  return value != null && typeof value === 'object' ? (value as Record<string, string>) : {}
-}
-
-function labelForKey(labels: Record<string, string>, key: string): string {
-  return labels[key] ?? labels.unknown ?? labels.Unbekannt ?? ''
-}
-
-function localizedFallbackLabel(labels: Record<string, string>, key: string): string {
-  return labelForKey(labels, key)
-}
-
 function SurfacesDisplay({
   surfaces,
   dimension = 'surface',
@@ -548,10 +511,10 @@ function SurfacesDisplay({
   const { t } = useTranslation()
   const { formatDistanceCompact } = useUnitFormatters()
   const colorMap = dimension === 'highway' ? HIGHWAY_COLORS : SURFACE_COLORS
-  const labelMap =
-    dimension === 'highway'
-      ? translationRecord(t('activityOperations.surfaces.highwayLabels', { returnObjects: true }))
-      : translationRecord(t('activityOperations.surfaces.surfaceLabels', { returnObjects: true }))
+  const labelMap = dimension === 'highway' ? highwayLabels() : surfaceGroupLabels()
+  const labelFor = (key: string) =>
+    key === '__other__' ? t('activityOperations.surfaces.other') : (labelMap[key] ?? labelMap.unknown ?? key)
+  const colorFor = (key: string) => (key === '__other__' ? OTHER_COLOR : (colorMap[key] ?? '#9ca3af'))
   const typeKey = dimension === 'highway' ? 'path_type' : 'surface_type'
 
   return (
@@ -562,8 +525,8 @@ function SurfacesDisplay({
           return (
             <div
               key={s.id}
-              style={{ width: `${s.percentage}%`, backgroundColor: colorMap[key] ?? '#9ca3af' }}
-              title={`${labelForKey(labelMap, key)}: ${s.percentage.toFixed(0)}%`}
+              style={{ width: `${s.percentage}%`, backgroundColor: colorFor(key) }}
+              title={`${labelFor(key)}: ${s.percentage.toFixed(0)}%`}
             />
           )
         })}
@@ -573,11 +536,8 @@ function SurfacesDisplay({
           const key = s[typeKey] || s.surface_type
           return (
             <span key={s.id} className="flex items-center gap-1.5">
-              <span
-                className="w-2.5 h-2.5 rounded-full inline-block"
-                style={{ backgroundColor: colorMap[key] ?? '#9ca3af' }}
-              />
-              {labelForKey(labelMap, key)}
+              <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ backgroundColor: colorFor(key) }} />
+              {labelFor(key)}
               <span className="tabular-nums">{s.percentage.toFixed(0)}%</span>
               <span className="text-neutral-400">({formatDistanceCompact(s.length_m)})</span>
             </span>

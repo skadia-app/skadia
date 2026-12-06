@@ -55,12 +55,9 @@ export const SURFACE_COLORS: Record<string, string> = {
   concrete: '#7a7a7a',
   paved: '#8b8680',
   pavingStones: '#6b6558',
-  gravel: '#998b6a', // legacy fallback — keep during migration window
   fineGravel: '#a8a07e',
   coarseGravel: '#8e8670',
   natural: '#8a6b3e',
-  naturalFirm: '#a0784a',
-  naturalSoft: '#6b5430',
   sand: '#d4b886',
   grass: '#6b8b3e',
   wood: '#8b6b3e',
@@ -71,7 +68,6 @@ export const SURFACE_COLORS: Record<string, string> = {
   unpaved: '#8b7a5a',
   unknown: '#888888',
   offroad: '#6b5a3e',
-  mixed: '#b59b5c',
 }
 
 export const HIGHWAY_COLORS: Record<string, string> = {
@@ -120,11 +116,11 @@ const HIGHWAY_LABEL_KEYS: Record<string, string> = {
   bridleway: 'bridleway',
   steps: 'steps',
   pedestrian: 'pedestrian',
-  motorway: 'fastRoad',
-  trunk: 'fastRoad',
+  motorway: 'motorway',
+  trunk: 'trunk',
   offroad: 'offroad',
-  motorway_link: 'fastRoad',
-  trunk_link: 'fastRoad',
+  motorway_link: 'motorway',
+  trunk_link: 'trunk',
   primary_link: 'primary',
   secondary_link: 'secondary',
   tertiary_link: 'tertiary',
@@ -162,7 +158,10 @@ export interface AggregatedSurface {
   surface_type: string
   length_m: number
   percentage: number
-  /** Raw OSM types that were merged into this display group (only set for '__other__' bucket). */
+  /**
+   * Entries merged into the '__other__' bucket (only set there): surface group keys for
+   * surfaces, raw OSM highway types for highways.
+   */
   overflowRawTypes?: string[]
 }
 
@@ -200,8 +199,8 @@ export function aggregateSurfaces(raw: { surface_type: string; length_m: number 
 
   const otherLength = overflow.reduce((a, s) => a + s.length_m, 0)
   if (otherLength > 0) {
-    // Collect the raw OSM types that contributed to this display group so that
-    // callers can union their ranges for the other-bucket hover highlight.
+    // Collect the display-group keys that overflowed so that callers can union
+    // the ranges of their raw OSM types for the other-bucket hover highlight.
     displayed = [
       ...displayed,
       {
