@@ -480,6 +480,35 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// errNoOriginalFile reports that an activity has no stored original file.
+var errNoOriginalFile = errors.New("no original file stored")
+
+// loadOriginalActivityFile returns the reprocess info of an activity and the
+// bytes of its original file, read from ShadowFS under the activity owner's
+// user ID. errNoOriginalFile is wrapped when the activity has no file_id.
+func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID string) (*database.ReprocessInfo, []byte, error) {
+	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load reprocess info: %w", err)
+	}
+	if info == nil || info.FileID == "" {
+		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, activityID)
+	}
+	if h.ShadowFS == nil {
+		return nil, nil, fmt.Errorf("no storage available; cannot reprocess activity %s", activityID)
+	}
+	rc, err := h.ShadowFS.Get(ctx, info.UserID, info.FileID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("ShadowFS.Get failed for activity %s (file_id=%s): %w", activityID, info.FileID, err)
+	}
+	fileBytes, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read ShadowFS entry %s: %w", info.FileID, err)
+	}
+	return info, fileBytes, nil
+}
+
 // reprocessActivity is the shared core logic: download -> parse -> selectively replace data.
 // scope controls which categories to reprocess (nil = all):
 //
@@ -556,31 +585,11 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return nil
 	}
 
-	// 1. Load reprocess info (S3 key, format, manual sport flag, file_id).
-	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
+	// 1.+2. Load reprocess info (format, manual sport flag, file_id) and the
+	// original file via ShadowFS.
+	info, fileBytes, err := h.loadOriginalActivityFile(ctx, activityID)
 	if err != nil {
-		return fmt.Errorf("load reprocess info: %w", err)
-	}
-	if info == nil || info.FileID == "" {
-		return fmt.Errorf("no original file stored for activity %s", activityID)
-	}
-
-	// 2. Download original file via ShadowFS.
-	var fileBytes []byte
-	if h.ShadowFS != nil && info.FileID != "" {
-		rc, getErr := h.ShadowFS.Get(ctx, info.UserID, info.FileID)
-		if getErr == nil {
-			fileBytes, err = io.ReadAll(rc)
-			rc.Close()
-			if err != nil {
-				return fmt.Errorf("read ShadowFS entry %s: %w", info.FileID, err)
-			}
-		} else {
-			return fmt.Errorf("ShadowFS.Get failed for activity %s (file_id=%s): %w", activityID, info.FileID, getErr)
-		}
-	}
-	if fileBytes == nil {
-		return fmt.Errorf("no storage available; cannot reprocess activity %s", activityID)
+		return err
 	}
 
 	// 3. Re-parse the file.
