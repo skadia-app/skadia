@@ -4968,14 +4968,17 @@
       "ofTotal": "di {{total}} totali",
       "highestSummit": "Vetta più alta",
       "totalAscents": "Ascensioni totali",
-      "over3000": "Oltre {{threshold}}"
+      "over3000": "Oltre {{threshold}}",
+      "plusPassesAndSaddles_one": "+ {{count}} passo o sella",
+      "plusPassesAndSaddles_other": "+ {{count}} passi e selle"
     },
     "filters": {
       "allCountries": "Tutti i paesi",
       "allYears": "Tutti gli anni",
       "searchPlaceholder": "Cerca vette…",
       "resetAria": "Reimposta tutti i filtri",
-      "reset": "✕ Reimposta filtri"
+      "reset": "✕ Reimposta filtri",
+      "showPasses": "Passi e selle"
     },
     "table": {
       "name": "Nome",
@@ -4983,6 +4986,10 @@
       "firstVisit": "Prima visita",
       "lastVisit": "Ultima visita",
       "visits": "Visite"
+    },
+    "kind": {
+      "pass": "Passo",
+      "saddle": "Sella"
     },
     "badges": {
       "elevationClasses": "Classi di quota",

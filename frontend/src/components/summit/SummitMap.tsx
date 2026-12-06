@@ -6,6 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import type { SummitVisit } from '@/api/summits'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { createSummitMarker, type SummitMarker } from './markerUtils'
+import { isSameSummit, summitKind } from './summitConstants'
 
 function addMarkers(
   map: maplibregl.Map,
@@ -14,8 +15,8 @@ function addMarkers(
   onSelect: (summit: SummitVisit) => void,
 ): SummitMarker[] {
   return summits.map(s => {
-    const isSelected = selectedSummit?.name === s.name
-    const { marker, abort } = createSummitMarker(isSelected, () => onSelect(s))
+    const isSelected = isSameSummit(selectedSummit, s)
+    const { marker, abort } = createSummitMarker(isSelected, () => onSelect(s), summitKind(s))
     marker.setLngLat([s.lng!, s.lat!]).addTo(map)
     return { marker, abort }
   })
