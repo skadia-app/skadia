@@ -24,6 +24,11 @@ services:
       POSTGRES_USER: skadia
     ports:
       - "127.0.0.1:5432:5432"
+    # Also on the internal tiles network so the tile server can reach the
+    # database without joining the default network (see networks.tiles).
+    networks:
+      - default
+      - tiles
     shm_size: ${POSTGRES_SHM_SIZE:-1gb}
     # SSD-specific: random_page_cost=1.1 and effective_cache_size=4GB fit NVMe/SSD systems.
     # HDD deployments should set random_page_cost=4.0 and effective_cache_size=2GB.
@@ -240,6 +245,11 @@ services:
       - ${BADROUTER_CONFIG_HOST_PATH:-./config/badrouter}:/config/badrouter${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
     ports:
       - "${SKADIA_APP_BIND:-127.0.0.1}:${SKADIA_APP_PORT:-8080}:8080"
+    # The API is the only client of the tile server and reaches it on the
+    # internal tiles network (MARTIN_URL, default http://martin:3000).
+    networks:
+      - default
+      - tiles
     mem_limit: 16g
     depends_on:
       postgres:
@@ -284,6 +294,10 @@ services:
     # Go API at /api/v1/tiles/ which enforces JWT auth and per-user heatmap isolation.
     labels:
       - "traefik.enable=false"
+    # Only on the internal tiles network: no published ports, no route through
+    # the proxy, and no container on the default network can reach port 3000.
+    networks:
+      - tiles
     volumes:
       - ./services/martin/config.yaml:/config/config.yaml${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       # ${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z} (shared) because api container also mounts this path — ${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z} would cause SELinux permission denied
@@ -475,6 +489,19 @@ services:
   #     - wal-archive:/tmp/wal_archive:ro
   #     - ${SKADIA_DATA_ROOT:-./data}/postgres:/home/postgres/pgdata${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
   #   restart: unless-stopped
+
+networks:
+  # Trust boundary of the tile server. Martin has no authentication of its own
+  # and returns any user's per-user tiles for the user_id it is given; the API
+  # tile proxy (/api/v1/tiles/*) authenticates each request and replaces
+  # user_id with the caller's id. Martin is therefore attached to this network
+  # only, and the API is its only client here. PostgreSQL is attached so
+  # Martin can reach the database; it does not call Martin, and its owner role
+  # can read all data directly anyway. internal: true gives the network no
+  # external connectivity, so Martin has no outbound access either.
+  # Do not attach other services or publish Martin's port.
+  tiles:
+    internal: true
 
 volumes:
   traefik-acme:
