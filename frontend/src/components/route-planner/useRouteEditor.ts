@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next'
 import type { RouteWaypoint, RouteSegment } from '@/api/routes'
 import type { SegmentKey } from '@/hooks/useRoutePlanner'
 import { nearestPointOnPolyline } from '@/lib/catmull-rom'
-import { SURFACE_GROUPS } from '@/lib/surfaceConstants'
+import { surfaceGroupKey } from '@/lib/surfaceConstants'
 import { filterSubSegmentsByDescriptor, type DescriptorKey } from '@/lib/descriptorFilter'
 import type { RouteSubSegment } from '@/lib/routeSurfaceAggregation'
 
@@ -607,7 +607,7 @@ export function useRouteEditor(
         matching = filterSubSegmentsByDescriptor(subs, ht.descriptorKey)
       } else {
         matching = subs.filter(ss =>
-          ht.kind === 'highway' ? ss.highway === ht.key : (SURFACE_GROUPS[ss.surface] ?? ss.surface) === ht.key,
+          ht.kind === 'highway' ? ss.highway === ht.key : surfaceGroupKey(ss.surface) === ht.key,
         )
       }
 

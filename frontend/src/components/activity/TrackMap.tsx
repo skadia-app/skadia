@@ -11,7 +11,7 @@ import { apiDownload } from '@/api/client'
 import type { StreamPoint, GeoTag, ActivityStop } from '@/api/types'
 import type { CoordRange } from '@/api/routes'
 import type { ZoomRange } from '@/components/ActivityCharts'
-import { SURFACE_GROUPS } from '@/lib/surfaceConstants'
+import { surfaceGroupKey } from '@/lib/surfaceConstants'
 import { RESAMPLE_SPACING_M } from '@/lib/trackSummaryConstants'
 import { SAC_COLORS, MTB_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import { Mountain } from 'lucide-react'
@@ -777,7 +777,7 @@ export default function TrackMap({
   // Surface/highway highlight overlay — yellow line over the matching parts
   // of the resampled track. Mirrors the route-planner highlight semantics
   // (`useRouteEditor.ts`): for surfaces, we union all raw OSM types whose
-  // SURFACE_GROUPS bucket matches the active key; for highways, exact match
+  // surface group matches the active key; for highways, exact match
   // on the raw key.
   useEffect(() => {
     const map = mapRef.current
@@ -803,20 +803,20 @@ export default function TrackMap({
         ranges = highwayRanges?.[surfaceHighlight.key] ?? []
       }
     } else {
-      // surface key is the GROUP label (e.g. "Naturweg") — union all raw
-      // types whose SURFACE_GROUPS bucket matches.
+      // surface key is the stable group key (e.g. "natural") — union all raw
+      // types whose surface group matches.
       // For '__other__', overflowRawTypes carries the exact display-group names
       // that overflowed; look up each group's contributing raw OSM types.
       const map_ = surfaceRanges ?? {}
       if (surfaceHighlight.key === '__other__' && surfaceHighlight.overflowRawTypes) {
         const overflowGroups = new Set(surfaceHighlight.overflowRawTypes)
         for (const rawType of Object.keys(map_)) {
-          const group = SURFACE_GROUPS[rawType] ?? rawType
+          const group = surfaceGroupKey(rawType)
           if (overflowGroups.has(group)) ranges = ranges.concat(map_[rawType] ?? [])
         }
       } else {
         for (const rawType of Object.keys(map_)) {
-          const group = SURFACE_GROUPS[rawType] ?? rawType
+          const group = surfaceGroupKey(rawType)
           if (group === surfaceHighlight.key) ranges = ranges.concat(map_[rawType] ?? [])
         }
       }
