@@ -120,24 +120,11 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		RecordingDevice: recordingDevice,
 	}
 
-	// Build streams, track points, and calculate stats
-	var streams []model.StreamPoint
-	var trackPoints []model.TrackPoint
-	var totalDistance float64
-	var elevGain, elevLoss float64
-	var maxEle, minEle float64
-	var maxSpeed float64
-	var totalHR float64
-	var hrCount int
-	var prevLat, prevLon float64
-	var prevTime time.Time
-	var allElevations []float64 // Collect elevations for filtering
-	var allDistances []float64  // Collect cumulative distances for elevation filtering
-	minEle = math.MaxFloat64
-	maxEle = -math.MaxFloat64
-
-	for i, pt := range allPoints {
-		t, err := time.Parse(time.RFC3339, pt.Time)
+	// 1. Parse raw track points into StreamPoints before consolidation so
+	// duplicate same-second records are merged prior to summary statistics.
+	rawStreams := make([]model.StreamPoint, 0, len(allPoints))
+	for _, pt := range allPoints {
+		t, err := time.Parse(time.RFC3339Nano, pt.Time)
 		if err != nil {
 			continue
 		}
@@ -146,17 +133,84 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			Time: t,
 		}
 
-		if pt.Lat != 0 || pt.Lon != 0 {
+		if activityutil.IsValidGPSCoord(pt.Lat, pt.Lon) {
 			lat := pt.Lat
 			lng := pt.Lon
 			sp.Lat = &lat
 			sp.Lng = &lng
-			trackPoints = append(trackPoints, model.TrackPoint{Lat: lat, Lng: lng})
 		}
 
 		if pt.Elevation != nil {
 			alt := *pt.Elevation
 			sp.AltitudeM = &alt
+		}
+
+		if pt.Extensions.TPExt.HR != nil {
+			hr := *pt.Extensions.TPExt.HR
+			sp.HeartRate = &hr
+		}
+		if pt.Extensions.TPExt.Cad != nil {
+			cad := *pt.Extensions.TPExt.Cad
+			sp.Cadence = &cad
+		}
+		if pt.Extensions.TPExt.Temp != nil {
+			temp := int16(*pt.Extensions.TPExt.Temp)
+			sp.TemperatureC = &temp
+		}
+
+		rawStreams = append(rawStreams, sp)
+	}
+
+	streams := activityutil.ConsolidateParsedStreams(rawStreams, activityutil.ConflictLastNonNil).Points
+
+	// 2. Compute track, distance, speed, elevation, and HR stats on consolidated streams.
+	var trackPoints []model.TrackPoint
+	var totalDistance float64
+	var elevGain, elevLoss float64
+	var maxEle, minEle float64
+	var maxSpeed float64
+	var totalHR float64
+	var hrCount int
+	var hasPrevGPS bool
+	var prevLat, prevLon float64
+	var prevGPSTime time.Time
+	var allElevations []float64 // Collect elevations for filtering
+	var allDistances []float64  // Collect cumulative distances for elevation filtering
+	minEle = math.MaxFloat64
+	maxEle = -math.MaxFloat64
+
+	for i := range streams {
+		sp := &streams[i]
+
+		if sp.Lat != nil && sp.Lng != nil {
+			trackPoints = append(trackPoints, model.TrackPoint{Lat: *sp.Lat, Lng: *sp.Lng})
+
+			// Distance & speed calculation (haversine) strictly between consecutive valid GPS fixes
+			if hasPrevGPS {
+				d := activityutil.HaversineMeters(prevLat, prevLon, *sp.Lat, *sp.Lng)
+				totalDistance += d
+
+				dist := totalDistance
+				sp.DistanceM = &dist
+
+				// Speed — don't derive across gaps > 5min (pauses or session boundaries)
+				dt := sp.Time.Sub(prevGPSTime).Seconds()
+				if dt > 0 && dt <= 300 {
+					spd := d / dt
+					sp.SpeedMS = &spd
+					if spd > maxSpeed {
+						maxSpeed = spd
+					}
+				}
+			}
+			prevLat = *sp.Lat
+			prevLon = *sp.Lng
+			prevGPSTime = sp.Time
+			hasPrevGPS = true
+		}
+
+		if sp.AltitudeM != nil {
+			alt := *sp.AltitudeM
 			// Only collect elevation+distance for filter when GPS is present
 			if sp.Lat != nil {
 				allElevations = append(allElevations, alt)
@@ -171,59 +225,30 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 			}
 		}
 
-		if pt.Extensions.TPExt.HR != nil {
-			sp.HeartRate = pt.Extensions.TPExt.HR
-			totalHR += float64(*pt.Extensions.TPExt.HR)
+		if sp.HeartRate != nil {
+			totalHR += float64(*sp.HeartRate)
 			hrCount++
 		}
-		if pt.Extensions.TPExt.Cad != nil {
-			sp.Cadence = pt.Extensions.TPExt.Cad
-		}
-		if pt.Extensions.TPExt.Temp != nil {
-			temp := int16(*pt.Extensions.TPExt.Temp)
-			sp.TemperatureC = &temp
-		}
-
-		// Distance calculation (haversine)
-		if i > 0 && sp.Lat != nil {
-			d := activityutil.HaversineMeters(prevLat, prevLon, *sp.Lat, *sp.Lng)
-			totalDistance += d
-
-			dist := totalDistance
-			sp.DistanceM = &dist
-
-			// Speed — don't derive across gaps > 5min (pauses or session boundaries)
-			dt := t.Sub(prevTime).Seconds()
-			if dt > 0 && dt <= 300 {
-				spd := d / dt
-				sp.SpeedMS = &spd
-				if spd > maxSpeed {
-					maxSpeed = spd
-				}
-			}
-		}
-
-		if sp.Lat != nil {
-			prevLat = *sp.Lat
-			prevLon = *sp.Lng
-		}
-		prevTime = t
-		streams = append(streams, sp)
 	}
 
 	// Parse start/end times
-	firstTime, _ := time.Parse(time.RFC3339, allPoints[0].Time)
-	lastTime, _ := time.Parse(time.RFC3339, allPoints[len(allPoints)-1].Time)
+	firstTime, _ := time.Parse(time.RFC3339Nano, allPoints[0].Time)
+	lastTime, _ := time.Parse(time.RFC3339Nano, allPoints[len(allPoints)-1].Time)
+	if len(streams) > 0 {
+		firstTime = streams[0].Time
+		lastTime = streams[len(streams)-1].Time
+	}
 
 	data.StartedAt = firstTime
 	data.EndedAt = lastTime
-	elapsed := int(lastTime.Sub(firstTime).Seconds())
+	elapsed := max(int(lastTime.Sub(firstTime).Seconds()), 0)
 	data.ElapsedTimeS = elapsed
 
-	// For merged GPX files with multi-hour gaps, cap ElapsedTimeS to recording time.
+	// For merged GPX files with multi-hour gaps (or backward clock jumps), align
+	// ElapsedTimeS with recording time.
 	if len(streams) >= 2 {
 		recordingTime := activityutil.CalcRecordingTime(streams)
-		if recordingTime > 0 && recordingTime < data.ElapsedTimeS {
+		if recordingTime > 0 && (data.ElapsedTimeS == 0 || recordingTime < data.ElapsedTimeS) {
 			data.ElapsedTimeS = recordingTime
 		}
 	}
@@ -235,7 +260,7 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	if streamMoving > 0 {
 		data.MovingTimeS = streamMoving
 	} else {
-		data.MovingTimeS = elapsed
+		data.MovingTimeS = data.ElapsedTimeS
 	}
 
 	data.DistanceM = totalDistance
@@ -243,8 +268,8 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	// Apply Savitzky-Golay filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size
 	var avgSpeed float64
-	if elapsed > 0 {
-		avgSpeed = totalDistance / float64(elapsed)
+	if data.ElapsedTimeS > 0 {
+		avgSpeed = totalDistance / float64(data.ElapsedTimeS)
 	}
 	if len(allElevations) > 0 {
 		elevGain, elevLoss = enrichment.FilterElevationGainLoss(allElevations, allDistances, avgSpeed)
@@ -259,8 +284,8 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 		data.MaxElevationM = maxEle
 	}
 
-	if elapsed > 0 {
-		data.AvgSpeedMS = totalDistance / float64(elapsed)
+	if data.ElapsedTimeS > 0 {
+		data.AvgSpeedMS = totalDistance / float64(data.ElapsedTimeS)
 	}
 	data.MaxSpeedMS = maxSpeed
 

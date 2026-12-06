@@ -1,10 +1,9 @@
 package fitimport
 
 import (
-	"math"
-
 	"github.com/muktihari/fit/profile/mesgdef"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -20,12 +19,7 @@ func ExtractTrackPoints(records []*mesgdef.Record) []model.TrackPoint {
 		lat := float64(rec.PositionLat) * semicirclesToDegrees
 		lng := float64(rec.PositionLong) * semicirclesToDegrees
 
-		if lat < -90 || lat > 90 || lng < -180 || lng > 180 {
-			continue
-		}
-
-		// Filter GPS spikes: skip points with 0,0 coordinates
-		if math.Abs(lat) < 0.001 && math.Abs(lng) < 0.001 {
+		if !activityutil.IsValidGPSCoord(lat, lng) {
 			continue
 		}
 

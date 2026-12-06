@@ -57,7 +57,7 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		if rec.PositionLat != invalidSint32 && rec.PositionLong != invalidSint32 {
 			lat := float64(rec.PositionLat) * semicirclesToDegrees
 			lng := float64(rec.PositionLong) * semicirclesToDegrees
-			if lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 {
+			if activityutil.IsValidGPSCoord(lat, lng) {
 				sp.Lat = &lat
 				sp.Lng = &lng
 			}
@@ -622,7 +622,8 @@ func ExtractStreams(records []*mesgdef.Record, fieldDescs []*mesgdef.FieldDescri
 		streams = append(streams, sp)
 	}
 
-	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(streams))
+	consolidated := activityutil.ConsolidateParsedStreams(streams, activityutil.ConflictLastNonNil)
+	return activityutil.FillMissingDistanceAndSpeed(activityutil.FixDistanceResets(consolidated.Points))
 }
 
 // devFieldNumber returns a scalar numeric developer field value as it is
