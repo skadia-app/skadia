@@ -207,7 +207,7 @@ var ErrEmailCollision = fmt.Errorf("email already registered")
 
 // allUserColumns is the shared column list for scanning a full model.User.
 const allUserColumns = `id, username, display_name, email, is_admin, is_active,
-	COALESCE(locale, 'de'), COALESCE(units, 'metric'), created_at, updated_at, password_hash, email_verified, registration_source,
+	COALESCE(locale, 'en'), COALESCE(units, 'metric'), created_at, updated_at, password_hash, email_verified, registration_source,
 	password_changed_at, last_login_at, failed_login_count, login_delay_until,
 	deleted_at, must_change_password, pending_email, COALESCE(timezone, ''), pending_approval`
 
