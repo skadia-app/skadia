@@ -113,6 +113,51 @@ func StreamMovingTime(streams []model.StreamPoint, sportType, subType string, fa
 	}
 }
 
+// DeviceBoundedMovingTime returns the moving time of a file whose device
+// records a timer time (FIT session timer, TCX lap time). The timer is
+// authoritative: it already excludes the pauses the device detected. Stream
+// moving time for the sport tuple only refines it downwards, for stops the
+// device did not pause for (red lights, waiting at a summit). Streams without
+// speed or positions, or without any interval above the sport's threshold,
+// keep the timer. The result never exceeds elapsedS when that is known.
+func DeviceBoundedMovingTime(streams []model.StreamPoint, sportType, subType string, deviceMovingS, elapsedS int) int {
+	moving := deviceMovingS
+	if HasSpeedData(streams) || HasGPSData(streams) {
+		if streamMoving := CalcMovingTimeForTuple(streams, sportType, subType); streamMoving > 0 {
+			moving = MinMovingTime(moving, streamMoving)
+		}
+	}
+	if elapsedS > 0 && moving > elapsedS {
+		moving = elapsedS
+	}
+	return moving
+}
+
+// RecomputeMovingTimeForSport recomputes data.MovingTimeS with the sport
+// tuple the activity is stored with, using the rule of the file's format:
+// StreamMovingTime for GPX, DeviceBoundedMovingTime for FIT and TCX. The
+// parsers apply the same rule with the parsed sport, so callers that replace
+// the parsed sport afterwards (a platform sport on import, a kept or manual
+// sport on reprocess) call this with the final tuple. With the parsed tuple
+// the result equals the parse result. Data without the needed inputs (GPX
+// with fewer than two stream points, FIT or TCX without a device timer) keeps
+// its moving time.
+func RecomputeMovingTimeForSport(data *model.ActivityData, sportType, subType string) {
+	if data == nil {
+		return
+	}
+	switch data.FileFormat {
+	case "gpx":
+		if len(data.Streams) >= 2 {
+			data.MovingTimeS = StreamMovingTime(data.Streams, sportType, subType, data.ElapsedTimeS)
+		}
+	case "fit", "tcx":
+		if data.DeviceMovingTimeS > 0 {
+			data.MovingTimeS = DeviceBoundedMovingTime(data.Streams, sportType, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+		}
+	}
+}
+
 // stationaryRadiusM is how far a track must get from its last anchor position
 // before the time since then can count as movement. A receiver reports a
 // standing position with a few metres of noise (about 2-4 m per fix), which

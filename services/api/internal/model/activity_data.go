@@ -18,6 +18,11 @@ type ActivityData struct {
 	EndedAt       time.Time
 	ElapsedTimeS  int
 	MovingTimeS   int
+	// DeviceMovingTimeS is the recording device's timer time (FIT session
+	// timer, TCX lap time) before the stream refinement, 0 when the file
+	// has none. activityutil.RecomputeMovingTimeForSport bounds moving time
+	// by it when the final sport differs from the parsed one.
+	DeviceMovingTimeS int `json:"-"`
 
 	DistanceM      float64
 	ElevationGainM float64

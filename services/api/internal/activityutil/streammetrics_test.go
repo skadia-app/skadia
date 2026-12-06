@@ -430,3 +430,16 @@ func TestContiguousRecordingEnd(t *testing.T) {
 		})
 	}
 }
+
+// TestCalcRecordingTime_SubSecondSamplesRound: ten 200 ms steps sum to a
+// float just below 2 s; the result must round, not truncate to 1 s.
+func TestCalcRecordingTime_SubSecondSamplesRound(t *testing.T) {
+	base := time.Date(2026, 6, 1, 11, 0, 0, 0, time.UTC)
+	var points []model.StreamPoint
+	for i := 0; i <= 10; i++ {
+		points = append(points, model.StreamPoint{Time: base.Add(time.Duration(i) * 200 * time.Millisecond)})
+	}
+	if got := CalcRecordingTime(points); got != 2 {
+		t.Errorf("want 2s, got %d", got)
+	}
+}

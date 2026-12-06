@@ -7,9 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muktihari/fit/encoder"
+	"github.com/muktihari/fit/profile/mesgdef"
+	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/proto"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
 // buildReprocessSportTestGPX returns a synthetic GPX track in the
@@ -265,4 +271,130 @@ func TestReprocessFinalActivityData(t *testing.T) {
 			t.Errorf("final = %q electric=%v, want running electric=false", final.SportType, final.IsElectric)
 		}
 	})
+}
+
+// buildReprocessSportTestFIT returns a synthetic untyped (generic) FIT file
+// without positions, a speed record every 10 s: 600 s at 3 m/s, then 600 s
+// at 0.3 m/s; the device timer runs for all 1200 s. Moving time is 1200 s
+// with the placeholder sport's threshold and 600 s with running or cycling.
+func buildReprocessSportTestFIT(t *testing.T) []byte {
+	t.Helper()
+	start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+
+	fileID := mesgdef.NewFileId(nil)
+	fileID.Type = typedef.FileActivity
+	fileID.Manufacturer = typedef.ManufacturerDevelopment
+	fileID.TimeCreated = start
+	messages := []proto.Message{fileID.ToMesg(nil)}
+	for off := time.Duration(0); off <= 20*time.Minute; off += 10 * time.Second {
+		rec := mesgdef.NewRecord(nil)
+		rec.Timestamp = start.Add(off)
+		rec.Speed = 3000 // 3 m/s
+		if off > 10*time.Minute {
+			rec.Speed = 300 // 0.3 m/s
+		}
+		messages = append(messages, rec.ToMesg(nil))
+	}
+	sess := mesgdef.NewSession(nil)
+	sess.StartTime = start
+	sess.Timestamp = start.Add(20 * time.Minute)
+	sess.Sport = typedef.SportGeneric
+	sess.TotalElapsedTime = 1_200_000
+	sess.TotalTimerTime = 1_200_000
+	messages = append(messages, sess.ToMesg(nil))
+
+	buf := new(bytes.Buffer)
+	if err := encoder.New(buf).Encode(&proto.FIT{Messages: messages}); err != nil {
+		t.Fatalf("encode synthetic FIT: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// buildReprocessSportTestTCX returns a synthetic one-lap TCX file of sport
+// "Other", a trackpoint every 10 s: 600 s at 3 m/s, then 600 s at 0.3 m/s;
+// the lap time is 1200 s. Moving time is 1200 s with the placeholder sport's
+// threshold and 600 s with running or cycling.
+func buildReprocessSportTestTCX() []byte {
+	start := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0"?>
+<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"><Activities>`)
+	fmt.Fprintf(&sb, `<Activity Sport="Other"><Id>%s</Id><Lap StartTime="%s"><TotalTimeSeconds>1200</TotalTimeSeconds><DistanceMeters>1980</DistanceMeters><Track>`,
+		start.Format(time.RFC3339), start.Format(time.RFC3339))
+	for off := 0; off <= 1200; off += 10 {
+		v := 3.0
+		if off > 600 {
+			v = 0.3
+		}
+		fmt.Fprintf(&sb, `<Trackpoint><Time>%s</Time><Extensions><TPX xmlns="http://www.garmin.com/xmlschemas/ActivityExtension/v2"><Speed>%.1f</Speed></TPX></Extensions></Trackpoint>`,
+			start.Add(time.Duration(off)*time.Second).Format(time.RFC3339), v)
+	}
+	sb.WriteString(`</Track></Lap></Activity></Activities></TrainingCenterDatabase>`)
+	return []byte(sb.String())
+}
+
+// FIT and TCX moving time follow the sport the activity carries after the
+// reprocess, as GPX does: a kept platform sport on a sport rewrite and a
+// manual sport without one. The device timer (lap time) stays the bound.
+func TestPrepareReprocessSportRecomputesDeviceMovingTime(t *testing.T) {
+	parsers := map[string]func(t *testing.T) *model.ActivityData{
+		"fit": func(t *testing.T) *model.ActivityData {
+			data, err := parseFITForReprocess(buildReprocessSportTestFIT(t), "synthetic.fit")
+			if err != nil {
+				t.Fatalf("parse FIT: %v", err)
+			}
+			return data
+		},
+		"tcx": func(t *testing.T) *model.ActivityData {
+			data, err := tcximport.ParseTCX(bytes.NewReader(buildReprocessSportTestTCX()), "synthetic.tcx")
+			if err != nil {
+				t.Fatalf("parse TCX: %v", err)
+			}
+			return data
+		},
+	}
+	cases := []struct {
+		name          string
+		info          database.ReprocessInfo
+		rewritesSport bool
+		wantSport     string
+	}{
+		{
+			name:          "kept platform sport on a sport rewrite",
+			info:          database.ReprocessInfo{SportType: "cycling", ParsedSportType: "cycling"},
+			rewritesSport: true,
+			wantSport:     "cycling",
+		},
+		{
+			name: "manual sport",
+			info: database.ReprocessInfo{
+				SportType: "running", ParsedSportType: "generic", SportTypeIsManual: true,
+			},
+			rewritesSport: false,
+			wantSport:     "running",
+		},
+	}
+	for format, parse := range parsers {
+		for _, tc := range cases {
+			t.Run(format+"/"+tc.name, func(t *testing.T) {
+				data := parse(t)
+				if data.MovingTimeS != 1200 {
+					t.Fatalf("fixture: parsed MovingTimeS = %d, want 1200", data.MovingTimeS)
+				}
+				info := tc.info
+
+				sportType, _ := prepareReprocessSport(data, &info, tc.rewritesSport, true)
+
+				if sportType != tc.wantSport {
+					t.Fatalf("activity sport = %q, want %q", sportType, tc.wantSport)
+				}
+				if data.MovingTimeS != 600 {
+					t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
+				}
+				if data.MovingTimeS > data.ElapsedTimeS {
+					t.Fatalf("MovingTimeS %d > ElapsedTimeS %d", data.MovingTimeS, data.ElapsedTimeS)
+				}
+			})
+		}
+	}
 }

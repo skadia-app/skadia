@@ -640,7 +640,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	skipSport := info.SportTypeIsManual || !doSportType
 
 	// 3b. Reconcile the parsed sport with the stored one (a file without a
-	// sport keeps the stored sport) and derive GPX moving time with the tuple
+	// sport keeps the stored sport) and derive moving time with the tuple
 	// the activity carries after this reprocess.
 	activitySport, activitySubType := prepareReprocessSport(data, info, !skipSport, doMetrics || doSportType)
 
@@ -1258,9 +1258,10 @@ func sportCarriesNoInformation(sportType string) bool {
 // only system sport left, whether the importer, a rule or a resolved conflict
 // set it, so it becomes the reference again.
 //
-// When recomputeGPXMovingTime is true, GPX moving time is derived from the
-// streams with the returned tuple (the parser used its own sport's threshold).
-func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport, recomputeGPXMovingTime bool) (string, string) {
+// When recomputeMovingTime is true, moving time is recomputed with the
+// returned tuple (the parser used its own sport's threshold): from the
+// streams for GPX, bounded by the device timer for FIT and TCX.
+func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInfo, rewritesSport, recomputeMovingTime bool) (string, string) {
 	if info != nil && sportCarriesNoInformation(data.SportType) {
 		sportType, subType := info.ParsedSportType, info.ParsedSubType
 		if sportCarriesNoInformation(sportType) && !info.SportTypeIsManual {
@@ -1280,8 +1281,8 @@ func prepareReprocessSport(data *model.ActivityData, info *database.ReprocessInf
 		sportType, subType = info.SportType, info.SubType
 	}
 
-	if recomputeGPXMovingTime && data.FileFormat == "gpx" && len(data.Streams) >= 2 {
-		data.MovingTimeS = activityutil.StreamMovingTime(data.Streams, sportType, subType, data.ElapsedTimeS)
+	if recomputeMovingTime {
+		activityutil.RecomputeMovingTimeForSport(data, sportType, subType)
 	}
 	return sportType, subType
 }

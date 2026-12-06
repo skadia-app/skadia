@@ -1,6 +1,7 @@
 package activityutil
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -225,7 +226,7 @@ func CalcRecordingTime(points []model.StreamPoint) int {
 		}
 		totalSeconds += dt
 	}
-	return int(totalSeconds)
+	return int(math.Round(totalSeconds))
 }
 
 // ContiguousRecordingEnd returns the latest point time reachable from from
