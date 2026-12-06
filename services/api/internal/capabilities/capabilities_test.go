@@ -260,6 +260,91 @@ func TestDetectRuntimeBRouterProbeRequiresUsableStatus(t *testing.T) {
 	}
 }
 
+func TestDetectRuntimeOfflineMapRequiresBasemapFileAndMartinCatalog(t *testing.T) {
+	newMartinServer := func(t *testing.T, status int, body string) *httptest.Server {
+		t.Helper()
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/catalog" {
+				t.Errorf("probe path = %q, want /catalog", r.URL.Path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}))
+	}
+
+	t.Run("false when only another pmtiles file exists", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "other.pmtiles"), []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
+		defer srv.Close()
+
+		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
+		if runtime.OfflineMap {
+			t.Fatal("runtime.OfflineMap = true without basemap.pmtiles")
+		}
+	})
+
+	t.Run("false when basemap.pmtiles is empty", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
+		defer srv.Close()
+
+		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
+		if runtime.OfflineMap {
+			t.Fatal("runtime.OfflineMap = true for empty basemap.pmtiles")
+		}
+	})
+
+	t.Run("false when Martin is unreachable", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("pmtiles"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{}}}`)
+		closedURL := srv.URL
+		srv.Close()
+
+		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: closedURL})
+		if runtime.OfflineMap {
+			t.Fatal("runtime.OfflineMap = true when Martin is stopped")
+		}
+	})
+
+	t.Run("false when Martin catalog does not list basemap", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("truncated"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"heatmap_lines":{}}}`)
+		defer srv.Close()
+
+		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
+		if runtime.OfflineMap {
+			t.Fatal("runtime.OfflineMap = true when catalog omits basemap")
+		}
+	})
+
+	t.Run("true when basemap.pmtiles exists and Martin catalog lists basemap", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "basemap.pmtiles"), []byte("pmtiles"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		srv := newMartinServer(t, http.StatusOK, `{"tiles":{"basemap":{"content_type":"application/x-protobuf"}}}`)
+		defer srv.Close()
+
+		runtime := probeRuntime(t.Context(), nil, DetectInput{PMTilesDir: dir, MartinURL: srv.URL})
+		if !runtime.OfflineMap {
+			t.Fatal("runtime.OfflineMap = false despite basemap.pmtiles and Martin catalog listing basemap")
+		}
+	})
+}
+
 func assertFeature(t *testing.T, caps Capabilities, key string, configured, available bool, reason string) {
 	t.Helper()
 	got, ok := caps.Features[key]

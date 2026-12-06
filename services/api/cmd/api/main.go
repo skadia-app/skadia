@@ -779,6 +779,7 @@ func main() {
 			StorageMode:                 cfg.StorageMode,
 			StorageBackend:              cfg.StorageBackend,
 			BRouterURL:                  cfg.BRouterURL,
+			MartinURL:                   cfg.MartinURL,
 			TileDir:                     filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "tiles"),
 			PMTilesDir:                  cfg.TilesDir,
 			CoverageDir:                 filepath.Join(filepath.Dir(cfg.RoutingGraphPath), "coverage"),
@@ -803,6 +804,7 @@ func main() {
 
 	h := &handler.Handler{
 		DB:                      db,
+		MartinBaseURL:           cfg.MartinURL,
 		Confirm:                 confirmMgr,
 		Agent:                   chatAgent,
 		LLMResolver:             llmResolver,

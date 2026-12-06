@@ -2,6 +2,7 @@ package capabilities
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -181,6 +182,7 @@ type DetectInput struct {
 	StorageMode                 string
 	StorageBackend              string
 	BRouterURL                  string
+	MartinURL                   string
 	TileDir                     string
 	PMTilesDir                  string
 	CoverageDir                 string
@@ -221,6 +223,7 @@ func (in DetectInput) CacheKey() string {
 		"storage_mode=" + in.StorageMode,
 		"storage_backend=" + in.StorageBackend,
 		"brouter_url=" + in.BRouterURL,
+		"martin_url=" + in.MartinURL,
 		"tile_dir=" + in.TileDir,
 		"pmtiles_dir=" + in.PMTilesDir,
 		"coverage_dir=" + in.CoverageDir,
@@ -353,8 +356,11 @@ func probeRuntime(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Ru
 			runtime.BRouter = true
 		}
 	}
-	if hasFileWithSuffix(input.PMTilesDir, ".pmtiles") {
-		runtime.OfflineMap = true
+	if hasBasemapPMTiles(input.PMTilesDir) && input.MartinURL != "" {
+		client := &http.Client{Timeout: 2 * time.Second}
+		if martinBasemapAvailable(ctx, client, input.MartinURL) {
+			runtime.OfflineMap = true
+		}
 	}
 	if hasBadRouterTileFile(input.TileDir) {
 		runtime.BadRouterTiles = true
@@ -422,20 +428,45 @@ func brouterMissingDatafileResponse(body string) bool {
 	return strings.Contains(body, "datafile ") && strings.Contains(body, ".rd5 not found")
 }
 
-func hasFileWithSuffix(dir, suffix string) bool {
+func hasBasemapPMTiles(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	entries, err := os.ReadDir(dir)
+	info, err := os.Stat(filepath.Join(dir, "basemap.pmtiles"))
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func martinBasemapAvailable(ctx context.Context, client *http.Client, baseURL string) bool {
+	catalogURL := strings.TrimRight(baseURL, "/") + "/catalog"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, catalogURL, nil)
 	if err != nil {
+		slog.Warn("Martin catalog probe request invalid", "url", catalogURL, "error", err)
 		return false
 	}
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), suffix) {
-			return true
-		}
+	resp, err := client.Do(req)
+	if err != nil {
+		slog.Warn("Martin catalog not reachable", "error", err)
+		return false
 	}
-	return false
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		slog.Warn("Martin catalog probe returned unusable status", "status", resp.StatusCode)
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		slog.Warn("Martin catalog probe read failed", "error", err)
+		return false
+	}
+	var catalog struct {
+		Tiles map[string]json.RawMessage `json:"tiles"`
+	}
+	if err := json.Unmarshal(body, &catalog); err != nil {
+		slog.Warn("Martin catalog probe returned invalid JSON", "error", err)
+		return false
+	}
+	_, ok := catalog.Tiles["basemap"]
+	return ok
 }
 
 func hasBadRouterTileFile(dir string) bool {
