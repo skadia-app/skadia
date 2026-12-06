@@ -482,8 +482,11 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 	modified := editor.ApplyEdits(editorPoints, smoothSidecar)
 
 	// Apply GPS outlier corrections to DB
+	gpsChanged := false
 	if hasGPS {
-		if err := h.applyGPSEditsToStreams(ctx, activityID, editorPoints, modified); err != nil {
+		var err error
+		gpsChanged, err = h.applyGPSEditsToStreams(ctx, activityID, editorPoints, modified)
+		if err != nil {
 			return fmt.Errorf("apply GPS edits: %w", err)
 		}
 	}
@@ -496,17 +499,26 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 	}
 
 	// Recalculate distance, speed, and other metrics from the modified streams
-	if hasGPS || hasHR {
+	if gpsChanged || hasHR {
 		if err := h.recalcActivityMetricsFromStreams(ctx, activityID, userID); err != nil {
 			return fmt.Errorf("recalc metrics: %w", err)
 		}
 	}
 
-	// Rebuild heatmap lines if GPS was modified (skip for heatmap-excluded activities)
-	if hasGPS {
-		var excludeHeatmap bool
-		_ = h.DB.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap)
-		if excludeHeatmap {
+	// Rebuild activity track, privacy-masked track_public, and heatmap lines
+	// only when GPS coordinates actually changed (prevents no-op GPS sidecars
+	// from downgrading a 5 Hz track to 1 Hz). Track rebuild and privacy masking
+	// run atomically fail-closed before any heatmap update.
+	if gpsChanged {
+		hasGPS, err := h.DB.RebuildActivityTrackAndPublic(ctx, activityID, userID)
+		if err != nil {
+			return fmt.Errorf("rebuild activity track and privacy mask: %w", err)
+		}
+		var excludeHeatmap, isGroupSecondary bool
+		_ = h.DB.Pool.QueryRow(ctx,
+			"SELECT exclude_from_heatmap, is_group_secondary FROM activities WHERE id = $1",
+			activityID).Scan(&excludeHeatmap, &isGroupSecondary)
+		if !hasGPS || excludeHeatmap || isGroupSecondary {
 			_ = h.DB.DeleteHeatmapData(ctx, activityID)
 		} else if err := h.rebuildHeatmapForActivity(ctx, activityID, userID); err != nil {
 			slog.Error("editor: rebuild heatmap failed", "id", activityID, "error", err)
@@ -517,7 +529,8 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 }
 
 // applyGPSEditsToStreams writes interpolated or nulled GPS coordinates back to the DB.
-func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) error {
+// Reports whether any GPS point actually changed.
+func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string, original, modified []editor.StreamPoint) (bool, error) {
 	var updates []int
 	for i := range modified {
 		if i >= len(original) {
@@ -539,9 +552,9 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 		updates = append(updates, i)
 	}
 	if len(updates) == 0 {
-		return nil
+		return false, nil
 	}
-	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
 			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
 		}
@@ -555,6 +568,10 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 		}
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // applyHREditsToStreams writes smoothed or nulled HR values back to the DB.

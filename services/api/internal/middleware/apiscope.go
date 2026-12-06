@@ -183,6 +183,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/imports",
 		"/api/v1/activities/{id}",
 		"/api/v1/activities/{id}/streams",
+		"/api/v1/activities/{id}/track",
 		"/api/v1/activities/{id}/developer-fields",
 		"/api/v1/activities/{id}/sensors",
 		"/api/v1/activities/{id}/laps",
