@@ -4968,14 +4968,17 @@
       "ofTotal": "of {{total}} total",
       "highestSummit": "Highest summit",
       "totalAscents": "Total ascents",
-      "over3000": "Over {{threshold}}"
+      "over3000": "Over {{threshold}}",
+      "plusPassesAndSaddles_one": "+ {{count}} pass or saddle",
+      "plusPassesAndSaddles_other": "+ {{count}} passes & saddles"
     },
     "filters": {
       "allCountries": "All countries",
       "allYears": "All years",
       "searchPlaceholder": "Search summits…",
       "resetAria": "Reset all filters",
-      "reset": "✕ Reset filters"
+      "reset": "✕ Reset filters",
+      "showPasses": "Passes & saddles"
     },
     "table": {
       "name": "Name",
@@ -4983,6 +4986,10 @@
       "firstVisit": "First visit",
       "lastVisit": "Last visit",
       "visits": "Visits"
+    },
+    "kind": {
+      "pass": "Pass",
+      "saddle": "Saddle"
     },
     "badges": {
       "elevationClasses": "Elevation classes",

@@ -6,7 +6,7 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { type SummitVisit } from '@/api/summits'
 import SummitActivityList from './SummitActivityList'
-import { ELEV_CLASSES, type ElevClass } from './summitConstants'
+import { ELEV_CLASSES, isSameSummit, summitKind, type ElevClass } from './summitConstants'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { createSummitMarker, type SummitMarker } from './markerUtils'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
@@ -18,6 +18,8 @@ interface SummitMapFullscreenProps {
   initialElevClass?: ElevClass
   initialCountry?: string
   initialYear?: string
+  /** Show passes and saddles next to summits (the collection page toggle). */
+  showPasses?: boolean
   onClose: () => void
 }
 
@@ -36,6 +38,7 @@ export default function SummitMapFullscreen({
   initialElevClass,
   initialCountry,
   initialYear,
+  showPasses = true,
   onClose,
 }: SummitMapFullscreenProps) {
   const { t } = useTranslation()
@@ -51,11 +54,19 @@ export default function SummitMapFullscreen({
 
   useEscapeKey(onClose)
 
-  const { displaySummits, availableCountries, availableYears } = useSummitCollection({
+  const {
+    displaySummits: entries,
+    availableCountries,
+    availableYears,
+  } = useSummitCollection({
     countryFilter,
     elevClass,
     yearFilter,
   })
+  const summitCount = entries.filter(s => summitKind(s) === 'summit').length
+  const passCount = entries.length - summitCount
+  const displaySummits = showPasses ? entries : entries.filter(s => summitKind(s) === 'summit')
+  const selectedKind = selectedSummit ? summitKind(selectedSummit) : 'summit'
 
   const { style: mapStyle, styleKey } = useBaseMapStyle()
   const mapStyleRef = useRef(mapStyle)
@@ -106,8 +117,8 @@ export default function SummitMapFullscreen({
       markersRef.current = displaySummits
         .filter(s => s.lat != null && s.lng != null)
         .map(s => {
-          const isSelected = selectedSummit?.name === s.name
-          const { marker, abort } = createSummitMarker(isSelected, () => setSelectedSummit(s))
+          const isSelected = isSameSummit(selectedSummit, s)
+          const { marker, abort } = createSummitMarker(isSelected, () => setSelectedSummit(s), summitKind(s))
           marker.setLngLat([s.lng!, s.lat!]).addTo(map)
           return { marker, abort }
         })
@@ -214,7 +225,10 @@ export default function SummitMapFullscreen({
           )}
 
           <div className="text-xs text-neutral-400">
-            {t('summitCollection.map.summitCount', { count: displaySummits.length })}
+            <div>{t('summitCollection.map.summitCount', { count: summitCount })}</div>
+            {showPasses && passCount > 0 && (
+              <div>{t('summitCollection.stats.plusPassesAndSaddles', { count: passCount })}</div>
+            )}
           </div>
         </div>
 
@@ -237,6 +251,11 @@ export default function SummitMapFullscreen({
                   <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
                     {selectedSummit.name}
                   </h3>
+                  {selectedKind !== 'summit' && (
+                    <span className="rounded-full bg-orange-100 dark:bg-orange-900/40 px-2 py-0.5 text-[11px] font-medium text-orange-700 dark:text-orange-300">
+                      {t(selectedKind === 'saddle' ? 'summitCollection.kind.saddle' : 'summitCollection.kind.pass')}
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm text-neutral-500 dark:text-neutral-400 mt-1 pl-7 flex gap-3">
                   {selectedSummit.elevation_m != null && <span>{formatElevation(selectedSummit.elevation_m)}</span>}

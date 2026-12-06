@@ -2659,7 +2659,7 @@
       "types": {
         "summit": "Sommet",
         "volcano": "Volcan",
-        "saddle": "Col",
+        "saddle": "Selle",
         "alpine_hut": "Refuge alpin",
         "wilderness_hut": "Refuge de montagne",
         "restaurant": "Restaurant",
@@ -4968,14 +4968,17 @@
       "ofTotal": "sur {{total}} au total",
       "highestSummit": "Sommet le plus haut",
       "totalAscents": "Ascensions totales",
-      "over3000": "Plus de {{threshold}}"
+      "over3000": "Plus de {{threshold}}",
+      "plusPassesAndSaddles_one": "+ {{count}} col ou selle",
+      "plusPassesAndSaddles_other": "+ {{count}} cols et selles"
     },
     "filters": {
       "allCountries": "Tous les pays",
       "allYears": "Toutes les années",
       "searchPlaceholder": "Rechercher des sommets…",
       "resetAria": "Réinitialiser tous les filtres",
-      "reset": "✕ Réinitialiser les filtres"
+      "reset": "✕ Réinitialiser les filtres",
+      "showPasses": "Cols et selles"
     },
     "table": {
       "name": "Nom",
@@ -4983,6 +4986,10 @@
       "firstVisit": "Première visite",
       "lastVisit": "Dernière visite",
       "visits": "Visites"
+    },
+    "kind": {
+      "pass": "Col",
+      "saddle": "Selle"
     },
     "badges": {
       "elevationClasses": "Classes d'altitude",
@@ -7658,7 +7665,7 @@
         "butcher": "Boucherie",
         "peak": "Sommet",
         "summit": "Sommet",
-        "saddle": "Col",
+        "saddle": "Selle",
         "mountain_pass": "Col de montagne",
         "viewpoint": "Point de vue",
         "observation_tower": "Tour d’observation",
