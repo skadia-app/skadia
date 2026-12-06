@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Kompaktes Diagnoseskript für Import-Debugging.
-# Gibt nur das Wesentliche aus — kein Log-Flooding.
-# Verwendung: bash scripts/import-debug-snapshot.sh
+# Compact diagnostics for import debugging.
+# Prints only the essentials, no log flooding.
+# Usage: bash scripts/dev/import-debug-snapshot.sh
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+cd "$ROOT_DIR" || exit 1
 
-echo "=== DB-ZÄHLER ==="
-distrobox-host-exec podman exec skadia-postgres-1 psql -U skadia -d skadia -c "
+COMPOSE=(./scripts/compose.sh)
+
+echo "=== DB COUNTERS ==="
+"${COMPOSE[@]}" exec -T postgres psql -U skadia -d skadia -c "
 SELECT
   (SELECT COUNT(*) FROM activities)                  AS activities,
   (SELECT status          FROM garmin_import_jobs ORDER BY created_at DESC LIMIT 1) AS job_status,
@@ -14,8 +18,8 @@ SELECT
 "
 
 echo ""
-echo "=== FEHLER (gruppiert, Top 5 Typen) ==="
-distrobox-host-exec podman logs skadia-api-1 2>&1 \
+echo "=== ERRORS (grouped, top 5 types) ==="
+"${COMPOSE[@]}" logs --no-color --no-log-prefix api 2>&1 \
   | grep '"level":"WARN"\|"level":"ERROR"' \
   | python3 -c "
 import sys, json, collections
@@ -24,13 +28,13 @@ for line in sys.stdin:
     try:
         d = json.loads(line)
         errors[(d.get('msg','?'), str(d.get('error',''))[:100])] += 1
-    except:
+    except Exception:
         pass
 for (msg, err), n in errors.most_common(5):
     print(f'  {n:5}x  {msg}' + (f': {err}' if err else ''))
 " || true
 
 echo ""
-echo "=== LETZTE 3 ERROR-ZEILEN ==="
-distrobox-host-exec podman logs skadia-api-1 2>&1 \
-  | grep '"level":"ERROR"\|panic' | tail -3 || echo "  (keine)"
+echo "=== LAST 3 ERROR LINES ==="
+"${COMPOSE[@]}" logs --no-color --no-log-prefix api 2>&1 \
+  | grep '"level":"ERROR"\|panic' | tail -3 || echo "  (none)"

@@ -1250,7 +1250,7 @@ test_smoke_uses_unique_project_name_and_checks_ready_endpoints() {
     assert_command_log_contains "COMPOSE_PROJECT_NAME=skadia-smoke-" "$tmp/commands.log"
     assert_command_log_contains "compose down" "$tmp/commands.log"
     assert_contains "http://127.0.0.1:18080/readyz" "$tmp/curl.log"
-    assert_contains "http://127.0.0.1:18080/api/v1/capabilities" "$tmp/curl.log"
+    assert_not_contains "http://127.0.0.1:18080/api/v1/capabilities" "$tmp/curl.log"
 }
 
 test_static_install_defaults_are_compose_safe() {

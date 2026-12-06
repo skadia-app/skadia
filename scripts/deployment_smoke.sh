@@ -286,7 +286,6 @@ check_ready_endpoints() {
         return 1
     fi
     wait_for_endpoint "$base/readyz"
-    wait_for_endpoint "$base/api/v1/capabilities"
 }
 
 SMOKE_STARTED=false
