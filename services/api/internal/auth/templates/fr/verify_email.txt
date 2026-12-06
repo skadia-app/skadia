@@ -1,0 +1,14 @@
+{{.AppName}} — Confirme ton adresse e-mail
+
+Bonjour {{.Username}},
+
+Merci pour ton inscription sur {{.AppName}}. Confirme ton adresse e-mail
+à l’aide du lien suivant :
+
+{{.ActionURL}}
+
+Si tu n’as pas créé de compte sur {{.AppName}}, tu peux ignorer cet
+e-mail.
+
+---
+{{.AppName}} — {{.AppURL}}

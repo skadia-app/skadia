@@ -1,0 +1,16 @@
+{{.AppName}} — Eliminación de la cuenta confirmada
+
+Hola, {{.Username}}:
+
+Tu cuenta de {{.AppName}} se eliminará de forma definitiva dentro de
+30 días. Se borrarán todas tus actividades, datos de salud y ajustes.
+
+Si quieres deshacerlo, haz clic en el siguiente enlace:
+
+{{.ActionURL}}
+
+Si no quieres cancelar la eliminación, no tienes que hacer nada.
+Tu cuenta se eliminará automáticamente al terminar el plazo de 30 días.
+
+---
+{{.AppName}} — {{.AppURL}}

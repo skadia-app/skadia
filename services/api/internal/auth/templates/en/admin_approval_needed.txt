@@ -1,0 +1,15 @@
+{{.AppName}} — New registration awaiting approval
+
+Hello admin,
+
+A new user has signed up for {{.AppName}} and is waiting for your approval:
+
+  Username: {{.Username}}
+  Email:    {{.Email}}
+
+Open user management:
+
+{{.AdminURL}}
+
+---
+{{.AppName}} — {{.AppURL}}

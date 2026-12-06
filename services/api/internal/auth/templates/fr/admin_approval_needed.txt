@@ -1,0 +1,15 @@
+{{.AppName}} — Nouvelle inscription en attente de validation
+
+Bonjour,
+
+Un nouvel utilisateur s’est inscrit sur {{.AppName}} et attend ta validation :
+
+  Nom d’utilisateur : {{.Username}}
+  E-mail :            {{.Email}}
+
+Ouvrir la gestion des utilisateurs :
+
+{{.AdminURL}}
+
+---
+{{.AppName}} — {{.AppURL}}

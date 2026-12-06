@@ -1,0 +1,17 @@
+{{.AppName}} — Eliminazione dell’account confermata
+
+Ciao {{.Username}},
+
+Il tuo account {{.AppName}} verrà eliminato definitivamente tra 30 giorni.
+Tutte le tue attività, i dati di salute e le impostazioni verranno
+rimossi.
+
+Se vuoi annullare l’eliminazione, clicca sul seguente link:
+
+{{.ActionURL}}
+
+Se non vuoi annullare l’eliminazione, non devi fare nulla.
+Il tuo account verrà eliminato automaticamente allo scadere dei 30 giorni.
+
+---
+{{.AppName}} — {{.AppURL}}

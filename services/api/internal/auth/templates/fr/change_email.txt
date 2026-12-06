@@ -1,0 +1,16 @@
+{{.AppName}} — Modifier ton adresse e-mail
+
+Bonjour {{.Username}},
+
+Tu as demandé à modifier ton adresse e-mail sur {{.AppName}}.
+Confirme la nouvelle adresse à l’aide du lien suivant :
+
+{{.ActionURL}}
+
+Ce lien est valable 24 heures et ne peut être utilisé qu’une seule fois.
+
+Si tu n’as pas demandé à modifier ton adresse e-mail, tu peux ignorer
+cet e-mail. Ton adresse e-mail actuelle reste inchangée.
+
+---
+{{.AppName}} — {{.AppURL}}

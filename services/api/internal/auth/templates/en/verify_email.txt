@@ -1,0 +1,13 @@
+{{.AppName}} — Confirm your email address
+
+Hello {{.Username}},
+
+Thank you for signing up for {{.AppName}}. Please confirm your email
+address using the following link:
+
+{{.ActionURL}}
+
+If you did not sign up for {{.AppName}}, you can ignore this email.
+
+---
+{{.AppName}} — {{.AppURL}}

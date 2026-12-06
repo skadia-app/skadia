@@ -13,7 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 )
 
-//go:embed templates/*.html templates/*.txt
+//go:embed templates/*/*.html templates/*/*.txt
 var templateFS embed.FS
 
 const (
@@ -67,20 +67,51 @@ func (m *Mailer) HasOutbox() bool {
 	return m != nil && m.outbox != nil
 }
 
-func (m *Mailer) GetEmailTemplate(ctx context.Context, key EmailTemplateKey) (EmailTemplate, error) {
-	return m.templates.GetEffective(ctx, key)
+// GetEmailTemplate returns the template recipients in locale receive, plus the
+// list of languages that have an admin override for key.
+func (m *Mailer) GetEmailTemplate(ctx context.Context, key EmailTemplateKey, locale EmailLocale) (EmailTemplate, error) {
+	tpl, err := m.templates.GetEffective(ctx, key, locale)
+	if err != nil {
+		return EmailTemplate{}, err
+	}
+	overrides, err := m.templates.OverrideLocales(ctx, key)
+	if err != nil {
+		return EmailTemplate{}, err
+	}
+	tpl.OverrideLocales = overrides
+	return tpl, nil
 }
 
-func (m *Mailer) SaveEmailTemplate(ctx context.Context, key EmailTemplateKey, input EmailTemplateOverride, adminID string) error {
-	return m.templates.SaveOverride(ctx, key, input, adminID)
+// ListEmailTemplates returns every template as recipients in locale receive
+// it, each with the languages that have an admin override.
+func (m *Mailer) ListEmailTemplates(ctx context.Context, locale EmailLocale) ([]EmailTemplate, error) {
+	overrides, err := m.templates.OverrideLocalesByKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys := EmailTemplateKeys()
+	items := make([]EmailTemplate, 0, len(keys))
+	for _, key := range keys {
+		tpl, err := m.templates.GetEffective(ctx, key, locale)
+		if err != nil {
+			return nil, err
+		}
+		tpl.OverrideLocales = overrides[key]
+		items = append(items, tpl)
+	}
+	return items, nil
 }
 
-func (m *Mailer) ResetEmailTemplate(ctx context.Context, key EmailTemplateKey) error {
-	return m.templates.ResetOverride(ctx, key)
+func (m *Mailer) SaveEmailTemplate(ctx context.Context, key EmailTemplateKey, locale EmailLocale, input EmailTemplateOverride, adminID string) error {
+	return m.templates.SaveOverride(ctx, key, locale, input, adminID)
 }
 
-func (m *Mailer) PreviewEmailTemplate(ctx context.Context, key EmailTemplateKey, payload map[string]string) (RenderedEmail, error) {
-	return m.templates.Render(ctx, key, payload)
+func (m *Mailer) ResetEmailTemplate(ctx context.Context, key EmailTemplateKey, locale EmailLocale) error {
+	return m.templates.ResetOverride(ctx, key, locale)
+}
+
+func (m *Mailer) PreviewEmailTemplate(ctx context.Context, key EmailTemplateKey, locale EmailLocale, payload map[string]string) (RenderedEmail, error) {
+	return m.templates.Render(ctx, key, locale, payload)
 }
 
 func (m *Mailer) PreviewEmailTemplateOverride(key EmailTemplateKey, input EmailTemplateOverride, payload map[string]string) (RenderedEmail, error) {
@@ -91,10 +122,12 @@ func (m *Mailer) SamplePayload(key EmailTemplateKey) map[string]string {
 	return EmailTemplateSamplePayload(key, m.settings.Get("app.name").Value, m.settings.Get("app.url").Value)
 }
 
-func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey, to, username string) error {
+// SendTemplateTestEmail sends the effective template for locale with sample
+// data to the requesting admin.
+func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey, locale EmailLocale, to, username string) error {
 	payload := m.SamplePayload(key)
 	payload["Username"] = username
-	rendered, err := m.templates.Render(ctx, key, payload)
+	rendered, err := m.templates.Render(ctx, key, locale, payload)
 	if err != nil {
 		return err
 	}
@@ -102,9 +135,9 @@ func (m *Mailer) SendTemplateTestEmail(ctx context.Context, key EmailTemplateKey
 }
 
 // SendVerificationEmail sends an email verification link asynchronously.
-func (m *Mailer) SendVerificationEmail(userID, to, username, token string) {
+func (m *Mailer) SendVerificationEmail(userID, to string, locale EmailLocale, username, token string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplateVerification, time.Now().Add(emailVerificationTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplateVerification, time.Now().Add(emailVerificationTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
 		"Username":  username,
@@ -113,9 +146,9 @@ func (m *Mailer) SendVerificationEmail(userID, to, username, token string) {
 }
 
 // SendResetEmail sends a password reset link asynchronously.
-func (m *Mailer) SendResetEmail(userID, to, username, token string) {
+func (m *Mailer) SendResetEmail(userID, to string, locale EmailLocale, username, token string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplatePasswordReset, time.Now().Add(passwordResetEmailTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplatePasswordReset, time.Now().Add(passwordResetEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
 		"Username":  username,
@@ -125,9 +158,9 @@ func (m *Mailer) SendResetEmail(userID, to, username, token string) {
 
 // SendInviteEmail sends an invite email with a reset-password link so the
 // invited user can set their initial password. Called asynchronously.
-func (m *Mailer) SendInviteEmail(userID, to, username, token string) {
+func (m *Mailer) SendInviteEmail(userID, to string, locale EmailLocale, username, token string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplateInviteUser, time.Now().Add(inviteEmailTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplateInviteUser, time.Now().Add(inviteEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
 		"Username":  username,
@@ -138,9 +171,9 @@ func (m *Mailer) SendInviteEmail(userID, to, username, token string) {
 // SendChangeEmailVerification sends a verification link for an email change request.
 // The link is sent to the NEW email address (not the old one).
 // Called synchronously — the caller wraps in a goroutine.
-func (m *Mailer) SendChangeEmailVerification(userID, to, username, token string) {
+func (m *Mailer) SendChangeEmailVerification(userID, to string, locale EmailLocale, username, token string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplateChangeEmail, time.Now().Add(emailChangeEmailTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplateChangeEmail, time.Now().Add(emailChangeEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
 		"Username":  username,
@@ -150,9 +183,9 @@ func (m *Mailer) SendChangeEmailVerification(userID, to, username, token string)
 
 // SendDeletionEmail sends an account deletion confirmation with a cancel link.
 // Called asynchronously via goroutine by the caller.
-func (m *Mailer) SendDeletionEmail(userID, to, username, cancelToken string) {
+func (m *Mailer) SendDeletionEmail(userID, to string, locale EmailLocale, username, cancelToken string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplateAccountDeletion, time.Now().Add(accountDeletionEmailTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplateAccountDeletion, time.Now().Add(accountDeletionEmailTTL), map[string]string{
 		"AppName":   m.settings.Get("app.name").Value,
 		"AppURL":    frontendURL,
 		"Username":  username,
@@ -160,10 +193,11 @@ func (m *Mailer) SendDeletionEmail(userID, to, username, cancelToken string) {
 	})
 }
 
-// SendAdminApprovalNeeded notifies an admin that a new registration is pending approval.
-func (m *Mailer) SendAdminApprovalNeeded(userID, to, newUsername, newEmail string) {
+// SendAdminApprovalNeeded notifies an admin that a new registration is pending
+// approval. to and locale belong to the admin; userID is the pending user.
+func (m *Mailer) SendAdminApprovalNeeded(userID, to string, locale EmailLocale, newUsername, newEmail string) {
 	frontendURL := m.settings.Get("app.url").Value
-	m.sendOrEnqueue(userID, to, EmailTemplateAdminApprovalNeeded, time.Now().Add(adminApprovalEmailTTL), map[string]string{
+	m.sendOrEnqueue(userID, to, locale, EmailTemplateAdminApprovalNeeded, time.Now().Add(adminApprovalEmailTTL), map[string]string{
 		"AppName":  m.settings.Get("app.name").Value,
 		"AppURL":   frontendURL,
 		"Username": newUsername,
@@ -172,15 +206,17 @@ func (m *Mailer) SendAdminApprovalNeeded(userID, to, newUsername, newEmail strin
 	})
 }
 
-func (m *Mailer) sendOrEnqueue(userID, to string, templateKey EmailTemplateKey, expiresAt time.Time, payload map[string]string) {
+func (m *Mailer) sendOrEnqueue(userID, to string, locale EmailLocale, templateKey EmailTemplateKey, expiresAt time.Time, payload map[string]string) {
 	if !m.IsConfigured() {
 		slog.Warn("email not queued: SMTP not configured", "to", to, "template", templateKey)
 		return
 	}
+	locale = ResolveEmailLocale(string(locale))
 	if m.outbox != nil {
 		if _, err := m.outbox.Enqueue(context.Background(), EmailJob{
 			UserID:      userID,
 			TemplateKey: templateKey,
+			Locale:      locale,
 			Recipient:   to,
 			Payload:     payload,
 			ExpiresAt:   expiresAt,
@@ -189,14 +225,14 @@ func (m *Mailer) sendOrEnqueue(userID, to string, templateKey EmailTemplateKey, 
 		}
 		return
 	}
-	go m.sendTemplate(to, templateKey, payload)
+	go m.sendTemplate(to, templateKey, locale, payload)
 }
 
-func (m *Mailer) sendTemplate(to string, templateKey EmailTemplateKey, payload map[string]string) error {
+func (m *Mailer) sendTemplate(to string, templateKey EmailTemplateKey, locale EmailLocale, payload map[string]string) error {
 	if !m.IsConfigured() {
 		return fmt.Errorf("SMTP not configured")
 	}
-	rendered, err := m.templates.Render(context.Background(), templateKey, payload)
+	rendered, err := m.templates.Render(context.Background(), templateKey, locale, payload)
 	if err != nil {
 		return err
 	}
@@ -205,13 +241,13 @@ func (m *Mailer) sendTemplate(to string, templateKey EmailTemplateKey, payload m
 
 // SendTestEmail sends a test email synchronously and returns any error
 // so the caller (admin endpoint) can report it to the frontend.
-func (m *Mailer) SendTestEmail(to, username string) error {
+func (m *Mailer) SendTestEmail(to string, locale EmailLocale, username string) error {
 	if !m.IsConfigured() {
 		return fmt.Errorf("SMTP not configured")
 	}
 	appName := m.settings.Get("app.name").Value
 	frontendURL := m.settings.Get("app.url").Value
-	rendered, err := m.templates.Render(context.Background(), EmailTemplateTest, map[string]string{
+	rendered, err := m.templates.Render(context.Background(), EmailTemplateTest, locale, map[string]string{
 		"AppName":  appName,
 		"AppURL":   frontendURL,
 		"Username": username,
