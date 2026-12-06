@@ -9,27 +9,36 @@ import AdminSystemTab from './AdminSystemTab'
 const mocks = vi.hoisted(() => ({
   getAdminSettings: vi.fn(),
   putAdminSettings: vi.fn(),
+  getEmailTemplates: vi.fn(),
+  saveEmailTemplate: vi.fn(),
+  resetEmailTemplate: vi.fn(),
+  sendEmailTemplateTest: vi.fn(),
 }))
 
 vi.mock('@/api/adminSettings', () => ({
   getAdminSettings: mocks.getAdminSettings,
-  getEmailTemplates: vi.fn(async () => [
-    {
-      key: 'future_template',
-      subject: 'Subject',
-      html: '<p>Body</p>',
-      text: 'Body',
-      enabled: true,
-      source: 'default',
-    },
-  ]),
+  getEmailTemplates: mocks.getEmailTemplates,
   previewEmailTemplate: vi.fn(),
   putAdminSettings: mocks.putAdminSettings,
-  resetEmailTemplate: vi.fn(),
-  saveEmailTemplate: vi.fn(),
-  sendEmailTemplateTest: vi.fn(),
+  resetEmailTemplate: mocks.resetEmailTemplate,
+  saveEmailTemplate: mocks.saveEmailTemplate,
+  sendEmailTemplateTest: mocks.sendEmailTemplateTest,
   sendTestEmail: vi.fn(),
 }))
+
+function emailTemplate(locale: string, overrides: Record<string, unknown> = {}) {
+  return {
+    key: 'future_template',
+    locale,
+    subject: `Subject ${locale}`,
+    html: '<p>Body</p>',
+    text: 'Body',
+    enabled: true,
+    source: 'default',
+    override_locales: [],
+    ...overrides,
+  }
+}
 
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: vi.fn() }),
@@ -64,6 +73,51 @@ describe('AdminSystemTab', () => {
       },
     })
     mocks.putAdminSettings.mockResolvedValue({})
+    mocks.getEmailTemplates.mockImplementation(async (locale: string) => [emailTemplate(locale)])
+    mocks.saveEmailTemplate.mockResolvedValue(undefined)
+    mocks.resetEmailTemplate.mockResolvedValue(undefined)
+  })
+
+  it('edits email templates per language and shows which languages are customized', async () => {
+    mocks.getEmailTemplates.mockImplementation(async (locale: string) => [
+      emailTemplate(locale, {
+        key: 'verify_email',
+        source: locale === 'fr' ? 'db' : 'default',
+        override_locales: ['de', 'fr'],
+      }),
+    ])
+    render(<AdminSystemTab />, { wrapper })
+
+    // The editor starts in the interface language (German in tests).
+    expect(await screen.findByDisplayValue('Subject de')).toBeInTheDocument()
+    expect(mocks.getEmailTemplates).toHaveBeenCalledWith('de')
+    expect(screen.getByText('Angepasst: Deutsch, Français')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Français/ })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: /^Français/ })).toHaveTextContent('Angepasst')
+    expect(screen.getByRole('button', { name: /^Italiano/ })).toHaveTextContent('Standard')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Français/ }))
+    expect(await screen.findByDisplayValue('Subject fr')).toBeInTheDocument()
+    expect(mocks.getEmailTemplates).toHaveBeenCalledWith('fr')
+    expect(screen.getByRole('button', { name: /^Français/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Angepasster Text für Français')).toBeInTheDocument()
+
+    const emailSection = screen.getByDisplayValue('Subject fr').closest('section')
+    expect(emailSection).not.toBeNull()
+    await userEvent.click(within(emailSection!).getByRole('button', { name: 'Speichern' }))
+    await waitFor(() => {
+      expect(mocks.saveEmailTemplate).toHaveBeenCalledWith('verify_email', 'fr', {
+        subject: 'Subject fr',
+        html: '<p>Body</p>',
+        text: 'Body',
+        enabled: true,
+      })
+    })
+
+    await userEvent.click(within(emailSection!).getByRole('button', { name: 'Auf Standard zurücksetzen' }))
+    await waitFor(() => {
+      expect(mocks.resetEmailTemplate).toHaveBeenCalledWith('verify_email', 'fr')
+    })
   })
 
   it('uses an unknown label for unrecognized email template keys', async () => {
@@ -71,6 +125,35 @@ describe('AdminSystemTab', () => {
 
     expect(await screen.findByText('Unbekannte Vorlage')).toBeInTheDocument()
     expect(screen.queryByText('future_template')).not.toBeInTheDocument()
+  })
+
+  it('asks before discarding unsaved edits when switching language or template', async () => {
+    mocks.getEmailTemplates.mockImplementation(async (locale: string) => [
+      emailTemplate(locale, { key: 'verify_email' }),
+      emailTemplate(locale, { key: 'reset_password', subject: `Reset ${locale}` }),
+    ])
+    render(<AdminSystemTab />, { wrapper })
+
+    const subjectInput = await screen.findByDisplayValue('Subject de')
+    await userEvent.type(subjectInput, ' edited')
+
+    // Switching the language with unsaved edits asks first; cancelling keeps them.
+    await userEvent.click(screen.getByRole('button', { name: /^Français/ }))
+    expect(await screen.findByText('Änderungen verwerfen?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+    expect(screen.queryByText('Änderungen verwerfen?')).not.toBeInTheDocument()
+    expect(screen.getByDisplayValue('Subject de edited')).toBeInTheDocument()
+    expect(mocks.getEmailTemplates).not.toHaveBeenCalledWith('fr')
+
+    // Switching the template asks as well; confirming discards the edits.
+    await userEvent.click(screen.getByRole('button', { name: /Passwort zurücksetzen/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Änderungen verwerfen' }))
+    expect(await screen.findByDisplayValue('Reset de')).toBeInTheDocument()
+
+    // Without edits the language switches directly.
+    await userEvent.click(screen.getByRole('button', { name: /^Français/ }))
+    expect(await screen.findByDisplayValue('Reset fr')).toBeInTheDocument()
+    expect(screen.queryByText('Änderungen verwerfen?')).not.toBeInTheDocument()
   })
 
   it('omits env-locked auth.api_keys_enabled when saving sibling registration/app settings', async () => {
