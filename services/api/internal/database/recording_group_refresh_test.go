@@ -434,6 +434,47 @@ func TestDissolveRecordingGroup_FusionLockBusy(t *testing.T) {
 	}
 }
 
+func TestDissolveRecordingGroup_DismissesIntraGroupCandidatesOnly(t *testing.T) {
+	db := groupRefreshTestDB(t)
+	ctx := context.Background()
+	f := setupGroupRefreshFixture(t, db)
+	outsider := insertGroupRefreshTestActivity(t, db, f.userID, f.gearA,
+		time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC), 1000, 600)
+
+	insertPair := func(a, b string) {
+		t.Helper()
+		if b < a {
+			a, b = b, a
+		}
+		if _, err := db.Pool.Exec(ctx, `
+			INSERT INTO fusion_candidates (user_id, activity_id_a, activity_id_b, overlap_percent)
+			VALUES ($1, $2, $3, 95)`, f.userID, a, b); err != nil {
+			t.Fatalf("insert fusion candidate: %v", err)
+		}
+	}
+	insertPair(f.primaryID, f.secondaryID)
+	insertPair(f.primaryID, outsider)
+
+	if err := db.DissolveRecordingGroup(ctx, f.userID, f.groupID); err != nil {
+		t.Fatalf("DissolveRecordingGroup: %v", err)
+	}
+
+	var intraDismissed, outsideDismissed int
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE activity_id_a <> $2 AND activity_id_b <> $2 AND dismissed_at IS NOT NULL),
+		       count(*) FILTER (WHERE (activity_id_a = $2 OR activity_id_b = $2) AND dismissed_at IS NOT NULL)
+		  FROM fusion_candidates WHERE user_id = $1`, f.userID, outsider,
+	).Scan(&intraDismissed, &outsideDismissed); err != nil {
+		t.Fatalf("count dismissed candidates: %v", err)
+	}
+	if intraDismissed != 1 {
+		t.Fatalf("dismissed intra-group pairs = %d, want 1", intraDismissed)
+	}
+	if outsideDismissed != 0 {
+		t.Fatalf("dismissed pairs with a non-member = %d, want 0", outsideDismissed)
+	}
+}
+
 func TestDissolveRecordingGroup_RefreshSurvivesCancelledContext(t *testing.T) {
 	db := groupRefreshTestDB(t)
 	f := setupGroupRefreshFixture(t, db)
