@@ -2195,7 +2195,7 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3b. TEMP TABLE → activity_streams finalisieren.
-	if err := finalizeStreamsMerge(ctx, tx, tempName); err != nil {
+	if err := finalizeStreamsMerge(ctx, tx, tempName, merged.ID); err != nil {
 		slog.Error("fusion-merge: finalize streams merge failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "failed to finalize streams", r.URL.Path)
 		return
@@ -2453,11 +2453,13 @@ func copyTargetStreamsInto(ctx context.Context, q database.Querier, tempName, me
 
 // finalizeStreamsMerge kopiert alle Rows aus der TEMP TABLE in activity_streams.
 // activity_id ist bereits korrekt gesetzt (mergedID), kein Override nötig.
-func finalizeStreamsMerge(ctx context.Context, q database.Querier, tempName string) error {
-	_, err := q.Exec(ctx, fmt.Sprintf(
+func finalizeStreamsMerge(ctx context.Context, q database.Querier, tempName, mergedID string) error {
+	if _, err := q.Exec(ctx, fmt.Sprintf(
 		`INSERT INTO activity_streams SELECT * FROM %s ORDER BY time ASC`, tempName,
-	))
-	return err
+	)); err != nil {
+		return err
+	}
+	return database.BumpStreamsRevTx(ctx, q, mergedID)
 }
 
 // pickRichestSource returns the activity with the most non-nil summary fields.
