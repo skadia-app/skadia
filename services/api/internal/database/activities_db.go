@@ -2377,6 +2377,17 @@ type ReprocessInfo struct {
 	OriginalFilename  string
 	FileID            string // user_files registry ID (ShadowFS)
 	UserID            string // activity owner
+
+	// Stored sport state. A re-parse whose file carries no sport keeps it
+	// instead of resetting the activity to the unknown sport.
+	SportType       string
+	SubType         string
+	ParsedSportType string
+	ParsedSubType   string
+	IsElectric      bool
+	IsIndoor        bool
+	IsVirtual       bool
+	IsCommute       bool
 }
 
 // GetActivityReprocessInfo loads the fields needed to re-parse an activity from S3 or ShadowFS.
@@ -2385,10 +2396,17 @@ func (db *DB) GetActivityReprocessInfo(ctx context.Context, activityID string) (
 	var format, filename, fileID *string
 	err := db.Pool.QueryRow(ctx,
 		`SELECT original_file_format, COALESCE(sport_type_is_manual, false), original_filename,
-		        COALESCE(file_id::text, ''), user_id
+		        COALESCE(file_id::text, ''), user_id,
+		        COALESCE(sport_type, ''), COALESCE(sub_type, ''),
+		        COALESCE(parsed_sport_type, ''), COALESCE(parsed_sub_type, ''),
+		        COALESCE(is_electric, false), COALESCE(is_indoor, false), COALESCE(is_virtual, false),
+		        COALESCE(is_commute, false)
 		 FROM activities WHERE id = $1`,
 		activityID,
-	).Scan(&format, &info.SportTypeIsManual, &filename, &fileID, &info.UserID)
+	).Scan(&format, &info.SportTypeIsManual, &filename, &fileID, &info.UserID,
+		&info.SportType, &info.SubType,
+		&info.ParsedSportType, &info.ParsedSubType,
+		&info.IsElectric, &info.IsIndoor, &info.IsVirtual, &info.IsCommute)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
