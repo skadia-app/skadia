@@ -673,6 +673,7 @@ func gdprExportTables() []gdprExportTableSpec {
 		{"data/workouts.json", "workouts", "user_id = $1"},
 		{"data/workout_steps.json", "workout_steps", "workout_id IN (SELECT id FROM workouts WHERE user_id = $1) ORDER BY workout_id, message_index"},
 		{"data/devices.json", "devices", "user_id = $1"},
+		{"data/device_value_rules.json", "device_value_rules", "user_id = $1 ORDER BY device_id, metric"},
 		{"data/chat_sessions.json", "chat_sessions", "user_id = $1"},
 		{"data/chat_messages.json", "chat_messages", "session_id IN (SELECT id FROM chat_sessions WHERE user_id = $1) ORDER BY created_at"},
 		{"data/chat_user_preferences.json", "chat_user_preferences", "user_id = $1"},
@@ -719,6 +720,7 @@ func gdprExportTables() []gdprExportTableSpec {
 		// Phase 4d: rejected_by_user is user-authored; join through activities
 		// to scope by user_id (activity_lift_candidates has no direct user_id column).
 		{"data/activity_lift_candidates.json", "activity_lift_candidates", "activity_id IN (SELECT id FROM activities WHERE user_id = $1) ORDER BY activity_id, started_at"},
+		{"data/activity_value_decisions.json", "activity_value_decisions", "user_id = $1 ORDER BY activity_id, metric"},
 	}
 }
 

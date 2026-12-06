@@ -1,5 +1,7 @@
 package dataimport
 
+import "slices"
+
 // conflictMode controls how an import row is reconciled with existing data.
 type conflictMode int
 
@@ -185,6 +187,15 @@ func allTables() []tableSpec {
 			PKField:         "id",
 			FKFields:        []string{"workout_id"},
 			IgnoreConflicts: true,
+		},
+		{
+			// Composite PK (device_id, metric); devices are Phase 2.
+			Name:            "device_value_rules",
+			Phase:           3,
+			PKField:         "",
+			FKFields:        []string{"device_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true, // composite PK; idempotent with ON CONFLICT DO NOTHING
 		},
 		{
 			Name:     "chain_rotation_groups",
@@ -376,6 +387,17 @@ func allTables() []tableSpec {
 			Phase:    6,
 			PKField:  "id",
 			FKFields: []string{"activity_id"},
+		},
+		{
+			// Composite PK (activity_id, metric). source_activity_id and
+			// rule_device_id are nullable references to activities (Phase 5)
+			// and devices (Phase 2).
+			Name:            "activity_value_decisions",
+			Phase:           6,
+			PKField:         "",
+			FKFields:        []string{"activity_id", "source_activity_id", "rule_device_id"},
+			Conflict:        cmInsert,
+			IgnoreConflicts: true, // composite PK; idempotent with ON CONFLICT DO NOTHING
 		},
 		{
 			Name:            "activity_fusion_memberships",
@@ -591,6 +613,10 @@ var optionalRefColumns = map[string]map[string]string{
 	"activity_photos":         {"source_activity_id": "activities"},
 	"activity_developer_apps": {"device_id": "devices"},
 	"gear_service_events":     {"interval_id": "gear_service_intervals"},
+	"activity_value_decisions": {
+		"source_activity_id": "activities",
+		"rule_device_id":     "devices",
+	},
 }
 
 // isOptionalRefColumn reports whether col on table is a nullable reference
@@ -604,6 +630,29 @@ func isOptionalRefColumn(table, col string) bool {
 func isFileRefColumn(table, col string) bool {
 	for _, c := range fileRefColumns[table] {
 		if c == col {
+			return true
+		}
+	}
+	return false
+}
+
+// requiredRefColumns lists NOT NULL FK columns resolved like
+// optionalRefColumns; a row whose target is unknown is skipped with a
+// warning (as file_attachments rows without their file are).
+var requiredRefColumns = map[string][]string{
+	"device_value_rules": {"device_id"},
+}
+
+// isRequiredRefColumn reports whether col on table is a required reference.
+func isRequiredRefColumn(table, col string) bool {
+	return slices.Contains(requiredRefColumns[table], col)
+}
+
+// missingRequiredRef reports whether a prepared row lacks one of its
+// table's required references.
+func missingRequiredRef(table string, row map[string]any) bool {
+	for _, col := range requiredRefColumns[table] {
+		if row[col] == nil {
 			return true
 		}
 	}
