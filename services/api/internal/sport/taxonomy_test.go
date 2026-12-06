@@ -32,7 +32,12 @@ func TestMovingThresholdBackwardsCompat(t *testing.T) {
 		"swimming": 0.1,
 		"rowing":   0.1, "kayaking": 0.1, "stand_up_paddleboarding": 0.1, "paddling": 0.1,
 		"alpine_skiing": 0.3, "cross_country_skiing": 0.3, "snowboarding": 0.3,
-		"strength_training": 0.0, "training": 0.0, "generic": 0.0,
+		"strength_training": 0.0, "training": 0.0,
+		// generic is a "no information" placeholder like unknown (an untyped
+		// file or a platform "other" sport), not a stationary sport, so it
+		// shares unknown's threshold; see
+		// TestMovingThresholdPlaceholderSportsAreLowestLandThreshold.
+		"generic": 0.2,
 	}
 	for st, expected := range thresholds {
 		got := MovingThreshold(st)
@@ -624,5 +629,18 @@ func assertCyclingDefUnchanged(t *testing.T, load func() (SportDef, bool)) {
 	}
 	if _, ok := subType.ModifierDefaults["is_indoor"]; ok {
 		t.Fatalf("cycling/mountain modifier default is_indoor = %v, want absent", subType.ModifierDefaults["is_indoor"])
+	}
+}
+
+// The placeholder sports of a file without a usable activity type (unknown,
+// generic) need a non-zero threshold, otherwise every interval of a
+// stationary period counts as moving. They use the lowest land-sport threshold
+// (walking, hiking) so slow movement of any land sport still counts.
+func TestMovingThresholdPlaceholderSportsAreLowestLandThreshold(t *testing.T) {
+	for _, st := range []string{"unknown", "generic"} {
+		got := MovingThreshold(st)
+		if got != MovingThreshold("walking") || got <= 0 {
+			t.Errorf("MovingThreshold(%s) = %v, want walking threshold %v", st, got, MovingThreshold("walking"))
+		}
 	}
 }
