@@ -20,9 +20,8 @@ export interface ResolveSportConflictPayload {
  */
 export async function resolveSportConflict(
   activityId: string,
-  sport?: string | ResolveSportConflictPayload,
+  payload?: ResolveSportConflictPayload,
 ): Promise<ResolveSportConflictResponse> {
-  const payload = typeof sport === 'string' ? { sport_type: sport } : sport
   return throwOnApiResponse<ResolveSportConflictResponse>(
     apiFetch(`/api/v1/activities/${activityId}/resolve-sport-conflict`, {
       method: 'PATCH',

@@ -233,11 +233,13 @@
       "starting": "Starting...",
       "resolve": "Resolve",
       "resolving": "Resolving...",
+      "chooseSpecificSport": "{{sport}} – choose a specific sport…",
       "openActivity": "Open activity →"
     },
     "errors": {
       "assignFailed": "Error assigning",
       "resolveConflictFailed": "Conflict could not be resolved",
+      "invalidSportTuple": "This sport can't be applied as is. Choose a specific sport.",
       "loadFailed": "Error loading queue."
     },
     "page": {

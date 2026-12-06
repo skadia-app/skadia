@@ -24,8 +24,17 @@ export interface ImportQueueItem {
     duplicate_of_title?: string
     ambiguous_candidates?: Array<{ activity_id: string; activity_title: string; started_at: string }>
     activity_id?: string
+    // Sport conflict source tuples (see SportConflictMetaFields).
     platform_sport?: string
+    platform_sub_type?: string
+    platform_is_electric?: boolean
+    platform_is_indoor?: boolean
+    platform_is_virtual?: boolean
     file_sport?: string
+    file_sub_type?: string
+    file_is_electric?: boolean
+    file_is_indoor?: boolean
+    file_is_virtual?: boolean
     platform_source?: string
     file_source?: string
   }

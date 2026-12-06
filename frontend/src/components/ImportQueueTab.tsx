@@ -12,14 +12,26 @@ import {
   type ImportQueueItem,
 } from '@/api/importQueue'
 import { fetchGear } from '@/api/gear'
-import { resolveSportConflict } from '@/api/sportConflict'
+import { ApiError } from '@/api/client'
+import { isInvalidSportTupleError, resolveSportConflict } from '@/api/sportConflict'
 import { fetchActivities } from '@/api/activities'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateCompact } from '@/lib/format'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import {
+  isSelectableSportConflictSource,
+  sportConflictSourcePayload,
+  sportConflictSourceTuple,
+  sportConflictSources,
+  sportConflictTupleLabel,
+  sportConflictTuplesEqual,
+  type SportConflictSide,
+  type SportConflictSourceTuple,
+} from '@/lib/sportConflict'
 import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
+import SportConflictModal from '@/components/SportConflictModal'
 
 const KNOWN_ITEM_TYPES: readonly ImportQueueItem['item_type'][] = [
   'image_no_exif',
@@ -45,6 +57,12 @@ function formatBytes(bytes?: number): string {
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
   return isSupportedLanguage(normalized) ? normalized : 'de'
+}
+
+/** Problem detail of an API error, if the response carried one. */
+function apiErrorDetail(err: unknown): string | undefined {
+  const detail = err instanceof ApiError ? err.json?.detail : undefined
+  return typeof detail === 'string' && detail ? detail : undefined
 }
 
 function isKnownItemType(type: string): type is ImportQueueItem['item_type'] {
@@ -523,33 +541,54 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
   const language = currentLanguage(i18n.language)
   const { addToast } = useToast()
   const activityId = item.metadata?.activity_id
-  const platformSport = item.metadata?.platform_sport
-  const fileSport = item.metadata?.file_sport
+  // Legacy items may carry only one side; each present side stays choosable.
+  const tuples: Record<SportConflictSide, SportConflictSourceTuple | null> = {
+    platform: sportConflictSourceTuple(item.metadata, 'platform'),
+    file: sportConflictSourceTuple(item.metadata, 'file'),
+  }
+  const sources = sportConflictSources(item.metadata)
   const platformSource = item.metadata?.platform_source
   const fileSource = item.metadata?.file_source
+  // Source whose tuple needs refining in the sport picker dialog.
+  const [pickerSide, setPickerSide] = useState<SportConflictSide | null>(null)
 
   const resolveMutation = useMutation({
-    mutationFn: async (sportType?: string) => {
+    // Without a side the conflict is cleared and the imported sport is kept.
+    mutationFn: async (side?: SportConflictSide) => {
       if (activityId) {
-        await resolveSportConflict(activityId, sportType)
+        const tuple = side ? tuples[side] : null
+        const payload = tuple ? sportConflictSourcePayload(tuple) : undefined
+        await resolveSportConflict(activityId, payload)
       } else {
         await deleteQueueItem(item.id)
       }
     },
     onSuccess: onRefresh,
-    onError: err =>
+    onError: (err, side) => {
+      if (side && activityId && isInvalidSportTupleError(err)) {
+        // The conflict stays pending; let the user pick a specific sport.
+        addToast({
+          type: 'error',
+          title: t('importQueue.errors.resolveConflictFailed'),
+          message: t('importQueue.errors.invalidSportTuple'),
+          duration: 0,
+        })
+        setPickerSide(side)
+        return
+      }
       addToast({
         type: 'error',
         title: t('importQueue.errors.resolveConflictFailed'),
-        message: err instanceof Error ? err.message : t('activityActions.toasts.unknownError'),
+        message: apiErrorDetail(err) ?? t('activityActions.toasts.unknownError'),
         duration: 0,
-      }),
+      })
+    },
   })
 
   const isPending = resolveMutation.isPending
 
-  // No actual conflict (e.g. "training vs training") — show simplified dismiss
-  const isSameType = platformSport && fileSport && platformSport === fileSport
+  // Both sources report the same complete tuple — nothing to choose between.
+  const isSameTuple = sources ? sportConflictTuplesEqual(sources.platform, sources.file) : false
 
   // Build choice labels: sport label + source hint
   const sourceLabel = (src?: string) => {
@@ -561,22 +600,60 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
     return t('importQueue.sources.unknownCode', { code: src })
   }
 
+  const choiceButtonClass: Record<SportConflictSide, string> = {
+    platform:
+      'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
+    file: 'cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors',
+  }
+
+  // A non-selectable source tuple would be rejected by the API, so its button
+  // opens the sport picker on that sport family instead of applying it.
+  const renderChoice = (side: SportConflictSide) => {
+    const tuple = tuples[side]
+    if (!tuple) return null
+    const label = sportConflictTupleLabel(tuple, language)
+    if (activityId && !isSelectableSportConflictSource(tuple)) {
+      return (
+        <button
+          key={side}
+          type="button"
+          onClick={() => setPickerSide(side)}
+          disabled={isPending}
+          className={choiceButtonClass[side]}
+        >
+          {t('importQueue.actions.chooseSpecificSport', { sport: label })}
+        </button>
+      )
+    }
+    return (
+      <button
+        key={side}
+        type="button"
+        onClick={() => resolveMutation.mutate(side)}
+        disabled={isPending}
+        className={choiceButtonClass[side]}
+      >
+        {isPending ? '...' : label}
+      </button>
+    )
+  }
+
   return (
     <div className="space-y-3">
       <div>
-        {isSameType ? (
+        {sources && isSameTuple ? (
           <p className="text-sm text-neutral-500 dark:text-neutral-400">
             {t('importQueue.messages.noRealConflict')}{' '}
             <span className="font-medium text-neutral-700 dark:text-neutral-200">
-              {sportLabel(platformSport, null, { language })}
+              {sportConflictTupleLabel(sources.platform, language)}
             </span>
           </p>
-        ) : platformSport && fileSport ? (
+        ) : sources ? (
           <p className="text-sm text-neutral-700 dark:text-neutral-300">
-            <span className="font-medium">{sportLabel(platformSport, null, { language })}</span>
+            <span className="font-medium">{sportConflictTupleLabel(sources.platform, language)}</span>
             {platformSource ? <span className="text-neutral-400"> ({sourceLabel(platformSource)})</span> : null}
             <span className="text-neutral-400"> {t('importQueue.messages.sportConflictSeparator')} </span>
-            <span className="font-medium">{sportLabel(fileSport, null, { language })}</span>
+            <span className="font-medium">{sportConflictTupleLabel(sources.file, language)}</span>
             {fileSource ? <span className="text-neutral-400"> ({sourceLabel(fileSource)})</span> : null}
           </p>
         ) : (
@@ -592,8 +669,9 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         )}
       </div>
 
-      {isSameType ? (
+      {isSameTuple ? (
         <button
+          type="button"
           onClick={() => resolveMutation.mutate(undefined)}
           disabled={isPending}
           className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -602,25 +680,10 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
         </button>
       ) : (
         <div className="flex gap-2 flex-wrap">
-          {platformSport && (
-            <button
-              onClick={() => resolveMutation.mutate(platformSport)}
-              disabled={isPending}
-              className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {isPending ? '...' : sportLabel(platformSport, null, { language })}
-            </button>
-          )}
-          {fileSport && fileSport !== platformSport && (
-            <button
-              onClick={() => resolveMutation.mutate(fileSport)}
-              disabled={isPending}
-              className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {isPending ? '...' : sportLabel(fileSport, null, { language })}
-            </button>
-          )}
+          {renderChoice('platform')}
+          {renderChoice('file')}
           <button
+            type="button"
             onClick={() => resolveMutation.mutate(undefined)}
             disabled={isPending}
             className="cursor-pointer px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -628,6 +691,16 @@ function SportConflictItem({ item, onRefresh }: ItemProps) {
             {t('importQueue.actions.discard')}
           </button>
         </div>
+      )}
+
+      {pickerSide && activityId && (
+        <SportConflictModal
+          activity={{ id: activityId, sport_conflict_pending: true }}
+          open
+          initialFocusSide={pickerSide}
+          onClose={() => setPickerSide(null)}
+          onResolved={onRefresh}
+        />
       )}
     </div>
   )
