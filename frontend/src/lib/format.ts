@@ -1,17 +1,17 @@
 import { i18n } from '@/i18n/i18n'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { de, enUS, es, fr, it, type Locale } from 'date-fns/locale'
 
 export type DurationStyle = 'clock' | 'human' | 'compact' | 'short' | 'lifetime' | 'abbr' | 'decimal'
 export type DateFnsLocale = Locale
 
-export const DEFAULT_LOCALE = localeForLanguage('de')
+export const DEFAULT_LOCALE = localeForLanguage(FALLBACK_LANGUAGE)
 
 const DATE_FNS_LOCALES: Record<SupportedLanguage, Locale> = { de, en: enUS, fr, it, es }
 
 export function activeLocale(): string {
   const baseLanguage = i18n.language?.split('-')[0] ?? ''
-  return localeForLanguage(isSupportedLanguage(baseLanguage) ? baseLanguage : 'de')
+  return localeForLanguage(isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE)
 }
 
 export function dateFnsLocaleForLanguage(language: SupportedLanguage): Locale {

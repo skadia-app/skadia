@@ -25,7 +25,7 @@ import { formatDuration } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { useToast } from '@/lib/toast'
 import SportConflictBanner, { type SportConflictChoice } from '@/components/fusion/SportConflictBanner'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -78,7 +78,7 @@ function SourceCard({
 }: SourceCardProps) {
   const { t, i18n } = useTranslation()
   const { formatDistance } = useUnitFormatters()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const parts: string[] = []
   if (fileFormat) parts.push(formatFileFormat(fileFormat))
   if (fieldCount > 0) parts.push(t('workshopOperations.recordingGroup.fieldCount', { count: fieldCount }))
@@ -140,7 +140,7 @@ function SourceCard({
 
 export default function RecordingGroupPage() {
   const { t, i18n } = useTranslation()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const { groupId } = useParams<{ groupId: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()

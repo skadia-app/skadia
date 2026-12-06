@@ -1,7 +1,8 @@
-import { isSupportedLanguage, type SupportedLanguage } from './languages'
+import { FALLBACK_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from './languages'
 
+// A UI preference, not account data: it intentionally survives logout so the
+// sign-in page keeps the last used language.
 export const LANGUAGE_STORAGE_KEY = 'skadia-language'
-export const FALLBACK_LANGUAGE: SupportedLanguage = 'de'
 
 export function readStoredLanguage(): SupportedLanguage | null {
   try {
@@ -33,7 +34,7 @@ export function detectBrowserLanguage(
 }
 
 /**
- * Startup language: saved preference, then browser language, then German.
+ * Startup language: saved preference, then browser language, then English.
  *
  * The saved preference is written when the user picks a language (public
  * pages or in-app selector) and whenever the signed-in user's profile locale

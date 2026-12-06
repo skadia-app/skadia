@@ -4,7 +4,7 @@
 import type { GearSchema, GearType, Attribute, OptionValue } from './generatedGearSchema'
 import type { GearDefaultSportPredicate } from '@/api/types'
 import { localizeString } from '@/i18n/localizedString'
-import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/i18n/languages'
+import { SUPPORTED_LANGUAGES, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import type { GearCategoryScope, GearTypeOption } from './gearSchemaTypes'
 import { isGearCategoryScope } from './gearSchemaTypes'
 
@@ -126,7 +126,7 @@ export function gearTypeOptionsForScope(
     .filter(gt => gt.defaultAssignmentRoleKey !== 'consumable')
     .filter(gt => !hasManualChild(schema, gt.key))
     .map(gt => ({ value: gt.key, label: gearTypePathLabel(schema, gt.key, language) }))
-    .sort((a, b) => a.label.localeCompare(b.label, language ?? 'de'))
+    .sort((a, b) => a.label.localeCompare(b.label, language ?? FALLBACK_LANGUAGE))
 }
 
 // ── Attribute helpers ─────────────────────────────────────────────────────────

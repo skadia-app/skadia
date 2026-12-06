@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { fetchHealthContext } from '@/api/activities'
 import type { HealthContext } from '@/api/types'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface HealthContextCardsProps {
   activityId: string
@@ -10,7 +10,7 @@ interface HealthContextCardsProps {
 
 function activeLocale(language: string): string {
   const languageCode = language.split('-')[0]
-  return localeForLanguage(isSupportedLanguage(languageCode) ? languageCode : 'de')
+  return localeForLanguage(isSupportedLanguage(languageCode) ? languageCode : FALLBACK_LANGUAGE)
 }
 
 function formatInteger(value: number, locale: string): string {

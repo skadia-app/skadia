@@ -9,7 +9,7 @@ import { apiClient } from '@/api/client'
 import { fmtDuration, fmtDateCompact } from '@/lib/format'
 import type { Segment } from '@/api/segments'
 import type { ActivityFilterState } from '@/components/ActivityFilters'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 interface Performance {
@@ -74,7 +74,7 @@ interface SegmentActivityListProps {
 export function SegmentActivityList({ segmentId, segment, filters }: SegmentActivityListProps) {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
-  const language = supportedLanguageFrom(isSupportedLanguage(i18n.language) ? i18n.language : 'de')
+  const language = supportedLanguageFrom(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
   const availableModes = getAvailableModes(segment)
   const [directionMode, setDirectionMode] = useState<'standard' | 'reverse' | 'all'>('standard')
   const directionLabels = getDirectionLabels(segment, t)

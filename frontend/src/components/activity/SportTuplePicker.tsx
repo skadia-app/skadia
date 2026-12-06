@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Search } from 'lucide-react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { selectableSportTupleOptions, sportDetailLabel } from '@/lib/sportTaxonomy'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface SportTuplePickerProps {
   sportType: string
@@ -13,7 +13,7 @@ interface SportTuplePickerProps {
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 export default function SportTuplePicker({ sportType, subType, onChange }: SportTuplePickerProps) {

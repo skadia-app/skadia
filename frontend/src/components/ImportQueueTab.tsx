@@ -28,7 +28,7 @@ import {
   type SportConflictSide,
   type SportConflictSourceTuple,
 } from '@/lib/sportConflict'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import SportConflictModal from '@/components/SportConflictModal'
@@ -56,7 +56,7 @@ function formatBytes(bytes?: number): string {
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 /** Problem detail of an API error, if the response carried one. */

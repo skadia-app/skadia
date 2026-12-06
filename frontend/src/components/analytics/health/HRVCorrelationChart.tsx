@@ -10,6 +10,7 @@ import { useAnalyticsFilters } from '@/lib/analyticsFilters'
 import { toLocalISO } from '@/lib/dateUtils'
 import { useECharts } from '@/hooks/useECharts'
 import FilterActiveBadge from '@/components/analytics/filters/FilterActiveBadge'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([ScatterChart, GridComponent, TooltipComponent, CanvasRenderer])
 
@@ -62,7 +63,7 @@ export default function HRVCorrelationChart() {
   const { t, i18n } = useTranslation()
   const { toQueryString } = useAnalyticsFilters()
   const [preset, setPreset] = useState<TimePreset>('90d')
-  const locale = i18n.language || 'de'
+  const locale = i18n.language || FALLBACK_LANGUAGE
   const formatNumber = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }), [locale])
   const formatOneDecimal = useMemo(
     () => new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),

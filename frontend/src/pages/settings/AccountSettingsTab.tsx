@@ -33,7 +33,12 @@ import {
 import { triggerNativeDownload } from '@/api/client'
 import { fmtDateTime, parseUserAgent } from '@/lib/format'
 import type { UnitSystem } from '@/lib/units'
-import { getLanguageAccessibleName, LANGUAGE_OPTIONS, type SupportedLanguage } from '@/i18n/languages'
+import {
+  getLanguageAccessibleName,
+  LANGUAGE_OPTIONS,
+  type SupportedLanguage,
+  FALLBACK_LANGUAGE,
+} from '@/i18n/languages'
 import CountryFlag from '@/components/CountryFlag'
 import { SettingsSection as Section } from '@/components/ui/SettingsSection'
 import ApiKeysSection from './ApiKeysSection'
@@ -1435,7 +1440,7 @@ function DangerZoneSection() {
   }
 
   const deleteConfirmationPhrase = t('account.delete.confirmationPhrase')
-  const latestExportExpiry = formatExportExpiry(latestExport?.expires_at, i18n.language || 'de')
+  const latestExportExpiry = formatExportExpiry(latestExport?.expires_at, i18n.language || FALLBACK_LANGUAGE)
   const latestVisibleExport =
     latestExport && (latestExport.status === 'completed' || latestExport.partial) ? latestExport : null
   const latestExportAvailable = latestVisibleExport

@@ -21,7 +21,7 @@ import ActivityQuickEditModal from '@/components/activity/ActivityQuickEditModal
 import ReprocessScopeModal from '@/components/activity/ReprocessScopeModal'
 import { displayActivityTitle, editableActivityTitleSeed } from '@/lib/activityTitle'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
-import { isSupportedLanguage, localeForLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { availableReprocessScopeKeys } from '@/lib/reprocessScopes'
 import { triggerBlobDownload, cn } from '@/lib/utils'
 import { fmtActivityDate, fmtTimeFromDate } from '@/lib/format'
@@ -34,7 +34,7 @@ interface ActivityHeaderProps {
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {

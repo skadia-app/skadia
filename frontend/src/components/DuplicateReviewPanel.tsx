@@ -9,7 +9,7 @@ import { dissolveRecordingGroup } from '@/api/recordingGroups'
 import { fetchActivityStreams } from '@/api/activities'
 import { sportDetailLabel, sportColor } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { fmtDist } from '@/lib/format'
 import { getSourceColor } from '@/lib/comparisonColors'
 import { deviceLabel } from '@/lib/deviceUtils'
@@ -76,7 +76,7 @@ function uniqueSportChoices(members: RecordingGroupMember[]): SportConflictChoic
 
 function SportBadge({ member }: { member: RecordingGroupMember }) {
   const { i18n } = useTranslation()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
   const suffix = sportModifierSuffix(
     {
       isElectric: member.is_electric,

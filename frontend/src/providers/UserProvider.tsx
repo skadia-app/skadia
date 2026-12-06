@@ -5,6 +5,7 @@ import { getMe, updateMe, type MeData } from '@/api/auth'
 import { setLanguagePreference } from '@/i18n/i18n'
 import type { SupportedLanguage } from '@/i18n/languages'
 import type { UnitSystem } from '@/lib/units'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 interface UserContextType {
   user: MeData | undefined
@@ -50,7 +51,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     )
   }
 
-  const locale = user?.locale ?? 'de'
+  const locale = user?.locale ?? FALLBACK_LANGUAGE
   const units = user?.units ?? 'metric'
 
   return (

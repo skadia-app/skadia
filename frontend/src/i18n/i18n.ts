@@ -1,8 +1,8 @@
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { resources } from './resources'
-import { isSupportedLanguage, type SupportedLanguage } from './languages'
-import { FALLBACK_LANGUAGE, resolveInitialLanguage, storeLanguage } from './languagePreference'
+import { FALLBACK_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from './languages'
+import { resolveInitialLanguage, storeLanguage } from './languagePreference'
 
 export function syncDocumentLanguage(language: string): void {
   if (typeof document === 'undefined') return

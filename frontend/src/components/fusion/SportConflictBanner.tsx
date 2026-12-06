@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { sportDetailLabel } from '@/lib/sportTaxonomy'
 import { sportModifierSuffix } from '@/lib/sportModifiers'
-import { isSupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 export interface SportConflictChoice {
   key: string
@@ -30,7 +30,7 @@ export default function SportConflictBanner({
   isSaving = false,
 }: SportConflictBannerProps) {
   const { t, i18n } = useTranslation()
-  const language = isSupportedLanguage(i18n.language) ? i18n.language : 'de'
+  const language = isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE
 
   return (
     <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-4 py-3 mb-4">
