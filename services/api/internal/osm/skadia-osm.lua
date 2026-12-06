@@ -278,10 +278,9 @@ local routable_highways = {
 function classify_poi(tags)
     local results = {}
 
-    -- Peaks (natural=peak/volcano/saddle) — kein Name nötig
+    -- Peaks (natural=peak/volcano) — no name required
     if (import_all or import_peaks) and
-       (tags.natural == 'peak' or tags.natural == 'volcano' or
-        tags.natural == 'saddle') then
+       (tags.natural == 'peak' or tags.natural == 'volcano') then
         table.insert(results, {
             category   = 'summit',
             poi_type   = 'natural',
@@ -290,6 +289,21 @@ function classify_poi(tags)
             extra_tags = build_tags(tags, {'prominence','wikidata','wikipedia'}),
         })
         return results  -- peaks are exclusive
+    end
+
+    -- Saddles (natural=saddle) are crossings, not summits: category 'pass'.
+    -- They are imported with the summits (where they used to be) and with the
+    -- passes. Checked before mountain_pass so a saddle that is also tagged as a
+    -- mountain pass keeps its natural classification.
+    if (import_all or import_peaks or import_passes) and tags.natural == 'saddle' then
+        table.insert(results, {
+            category   = 'pass',
+            poi_type   = 'natural',
+            subtype    = 'saddle',
+            ele_val    = parse_ele(tags.ele),
+            extra_tags = build_tags(tags, {'prominence','wikidata','wikipedia'}),
+        })
+        return results  -- passes are exclusive
     end
 
     -- Mountain Passes

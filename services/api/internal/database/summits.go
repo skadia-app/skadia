@@ -29,6 +29,8 @@ type SummitVisit struct {
 	// could not be determined when the column was introduced.
 	OsmType      *string
 	OsmID        *int64
+	Category     string  // "summit" or "pass" (passes include saddles)
+	Subtype      *string // POI subtype, e.g. "peak", "volcano", "saddle", "road"; nil when the POI is not imported
 	Name         string
 	ElevationM   *float64
 	VisitCount   int
@@ -47,9 +49,9 @@ type SummitCollectionFilter struct {
 	Year      *int
 }
 
-// GetSummitCollection returns all summits visited by the given user,
-// grouped by OSM identity (osm_type, osm_id) with visit statistics and
-// optional filters.
+// GetSummitCollection returns all summits and passes (including saddles)
+// visited by the given user, grouped by OSM identity (osm_type, osm_id) with
+// visit statistics and optional filters. Category tells them apart.
 func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCollectionFilter) ([]SummitVisit, error) {
 	args := []any{userID}
 	idx := 2
@@ -104,6 +106,8 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 		SELECT
 			g.osm_type,
 			g.osm_id,
+			g.category,
+			(SELECT p4.subtype FROM osm_pois p4 WHERE p4.osm_type = g.osm_type AND p4.osm_id = g.osm_id AND p4.category = g.category LIMIT 1) AS subtype,
 			COALESCE(g.name, 'Unbekannter Gipfel') AS name,
 			MAX(g.ele_m) AS ele_m,
 			COUNT(DISTINCT g.activity_id) AS visit_count,
@@ -119,7 +123,7 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 		FROM activity_geo_tags g
 		JOIN activities a ON g.activity_id = a.id
 		WHERE a.user_id = $1 AND g.category IN ('summit', 'pass') AND g.osm_id IS NOT NULL%s
-		GROUP BY g.osm_type, g.osm_id, g.name
+		GROUP BY g.osm_type, g.osm_id, g.category, g.name
 		ORDER BY ele_m DESC NULLS LAST
 	`, filterSQL)
 
@@ -134,7 +138,7 @@ func (db *DB) GetSummitCollection(ctx context.Context, userID string, f SummitCo
 		var sv SummitVisit
 		var summitRegion *string
 		if err := rows.Scan(
-			&sv.OsmType, &sv.OsmID, &sv.Name, &sv.ElevationM, &sv.VisitCount,
+			&sv.OsmType, &sv.OsmID, &sv.Category, &sv.Subtype, &sv.Name, &sv.ElevationM, &sv.VisitCount,
 			&sv.FirstVisit, &sv.LastVisit, &sv.Lat, &sv.Lng,
 			&summitRegion,
 		); err != nil {
@@ -239,10 +243,19 @@ func (db *DB) GetSummitActivities(ctx context.Context, userID string, osmType st
 	return acts, rows.Err()
 }
 
+// summitTileContentVersion is part of every summit tile version token. Bump it
+// together with any migration that changes what the summit tiles show without
+// adding or re-creating the user's geo tags (POI categories, visited matching),
+// so browsers stop reusing tiles cached before the change.
+//
+// v2: summits are matched by OSM type and id, saddles are passes.
+const summitTileContentVersion = "v2"
+
 // GetSummitTileVersion returns an opaque token that changes whenever the set of
 // summit and pass geo tags on the user's activities changes (a tag is added,
-// removed, or re-created by enrichment). The map appends it to the summit tile
-// URL so tiles cached with an older "visited" state are not reused.
+// removed, or re-created by enrichment) or summitTileContentVersion is bumped.
+// The map appends it to the summit tile URL so tiles cached with an older
+// state are not reused.
 func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, error) {
 	var count int64
 	var newest time.Time
@@ -255,5 +268,5 @@ func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, 
 	if err != nil {
 		return "", fmt.Errorf("summit tile version query: %w", err)
 	}
-	return fmt.Sprintf("%d-%d", count, newest.UnixMicro()), nil
+	return fmt.Sprintf("%s-%d-%d", summitTileContentVersion, count, newest.UnixMicro()), nil
 }

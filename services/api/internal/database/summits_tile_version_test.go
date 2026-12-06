@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -63,6 +64,11 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	activityID, otherActivityID := newActivity(userID), newActivity(otherID)
 
 	empty := version(userID)
+	// Tiles cached under a token from before a content change must not be
+	// reused: every token carries the current content version.
+	if !strings.HasPrefix(empty, summitTileContentVersion+"-") {
+		t.Fatalf("version %q does not start with content version %q", empty, summitTileContentVersion)
+	}
 	if again := version(userID); again != empty {
 		t.Fatalf("version changed without data change: %q -> %q", empty, again)
 	}
