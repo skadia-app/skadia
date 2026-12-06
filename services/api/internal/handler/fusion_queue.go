@@ -722,6 +722,43 @@ func (h *Handler) runCliqueIntegration(ctx context.Context, userID string, thres
 		return fmt.Errorf("batch load recording group memberships: %w", err)
 	}
 
+	// Snapshot is_group_secondary only for activities whose group changes in
+	// this run: members of new groups and the new members of extended groups
+	// (the snapshot adds the current members of their groups). Unchanged
+	// cliques are skipped, so steady-state runs take no snapshot at all.
+	changingIDs := make([]string, 0)
+	for _, clique := range cliques {
+		if len(clique) < 2 {
+			continue
+		}
+		var newMembers []string
+		groupedMember := ""
+		for _, memberID := range clique {
+			if membershipMap[memberID] == nil {
+				newMembers = append(newMembers, memberID)
+			} else if groupedMember == "" {
+				groupedMember = memberID
+			}
+		}
+		if len(newMembers) == 0 {
+			continue
+		}
+		changingIDs = append(changingIDs, newMembers...)
+		if groupedMember != "" {
+			// Same group the loop below extends; the snapshot adds its members.
+			changingIDs = append(changingIDs, groupedMember)
+		}
+	}
+	if len(changingIDs) > 0 {
+		flagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, h.DB.Pool, userID, nil, changingIDs)
+		if err != nil {
+			return fmt.Errorf("snapshot recording group flags: %w", err)
+		}
+		// Detached from the job context: the refresh must finish even when the
+		// compute job ends or is cancelled right after this function returns.
+		defer h.DB.ScheduleRecordingGroupFlagRefresh(flagsBefore, "source", "clique integration")
+	}
+
 	for _, clique := range cliques {
 		if len(clique) < 2 {
 			continue

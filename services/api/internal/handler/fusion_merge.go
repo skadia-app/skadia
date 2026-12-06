@@ -168,6 +168,9 @@ type fusionFinalizeParams struct {
 	fitLevelSourceIDs []string
 	// auditData is marshalled JSON for the activity_edits record.
 	auditData []byte
+	// groupFlagsBefore holds is_group_secondary of the sources and their group
+	// members before the merge changed group membership or the group primary.
+	groupFlagsBefore database.RecordingGroupFlagSnapshot
 }
 
 // applyFusionTxExtras applies the shared in-transaction finalization steps to the merged activity:
@@ -619,6 +622,12 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 			}
 		}
 		h.DB.InvalidateTerraIncognitaCache(ctx, p.userID)
+	}
+
+	// Group flags changed by the merge: refresh gear totals, gear usage rules
+	// and heatmap rows of the activities whose is_group_secondary flipped.
+	if err := h.DB.RefreshRecordingGroupFlagChanges(ctx, p.groupFlagsBefore); err != nil {
+		slog.Warn("fusion-merge: refresh group gear and heatmap failed", "merged_id", p.merged.ID, "error", err)
 	}
 
 	// FIT-level merge (non-DB, after commit, non-fatal).
@@ -2035,6 +2044,28 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Group mode: every source must be a member of the given group. The group
+	// primary moves to the merged activity, and the post-commit group refresh
+	// relies on the sources belonging to that group.
+	if req.GroupID != nil && *req.GroupID != "" {
+		var allMembers bool
+		if err := tx.QueryRow(ctx,
+			`SELECT bool_and(rgm.activity_id IS NOT NULL)
+			   FROM unnest($2::uuid[]) AS src(id)
+			   LEFT JOIN recording_group_members rgm
+			     ON rgm.group_id = $1 AND rgm.activity_id = src.id`,
+			*req.GroupID, req.Sources,
+		).Scan(&allMembers); err != nil {
+			slog.Error("fusion-merge: group membership check failed", "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "group membership check failed", r.URL.Path)
+			return
+		}
+		if !allMembers {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "all sources must be members of the recording group", r.URL.Path)
+			return
+		}
+	}
+
 	// 1. Create new activity from the richest source's metadata.
 	merged, err := createMergedActivity(ctx, tx, metadataSource)
 	if err != nil {
@@ -2226,6 +2257,21 @@ func (h *Handler) FusionMerge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Snapshot group flags before the memberships and the group primary change.
+	// The deferred membership trigger settles them only at commit (group mode
+	// demotes the old primary; ad-hoc mode removes sources from their groups and
+	// may dissolve them), so the gear and heatmap refresh runs post-commit.
+	var snapshotGroupIDs []string
+	if req.GroupID != nil && *req.GroupID != "" {
+		snapshotGroupIDs = []string{*req.GroupID}
+	}
+	groupFlagsBefore, err := database.SnapshotRecordingGroupFlags(ctx, tx, userID, snapshotGroupIDs, req.Sources)
+	if err != nil {
+		slog.Error("fusion-merge: snapshot group flags failed", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Server Error", "snapshot group flags: "+err.Error(), r.URL.Path)
+		return
+	}
+	fp.groupFlagsBefore = groupFlagsBefore
 	memberships := deriveFusionMemberships(merged.ID, userID, req.FieldMap, req.Sources)
 	if err := database.InsertFusionMemberships(ctx, tx, memberships); err != nil {
 		slog.Error("fusion-merge: insert memberships failed", "error", err)

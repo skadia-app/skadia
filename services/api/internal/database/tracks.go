@@ -2,8 +2,11 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // RebuildActivityTrack rebuilds track_full, track_simplified, and bbox
@@ -96,8 +99,82 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RestoreHeatmapDataIfMissing rebuilds heatmap_lines and heatmap_points for an
+// activity only when the activity is eligible for the heatmap (GPS, not
+// excluded, not a group secondary) and at least one of the two tables has no
+// rows for it. Eligibility and the missing-row check run in the same
+// transaction as the rebuild, holding a share lock on the activity row, so a
+// concurrent group change cannot turn a restore into a delete. Unlike
+// RebuildHeatmapData it never removes rows of an ineligible activity. Returns
+// whether rows were written.
+func (db *DB) RestoreHeatmapDataIfMissing(ctx context.Context, activityID string) (bool, error) {
+	var userID string
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT user_id::text FROM activities WHERE id = $1`, activityID,
+	).Scan(&userID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("restore heatmap data: load activity: %w", err)
+	}
+	intervalM, err := db.GetUserHeatmapInterval(ctx, userID)
+	if err != nil {
+		intervalM = 20
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("restore heatmap data: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var eligibleAndMissing bool
+	if err := tx.QueryRow(ctx, `
+		SELECT a.has_gps
+		   AND NOT a.exclude_from_heatmap
+		   AND NOT a.is_group_secondary
+		   AND (NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id)
+		        OR NOT EXISTS (SELECT 1 FROM heatmap_points h WHERE h.activity_id = a.id))
+		  FROM activities a
+		 WHERE a.id = $1
+		   FOR SHARE OF a`, activityID,
+	).Scan(&eligibleAndMissing); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("restore heatmap data: check eligibility: %w", err)
+	}
+	if !eligibleAndMissing {
+		return false, nil
+	}
+
+	// Replace a partial set (only lines or only points) in full.
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_lines WHERE activity_id = $1`, activityID); err != nil {
+		return false, fmt.Errorf("restore heatmap data: clear lines: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM heatmap_points WHERE activity_id = $1`, activityID); err != nil {
+		return false, fmt.Errorf("restore heatmap data: clear points: %w", err)
+	}
+	if err := insertHeatmapRebuildTx(ctx, tx, activityID, intervalM); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("restore heatmap data: commit: %w", err)
+	}
+	return true, nil
+}
+
+// insertHeatmapRebuildTx decomposes the activity track once and inserts
+// heatmap_lines and heatmap_points inside tx. The caller removes old rows.
+func insertHeatmapRebuildTx(ctx context.Context, tx pgx.Tx, activityID string, intervalM int) error {
 	// Step 1: Shared track decomposition into temp table.
-	_, err = tx.Exec(ctx, `
+	_, err := tx.Exec(ctx, `
 		CREATE TEMP TABLE _heatmap_rebuild ON COMMIT DROP AS
 		WITH pts AS (
 			SELECT (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).path[1] AS idx,
@@ -159,7 +236,7 @@ func (db *DB) RebuildHeatmapData(ctx context.Context, activityID string) error {
 		return fmt.Errorf("rebuild heatmap data: insert points: %w", err)
 	}
 
-	return tx.Commit(ctx)
+	return nil
 }
 
 // BatchTrackIntersectsCircle checks which activities have tracks intersecting a circle.

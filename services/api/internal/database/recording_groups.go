@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 )
 
 // fieldRichnessExpr is the SQL CASE expression that counts non-nil data-rich
@@ -406,7 +408,7 @@ func (db *DB) SetRecordingGroupPrimaryTx(ctx context.Context, tx pgx.Tx, groupID
 		return fmt.Errorf("check group membership (tx): %w", err)
 	}
 	if !exists {
-		return fmt.Errorf("activity %s is not a member of group %s", activityID, groupID)
+		return fmt.Errorf("activity %s in group %s: %w", activityID, groupID, ErrNotGroupMember)
 	}
 
 	tag, err := tx.Exec(ctx,
@@ -453,68 +455,218 @@ func (db *DB) RemoveRecordingGroupMember(ctx context.Context, groupID, activityI
 	return tx.Commit(ctx)
 }
 
-// SetRecordingGroupPrimary sets the primary activity of a recording group.
-// Validates that activityID is an actual member of the group before updating.
-func (db *DB) SetRecordingGroupPrimary(ctx context.Context, groupID, activityID string) error {
-	// Validate membership first.
-	var exists bool
-	err := db.Pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM recording_group_members WHERE group_id = $1 AND activity_id = $2)`,
-		groupID, activityID,
-	).Scan(&exists)
-	if err != nil {
-		return fmt.Errorf("check group membership: %w", err)
-	}
-	if !exists {
-		return fmt.Errorf("activity %s is not a member of group %s", activityID, groupID)
-	}
-
-	tag, err := db.Pool.Exec(ctx,
-		`UPDATE recording_groups SET primary_activity_id = $2 WHERE id = $1`,
-		groupID, activityID,
-	)
-	if err != nil {
-		return fmt.Errorf("set recording group primary: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("set recording group primary: group %s not found", groupID)
-	}
-	return nil
-}
-
-// DissolveRecordingGroup dissolves a recording group by first clearing the
-// is_group_secondary flag on all members, then deleting the group.
-// Must be done in a transaction: CASCADE delete removes members before the
-// trigger can find their IDs to reset the flag.
-func (db *DB) DissolveRecordingGroup(ctx context.Context, groupID string) error {
+// SetRecordingGroupPrimary sets the primary activity of a recording group owned
+// by userID. Validates that activityID is an actual member of the group before
+// updating. The primary-sync trigger flips is_group_secondary for the old and
+// new primary, so the stored gear totals of their gear are recomputed in the
+// same transaction. Gear usage rules and the heatmap rows of the new primary
+// are refreshed after commit in the background; the demoted primary keeps its
+// rows (see #181).
+//
+// Returns ErrNotFound when the group does not exist or belongs to another user,
+// ErrNotGroupMember when activityID is not a member, and
+// ErrFusionOperationInProgress when another fusion operation of the user holds
+// the per-user fusion lock.
+func (db *DB) SetRecordingGroupPrimary(ctx context.Context, userID, groupID, activityID string) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
-	// Step 1: Clear is_group_secondary for all current members.
-	if _, err := tx.Exec(ctx,
-		`UPDATE activities SET is_group_secondary = FALSE
-		 WHERE id IN (SELECT activity_id FROM recording_group_members WHERE group_id = $1)`,
-		groupID,
-	); err != nil {
+	if err := lockRecordingGroupForUpdate(ctx, tx, userID, groupID); err != nil {
+		return err
+	}
+
+	before, err := recordingGroupSecondaryFlags(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+	if _, ok := before[activityID]; !ok {
+		return fmt.Errorf("activity %s in group %s: %w", activityID, groupID, ErrNotGroupMember)
+	}
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE recording_groups SET primary_activity_id = $2 WHERE id = $1 AND user_id = $3`,
+		groupID, activityID, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("set recording group primary: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+
+	after, err := recordingGroupSecondaryFlags(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+	changed, restored := diffRecordingGroupFlags(before, after)
+
+	targets, err := loadRecordingGroupRefreshTargets(ctx, tx, userID, changed, restored)
+	if err != nil {
+		return err
+	}
+	if err := db.refreshRecordingGroupGearOn(ctx, tx, targets); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit set recording group primary: %w", err)
+	}
+
+	db.scheduleRecordingGroupRefreshTail(targets)
+	return nil
+}
+
+// lockRecordingGroupForUpdate takes the per-user fusion advisory lock (the
+// same key AddGroupMember, FusionMerge and RevertFusion use), then locks the
+// group row and its member activities in id order so concurrent group
+// operations cannot deadlock. Returns ErrFusionOperationInProgress on lock
+// contention and ErrNotFound when the group does not belong to userID.
+func lockRecordingGroupForUpdate(ctx context.Context, tx pgx.Tx, userID, groupID string) error {
+	var acquired bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`,
+		dbutil.AdvisoryLockKey("fusion:"+userID),
+	).Scan(&acquired); err != nil {
+		return fmt.Errorf("fusion advisory lock: %w", err)
+	}
+	if !acquired {
+		return ErrFusionOperationInProgress
+	}
+
+	var lockedID string
+	if err := tx.QueryRow(ctx,
+		`SELECT id::text FROM recording_groups WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+		groupID, userID,
+	).Scan(&lockedID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("lock recording group: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		SELECT a.id
+		  FROM recording_group_members rgm
+		  JOIN activities a ON a.id = rgm.activity_id
+		 WHERE rgm.group_id = $1
+		   AND a.user_id = $2
+		 ORDER BY a.id
+		   FOR UPDATE OF a`, groupID, userID); err != nil {
+		return fmt.Errorf("lock recording group members: %w", err)
+	}
+	return nil
+}
+
+// recordingGroupSecondaryFlags returns is_group_secondary per member activity.
+func recordingGroupSecondaryFlags(ctx context.Context, q Querier, groupID string) (map[string]bool, error) {
+	rows, err := q.Query(ctx, `
+		SELECT a.id::text, a.is_group_secondary
+		  FROM recording_group_members rgm
+		  JOIN activities a ON a.id = rgm.activity_id
+		 WHERE rgm.group_id = $1`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("load recording group secondary flags: %w", err)
+	}
+	defer rows.Close()
+	flags := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		var secondary bool
+		if err := rows.Scan(&id, &secondary); err != nil {
+			return nil, fmt.Errorf("scan recording group secondary flag: %w", err)
+		}
+		flags[id] = secondary
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate recording group secondary flags: %w", err)
+	}
+	return flags, nil
+}
+
+// DissolveRecordingGroup dissolves a recording group owned by userID by first
+// clearing the is_group_secondary flag on all members, then deleting the group.
+// Must be done in a transaction: CASCADE delete removes members before the
+// trigger can find their IDs to reset the flag.
+//
+// Former secondaries count toward gear usage again, so the stored gear totals
+// of their gear are recomputed in the same transaction. Gear usage rules and
+// missing heatmap rows are refreshed after commit in the background.
+//
+// Returns ErrNotFound when the group does not exist or belongs to another user
+// and ErrFusionOperationInProgress when another fusion operation of the user
+// holds the per-user fusion lock.
+func (db *DB) DissolveRecordingGroup(ctx context.Context, userID, groupID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if err := lockRecordingGroupForUpdate(ctx, tx, userID, groupID); err != nil {
+		return err
+	}
+
+	// Step 1: Clear is_group_secondary for all current members and remember
+	// which of them were secondaries; only those change derived state. The
+	// member rows are already locked in id order.
+	rows, err := tx.Query(ctx,
+		`UPDATE activities a
+		    SET is_group_secondary = FALSE
+		   FROM recording_group_members rgm
+		  WHERE rgm.group_id = $1
+		    AND a.id = rgm.activity_id
+		    AND a.user_id = $2
+		    AND a.is_group_secondary
+		 RETURNING a.id::text`,
+		groupID, userID,
+	)
+	if err != nil {
 		return fmt.Errorf("clear group secondary flags: %w", err)
+	}
+	var formerSecondaryIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan former group secondary: %w", err)
+		}
+		formerSecondaryIDs = append(formerSecondaryIDs, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("clear group secondary flags: %w", err)
+	}
+
+	targets, err := loadRecordingGroupRefreshTargets(ctx, tx, userID, formerSecondaryIDs, formerSecondaryIDs)
+	if err != nil {
+		return err
 	}
 
 	// Step 2: Delete the group (CASCADE removes members, trigger won't find IDs anymore).
 	tag, err := tx.Exec(ctx,
-		`DELETE FROM recording_groups WHERE id = $1`,
-		groupID,
+		`DELETE FROM recording_groups WHERE id = $1 AND user_id = $2`,
+		groupID, userID,
 	)
 	if err != nil {
 		return fmt.Errorf("delete recording group: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("dissolve recording group: group %s not found", groupID)
+		return ErrNotFound
 	}
 
-	return tx.Commit(ctx)
+	// Step 3: Recompute stored gear totals with the cleared flags.
+	if err := db.refreshRecordingGroupGearOn(ctx, tx, targets); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit dissolve recording group: %w", err)
+	}
+
+	db.scheduleRecordingGroupRefreshTail(targets)
+	return nil
 }
 
 // GetRecordingGroupMembers returns the member details for a recording group.

@@ -18,6 +18,12 @@ var (
 	ErrBikeSetupNotFound      = errors.New("bike setup not found")
 	ErrReadOnly               = errors.New("read-only")
 	ErrVirtualHeatmapRequired = errors.New("virtual activities must be excluded from heatmap")
+	// ErrNotGroupMember reports that an activity is not a member of the
+	// recording group an operation refers to.
+	ErrNotGroupMember = errors.New("activity is not a member of the recording group")
+	// ErrFusionOperationInProgress reports that another fusion or recording
+	// group operation of the same user holds the per-user fusion lock.
+	ErrFusionOperationInProgress = errors.New("another fusion operation is in progress for this user")
 )
 
 // isUniqueViolation reports whether err is a Postgres unique-constraint violation (SQLSTATE 23505).
