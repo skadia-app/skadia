@@ -44,7 +44,7 @@ import { DiveDecoPanel } from '@/components/activity/DiveDecoPanel'
 import { GlucoseChartPanel } from '@/components/activity/GlucoseChartPanel'
 import { findClosestIdx } from '@/lib/utils'
 import { re3GradeAdjustedSpeed } from '@/lib/re3'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 echarts.use([
   LineChart,
@@ -113,7 +113,7 @@ interface ChartMeta {
 
 function currentLanguage(language: string): SupportedLanguage {
   const normalized = language.split('-')[0]
-  return isSupportedLanguage(normalized) ? normalized : 'de'
+  return isSupportedLanguage(normalized) ? normalized : FALLBACK_LANGUAGE
 }
 
 function getTabCharts(tab: string, sportType: string): ChartKey[] | null {

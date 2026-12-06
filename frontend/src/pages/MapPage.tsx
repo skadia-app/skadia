@@ -86,7 +86,7 @@ import { isInteractiveDescriptorKey } from '@/lib/descriptorFilter'
 import { SAC_COLORS, MTB_COLORS, HIGHLIGHT_COLORS, VF_COLORS, VF_UNKNOWN_COLOR } from '@/lib/scaleColors'
 import type { CoordRange } from '@/api/routes'
 import { useGlobalSportSettings } from '@/lib/globalSportSettings'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { fetchTrackPreviews, type TrackPreviewItem } from '@/api/heatmap'
 import {
@@ -308,7 +308,7 @@ export default function MapPage() {
   const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)
   const navigate = useNavigate()
   const location = useLocation()
-  const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : 'de')
+  const activeLocale = localeForLanguage(isSupportedLanguage(i18n.language) ? i18n.language : FALLBACK_LANGUAGE)
   const { theme: uiTheme, setTheme: setUiTheme } = useTheme()
   const themeBeforeDarkMap = useRef<'light' | 'dark'>('light')
   const [savedViewport] = useState<StoredViewport | null>(loadViewport)

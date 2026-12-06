@@ -48,9 +48,25 @@ describe('resolveInitialLanguage', () => {
     expect(resolveInitialLanguage()).toBe('it')
   })
 
-  it('falls back to German when neither is supported', () => {
+  it('falls back to English when neither is supported', () => {
     mockBrowserLanguages(['pt-BR'])
 
+    expect(resolveInitialLanguage()).toBe('en')
+  })
+
+  it('falls back to English when the browser reports no languages', () => {
+    mockBrowserLanguages([])
+
+    expect(resolveInitialLanguage()).toBe('en')
+  })
+
+  it('keeps a saved German preference over an unsupported or English browser language', () => {
+    window.localStorage.setItem(LANGUAGE_STORAGE_KEY, 'de')
+
+    mockBrowserLanguages(['pt-BR'])
+    expect(resolveInitialLanguage()).toBe('de')
+
+    mockBrowserLanguages(['en-US'])
     expect(resolveInitialLanguage()).toBe('de')
   })
 

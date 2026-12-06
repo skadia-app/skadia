@@ -25,6 +25,7 @@ import {
   type KomootScanResult,
   type KomootJob,
 } from '@/api/komoot'
+import { FALLBACK_LANGUAGE } from '@/i18n/languages'
 
 const ImportQueueTab = lazy(() => import('@/components/ImportQueueTab'))
 const DEFAULT_IMPORTS_PAGE_COPY = deLocale.importsPage
@@ -570,7 +571,7 @@ function ImportPhase({ jobId, job, importing, importError, log, logEndRef, progr
               {log.map((entry, i) => (
                 <div key={i} className="flex gap-3">
                   <span className="shrink-0 text-neutral-500 select-none">
-                    {formatTimestamp(entry.timestamp, i18n.resolvedLanguage ?? i18n.language ?? 'de')}
+                    {formatTimestamp(entry.timestamp, i18n.resolvedLanguage ?? i18n.language ?? FALLBACK_LANGUAGE)}
                   </span>
                   <span
                     className={
@@ -1721,7 +1722,10 @@ function KomootImportPanel() {
                     {log.map((entry, i) => (
                       <div key={i} className="flex gap-3">
                         <span className="shrink-0 text-neutral-500 select-none">
-                          {formatTimestamp(entry.timestamp, i18n.resolvedLanguage ?? i18n.language ?? 'de')}
+                          {formatTimestamp(
+                            entry.timestamp,
+                            i18n.resolvedLanguage ?? i18n.language ?? FALLBACK_LANGUAGE,
+                          )}
                         </span>
                         <span
                           className={

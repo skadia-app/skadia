@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import type { ActivitySet } from '@/api/types'
 import { fmtDuration } from '@/lib/format'
-import { isSupportedLanguage, localeForLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, localeForLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { formatWeight as formatUnitWeight, type UnitSystem } from '@/lib/units'
 
 const EXERCISE_LABEL_KEYS: Record<number, string> = {
@@ -84,7 +84,7 @@ interface Props {
 export function StrengthSetsTable({ sets }: Props) {
   const { t, i18n } = useTranslation()
   const languageCode = i18n.resolvedLanguage ?? i18n.language
-  const activeLanguage = isSupportedLanguage(languageCode) ? languageCode : 'de'
+  const activeLanguage = isSupportedLanguage(languageCode) ? languageCode : FALLBACK_LANGUAGE
   const locale = localeForLanguage(activeLanguage)
   if (sets.length === 0) return null
 

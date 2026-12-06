@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUpRight, GripHorizontal, MapPin, Maximize2, Play, X } f
 import type { TrackPreviewItem } from '@/api/heatmap'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
 import { SportIcon } from '@/components/SportIcon'
-import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
+import { isSupportedLanguage, type SupportedLanguage, FALLBACK_LANGUAGE } from '@/i18n/languages'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { fmtDateTime, fmtDuration } from '@/lib/format'
 import { formatSpeedValue } from '@/lib/sportFieldLabels'
@@ -43,7 +43,7 @@ export function TrackPreviewCard({
   const unitFormatters = useUnitFormatters()
 
   const baseLanguage = i18n.language?.split('-')[0] ?? ''
-  const language: SupportedLanguage = isSupportedLanguage(baseLanguage) ? baseLanguage : 'de'
+  const language: SupportedLanguage = isSupportedLanguage(baseLanguage) ? baseLanguage : FALLBACK_LANGUAGE
 
   const color = getSportColor(item.sport_type)
   const title = displayActivityTitle(item, t('activities.row.noTitle'))
