@@ -3,13 +3,17 @@ package fusion
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/muktihari/fit/decoder"
 	"github.com/muktihari/fit/encoder"
+	"github.com/muktihari/fit/profile/basetype"
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
+	"github.com/muktihari/fit/profile/untyped/fieldnum"
 	"github.com/muktihari/fit/proto"
 )
 
@@ -51,7 +55,10 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 
 	// Partition messages by type.
 	targetRecords, targetMeta := partitionMessages(targetFIT.Messages)
-	sourceRecords, _ := partitionMessages(sourceFIT.Messages)
+	sourceRecords, sourceMeta := partitionMessages(sourceFIT.Messages)
+
+	// Merge developer data definitions from both files with collision-free index remapping.
+	devMeta := mergeDeveloperMetadata(targetMeta, sourceMeta)
 
 	// Build timestamp-indexed maps for records.
 	targetByTime := indexRecordsByTimestamp(targetRecords)
@@ -68,23 +75,30 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 
 		switch {
 		case hasTarget && hasSource:
-			// Both have a record at this timestamp — merge fields.
+			// Both have a record at this timestamp — merge native and developer fields.
 			merged := mergeRecordFields(tRec, sRec, fieldMap, sourceID)
+			merged.DeveloperFields = mergeRecordDeveloperFields(tRec.DeveloperFields, sRec.DeveloperFields, devMeta)
 			mergedRecords = append(mergedRecords, merged)
 		case hasTarget:
-			mergedRecords = append(mergedRecords, tRec)
+			rec := tRec
+			rec.DeveloperFields = filterValidDevFields(tRec.DeveloperFields, devMeta.targetValid)
+			mergedRecords = append(mergedRecords, rec)
 		case hasSource:
-			mergedRecords = append(mergedRecords, sRec)
+			rec := sRec
+			rec.DeveloperFields = remapSourceDevFields(sRec.DeveloperFields, devMeta.sourceIndexMap, devMeta.sourceValid)
+			mergedRecords = append(mergedRecords, rec)
 		}
 	}
 
-	// Rebuild the FIT file: file_id + metadata + merged records + session + activity.
+	// Rebuild the FIT file: file_id + developer data definitions + metadata + merged records + session + activity.
 	var result []proto.Message
 
 	// Keep file_id from target (or build a new one).
 	fileID := findMessageByNum(targetMeta, typedef.MesgNumFileId)
 	if fileID != nil {
-		result = append(result, *fileID)
+		fid := *fileID
+		fid.DeveloperFields = filterValidDevFields(fid.DeveloperFields, devMeta.targetValid)
+		result = append(result, fid)
 	} else {
 		fid := mesgdef.NewFileId(nil)
 		fid.Type = typedef.FileActivity
@@ -95,13 +109,21 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 		result = append(result, fid.ToMesg(nil))
 	}
 
+	// Emit DeveloperDataId before FieldDescription so Protocol 2.0 validation succeeds
+	// for every subsequent message referencing developer fields.
+	result = append(result, devMeta.devDataIDs...)
+	result = append(result, devMeta.fieldDescriptions...)
+
 	// Keep non-record, non-structural metadata from target (device_info, user_profile, etc.).
 	for _, m := range targetMeta {
 		switch m.Num {
-		case typedef.MesgNumFileId, typedef.MesgNumSession, typedef.MesgNumActivity, typedef.MesgNumLap:
-			continue // Will be rebuilt or handled separately.
+		case typedef.MesgNumFileId, typedef.MesgNumSession, typedef.MesgNumActivity, typedef.MesgNumLap,
+			typedef.MesgNumDeveloperDataId, typedef.MesgNumFieldDescription:
+			continue // Rebuilt or emitted in canonical order above.
 		default:
-			result = append(result, m)
+			msg := m
+			msg.DeveloperFields = filterValidDevFields(m.DeveloperFields, devMeta.targetValid)
+			result = append(result, msg)
 		}
 	}
 
@@ -111,7 +133,9 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 	// Keep original lap messages from target.
 	for _, m := range targetMeta {
 		if m.Num == typedef.MesgNumLap {
-			result = append(result, m)
+			lap := m
+			lap.DeveloperFields = filterValidDevFields(m.DeveloperFields, devMeta.targetValid)
+			result = append(result, lap)
 		}
 	}
 
@@ -128,9 +152,13 @@ func MergeFITFiles(targetData, sourceData []byte, fieldMap map[string]string, so
 	act.Type = typedef.ActivityManual
 	result = append(result, act.ToMesg(nil))
 
-	// Encode.
+	// Encode using Protocol 2.0 whenever either input used V2 or any output message requires V2.
 	buf := new(bytes.Buffer)
-	enc := encoder.New(buf)
+	var encOpts []encoder.Option
+	if needsProtocolV2(targetFIT.FileHeader.ProtocolVersion, sourceFIT.FileHeader.ProtocolVersion, result) {
+		encOpts = append(encOpts, encoder.WithProtocolVersion(proto.V2))
+	}
+	enc := encoder.New(buf, encOpts...)
 	if err := enc.Encode(&proto.FIT{Messages: result}); err != nil {
 		return nil, fmt.Errorf("encode merged FIT: %w", err)
 	}
@@ -385,4 +413,283 @@ func buildMergedSession(records []proto.Message, allTimes []time.Time, targetMet
 	}
 
 	return sess.ToMesg(nil)
+}
+
+type devFieldKey struct {
+	devDataIndex byte
+	fieldNum     byte
+}
+
+type mergedDeveloperMetadata struct {
+	devDataIDs        []proto.Message
+	fieldDescriptions []proto.Message
+	targetValid       map[devFieldKey]bool
+	targetNames       map[devFieldKey]string
+	sourceIndexMap    map[byte]byte
+	sourceValid       map[devFieldKey]bool
+	sourceNames       map[devFieldKey]string
+}
+
+// mergeDeveloperMetadata combines DeveloperDataId and FieldDescription messages from
+// target and source FIT files, remapping source's DeveloperDataIndex values into unused
+// slots (0..254) to prevent index collisions. Synthesizes a minimal DeveloperDataId if
+// an input file declared a FieldDescription without a preceding DeveloperDataId.
+func mergeDeveloperMetadata(targetMeta, sourceMeta []proto.Message) mergedDeveloperMetadata {
+	out := mergedDeveloperMetadata{
+		targetValid:    make(map[devFieldKey]bool),
+		targetNames:    make(map[devFieldKey]string),
+		sourceIndexMap: make(map[byte]byte),
+		sourceValid:    make(map[devFieldKey]bool),
+		sourceNames:    make(map[devFieldKey]string),
+	}
+
+	var usedIdx [255]bool
+	var targetHasDevID [255]bool
+	targetFieldDescIdx := make(map[devFieldKey]int)
+
+	// 1. Keep target DeveloperDataId messages with their original indices.
+	for _, m := range targetMeta {
+		if m.Num != typedef.MesgNumDeveloperDataId {
+			continue
+		}
+		ddi := mesgdef.NewDeveloperDataId(&m)
+		if ddi.DeveloperDataIndex == basetype.Uint8Invalid {
+			continue
+		}
+		usedIdx[ddi.DeveloperDataIndex] = true
+		targetHasDevID[ddi.DeveloperDataIndex] = true
+		msg := m
+		msg.DeveloperFields = nil
+		out.devDataIDs = append(out.devDataIDs, msg)
+	}
+
+	// 2. Keep target FieldDescription messages (last definition wins on duplicate key,
+	// matching decoder semantics) and ensure a DeveloperDataId exists for each index.
+	for _, m := range targetMeta {
+		if m.Num != typedef.MesgNumFieldDescription {
+			continue
+		}
+		fd := mesgdef.NewFieldDescription(&m)
+		if fd.DeveloperDataIndex == basetype.Uint8Invalid || fd.FieldDefinitionNumber == basetype.Uint8Invalid {
+			continue
+		}
+		if !targetHasDevID[fd.DeveloperDataIndex] {
+			ddi := mesgdef.NewDeveloperDataId(nil)
+			ddi.DeveloperDataIndex = fd.DeveloperDataIndex
+			out.devDataIDs = append(out.devDataIDs, ddi.ToMesg(nil))
+			usedIdx[fd.DeveloperDataIndex] = true
+			targetHasDevID[fd.DeveloperDataIndex] = true
+		}
+		msg := m
+		msg.DeveloperFields = nil
+		key := devFieldKey{fd.DeveloperDataIndex, fd.FieldDefinitionNumber}
+		if pos, exists := targetFieldDescIdx[key]; exists {
+			out.fieldDescriptions[pos] = msg
+		} else {
+			targetFieldDescIdx[key] = len(out.fieldDescriptions)
+			out.fieldDescriptions = append(out.fieldDescriptions, msg)
+		}
+		out.targetValid[key] = true
+		if len(fd.FieldName) > 0 {
+			out.targetNames[key] = strings.Join(fd.FieldName, "")
+		}
+	}
+
+	// 3. Discover all valid DeveloperDataIndex values used by source (deterministic 0..254 order).
+	var sourceSeen [255]bool
+	for _, m := range sourceMeta {
+		switch m.Num {
+		case typedef.MesgNumDeveloperDataId:
+			ddi := mesgdef.NewDeveloperDataId(&m)
+			if ddi.DeveloperDataIndex != basetype.Uint8Invalid {
+				sourceSeen[ddi.DeveloperDataIndex] = true
+			}
+		case typedef.MesgNumFieldDescription:
+			fd := mesgdef.NewFieldDescription(&m)
+			if fd.DeveloperDataIndex != basetype.Uint8Invalid && fd.FieldDefinitionNumber != basetype.Uint8Invalid {
+				sourceSeen[fd.DeveloperDataIndex] = true
+			}
+		}
+	}
+
+	// Allocate unused indices (0..254) for every source developer data index.
+	nextFree := 0
+	for srcIdx := range 255 {
+		if !sourceSeen[srcIdx] {
+			continue
+		}
+		for nextFree < 255 && usedIdx[nextFree] {
+			nextFree++
+		}
+		if nextFree >= 255 {
+			break // All 255 developer data slots exhausted.
+		}
+		out.sourceIndexMap[byte(srcIdx)] = byte(nextFree)
+		usedIdx[nextFree] = true
+		nextFree++
+	}
+
+	var sourceHasDevID [255]bool
+	sourceFieldDescIdx := make(map[devFieldKey]int)
+
+	// 4. Emit remapped source DeveloperDataId messages.
+	for _, m := range sourceMeta {
+		if m.Num != typedef.MesgNumDeveloperDataId {
+			continue
+		}
+		ddi := mesgdef.NewDeveloperDataId(&m)
+		newIdx, ok := out.sourceIndexMap[ddi.DeveloperDataIndex]
+		if !ok {
+			continue
+		}
+		sourceHasDevID[newIdx] = true
+		out.devDataIDs = append(out.devDataIDs, rewriteDevDataIndex(m, fieldnum.DeveloperDataIdDeveloperDataIndex, newIdx))
+	}
+
+	// 5. Emit remapped source FieldDescription messages (last definition wins on duplicate key).
+	for _, m := range sourceMeta {
+		if m.Num != typedef.MesgNumFieldDescription {
+			continue
+		}
+		fd := mesgdef.NewFieldDescription(&m)
+		if fd.FieldDefinitionNumber == basetype.Uint8Invalid {
+			continue
+		}
+		newIdx, ok := out.sourceIndexMap[fd.DeveloperDataIndex]
+		if !ok {
+			continue
+		}
+		if !sourceHasDevID[newIdx] {
+			ddi := mesgdef.NewDeveloperDataId(nil)
+			ddi.DeveloperDataIndex = newIdx
+			out.devDataIDs = append(out.devDataIDs, ddi.ToMesg(nil))
+			sourceHasDevID[newIdx] = true
+		}
+		rewritten := rewriteDevDataIndex(m, fieldnum.FieldDescriptionDeveloperDataIndex, newIdx)
+		key := devFieldKey{newIdx, fd.FieldDefinitionNumber}
+		if pos, exists := sourceFieldDescIdx[key]; exists {
+			out.fieldDescriptions[pos] = rewritten
+		} else {
+			sourceFieldDescIdx[key] = len(out.fieldDescriptions)
+			out.fieldDescriptions = append(out.fieldDescriptions, rewritten)
+		}
+		out.sourceValid[key] = true
+		if len(fd.FieldName) > 0 {
+			out.sourceNames[key] = strings.Join(fd.FieldName, "")
+		}
+	}
+
+	return out
+}
+
+// rewriteDevDataIndex returns a shallow copy of m with a cloned Fields slice where
+// the specified developer_data_index field is rewritten to newIdx.
+func rewriteDevDataIndex(m proto.Message, idxFieldNum, newIdx byte) proto.Message {
+	cloned := m
+	cloned.Fields = slices.Clone(m.Fields)
+	cloned.DeveloperFields = nil
+	for i := range cloned.Fields {
+		if cloned.Fields[i].Num == idxFieldNum {
+			cloned.Fields[i].Value = proto.Uint8(newIdx)
+			break
+		}
+	}
+	return cloned
+}
+
+// filterValidDevFields returns a cloned slice containing only developer fields
+// backed by a known FieldDescription.
+func filterValidDevFields(fields []proto.DeveloperField, valid map[devFieldKey]bool) []proto.DeveloperField {
+	if len(fields) == 0 {
+		return nil
+	}
+	var out []proto.DeveloperField
+	for _, df := range fields {
+		if valid[devFieldKey{df.DeveloperDataIndex, df.Num}] {
+			out = append(out, df)
+		}
+	}
+	return out
+}
+
+// remapSourceDevFields returns a new slice with source DeveloperDataIndex values
+// rewritten according to idxMap, dropping entries without a matching FieldDescription.
+func remapSourceDevFields(fields []proto.DeveloperField, idxMap map[byte]byte, valid map[devFieldKey]bool) []proto.DeveloperField {
+	if len(fields) == 0 {
+		return nil
+	}
+	var out []proto.DeveloperField
+	for _, df := range fields {
+		newIdx, ok := idxMap[df.DeveloperDataIndex]
+		if !ok {
+			continue
+		}
+		if !valid[devFieldKey{newIdx, df.Num}] {
+			continue
+		}
+		df.DeveloperDataIndex = newIdx
+		out = append(out, df)
+	}
+	return out
+}
+
+// mergeRecordDeveloperFields merges developer fields from target and source records.
+// Target fields take priority on matching clear-text field names; source fills gaps.
+func mergeRecordDeveloperFields(targetFields, sourceFields []proto.DeveloperField, devMeta mergedDeveloperMetadata) []proto.DeveloperField {
+	merged := filterValidDevFields(targetFields, devMeta.targetValid)
+	if len(sourceFields) == 0 {
+		return merged
+	}
+
+	presentNames := make(map[string]bool, len(merged))
+	for _, df := range merged {
+		if name := devMeta.targetNames[devFieldKey{df.DeveloperDataIndex, df.Num}]; name != "" {
+			presentNames[name] = true
+		}
+	}
+
+	for _, df := range sourceFields {
+		if len(merged) >= 255 {
+			break
+		}
+		newIdx, ok := devMeta.sourceIndexMap[df.DeveloperDataIndex]
+		if !ok {
+			continue
+		}
+		key := devFieldKey{newIdx, df.Num}
+		if !devMeta.sourceValid[key] {
+			continue
+		}
+		if name := devMeta.sourceNames[key]; name != "" {
+			if presentNames[name] {
+				continue
+			}
+			presentNames[name] = true
+		}
+		df.DeveloperDataIndex = newIdx
+		merged = append(merged, df)
+	}
+
+	return merged
+}
+
+// needsProtocolV2 reports whether the merged FIT output requires Protocol Version 2.0.
+func needsProtocolV2(targetVer, sourceVer proto.Version, messages []proto.Message) bool {
+	if targetVer >= proto.V2 || sourceVer >= proto.V2 {
+		return true
+	}
+	for i := range messages {
+		m := &messages[i]
+		if len(m.DeveloperFields) > 0 ||
+			m.Num == typedef.MesgNumDeveloperDataId ||
+			m.Num == typedef.MesgNumFieldDescription {
+			return true
+		}
+		for j := range m.Fields {
+			if m.Fields[j].BaseType&basetype.BaseTypeNumMask > basetype.Byte&basetype.BaseTypeNumMask {
+				return true
+			}
+		}
+	}
+	return false
 }
