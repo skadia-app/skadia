@@ -2,11 +2,17 @@ package database
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
 // Country boundaries are osm_boundaries rows with admin_level = 2.
@@ -15,14 +21,16 @@ import (
 // osm_boundaries.country_code. Rows imported before that have no code, and a
 // table recreated from an import schema without the column (or without the
 // migration-managed source_region column) lacks the column entirely. Every
-// query below therefore probes the optional columns first and never
-// references a column that does not exist.
+// query below therefore uses the probed column set and never references a
+// column that does not exist.
 //
-// Rows without a stored code fall back to source_region when the region is a
-// single-country extract and the row is that region's largest country
-// boundary. Extracts also contain complete enclaves (the italy extract
-// carries San Marino and Vatican City), and those must not inherit the
-// region's code.
+// Rows without a stored code fall back to the code of their import region
+// (source_region) when the region maps to a main country and the row's
+// bounding box covers most of the region's catalog bounding box. Extracts
+// also contain complete smaller countries (the italy extract carries San
+// Marino and Vatican City, a france extract would carry Monaco); their boxes
+// cover a negligible part of the region, so they never inherit its code —
+// also not when the main country's relation is missing from the import.
 
 // countryQuerier is implemented by *pgxpool.Pool and pgx.Tx.
 type countryQuerier interface {
@@ -61,41 +69,154 @@ func probeOSMBoundaryColumns(ctx context.Context, q countryQuerier) (osmBoundary
 	return c, nil
 }
 
+// osmBoundaryColumnsTTL bounds how long a probed column set is reused. An OSM
+// import can recreate osm_boundaries at any time; queries that hit a missing
+// column or table additionally invalidate the cache and retry once.
+const osmBoundaryColumnsTTL = 60 * time.Second
+
+// osmBoundaryColumnsCache holds the last successful probe per DB.
+type osmBoundaryColumnsCache struct {
+	mu       sync.Mutex
+	cols     osmBoundaryColumns
+	probedAt time.Time
+}
+
+func (db *DB) osmBoundaryColumns(ctx context.Context) (osmBoundaryColumns, error) {
+	c := &db.osmBoundaryCols
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.probedAt.IsZero() && time.Since(c.probedAt) < osmBoundaryColumnsTTL {
+		return c.cols, nil
+	}
+	cols, err := probeOSMBoundaryColumns(ctx, db.Pool)
+	if err != nil {
+		// Leave the previous value untouched so the next caller re-probes.
+		return osmBoundaryColumns{}, err
+	}
+	c.cols, c.probedAt = cols, time.Now()
+	return cols, nil
+}
+
+func (db *DB) invalidateOSMBoundaryColumns() {
+	db.osmBoundaryCols.mu.Lock()
+	db.osmBoundaryCols.probedAt = time.Time{}
+	db.osmBoundaryCols.mu.Unlock()
+}
+
+// isSchemaDriftError reports an undefined column or table, i.e. a cached
+// column set that no longer matches osm_boundaries.
+func isSchemaDriftError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "42703" || pgErr.Code == "42P01")
+}
+
+// withOSMBoundaryColumns runs fn with the cached column set and retries once
+// with a fresh probe when the cached set turned out to be stale.
+func withOSMBoundaryColumns[T any](ctx context.Context, db *DB, fn func(osmBoundaryColumns) (T, error)) (T, error) {
+	cols, err := db.osmBoundaryColumns(ctx)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	out, err := fn(cols)
+	if err == nil || !isSchemaDriftError(err) {
+		return out, err
+	}
+	db.invalidateOSMBoundaryColumns()
+	if cols, err = db.osmBoundaryColumns(ctx); err != nil {
+		var zero T
+		return zero, err
+	}
+	return fn(cols)
+}
+
 // countryBoundaryCodeSelect returns the select list
-// `stored_code, source_region, region_primary` for a country boundary
-// aliased as b, using NULL/false for columns the table does not have.
-// region_primary is only evaluated for rows without a stored code; it scans
-// the region's country boundaries and costs nothing once codes are imported.
+// `stored_code, source_region, xmin, ymin, xmax, ymax` for a country boundary
+// aliased as b, using NULL for columns the table does not have. The box comes
+// from the geometry's stored bounding box and needs no geometry processing.
 func countryBoundaryCodeSelect(cols osmBoundaryColumns) string {
 	storedCode := "NULL::text"
 	if cols.countryCode {
 		storedCode = "b.country_code"
 	}
-	if !cols.sourceRegion {
-		return storedCode + ", NULL::text, false"
+	sourceRegion := "NULL::text"
+	if cols.sourceRegion {
+		sourceRegion = "b.source_region"
 	}
-	return storedCode + `, b.source_region,
-		CASE WHEN NULLIF(trim(` + storedCode + `), '') IS NULL THEN NOT EXISTS (
-			SELECT 1 FROM public.osm_boundaries o
-			WHERE o.admin_level = 2
-			  AND o.source_region = b.source_region
-			  AND ST_Area(Box2D(o.geom)::geometry) > ST_Area(Box2D(b.geom)::geometry)
-		) ELSE false END`
+	return storedCode + ", " + sourceRegion + `,
+		ST_XMin(Box2D(b.geom)), ST_YMin(Box2D(b.geom)),
+		ST_XMax(Box2D(b.geom)), ST_YMax(Box2D(b.geom))`
 }
 
-// countryCodeForBoundary resolves the ISO 3166-1 alpha-2 code of one country
-// boundary row: the stored code when valid, otherwise the source_region code
-// when the row is its region's primary country boundary.
-func countryCodeForBoundary(storedCode, sourceRegion *string, regionPrimary bool) string {
-	if storedCode != nil {
-		if code := normalizeCountryCode(*storedCode); code != "" {
+// countryBoundaryRow is one scanned country boundary.
+type countryBoundaryRow struct {
+	storedCode   *string
+	sourceRegion *string
+	box          bbox
+}
+
+type bbox struct{ minLon, minLat, maxLon, maxLat float64 }
+
+func (b bbox) area() float64 {
+	if b.maxLon <= b.minLon || b.maxLat <= b.minLat {
+		return 0
+	}
+	return (b.maxLon - b.minLon) * (b.maxLat - b.minLat)
+}
+
+func (b bbox) intersect(o bbox) bbox {
+	return bbox{
+		minLon: math.Max(b.minLon, o.minLon), minLat: math.Max(b.minLat, o.minLat),
+		maxLon: math.Min(b.maxLon, o.maxLon), maxLat: math.Min(b.maxLat, o.maxLat),
+	}
+}
+
+// regionMainCountryMinCoverage is the share of the region's catalog box a
+// country boundary's box must cover to count as the region's main country.
+// Observed main countries cover 0.96–1.0; contained smaller countries cover
+// well below 0.01.
+const regionMainCountryMinCoverage = 0.5
+
+// isRegionMainCountry reports whether a boundary box covers most of the
+// catalog box of its import region. Regions outside the catalog never
+// qualify.
+func isRegionMainCountry(region string, box bbox) bool {
+	reg, ok := osm.RegionByID(strings.ToLower(strings.TrimSpace(region)))
+	if !ok {
+		return false
+	}
+	regionBox := bbox{minLon: reg.MinLon, minLat: reg.MinLat, maxLon: reg.MaxLon, maxLat: reg.MaxLat}
+	regionArea := regionBox.area()
+	if regionArea == 0 {
+		return false
+	}
+	return box.intersect(regionBox).area()/regionArea >= regionMainCountryMinCoverage
+}
+
+// code resolves the ISO 3166-1 alpha-2 code of a country boundary row: the
+// stored code when valid, otherwise the region's code when the row is the
+// region's main country.
+func (r countryBoundaryRow) code() string {
+	if r.storedCode != nil {
+		if code := normalizeCountryCode(*r.storedCode); code != "" {
 			return code
 		}
 	}
-	if regionPrimary && sourceRegion != nil {
-		return countryCodeFromRegion(*sourceRegion)
+	if r.sourceRegion == nil {
+		return ""
 	}
-	return ""
+	iso := countryCodeFromRegion(*r.sourceRegion)
+	if iso == "" || !isRegionMainCountry(*r.sourceRegion, r.box) {
+		return ""
+	}
+	return iso
+}
+
+func scanCountryBoundaryRow(rows pgx.Rows, prefix ...any) (countryBoundaryRow, error) {
+	var r countryBoundaryRow
+	dest := append(prefix, &r.storedCode, &r.sourceRegion,
+		&r.box.minLon, &r.box.minLat, &r.box.maxLon, &r.box.maxLat)
+	return r, rows.Scan(dest...)
 }
 
 // CountryBoundary is the country containing a point, from local boundary data.
@@ -107,17 +228,20 @@ type CountryBoundary struct {
 
 // CountryAtPoint returns the country boundary containing the point. It returns
 // nil without error when osm_boundaries is absent or no country contains the
-// point. When several country rows match (the same country imported from two
-// regions), a row with a derivable code wins.
+// point.
 func (db *DB) CountryAtPoint(ctx context.Context, lat, lng float64) (*CountryBoundary, error) {
-	return countryAtPoint(ctx, db.Pool, lat, lng)
+	return withOSMBoundaryColumns(ctx, db, func(cols osmBoundaryColumns) (*CountryBoundary, error) {
+		return countryAtPoint(ctx, db.Pool, cols, lat, lng)
+	})
 }
 
-func countryAtPoint(ctx context.Context, q countryQuerier, lat, lng float64) (*CountryBoundary, error) {
-	cols, err := probeOSMBoundaryColumns(ctx, q)
-	if err != nil {
-		return nil, err
-	}
+// countryAtPoint picks one row when several country boundaries contain the
+// point: a row with a derivable code wins over one without, otherwise the
+// lowest osm_id. Several rows occur when the same country was imported from
+// two regions, or in disputed areas where two countries' boundaries overlap;
+// there the choice is deterministic but arbitrary — the boundary data offers
+// no basis to prefer one claim.
+func countryAtPoint(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, lat, lng float64) (*CountryBoundary, error) {
 	if !cols.table {
 		return nil, nil
 	}
@@ -136,18 +260,15 @@ func countryAtPoint(ctx context.Context, q countryQuerier, lat, lng float64) (*C
 
 	var best *CountryBoundary
 	for rows.Next() {
-		var (
-			name                     *string
-			storedCode, sourceRegion *string
-			regionPrimary            bool
-		)
-		if err := rows.Scan(&name, &storedCode, &sourceRegion, &regionPrimary); err != nil {
+		var name *string
+		row, err := scanCountryBoundaryRow(rows, &name)
+		if err != nil {
 			return nil, fmt.Errorf("scan country at point: %w", err)
 		}
 		if name == nil || strings.TrimSpace(*name) == "" {
 			continue
 		}
-		candidate := CountryBoundary{Name: *name, Code: countryCodeForBoundary(storedCode, sourceRegion, regionPrimary)}
+		candidate := CountryBoundary{Name: *name, Code: row.code()}
 		if best == nil || (best.Code == "" && candidate.Code != "") {
 			best = &candidate
 		}
@@ -161,11 +282,7 @@ func countryAtPoint(ctx context.Context, q countryQuerier, lat, lng float64) (*C
 // trackCountryCodes returns the country codes of all country boundaries the
 // activity's track intersects. Activities without a track, and imports
 // without osm_boundaries, yield an empty result.
-func trackCountryCodes(ctx context.Context, q countryQuerier, activityID string) ([]string, error) {
-	cols, err := probeOSMBoundaryColumns(ctx, q)
-	if err != nil {
-		return nil, err
-	}
+func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) ([]string, error) {
 	if !cols.table {
 		return nil, nil
 	}
@@ -186,14 +303,11 @@ func trackCountryCodes(ctx context.Context, q countryQuerier, activityID string)
 
 	var codes []string
 	for rows.Next() {
-		var (
-			storedCode, sourceRegion *string
-			regionPrimary            bool
-		)
-		if err := rows.Scan(&storedCode, &sourceRegion, &regionPrimary); err != nil {
+		row, err := scanCountryBoundaryRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan track country codes: %w", err)
 		}
-		if code := countryCodeForBoundary(storedCode, sourceRegion, regionPrimary); code != "" {
+		if code := row.code(); code != "" {
 			codes = append(codes, code)
 		}
 	}
