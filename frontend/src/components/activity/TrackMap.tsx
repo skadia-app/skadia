@@ -6,6 +6,7 @@ import { useRef, useState, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
+import { fetchActivityTrack } from '@/api/activities'
 import { apiDownload } from '@/api/client'
 import type { StreamPoint, GeoTag, ActivityStop } from '@/api/types'
 import type { CoordRange } from '@/api/routes'
@@ -52,6 +53,8 @@ interface TrackMapProps {
   subType?: string | null
   fitSportId?: number
   hasGps: boolean
+  /** True only when activity_tracks.track_full stores sub-second high-rate GPS vertices. */
+  hasHighRateTrack?: boolean
   zoomRange: ZoomRange | null
   onMaximize: () => void
   geoTags?: GeoTag[]
@@ -128,6 +131,7 @@ export default function TrackMap({
   subType,
   fitSportId,
   hasGps,
+  hasHighRateTrack = false,
   zoomRange,
   onMaximize,
   geoTags,
@@ -246,12 +250,24 @@ export default function TrackMap({
   const appliedStyleKeyRef = useRef<string | null>(null)
   const appliedPinStyleKeyRef = useRef<string | null>(null)
 
+  // Fetch high-rate track geometry ONLY when the backend explicitly flagged
+  // activity_tracks.is_high_rate = true (zero extra requests for standard 1 Hz
+  // activities, and never resurrects deleted GPS outliers from stale tracks).
+  const shouldFetchHighRateTrack = Boolean(activityId && hasGps && !streamsLoading && hasTrack && hasHighRateTrack)
+  const { data: highRateTrack } = useQuery({
+    queryKey: ['activity-track', activityId],
+    queryFn: () => fetchActivityTrack(activityId!),
+    enabled: shouldFetchHighRateTrack,
+    staleTime: 1000 * 60 * 5,
+  })
+
   const metricColoring = useMetricColoring({
     streams,
     activity: { sport_type: sportType, sub_type: subType ?? null, fit_sport_id: fitSportId },
     hasGps,
     zoomRange,
     map: mapInstance,
+    highRateCoordinates: shouldFetchHighRateTrack ? (highRateTrack?.coordinates ?? null) : null,
     styleVersion,
   })
 

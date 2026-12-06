@@ -124,6 +124,8 @@ export interface Activity {
   enrichment_status: string
   needs_classification: boolean
   has_gps: boolean
+  track_point_count?: number
+  has_high_rate_track?: boolean
   title_auto?: string | null
   title_is_manual?: boolean
   start_city?: string | null

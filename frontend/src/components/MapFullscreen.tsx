@@ -10,6 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import { useQuery } from '@tanstack/react-query'
 import { listActivityPhotos, type ActivityPhoto } from '@/api/activityPhotos'
+import { fetchActivityTrack } from '@/api/activities'
 import { apiDownload } from '@/api/client'
 import * as echarts from 'echarts/core'
 import { useECharts } from '@/hooks/useECharts'
@@ -96,6 +97,7 @@ interface Props {
   subType?: string | null
   fitSportId?: number
   hasGps: boolean
+  hasHighRateTrack?: boolean
   onClose: () => void
   activityId?: string
   /** Geo tags for summit/pass markers — same source as TrackMap. */
@@ -256,6 +258,7 @@ export default function MapFullscreen({
   subType,
   fitSportId,
   hasGps,
+  hasHighRateTrack = false,
   onClose,
   activityId,
   geoTags,
@@ -382,12 +385,22 @@ export default function MapFullscreen({
     [streams],
   )
 
+  // Reuse cached high-rate track geometry only when explicitly flagged as high-rate.
+  const shouldFetchHighRateTrack = Boolean(activityId && hasGps && coordinates.length >= 2 && hasHighRateTrack)
+  const { data: highRateTrack } = useQuery({
+    queryKey: ['activity-track', activityId],
+    queryFn: () => fetchActivityTrack(activityId!),
+    enabled: shouldFetchHighRateTrack,
+    staleTime: 1000 * 60 * 5,
+  })
+
   const metricColoring = useMetricColoring({
     streams,
     activity: { sport_type: sportType, sub_type: subType ?? null, fit_sport_id: fitSportId },
     hasGps,
     zoomRange,
     map: mapInstance,
+    highRateCoordinates: shouldFetchHighRateTrack ? (highRateTrack?.coordinates ?? null) : null,
     styleVersion,
   })
 
