@@ -146,6 +146,10 @@ func TestIsDenied(t *testing.T) {
 		want   bool
 	}{
 		{"users", "password_hash", true},
+		{"users", "system_artifacts_version", true},
+		{"users", "fusion_invalidation_seq", true},
+		{"users", "fusion_computed_seq", true},
+		{"users", "fusion_invalidated_at", true},
 		{"users", "totp_secret", false},    // not in schema yet, not in deny-list
 		{"users", "recovery_codes", false}, // not in schema yet, not in deny-list
 		{"users", "username", false},

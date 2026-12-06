@@ -328,7 +328,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 			full = fitActivity
 		}
 		httputil.WriteJSON(w, http.StatusCreated, model.UploadResponse{Activity: full, Warnings: warnings})
-		h.MaybeTriggerFusionQueueCompute(r.Context(), userID)
 		return
 	}
 
@@ -482,7 +481,6 @@ func (h *Handler) processUploadBytes(w http.ResponseWriter, r *http.Request, use
 		Warnings: warnings,
 	}
 	httputil.WriteJSON(w, http.StatusCreated, resp)
-	h.MaybeTriggerFusionQueueCompute(r.Context(), userID)
 }
 
 // postInsertActivity runs all post-insert steps by delegating to the shared

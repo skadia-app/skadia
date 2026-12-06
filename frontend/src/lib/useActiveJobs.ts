@@ -92,6 +92,9 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
 
   if (job.job_type === 'fusion_queue_compute') {
     queryClient.invalidateQueries({ queryKey: ['fusion-queue'] })
+    queryClient.invalidateQueries({ queryKey: ['recording-groups'] })
+    queryClient.invalidateQueries({ queryKey: ['recording-groups-badge'] })
+    queryClient.invalidateQueries({ queryKey: ['notifications'] })
     return
   }
 
@@ -113,6 +116,7 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
 export function useActiveJobs() {
   const queryClient = useQueryClient()
   const prevJobsRef = useRef<ActiveJob[]>([])
+  const initializedRef = useRef(false)
 
   const { data } = useQuery({
     queryKey: ['active-jobs'],
@@ -134,18 +138,28 @@ export function useActiveJobs() {
     for (const job of current) {
       const prevJob = prev.find(j => j.id === job.id)
       const wasRunning = prevJob?.status === 'running'
+      const newlyCompletedSilentRefresh =
+        initializedRef.current && !prevJob && job.job_type === 'fusion_queue_compute' && job.status === 'completed'
+
       if (wasRunning && (job.status === 'completed' || job.status === 'failed')) {
-        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        const suppressDesktopNotification = job.job_type === 'fusion_queue_compute' && job.status === 'completed'
+        if (
+          !suppressDesktopNotification &&
+          document.hidden &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
           const title = getJobNotificationTitle(job)
           new Notification(title, { icon: '/favicon.ico' })
         }
       }
-      if (wasRunning && job.status === 'completed') {
+      if ((wasRunning && job.status === 'completed') || newlyCompletedSilentRefresh) {
         invalidateQueriesForCompletedJob(queryClient, job)
       }
     }
 
     prevJobsRef.current = current
+    initializedRef.current = true
   }, [data, queryClient])
 
   const jobs = data?.jobs ?? []

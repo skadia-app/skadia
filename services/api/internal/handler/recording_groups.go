@@ -58,16 +58,14 @@ func (h *Handler) GetRecordingGroups(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Trigger clique integration if fusion cache is stale.
-	// This ensures recording_groups is populated even when the client never
-	// called the old /fusion-queue endpoint.
-	// Pass the already-known invalidation sequence to avoid a second DB call inside
-	// MaybeTriggerFusionQueueCompute.
-	stale, invalidationSeq, err := h.DB.IsFusionCacheStale(r.Context(), userID)
+	// Trigger clique integration if the fusion cache is stale and the trailing
+	// debounce window has elapsed. This ensures recording_groups is populated
+	// without firing prematurely in the middle of an active upload batch.
+	state, err := h.DB.GetFusionCacheState(r.Context(), userID)
 	if err != nil {
 		slog.Warn("get recording groups: cache staleness check failed", "error", err)
-	} else if stale {
-		h.triggerFusionQueueCompute(r.Context(), userID, invalidationSeq)
+	} else if state.Stale {
+		h.triggerFusionQueueCompute(r.Context(), userID, state, false)
 	}
 
 	groups, err := h.DB.GetRecordingGroupsForUser(r.Context(), userID, limit, offset)

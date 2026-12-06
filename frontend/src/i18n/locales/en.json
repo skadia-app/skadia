@@ -1343,6 +1343,13 @@
         "title": "Automation rule: {{ruleName}}",
         "body": "{{message}}"
       }
+    },
+    "fusion": {
+      "candidatesFound": {
+        "title_one": "{{count}} possible fusion candidate found",
+        "title_other": "{{count}} possible fusion candidates found",
+        "body": "Review your activities for duplicate multi-device recordings."
+      }
     }
   },
   "admin": {

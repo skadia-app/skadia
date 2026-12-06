@@ -95,6 +95,11 @@ func (m *Manager) Go(id string, fn func(ctx context.Context)) {
 	}()
 }
 
+// IsClosed reports whether Shutdown has been called on the Manager.
+func (m *Manager) IsClosed() bool {
+	return m.closed.Load()
+}
+
 // Cancel cancels the goroutine registered under id, if any.
 func (m *Manager) Cancel(id string) {
 	if val, ok := m.cancels.Load(id); ok {
@@ -199,6 +204,11 @@ func Cancel(id string) {
 // timeout for them to finish.
 func Shutdown(timeout time.Duration) bool {
 	return defaultManager.Shutdown(timeout)
+}
+
+// IsClosed reports whether Shutdown has been called on the default Manager.
+func IsClosed() bool {
+	return defaultManager.IsClosed()
 }
 
 // Reset cancels all goroutines in the default Manager, waits for them to

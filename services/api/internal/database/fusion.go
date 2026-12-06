@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -263,13 +264,15 @@ type FusionCandidateInsert struct {
 	TimeDiffSec    float64
 }
 
-// GetAllFusionCandidatePairs gibt alle Paar-Daten aus fusion_candidates für einen User zurück,
-// sortiert nach overlap_percent DESC. Wird für die Clique-Berechnung verwendet.
+// GetAllFusionCandidatePairs returns all non-dismissed pair rows from
+// fusion_candidates for a user, ordered by overlap_percent DESC. Used for
+// automatic clique integration into recording groups.
 func (db *DB) GetAllFusionCandidatePairs(ctx context.Context, userID string) ([]model.PairData, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec
 		FROM fusion_candidates
 		WHERE user_id = $1
+		  AND dismissed_at IS NULL
 		ORDER BY overlap_percent DESC`,
 		userID,
 	)
@@ -326,23 +329,35 @@ func (db *DB) GetMultisportChildIDs(ctx context.Context, activityIDs []string) (
 	return children, rows.Err()
 }
 
-// IsFusionCacheStale prüft ob der Fusion-Cache eines Users veraltet ist.
-// Gibt stale=true zurück wenn fusion_invalidation_seq > fusion_computed_seq.
-// invalidationSeq wird zurückgegeben damit der Background-Job den Wert snapshotten kann.
-// Wenn der User nicht gefunden wird, wird stale=true, invalidationSeq=0, err=nil zurückgegeben.
-func (db *DB) IsFusionCacheStale(ctx context.Context, userID string) (stale bool, invalidationSeq int64, err error) {
-	var invalidation, computed int64
-	err = db.Pool.QueryRow(ctx,
-		`SELECT fusion_invalidation_seq, fusion_computed_seq FROM users WHERE id = $1`,
+// FusionCacheState captures the per-user fusion cache sequence counters and
+// DB-side invalidation timestamp so callers can debounce safely without clock skew.
+type FusionCacheState struct {
+	Stale           bool
+	InvalidationSeq int64
+	ComputedSeq     int64
+	InvalidatedAt   *time.Time
+	DBNow           time.Time
+}
+
+// GetFusionCacheState returns the current fusion cache staleness and DB wall-clock
+// timestamps for a user. When the user does not exist, Stale is false because a
+// nonexistent account cannot own activities or background jobs.
+func (db *DB) GetFusionCacheState(ctx context.Context, userID string) (FusionCacheState, error) {
+	var state FusionCacheState
+	err := db.Pool.QueryRow(ctx,
+		`SELECT fusion_invalidation_seq, fusion_computed_seq, fusion_invalidated_at, clock_timestamp()
+		 FROM users
+		 WHERE id = $1`,
 		userID,
-	).Scan(&invalidation, &computed)
+	).Scan(&state.InvalidationSeq, &state.ComputedSeq, &state.InvalidatedAt, &state.DBNow)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return true, 0, nil
+			return FusionCacheState{Stale: false}, nil
 		}
-		return false, 0, fmt.Errorf("check fusion cache staleness: %w", err)
+		return FusionCacheState{}, fmt.Errorf("check fusion cache staleness: %w", err)
 	}
-	return invalidation > computed, invalidation, nil
+	state.Stale = state.InvalidationSeq > state.ComputedSeq
+	return state, nil
 }
 
 // GetCachedFusionCandidates liest die gecachten Fusion-Kandidaten eines Users
@@ -408,61 +423,477 @@ func (db *DB) GetCachedFusionCandidates(ctx context.Context, userID string, limi
 	return result, nil
 }
 
-// ReplaceFusionCandidates ersetzt alle gecachten Fusion-Kandidaten eines Users
-// in einer einzelnen Transaktion: löscht alte Einträge, fügt neue ein und
-// aktualisiert fusion_computed_seq auf den übergebenen computedSeq-Wert.
-// Wenn candidates leer ist, werden nur alte Einträge gelöscht und computed_seq gesetzt.
+// canonicalFusionCandidate normalizes a candidate pair so ActivityIDA < ActivityIDB
+// (matching the primary key and DismissFusionCandidate ordering), swapping field
+// richness values when the endpoints are swapped.
+func canonicalFusionCandidate(c FusionCandidateInsert) FusionCandidateInsert {
+	if c.ActivityIDA > c.ActivityIDB {
+		c.ActivityIDA, c.ActivityIDB = c.ActivityIDB, c.ActivityIDA
+		c.FieldRichnessA, c.FieldRichnessB = c.FieldRichnessB, c.FieldRichnessA
+	}
+	return c
+}
+
+// ReplaceFusionCandidates replaces all cached fusion candidates for a user in a
+// single transaction, preserving existing dismissed_at timestamps and monotonically
+// advancing fusion_computed_seq via GREATEST.
 func (db *DB) ReplaceFusionCandidates(ctx context.Context, userID string, candidates []FusionCandidateInsert, computedSeq int64) error {
+	_, err := db.ReplaceFusionCandidatesReturningNewCount(ctx, userID, candidates, computedSeq)
+	return err
+}
+
+// SyncEmptyFusionCandidatesIfUnchanged atomically clears non-dismissed fusion
+// candidates and advances fusion_computed_seq when a user has fewer than two
+// eligible GPS activities, no running fusion_queue_compute job, and no newer
+// invalidation has occurred since expectedInvalidationSeq.
+// Locks users FOR NO KEY UPDATE first and prunes unlocked rows via FOR UPDATE
+// SKIP LOCKED to avoid deadlocking with concurrent DELETE FROM activities.
+// Returns true if the fast-path sync was applied, or false if skipped because
+// state changed concurrently or locked rows prevented a full sync.
+func (db *DB) SyncEmptyFusionCandidatesIfUnchanged(ctx context.Context, userID string, expectedInvalidationSeq int64) (bool, error) {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
 	if _, err := tx.Exec(ctx,
-		`DELETE FROM fusion_candidates WHERE user_id = $1`,
+		`SELECT pg_advisory_xact_lock(hashtextextended('fusion_candidates:' || $1, 0))`,
 		userID,
 	); err != nil {
-		return fmt.Errorf("delete old fusion candidates: %w", err)
+		return false, fmt.Errorf("acquire fusion_candidates advisory lock: %w", err)
 	}
 
-	if len(candidates) > 0 {
+	var currentInvalidationSeq, currentComputedSeq int64
+	if err := tx.QueryRow(ctx,
+		`SELECT fusion_invalidation_seq, fusion_computed_seq
+		 FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+		userID,
+	).Scan(&currentInvalidationSeq, &currentComputedSeq); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("load user fusion sequence: %w", err)
+	}
+	if currentInvalidationSeq != expectedInvalidationSeq || currentComputedSeq >= expectedInvalidationSeq {
+		return false, nil
+	}
+
+	var running bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM background_jobs
+			WHERE user_id = $1 AND job_type = 'fusion_queue_compute' AND status = 'running'
+		)`,
+		userID,
+	).Scan(&running); err != nil {
+		return false, fmt.Errorf("check running fusion job: %w", err)
+	}
+	if running {
+		return false, nil
+	}
+
+	var eligibleCount int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM (
+			SELECT 1
+			FROM activities a
+			WHERE a.user_id = $1
+			  AND a.has_gps = TRUE
+			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.source_id = a.id)
+			  AND NOT EXISTS (SELECT 1 FROM activity_fusion_memberships m WHERE m.merged_id = a.id)
+			LIMIT 2
+		) s`,
+		userID,
+	).Scan(&eligibleCount); err != nil {
+		return false, fmt.Errorf("count eligible fusion activities: %w", err)
+	}
+	if eligibleCount >= 2 {
+		return false, nil
+	}
+
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM fusion_candidates fc
+		 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
+			SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
+			FROM fusion_candidates fc2
+			WHERE fc2.user_id = $1 AND fc2.dismissed_at IS NULL
+			FOR UPDATE SKIP LOCKED
+		 )`,
+		userID,
+	); err != nil {
+		return false, fmt.Errorf("clear stale fusion candidates: %w", err)
+	}
+
+	var remainingNonDismissed bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM fusion_candidates
+			WHERE user_id = $1 AND dismissed_at IS NULL
+		)`,
+		userID,
+	).Scan(&remainingNonDismissed); err != nil {
+		return false, fmt.Errorf("check remaining fusion candidates: %w", err)
+	}
+	if remainingNonDismissed {
+		if err := tx.Commit(ctx); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE users SET fusion_computed_seq = GREATEST(fusion_computed_seq, $2) WHERE id = $1`,
+		userID, expectedInvalidationSeq,
+	); err != nil {
+		return false, fmt.Errorf("update fusion_computed_seq: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ReplaceFusionCandidatesReturningNewCount replaces all non-dismissed cached
+// fusion candidates for a user in a single transaction using in-place upserts so
+// existing and concurrent dismissed_at updates survive under READ COMMITTED.
+//
+// Concurrency protocol against concurrent DELETE FROM activities (which locks
+// activities -> fusion_candidates via ON DELETE CASCADE -> users via trigger):
+//  1. Serialize fusion-cache writers per user via pg_advisory_xact_lock and
+//     acquire users FOR NO KEY UPDATE first (aborting as a no-op when
+//     computedSeq < current fusion_computed_seq).
+//  2. Lock referenced activities with FOR KEY SHARE SKIP LOCKED so this
+//     transaction never blocks waiting on a concurrent DELETE holding FOR UPDATE
+//     on an activity while that DELETE waits for users.
+//  3. Prune stale non-dismissed rows strictly via FOR UPDATE SKIP LOCKED so
+//     this transaction never blocks on rows already locked by a concurrent
+//     cascade delete or dismissal.
+//  4. If any referenced activity or stale row was skipped because it was locked
+//     (and still exists in the table), do NOT advance fusion_computed_seq so a
+//     later retry or catch-up pass reconciles the state even if the concurrent
+//     transaction rolls back.
+func (db *DB) ReplaceFusionCandidatesReturningNewCount(ctx context.Context, userID string, candidates []FusionCandidateInsert, computedSeq int64) (int, error) {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('fusion_candidates:' || $1, 0))`,
+		userID,
+	); err != nil {
+		return 0, fmt.Errorf("acquire fusion_candidates advisory lock: %w", err)
+	}
+
+	var currentComputedSeq int64
+	if err := tx.QueryRow(ctx,
+		`SELECT fusion_computed_seq FROM users WHERE id = $1 FOR NO KEY UPDATE`,
+		userID,
+	).Scan(&currentComputedSeq); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("load user fusion_computed_seq: %w", err)
+	}
+	if computedSeq < currentComputedSeq {
+		return 0, nil
+	}
+
+	type pairKey struct {
+		a string
+		b string
+	}
+
+	// Normalize and deduplicate incoming candidates to canonical (A < B) order.
+	normalized := make([]FusionCandidateInsert, 0, len(candidates))
+	seenIncoming := make(map[pairKey]bool, len(candidates))
+	activityIDSet := make(map[string]bool, len(candidates)*2)
+	for _, raw := range candidates {
+		if raw.ActivityIDA == "" || raw.ActivityIDB == "" || raw.ActivityIDA == raw.ActivityIDB {
+			continue
+		}
+		c := canonicalFusionCandidate(raw)
+		key := pairKey{a: c.ActivityIDA, b: c.ActivityIDB}
+		if seenIncoming[key] {
+			continue
+		}
+		seenIncoming[key] = true
+		normalized = append(normalized, c)
+		activityIDSet[c.ActivityIDA] = true
+		activityIDSet[c.ActivityIDB] = true
+	}
+
+	// Lock surviving referenced activities without blocking on concurrent deletes
+	// (FOR KEY SHARE SKIP LOCKED). If a skipped activity still exists, keep
+	// advanceSeq=false so fusion_computed_seq is not advanced over a skipped pair.
+	advanceSeq := true
+	surviving := make([]FusionCandidateInsert, 0, len(normalized))
+	survivingActIDs := make([]string, 0, len(activityIDSet))
+	if len(activityIDSet) > 0 {
+		actIDs := make([]string, 0, len(activityIDSet))
+		for id := range activityIDSet {
+			actIDs = append(actIDs, id)
+		}
+		slices.Sort(actIDs)
+
+		alive := make(map[string]bool, len(actIDs))
+		aRows, err := tx.Query(ctx,
+			`SELECT id FROM activities
+			 WHERE user_id = $1 AND id = ANY($2)
+			 ORDER BY id ASC
+			 FOR KEY SHARE SKIP LOCKED`,
+			userID, actIDs,
+		)
+		if err != nil {
+			return 0, fmt.Errorf("lock candidate activities: %w", err)
+		}
+		for aRows.Next() {
+			var id string
+			if err := aRows.Scan(&id); err != nil {
+				aRows.Close()
+				return 0, fmt.Errorf("scan candidate activity id: %w", err)
+			}
+			alive[id] = true
+		}
+		if err := aRows.Err(); err != nil {
+			aRows.Close()
+			return 0, fmt.Errorf("iterate candidate activity ids: %w", err)
+		}
+		aRows.Close()
+
+		if len(alive) < len(actIDs) {
+			missingIDs := make([]string, 0, len(actIDs)-len(alive))
+			for _, id := range actIDs {
+				if !alive[id] {
+					missingIDs = append(missingIDs, id)
+				}
+			}
+			var lockedButPresent bool
+			if err := tx.QueryRow(ctx,
+				`SELECT EXISTS(
+					SELECT 1 FROM activities WHERE user_id = $1 AND id = ANY($2)
+				)`,
+				userID, missingIDs,
+			).Scan(&lockedButPresent); err != nil {
+				return 0, fmt.Errorf("check skipped candidate activities: %w", err)
+			}
+			if lockedButPresent {
+				advanceSeq = false
+			}
+		}
+
+		seenSurvivingAct := make(map[string]bool, len(alive))
+		for _, c := range normalized {
+			if alive[c.ActivityIDA] && alive[c.ActivityIDB] {
+				surviving = append(surviving, c)
+				if !seenSurvivingAct[c.ActivityIDA] {
+					seenSurvivingAct[c.ActivityIDA] = true
+					survivingActIDs = append(survivingActIDs, c.ActivityIDA)
+				}
+				if !seenSurvivingAct[c.ActivityIDB] {
+					seenSurvivingAct[c.ActivityIDB] = true
+					survivingActIDs = append(survivingActIDs, c.ActivityIDB)
+				}
+			}
+		}
+	}
+
+	existingKeys := make(map[pairKey]bool)
+	rows, err := tx.Query(ctx,
+		`SELECT activity_id_a, activity_id_b
+		 FROM fusion_candidates
+		 WHERE user_id = $1`,
+		userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("load existing fusion candidates: %w", err)
+	}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan existing fusion candidate: %w", err)
+		}
+		if a > b {
+			a, b = b, a
+		}
+		existingKeys[pairKey{a: a, b: b}] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("iterate existing fusion candidates: %w", err)
+	}
+	rows.Close()
+
+	// Look up current recording-group memberships for surviving candidate activities
+	// so pairs already belonging to the same recording group are not counted as new.
+	groupByActivity := make(map[string]string, len(survivingActIDs))
+	if len(survivingActIDs) > 0 {
+		gRows, err := tx.Query(ctx,
+			`SELECT activity_id, group_id
+			 FROM recording_group_members
+			 WHERE activity_id = ANY($1)`,
+			survivingActIDs,
+		)
+		if err != nil {
+			return 0, fmt.Errorf("load recording group memberships: %w", err)
+		}
+		for gRows.Next() {
+			var actID, groupID string
+			if err := gRows.Scan(&actID, &groupID); err != nil {
+				gRows.Close()
+				return 0, fmt.Errorf("scan recording group membership: %w", err)
+			}
+			groupByActivity[actID] = groupID
+		}
+		if err := gRows.Err(); err != nil {
+			gRows.Close()
+			return 0, fmt.Errorf("iterate recording group memberships: %w", err)
+		}
+		gRows.Close()
+	}
+
+	// Upsert surviving candidates in place so dismissed_at is never cleared and
+	// concurrent DismissFusionCandidate updates are not lost to PG EvalPlanQual.
+	newCandidatesCount := 0
+	if len(surviving) > 0 {
 		batch := &pgx.Batch{}
-		for _, c := range candidates {
+		keepA := make([]string, len(surviving))
+		keepB := make([]string, len(surviving))
+		for i, c := range surviving {
+			keepA[i] = c.ActivityIDA
+			keepB[i] = c.ActivityIDB
+			key := pairKey{a: c.ActivityIDA, b: c.ActivityIDB}
+			if !existingKeys[key] {
+				ga := groupByActivity[c.ActivityIDA]
+				gb := groupByActivity[c.ActivityIDB]
+				if ga == "" || ga != gb {
+					newCandidatesCount++
+				}
+			}
 			batch.Queue(
 				`INSERT INTO fusion_candidates
-					(user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+					(user_id, activity_id_a, activity_id_b, overlap_percent, field_richness_a, field_richness_b, time_diff_sec, computed_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+				ON CONFLICT (user_id, activity_id_a, activity_id_b) DO UPDATE
+				SET overlap_percent  = EXCLUDED.overlap_percent,
+				    field_richness_a = EXCLUDED.field_richness_a,
+				    field_richness_b = EXCLUDED.field_richness_b,
+				    time_diff_sec    = EXCLUDED.time_diff_sec,
+				    computed_at      = NOW()`,
 				userID, c.ActivityIDA, c.ActivityIDB, c.OverlapPercent, c.FieldRichnessA, c.FieldRichnessB, c.TimeDiffSec,
 			)
 		}
 		br := tx.SendBatch(ctx, batch)
-		for i := range candidates {
+		for i := range surviving {
 			if _, err := br.Exec(); err != nil {
 				br.Close() //nolint:errcheck
-				return fmt.Errorf("insert fusion candidate %d: %w", i, err)
+				return 0, fmt.Errorf("upsert fusion candidate %d: %w", i, err)
 			}
 		}
 		if err := br.Close(); err != nil {
-			return fmt.Errorf("close batch: %w", err)
+			return 0, fmt.Errorf("close batch: %w", err)
+		}
+
+		// Delete stale non-dismissed rows using FOR UPDATE SKIP LOCKED so we never
+		// deadlock with a concurrent ON DELETE CASCADE from activities.
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM fusion_candidates fc
+			 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
+			     SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
+			     FROM fusion_candidates fc2
+			     WHERE fc2.user_id = $1
+			       AND fc2.dismissed_at IS NULL
+			       AND NOT EXISTS (
+			           SELECT 1
+			           FROM unnest($2::uuid[], $3::uuid[]) AS keep(a, b)
+			           WHERE keep.a = fc2.activity_id_a AND keep.b = fc2.activity_id_b
+			       )
+			     FOR UPDATE SKIP LOCKED
+			 )`,
+			userID, keepA, keepB,
+		); err != nil {
+			return 0, fmt.Errorf("prune stale fusion candidates: %w", err)
+		}
+
+		if advanceSeq {
+			var skippedStale bool
+			if err := tx.QueryRow(ctx,
+				`SELECT EXISTS(
+					SELECT 1
+					FROM fusion_candidates fc
+					WHERE fc.user_id = $1
+					  AND fc.dismissed_at IS NULL
+					  AND NOT EXISTS (
+					      SELECT 1
+					      FROM unnest($2::uuid[], $3::uuid[]) AS keep(a, b)
+					      WHERE keep.a = fc.activity_id_a AND keep.b = fc.activity_id_b
+					  )
+				)`,
+				userID, keepA, keepB,
+			).Scan(&skippedStale); err != nil {
+				return 0, fmt.Errorf("check skipped stale fusion candidates: %w", err)
+			}
+			if skippedStale {
+				advanceSeq = false
+			}
+		}
+	} else {
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM fusion_candidates fc
+			 WHERE (fc.user_id, fc.activity_id_a, fc.activity_id_b) IN (
+			     SELECT fc2.user_id, fc2.activity_id_a, fc2.activity_id_b
+			     FROM fusion_candidates fc2
+			     WHERE fc2.user_id = $1 AND fc2.dismissed_at IS NULL
+			     FOR UPDATE SKIP LOCKED
+			 )`,
+			userID,
+		); err != nil {
+			return 0, fmt.Errorf("clear non-dismissed fusion candidates: %w", err)
+		}
+		if advanceSeq {
+			var skippedStale bool
+			if err := tx.QueryRow(ctx,
+				`SELECT EXISTS(
+					SELECT 1 FROM fusion_candidates
+					WHERE user_id = $1 AND dismissed_at IS NULL
+				)`,
+				userID,
+			).Scan(&skippedStale); err != nil {
+				return 0, fmt.Errorf("check remaining fusion candidates: %w", err)
+			}
+			if skippedStale {
+				advanceSeq = false
+			}
 		}
 	}
 
-	if _, err := tx.Exec(ctx,
-		`UPDATE users SET fusion_computed_seq = $2 WHERE id = $1`,
-		userID, computedSeq,
-	); err != nil {
-		return fmt.Errorf("update fusion_computed_seq: %w", err)
+	if advanceSeq {
+		if _, err := tx.Exec(ctx,
+			`UPDATE users SET fusion_computed_seq = GREATEST(fusion_computed_seq, $2) WHERE id = $1`,
+			userID, computedSeq,
+		); err != nil {
+			return 0, fmt.Errorf("update fusion_computed_seq: %w", err)
+		}
 	}
 
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return newCandidatesCount, nil
 }
 
-// InvalidateFusionCache erhöht fusion_invalidation_seq eines Users um 1.
-// Wird aufgerufen wenn sich Import-Einstellungen ändern, die den Fusion-Queue beeinflussen.
+// InvalidateFusionCache increments fusion_invalidation_seq and updates
+// fusion_invalidated_at with wall-clock time for a user.
 func (db *DB) InvalidateFusionCache(ctx context.Context, userID string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE users SET fusion_invalidation_seq = fusion_invalidation_seq + 1 WHERE id = $1`,
+		`UPDATE users
+		 SET fusion_invalidation_seq = fusion_invalidation_seq + 1,
+		     fusion_invalidated_at = clock_timestamp()
+		 WHERE id = $1`,
 		userID,
 	)
 	if err != nil {

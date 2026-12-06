@@ -1341,6 +1341,11 @@ func main() {
 
 	slog.Info("shutting down server...")
 
+	// Phase 0: Stop debounced background-trigger timers so they cannot enqueue new
+	// jobs after shutdown begins.
+	importSvc.Close()
+	h.StopPendingTimers()
+
 	// Phase 1: Cancel all background jobs and wait for graceful completion.
 	// 20s timeout — docker-compose stop_grace_period is 30s, leaves 10s buffer.
 	if !shutdown.Shutdown(20 * time.Second) {

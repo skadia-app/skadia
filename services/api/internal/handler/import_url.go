@@ -204,7 +204,6 @@ func (h *Handler) ImportFromURL(w http.ResponseWriter, r *http.Request) {
 		Activity: result.Activity,
 		Warnings: result.Warnings,
 	})
-	h.MaybeTriggerFusionQueueCompute(ctx, userID)
 }
 
 type importErrKind int

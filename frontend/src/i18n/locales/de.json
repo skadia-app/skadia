@@ -1343,6 +1343,13 @@
         "title": "Automatisierungsregel: {{ruleName}}",
         "body": "{{message}}"
       }
+    },
+    "fusion": {
+      "candidatesFound": {
+        "title_one": "{{count}} möglicher Fusionskandidat gefunden",
+        "title_other": "{{count}} mögliche Fusionskandidaten gefunden",
+        "body": "Prüfe deine Aktivitäten auf doppelt aufgezeichnete Touren."
+      }
     }
   },
   "admin": {

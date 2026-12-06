@@ -112,14 +112,14 @@ func (h *Handler) ResumeInterruptedJobs(ctx context.Context) {
 		if age > maxResumableJobAge {
 			slog.Warn("resume: job too old, marking failed",
 				"job_id", job.ID, "job_type", job.JobType, "age", age.Round(time.Second))
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
+			h.failInterruptedJob(ctx, job)
 			continue
 		}
 
 		if !resumableJobTypes[job.JobType] {
 			slog.Info("resume: non-resumable job type, marking failed",
 				"job_id", job.ID, "job_type", job.JobType)
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
+			h.failInterruptedJob(ctx, job)
 			continue
 		}
 		if !h.resumeJobAllowedByCapabilities(job.JobType) {
@@ -143,6 +143,16 @@ func (h *Handler) ResumeInterruptedJobs(ctx context.Context) {
 		}
 	}
 
+}
+
+func (h *Handler) failInterruptedJob(ctx context.Context, job database.BackgroundJob) {
+	if job.JobType == "fusion_queue_compute" {
+		_ = h.DB.CompleteBackgroundJobWithOptions(ctx, job.ID, true, "interrupted", database.CompleteJobOptions{
+			SuppressFailureNotification: true,
+		})
+		return
+	}
+	_ = h.DB.FailBackgroundJob(ctx, job.ID)
 }
 
 func (h *Handler) resumeSegmentRecalculationRuns(ctx context.Context) {

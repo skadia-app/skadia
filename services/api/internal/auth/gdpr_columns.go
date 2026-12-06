@@ -18,11 +18,16 @@ package auth
 // NOTE: TOTP/2FA is not yet implemented. When totp_secret and recovery_codes
 // are introduced, add them back here.
 var ExportDenyColumns = map[string][]string{
-	// system_artifacts_version is system metadata (not PII) added by Phase 4b.A.
-	// It tracks the EnsureSystemArtifacts seed version for the user and is
-	// internal to the rules-engine pipeline — exposing it in the GDPR export
-	// would leak implementation details with no value to the user.
-	"users":                {"password_hash", "system_artifacts_version"},
+	// system_artifacts_version and fusion_* cache columns are internal pipeline
+	// metadata (not PII) — exposing them in GDPR exports would leak internal
+	// server state with no value to the user.
+	"users": {
+		"password_hash",
+		"system_artifacts_version",
+		"fusion_invalidation_seq",
+		"fusion_computed_seq",
+		"fusion_invalidated_at",
+	},
 	"agent_audit_log":      {"args", "result_detail"},
 	"object_access_grants": {"link_token_hash"},
 	"oauth_connections":    {"access_token", "refresh_token"},
