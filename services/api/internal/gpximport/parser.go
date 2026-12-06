@@ -254,14 +254,10 @@ func ParseGPX(r io.Reader, filename string) (*model.ActivityData, error) {
 	}
 
 	// GPX files have speed values computed from position deltas above (sp.SpeedMS).
-	// Use the stream-based moving time; fall back to elapsed time if no
-	// usable data is present.
-	streamMoving := activityutil.CalcMovingTimeForTuple(streams, sport, subType)
-	if streamMoving > 0 {
-		data.MovingTimeS = streamMoving
-	} else {
-		data.MovingTimeS = data.ElapsedTimeS
-	}
+	// Use the stream-based moving time; fall back to the (recording-time capped)
+	// elapsed time if no usable data is present. Callers that replace the sport
+	// afterwards recompute it with activityutil.StreamMovingTime.
+	data.MovingTimeS = activityutil.StreamMovingTime(streams, sport, subType, data.ElapsedTimeS)
 
 	data.DistanceM = totalDistance
 

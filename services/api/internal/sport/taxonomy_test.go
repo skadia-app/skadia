@@ -626,3 +626,13 @@ func assertCyclingDefUnchanged(t *testing.T, load func() (SportDef, bool)) {
 		t.Fatalf("cycling/mountain modifier default is_indoor = %v, want absent", subType.ModifierDefaults["is_indoor"])
 	}
 }
+
+// The unknown sport needs a non-zero threshold, otherwise every interval of a
+// stationary period counts as moving. It uses the lowest land-sport threshold
+// (walking, hiking) so slow movement of any land sport still counts.
+func TestMovingThresholdUnknownSportIsLowestLandThreshold(t *testing.T) {
+	got := MovingThreshold("unknown")
+	if got != MovingThreshold("walking") || got <= 0 {
+		t.Fatalf("MovingThreshold(unknown) = %v, want walking threshold %v", got, MovingThreshold("walking"))
+	}
+}

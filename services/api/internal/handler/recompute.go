@@ -635,6 +635,27 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		defer unlockPostProcess()
 	}
 
+	// Sport columns are rewritten from the file only when the sport_type scope
+	// is requested and the user has not set the sport by hand.
+	skipSport := info.SportTypeIsManual || !doSportType
+
+	// 3b. GPX moving time is derived from the streams with the parsed sport's
+	// threshold. When the activity keeps a different stored sport (manual
+	// override, or a sport applied by an importer after parsing), recompute it
+	// with the tuple the activity carries after this reprocess.
+	if (doMetrics || doSportType) && data.FileFormat == "gpx" && len(data.Streams) >= 2 {
+		var stored *model.Activity
+		if skipSport {
+			var getErr error
+			stored, getErr = h.DB.GetActivity(ctx, activityID)
+			if getErr != nil {
+				slog.Warn("reprocess: read stored sport for moving time failed", "id", activityID, "error", getErr)
+			}
+		}
+		sportType, subType := movingTimeSportTupleForReprocess(data, stored, !skipSport)
+		data.MovingTimeS = activityutil.StreamMovingTime(data.Streams, sportType, subType, data.ElapsedTimeS)
+	}
+
 	// 4. Replace streams and track together: one transaction under the
 	// activity's stream lock, so a failure keeps both as stored.
 	if doStreams {
@@ -837,7 +858,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	//     WithSystemModifierTagSyncSuspended so the per-row trigger does not rewrite
 	//     denormalized tag state for the row; resync repairs once at commit.
 	if doMetrics || doSportType {
-		skipSport := info.SportTypeIsManual || !doSportType
 		var metricsErr error
 		if skipSport {
 			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
@@ -1197,6 +1217,17 @@ func segmentMatchSportTupleForReprocess(data *model.ActivityData, activity *mode
 		return "", ""
 	}
 	return data.SportType, data.SubType
+}
+
+// movingTimeSportTupleForReprocess returns the sport tuple a reprocessed
+// activity carries once its metrics are written: the parsed tuple when the
+// sport columns are rewritten from the file, otherwise the stored tuple
+// (falling back to the parsed one when the stored activity is unavailable).
+func movingTimeSportTupleForReprocess(data *model.ActivityData, stored *model.Activity, rewritesSport bool) (string, string) {
+	if rewritesSport {
+		return data.SportType, data.SubType
+	}
+	return segmentMatchSportTupleForReprocess(data, stored)
 }
 
 func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.ActivityData {

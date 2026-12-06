@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
@@ -368,6 +369,13 @@ func applyKomootSportMapping(data *model.ActivityData, mapping SportMapping) {
 	}
 	if mapping.IsVirtual {
 		data.IsVirtual = true
+	}
+
+	// GPX moving time is derived from the streams with the parsed sport's
+	// threshold. The platform GPX carries no activity type, so the parser used
+	// the unknown sport; recompute with the final tuple.
+	if data.FileFormat == "gpx" && len(data.Streams) >= 2 {
+		data.MovingTimeS = activityutil.StreamMovingTime(data.Streams, data.SportType, data.SubType, data.ElapsedTimeS)
 	}
 }
 
