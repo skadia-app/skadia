@@ -59,6 +59,12 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
   styleKeyRef.current = styleKey
   const hasStyle = mapStyle !== null
   const appliedStyleKeyRef = useRef<string | null>(null)
+  const summitsRef = useRef(summits)
+  const selectedSummitRef = useRef(selectedSummit)
+  const onSelectSummitRef = useRef(onSelectSummit)
+  summitsRef.current = summits
+  selectedSummitRef.current = selectedSummit
+  onSelectSummitRef.current = onSelectSummit
 
   // Initialize only after layout produced a measurable container, then keep the
   // MapLibre canvas in sync with embedded tab/layout size changes.
@@ -92,19 +98,34 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
+      let fitDone = false
+      const syncMarkers = () => {
+        if (!map) return
+        const currentWithCoords = summitsRef.current.filter(s => s.lat != null && s.lng != null)
+        markersRef.current = replaceMarkers(
+          map,
+          markersRef.current,
+          currentWithCoords,
+          selectedSummitRef.current,
+          onSelectSummitRef.current,
+        )
+        if (!fitDone) {
+          if (currentWithCoords.length > 1) {
+            const bounds = new maplibregl.LngLatBounds()
+            currentWithCoords.forEach(s => bounds.extend([s.lng!, s.lat!]))
+            map.fitBounds(bounds, { padding: 60, maxZoom: 13 })
+          } else if (currentWithCoords.length === 1) {
+            map.setCenter([currentWithCoords[0].lng!, currentWithCoords[0].lat!])
+            map.setZoom(12)
+          }
+          fitDone = true
+        }
+      }
+
+      map.on('style.load', syncMarkers)
       map.on('load', () => {
         map?.resize()
-        if (!map) return
-        markersRef.current = replaceMarkers(map, markersRef.current, summitsWithCoords, selectedSummit, onSelectSummit)
-
-        if (summitsWithCoords.length > 1) {
-          const bounds = new maplibregl.LngLatBounds()
-          summitsWithCoords.forEach(s => bounds.extend([s.lng!, s.lat!]))
-          map.fitBounds(bounds, { padding: 60, maxZoom: 13 })
-        } else if (summitsWithCoords.length === 1) {
-          map.setCenter([summitsWithCoords[0].lng!, summitsWithCoords[0].lat!])
-          map.setZoom(12)
-        }
+        syncMarkers()
       })
 
       mapRef.current = map

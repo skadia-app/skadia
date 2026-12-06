@@ -299,10 +299,6 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     trackPointsRef.current = trackPoints
   }, [trackPoints])
 
-  const filterSupportedBase = useCallback(
-    (layers: import('@/api/mapLayers').MapLayer[]) => layers.filter(l => l.source_kind !== 'protomaps_offline'),
-    [],
-  )
   const { data: caps } = useCapabilities()
   const segmentEnrichmentSuggestUnavailable = !!caps && !featureAvailable(caps, 'segment_enrichment_suggest')
   const [mapStyle, setMapStyle] = useState<string>(loadDefaultBaseStyle)
@@ -311,10 +307,10 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
     isLoading: baseStyleLoading,
-  } = useBaseMapStyle({ selectedKey: mapStyle, filterBaseLayers: filterSupportedBase })
+  } = useBaseMapStyle({ selectedKey: mapStyle })
 
   // Sync styleKey to DB reality once loaded: if the persisted key is no longer
-  // in supportedBase (admin disabled it or it is protomaps_offline), fall back to supportedBase[0].
+  // in supportedBase (admin disabled it), fall back to supportedBase[0].
   useEffect(() => {
     if (!baseStyleLoading && supportedBase.length > 0 && !supportedBase.find(l => l.key === mapStyle)) {
       setMapStyle(supportedBase[0].key)
