@@ -33,6 +33,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // ── Trim ──────────────────────────────────────────────────────────────────────
@@ -176,12 +177,13 @@ const (
 // (trimReplace).
 //
 // The window values come from editor.WindowMetrics, the same derivation a
-// reprocess replays, and the metric update and the audit records are
-// written in one transaction under the activity's post-process lock. A trim
-// that selects the same stream points as the current window changes nothing
-// and records nothing, so applying the same trim again is a no-op. Removing
-// the trims (trimReplace without bounds) deletes the records only; the
-// caller rebuilds the values with a reprocess. recorded reports whether
+// reprocess replays. The window columns, the audit record and the governed
+// totals (through the value decision write path, origin edited) are written
+// in one transaction under the activity's post-process lock and stream lock.
+// A trim that selects the same stream points as the current window changes
+// nothing and records nothing, so applying the same trim again is a no-op.
+// Removing the trims (trimReplace without bounds) deletes the records only;
+// the caller rebuilds the values with a reprocess. recorded reports whether
 // anything was written.
 func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, start, end *time.Time, mode trimMode) (recorded bool, err error) {
 	// Serialize against a reprocess and other edits of this activity, then
@@ -279,25 +281,37 @@ func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, sta
 		return false, err
 	}
 
-	// Persist the metrics and the audit record together: a reprocess replays
-	// the window from the audit records.
+	// Persist the window, the audit record and the totals together: a
+	// reprocess replays the window from the audit records, and the audit
+	// record precedes the totals so the plausibility check sees the edited
+	// window.
 	editData, _ := json.Marshal(map[string]any{
 		"trim_start": trimStart.Format(time.RFC3339Nano),
 		"trim_end":   trimEnd.Format(time.RFC3339Nano),
 	})
-	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+	var ch database.TotalsChange
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		if mode == trimReplace {
 			if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
 				return err
 			}
 		}
-		if err := applyWindowTotals(ctx, tx, activityID, totals); err != nil {
+		if err := applyWindowColumns(ctx, tx, activityID, totals); err != nil {
 			return err
 		}
-		return insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData)
+		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData); err != nil {
+			return err
+		}
+		var err error
+		ch, err = h.applyWindowTotals(ctx, tx, activityID, points, totals)
+		return err
 	})
 	if err != nil {
 		return false, err
+	}
+	if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
+		// Committed; only a follow-up step failed.
+		slog.Warn("trim: after totals change failed", "id", activityID, "error", err)
 	}
 	return true, nil
 }
@@ -357,40 +371,34 @@ func samePointRange(a, b []model.StreamPoint) bool {
 	return a[0].Time.Equal(b[0].Time) && a[len(a)-1].Time.Equal(b[len(b)-1].Time)
 }
 
-// applyWindowTotals writes the values of an edit window to the activity row.
-// A value the window points cannot provide (distance, speed, heart rate,
-// power, cadence, temperature) keeps the stored value; a zero moving time and
-// a window without positions are stored as no value.
-func applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, m editor.WindowTotals) error {
+// applyWindowColumns writes the window values of an edit that are not
+// governed totals to the activity row: start and end time, elapsed time,
+// heart rate, power, cadence, temperature and the start and end position. A
+// value the window points cannot provide (heart rate, power, cadence,
+// temperature) keeps the stored value; a window without positions is stored
+// as no position. The governed totals follow through applyWindowTotals.
+func applyWindowColumns(ctx context.Context, tx pgx.Tx, activityID string, m editor.WindowTotals) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE activities SET
 			started_at      = $2,
 			ended_at        = $3,
 			elapsed_time_s  = $4,
-			moving_time_s   = $5,
-			distance_m      = CASE WHEN $6::float8 > 0 THEN $6 ELSE distance_m END,
-			avg_speed_ms    = CASE WHEN $7::float8 > 0 THEN $7 ELSE avg_speed_ms END,
-			max_speed_ms    = CASE WHEN $8::float8 > 0 THEN $8 ELSE max_speed_ms END,
-			avg_heart_rate  = COALESCE($9, avg_heart_rate),
-			max_heart_rate  = COALESCE($10, max_heart_rate),
-			avg_power_w     = COALESCE($11, avg_power_w),
-			max_power_w     = COALESCE($12, max_power_w),
-			avg_cadence     = COALESCE($13, avg_cadence),
-			avg_temperature_c = COALESCE($14, avg_temperature_c),
-			start_location  = CASE WHEN $15::float8 IS NULL THEN NULL
-			                       ELSE ST_SetSRID(ST_MakePoint($16::float8, $15::float8), 4326) END,
-			end_location    = CASE WHEN $17::float8 IS NULL THEN NULL
-			                       ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
+			avg_heart_rate  = COALESCE($5, avg_heart_rate),
+			max_heart_rate  = COALESCE($6, max_heart_rate),
+			avg_power_w     = COALESCE($7, avg_power_w),
+			max_power_w     = COALESCE($8, max_power_w),
+			avg_cadence     = COALESCE($9, avg_cadence),
+			avg_temperature_c = COALESCE($10, avg_temperature_c),
+			start_location  = CASE WHEN $11::float8 IS NULL THEN NULL
+			                       ELSE ST_SetSRID(ST_MakePoint($12::float8, $11::float8), 4326) END,
+			end_location    = CASE WHEN $13::float8 IS NULL THEN NULL
+			                       ELSE ST_SetSRID(ST_MakePoint($14::float8, $13::float8), 4326) END,
 			has_edits       = true
 		WHERE id = $1`,
 		activityID,
 		m.StartedAt,
 		m.EndedAt,
 		m.ElapsedS,
-		nilIfZero(m.MovingS),
-		m.DistanceM,
-		m.AvgSpeedMS,
-		m.MaxSpeedMS,
 		m.AvgHR,
 		m.MaxHR,
 		m.AvgPW,
@@ -401,7 +409,7 @@ func applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, m edit
 		m.EndLat, m.EndLng,
 	)
 	if err != nil {
-		return fmt.Errorf("update window metrics: %w", err)
+		return fmt.Errorf("update window values: %w", err)
 	}
 	return nil
 }
@@ -416,6 +424,48 @@ func insertWindowEdit(ctx context.Context, tx pgx.Tx, activityID, userID, editTy
 		return fmt.Errorf("insert %s audit record: %w", editType, err)
 	}
 	return nil
+}
+
+// windowFileTotals builds the file totals of a trimmed or split window from
+// its stream points with origin edited. Distance and speeds apply only for a
+// positive window distance, elevation only when the window has altitude; the
+// other metrics keep their stored file values.
+func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) database.FileTotals {
+	ft := database.FileTotals{
+		MovingTimeS: new(float64(m.MovingS)),
+		Origins: model.TotalsOrigins{
+			Distance:   model.OriginEdited,
+			Elevation:  model.OriginEdited,
+			MovingTime: model.OriginEdited,
+		},
+		Only: []valuecheck.Metric{valuecheck.MetricMovingTime},
+	}
+	if m.DistanceM > 0 {
+		ft.Only = append(ft.Only, valuecheck.MetricDistance)
+		ft.DistanceM = new(m.DistanceM)
+		if m.AvgSpeedMS > 0 {
+			ft.AvgSpeedMS = new(m.AvgSpeedMS)
+		}
+		if m.MaxSpeedMS > 0 {
+			ft.MaxSpeedMS = new(m.MaxSpeedMS)
+		}
+	}
+	// Raw haversine distances over the window's points, as the check derives
+	// its elevation candidate.
+	if el := valuecheck.DeriveElevation(valuecheck.Input{Points: points}, false); el.Available {
+		ft.Only = append(ft.Only, valuecheck.MetricElevation)
+		ft.ElevationGainM, ft.ElevationLossM = new(el.GainM), new(el.LossM)
+	}
+	return ft
+}
+
+// applyWindowTotals writes the governed totals of an edit window (distance,
+// elevation, moving time, speeds; windowFileTotals) through the value
+// decision write path inside tx: they become the activity's file values with
+// origin edited, and its decisions are re-evaluated against them.
+func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
+	ft := windowFileTotals(points, m)
+	return h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})
 }
 
 // currentEditWindow returns the window the activity covers after its stored
@@ -553,8 +603,10 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Update the original activity to part 1, create the activity for part 2
-	// by copying the original's properties, and record both audit rows in one
-	// transaction: a reprocess replays each part's window from its row.
+	// by copying the original's properties, and record both audit rows and
+	// part 1's totals in one transaction: a reprocess replays each part's
+	// window from its row, and the audit rows precede the totals so the
+	// plausibility check sees the edited windows.
 	newID := uuid.New().String()
 	editData, _ := json.Marshal(map[string]any{
 		"split_at":        req.SplitAt,
@@ -566,8 +618,9 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		"original_activity_id": activityID,
 		"part":                 2,
 	})
-	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
-		if err := applyWindowTotals(ctx, tx, activityID, metrics1); err != nil {
+	var ch1 database.TotalsChange
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		if err := applyWindowColumns(ctx, tx, activityID, metrics1); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -631,14 +684,21 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditSplit, editData); err != nil {
 			return err
 		}
-		return insertWindowEdit(ctx, tx, newID, userID, editor.AuditEditSplit, editData2)
+		if err := insertWindowEdit(ctx, tx, newID, userID, editor.AuditEditSplit, editData2); err != nil {
+			return err
+		}
+		var err error
+		ch1, err = h.applyWindowTotals(ctx, tx, activityID, part1Streams, metrics1)
+		return err
 	})
 	if err != nil {
 		slog.Error("split: write parts failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to split activity", r.URL.Path)
 		return
 	}
-	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
+	if err := h.DB.AfterTotalsChange(ctx, ch1); err != nil {
+		slog.Warn("split: after totals change failed", "id", activityID, "error", err)
+	}
 
 	// Mirror the source activity's primary gear assignment onto the new activity.
 	// Best-effort: split should not fail if no gear was assigned. Source value
@@ -659,6 +719,15 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		slog.Error("split: insert streams for new activity failed", "new_id", newID, "error", err)
 		// Best-effort: don't fail the entire operation but log it.
 	}
+
+	// Part 2 starts without decisions; its totals follow once its streams
+	// are stored.
+	if _, err := h.DB.ApplyActivityTotals(ctx, newID, database.TotalsOptions{File: new(windowFileTotals(part2Streams, metrics2))}); err != nil {
+		slog.Error("split: apply part2 totals failed", "new_id", newID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update split activity metrics", r.URL.Path)
+		return
+	}
+	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
 
 	// Build track for the new activity from part2 GPS points.
 	var trackPts []model.TrackPoint

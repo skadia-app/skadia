@@ -17,7 +17,9 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // GetActivityEdits loads the edit sidecar for an activity from S3.
@@ -752,19 +754,35 @@ func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activity
 
 	metrics := editor.MetricsFromStreams(points)
 
-	// Build update fields
-	fields := map[string]any{
-		"distance_m":   metrics.DistanceM,
-		"avg_speed_ms": metrics.AvgSpeedMS,
-		"max_speed_ms": metrics.MaxSpeedMS,
+	// Distance and speeds are governed totals; elevation and moving time keep
+	// their stored file values.
+	if metrics.DistanceM > 0 {
+		ft := database.FileTotals{
+			DistanceM: new(metrics.DistanceM),
+			Origins:   model.TotalsOrigins{Distance: model.OriginEdited},
+			Only:      []valuecheck.Metric{valuecheck.MetricDistance},
+		}
+		if metrics.AvgSpeedMS > 0 {
+			ft.AvgSpeedMS = new(metrics.AvgSpeedMS)
+		}
+		if metrics.MaxSpeedMS > 0 {
+			ft.MaxSpeedMS = new(metrics.MaxSpeedMS)
+		}
+		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: &ft}); err != nil {
+			return fmt.Errorf("apply totals: %w", err)
+		}
 	}
+
+	fields := map[string]any{}
 	if metrics.AvgHR != nil {
 		fields["avg_heart_rate"] = int(*metrics.AvgHR)
 	}
 	if metrics.MaxHR != nil {
 		fields["max_heart_rate"] = *metrics.MaxHR
 	}
-
+	if len(fields) == 0 {
+		return nil
+	}
 	return h.DB.UpdateEnrichmentFields(ctx, activityID, fields)
 }
 
