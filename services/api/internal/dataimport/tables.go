@@ -550,29 +550,41 @@ var fileRefColumns = map[string][]string{
 	"file_attachments":   {"file_id"},
 }
 
-// optionalRefColumns lists nullable FK columns (ON DELETE SET NULL or
-// equivalent) that reference rows which may be absent from an export, e.g. a
-// deleted device or an activity excluded from the export. prepareRow resolves
-// them with IDMap.GetIfExists and sets NULL when the target is not part of the
-// import, instead of inventing a UUID that would violate the foreign key.
-// Only columns whose target is imported in an earlier phase (or earlier in the
-// same table pass) belong here; same-table back-references need Deferred.
-var optionalRefColumns = map[string][]string{
-	"activities":              {"recording_device_id", "workout_id"},
-	"activity_photos":         {"source_activity_id"},
-	"activity_developer_apps": {"device_id"},
-	"gear_service_events":     {"interval_id"},
+// optionalRefColumns lists nullable FK columns (ON DELETE SET NULL) whose
+// target row can be absent from the import: it is missing from the export
+// (older or hand-edited exports) or failed to import, for example on a
+// unique-index conflict with data the account already holds. prepareRow
+// resolves them with IDMap.GetIfExists and sets NULL when the target was not
+// imported, instead of inventing a UUID that would violate the foreign key.
+// The map is keyed by table, then column, and names the target table.
+//
+// Only columns whose target table is imported in an earlier phase, or earlier
+// in the same phase, belong here (tables_test.go enforces this). Same-table
+// and forward references need Deferred instead. This list is preferred over
+// Deferred where the target is already imported because it resolves the
+// reference in the INSERT itself, without one extra UPDATE per row in Phase 8.
+//
+// activity_photos.source_activity_id: a cleared source makes a photo that a
+// fusion had moved onto the merged activity look as if it was uploaded there
+// directly. Reverting that fusion then deletes the photo together with the
+// merged activity instead of moving it back (see the revert-fusion photo
+// restore in handler/fusion_merge.go). Without this rule the photo row would
+// not be imported at all.
+var optionalRefColumns = map[string]map[string]string{
+	"activities": {
+		"recording_device_id": "devices",
+		"workout_id":          "workouts",
+	},
+	"activity_photos":         {"source_activity_id": "activities"},
+	"activity_developer_apps": {"device_id": "devices"},
+	"gear_service_events":     {"interval_id": "gear_service_intervals"},
 }
 
 // isOptionalRefColumn reports whether col on table is a nullable reference
-// that is cleared when its target is not part of the export.
+// that is cleared when its target is not part of the import.
 func isOptionalRefColumn(table, col string) bool {
-	for _, c := range optionalRefColumns[table] {
-		if c == col {
-			return true
-		}
-	}
-	return false
+	_, ok := optionalRefColumns[table][col]
+	return ok
 }
 
 // isFileRefColumn reports whether col on table is a file-reference column.
