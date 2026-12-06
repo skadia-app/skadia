@@ -79,25 +79,30 @@ func (db *DB) insertBackgroundJobOn(ctx context.Context, q Querier, id, userID, 
 // InsertBackgroundJobGuarded inserts a new running job only if no job of the same
 // type is already running FOR THE SAME USER. The guard is per-user (not global)
 // since migration 000285 scoped idx_bg_jobs_one_running to (user_id, job_type)
-// WHERE status='running'. It is race-free under READ COMMITTED because the
-// partial unique index causes the second concurrent INSERT from the same user
-// to fail with a unique_violation (23505); different users can still run
-// same-type jobs in parallel.
+// WHERE status='running' (updated in migration 000358_lift_review_state to
+// exclude job_type = 'lift_recompute'). The ON CONFLICT predicate below must
+// stay aligned with idx_bg_jobs_one_running in 000358_lift_review_state.up.sql;
+// using DO NOTHING avoids PostgreSQL unique_violation log spam when callers
+// poll while a job is already running.
 // Returns ("", false, nil) when a job is already running for this user.
 // Returns (jobID, true, nil) when the job was successfully inserted.
 func (db *DB) InsertBackgroundJobGuarded(ctx context.Context, userID, jobType string, entityID, entityName *string, total int64) (string, bool, error) {
 	id := uuid.New().String()
-	_, err := db.Pool.Exec(ctx, `
+	// Predicate matches idx_bg_jobs_one_running (migration 000358_lift_review_state.up.sql).
+	tag, err := db.Pool.Exec(ctx, `
 		INSERT INTO background_jobs (id, user_id, job_type, entity_id, entity_name, status, progress_total)
 		VALUES ($1, $2, $3, $4, $5, 'running', $6)
+		ON CONFLICT (user_id, job_type) WHERE status = 'running' AND job_type <> 'lift_recompute' DO NOTHING
 	`, id, userID, jobType, entityID, entityName, total)
 	if err != nil {
-		// Partial unique index idx_bg_jobs_one_running fires when a running job
-		// of the same type already exists — treat this as already_running, not an error.
+		// Fallback for unique indexes with a different predicate (e.g. lift_recompute).
 		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
 			return "", false, nil
 		}
 		return "", false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return "", false, nil
 	}
 	return id, true, nil
 }
@@ -216,7 +221,8 @@ func jobCompletionNotificationData(jobType string, entityName *string, failed bo
 	})
 }
 
-// ListActiveBackgroundJobs returns running jobs plus recently completed jobs for one user.
+// ListActiveBackgroundJobs returns running jobs first, followed by recently
+// completed or failed jobs for one user.
 func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
@@ -229,7 +235,11 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 		        OR (status IN ('completed', 'failed')
 		            AND finished_at > NOW() - INTERVAL '5 minutes')
 		      )
-		ORDER BY started_at DESC
+		ORDER BY
+			CASE WHEN status = 'running' THEN 0 ELSE 1 END,
+			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
+			started_at DESC,
+			id ASC
 	`, userID)
 	if err != nil {
 		return nil, err

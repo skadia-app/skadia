@@ -68,6 +68,7 @@ func (h *Handler) collectJobsPayload(ctx context.Context, userID string, include
 	} else {
 		slog.Warn("SSE: list segment recalculation jobs failed", "error", err)
 	}
+	sortActiveJobs(jobs)
 
 	for i := range jobs {
 		if jobs[i].Error != nil && len(*jobs[i].Error) > maxSSEErrorLen {
