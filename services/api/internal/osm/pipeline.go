@@ -144,10 +144,9 @@ var osmWaysRestoreStmts = []string{
 // Gated via categoryToRestoreTables unten — Statements laufen nur für Tabellen,
 // deren Kategorie in config.Categories enthalten ist.
 var tableRestoreStmts = map[string][]string{
-	// osm_boundaries — country_code aus 000012 (ursprüngliche CREATE TABLE),
-	// source_region aus 000164 (Multi-Region).
+	// osm_boundaries — source_region from 000164 (multi-region); country_code
+	// is part of the Lua schema.
 	"osm_boundaries": {
-		"ALTER TABLE osm_boundaries ADD COLUMN IF NOT EXISTS country_code TEXT",
 		"ALTER TABLE osm_boundaries ADD COLUMN IF NOT EXISTS source_region TEXT",
 	},
 	// Alle anderen Tabellen: nur source_region aus 000164.
@@ -541,11 +540,11 @@ func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineCon
 	// flat-nodes Datei aufräumen (nur vorhanden wenn Fallback-Modus aktiv war)
 	os.Remove(flatNodesPath)
 
-	// === Schema-Restore: osm2pgsql --create löscht alle Migrations-Spalten ===
-	// osm2pgsql baut public.osm_* nur aus dem Lua-Schema neu. Alle Spalten die per
-	// Migration hinzugefügt wurden (source_region, country_code, Routing, Enrichment,
-	// Coverage) fehlen danach. ADD COLUMN IF NOT EXISTS ist idempotent → safe.
-	// Gated: nur Tabellen deren Kategorie in `categories` ausgewählt wurde.
+	// === Schema restore: osm2pgsql --create drops all migration-managed columns ===
+	// osm2pgsql rebuilds public.osm_* from the Lua schema only. Every column added
+	// by a migration (source_region, routing, enrichment, coverage) is missing
+	// afterwards. ADD COLUMN IF NOT EXISTS is idempotent, so this is safe.
+	// Gated: only tables whose category is selected in `categories`.
 
 	// osm_ways: Spezialfall mit zusätzlicher Dedup + UNIQUE INDEX.
 	// osm_ways entstand als Umbenennung von osm_trails (000151).

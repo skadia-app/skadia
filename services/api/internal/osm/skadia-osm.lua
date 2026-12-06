@@ -127,6 +127,8 @@ tables.boundaries = osm2pgsql.define_area_table('osm_boundaries', {
     { column = 'boundary_type',  type = 'text' },
     { column = 'admin_level',    type = 'int2' },
     { column = 'protect_class',  type = 'text' },
+    -- ISO 3166-1 alpha-2 code; only set on country boundaries (admin_level 2)
+    { column = 'country_code',   type = 'text' },
     { column = 'geom',           type = 'geometry', projection = 4326, not_null = true },
 })
 
@@ -236,6 +238,17 @@ local import_all = not (import_peaks or import_passes or import_lifts or
 local function parse_ele(s)
     if s == nil then return nil end
     return tonumber(s)
+end
+
+-- ISO 3166-1 alpha-2 code of a country boundary relation, or nil.
+local function iso_country_code(tags)
+    for _, key in ipairs({'ISO3166-1:alpha2', 'ISO3166-1'}) do
+        local v = tags[key]
+        if v and v:match('^[A-Za-z][A-Za-z]$') then
+            return v:upper()
+        end
+    end
+    return nil
 end
 
 local function build_tags(tags, keys)
@@ -986,6 +999,7 @@ function osm2pgsql.process_relation(object)
                         name          = tags.name,
                         boundary_type = 'administrative',
                         admin_level   = level,
+                        country_code  = (level == 2) and iso_country_code(tags) or nil,
                         geom          = mp,
                     })
                 end

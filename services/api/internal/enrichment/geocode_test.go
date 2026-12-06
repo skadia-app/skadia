@@ -162,3 +162,23 @@ func TestBorderAdminLevels_IncludeCountryAndRegionalBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsExternalGeocode(t *testing.T) {
+	tests := []struct {
+		name  string
+		local *GeoResult
+		want  bool
+	}{
+		{"no local result", nil, true},
+		{"country only", &GeoResult{Country: "Testland", CountryCode: "TL"}, true},
+		{"city without country code", &GeoResult{City: "Town", Country: "Testland"}, true},
+		{"city and country code", &GeoResult{City: "Town", Country: "Testland", CountryCode: "TL"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := needsExternalGeocode(tc.local); got != tc.want {
+				t.Fatalf("needsExternalGeocode() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

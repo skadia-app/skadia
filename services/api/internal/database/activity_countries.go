@@ -6,12 +6,22 @@ import (
 	"strings"
 )
 
+// normalizeCountryCode returns raw as an upper-case two-letter code, or ""
+// when it is not two ASCII letters.
+func normalizeCountryCode(raw string) string {
+	code := strings.ToUpper(strings.TrimSpace(raw))
+	if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+		return ""
+	}
+	return code
+}
+
 func normalizeCountryCodes(in []string) []string {
 	seen := make(map[string]bool, len(in))
 	out := make([]string, 0, len(in))
 	for _, raw := range in {
-		code := strings.ToUpper(strings.TrimSpace(raw))
-		if len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' || seen[code] {
+		code := normalizeCountryCode(raw)
+		if code == "" || seen[code] {
 			continue
 		}
 		seen[code] = true
@@ -28,9 +38,17 @@ func countryCodeFromRegion(region string) string {
 	return ""
 }
 
+// RefreshActivityVisitedCountries recomputes visited_country_codes from the
+// start, end and manual-location country codes plus every country boundary
+// the activity's track intersects. Activities without codes or track keep an
+// empty list.
 func (db *DB) RefreshActivityVisitedCountries(ctx context.Context, activityID string) error {
+	return refreshActivityVisitedCountries(ctx, db.Pool, activityID)
+}
+
+func refreshActivityVisitedCountries(ctx context.Context, q countryQuerier, activityID string) error {
 	var pointCodes []string
-	if err := db.Pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT COALESCE(array_agg(code ORDER BY code), '{}')::text[]
 		FROM (
 			SELECT DISTINCT upper(trim(code)) AS code
@@ -44,47 +62,15 @@ func (db *DB) RefreshActivityVisitedCountries(ctx context.Context, activityID st
 		return err
 	}
 
-	codes := normalizeCountryCodes(pointCodes)
-
-	var hasBoundaries bool
-	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('public.osm_boundaries') IS NOT NULL`).Scan(&hasBoundaries); err != nil {
+	// Countries crossed by the track, so border-crossing activities list
+	// every country even when only the start or end point has a code.
+	trackCodes, err := trackCountryCodes(ctx, q, activityID)
+	if err != nil {
 		return err
 	}
-	if hasBoundaries {
-		rows, err := db.Pool.Query(ctx, `
-			SELECT DISTINCT COALESCE(NULLIF(b.country_code, ''), b.source_region) AS code_or_region
-			FROM activity_tracks t
-			JOIN osm_boundaries b
-			  ON b.admin_level = 2
-			 AND t.track_full && b.geom
-			 AND ST_Intersects(t.track_full, b.geom)
-			WHERE t.activity_id = $1
-		`, activityID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var raw *string
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			if raw == nil {
-				continue
-			}
-			code := *raw
-			if len(strings.TrimSpace(*raw)) != 2 {
-				code = countryCodeFromRegion(*raw)
-			}
-			codes = append(codes, code)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		codes = normalizeCountryCodes(codes)
-	}
+	codes := normalizeCountryCodes(append(pointCodes, trackCodes...))
 
-	_, err := db.Pool.Exec(ctx, `
+	_, err = q.Exec(ctx, `
 		UPDATE activities
 		SET visited_country_codes = $2
 		WHERE id = $1
