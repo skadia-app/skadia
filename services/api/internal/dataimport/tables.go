@@ -550,6 +550,31 @@ var fileRefColumns = map[string][]string{
 	"file_attachments":   {"file_id"},
 }
 
+// optionalRefColumns lists nullable FK columns (ON DELETE SET NULL or
+// equivalent) that reference rows which may be absent from an export, e.g. a
+// deleted device or an activity excluded from the export. prepareRow resolves
+// them with IDMap.GetIfExists and sets NULL when the target is not part of the
+// import, instead of inventing a UUID that would violate the foreign key.
+// Only columns whose target is imported in an earlier phase (or earlier in the
+// same table pass) belong here; same-table back-references need Deferred.
+var optionalRefColumns = map[string][]string{
+	"activities":              {"recording_device_id", "workout_id"},
+	"activity_photos":         {"source_activity_id"},
+	"activity_developer_apps": {"device_id"},
+	"gear_service_events":     {"interval_id"},
+}
+
+// isOptionalRefColumn reports whether col on table is a nullable reference
+// that is cleared when its target is not part of the export.
+func isOptionalRefColumn(table, col string) bool {
+	for _, c := range optionalRefColumns[table] {
+		if c == col {
+			return true
+		}
+	}
+	return false
+}
+
 // isFileRefColumn reports whether col on table is a file-reference column.
 func isFileRefColumn(table, col string) bool {
 	for _, c := range fileRefColumns[table] {

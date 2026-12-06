@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -308,6 +309,14 @@ func (e *Engine) prepareRow(
 					out[fk] = newRef
 				} else {
 					out[fk] = nil // File missing from export
+				}
+			} else if isOptionalRefColumn(spec.Name, fk) {
+				if newRef, exists := idMap.GetIfExists(oldRef); exists {
+					out[fk] = newRef
+				} else {
+					slog.Warn("dataimport: optional reference not in export, cleared",
+						"table", spec.Name, "column", fk)
+					out[fk] = nil
 				}
 			} else {
 				out[fk] = idMap.Get(oldRef)
