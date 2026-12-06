@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { ROUTE_MODIFIER_LABELS } from '../routeModifierLabels'
+import { i18n } from '@/i18n/i18n'
+import { getRouteModifierLabels } from '../routeModifierLabels'
 
 describe('route modifier labels', () => {
   it('uses the neutral electric-drive label for route-level is_electric', () => {
-    expect(ROUTE_MODIFIER_LABELS.is_electric).toBe('E-Antrieb')
-    expect(Object.values(ROUTE_MODIFIER_LABELS)).not.toContain('E-Bike')
+    expect(getRouteModifierLabels().is_electric).toBe('E-Antrieb')
+    expect(Object.values(getRouteModifierLabels())).not.toContain('E-Bike')
+  })
+
+  it('follows the active language', async () => {
+    await i18n.changeLanguage('en')
+    expect(getRouteModifierLabels().is_electric).not.toBe('E-Antrieb')
   })
 })

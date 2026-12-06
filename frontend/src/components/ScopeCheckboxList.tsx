@@ -1,7 +1,7 @@
 import { useState, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Capabilities } from '@/api/routes'
-import { REPROCESS_SCOPES, GEO_SCOPE_KEYS, scopeAvailable, type AnyReprocessKey } from '@/lib/reprocessScopes'
+import { REPROCESS_SCOPE_KEYS, GEO_SCOPE_KEYS, scopeAvailable, type AnyReprocessKey } from '@/lib/reprocessScopes'
 import { ANALYSIS_MODULES, scopeRequiresML, type EnrichmentModuleName } from '@/lib/enrichmentModuleCatalog'
 
 interface CheckboxItemProps {
@@ -99,7 +99,7 @@ export function analysisModuleDescriptionKeyForScope(key: string): string {
 export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', capabilities }: Props) {
   const { t, i18n } = useTranslation()
   const isInline = layout === 'inline'
-  const visibleReprocessScopes = REPROCESS_SCOPES.filter(([key]) => scopeAvailable(capabilities, key))
+  const visibleReprocessScopes = REPROCESS_SCOPE_KEYS.filter(key => scopeAvailable(capabilities, key))
   const visibleGeoScopes = GEO_SCOPE_KEYS.filter(key => scopeAvailable(capabilities, key))
   const scopeLabel = (key: string) => {
     const scopeKey = `reprocessScopes.items.${key}.label`
@@ -113,7 +113,7 @@ export function ScopeCheckboxList({ selected, onToggle, layout = 'vertical', cap
 
   return (
     <div className={isInline ? 'flex flex-wrap gap-x-5 gap-y-1.5' : 'space-y-2'}>
-      {visibleReprocessScopes.map(([key]) => (
+      {visibleReprocessScopes.map(key => (
         <CheckboxItem
           key={key}
           label={scopeLabel(key)}
