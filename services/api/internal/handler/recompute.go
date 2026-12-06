@@ -1382,6 +1382,11 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		IsIndoor:        mf.IsIndoor,
 		IsVirtual:       mf.IsVirtual,
 		IsCommute:       mf.IsCommute,
+		TotalsOrigins: model.TotalsOrigins{
+			Distance:   model.OriginParserDerived,
+			Elevation:  model.OriginParserDerived,
+			MovingTime: model.OriginParserDerived,
+		},
 	}
 	if mf.ElapsedTimeS > 0 {
 		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 // buildMovingTimeTestGPX returns a synthetic GPX track in the mid-Atlantic
@@ -139,5 +141,16 @@ func TestParseGPX_GenericTrackStandstillJitterIsNotMovingTime(t *testing.T) {
 	}
 	if data.MovingTimeS < 590 || data.MovingTimeS > 610 {
 		t.Fatalf("MovingTimeS = %d, want about 600", data.MovingTimeS)
+	}
+}
+
+func TestParseGPX_TotalsOriginsParserDerived(t *testing.T) {
+	data, err := ParseGPX(strings.NewReader(buildMovingTimeTestGPX("", 600, 0)), "o.gpx")
+	if err != nil {
+		t.Fatalf("ParseGPX: %v", err)
+	}
+	want := model.TotalsOrigins{Distance: model.OriginParserDerived, Elevation: model.OriginParserDerived, MovingTime: model.OriginParserDerived}
+	if data.TotalsOrigins != want {
+		t.Fatalf("origins = %+v, want %+v", data.TotalsOrigins, want)
 	}
 }

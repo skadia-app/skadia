@@ -366,9 +366,12 @@ func ParseTCX(r io.Reader, filename string) (*model.ActivityData, error) {
 	// (activityutil.RecomputeMovingTimeForSport).
 	data.DeviceMovingTimeS = int(totalTime)
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(streams, sport, subType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+	activityutil.SetDeviceMovingTimeOrigin(data)
 
 	// Distance / Elevation
 	data.DistanceM = totalDistance
+	data.TotalsOrigins.Distance = model.OriginParserDerived
+	data.TotalsOrigins.Elevation = model.OriginParserDerived
 
 	// Apply Savitzky-Goyal filter to reduce elevation noise (GPS ±5-15m)
 	// Calculate average speed for determining filter window size

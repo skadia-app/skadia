@@ -575,14 +575,20 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	// Distance (uint32, Scale: 100 → meters)
 	if session.TotalDistance != 0xFFFFFFFF {
 		data.DistanceM = float64(session.TotalDistance) / 100.0
+		data.TotalsOrigins.Distance = model.OriginDeviceSession
+	} else {
+		data.TotalsOrigins.Distance = model.OriginParserDerived
 	}
 
 	// Elevation
+	data.TotalsOrigins.Elevation = model.OriginParserDerived
 	if session.TotalAscent != 0xFFFF {
 		data.ElevationGainM = float64(session.TotalAscent)
+		data.TotalsOrigins.Elevation = model.OriginDeviceSession
 	}
 	if session.TotalDescent != 0xFFFF {
 		data.ElevationLossM = float64(session.TotalDescent)
+		data.TotalsOrigins.Elevation = model.OriginDeviceSession
 	}
 	// Enhanced altitude: uint32, Scale: 5, Offset: 500
 	if session.EnhancedMaxAltitude != 0xFFFFFFFF {
@@ -1532,6 +1538,7 @@ func buildActivityData(fit *proto.FIT, filename string) (*model.ActivityData, er
 	// Importers and the reprocess that replace the parsed sport recompute
 	// this with the final tuple (activityutil.RecomputeMovingTimeForSport).
 	data.MovingTimeS = activityutil.DeviceBoundedMovingTime(data.Streams, data.SportType, data.SubType, data.DeviceMovingTimeS, data.ElapsedTimeS)
+	activityutil.SetDeviceMovingTimeOrigin(data)
 
 	// Start position from Session (fallback if no trackpoints)
 	if session.StartPositionLat != basetype.Sint32Invalid &&
@@ -2062,6 +2069,7 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 		// --- Additive fields ---
 		if s.TotalDistance != 0xFFFFFFFF {
 			ad.DistanceM += float64(s.TotalDistance) / 100.0
+			ad.TotalsOrigins.Distance = model.OriginDeviceSession
 		}
 		// Timer time <= elapsed time per session (FIT semantics); a session
 		// closed early by a broken exporter is raised to its timer, as for the
@@ -2077,9 +2085,11 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 		ad.DeviceMovingTimeS += timerS
 		if s.TotalAscent != 0xFFFF {
 			ad.ElevationGainM += float64(s.TotalAscent)
+			ad.TotalsOrigins.Elevation = model.OriginDeviceSession
 		}
 		if s.TotalDescent != 0xFFFF {
 			ad.ElevationLossM += float64(s.TotalDescent)
+			ad.TotalsOrigins.Elevation = model.OriginDeviceSession
 		}
 		if s.TotalCalories != basetype.Uint16Invalid {
 			ad.TotalCalories += int(s.TotalCalories)
@@ -2145,6 +2155,7 @@ func mergeSessionTotals(ad *model.ActivityData, sessionMsgs []proto.Message) {
 	// stream refinement covers the records of all sessions, as in
 	// buildActivityData for a single session.
 	ad.MovingTimeS = activityutil.DeviceBoundedMovingTime(ad.Streams, ad.SportType, ad.SubType, ad.DeviceMovingTimeS, ad.ElapsedTimeS)
+	activityutil.SetDeviceMovingTimeOrigin(ad)
 
 	// Recalculate avg speed from merged totals (more accurate than any single session)
 	if ad.MovingTimeS > 0 && ad.DistanceM > 0 {

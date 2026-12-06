@@ -1,6 +1,60 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// TotalsOrigin names where an imported total (distance, elevation, moving
+// time) comes from.
+type TotalsOrigin string
+
+const (
+	// OriginDeviceSession is a total the recording device wrote into the file.
+	OriginDeviceSession TotalsOrigin = "device_session"
+	// OriginParserDerived is a total the parser computed from the file's points.
+	OriginParserDerived TotalsOrigin = "parser_derived"
+	// OriginStreamMin is a moving time the stream lowered below the device timer.
+	OriginStreamMin TotalsOrigin = "stream_min"
+	// OriginPlatform is a total taken from an external platform payload.
+	OriginPlatform TotalsOrigin = "platform"
+	// OriginEdited is a total the user changed.
+	OriginEdited TotalsOrigin = "edited"
+)
+
+// TotalsOrigins holds the origin of each imported total. An empty field means
+// the importer did not record it; OrDefault fills it.
+type TotalsOrigins struct {
+	Distance   TotalsOrigin
+	Elevation  TotalsOrigin
+	MovingTime TotalsOrigin
+	// MovingTimeIsElapsedFallback marks a platform moving time that fell back
+	// to the elapsed time because the payload carries no moving time.
+	MovingTimeIsElapsedFallback bool
+}
+
+// OrDefault fills empty fields with the class the file format implies: a
+// platform-linked activity takes its totals from the platform, a FIT file
+// from the device session, other files from the parser.
+func (o TotalsOrigins) OrDefault(format string, platformLinked bool) TotalsOrigins {
+	def := OriginParserDerived
+	switch {
+	case platformLinked:
+		def = OriginPlatform
+	case strings.EqualFold(format, "fit"):
+		def = OriginDeviceSession
+	}
+	if o.Distance == "" {
+		o.Distance = def
+	}
+	if o.Elevation == "" {
+		o.Elevation = def
+	}
+	if o.MovingTime == "" {
+		o.MovingTime = def
+	}
+	return o
+}
 
 // ActivityData is the parsed result of any activity file (FIT, GPX, TCX).
 // All parsers produce this common struct.
@@ -23,6 +77,10 @@ type ActivityData struct {
 	// has none. activityutil.RecomputeMovingTimeForSport bounds moving time
 	// by it when the final sport differs from the parsed one.
 	DeviceMovingTimeS int `json:"-"`
+
+	// TotalsOrigins records where the imported totals come from. It is not
+	// persisted; the value plausibility check reads it at import time.
+	TotalsOrigins TotalsOrigins `json:"-"`
 
 	DistanceM      float64
 	ElevationGainM float64
