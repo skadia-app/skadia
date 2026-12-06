@@ -62,6 +62,18 @@ test_emit_url_format() {
   esac
 }
 
+test_emit_url_fails_outside_worktree() {
+  local dir out rc
+  dir="$(mktemp -d)"
+  cleanup_dirs+=("$dir")
+  set +e
+  out="$(cd "$dir" && "$TEST_DB_SH" emit-url 2>/dev/null)"
+  rc=$?
+  set -e
+  assert_eq "$rc" "1" "emit-url exits 1 outside a worktree"
+  assert_eq "$out" "" "emit-url prints nothing outside a worktree"
+}
+
 test_slug_stable() {
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
@@ -346,6 +358,7 @@ SQL
 
 run_test test_help_exits_zero
 run_test test_emit_url_format
+run_test test_emit_url_fails_outside_worktree
 run_test test_slug_stable
 run_test test_slug_same_for_home_aliases
 run_test test_fingerprint_changes_on_content_edit
