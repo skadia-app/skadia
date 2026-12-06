@@ -925,10 +925,11 @@ func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) e
 				if len(page) == 0 {
 					return
 				}
-				// Query which of the collected keys exist in user_files.
+				// Query which of the collected keys (and the main files of
+				// companion sidecars) exist in user_files.
 				checkRows, err := j.pool.Query(ctx,
 					`SELECT storage_path FROM user_files WHERE storage_backend = 's3' AND storage_path = ANY($1)`,
-					page)
+					registryLookupKeys(page))
 				if err != nil {
 					slog.Error("reconcile: batch orphan check query failed", "bucket", bkt, "err", err)
 					page = page[:0]
@@ -942,11 +943,9 @@ func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) e
 					}
 				}
 				checkRows.Close()
-				for _, key := range page {
-					if _, ok := known[key]; !ok {
-						r.OrphanWarnings++
-						slog.Warn("reconcile: orphan S3 object", "bucket", bkt, "key", key)
-					}
+				for _, key := range s3OrphanKeys(page, known) {
+					r.OrphanWarnings++
+					slog.Warn("reconcile: orphan S3 object", "bucket", bkt, "key", key)
 				}
 				page = page[:0]
 			}
@@ -962,6 +961,52 @@ func (j *ReconcileJob) checkS3Orphans(ctx context.Context, r *ReconcileResult) e
 		}
 	}
 	return nil
+}
+
+// companionSuffixes are the sidecar suffixes written next to a registered
+// main file (PutCompanion). Sidecars have no user_files row of their own.
+var companionSuffixes = []string{".meta.json", ".meta"}
+
+// companionBase returns the main-file key a sidecar key belongs to.
+func companionBase(key string) (string, bool) {
+	for _, suffix := range companionSuffixes {
+		if base, ok := strings.CutSuffix(key, suffix); ok && base != "" && !strings.HasSuffix(base, "/") {
+			return base, true
+		}
+	}
+	return "", false
+}
+
+// registryLookupKeys returns the keys to look up in user_files for a page of
+// listed S3 keys: every key plus the main-file key of each sidecar.
+func registryLookupKeys(page []string) []string {
+	lookup := make([]string, 0, len(page))
+	for _, key := range page {
+		lookup = append(lookup, key)
+		if base, ok := companionBase(key); ok {
+			lookup = append(lookup, base)
+		}
+	}
+	return lookup
+}
+
+// s3OrphanKeys returns the listed keys that have no registry entry. A sidecar
+// counts as registered when its main file is registered; a sidecar whose main
+// file is unknown is still reported.
+func s3OrphanKeys(page []string, known map[string]struct{}) []string {
+	var orphans []string
+	for _, key := range page {
+		if _, ok := known[key]; ok {
+			continue
+		}
+		if base, ok := companionBase(key); ok {
+			if _, ok := known[base]; ok {
+				continue
+			}
+		}
+		orphans = append(orphans, key)
+	}
+	return orphans
 }
 
 // allBuckets returns the distinct S3 buckets used by the configured bucketFn.
