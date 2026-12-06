@@ -28,17 +28,16 @@ describe('classifyUploadResponse', () => {
     expect(classifyUploadResponse({ parent_id: 'parent-2' })).toEqual({ state: 'imported', activityId: 'parent-2' })
   })
 
-  it.each(['enriched', 'replaced'])('maps an updated existing activity (%s) to imported', status => {
+  it.each(['enriched', 'replaced'])('maps an enriched or replaced existing activity (%s) to updated', status => {
     expect(classifyUploadResponse({ status, activity_id: 'act-2' })).toEqual({
-      state: 'imported',
+      state: 'updated',
       activityId: 'act-2',
     })
   })
 
-  it('maps a monitoring FIT file without activity to imported', () => {
+  it('maps a monitoring FIT file without activity to processed', () => {
     expect(classifyUploadResponse({ status: 'completed', data_type: 'non_activity', fit_type: 32 })).toEqual({
-      state: 'imported',
-      activityId: undefined,
+      state: 'processed',
     })
   })
 
@@ -51,9 +50,16 @@ describe('classifyUploadResponse', () => {
 })
 
 describe('classifyUploadError', () => {
-  it('maps the unsupported-file rejection (400) to unsupported', () => {
-    const err = problem(400, 'unsupported or unreadable file: unknown format')
-    expect(classifyUploadError(err)).toEqual({ state: 'unsupported' })
+  it.each([
+    'unsupported or unreadable file: unsupported format: notes.fit',
+    'unsupported or unreadable file: unsupported format after decompression: notes.fit.gz',
+  ])('maps an unsupported format rejection (400) to unsupported', detail => {
+    expect(classifyUploadError(problem(400, detail))).toEqual({ state: 'unsupported' })
+  })
+
+  it('treats a corrupt gzip file under the same 400 prefix as a failure with its reason', () => {
+    const detail = 'unsupported or unreadable file: decompress .gz: gzip: invalid header'
+    expect(classifyUploadError(problem(400, detail))).toEqual({ state: 'failed', error: detail })
   })
 
   it('keeps the server reason for parse failures (422)', () => {
@@ -71,8 +77,17 @@ describe('classifyUploadError', () => {
     expect(classifyUploadError(err)).toEqual({ state: 'failed', error: 'file exceeds maximum upload size' })
   })
 
-  it('falls back to the raw body when the server sent no problem document', () => {
-    expect(classifyUploadError(new ApiError(502, 'Bad Gateway'))).toEqual({ state: 'failed', error: 'Bad Gateway' })
+  it('does not surface non-JSON bodies such as proxy error pages, only the status', () => {
+    const html = '<html><body><h1>502 Bad Gateway</h1></body></html>'
+    expect(classifyUploadError(new ApiError(502, html))).toEqual({ state: 'failed', httpStatus: 502 })
+    expect(classifyUploadError(new ApiError(413, ''))).toEqual({ state: 'failed', httpStatus: 413 })
+  })
+
+  it('reports a JSON error without a usable reason by status', () => {
+    expect(classifyUploadError(new ApiError(500, '{"foo":1}', { foo: 1 }))).toEqual({
+      state: 'failed',
+      httpStatus: 500,
+    })
   })
 
   it('reports network failures by message', () => {
@@ -92,14 +107,18 @@ describe('summarizeBatch', () => {
     const summary = summarizeBatch([
       entry('imported'),
       entry('imported'),
+      entry('updated'),
+      entry('processed'),
       entry('duplicate'),
       entry('unsupported'),
       entry('failed'),
     ])
     expect(summary).toEqual({
-      total: 5,
-      settled: 5,
+      total: 7,
+      settled: 7,
       imported: 2,
+      updated: 1,
+      processed: 1,
       duplicate: 1,
       unsupported: 1,
       failed: 1,

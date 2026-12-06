@@ -217,26 +217,54 @@ describe('ImportHub', () => {
       mocks.apiUpload
         .mockResolvedValueOnce({ activity: { id: 'act-1' } })
         .mockResolvedValueOnce({ status: 'duplicate', activity_id: 'act-2' })
-        .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: unknown format'))
+        .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: unsupported format: weird.xml'))
         .mockRejectedValueOnce(problem(422, 'failed to parse FIT file: bad header'))
         .mockResolvedValueOnce({ status: 'enriched', activity_id: 'act-5' })
+        .mockResolvedValueOnce({ status: 'completed', data_type: 'non_activity', fit_type: 32 })
+        .mockRejectedValueOnce(problem(400, 'unsupported or unreadable file: decompress .gz: gzip: invalid header'))
 
       const { container } = renderUploadPanel()
-      dropFiles(container, ['ride.fit', 'again.fit', 'weird.xml', 'broken.fit', 'update.gpx'])
+      dropFiles(container, [
+        'ride.fit',
+        'again.fit',
+        'weird.xml',
+        'broken.fit',
+        'update.gpx',
+        'sleep.fit',
+        'bad.fit.gz',
+      ])
 
-      expect(await screen.findByText('5 Dateien verarbeitet')).toBeInTheDocument()
-      expect(screen.getByText('2 importiert · 1 Duplikat · 1 nicht unterstützt · 1 fehlgeschlagen')).toBeInTheDocument()
-      expect(screen.getAllByText(/^Importiert/)).toHaveLength(2)
+      expect(await screen.findByText('7 Dateien verarbeitet')).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          '1 importiert · 1 aktualisiert · 1 ohne Aktivität verarbeitet · 1 Duplikat · 1 nicht unterstützt · 2 fehlgeschlagen',
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getAllByText(/^Importiert/)).toHaveLength(1)
+      expect(screen.getByText(/^Aktualisiert/)).toBeInTheDocument()
+      expect(screen.getByText('Verarbeitet (keine Aktivität)')).toBeInTheDocument()
       expect(screen.getByText(/^Duplikat/)).toBeInTheDocument()
       expect(screen.getByText('Nicht unterstütztes Dateiformat')).toBeInTheDocument()
-      expect(screen.getByText('Fehlgeschlagen')).toBeInTheDocument()
+      expect(screen.getAllByText('Fehlgeschlagen')).toHaveLength(2)
       expect(screen.getByText('failed to parse FIT file: bad header')).toBeInTheDocument()
+      expect(screen.getByText(/decompress \.gz: gzip: invalid header/)).toBeInTheDocument()
       expect(screen.getAllByRole('button', { name: 'Aktivität öffnen' })).toHaveLength(3)
-      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '5')
+      expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '7')
 
       await userEvent.setup().click(screen.getByRole('button', { name: 'Weitere hochladen' }))
       expect(screen.queryByText('ride.fit')).not.toBeInTheDocument()
       expect(container.querySelector('input[type="file"]')).not.toBeNull()
+    })
+
+    it('shows a generic message with the status instead of a raw proxy error page', async () => {
+      const html = '<html><body><h1>502 Bad Gateway</h1></body></html>'
+      mocks.apiUpload.mockRejectedValueOnce(new ApiError(502, html))
+
+      const { container } = renderUploadPanel()
+      dropFiles(container, ['one.fit', 'two.fit'])
+
+      expect(await screen.findByText('Der Server hat die Datei nicht angenommen (HTTP 502)')).toBeInTheDocument()
+      expect(screen.queryByText(/Bad Gateway/)).not.toBeInTheDocument()
     })
 
     it('counts a failed request as processed and continues with the remaining files', async () => {
