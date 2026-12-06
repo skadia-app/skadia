@@ -98,6 +98,7 @@ vi.mock('@/hooks/useCapabilities', () => ({
 
 vi.mock('@/lib/mapStyles', () => ({
   buildLayerStyle: vi.fn(() => ({ version: 8, sources: {}, layers: [] })),
+  normalizeBasemapLang: (lang?: string) => (lang ? lang.split(/[-_]/)[0].toLowerCase() : 'en'),
 }))
 
 vi.mock('@/lib/theme', () => ({

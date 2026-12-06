@@ -1,7 +1,13 @@
+FROM scratch AS basemap-cache
+
 FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
+COPY basemap-assets.manifest.json ./
+COPY scripts/fetch-basemap-assets.mjs ./scripts/
+RUN --mount=type=bind,from=basemap-cache,target=/tmp/basemap-cache \
+    BASEMAP_ASSETS_CACHE_DIR=/tmp/basemap-cache npm run assets:basemap
 COPY . .
 RUN npm run build
 

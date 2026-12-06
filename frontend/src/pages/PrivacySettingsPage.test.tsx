@@ -34,6 +34,20 @@ vi.mock('@/providers/UserProvider', () => ({
   useUser: () => ({ locale: 'en', units: 'imperial' }),
 }))
 
+vi.mock('@/hooks/useBaseMapStyle', () => ({
+  useBaseMapStyle: () => ({
+    style: { version: 8, sources: {}, layers: [] },
+    styleKey: 'osm',
+    layerKey: 'osm',
+    layer: null,
+    isLoading: false,
+    isFallbackActive: false,
+    baseLayers: [],
+    overlays: [],
+    disabled: [],
+  }),
+}))
+
 vi.mock('maplibre-gl', () => {
   class MockMap {
     addControl = vi.fn()
@@ -46,6 +60,8 @@ vi.mock('maplibre-gl', () => {
       if (event === 'style.load') cb()
       return this
     })
+    off = vi.fn()
+    setStyle = vi.fn()
     isStyleLoaded = vi.fn(() => true)
     getLayer = vi.fn(() => false)
     getSource = vi.fn(() => undefined)

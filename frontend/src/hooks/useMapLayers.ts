@@ -150,7 +150,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
   const systemResult = useMapLayers()
   const userId = useCurrentUserId()
 
-  const { data: userLayersRaw } = useQuery<UserMapLayer[] | null, Error, UserMapLayer[]>({
+  const { data: userLayersRaw, isLoading: userLayersLoading } = useQuery<UserMapLayer[] | null, Error, UserMapLayer[]>({
     queryKey: ['user-map-layers', userId],
     queryFn: fetchUserMapLayers,
     staleTime: 60_000,
@@ -172,6 +172,7 @@ export function useMapLayersMerged(): UseMapLayersMergedResult {
 
   return {
     ...systemResult,
+    isLoading: systemResult.isLoading || (Boolean(userId) && userLayersLoading),
     base: [...systemResult.base, ...userBase],
     overlay: [...systemResult.overlay, ...userOverlay],
     systemBase: systemResult.base,

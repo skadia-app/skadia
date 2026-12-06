@@ -573,9 +573,9 @@
       "checkingAvailability": "Verfügbarkeit wird geprüft...",
       "available": "Offline-Karte verfügbar",
       "missing": "Offline-Karte nicht verfügbar",
-      "downloadInstruction": "PMTiles-Datei herunterladen:",
-      "dachRegion": "Region DACH",
-      "requires": "benötigt die",
+      "downloadInstruction": "PMTiles-Ausschnitt herunterladen (BBox und Maximal-Zoom angeben; der Kachelserver lädt die Datei automatisch):",
+      "targetFileHint": "Erwarteter Dateiname:",
+      "requires": "Benötigt die",
       "protomapsProject": "Protomaps-Projekt öffnen",
       "styleAvailablePrefix": "Der Kartenstil",
       "styleAvailableSuffix": "ist verfügbar.",
@@ -697,6 +697,10 @@
       "save": "Speichern"
     },
     "ownMapAria": "{{name}} (eigene Karte)",
+    "offlineFallback": {
+      "title": "Offline-Karte aktiv",
+      "message": "Externe Karte nicht erreichbar — Offline-Karte wird für diese Sitzung verwendet."
+    },
     "markerPrompt": {
       "title": "Marker-Name",
       "placeholder": "z. B. \"Lieblingskaffee\""
@@ -1707,8 +1711,7 @@
         "title": "Offline-Karte",
         "description": "Quellen für Vektorkacheln und Offline-Basemap.",
         "tileServer": "Vektorkachel-Server",
-        "tileServerDescriptionPrefix": "Lokaler Vektorkachel-Server, serviert Kacheln direkt aus PostGIS. URL via",
-        "tileServerDescriptionSuffix": "(Standard:",
+        "tileServerDescription": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
         "tileSources": "Tile-Quellen ({{count}})",
         "basemap": "Offline-Basemap (PMTiles)",
         "basemapDescription": "PMTiles-Datei als Offline-Basemap für die Kartenansicht.",

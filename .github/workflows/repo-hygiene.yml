@@ -181,6 +181,45 @@ jobs:
           cd services/api
           go test ./internal/migrate/migrations -run TestForbidsDirectDatabaseURLInTests -count=1
 
+  compose-guards:
+    name: Compose image guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        # actions/checkout v7.0.1 — pinned by SHA against tag-move attacks.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Verify Martin uses a -legacycpu image tag
+        run: |
+          set -euo pipefail
+          martin_image="$(
+            awk '
+              /^  martin:/ { in_martin=1; next }
+              in_martin && /^  [a-zA-Z0-9_-]+:/ { exit }
+              in_martin && /^[[:space:]]+image:[[:space:]]*/ {
+                sub(/^[[:space:]]+image:[[:space:]]*/, "")
+                print
+                exit
+              }
+            ' docker-compose.yml
+          )"
+          if [ -z "$martin_image" ]; then
+            echo "::error file=docker-compose.yml::Could not find martin service image."
+            exit 1
+          fi
+          ref_without_digest="${martin_image%@*}"
+          tag="${ref_without_digest##*:}"
+          if [[ "$ref_without_digest" != *:* ]] || [[ "$tag" != *-legacycpu ]]; then
+            echo "::error file=docker-compose.yml::Martin image '$martin_image' must use a -legacycpu tag for hosts without AVX2."
+            exit 1
+          fi
+          echo "Verified Martin image tag: $martin_image"
+
   large-files:
     name: Block files > 500 KB outside whitelist
     runs-on: ubuntu-24.04

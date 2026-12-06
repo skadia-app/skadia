@@ -573,9 +573,9 @@
       "checkingAvailability": "Vérification de la disponibilité...",
       "available": "Carte hors ligne disponible",
       "missing": "Carte hors ligne indisponible",
-      "downloadInstruction": "Télécharger le fichier PMTiles :",
-      "dachRegion": "Région DACH",
-      "requires": "requiert",
+      "downloadInstruction": "Télécharger un extrait PMTiles (indiquer la zone et le zoom maximal ; le serveur de tuiles le détecte automatiquement) :",
+      "targetFileHint": "Nom de fichier attendu :",
+      "requires": "Requiert",
       "protomapsProject": "Ouvrir le projet Protomaps",
       "styleAvailablePrefix": "Le style de carte",
       "styleAvailableSuffix": "est disponible.",
@@ -697,6 +697,10 @@
       "save": "Enregistrer"
     },
     "ownMapAria": "{{name}} (carte personnelle)",
+    "offlineFallback": {
+      "title": "Carte hors ligne active",
+      "message": "Carte externe inaccessible — utilisation de la carte hors ligne pour cette session."
+    },
     "markerPrompt": {
       "title": "Nom du marker",
       "placeholder": "p. ex. \"Cafe favori\""
@@ -1707,8 +1711,7 @@
         "title": "Carte hors ligne",
         "description": "Sources des tuiles vectorielles et de la basemap hors ligne.",
         "tileServer": "Serveur de tuiles vectorielles",
-        "tileServerDescriptionPrefix": "Serveur local de tuiles vectorielles, sert les tuiles directement depuis PostGIS. URL via",
-        "tileServerDescriptionSuffix": "(par défaut :",
+        "tileServerDescription": "Serveur local de tuiles vectorielles, accessible via le proxy API authentifié sous",
         "tileSources": "Sources de tuiles ({{count}})",
         "basemap": "Basemap hors ligne (PMTiles)",
         "basemapDescription": "Fichier PMTiles comme basemap hors ligne pour la vue carte.",

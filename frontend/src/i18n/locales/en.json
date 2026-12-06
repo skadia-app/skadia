@@ -573,9 +573,9 @@
       "checkingAvailability": "Checking availability...",
       "available": "Offline map available",
       "missing": "Offline map unavailable",
-      "downloadInstruction": "Download PMTiles file:",
-      "dachRegion": "DACH region",
-      "requires": "requires the",
+      "downloadInstruction": "Download a PMTiles extract (pass a bounding box and max zoom; the tile server picks it up automatically):",
+      "targetFileHint": "Expected filename:",
+      "requires": "Requires the",
       "protomapsProject": "Open Protomaps project",
       "styleAvailablePrefix": "The map style",
       "styleAvailableSuffix": "is available.",
@@ -697,6 +697,10 @@
       "save": "Save"
     },
     "ownMapAria": "{{name}} (own map)",
+    "offlineFallback": {
+      "title": "Using offline map",
+      "message": "External map unreachable — using the offline map for this session."
+    },
     "markerPrompt": {
       "title": "Marker name",
       "placeholder": "e.g. \"Favorite cafe\""
@@ -1707,8 +1711,7 @@
         "title": "Offline map",
         "description": "Sources for vector tiles and the offline basemap.",
         "tileServer": "Vector tile server",
-        "tileServerDescriptionPrefix": "Local vector tile server, serving tiles directly from PostGIS. URL via",
-        "tileServerDescriptionSuffix": "(default:",
+        "tileServerDescription": "Local vector tile server, served through the authenticated API proxy at",
         "tileSources": "Tile sources ({{count}})",
         "basemap": "Offline basemap (PMTiles)",
         "basemapDescription": "PMTiles file as offline basemap for the map view.",

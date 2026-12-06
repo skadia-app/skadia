@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import * as maplibregl from '@/lib/maplibre'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { patchActivityPhotoLocation, isVideoPhoto, type ActivityPhoto } from '@/api/activityPhotos'
-import { buildLayerStyle } from '@/lib/mapStyles'
-import { useMapLayers } from '@/hooks/useMapLayers'
-import { useCapabilities } from '@/hooks/useCapabilities'
+import { loadDefaultBaseStyle } from '@/lib/mapDefaults'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { apiDownload } from '@/api/client'
 import { useToast } from '@/lib/toast'
 import AuthenticatedImage from '@/components/AuthenticatedImage'
@@ -70,21 +70,28 @@ export default function PhotoGeoAssignmentOverlay({
   const addMarkerRef = useRef<((photo: PositionedPhoto, map: maplibregl.Map) => void) | null>(null)
   const patchMutateRef = useRef<((vars: PatchVars) => void) | null>(null)
 
-  const { base } = useMapLayers()
-  const { data: caps } = useCapabilities()
-
   // State: styleKey tracks the currently selected base layer key.
-  const [styleKey, setStyleKey] = useState<string>('osm')
+  const [styleKey, setStyleKey] = useState<string>(loadDefaultBaseStyle)
+  const {
+    baseLayers: base,
+    style: resolvedStyle,
+    styleKey: resolvedStyleKey,
+    isLoading: baseStyleLoading,
+  } = useBaseMapStyle({ selectedKey: styleKey })
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
-  // Sync styleKey to DB reality: if the persisted key is no longer in base
-  // (admin disabled it), fall back to base[0].
+  // Sync styleKey to DB reality once loaded: if the persisted key is no longer
+  // in base (admin disabled it), fall back to base[0].
   useEffect(() => {
-    if (base.length > 0 && !base.find(l => l.key === styleKey)) {
+    if (!baseStyleLoading && base.length > 0 && !base.find(l => l.key === styleKey)) {
       setStyleKey(base[0].key)
     }
-  }, [base, styleKey])
-
-  const selectedLayer = base.find(l => l.key === styleKey) ?? base[0]
+  }, [baseStyleLoading, base, styleKey])
   const [pending, setPending] = useState<ActivityPhoto[]>(unpositionedPhotos)
   const [assigned, setAssigned] = useState<PositionedPhoto[]>(positionedPhotos)
 
@@ -213,14 +220,16 @@ export default function PhotoGeoAssignmentOverlay({
 
     let fitDone = false
 
-    const initStyle = selectedLayer ? buildLayerStyle(selectedLayer, caps ?? {}) : null
+    const initStyle = resolvedStyleRef.current
     if (!initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container: el,
-      style: initStyle as import('maplibre-gl').StyleSpecification | string,
+      style: initStyle,
       center: [0, 0],
       zoom: 1,
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
     requestAnimationFrame(() => map.resize())
@@ -268,17 +277,18 @@ export default function PhotoGeoAssignmentOverlay({
       map.remove()
       mapRef.current = null
     }
-    // selectedLayer?.key triggers re-run once layers load; mapRef.current guard prevents re-init.
+    // hasStyle flips false -> true once layers+capabilities finish loading; mapRef.current guard prevents re-init.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedLayer?.key])
+  }, [hasStyle])
 
   // ── Style change ──────────────────────────────────────────────────────────
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !selectedLayer) return
-    map.setStyle(buildLayerStyle(selectedLayer, caps ?? {}) as import('maplibre-gl').StyleSpecification | string)
-  }, [selectedLayer, caps])
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // ── Drop indicator ────────────────────────────────────────────────────────
 

@@ -25,12 +25,17 @@ export function OfflineMapSettings() {
       {!caps?.offline_map && (
         <div className="text-xs text-neutral-500 dark:text-neutral-400 space-y-2 pl-4">
           <p>{t('map.offline.downloadInstruction')}</p>
-          <code className="block bg-neutral-100 dark:bg-neutral-800 px-2 py-1.5 rounded font-mono text-xs">
-            ./scripts/download-pmtiles.sh
+          <code className="block bg-neutral-100 dark:bg-neutral-800 px-2 py-1.5 rounded font-mono text-xs break-all">
+            ./scripts/download-pmtiles.sh &lt;minLon,minLat,maxLon,maxLat&gt; &lt;maxZoom&gt;
           </code>
           <p>
-            {t('map.offline.dachRegion')}. {t('map.offline.requires')}{' '}
-            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">pmtiles</code> CLI
+            {t('map.offline.targetFileHint')}{' '}
+            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">
+              data/tiles/basemap.pmtiles
+            </code>
+            . {t('map.offline.requires')}{' '}
+            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">pmtiles</code> /{' '}
+            <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono">go-pmtiles</code> CLI.
           </p>
           <p>
             <a

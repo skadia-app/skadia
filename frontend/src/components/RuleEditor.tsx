@@ -16,6 +16,8 @@ import { isSupportedLanguage, type SupportedLanguage } from '@/i18n/languages'
 import { localizeString, type LocalizedString } from '@/i18n/localizedString'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import {
   distanceFromDisplayValue,
   distanceInputUnit,
@@ -1267,71 +1269,94 @@ function CircleGeofenceInner({
     if (src) src.setData(buildCircleGeoJSON(clat, clon, r) as any)
   }
 
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
+
   useEffect(() => {
-    if (!containerRef.current) return
+    const initStyle = resolvedStyleRef.current
+    if (!containerRef.current || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          basemap: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap',
-          },
-        },
-        layers: [{ id: 'basemap-tiles', type: 'raster', source: 'basemap', minzoom: 0, maxzoom: 19 }],
-      },
+      style: initStyle,
       center: [lon || 10.0, lat || 51.0],
       zoom: lat ? 11 : 5,
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 
-    map.on('load', () => {
-      map.addSource(circleSourceId, {
-        type: 'geojson',
-        data: buildCircleGeoJSON(lat || 51, lon || 10, radiusM || 1000) as any,
-      })
-      map.addLayer({
-        id: 'gfc-fill',
-        type: 'fill',
-        source: circleSourceId,
-        paint: { 'fill-color': '#f97316', 'fill-opacity': 0.2 },
-      })
-      map.addLayer({
-        id: 'gfc-outline',
-        type: 'line',
-        source: circleSourceId,
-        paint: { 'line-color': '#f97316', 'line-width': 2 },
-      })
+    let controlsBound = false
+    const addCircleOverlays = () => {
+      const s = stateRef.current
+      if (!map.getSource(circleSourceId)) {
+        map.addSource(circleSourceId, {
+          type: 'geojson',
+          data: buildCircleGeoJSON(s.lat || 51, s.lon || 10, s.radiusM || 1000) as any,
+        })
+      }
+      if (!map.getLayer('gfc-fill')) {
+        map.addLayer({
+          id: 'gfc-fill',
+          type: 'fill',
+          source: circleSourceId,
+          paint: { 'fill-color': '#f97316', 'fill-opacity': 0.2 },
+        })
+      }
+      if (!map.getLayer('gfc-outline')) {
+        map.addLayer({
+          id: 'gfc-outline',
+          type: 'line',
+          source: circleSourceId,
+          paint: { 'line-color': '#f97316', 'line-width': 2 },
+        })
+      }
 
-      const marker = new maplibregl.Marker({ color: '#f97316', draggable: true })
-        .setLngLat([lon || 10.0, lat || 51.0])
-        .addTo(map)
-      markerRef.current = marker
+      if (!controlsBound) {
+        controlsBound = true
+        const marker = new maplibregl.Marker({ color: '#f97316', draggable: true })
+          .setLngLat([s.lon || 10.0, s.lat || 51.0])
+          .addTo(map)
+        markerRef.current = marker
 
-      marker.on('dragend', () => {
-        const lngLat = marker.getLngLat()
-        const s = stateRef.current
-        updateCircle(map, lngLat.lat, lngLat.lng, s.radiusM || 1000)
-        onChange(lngLat.lat, lngLat.lng, s.radiusM || 1000)
-      })
+        marker.on('dragend', () => {
+          const lngLat = marker.getLngLat()
+          const cur = stateRef.current
+          updateCircle(map, lngLat.lat, lngLat.lng, cur.radiusM || 1000)
+          onChange(lngLat.lat, lngLat.lng, cur.radiusM || 1000)
+        })
 
-      map.on('click', e => {
-        const { lat: clat, lng: clng } = e.lngLat
-        marker.setLngLat([clng, clat])
-        const s = stateRef.current
-        updateCircle(map, clat, clng, s.radiusM || 1000)
-        onChange(clat, clng, s.radiusM || 1000)
-      })
-    })
+        map.on('click', e => {
+          const { lat: clat, lng: clng } = e.lngLat
+          marker.setLngLat([clng, clat])
+          const cur = stateRef.current
+          updateCircle(map, clat, clng, cur.radiusM || 1000)
+          onChange(clat, clng, cur.radiusM || 1000)
+        })
+      }
+    }
+
+    map.on('style.load', addCircleOverlays)
+    map.on('load', addCircleOverlays)
 
     return () => {
       map.remove()
+      mapRef.current = null
+      markerRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [hasStyle])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   useEffect(() => {
     const map = mapRef.current

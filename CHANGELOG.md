@@ -6,13 +6,27 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ## 2026-12-06
 
+### Added
+
+- Self-hosted offline vector base maps now render end-to-end across all maps in Skadia from a local `data/tiles/basemap.pmtiles` archive, with self-hosted fonts and map icons served directly from the Skadia instance, zero external map requests, automatic light/dark palette matching your app theme, and labels in your selected language (`de`, `en`, `fr`, `it`, `es`).
+- When an external base map is unreachable (offline or behind a captive portal) and an offline base map is available, Skadia automatically falls back to the offline base map for the session and displays a one-time notice without overwriting your saved default or changing your dark/light theme.
+- All maps in Skadia — including activity detail maps, multisport maps, segment minimaps, track editors, comparison maps, tag/privacy/zone editors, and static activity track thumbnails — now follow your configured default base layer from Settings and preserve overlays across theme, language, and base-layer switches.
+
 ### Changed
 
+- The tile server container now runs `ghcr.io/maplibre/martin:2.0.0-legacycpu` (no AVX2 required) with PMTiles directory caching enabled, tile payload caching disabled for strict per-user isolation, Web UI disabled, and automatic hot-reload of `basemap.pmtiles` without restarting the container; the shared `data/tiles` mount uses `:ro,z` so both API and tile server containers can read it on SELinux hosts.
+- `scripts/download-pmtiles.sh` now requires an explicit bounding box and max zoom, resolves the newest available daily build, estimates size via `--dry-run`, checks free disk space before prompting, reads `.env` tile directory overrides, and writes atomically with container-readable permissions (`0644`).
+- The API tile proxy (`/api/v1/tiles/*`) is now configurable via `MARTIN_URL`, restricts proxied paths to `catalog`, `<source>`, and `<source>/{z}/{x}/{y}` for sources published by the tile server (returning 404 for all other paths), coalesces catalog refreshes with stale-snapshot fallback, sends `Vary: Authorization, X-API-Key`, and serves catalog/TileJSON with `private, no-cache`.
+- A database migration removes the obsolete `local` system base layer (`style_url = '/api/v1/tiles/style.json'`) and updates the unmodified `offline` layer attribution to link Protomaps and OpenStreetMap.
+- Removed the legacy `VITE_MARTIN_URL` frontend environment variable and dropped `https://protomaps.github.io` from the Content-Security-Policy header.
 - Automatic fusion-candidate checks after imports now coalesce behind a 15-second trailing debounce and complete silently when no new candidates are found; a notification appears in the Notification Center only when genuinely new multi-device fusion candidates are discovered (#117).
 - A database migration sets new accounts to start with a non-stale fusion cache, adds a wall-clock invalidation timestamp for cross-replica debouncing, backfills empty accounts still on the legacy initial counter, and normalizes legacy non-canonical `fusion_candidates` pairs so dismissing them works reliably (#117).
 
 ### Fixed
 
+- Heatmaps on the activity comparison and lift inspector maps work again because all map views now attach authentication headers exclusively to same-origin `/api/v1/tiles/` requests (and never to foreign tile hosts).
+- The `offline_map` capability now reports available only when both `basemap.pmtiles` is present and non-empty and the tile server actively publishes the `basemap` source.
+- Cold-loading the map page no longer gets stuck on an interim base layer before capabilities arrive, settings no longer overwrite a capability-blocked default, and maps that previously read the wrong `skadia-map-defaults` key now load your stored default reliably.
 - Empty accounts and accounts with fewer than two GPS activities no longer spawn empty fusion-queue background jobs or notifications, and uploading multiple files no longer fires one fusion job per file (#117).
 - The Active Jobs popover now pins running jobs above recently finished jobs inside a scrollable viewport-bounded panel so long-running jobs are no longer buried below newer completions (#123).
 - Fusion candidate detection now requires real temporal overlap whenever both activities have a valid end time or elapsed duration instead of matching consecutive non-overlapping activities recorded from the same start area, while still matching late-started second devices (#124).

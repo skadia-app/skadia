@@ -20,6 +20,7 @@ import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, featureConfigured } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
 import { getToken } from '@/lib/auth'
+import { getTileBaseUrl } from '@/lib/mapRequestTransform'
 import {
   fetchOSMStatus,
   importLifts,
@@ -98,9 +99,9 @@ export default function AdminMapTilesSubTab() {
 
   const importLiftsMut = useMutation({ mutationFn: importLifts })
 
-  // Local vector-tile server (configured via VITE_MARTIN_URL). The tile server's
-  // catalog endpoint lists every published tile source under `tiles`.
-  const tileBase = (import.meta.env.VITE_MARTIN_URL as string | undefined) ?? '/api/v1/tiles'
+  // Local vector-tile server served through the authenticated API tile proxy.
+  // The tile server's catalog endpoint lists every published tile source under `tiles`.
+  const tileBase = getTileBaseUrl()
   const catalogUrl = `${tileBase}/catalog`
   const [tileStatus, setTileStatus] = useState<'loading' | 'ok' | 'unavailable'>('loading')
   const [tileSources, setTileSources] = useState<string[]>([])
@@ -614,15 +615,11 @@ export default function AdminMapTilesSubTab() {
               </div>
             </div>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              {t('settings.adminMapTiles.offline.tileServerDescriptionPrefix')}{' '}
-              <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono text-xs">
-                VITE_MARTIN_URL
-              </code>{' '}
-              {t('settings.adminMapTiles.offline.tileServerDescriptionSuffix')}{' '}
+              {t('settings.adminMapTiles.offline.tileServerDescription')}{' '}
               <code className="px-1 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 font-mono text-xs">
                 /api/v1/tiles
               </code>
-              ).
+              .
             </p>
             <p className="text-xs text-neutral-400 dark:text-neutral-500 font-mono break-all">{catalogUrl}</p>
             {tileStatus === 'ok' && tileSources.length > 0 && (

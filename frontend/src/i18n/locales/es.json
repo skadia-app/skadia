@@ -573,9 +573,9 @@
       "checkingAvailability": "Comprobando disponibilidad...",
       "available": "Mapa sin conexión disponible",
       "missing": "Mapa sin conexión no disponible",
-      "downloadInstruction": "Descargar archivo PMTiles:",
-      "dachRegion": "Región DACH",
-      "requires": "requiere",
+      "downloadInstruction": "Descargar un extracto PMTiles (indica el rectángulo y el zoom máximo; el servidor de tiles lo detecta automáticamente):",
+      "targetFileHint": "Nombre de archivo esperado:",
+      "requires": "Requiere",
       "protomapsProject": "Abrir proyecto Protomaps",
       "styleAvailablePrefix": "El estilo de mapa",
       "styleAvailableSuffix": "está disponible.",
@@ -697,6 +697,10 @@
       "save": "Guardar"
     },
     "ownMapAria": "{{name}} (mapa propio)",
+    "offlineFallback": {
+      "title": "Mapa sin conexión activo",
+      "message": "Mapa externo inaccesible — usando el mapa sin conexión durante esta sesión."
+    },
     "markerPrompt": {
       "title": "Nombre del marker",
       "placeholder": "p. ej. \"Cafe favorito\""
@@ -1707,8 +1711,7 @@
         "title": "Mapa sin conexión",
         "description": "Fuentes para tiles vectoriales y basemap sin conexión.",
         "tileServer": "Servidor de tiles vectoriales",
-        "tileServerDescriptionPrefix": "Servidor local de tiles vectoriales que sirve tiles directamente desde PostGIS. URL mediante",
-        "tileServerDescriptionSuffix": "(predeterminado:",
+        "tileServerDescription": "Servidor local de tiles vectoriales, servido a través del proxy API autenticado en",
         "tileSources": "Fuentes de tiles ({{count}})",
         "basemap": "Basemap sin conexión (PMTiles)",
         "basemapDescription": "Archivo PMTiles como basemap sin conexión para la vista de mapa.",

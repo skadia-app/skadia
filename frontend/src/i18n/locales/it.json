@@ -573,9 +573,9 @@
       "checkingAvailability": "Verifica disponibilità...",
       "available": "Mappa offline disponibile",
       "missing": "Mappa offline non disponibile",
-      "downloadInstruction": "Scarica il file PMTiles:",
-      "dachRegion": "Regione DACH",
-      "requires": "richiede",
+      "downloadInstruction": "Scarica un estratto PMTiles (indica il rettangolo e lo zoom massimo; il server di tile lo rileva automaticamente):",
+      "targetFileHint": "Nome file atteso:",
+      "requires": "Richiede",
       "protomapsProject": "Apri il progetto Protomaps",
       "styleAvailablePrefix": "Lo stile mappa",
       "styleAvailableSuffix": "è disponibile.",
@@ -697,6 +697,10 @@
       "save": "Salva"
     },
     "ownMapAria": "{{name}} (mappa personale)",
+    "offlineFallback": {
+      "title": "Mappa offline attiva",
+      "message": "Mappa esterna non raggiungibile — utilizzo della mappa offline per questa sessione."
+    },
     "markerPrompt": {
       "title": "Nome marker",
       "placeholder": "es. \"Cafe preferito\""
@@ -1707,8 +1711,7 @@
         "title": "Mappa offline",
         "description": "Fonti per tile vettoriali e basemap offline.",
         "tileServer": "Server tile vettoriali",
-        "tileServerDescriptionPrefix": "Server locale di tile vettoriali, serve tile direttamente da PostGIS. URL via",
-        "tileServerDescriptionSuffix": "(predefinito:",
+        "tileServerDescription": "Server locale di tile vettoriali, accessibile tramite il proxy API autenticato su",
         "tileSources": "Fonti tile ({{count}})",
         "basemap": "Basemap offline (PMTiles)",
         "basemapDescription": "File PMTiles come basemap offline per la vista mappa.",

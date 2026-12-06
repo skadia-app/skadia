@@ -229,7 +229,8 @@ services:
       - ${BROUTER_SEGMENTS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/segments}:/data/brouter/segments${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${DEM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/dem}:/data/dem${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
-      - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
+      # ${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z} (shared) because martin container also mounts this path — ${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z} would cause SELinux permission denied
+      - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z}
       # Shared with the ML container; ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} is required so both containers can read
       # document inputs and sidecars under rootless SELinux.
       - ${LIBRARY_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/library}:/data/library${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
@@ -267,12 +268,15 @@ services:
       - ${BROUTER_PROFILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/brouter/profiles}:/data/brouter/profiles${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
 
   martin:
-    image: ghcr.io/maplibre/martin:v0.18.0@sha256:8a7f3d594f1a06d9b79e79af5804eccbb294fbc0b81fb0741e99988e526487b1
+    # Pin a -legacycpu tag so Martin runs on CPUs without AVX2 (the default
+    # Martin 2.0 image fails with SIGILL on older x86_64 hosts). CI enforces
+    # the -legacycpu tag suffix.
+    image: ghcr.io/maplibre/martin:2.0.0-legacycpu@sha256:08226a6ee0468326b87cc36ae61587085280d86f537741ff9fa85469459610dc
     profiles: ["full-local-data"]
     command: --config /config/config.yaml
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/health"]
+      test: ["CMD", "/usr/local/bin/martin", "health"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -282,7 +286,8 @@ services:
       - "traefik.enable=false"
     volumes:
       - ./services/martin/config.yaml:/config/config.yaml${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
-      - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
+      # ${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z} (shared) because api container also mounts this path — ${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z} would cause SELinux permission denied
+      - ${TILES_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/tiles}:/data/tiles${SKADIA_VOLUME_OPTS_RO_SHARED:-:ro,z}
     environment:
       DATABASE_URL: postgres://skadia:${POSTGRES_PASSWORD}@postgres:5432/skadia?sslmode=disable
     depends_on:
