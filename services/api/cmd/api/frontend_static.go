@@ -67,7 +67,7 @@ func frontendStaticHandler(root *os.Root) http.HandlerFunc {
 		}
 
 		if rel, ok := frontendStaticRelPath(r.URL.Path); ok {
-			if strings.HasPrefix(r.URL.Path, "/assets/") {
+			if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/basemap-assets/") {
 				if info, err := root.Stat(rel); err == nil && !info.IsDir() {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}

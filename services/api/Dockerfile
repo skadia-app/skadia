@@ -1,9 +1,16 @@
+FROM scratch AS basemap-cache
+
 FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend-builder
 
 WORKDIR /frontend
 
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
+
+COPY frontend/basemap-assets.manifest.json ./
+COPY frontend/scripts/fetch-basemap-assets.mjs ./scripts/
+RUN --mount=type=bind,from=basemap-cache,target=/tmp/basemap-cache \
+    BASEMAP_ASSETS_CACHE_DIR=/tmp/basemap-cache npm run assets:basemap
 
 COPY frontend/ ./
 ARG SKADIA_GIT_COMMIT=unknown

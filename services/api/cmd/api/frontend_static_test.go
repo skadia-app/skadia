@@ -15,6 +15,7 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "index.html"), "<!doctype html><div id=\"root\">app</div>")
 	writeTestFile(t, filepath.Join(dir, "assets", "app.js"), "console.log('app')")
+	writeTestFile(t, filepath.Join(dir, "basemap-assets", "v4-test", "fonts", "Noto Sans Regular", "0-255.pbf"), "glyphs")
 
 	router := chi.NewRouter()
 	router.Get("/api/v1/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -28,6 +29,8 @@ func TestMountFrontendStaticServesSPAWithoutMaskingAPI404(t *testing.T) {
 	assertStaticResponse(t, router, "/dashboard", http.StatusOK, "text/html", "app")
 	assertStaticResponse(t, router, "/assets/app.js", http.StatusOK, "text/javascript", "console.log")
 	assertStaticHeader(t, router, "/assets/app.js", "Cache-Control", "public, max-age=31536000, immutable")
+	assertStaticResponse(t, router, "/basemap-assets/v4-test/fonts/Noto%20Sans%20Regular/0-255.pbf", http.StatusOK, "", "glyphs")
+	assertStaticHeader(t, router, "/basemap-assets/v4-test/fonts/Noto%20Sans%20Regular/0-255.pbf", "Cache-Control", "public, max-age=31536000, immutable")
 	assertStaticResponse(t, router, "/api/v1/health", http.StatusNoContent, "", "")
 	assertStaticResponse(t, router, "/api/v1/missing", http.StatusNotFound, "", "")
 	assertStaticResponse(t, router, "/assets/missing.js", http.StatusNotFound, "", "")
