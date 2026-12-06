@@ -23,6 +23,8 @@ import { fmtDateCompact } from '@/lib/format'
 import { displayActivityTitle } from '@/lib/activityTitle'
 import { displayTagName } from '@/lib/i18nDisplay'
 import { sportLabel } from '@/lib/sportTaxonomy'
+import { mapRequestTransform } from '@/lib/mapRequestTransform'
+import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import * as maplibregl from '@/lib/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import ColorPicker from '@/components/ColorPicker'
@@ -66,28 +68,27 @@ function LocationPinMiniMap({
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
+  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const resolvedStyleRef = useRef(resolvedStyle)
+  const resolvedStyleKeyRef = useRef(resolvedStyleKey)
+  resolvedStyleRef.current = resolvedStyle
+  resolvedStyleKeyRef.current = resolvedStyleKey
+  const hasStyle = resolvedStyle !== null
+  const appliedStyleKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     const container = mapContainerRef.current
-    if (!container) return
+    const initStyle = resolvedStyleRef.current
+    if (!container || !initStyle) return
+    appliedStyleKeyRef.current = resolvedStyleKeyRef.current
 
     const map = new maplibregl.Map({
       container,
-      style: {
-        version: 8,
-        sources: {
-          basemap: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap',
-          },
-        },
-        layers: [{ id: 'tiles', type: 'raster', source: 'basemap', minzoom: 0, maxzoom: 19 }],
-      },
+      style: initStyle,
       center: [lng ?? 10.0, lat ?? 51.0],
       zoom: lat != null ? 11 : 5,
-      attributionControl: false,
+      attributionControl: { compact: true },
+      transformRequest: mapRequestTransform,
     })
     mapRef.current = map
 
@@ -111,8 +112,17 @@ function LocationPinMiniMap({
 
     return () => {
       map.remove()
+      mapRef.current = null
+      markerRef.current = null
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hasStyle]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !resolvedStyle || !resolvedStyleKey || appliedStyleKeyRef.current === resolvedStyleKey) return
+    appliedStyleKeyRef.current = resolvedStyleKey
+    map.setStyle(resolvedStyle)
+  }, [resolvedStyle, resolvedStyleKey])
 
   // Sync marker when lat/lng changes externally (e.g., user types in inputs)
   useEffect(() => {
