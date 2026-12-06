@@ -1,0 +1,5 @@
+-- Intentionally a no-op. country_code belongs to the osm_boundaries schema
+-- created by 000012_osm_tables; the up migration only restores it where an
+-- earlier import dropped it. Dropping it here would leave databases migrated
+-- from scratch without a column they had before the up migration, and would
+-- discard imported country codes.

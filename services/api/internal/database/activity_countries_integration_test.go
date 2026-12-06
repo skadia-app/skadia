@@ -14,7 +14,7 @@ import (
 
 func TestRefreshActivityVisitedCountriesWithoutOSMBoundariesUsesPointCodes(t *testing.T) {
 	pool := testdb.Open(t)
-	db := New(pool)
+	db := &DB{Pool: pool}
 	ctx := context.Background()
 	userID := uuid.New().String()
 	activityID := uuid.New().String()
