@@ -76,6 +76,14 @@ func enrichTrackAnalysisGraph(
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 
+	exists, err := lockActivityForTrackAnalysisTx(ctx, tx, activityID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+
 	if err := deleteExistingTrackAnalysisTx(ctx, tx, activityID); err != nil {
 		return err
 	}
