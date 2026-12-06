@@ -13,8 +13,10 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -532,56 +534,81 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 
 	// Quellen-Handling für Fusion-Ergebnis und Multisport-Parent.
 	sourcesMode := r.URL.Query().Get("sources")
+	var childIDs []string
+	if sourcesMode == "delete" {
+		rows, qErr := h.DB.Pool.Query(r.Context(),
+			`SELECT id FROM activities WHERE parent_id = $1 AND user_id = $2`, id, userID)
+		if qErr != nil {
+			slog.Error("delete activity: query child activities failed", "error", qErr)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list child activities", r.URL.Path)
+			return
+		}
+		for rows.Next() {
+			var cid string
+			if err := rows.Scan(&cid); err != nil {
+				slog.Error("delete activity: scan child id failed", "error", err)
+				rows.Close()
+				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to scan child activity", r.URL.Path)
+				return
+			}
+			childIDs = append(childIDs, cid)
+		}
+		if err := rows.Err(); err != nil {
+			slog.Error("delete activity: rows iteration error", "error", err)
+			rows.Close()
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list child activities", r.URL.Path)
+			return
+		}
+		rows.Close()
+	}
+
+	lockIDs := make([]string, 0, 1+len(childIDs))
+	lockIDs = append(lockIDs, id)
+	lockIDs = append(lockIDs, childIDs...)
+	for _, lockID := range lockIDs {
+		shutdown.Cancel("post-commit-fusion-cleanup:" + lockID)
+	}
+	unlockLocks, lockErr := h.acquireActivityPostProcessLocksSorted(r.Context(), lockIDs)
+	if lockErr != nil {
+		slog.Error("delete activity: acquire postprocess lock failed", "id", id, "error", lockErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	defer unlockLocks()
+
+	// Switch to a bounded non-cancellable context before destructive mutations
+	// so a client disconnect mid-delete cannot leave deleted files with a live
+	// DB row or half-deleted children.
+	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
+	defer deleteCancel()
+
 	if sourcesMode == "restore" {
 		// Alle Kinder/Quellen wieder sichtbar machen.
-		if _, err := h.DB.Pool.Exec(r.Context(),
+		if _, err := h.DB.Pool.Exec(deleteCtx,
 			`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2`,
 			id, userID,
 		); err != nil {
 			slog.Warn("delete activity: restore sources failed", "error", err)
 		}
 	} else if sourcesMode == "delete" {
-		// Alle Kinder/Quellen ebenfalls löschen (rekursiv eine Ebene).
-		childIDs := []string{}
-		rows, _ := h.DB.Pool.Query(r.Context(),
-			`SELECT id FROM activities WHERE parent_id = $1 AND user_id = $2`, id, userID)
-		if rows != nil {
-			for rows.Next() {
-				var cid string
-				if err := rows.Scan(&cid); err != nil {
-					slog.Error("delete activity: scan child id failed", "error", err)
-					rows.Close()
-					httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to scan child activity", r.URL.Path)
-					return
-				}
-				childIDs = append(childIDs, cid)
-			}
-			if err := rows.Err(); err != nil {
-				slog.Error("delete activity: rows iteration error", "error", err)
-				rows.Close()
-				httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to list child activities", r.URL.Path)
-				return
-			}
-			rows.Close()
-		}
 		for _, cid := range childIDs {
-			h.cleanupActivityFiles(r.Context(), userID, cid)
-			if err := h.DB.DeleteActivity(r.Context(), userID, cid); err != nil {
+			h.cleanupActivityFiles(deleteCtx, userID, cid)
+			if err := h.DB.DeleteActivity(deleteCtx, userID, cid); err != nil && !errors.Is(err, database.ErrActivityNotFound) {
 				slog.Warn("delete activity: delete child failed", "child_id", cid, "error", err)
 			}
 		}
 	}
 
 	// Clean up ShadowFS files before deleting the activity row.
-	h.cleanupActivityFiles(r.Context(), userID, id)
+	h.cleanupActivityFiles(deleteCtx, userID, id)
 
 	// Explicitly remove best efforts before hard-delete (belt-and-suspenders: ON DELETE CASCADE
 	// handles this, but an explicit call makes the intent clear and simplifies future soft-delete migrations).
-	if err := h.DB.DeleteBestEffortsForActivity(r.Context(), userID, id); err != nil {
+	if err := h.DB.DeleteBestEffortsForActivity(deleteCtx, userID, id); err != nil {
 		slog.Warn("delete activity: clean up best efforts failed", "id", id, "error", err)
 	}
 
-	if err := h.DB.DeleteActivity(r.Context(), userID, id); err != nil {
+	if err := h.DB.DeleteActivity(deleteCtx, userID, id); err != nil {
 		if errors.Is(err, database.ErrActivityNotFound) {
 			httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
 			return
@@ -590,9 +617,51 @@ func (h *Handler) DeleteActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete activity", r.URL.Path)
 		return
 	}
+	unlockLocks()
 
-	h.DB.InvalidateTerraIncognitaCache(r.Context(), userID)
+	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	defer cacheCancel()
+	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// acquireActivityPostProcessLocksSorted acquires per-activity postprocess locks
+// for the deduplicated activity IDs in ascending lexical order to prevent
+// multi-activity lock-ordering inversions. If acquiring any lock fails, all
+// previously acquired locks are released before returning the error.
+func (h *Handler) acquireActivityPostProcessLocksSorted(ctx context.Context, ids []string) (func(), error) {
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	slices.Sort(unique)
+
+	unlocks := make([]func(), 0, len(unique))
+	releaseAll := func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+	for _, id := range unique {
+		unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, id)
+		if err != nil {
+			releaseAll()
+			return nil, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+	var once sync.Once
+	return func() {
+		once.Do(releaseAll)
+	}, nil
 }
 
 // DeleteActivities bulk-deletes multiple activities owned by the authenticated user.
@@ -637,17 +706,17 @@ func (h *Handler) DeleteActivities(w http.ResponseWriter, r *http.Request) {
 		childRows.Close()
 	}
 
-	// Clean up ShadowFS files for each activity (including children) before bulk-deleting the DB rows.
-	for _, actID := range body.IDs {
-		h.cleanupActivityFiles(r.Context(), userID, actID)
-	}
-	for _, cid := range childIDs {
-		h.cleanupActivityFiles(r.Context(), userID, cid)
-	}
-
 	allDeleteIDs := body.IDs
 	if len(childIDs) > 0 {
 		allDeleteIDs = append(allDeleteIDs, childIDs...)
+	}
+	for _, actID := range allDeleteIDs {
+		shutdown.Cancel("post-commit-fusion-cleanup:" + actID)
+	}
+
+	// Clean up ShadowFS files for each activity (including children) before bulk-deleting the DB rows.
+	for _, actID := range allDeleteIDs {
+		h.cleanupActivityFiles(r.Context(), userID, actID)
 	}
 	deleted, err := h.DB.DeleteActivities(r.Context(), userID, allDeleteIDs)
 	if err != nil {
@@ -1617,8 +1686,20 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	shutdown.Cancel("post-commit-fusion-cleanup:" + parentID)
+	unlockParent, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, parentID)
+	if lockErr != nil {
+		slog.Error("ungroup activities: acquire postprocess lock failed", "parent_id", parentID, "error", lockErr)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock multisport group", r.URL.Path)
+		return
+	}
+	defer unlockParent()
+
+	deleteCtx, deleteCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	defer deleteCancel()
+
 	// Release children.
-	if _, err := h.DB.Pool.Exec(ctx,
+	if _, err := h.DB.Pool.Exec(deleteCtx,
 		`UPDATE activities SET parent_id = NULL WHERE parent_id = $1 AND user_id = $2`,
 		parentID, userID); err != nil {
 		slog.Error("ungroup activities: release children failed", "parent_id", parentID, "error", err)
@@ -1627,17 +1708,20 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Clean up ShadowFS files before deleting the parent.
-	h.cleanupActivityFiles(ctx, userID, parentID)
+	h.cleanupActivityFiles(deleteCtx, userID, parentID)
 
 	// Delete the parent.
-	if _, err := h.DB.Pool.Exec(ctx,
+	if _, err := h.DB.Pool.Exec(deleteCtx,
 		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
 		parentID, userID); err != nil {
 		slog.Error("ungroup activities: delete parent failed", "parent_id", parentID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete multisport group", r.URL.Path)
 		return
 	}
+	unlockParent()
 
-	h.DB.InvalidateTerraIncognitaCache(ctx, userID)
+	cacheCtx, cacheCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cacheCancel()
+	h.DB.InvalidateTerraIncognitaCache(cacheCtx, userID)
 	w.WriteHeader(http.StatusNoContent)
 }
