@@ -7527,7 +7527,7 @@
       "entryCount_other": "{{count}} Einträge",
       "due": "Wartung fällig",
       "dueSoon": "Bald fällig",
-      "overdueBy": "Überfällig um {{amount}}"
+      "overdueBy": "{{amount}} überfällig"
     },
     "gear": {
       "title": "Ausrüstung",
