@@ -1185,6 +1185,7 @@
       "too_many_requests": "Troppe richieste. Attendi un momento.",
       "internal_error": "Si è verificato un errore interno.",
       "invalid_request": "Richiesta non valida.",
+      "invalid_locale": "La lingua selezionata non è supportata.",
       "not_implemented": "Questa funzione non è ancora disponibile.",
       "unauthorized": "Non autorizzato.",
       "missing_token": "Token non valido o mancante.",

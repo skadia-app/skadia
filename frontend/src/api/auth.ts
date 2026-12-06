@@ -45,11 +45,16 @@ export async function loginWithEmail(email: string, password: string): Promise<{
   return res.json() as Promise<{ token: string }>
 }
 
-export async function register(email: string, username: string, password: string): Promise<{ status: string }> {
+export async function register(
+  email: string,
+  username: string,
+  password: string,
+  locale: SupportedLanguage,
+): Promise<{ status: string }> {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, username, password }),
+    body: JSON.stringify({ email, username, password, locale }),
   })
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string }
