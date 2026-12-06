@@ -7,7 +7,9 @@ import (
 	"time"
 )
 
-// regionToISO maps osm_pois.source_region values to ISO 3166-1 alpha-2 codes.
+// regionToISO maps single-country OSM import regions (source_region values)
+// to ISO 3166-1 alpha-2 codes. Regions spanning several countries are
+// intentionally absent.
 var regionToISO = map[string]string{
 	"germany": "DE", "austria": "AT", "switzerland": "CH",
 	"italy": "IT", "france": "FR", "liechtenstein": "LI",
@@ -20,6 +22,27 @@ var regionToISO = map[string]string{
 	"bulgaria": "BG", "greece": "GR", "albania": "AL",
 	"montenegro": "ME", "serbia": "RS", "bosnia-herzegovina": "BA",
 	"north-macedonia": "MK", "kosovo": "XK",
+	// Remaining single-country regions of the OSM import catalog.
+	"andorra": "AD", "monaco": "MC", "san-marino": "SM",
+	"great-britain": "GB", "isle-of-man": "IM", "iceland": "IS",
+	"faroe-islands": "FO", "ukraine": "UA", "belarus": "BY",
+	"moldova": "MD", "estonia": "EE", "latvia": "LV",
+	"lithuania": "LT", "turkey": "TR", "cyprus": "CY",
+	"malta": "MT", "russia": "RU", "japan": "JP",
+	"south-korea": "KR", "china": "CN", "taiwan": "TW",
+	"mongolia": "MN", "india": "IN", "nepal": "NP",
+	"pakistan": "PK", "sri-lanka": "LK", "bangladesh": "BD",
+	"afghanistan": "AF", "philippines": "PH", "iran": "IR",
+	"iraq": "IQ", "syria": "SY", "lebanon": "LB",
+	"jordan": "JO", "yemen": "YE", "us-northeast": "US",
+	"us-south": "US", "us-midwest": "US", "us-west": "US",
+	"us-alaska": "US", "canada": "CA", "mexico": "MX",
+	"brazil": "BR", "argentina": "AR", "chile": "CL",
+	"peru": "PE", "colombia": "CO", "bolivia": "BO",
+	"ecuador": "EC", "venezuela": "VE", "morocco": "MA",
+	"egypt": "EG", "kenya": "KE", "tanzania": "TZ",
+	"ethiopia": "ET", "south-africa": "ZA", "australia": "AU",
+	"new-zealand": "NZ",
 }
 
 // SummitVisit represents a single visited summit with aggregated visit data.

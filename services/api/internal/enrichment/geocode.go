@@ -8,8 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment/geocoding"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -94,9 +92,10 @@ type GeoResult struct {
 // ReverseGeocode finds city/state/country for a point.
 //
 // Primary lookup: PostGIS ST_Contains against osm_boundaries. This requires
-// the user to have imported OSM data for the region — if the table is absent
-// or the query is empty, we fall back (optionally) to an external provider
-// configured per user via user_enrichment_settings.geocode_fallback_provider.
+// the user to have imported OSM data for the region — if the table is absent,
+// the query finds no city, or the country has no derivable ISO code, we fall
+// back (optionally) to an external provider configured per user via
+// user_enrichment_settings.geocode_fallback_provider.
 //
 // The fallback is strictly opt-in; default is "off". All external requests go
 // through a system-wide cache (reverse_geocode_cache) with 100 m coordinate
@@ -119,16 +118,18 @@ func ReverseGeocode(ctx context.Context, db *database.DB, userID string, lat, ln
 // itself via the external-fallback code path, matching ReverseGeocode).
 //
 // The pre-loaded settings snapshot is only consulted when PostGIS has no city
-// match and the external fallback fires. Stale settings (e.g. provider turned
+// or no country code and the external fallback fires. Stale settings (e.g. provider turned
 // off by the user mid-run) are the caller's responsibility: the geocoding
 // backfill handler re-reads + re-passes fresh settings every 25 iterations.
 func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID string, settings *model.EnrichmentSettings, lat, lng float64) (*GeoResult, error) {
-	result := postgisReverseGeocode(ctx, db.Pool, lat, lng)
+	result := postgisReverseGeocode(ctx, db, lat, lng)
 
-	// Fallback only runs if PostGIS didn't produce a city. State/country
-	// without a city is not useful for start_city enrichment, so we still
-	// invoke the fallback in that case.
-	if result != nil && result.City != "" {
+	// Fallback only runs if PostGIS didn't produce a city or a country code.
+	// State/country without a city is not useful for start_city enrichment,
+	// and a country without a code cannot feed the country filters, so we
+	// still invoke the fallback in those cases. PostGIS values win below; the
+	// fallback only fills the gaps.
+	if !needsExternalGeocode(result) {
 		return result, nil
 	}
 
@@ -164,11 +165,18 @@ func ReverseGeocodeWithSettings(ctx context.Context, db *database.DB, userID str
 	return result, nil
 }
 
+// needsExternalGeocode reports whether the local PostGIS result lacks a city
+// or an ISO country code, so the opt-in external fallback should fill gaps.
+func needsExternalGeocode(local *GeoResult) bool {
+	return local == nil || local.City == "" || local.CountryCode == ""
+}
+
 // postgisReverseGeocode runs the osm_boundaries ST_Contains query. Returns nil
 // when the table is absent or the query returned nothing useful. Never errors
 // upward — on query failure, returns nil and logs a warning (matches pre-
 // existing behaviour so import pipelines never fail on geocoding).
-func postgisReverseGeocode(ctx context.Context, pool *pgxpool.Pool, lat, lng float64) *GeoResult {
+func postgisReverseGeocode(ctx context.Context, db *database.DB, lat, lng float64) *GeoResult {
+	pool := db.Pool
 	// Check if osm_boundaries table exists — cached with a TTL (see
 	// osmBoundariesTTL). `sync.Once` was previously used here but had two bugs:
 	//   #3: a transient error on the very first probe (cancelled context, pool
@@ -193,10 +201,10 @@ func postgisReverseGeocode(ctx context.Context, pool *pgxpool.Pool, lat, lng flo
 
 	result := &GeoResult{}
 
-	// Query for city (admin_level 8), state (admin_level 4), country (admin_level 2).
-	// Note: osm_boundaries is recreated by osm2pgsql --create from the Lua schema
-	// on every OSM import, so the table only has columns defined in skadia-osm.lua.
-	// country_code is NOT part of that schema — derive it from country name if needed.
+	// Query for city (admin_levels 6–8) and state (admin_levels 4/5) here; the
+	// country (admin_level 2) and its ISO code come from
+	// database.CountryAtPoint, which copes with imports whose osm_boundaries
+	// table lacks the country_code column.
 	//
 	// TODO (i18n): `name` is the OSM primary-language label ("Ελλάς", "Roma", "Αθήνα").
 	// Localization is NOT yet implemented on either path of ReverseGeocode:
@@ -227,7 +235,7 @@ func postgisReverseGeocode(ctx context.Context, pool *pgxpool.Pool, lat, lng flo
 		SELECT admin_level, name
 		FROM osm_boundaries
 		WHERE ST_Contains(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326))
-		  AND admin_level IN (2, 4, 5, 6, 7, 8)
+		  AND admin_level IN (4, 5, 6, 7, 8)
 		ORDER BY admin_level DESC`,
 		lng, lat,
 	)
@@ -286,14 +294,24 @@ func postgisReverseGeocode(ctx context.Context, pool *pgxpool.Pool, lat, lng flo
 			} else {
 				result.State = name
 			}
-		case 2:
-			result.Country = name
 		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("reverse geocode query failed", "error", err)
+		return nil
 	}
 	// No admin_4 row at all (e.g. country with only admin_5 subdivisions) —
 	// fall back to the stashed level-5 name.
 	if result.State == "" && adminLevel5Name != "" {
 		result.State = adminLevel5Name
+	}
+
+	country, err := db.CountryAtPoint(ctx, lat, lng)
+	if err != nil {
+		slog.Warn("reverse geocode country query failed", "error", err)
+	} else if country != nil {
+		result.Country = country.Name
+		result.CountryCode = country.Code
 	}
 
 	if result.City == "" && result.State == "" && result.Country == "" {
