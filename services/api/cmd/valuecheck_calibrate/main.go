@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -219,15 +220,15 @@ func checkOne(ctx context.Context, pool *pgxpool.Pool, id string, cfg config) (r
 	if err != nil {
 		return record{}, zero, err
 	}
-	in, err := loadInput(ctx, tx, row)
+	ci, _, err := database.LoadValueCheckInputTx(ctx, tx, id, row.fileValues(), row.ElevationSource == valuecheck.AltitudeSourceDEM)
 	if err != nil {
 		return record{}, zero, err
 	}
-	sibs, err := loadSiblings(ctx, tx, id)
-	if err != nil {
-		return record{}, zero, err
-	}
-	res := valuecheck.Check(buildCheckInput(row, in, sibs, cfg.lifts))
+	// The flag lets calibration runs try other lift inclusions than the
+	// production default.
+	ci.LiftInclusion = cfg.lifts
+	in := ci.Input
+	res := valuecheck.Check(ci)
 
 	rec := newRecord(classifySource(row.Format, row.PlatformLinked), deviceLabel(row.DeviceName, row.DeviceManufacturer, row.DeviceProductID), res)
 	rec.SourceDevice = row.SourceDevice
