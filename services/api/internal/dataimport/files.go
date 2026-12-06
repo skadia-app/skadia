@@ -311,7 +311,7 @@ func (e *Engine) importCompanion(
 		return fmt.Errorf("dataimport: read companion %q: %w", metaPath, err)
 	}
 
-	if err := e.ShadowFS.PutCompanion(ctx, userID, newFileID, "meta", data); err != nil {
+	if err := e.ShadowFS.PutCompanion(ctx, userID, newFileID, ".meta", data); err != nil {
 		return fmt.Errorf("dataimport: PutCompanion for file %q: %w", newFileID, err)
 	}
 

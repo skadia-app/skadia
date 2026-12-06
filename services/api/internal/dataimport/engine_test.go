@@ -121,9 +121,10 @@ func setImportSetting(t *testing.T, store *settings.SettingsStore, key, value st
 // Put() stores file content and returns a synthetic FileRecord.
 // All other methods are no-ops or return reasonable zero values.
 type mockShadowFS struct {
-	mu      sync.Mutex
-	files   map[string][]byte // fileID → content
-	entries map[string]shadowfs.FileEntry
+	mu         sync.Mutex
+	files      map[string][]byte // fileID → content
+	entries    map[string]shadowfs.FileEntry
+	companions map[string][]byte // fileID + suffix → content
 }
 
 func newMockShadowFS() *mockShadowFS {
@@ -164,7 +165,17 @@ func (m *mockShadowFS) entryByFileName(name string) (shadowfs.FileEntry, bool) {
 	return shadowfs.FileEntry{}, false
 }
 
-func (m *mockShadowFS) PutCompanion(_ context.Context, _, _, _ string, _ []byte) error {
+func (m *mockShadowFS) PutCompanion(_ context.Context, _, fileID, suffix string, data []byte) error {
+	// Same rule as the real implementation: suffixes start with a dot.
+	if !strings.HasPrefix(suffix, ".") {
+		return fmt.Errorf("mock shadowfs: invalid companion suffix %q", suffix)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.companions == nil {
+		m.companions = make(map[string][]byte)
+	}
+	m.companions[fileID+suffix] = data
 	return nil
 }
 
