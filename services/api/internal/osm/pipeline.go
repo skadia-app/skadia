@@ -981,7 +981,7 @@ func buildParallelIndexGroups(categories []string) [][]string {
 	if len(grantTables) > 0 {
 		grantStmts := make([]string, 0, len(grantTables))
 		for _, table := range grantTables {
-			grantStmts = append(grantStmts, "GRANT SELECT ON "+table+" TO skadia_readonly")
+			grantStmts = append(grantStmts, osmTableGrantStmts(table)...)
 		}
 		slices.Sort(grantStmts)
 		groups = append(groups, grantStmts)
@@ -2141,12 +2141,22 @@ func repairCorruptedTable(ctx context.Context, pool *pgxpool.Pool, table string)
 			// TRUNCATE failed — fall back to DROP + RENAME
 			slog.Warn("repair: TRUNCATE failed, falling back to DROP+RENAME",
 				"table", table, "error", truncErr)
+			// The renamed copy carries none of the dropped table's grants
+			// (for example skadia_readonly, or skadia_tiles on osm_pois);
+			// read them first so they can be applied again.
+			grants, grantErr := tableGrantStmts(ctx, conn, table)
+			if grantErr != nil {
+				slog.Warn("repair: reading table grants failed; restoring the default OSM grants",
+					"table", table, "error", grantErr)
+				grants = osmTableGrantStmts(table)
+			}
 			if _, err := conn.Exec(ctx, "DROP TABLE "+table); err != nil {
 				return before, after, fmt.Errorf("DROP corrupted table failed: %w", err)
 			}
 			if _, err := conn.Exec(ctx, "ALTER TABLE "+repairTable+" RENAME TO "+table); err != nil {
 				return before, after, fmt.Errorf("RENAME repair table failed: %w", err)
 			}
+			applyGrantStmts(ctx, conn, table, grants)
 			slog.Warn("repair: indexes lost for table, consider REINDEX", "table", table)
 		} else {
 			if _, err := conn.Exec(ctx, "INSERT INTO "+table+" SELECT * FROM "+repairTable); err != nil {

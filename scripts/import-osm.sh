@@ -94,4 +94,25 @@ ANALYZE osm_lifts; ANALYZE osm_forests; ANALYZE osm_pistes; ANALYZE osm_routes;
 ANALYZE osm_boundaries;
 SQL
 
+# osm2pgsql recreates the tables, which drops their grants. Restore read access
+# for the SQL agent role and the tile server role (osm_pois is a tile source).
+echo "→ Restoring read grants on osm_* tables..."
+psql "$DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['osm_pois', 'osm_ways', 'osm_waterways', 'osm_waters', 'osm_lifts',
+                           'osm_forests', 'osm_pistes', 'osm_routes', 'osm_boundaries'] LOOP
+    IF to_regclass(t) IS NOT NULL AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skadia_readonly') THEN
+      EXECUTE format('GRANT SELECT ON %I TO skadia_readonly', t);
+    END IF;
+  END LOOP;
+  IF to_regclass('osm_pois') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skadia_tiles') THEN
+    GRANT SELECT ON osm_pois TO skadia_tiles;
+  END IF;
+END
+$$;
+SQL
+
 echo "→ Done. Imported $REGION OSM data (slim tables dropped automatically)."
