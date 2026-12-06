@@ -80,6 +80,8 @@ var validEnrichmentCols = map[string]bool{
 	"start_country":        true,
 	"start_country_code":   true,
 	"end_city":             true,
+	"end_country":          true,
+	"end_country_code":     true,
 	"title_auto":           true,
 	"tags":                 true,
 	"sub_type":             true,

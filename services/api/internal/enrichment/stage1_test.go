@@ -261,7 +261,7 @@ func TestRunStage1_HappyPath_GPS(t *testing.T) {
 
 func TestRunStage1StoresEndCountry(t *testing.T) {
 	pool := stage1TestPool(t)
-	db := database.New(pool)
+	db := &database.DB{Pool: pool}
 	userID := stage1TestUser(t, pool)
 	activityID := stage1TestActivity(t, pool, userID)
 	data := minimalData(time.Now().UTC().Truncate(time.Second))
