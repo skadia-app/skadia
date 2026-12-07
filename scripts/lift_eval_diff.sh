@@ -9,22 +9,28 @@
 # per-lift count changes appear; 1 otherwise.
 #
 # This is a template for any algorithm with a reproducible eval corpus —
-# keep paths argument-driven, never hard-code corpus locations.
+# never hard-code corpus locations: the corpus root comes from --root,
+# the environment or an unversioned local file (see below).
 #
 # Usage:
-#   scripts/lift_eval_diff.sh --root <corpus-root> [options]
+#   scripts/lift_eval_diff.sh [--root <corpus-root>] [options]
 #
-# Required:
+# Corpus root (first match wins):
 #   --root <dir>          corpus root passed to lift_detect_eval -root
+#   $SKADIA_LIFT_CORPUS   environment variable
+#   <git-common-dir>/info/lift-corpus
+#                         optional unversioned local file whose first line
+#                         is the absolute corpus path (shared by all linked
+#                         worktrees)
 #
 # Optional:
 #   --head <ref>          git ref for the baseline detect.go (default: HEAD)
-#   --gt <file>           station-marker YAML relative to --root; enables
-#                         per-case boundaries diff (default: _gt_lifts.yaml
-#                         if present in --root, else skipped)
-#   --manifest <file>     ground-truth manifest relative to --root; enables
-#                         counts-level diff (default: ground_truth.yaml if
-#                         present, else skipped)
+#   --gt <file>           station-marker YAML relative to the corpus root;
+#                         enables per-case boundaries diff (default:
+#                         _gt_lifts.yaml if present, else skipped)
+#   --manifest <file>     ground-truth manifest relative to the corpus root;
+#                         enables counts-level diff (default:
+#                         ground_truth.yaml if present, else skipped)
 #   --cases <regex>       limit boundaries diff to cases matching regex
 #   --marginal-band-m <m> in-band offset drift tolerance in metres (default 10)
 #   --workdir <dir>       scratch directory (default: mktemp)
@@ -56,7 +62,9 @@ keep_workdir=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --head) head_ref="$2"; shift 2 ;;
-    --root) corpus_root="$2"; shift 2 ;;
+    --root)
+      if [[ -z "${2:-}" ]]; then echo "lift_eval_diff: --root needs a directory" >&2; usage 2; fi
+      corpus_root="$2"; shift 2 ;;
     --gt) gt_file="$2"; shift 2 ;;
     --manifest) manifest_file="$2"; shift 2 ;;
     --cases) case_regex="$2"; shift 2 ;;
@@ -68,9 +76,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "$corpus_root" && -n "${SKADIA_LIFT_CORPUS:-}" ]]; then
+  corpus_root="$SKADIA_LIFT_CORPUS"
+fi
 if [[ -z "$corpus_root" ]]; then
-  echo "lift_eval_diff: --root is required" >&2
-  usage 2
+  common_dir="$(git -C "$repo_root" rev-parse --git-common-dir)" || exit 2
+  common_abs="$(cd "$repo_root" && cd "$common_dir" && pwd)" || exit 2
+  [[ -n "$common_abs" ]] || exit 2
+  local_config="$common_abs/info/lift-corpus"
+  if [[ -f "$local_config" ]]; then
+    # First line only; strip CR and surrounding whitespace.
+    corpus_root="$(head -n 1 "$local_config" | tr -d '\r' | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')"
+    if [[ -z "$corpus_root" ]]; then
+      echo "lift_eval_diff: $local_config is empty" >&2
+      exit 2
+    fi
+    if [[ "$corpus_root" != /* ]]; then
+      echo "lift_eval_diff: $local_config must hold an absolute path" >&2
+      exit 2
+    fi
+  else
+    echo "lift_eval_diff: no corpus configured; pass --root <dir>, set" >&2
+    echo "SKADIA_LIFT_CORPUS, or write the absolute path to $local_config." >&2
+    exit 2
+  fi
+fi
+if [[ "$corpus_root" != /* ]]; then
+  corpus_root="$(pwd)/$corpus_root"
 fi
 if [[ ! -d "$corpus_root" ]]; then
   echo "lift_eval_diff: corpus root '$corpus_root' is not a directory" >&2

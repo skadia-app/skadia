@@ -1,3 +1,7 @@
+// Lift enrichment (heuristic, OSM snap, OSM-only matches, deduplication and
+// candidate storage). Evaluation of behaviour changes is described in the
+// lifts package documentation.
+
 package enrichment
 
 import (
