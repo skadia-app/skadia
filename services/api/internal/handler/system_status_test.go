@@ -670,3 +670,20 @@ func bucketFromOpts(opts *shadowfs.BackendOpts) string {
 	}
 	return opts.Bucket
 }
+
+func TestCollectBRouterComponentUsesProvidedCapabilities(t *testing.T) {
+	h := &Handler{Config: &HandlerConfig{}}
+	caps := capabilities.Capabilities{Features: map[string]capabilities.FeatureState{
+		capabilities.KeyBRouter: {Configured: true, Available: true},
+	}}
+	got := h.collectBRouterComponent(context.Background(), caps)
+	if got.State == systemstatus.StatusUnavailable {
+		t.Fatalf("BRouter status = %+v, want reachable from the provided capabilities", got)
+	}
+
+	caps.Features[capabilities.KeyBRouter] = capabilities.FeatureState{Configured: true, Available: false, Reason: capabilities.ReasonMissingArtifacts}
+	got = h.collectBRouterComponent(context.Background(), caps)
+	if got.State != systemstatus.StatusUnavailable || got.ReasonCode != "brouter_unreachable" {
+		t.Fatalf("BRouter status = %+v, want unavailable brouter_unreachable", got)
+	}
+}
