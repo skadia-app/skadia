@@ -17,17 +17,19 @@ func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
 	}
 
 	streetSQL, streetArgs := buildStreetSearchQuery(opts)
-	if len(streetArgs) != 4 {
-		t.Fatalf("street args len = %d, want 4", len(streetArgs))
+	if len(streetArgs) != 5 {
+		t.Fatalf("street args len = %d, want 5", len(streetArgs))
 	}
-	if streetArgs[0] != "Example" || streetArgs[1] != 3.4 || streetArgs[2] != 1.2 || streetArgs[3] != 7 {
+	if streetArgs[0] != "Example" || streetArgs[1] != 3.4 || streetArgs[2] != 1.2 || streetArgs[3] != 7 || streetArgs[4] != streetSegmentsPerName(7) {
 		t.Fatalf("street args = %#v", streetArgs)
 	}
 	if !containsAll(streetSQL, []string{
 		"FROM osm_ways",
-		"ST_Distance(geom::geography, ST_Point($2,$3)::geography) AS dist_m",
-		"ORDER BY geom::geography <-> ST_Point($2,$3)::geography, osm_id",
+		"WHERE name % $1",
 		"LIMIT $4",
+		"ST_Distance(w.geom::geography, ST_Point($2,$3)::geography) AS dist_m",
+		"ORDER BY geom <-> ST_SetSRID(ST_MakePoint($2,$3), 4326), osm_id",
+		"LIMIT $5",
 	}) {
 		t.Fatalf("street SQL missing expected proximity clauses:\n%s", streetSQL)
 	}
@@ -471,5 +473,57 @@ func TestSimilarNameThresholdsCountCharacters(t *testing.T) {
 	// A decomposed umlaut is normalized to the precomposed form.
 	if got := normalizeOptions(SearchOptions{Query: " To\u0308lz "}).Query; got != "T\u00f6lz" {
 		t.Fatalf("normalized query = %q, want NFC", got)
+	}
+}
+
+func TestRankLocalResultsPutsMajorPlacesBeforePrefixMatches(t *testing.T) {
+	results := []Result{
+		{Name: "Exampleton", Type: "settlement", Subtype: "village", Similarity: 0.7, match: matchPrefix},
+		{Name: "Example Lane", Type: "street", Similarity: 0.6, match: matchPrefix},
+		{Name: "Bad Example", Type: "settlement", Subtype: "town", Similarity: 0.5, match: matchMajorPlace},
+		{Name: "Example", Type: "settlement", Subtype: "hamlet", Similarity: 1, match: matchExact},
+	}
+	got := rankLocalResults(results, 10)
+	want := []string{"Example", "Bad Example", "Exampleton", "Example Lane"}
+	for i, r := range got {
+		if r.Name != want[i] {
+			t.Fatalf("result %d = %s, want %s (all: %#v)", i, r.Name, want[i], got)
+		}
+	}
+}
+
+func TestCollapseStreetSegments(t *testing.T) {
+	dist := func(m float64) *float64 { return &m }
+	seg := func(name, highway string, id int64, length float64, d *float64, near ...int64) streetSegment {
+		return streetSegment{
+			result:  Result{Name: name, Type: "street", Subtype: highway, Lat: float64(id), Lng: float64(id), DistanceM: d},
+			osmID:   id,
+			lengthM: length,
+			near:    near,
+		}
+	}
+	got := collapseStreetSegments([]streetSegment{
+		seg("Example Road", "service", 1, 50, dist(300)),
+		seg("Example Road", "residential", 5, 10, dist(900)),   // another town
+		seg("Example Road", "secondary", 7, 400, dist(200), 1), // next to 1
+		seg("Example Road", "track", 9, 20, dist(100), 7),      // next to 7 only: same street
+		seg("Example Lane", "track", 2, 30, nil),
+	})
+	if len(got) != 3 {
+		t.Fatalf("results = %#v, want 3 streets", got)
+	}
+	// The street keeps the place of its first segment, takes position and
+	// road type from its longest segment and the distance of its nearest.
+	if r := got[0]; r.Name != "Example Road" || r.Subtype != "secondary" || r.Lat != 7 || r.Lng != 7 || *r.DistanceM != 100 {
+		t.Fatalf("first street = %#v, want the merged segments 1, 7 and 9", r)
+	}
+	if r := got[1]; r.Name != "Example Road" || r.Subtype != "residential" || *r.DistanceM != 900 {
+		t.Fatalf("second street = %#v, want the street of the other town", r)
+	}
+	if r := got[2]; r.Name != "Example Lane" || r.DistanceM != nil {
+		t.Fatalf("third street = %#v, want Example Lane", r)
+	}
+	if got := collapseStreetSegments(nil); len(got) != 0 {
+		t.Fatalf("empty input = %#v", got)
 	}
 }
