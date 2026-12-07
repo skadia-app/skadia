@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -344,4 +345,146 @@ func formatParams(p map[string]float64) string {
 		parts[i] = fmt.Sprintf("%s=%.1f", k, p[k])
 	}
 	return " {" + strings.Join(parts, " ") + "}"
+}
+
+// Planned actions per metric (-plan): what a re-evaluation would store.
+const (
+	actionAuto       = "auto"        // an auto decision (new or kept)
+	actionDeviceRule = "device_rule" // a device_rule decision (new or kept)
+	actionUser       = "user"        // a user decision stays
+	actionRemove     = "remove"      // a stored automatic decision is removed
+	actionHintShown  = "hint_shown"  // file value, hint shown
+	actionHintHidden = "hint_hidden" // file value, hint hidden
+	actionKeep       = "keep"        // file value, nothing to report
+)
+
+var planActions = []string{actionAuto, actionDeviceRule, actionUser, actionRemove, actionHintShown, actionHintHidden, actionKeep}
+
+// planAction classifies one planned metric. A decision whose source has no
+// candidate (fallback) still counts as its decision.
+func planAction(mp database.ValueMetricPlan) string {
+	if d := mp.Decision; d != nil {
+		switch d.Origin {
+		case valuecheck.OriginAuto:
+			return actionAuto
+		case valuecheck.OriginDeviceRule:
+			return actionDeviceRule
+		default:
+			return actionUser
+		}
+	}
+	if s := mp.Stored; s != nil && s.Origin != valuecheck.OriginUser {
+		return actionRemove
+	}
+	switch mp.Hint {
+	case valuecheck.HintShown:
+		return actionHintShown
+	case valuecheck.HintHidden:
+		return actionHintHidden
+	}
+	return actionKeep
+}
+
+type actionCounts map[string]int
+
+// planTally accumulates planned actions per dimension, key and metric.
+type planTally struct {
+	total, parents, fallbacks int
+	dims                      map[string]map[string]*planGroup
+}
+
+type planGroup struct {
+	n       int
+	metrics map[valuecheck.Metric]actionCounts
+}
+
+func newPlanTally() *planTally {
+	return &planTally{dims: map[string]map[string]*planGroup{}}
+}
+
+// add counts one planned activity; actions holds the action per metric.
+func (t *planTally) add(class, product string, actions map[valuecheck.Metric]string, fallbacks int) {
+	t.total++
+	t.fallbacks += fallbacks
+	for _, dk := range [][2]string{{dimAll, "all"}, {dimClass, class}, {dimProduct, product}} {
+		if t.dims[dk[0]] == nil {
+			t.dims[dk[0]] = map[string]*planGroup{}
+		}
+		g := t.dims[dk[0]][dk[1]]
+		if g == nil {
+			g = &planGroup{metrics: map[valuecheck.Metric]actionCounts{}}
+			t.dims[dk[0]][dk[1]] = g
+		}
+		g.n++
+		for m, a := range actions {
+			if g.metrics[m] == nil {
+				g.metrics[m] = actionCounts{}
+			}
+			g.metrics[m][a]++
+		}
+	}
+}
+
+func (t *planTally) write(w io.Writer) {
+	fmt.Fprintf(w, "\nactivities planned: %d (multisport parents skipped: %d, availability fallbacks: %d)\n", t.total, t.parents, t.fallbacks)
+	for _, dim := range []string{dimAll, dimClass, dimProduct} {
+		gs := t.dims[dim]
+		if len(gs) == 0 {
+			continue
+		}
+		keys := slices.Collect(maps.Keys(gs))
+		sort.Slice(keys, func(i, j int) bool {
+			if gs[keys[i]].n != gs[keys[j]].n {
+				return gs[keys[i]].n > gs[keys[j]].n
+			}
+			return keys[i] < keys[j]
+		})
+		for _, m := range metrics {
+			fmt.Fprintf(w, "\n== planned %s by %s\n", m, dim)
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "key\tn\t"+strings.Join(planActions, "\t"))
+			for _, k := range keys {
+				g := gs[k]
+				fmt.Fprintf(tw, "%s\t%d", k, g.n)
+				for _, a := range planActions {
+					fmt.Fprintf(tw, "\t%d", g.metrics[m][a])
+				}
+				fmt.Fprintln(tw)
+			}
+			tw.Flush()
+		}
+	}
+}
+
+// formatPlan renders the planned outcome of one activity (-plan with -ids).
+func formatPlan(p *planOutcome) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "  plan: auto_correction=%t flags=%+v\n", p.plan.AutoCorrection, p.flags)
+	for _, m := range metrics {
+		mp, ok := p.plan.Metrics[m]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&b, "    %s: action=%s effective=%s", m, planAction(mp), mp.Effective)
+		if mp.EffectiveValue != nil {
+			fmt.Fprintf(&b, " value=%.1f", *mp.EffectiveValue)
+		}
+		if mp.Fallback {
+			b.WriteString(" fallback")
+		}
+		if mp.Policy != "" {
+			fmt.Fprintf(&b, " policy=%s", mp.Policy)
+		}
+		if mp.FileOrigin != "" {
+			fmt.Fprintf(&b, " file_origin=%s", mp.FileOrigin)
+		}
+		if mp.FileElapsedFallback {
+			b.WriteString(" file_elapsed_fallback")
+		}
+		if mp.Review != "" {
+			fmt.Fprintf(&b, " review=%s", mp.Review)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }

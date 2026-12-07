@@ -9,9 +9,15 @@
 //	# per-activity detail (candidates, qualities, rules) for chosen ids:
 //	go run ./cmd/valuecheck_calibrate -ids <uuid>,<uuid>
 //
+//	# what a re-evaluation would decide (auto, device_rule, hint, removal)
+//	# per metric, by source class and device product:
+//	go run ./cmd/valuecheck_calibrate -plan -jsonl /tmp/plan.jsonl
+//
 // Writes NOTHING to the DB: the connection sets default_transaction_read_only,
-// every activity is read inside a READ ONLY transaction, and the tool checks
-// the setting on startup. No migrations required.
+// every activity is read inside a READ ONLY transaction, the loaders run on a
+// transaction wrapper that refuses writes, and the tool checks the setting on
+// startup. No migrations required: a database without the value-decision
+// schema is read as if it had it, empty (see valueSchema).
 package main
 
 import (
@@ -40,6 +46,9 @@ type config struct {
 	lifts     valuecheck.LiftInclusion
 	allSports bool
 	jsonlPath string
+	// plan: report what a re-evaluation would decide (PlanActivityTotalsTx).
+	plan   bool
+	schema valueSchema
 }
 
 func main() {
@@ -51,18 +60,23 @@ func main() {
 	liftInc := flag.String("lift-inclusion", "unknown", "whether file distances include lift distance: unknown, included, excluded")
 	noGPSFilter := flag.Bool("include-no-gps", false, "also check activities without GPS")
 	jsonl := flag.String("jsonl", "", "write one JSON line per checked activity (labels + full result) to this file")
+	plan := flag.Bool("plan", false, "report the planned decision per metric (stored decisions, device rules and the auto-correction setting applied)")
 	flag.Parse()
 
 	if *dbURL == "" {
 		fmt.Fprintln(os.Stderr, "need -db-url or DATABASE_URL")
 		os.Exit(2)
 	}
-	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl}
+	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl, plan: *plan}
 	switch inc := valuecheck.LiftInclusion(*liftInc); inc {
 	case valuecheck.LiftsUnknown, valuecheck.LiftsIncluded, valuecheck.LiftsExcluded:
 		cfg.lifts = inc
 	default:
 		fmt.Fprintln(os.Stderr, "-lift-inclusion must be unknown, included or excluded")
+		os.Exit(2)
+	}
+	if cfg.plan && cfg.lifts != valuecheck.LiftsUnknown {
+		fmt.Fprintln(os.Stderr, "-plan uses the production lift inclusion; drop -lift-inclusion")
 		os.Exit(2)
 	}
 	for s := range strings.SplitSeq(*idList, ",") {
@@ -99,6 +113,12 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	if ro != "on" {
 		return fmt.Errorf("session is not read-only (transaction_read_only=%s)", ro)
 	}
+	if cfg.schema, err = detectValueSchema(ctx, pool); err != nil {
+		return err
+	}
+	if !cfg.schema.complete() {
+		fmt.Fprintf(os.Stderr, "value schema incomplete, read as empty: %s\n", strings.Join(cfg.schema.missing(), ", "))
+	}
 
 	ids, err := candidateIDs(ctx, pool, cfg)
 	if err != nil {
@@ -107,10 +127,11 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	fmt.Fprintf(os.Stderr, "activities to check: %d (workers=%d, read-only)\n", len(ids), cfg.workers)
 
 	type outcome struct {
-		id  string
-		rec record
-		res valuecheck.Result
-		err error
+		id   string
+		rec  record
+		res  valuecheck.Result
+		plan *planOutcome
+		err  error
 	}
 	jobs := make(chan string)
 	results := make(chan outcome)
@@ -118,6 +139,11 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	for range cfg.workers {
 		wg.Go(func() {
 			for id := range jobs {
+				if cfg.plan {
+					po, err := planOne(ctx, pool, id, cfg)
+					results <- outcome{id: id, rec: po.rec, res: po.res, plan: &po, err: err}
+					continue
+				}
 				rec, res, err := checkOne(ctx, pool, id, cfg)
 				results <- outcome{id: id, rec: rec, res: res, err: err}
 			}
@@ -144,6 +170,7 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 
 	detail := len(cfg.ids) > 0
 	t := newTally()
+	pt := newPlanTally()
 	var done, failed atomic.Int64
 	start := time.Now()
 	for o := range results {
@@ -151,16 +178,26 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 		if o.err != nil {
 			failed.Add(1)
 			fmt.Fprintf(os.Stderr, "check error: %v\n", o.err)
+		} else if o.plan != nil && o.plan.parent {
+			pt.parents++
 		} else {
 			t.add(o.rec)
+			line := activityLine{ID: o.id, Class: o.rec.Class, Product: o.rec.Product,
+				SourceDevice: o.rec.SourceDevice, Sport: o.rec.Sport, Window: o.rec.Window, Result: o.res}
+			if o.plan != nil {
+				pt.add(o.rec.Class, o.rec.Product, o.plan.actions(), o.plan.fallbacks())
+				line.Flags, line.Plan = &o.plan.flags, o.plan.lines()
+			}
 			if jw != nil {
-				if err := jw.Encode(activityLine{ID: o.id, Class: o.rec.Class, Product: o.rec.Product,
-					SourceDevice: o.rec.SourceDevice, Sport: o.rec.Sport, Window: o.rec.Window, Result: o.res}); err != nil {
+				if err := jw.Encode(line); err != nil {
 					return fmt.Errorf("write jsonl: %w", err)
 				}
 			}
 			if detail {
 				fmt.Print(formatResult(o.id, o.res))
+				if o.plan != nil {
+					fmt.Print(formatPlan(o.plan))
+				}
 			}
 		}
 		if n%25 == 0 || int(n) == len(ids) {
@@ -171,6 +208,9 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 		fmt.Println()
 	}
 	t.write(os.Stdout)
+	if cfg.plan {
+		pt.write(os.Stdout)
+	}
 	if failed.Load() > 0 {
 		fmt.Printf("\nfailed activities: %d\n", failed.Load())
 	}
@@ -216,11 +256,12 @@ func checkOne(ctx context.Context, pool *pgxpool.Pool, id string, cfg config) (r
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // read-only transaction
 
-	row, err := loadActivityRow(ctx, tx, id)
+	stx := newSchemaTx(tx, cfg.schema)
+	row, err := loadActivityRow(ctx, stx, id)
 	if err != nil {
 		return record{}, zero, err
 	}
-	ci, _, err := database.LoadValueCheckInputTx(ctx, tx, id, row.fileValues(), row.ElevationSource == valuecheck.AltitudeSourceDEM)
+	ci, _, err := database.LoadValueCheckInputTx(ctx, stx, id, row.fileValues(), row.ElevationSource == valuecheck.AltitudeSourceDEM)
 	if err != nil {
 		return record{}, zero, err
 	}
@@ -230,18 +271,90 @@ func checkOne(ctx context.Context, pool *pgxpool.Pool, id string, cfg config) (r
 	in := ci.Input
 	res := valuecheck.Check(ci)
 
-	rec := newRecord(classifySource(row.Format, row.PlatformLinked), deviceLabel(row.DeviceName, row.DeviceManufacturer, row.DeviceProductID), res)
-	rec.SourceDevice = row.SourceDevice
-	if rec.SourceDevice == "" {
-		rec.SourceDevice = noDeviceLabel
-	}
-	rec.Sport = row.Sport
+	rec := row.record(res)
 	times := make([]time.Time, len(in.Points))
 	for i := range in.Points {
 		times[i] = in.Points[i].Time
 	}
 	rec.Window = windowStatus(in.Start, in.End, times)
 	return rec, res, nil
+}
+
+// planOutcome is the -plan outcome of one activity.
+type planOutcome struct {
+	rec    record
+	res    valuecheck.Result
+	parent bool
+	flags  valuecheck.ActivityFlags
+	plan   database.ValueTotalsPlan
+}
+
+func (p *planOutcome) actions() map[valuecheck.Metric]string {
+	out := map[valuecheck.Metric]string{}
+	for m, mp := range p.plan.Metrics {
+		out[m] = planAction(mp)
+	}
+	return out
+}
+
+func (p *planOutcome) fallbacks() int {
+	n := 0
+	for _, mp := range p.plan.Metrics {
+		if mp.Fallback {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *planOutcome) lines() map[valuecheck.Metric]planLine {
+	out := map[valuecheck.Metric]planLine{}
+	for m, mp := range p.plan.Metrics {
+		out[m] = planLine{Action: planAction(mp), ValueMetricPlan: mp}
+	}
+	return out
+}
+
+// planLine is the -plan part of a -jsonl line for one metric.
+type planLine struct {
+	Action string `json:"action"`
+	database.ValueMetricPlan
+}
+
+// planOne plans one activity inside a READ ONLY transaction:
+// database.PlanActivityTotalsTx with the stored decisions, the device rules
+// and the user's setting.
+func planOne(ctx context.Context, pool *pgxpool.Pool, id string, cfg config) (planOutcome, error) {
+	var out planOutcome
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return out, fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // read-only transaction
+	stx := newSchemaTx(tx, cfg.schema)
+
+	row, err := loadActivityRow(ctx, stx, id)
+	if err != nil {
+		return out, err
+	}
+	out.plan, err = database.PlanActivityTotalsTx(ctx, stx, id)
+	if err != nil {
+		return out, err
+	}
+	if out.plan.IsParent {
+		out.parent = true
+		return out, nil
+	}
+	key, err := database.ValueCheckKeyTx(ctx, stx, id, valuecheck.FileValues{}, false)
+	if err != nil {
+		return out, err
+	}
+	out.flags = key.Flags
+	if out.plan.Result != nil {
+		out.res = *out.plan.Result
+	}
+	out.rec = row.record(out.res)
+	return out, nil
 }
 
 // activityLine is one line of the -jsonl output.
@@ -253,4 +366,7 @@ type activityLine struct {
 	Sport        string            `json:"sport"`
 	Window       string            `json:"window"`
 	Result       valuecheck.Result `json:"result"`
+	// Flags and Plan are set by -plan.
+	Flags *valuecheck.ActivityFlags      `json:"flags,omitempty"`
+	Plan  map[valuecheck.Metric]planLine `json:"plan,omitempty"`
 }

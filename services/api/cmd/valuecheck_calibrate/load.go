@@ -77,3 +77,15 @@ func (r activityRow) fileValues() valuecheck.FileValues {
 	}
 	return fv
 }
+
+// record labels a check result with the activity's source class, device
+// product, recorder name and sport.
+func (r activityRow) record(res valuecheck.Result) record {
+	rec := newRecord(classifySource(r.Format, r.PlatformLinked), deviceLabel(r.DeviceName, r.DeviceManufacturer, r.DeviceProductID), res)
+	rec.SourceDevice = r.SourceDevice
+	if rec.SourceDevice == "" {
+		rec.SourceDevice = noDeviceLabel
+	}
+	rec.Sport = r.Sport
+	return rec
+}

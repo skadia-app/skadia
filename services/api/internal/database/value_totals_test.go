@@ -139,7 +139,7 @@ type vtRef struct {
 	GPSMaxSpeed             float64
 }
 
-func vtReference(t *testing.T, h vtHike) vtRef {
+func vtReference(t testing.TB, h vtHike) vtRef {
 	t.Helper()
 	pts, _ := h.points()
 	in := valuecheck.Input{Points: pts, Start: pts[0].Time, End: pts[len(pts)-1].Time}

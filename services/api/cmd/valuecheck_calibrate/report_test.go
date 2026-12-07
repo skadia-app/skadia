@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -188,5 +189,57 @@ func TestWindowStatus(t *testing.T) {
 				t.Fatalf("windowStatus = %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+func TestPlanAction(t *testing.T) {
+	dec := func(o valuecheck.DecisionOrigin, s valuecheck.Source) *database.ActivityValueDecision {
+		return &database.ActivityValueDecision{Origin: o, Source: s}
+	}
+	cases := []struct {
+		name string
+		mp   database.ValueMetricPlan
+		want string
+	}{
+		{"new auto", database.ValueMetricPlan{Decision: dec(valuecheck.OriginAuto, valuecheck.SourceGPS)}, actionAuto},
+		{"kept auto with fallback", database.ValueMetricPlan{Decision: dec(valuecheck.OriginAuto, valuecheck.SourceGroup), Stored: dec(valuecheck.OriginAuto, valuecheck.SourceGroup), Fallback: true}, actionAuto},
+		{"device rule", database.ValueMetricPlan{Decision: dec(valuecheck.OriginDeviceRule, valuecheck.SourceRecording)}, actionDeviceRule},
+		{"user", database.ValueMetricPlan{Decision: dec(valuecheck.OriginUser, valuecheck.SourceFile), Stored: dec(valuecheck.OriginUser, valuecheck.SourceFile), Hint: valuecheck.HintNone}, actionUser},
+		{"auto removed", database.ValueMetricPlan{Stored: dec(valuecheck.OriginAuto, valuecheck.SourceGPS), Hint: valuecheck.HintShown}, actionRemove},
+		{"device rule removed", database.ValueMetricPlan{Stored: dec(valuecheck.OriginDeviceRule, valuecheck.SourceGPS)}, actionRemove},
+		{"hint shown", database.ValueMetricPlan{Hint: valuecheck.HintShown}, actionHintShown},
+		{"hint hidden", database.ValueMetricPlan{Hint: valuecheck.HintHidden}, actionHintHidden},
+		{"nothing", database.ValueMetricPlan{Hint: valuecheck.HintNone}, actionKeep},
+		{"unchecked", database.ValueMetricPlan{}, actionKeep},
+	}
+	for _, c := range cases {
+		if got := planAction(c.mp); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPlanTally(t *testing.T) {
+	pt := newPlanTally()
+	d, e, m := valuecheck.MetricDistance, valuecheck.MetricElevation, valuecheck.MetricMovingTime
+	pt.add(classDeviceFIT, "vendor-a x1", map[valuecheck.Metric]string{d: actionAuto, e: actionKeep, m: actionHintShown}, 1)
+	pt.add(classPlatform, "vendor-a x1", map[valuecheck.Metric]string{d: actionKeep, e: actionKeep, m: actionHintHidden}, 0)
+	pt.parents++
+	if pt.total != 2 || pt.fallbacks != 1 {
+		t.Fatalf("total %d fallbacks %d", pt.total, pt.fallbacks)
+	}
+	if g := pt.dims[dimProduct]["vendor-a x1"]; g.n != 2 || g.metrics[d][actionAuto] != 1 || g.metrics[d][actionKeep] != 1 {
+		t.Fatalf("product group %+v", g)
+	}
+	if g := pt.dims[dimClass][classPlatform]; g.n != 1 || g.metrics[m][actionHintHidden] != 1 {
+		t.Fatalf("class group %+v", g)
+	}
+	var buf bytes.Buffer
+	pt.write(&buf)
+	out := buf.String()
+	for _, want := range []string{"activities planned: 2 (multisport parents skipped: 1, availability fallbacks: 1)", "== planned distance by source_class", "hint_hidden"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output lacks %q:\n%s", want, out)
+		}
 	}
 }
