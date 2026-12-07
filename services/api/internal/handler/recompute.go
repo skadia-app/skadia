@@ -609,8 +609,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		data = activityDataFromManualSidecar(mf)
 		existing, getErr := h.DB.GetActivity(ctx, activityID)
 		if getErr != nil {
-			slog.Warn("reprocess: read existing activity before sidecar title update failed", "id", activityID, "error", getErr)
+			return fmt.Errorf("read existing activity before sidecar reprocess: %w", getErr)
 		}
+		keepStoredTotalsAbsentFromSidecar(data, existing)
 		enrichFields := manualSidecarEnrichmentFields(mf, existing)
 		if len(enrichFields) > 0 {
 			if eErr := h.DB.UpdateEnrichmentFields(ctx, activityID, enrichFields); eErr != nil {
@@ -1318,6 +1319,8 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		DistanceM:      mf.DistanceM,
 		ElevationGainM: mf.ElevationGainM,
 		ElevationLossM: mf.ElevationLossM,
+		AvgSpeedMS:     mf.AvgSpeedMS,
+		MaxSpeedMS:     mf.MaxSpeedMS,
 		IsElectric:     mf.IsElectric,
 		IsIndoor:       mf.IsIndoor,
 		IsVirtual:      mf.IsVirtual,
@@ -1327,6 +1330,37 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
 	}
 	return data
+}
+
+// keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
+// (older sidecars omit moving time, elevation loss and speeds) from the stored
+// activity, so the metrics rewrite does not clear them. A zero sidecar value
+// means "absent": sidecar totals are written with omitempty.
+func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model.Activity) {
+	if data == nil || existing == nil {
+		return
+	}
+	if data.ElapsedTimeS == 0 && existing.ElapsedTimeS != nil {
+		data.ElapsedTimeS = *existing.ElapsedTimeS
+	}
+	if data.MovingTimeS == 0 && existing.MovingTimeS != nil {
+		data.MovingTimeS = *existing.MovingTimeS
+	}
+	if data.DistanceM == 0 && existing.DistanceM != nil {
+		data.DistanceM = *existing.DistanceM
+	}
+	if data.ElevationGainM == 0 && existing.ElevationGainM != nil {
+		data.ElevationGainM = *existing.ElevationGainM
+	}
+	if data.ElevationLossM == 0 && existing.ElevationLossM != nil {
+		data.ElevationLossM = *existing.ElevationLossM
+	}
+	if data.AvgSpeedMS == 0 && existing.AvgSpeedMS != nil {
+		data.AvgSpeedMS = *existing.AvgSpeedMS
+	}
+	if data.MaxSpeedMS == 0 && existing.MaxSpeedMS != nil {
+		data.MaxSpeedMS = *existing.MaxSpeedMS
+	}
 }
 
 func manualSidecarEnrichmentFields(mf *sidecar.ManualActivityFile, existing *model.Activity) map[string]any {

@@ -72,3 +72,25 @@ func setGeneratedManualSidecarModifierFields(t *testing.T, value *sidecar.Manual
 		field.SetBool(selected)
 	}
 }
+
+func TestKeepStoredTotalsAbsentFromSidecar(t *testing.T) {
+	old := []byte(`{"schema_version":1,"file_format":"strava_csv","sport_type":"cycling","started_at":"2026-05-03T09:08:00Z","elapsed_time_s":3600,"distance_m":1000,"elevation_gain_m":50,"created_at":"2026-05-03T09:08:00Z"}`)
+	mf, err := sidecar.ParseManualActivityFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := activityDataFromManualSidecar(mf)
+	moving, elapsed := 3000, 9999
+	loss, avg, max, gain := 40.0, 2.5, 8.0, 999.0
+	keepStoredTotalsAbsentFromSidecar(data, &model.Activity{
+		ElapsedTimeS: &elapsed, MovingTimeS: &moving, ElevationGainM: &gain,
+		ElevationLossM: &loss, AvgSpeedMS: &avg, MaxSpeedMS: &max,
+	})
+	if data.MovingTimeS != 3000 || data.ElevationLossM != 40 || data.AvgSpeedMS != 2.5 || data.MaxSpeedMS != 8 {
+		t.Fatalf("absent totals not kept: %+v", data)
+	}
+	if data.ElapsedTimeS != 3600 || data.ElevationGainM != 50 {
+		t.Fatalf("sidecar totals overridden: elapsed %d gain %v", data.ElapsedTimeS, data.ElevationGainM)
+	}
+	keepStoredTotalsAbsentFromSidecar(data, nil)
+}

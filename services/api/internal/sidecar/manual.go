@@ -21,6 +21,8 @@ type ManualActivityFile struct {
 	DistanceM      float64           `json:"distance_m,omitempty"`
 	ElevationGainM float64           `json:"elevation_gain_m,omitempty"`
 	ElevationLossM float64           `json:"elevation_loss_m,omitempty"`
+	AvgSpeedMS     float64           `json:"avg_speed_ms,omitempty"`
+	MaxSpeedMS     float64           `json:"max_speed_ms,omitempty"`
 	Tags           []string          `json:"tags,omitempty"`
 	GearID         string            `json:"gear_id,omitempty"`
 	IsElectric     bool              `json:"is_electric,omitempty"`

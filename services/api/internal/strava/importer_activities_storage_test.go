@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 )
 
 func TestBuildStravaCSVSourceFileUsesCanonicalActivityTags(t *testing.T) {
@@ -131,5 +132,31 @@ func TestStravaCSVOnlyShadowFSWriteHappensAfterSkippedBranch(t *testing.T) {
 	}
 	if putIdx < skipIdx {
 		t.Fatalf("CSV-only ShadowFS write occurs before skipped-duplicate guard")
+	}
+}
+
+func TestBuildStravaCSVSourceFileStoresAllTotals(t *testing.T) {
+	data := &model.ActivityData{
+		SportType:      "cycling",
+		StartedAt:      time.Date(2026, 5, 3, 9, 8, 0, 0, time.UTC),
+		ElapsedTimeS:   3661,
+		MovingTimeS:    3500,
+		DistanceM:      12345,
+		ElevationGainM: 321,
+		ElevationLossM: 300,
+		AvgSpeedMS:     3.5,
+		MaxSpeedMS:     9.25,
+	}
+	file, err := buildStravaCSVSourceFile("user-1", 123, data, "Ride", []string{"Ride", "123"}, map[string]int{"Name": 0, "Activity ID": 1})
+	if err != nil {
+		t.Fatalf("buildStravaCSVSourceFile: %v", err)
+	}
+	mf, err := sidecar.ParseManualActivityFile(file.data)
+	if err != nil {
+		t.Fatalf("parse sidecar: %v", err)
+	}
+	if mf.ElapsedTimeS != 3661 || mf.MovingTimeS != 3500 || mf.DistanceM != 12345 ||
+		mf.ElevationGainM != 321 || mf.ElevationLossM != 300 || mf.AvgSpeedMS != 3.5 || mf.MaxSpeedMS != 9.25 {
+		t.Fatalf("sidecar totals not round-tripped: %+v", mf)
 	}
 }
