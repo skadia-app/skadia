@@ -8,34 +8,35 @@ import (
 )
 
 func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
-	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 19 {
-		t.Fatalf("ModelProfile field count = %d, want 19", fields)
+	// 14 serialized JSON fields + 1 internal HasContextTokenOverride flag.
+	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 15 {
+		t.Fatalf("ModelProfile field count = %d, want 15", fields)
 	}
 
 	tests := map[string]ModelProfile{
 		"tiny": {
 			Enabled: true, MaxTools: 4, UseRouter: true, MaxToolsPerTurn: 1, ToolResultLimit: 5,
-			SchemaMode: "filtered", EnableSQLAgent: false, SQLComplexity: "simple", MaxSQLRetries: 0,
-			FewShotCount: 3, SystemPromptMode: "compact", MaxContextTokens: 2000, HistoryMessages: 5,
-			ReasoningMode: "guided", Temperature: 0.2, TopP: 0.8, TopK: 20, PresencePenalty: 0.3, MaxResponseTokens: 1000,
+			EnableSQLAgent: false, FewShotCount: 3, SystemPromptMode: "compact",
+			MaxContextTokens: 4096, HistoryMessages: 5,
+			Temperature: 0.2, TopP: 0.8, PresencePenalty: 0.3, MaxResponseTokens: 1000,
 		},
 		"small": {
 			Enabled: true, MaxTools: 6, UseRouter: true, MaxToolsPerTurn: 3, ToolResultLimit: 12,
-			SchemaMode: "filtered", EnableSQLAgent: true, SQLComplexity: "simple", MaxSQLRetries: 1,
-			FewShotCount: 3, SystemPromptMode: "compact", MaxContextTokens: 12000, HistoryMessages: 10,
-			ReasoningMode: "guided", Temperature: 0.3, TopP: 0.9, TopK: 40, PresencePenalty: 0.3, MaxResponseTokens: 3000,
+			EnableSQLAgent: true, FewShotCount: 3, SystemPromptMode: "compact",
+			MaxContextTokens: 12000, HistoryMessages: 10,
+			Temperature: 0.3, TopP: 0.9, PresencePenalty: 0.3, MaxResponseTokens: 3000,
 		},
 		"medium": {
-			Enabled: true, MaxTools: 10, UseRouter: true, MaxToolsPerTurn: 2, ToolResultLimit: 15,
-			SchemaMode: "filtered", EnableSQLAgent: true, SQLComplexity: "moderate", MaxSQLRetries: 2,
-			FewShotCount: 2, SystemPromptMode: "standard", MaxContextTokens: 8000, HistoryMessages: 20,
-			ReasoningMode: "free", Temperature: 0.5, TopP: 0.9, TopK: 40, PresencePenalty: 1.0, MaxResponseTokens: 6000,
+			Enabled: true, MaxTools: 10, UseRouter: true, MaxToolsPerTurn: 4, ToolResultLimit: 15,
+			EnableSQLAgent: true, FewShotCount: 2, SystemPromptMode: "standard",
+			MaxContextTokens: 32000, HistoryMessages: 20,
+			Temperature: 0.5, TopP: 0.9, PresencePenalty: 0.4, MaxResponseTokens: 6000,
 		},
 		"large": {
 			Enabled: true, MaxTools: 20, UseRouter: false, MaxToolsPerTurn: 5, ToolResultLimit: 50,
-			SchemaMode: "full", EnableSQLAgent: true, SQLComplexity: "advanced", MaxSQLRetries: 2,
-			FewShotCount: 0, SystemPromptMode: "rich", MaxContextTokens: 16000, HistoryMessages: 30,
-			ReasoningMode: "free", Temperature: 0.7, TopP: 0.95, TopK: 50, PresencePenalty: 0.5, MaxResponseTokens: 12000,
+			EnableSQLAgent: true, FewShotCount: 0, SystemPromptMode: "rich",
+			MaxContextTokens: 128000, HistoryMessages: 30,
+			Temperature: 0.7, TopP: 0.95, PresencePenalty: 0.5, MaxResponseTokens: 12000,
 		},
 	}
 
@@ -45,20 +46,57 @@ func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
 			assertProfile(t, got, want)
 		})
 	}
+
+	// Verify monotonicity across tiny <= small <= medium <= large.
+	order := []string{"tiny", "small", "medium", "large"}
+	for i := 1; i < len(order); i++ {
+		prev := GetProfile(order[i-1], "", nil)
+		curr := GetProfile(order[i], "", nil)
+		if curr.MaxTools < prev.MaxTools ||
+			curr.MaxToolsPerTurn < prev.MaxToolsPerTurn ||
+			curr.ToolResultLimit < prev.ToolResultLimit ||
+			curr.MaxContextTokens < prev.MaxContextTokens ||
+			curr.HistoryMessages < prev.HistoryMessages ||
+			curr.Temperature < prev.Temperature ||
+			curr.TopP < prev.TopP ||
+			curr.PresencePenalty < prev.PresencePenalty ||
+			curr.MaxResponseTokens < prev.MaxResponseTokens {
+			t.Fatalf("non-monotonic presets between %s (%+v) and %s (%+v)", order[i-1], prev, order[i], curr)
+		}
+	}
 }
 
-func TestDetectModelSizeMatchesPythonRules(t *testing.T) {
+func TestDetectModelSizeRules(t *testing.T) {
 	tests := map[string]string{
-		"claude-3-5-sonnet":   "large",
-		"gpt-4o-mini":         "large",
-		"gemini-1.5-pro":      "large",
-		"command-r":           "large",
-		"local mini":          "tiny",
-		"llama-3.2-3b":        "tiny",
-		"qwen3.5-9b":          "small",
-		"mistral-22b":         "medium",
-		"deepseek-r1-70b":     "large",
-		"no-size-local-model": "small",
+		"claude-3-5-sonnet":           "large",
+		"gpt-4o-mini":                 "large",
+		"gpt-5":                       "large",
+		"o3-mini":                     "large",
+		"openai/o4-mini":              "large",
+		"gemini-1.5-pro":              "large",
+		"gemini-4-hydrogen":           "large",
+		"command-r":                   "large",
+		"deepseek-chat":               "large",
+		"deepseek-reasoner":           "large",
+		"deepseek-v3":                 "large",
+		"deepseek-r1":                 "large",
+		"mistral-large":               "large",
+		"grok-3":                      "large",
+		"local mini":                  "tiny",
+		"llama-3.2-3b":                "tiny",
+		"qwen2.5-1.5b":                "tiny",
+		"phi-3.8b":                    "tiny",
+		"qwen3.5-9b":                  "small",
+		"deepseek-r1-distill-qwen-7b": "small",
+		"gpt4all-7b":                  "small",
+		"command-r7b":                 "small",
+		"mistral-22b":                 "medium",
+		"qwen3:30b-a3b":               "medium",
+		"deepseek-r1-70b":             "large",
+		"llama_3_70b":                 "large",
+		"llama70b":                    "large",
+		"mixtral:8x7b":                "large",
+		"no-size-local-model":         "small",
 	}
 
 	for modelName, want := range tests {
@@ -68,6 +106,36 @@ func TestDetectModelSizeMatchesPythonRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGetProfileContextTokenOverrideFlag(t *testing.T) {
+	pDefault := GetProfile("small", "", nil)
+	if pDefault.HasContextTokenOverride {
+		t.Fatal("default preset should not set HasContextTokenOverride")
+	}
+
+	pNil := GetProfile("custom", "mistral-22b", map[string]any{"max_context_tokens": nil})
+	if pNil.HasContextTokenOverride || pNil.MaxContextTokens != defaultProfiles["medium"].MaxContextTokens {
+		t.Fatalf("nil override = %+v, want HasContextTokenOverride=false and medium fallback", pNil)
+	}
+
+	pZero := GetProfile("custom", "mistral-22b", map[string]any{"max_context_tokens": 0})
+	if pZero.HasContextTokenOverride {
+		t.Fatal("zero override should not set HasContextTokenOverride")
+	}
+
+	pExplicit := GetProfile("custom", "mistral-22b", map[string]any{"max_context_tokens": 16384})
+	if !pExplicit.HasContextTokenOverride || pExplicit.MaxContextTokens != 16384 {
+		t.Fatalf("explicit override = %+v, want HasContextTokenOverride=true and 16384", pExplicit)
+	}
+}
+
+func TestLoadProfileWithModelResolvesAuto(t *testing.T) {
+	got, err := LoadProfileWithModel(context.Background(), fakeProfileStore{}, "user-1", "auto", "mistral-22b")
+	if err != nil {
+		t.Fatalf("LoadProfileWithModel: %v", err)
+	}
+	assertProfile(t, *got, GetProfile("medium", "", nil))
 }
 
 func TestGetProfileAutoDetectionAndOverrides(t *testing.T) {

@@ -122,4 +122,67 @@ describe('ChatToolConfirm', () => {
     expect(screen.getByRole('button', { name: /bestätigen/i })).toBeEnabled()
     expect(onConfirmed).not.toHaveBeenCalled()
   })
+
+  it('formats localized external_read previews for live weather and external geocoding', () => {
+    const { rerender } = render(
+      <ChatToolConfirm
+        request={request({
+          tool: 'query_weather_at_point_time',
+          preview: {
+            kind: 'external_read',
+            purpose: 'live_weather',
+            provider: 'Open-Meteo',
+            lat: 47.1234,
+            lng: 11.5678,
+            time: '2026-12-07T12:00:00Z',
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText(/Zweck: Live-Wetterabfrage/)).toBeInTheDocument()
+    expect(screen.getByText(/Anbieter: Open-Meteo/)).toBeInTheDocument()
+    expect(screen.getByText(/Koordinaten: 47\.1234, 11\.5678/)).toBeInTheDocument()
+
+    rerender(
+      <ChatToolConfirm
+        request={request({
+          toolCallID: 'call-geo',
+          tool: 'geocode_place',
+          preview: {
+            kind: 'external_read',
+            purpose: 'external_geocoding',
+            query: 'Alpine Pass',
+          },
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText(/Zweck: Externe Ortssuche/)).toBeInTheDocument()
+    expect(screen.getByText(/Suche: Alpine Pass/)).toBeInTheDocument()
+  })
+
+  it('renders read-only historical confirmations without alertdialog, buttons, or countdown', () => {
+    render(
+      <ChatToolConfirm
+        request={request({
+          status: 'confirmed',
+          readOnly: true,
+          expiresAtISO: new Date(Date.now() - 60_000).toISOString(),
+        })}
+        onConfirmed={vi.fn()}
+        onDeclined={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /bestätigen/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /abbrechen/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Bestätigt')).toBeInTheDocument()
+    expect(screen.queryByText(/Bestätigung abgelaufen/)).not.toBeInTheDocument()
+  })
 })

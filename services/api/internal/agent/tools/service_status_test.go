@@ -168,3 +168,42 @@ func TestGetAgentServiceStatusGeocodingReportsLookupOrderAndLimits(t *testing.T)
 		t.Fatalf("missing geocoding next_action: %#v", geocoding)
 	}
 }
+
+func TestGetAgentServiceStatusReflectsManualConfirmInteractiveConsent(t *testing.T) {
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_POLICY", "manual_confirm")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_PROVIDER_ENABLED", "true")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_LIMIT_PER_HOUR", "5")
+
+	result, err := executeGetAgentServiceStatus(context.Background(), &Deps{
+		GeoSearchExternal: &geocodePlaceForwardProvider{},
+		GeoSearchPolicy:   geosearch.ExternalPolicyManualConfirm,
+		GeoSearchQuota:    geosearch.NewLimiter(4, time.Hour, geocodePlaceFixedClock()),
+	}, "user-manual-status", json.RawMessage(`{"services":["geocoding","weather"]}`))
+	if err != nil {
+		t.Fatalf("executeGetAgentServiceStatus: %v", err)
+	}
+	got := result.(map[string]any)
+
+	geocoding := got["geocoding"].(map[string]any)
+	if geocoding["external_status"] != "manual_confirm" || geocoding["status"] != "ok" {
+		t.Fatalf("geocoding = %#v, want manual_confirm / ok", geocoding)
+	}
+	if geocoding["external_read_consent_status"] != "interactive_confirmation" {
+		t.Fatalf("geocoding consent status = %#v, want interactive_confirmation", geocoding["external_read_consent_status"])
+	}
+	if !containsAnyString(geocoding["capabilities"], "external_place_search") {
+		t.Fatalf("geocoding capabilities = %#v, want external_place_search", geocoding["capabilities"])
+	}
+
+	weather := got["weather"].(map[string]any)
+	if weather["live_status"] != "manual_confirm" || weather["status"] != "ok" {
+		t.Fatalf("weather = %#v, want manual_confirm / ok", weather)
+	}
+	if weather["external_read_consent_status"] != "interactive_confirmation" {
+		t.Fatalf("weather consent status = %#v, want interactive_confirmation", weather["external_read_consent_status"])
+	}
+	weatherRL := weather["rate_limit"].(map[string]any)
+	if weatherRL["remaining"] != 5 || weatherRL["limit_per_hour"] != 5 {
+		t.Fatalf("weather rate_limit = %#v, want 5/5 remaining", weatherRL)
+	}
+}

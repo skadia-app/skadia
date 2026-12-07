@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,6 +159,7 @@ func TestConfirmChatToolCallResolvesPending(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	ch, err := h.Confirm.Register(context.Background(), &agent.PendingConfirm{
+		UserID:     userID,
 		SessionID:  session.ID,
 		ToolCallID: "call-1",
 		Tool:       "create_gear",
@@ -188,6 +190,7 @@ func TestConfirmChatToolCallRejectsArgsOverrides(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	if _, err := h.Confirm.Register(context.Background(), &agent.PendingConfirm{
+		UserID:     userID,
 		SessionID:  session.ID,
 		ToolCallID: "call-1",
 		Tool:       "create_gear",
@@ -368,6 +371,76 @@ func TestChatHistoryPayloadDropsOnlyCurrentMessage(t *testing.T) {
 	}
 }
 
+func TestSendChatMessageLoadsNewestMessagesBeyond20(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	evalReport := fmt.Sprintf(`{"identity":{"role":"tool_agent","backend_type":"llama_server","api_base_host":"llm.test","model_name":"claude-3-7-sonnet","suite_id":%q,"suite_hash":%q}}`, model.LLMEvalSuiteID, model.LLMEvalSuiteHash)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.test/v1', 'claude-3-7-sonnet', true, 'passed', $1::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`, evalReport); err != nil {
+		t.Fatalf("seed tool_agent config: %v", err)
+	}
+
+	var seenMessages []llmwire.ChatMessage
+	h.Agent = agent.New(agent.Config{
+		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "claude-3-7-sonnet", ContextWindow: 64000}),
+		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+			seenMessages = params.Messages
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{Delta: "OK.", FinishReason: "stop"}}}
+		},
+	})
+	session, err := h.DB.CreateSession(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// Seed 26 prior messages (13 user/assistant pairs) so >20 messages exist.
+	for i := 1; i <= 13; i++ {
+		if _, err := h.DB.CreateMessage(context.Background(), &model.ChatMessage{
+			SessionID: session.ID,
+			Role:      "user",
+			Content:   fmt.Sprintf("turn-user-%02d", i),
+		}); err != nil {
+			t.Fatalf("seed user msg %d: %v", i, err)
+		}
+		if _, err := h.DB.CreateMessage(context.Background(), &model.ChatMessage{
+			SessionID: session.ID,
+			Role:      "assistant",
+			Content:   fmt.Sprintf("turn-assistant-%02d", i),
+		}); err != nil {
+			t.Fatalf("seed assistant msg %d: %v", i, err)
+		}
+	}
+
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/send", userID, []byte(`{"message_id":"msg-newest","message":"turn-user-14"}`))
+	w := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("send status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	// With large profile (HistoryMessages=30), all 26 prior turns + 1 system + 1 current = 28 messages must reach the LLM.
+	if len(seenMessages) != 28 {
+		t.Fatalf("seenMessages len = %d, want 28 (all 26 recent history messages + system + current)", len(seenMessages))
+	}
+	if seenMessages[len(seenMessages)-2].Content != "turn-assistant-13" {
+		t.Fatalf("last history message = %q, want turn-assistant-13", seenMessages[len(seenMessages)-2].Content)
+	}
+	if seenMessages[len(seenMessages)-1].Content != "turn-user-14" {
+		t.Fatalf("current user message = %q, want turn-user-14", seenMessages[len(seenMessages)-1].Content)
+	}
+}
+
 type handlerAskUserRuntime struct {
 	question string
 }
@@ -480,4 +553,147 @@ func TestSendChatMessageAcceptsMultiByteUTF8UpTo4000Runes(t *testing.T) {
 	if w3.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized body status = %d body=%s, want 413", w3.Code, w3.Body.String())
 	}
+}
+
+func TestChatHistoryPayloadFiltersIsErrorLegacyErrorAndEmpty(t *testing.T) {
+	got := chatHistoryPayload([]*model.ChatMessage{
+		{Role: "user", Content: "q1"},
+		{Role: "assistant", Content: "Zeitlimit überschritten.", IsError: true},
+		{Role: "user", Content: "q2"},
+		{Role: "assistant", Content: "(Fehler)\n\nAltlast-Fehler"},
+		{Role: "assistant", Content: "   "},
+		{Role: "assistant", Content: "Valide Antwort"},
+		{Role: "user", Content: "aktuell"},
+	}, "aktuell")
+
+	if len(got) != 3 {
+		t.Fatalf("history len = %d, want 3: %#v", len(got), got)
+	}
+	if got[0].Content != "q1" || got[1].Content != "q2" || got[2].Content != "Valide Antwort" {
+		t.Fatalf("unexpected filtered history: %#v", got)
+	}
+}
+
+func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors(t *testing.T) {
+	rec := httptest.NewRecorder()
+	base := agent.NewHTTPSSESink(rec, rec)
+	sink := &chatPersistSink{SSESink: base}
+
+	exp := 1
+	expiresAt := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	_ = sink.Send(agent.SSEEvent{
+		Type:           agent.EventToolsLoaded,
+		ID:             "m1",
+		Tools:          []string{"query_activities"},
+		Reason:         "intent",
+		Intent:         "activities",
+		ExpansionLevel: &exp,
+		OmittedTools:   []agent.ToolOmission{{Name: "run_sql", Reason: "context_budget"}},
+	})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Args: json.RawMessage(`{"limit":5}`)})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Summary: "5 rows"})
+	// Unplanned tool result without prior EventToolCall must be upserted.
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-unplanned", Tool: "unknown_tool", Summary: "Error: not available"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Summary: "Live weather", ExpiresAt: &expiresAt})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolDeclined, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Reason: "timeout"})
+	// Pending confirmation left open at stream end must be normalized to declined/cancelled.
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c2", Tool: "create_gear", Summary: "Create gear"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventChunk, ID: "m1", Delta: "Antwort."})
+	_ = sink.Send(agent.SSEEvent{
+		Type:          agent.EventDone,
+		ID:            "m1",
+		Sources:       []string{"llm"},
+		Hops:          2,
+		ContextWindow: 32768,
+		Usage:         &agent.TokenUsage{PromptTokens: 2000, CompletionTokens: 300, TotalTokens: 2300},
+		ContextUsage:  &agent.TokenUsage{PromptTokens: 1200, CompletionTokens: 150, TotalTokens: 1350},
+	})
+
+	doneSent, errSent := sink.streamTerminated()
+	if !doneSent || errSent {
+		t.Fatalf("streamTerminated = (%v, %v), want (true, false)", doneSent, errSent)
+	}
+	snap := sink.snapshot()
+	if snap.content != "Antwort." || len(snap.toolCalls) != 2 || snap.toolCalls[1].ID != "tc-unplanned" {
+		t.Fatalf("unexpected tool calls/content: %+v", snap)
+	}
+	if snap.loadedTools == nil || len(snap.loadedTools.Names) != 1 || len(snap.loadedTools.OmittedTools) != 1 {
+		t.Fatalf("unexpected loadedTools: %+v", snap.loadedTools)
+	}
+	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "declined" || snap.confirmations[1].Reason != "cancelled" {
+		t.Fatalf("unexpected confirmations: %+v", snap.confirmations)
+	}
+	if snap.usage == nil || snap.contextUsage == nil || snap.usage.TotalTokens != 2300 || snap.contextUsage.TotalTokens != 1350 {
+		t.Fatalf("unexpected usage snapshot: usage=%+v ctx=%+v", snap.usage, snap.contextUsage)
+	}
+
+	// EventError preserves specific message cleanly without hardcoded "(Fehler)" prefix.
+	errRec := httptest.NewRecorder()
+	errSink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(errRec, errRec)}
+	_ = errSink.Send(agent.SSEEvent{Type: agent.EventError, ID: "m2", Error: "Chat ist deaktiviert."})
+	errSnap := errSink.snapshot()
+	if !errSnap.isError || errSnap.content != "Chat ist deaktiviert." {
+		t.Fatalf("unexpected error snapshot: %+v", errSnap)
+	}
+}
+
+func TestChatRateLimitSharedAcrossTwoHandlersInPostgres(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	h1 := newTestHandler(t, pool)
+	h2 := newTestHandler(t, pool)
+
+	// Two independent Handler instances sharing Postgres enforce the 10/min send limit together.
+	for i := 0; i < 10; i++ {
+		target := h1
+		if i%2 == 1 {
+			target = h2
+		}
+		allowed, deleted := target.allowChatRateLimit(context.Background(), userID, "chat:send", 10)
+		if !allowed || deleted {
+			t.Fatalf("call #%d = (allowed=%v, deleted=%v), want (true, false)", i+1, allowed, deleted)
+		}
+	}
+	allowed, deleted := h2.allowChatRateLimit(context.Background(), userID, "chat:send", 10)
+	if allowed || deleted {
+		t.Fatalf("11th call across replicas = (allowed=%v, deleted=%v), want (false, false)", allowed, deleted)
+	}
+
+	// Separate bucket remains unaffected.
+	allowedPref, _ := h1.allowChatRateLimit(context.Background(), userID, "chat:preferences", 60)
+	if !allowedPref {
+		t.Fatal("chat:preferences bucket was unexpectedly blocked by chat:send")
+	}
+}
+
+func TestChatPersistSinkMismatchedToolCallIDAndSanitizationAndFallbackRateLimitRace(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+
+	// L6: non-empty mismatched ToolCallID must NOT overwrite an earlier call of same tool name.
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-other", Tool: "query_activities", Summary: "Error: SQLSTATE 42501 permission denied"})
+	snap := sink.snapshot()
+	if len(snap.toolCalls) != 2 {
+		t.Fatalf("len(toolCalls) = %d, want 2 (mismatched ID upserted): %+v", len(snap.toolCalls), snap.toolCalls)
+	}
+	if snap.toolCalls[0].Result != "" {
+		t.Fatalf("earlier tool call overwritten by mismatched ToolCallID: %+v", snap.toolCalls[0])
+	}
+	if strings.Contains(snap.toolCalls[1].Result, "SQLSTATE") {
+		t.Fatalf("raw SQLSTATE leaked into persisted tool result: %q", snap.toolCalls[1].Result)
+	}
+
+	// Handler fallback rate limiter (nil DB) must be race-free and bucket-isolated under -race.
+	h := &Handler{}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = h.allowChatRateLimit(context.Background(), "u-race", "chat:send", 10)
+			_, _ = h.allowChatRateLimit(context.Background(), "u-race", "chat:confirm", 30)
+		}()
+	}
+	wg.Wait()
 }

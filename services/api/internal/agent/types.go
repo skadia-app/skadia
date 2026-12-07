@@ -14,6 +14,7 @@ type ChatRequest struct {
 	MessageID string               `json:"message_id"`
 	Message   string               `json:"message"`
 	History   []ChatHistoryMessage `json:"history,omitempty"`
+	IsAdmin   bool                 `json:"-"`
 }
 
 type ChatHistoryMessage struct {
@@ -57,6 +58,7 @@ type SSEEvent struct {
 	Hops           int             `json:"hops,omitempty"`
 	ContextWindow  int             `json:"context_window,omitempty"`
 	Usage          *TokenUsage     `json:"usage,omitempty"`
+	ContextUsage   *TokenUsage     `json:"context_usage,omitempty"`
 	Error          string          `json:"error,omitempty"`
 }
 
@@ -87,6 +89,7 @@ type ToolRuntimeRequest struct {
 	AllowedTools []string
 	EnforceTools bool
 	WriteIntent  bool
+	IsAdmin      bool
 }
 
 type ToolRuntimeResult struct {

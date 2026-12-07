@@ -20,6 +20,8 @@ type ChatMessage struct {
 	Content   string          `json:"content" db:"content"`
 	ToolCalls json.RawMessage `json:"tool_calls,omitempty" db:"tool_calls"`
 	Sources   json.RawMessage `json:"sources,omitempty" db:"sources"`
+	Metadata  json.RawMessage `json:"metadata,omitempty" db:"metadata"`
+	IsError   bool            `json:"is_error,omitempty" db:"is_error"`
 	CreatedAt time.Time       `json:"created_at" db:"created_at"`
 }
 

@@ -297,6 +297,7 @@ func mountAPIRoutes(
 				r.Put("/llm-config/{role}", h.PutLLMConfigRole)
 				r.Patch("/llm-config/{role}/eval-waiver", h.PatchLLMConfigEvalWaiver)
 				r.Post("/llm-config/{role}/eval", h.PostLLMConfigEval)
+				r.Delete("/llm-config/{role}/model-evals", h.DeleteLLMModelEval)
 				r.Get("/llm-config/models", h.GetLLMModels)
 				r.Post("/llm-config/models", h.PostLLMModels)
 				r.Post("/llm-config/test", h.TestLLMConnection)
@@ -750,6 +751,7 @@ func mountAPIRoutes(
 
 			// LLM User Settings
 			r.Get("/user/llm-config", h.GetLLMUserConfig)
+			r.Get("/user/llm-config/options", h.GetLLMUserOptions)
 			r.Patch("/user/llm-config", h.PatchLLMUserConfig)
 
 			// Readiness preferences (per-user manual source override)

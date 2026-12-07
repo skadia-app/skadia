@@ -6742,6 +6742,8 @@
         "resetTitle": "Auf Preset-Standardwerte zurücksetzen",
         "hint": "Presets steuern Agent-Verhalten, nicht die Modellqualität. Für individuelle Anpassung auf \"Benutzerdefiniert\" wechseln.",
         "options": {
+          "auto": "Automatisch",
+          "autoResolved": "Automatisch ({{preset}})",
           "tiny": "Kompakt",
           "small": "Standard",
           "medium": "Robust",
@@ -6772,7 +6774,11 @@
         }
       },
       "responseHint": "Höher wählen, wenn der Agent längere Regeln, strukturierte Vorschläge oder ausführliche Tool-Zusammenfassungen erzeugen soll.",
-      "customHint": "Alle Parameter frei konfigurierbar. Änderungen gelten für neue Chat-Sitzungen."
+      "customHint": "Alle Parameter frei konfigurierbar. Änderungen gelten für neue Chat-Sitzungen.",
+      "maxTools": "Max. Tools pro Anfrage",
+      "maxContextTokensPlaceholder": "Modell-Kontextfenster ({{tokens}})",
+      "maxContextTokensPlaceholderDefault": "Modell-Kontextfenster",
+      "maxContextTokensHint": "Leer lassen, um das konfigurierte Modell-Kontextfenster automatisch zu nutzen. Im Modus \"Benutzerdefiniert\" optional als Obergrenze setzbar."
     },
     "chatWriteToolSettings": {
       "title": "AI-Agent-Berechtigungen",
@@ -6790,6 +6796,8 @@
         "label": "AI-Agent darf Änderungen vorschlagen",
         "description": "Aktivierte Werkzeuge zeigen vor jeder Änderung eine Vorschau und erfordern deine ausdrückliche Bestätigung."
       },
+      "selectAll": "Alle auswählen",
+      "deselectAll": "Alle abwählen",
       "groups": {
         "gear": "Gear",
         "activities": "Aktivitäten",
@@ -7039,6 +7047,18 @@
       "fallbackTitle": "Aktivität",
       "activityCount_one": "{{count}} Aktivität",
       "activityCount_other": "{{count}} Aktivitäten"
+    },
+    "userLLMModel": {
+      "title": "Persönliches Chat-Modell",
+      "description": "Wähle ein vom Administrator freigegebenes Alternativmodell für deinen Chat-Assistenten.",
+      "modelLabel": "Chat-Modell",
+      "systemDefault": "System-Standard ({{model}})",
+      "staleWarning": "Dein bisher gewähltes Modell \"{{model}}\" ist nicht mehr freigegeben. Aktuell wird automatisch der System-Standard ({{defaultModel}}) verwendet.",
+      "resetToDefault": "Auf System-Standard zurücksetzen",
+      "toasts": {
+        "saved": "Chat-Modell gespeichert",
+        "saveFailed": "Chat-Modell konnte nicht gespeichert werden"
+      }
     }
   },
   "adminUsers": {
@@ -7299,7 +7319,7 @@
       "selectModel": "Modell auswählen",
       "contextWindow": "Kontextfenster",
       "contextWindowPlaceholder": "z. B. 32768",
-      "contextWindowHint": "Leer = Modellstandard. Wert in Tokens.",
+      "contextWindowHint": "Leer = konfigurierter Systemstandard. Für kleinere lokale Modelle das reale Kontextfenster des Modells eintragen.",
       "apiKey": "API-Schlüssel",
       "provider": "Anbieter"
     },
@@ -7345,6 +7365,23 @@
       "mistral": "Mistral AI",
       "deepseek": "DeepSeek",
       "customOpenai": "Custom OpenAI-kompatibel"
+    },
+    "alternateModels": {
+      "title": "Freigegebene Alternativmodelle für Nutzer",
+      "description": "Evaluiere zusätzliche Modelle für den Chat-Agent auf demselben Endpoint, damit Nutzer sie in ihren KI-Einstellungen auswählen können.",
+      "empty": "Noch keine Alternativmodelle freigegeben.",
+      "statusApproved": "Freigegeben",
+      "statusFailed": "Fehlgeschlagen",
+      "statusStale": "Veraltet",
+      "remove": "Entfernen",
+      "inputLabel": "Alternativmodell",
+      "inputPlaceholder": "Modellname eingeben oder aus Liste wählen",
+      "evalButton": "Alternativmodell evaluieren & freigeben",
+      "saveFirst": "Bitte zuerst geänderte Verbindungseinstellungen speichern.",
+      "sameAsPrimary": "Das Alternativmodell muss sich vom primären Modell unterscheiden.",
+      "evalPassed": "Alternativmodell \"{{model}}\" bestanden und für Nutzer freigegeben.",
+      "evalFailed": "Evaluation für \"{{model}}\" fehlgeschlagen.",
+      "evalFailedWithCases": "Evaluation für \"{{model}}\" fehlgeschlagen ({{cases}})."
     }
   },
   "chatPage": {
@@ -7399,7 +7436,8 @@
       "omitted": "Ausgelassen",
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} Hop",
-      "hops_other": "{{count}} Hops"
+      "hops_other": "{{count}} Hops",
+      "totalTokens": "Gesamt: {{total}} tok"
     },
     "confirm": {
       "remainingAnnouncement": "Noch {{count}} Sekunden",
@@ -7427,8 +7465,25 @@
         },
         "tag": "Tag",
         "gear": "Gear",
-        "name": "Name"
-      }
+        "name": "Name",
+        "externalRead": {
+          "purpose": "Zweck",
+          "provider": "Anbieter",
+          "query": "Suche",
+          "coordinates": "Koordinaten",
+          "time": "Zeitpunkt",
+          "purposes": {
+            "live_weather": "Live-Wetterabfrage",
+            "external_geocoding": "Externe Ortssuche"
+          },
+          "summaries": {
+            "live_weather": "Live-Wetter über externen Dienst abrufen?",
+            "external_geocoding": "Ort über externen Dienst suchen?",
+            "default": "Externe Abfrage ausführen?"
+          }
+        }
+      },
+      "confirmedDone": "Bestätigt"
     },
     "toolCard": {
       "preview": "Vorschau",

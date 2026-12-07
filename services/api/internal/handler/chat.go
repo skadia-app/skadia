@@ -13,11 +13,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -64,34 +67,29 @@ var chatWriteToolCatalog = map[string]bool{
 	"start_recompute_activities":          true,
 }
 
-// chatRateLimiter tracks per-user message rates in memory.
+// chatRateLimiter tracks per-bucket, per-user message rates in memory as a
+// zero-value-safe fallback when PostgreSQL rate limiting is unavailable.
 type chatRateLimiter struct {
 	mu     sync.Mutex
 	counts map[string][]time.Time
 }
 
-var globalChatRateLimiter = &chatRateLimiter{
-	counts: make(map[string][]time.Time),
-}
-
-var chatPreferencesRateLimiter = &chatRateLimiter{
-	counts: make(map[string][]time.Time),
-}
-
-var confirmRateLimiter = &chatRateLimiter{
-	counts: make(map[string][]time.Time),
-}
-
-// Allow returns true if the user has not exceeded maxPerMin messages in the
-// last minute, and records the current request if allowed.
-func (rl *chatRateLimiter) Allow(userID string, maxPerMin int) bool {
+// Allow returns true if key has not exceeded maxPerMin requests in the last
+// minute, and records the current request if allowed.
+func (rl *chatRateLimiter) Allow(key string, maxPerMin int) bool {
+	if maxPerMin <= 0 {
+		return false
+	}
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
+	if rl.counts == nil {
+		rl.counts = make(map[string][]time.Time)
+	}
 
 	now := time.Now()
 	cutoff := now.Add(-time.Minute)
 
-	times := rl.counts[userID]
+	times := rl.counts[key]
 	var recent []time.Time
 	for _, t := range times {
 		if t.After(cutoff) {
@@ -100,13 +98,57 @@ func (rl *chatRateLimiter) Allow(userID string, maxPerMin int) bool {
 	}
 	// Cleanup: remove map entry entirely when no recent requests remain, preventing unbounded growth.
 	if len(recent) == 0 {
-		delete(rl.counts, userID)
+		delete(rl.counts, key)
 	}
 	if len(recent) >= maxPerMin {
-		rl.counts[userID] = recent
+		rl.counts[key] = recent
 		return false
 	}
-	rl.counts[userID] = append(recent, now)
+	rl.counts[key] = append(recent, now)
+	return true
+}
+
+// allowChatRateLimit enforces a per-user per-minute rate limit via PostgreSQL
+// agent_rate_limits (shared across replicas), with strict error handling:
+//   - canceled context -> fail-closed (never allow)
+//   - PG FK violation 23503 (deleted user) -> userDeleted=true (caller returns 401)
+//   - transient DB errors or non-UUID synthetic test users -> per-handler fallback keyed by (bucket, userID)
+func (h *Handler) allowChatRateLimit(ctx context.Context, userID, bucket string, maxPerMin int) (allowed bool, userDeleted bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	if h.DB != nil && h.DB.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := h.DB.AllowAgentRateLimit(ctx, userID, bucket, time.Minute, maxPerMin)
+			if err == nil {
+				return res.Allowed, false
+			}
+			if ctx.Err() != nil {
+				return false, false
+			}
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+				return false, true
+			}
+			slog.Warn("chat rate limit DB check failed; falling back to in-memory limiter", "bucket", bucket, "error", err)
+		}
+	}
+	return h.chatFallbackRL.Allow(bucket+":"+userID, maxPerMin), false
+}
+
+func (h *Handler) enforceChatRateLimit(w http.ResponseWriter, r *http.Request, userID, bucket string, maxPerMin int) bool {
+	allowed, userDeleted := h.allowChatRateLimit(r.Context(), userID, bucket, maxPerMin)
+	if userDeleted {
+		httputil.WriteError(w, http.StatusUnauthorized, "Unauthorized", "user not found", r.URL.Path)
+		return false
+	}
+	if !allowed {
+		if r.Context().Err() != nil {
+			return false
+		}
+		httputil.WriteError(w, http.StatusTooManyRequests, "Too Many Requests", fmt.Sprintf("rate limit exceeded (%d/min)", maxPerMin), r.URL.Path)
+		return false
+	}
 	return true
 }
 
@@ -130,8 +172,7 @@ func (h *Handler) GetChatPreferences(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !chatPreferencesRateLimiter.Allow(userID, 60) {
-		httputil.WriteError(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded (60/min)", r.URL.Path)
+	if !h.enforceChatRateLimit(w, r, userID, "chat:preferences", 60) {
 		return
 	}
 
@@ -154,8 +195,7 @@ func (h *Handler) PutChatPreferences(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !chatPreferencesRateLimiter.Allow(userID, 60) {
-		httputil.WriteError(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded (60/min)", r.URL.Path)
+	if !h.enforceChatRateLimit(w, r, userID, "chat:preferences", 60) {
 		return
 	}
 
@@ -275,7 +315,7 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages, err := h.DB.GetMessages(r.Context(), sessionID, 200)
+	messages, err := h.DB.GetRecentMessages(r.Context(), sessionID, 200)
 	if err != nil {
 		slog.Error("get chat messages failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get messages", r.URL.Path)
@@ -316,8 +356,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Rate limit: 10 messages per minute per user
-	if !globalChatRateLimiter.Allow(userID, 10) {
-		httputil.WriteError(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded (10/min)", r.URL.Path)
+	if !h.enforceChatRateLimit(w, r, userID, "chat:send", 10) {
 		return
 	}
 
@@ -371,8 +410,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load recent history (last 20 messages)
-	history, err := h.DB.GetMessages(r.Context(), sessionID, 20)
+	// Load recent history (newest window; agent trims to profile.HistoryMessages)
+	history, err := h.DB.GetRecentMessages(r.Context(), sessionID, 101)
 	if err != nil {
 		slog.Warn("load chat history failed, continuing without history", "error", err)
 	}
@@ -400,13 +439,20 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("disable chat stream write deadline failed", "error", err)
 	}
 
-	var assistantContent strings.Builder
 	baseSink := agent.NewHTTPSSESink(w, flusher)
-	baseSink.OnChunk(func(delta string) { assistantContent.WriteString(delta) })
-	sink := &chatPersistSink{SSESink: baseSink, assistantContent: &assistantContent}
+	sink := &chatPersistSink{SSESink: baseSink}
 	heartbeatDone := make(chan struct{})
-	defer close(heartbeatDone)
+	heartbeatStopped := make(chan struct{})
+	var stopHeartbeatOnce sync.Once
+	stopHeartbeat := func() {
+		stopHeartbeatOnce.Do(func() {
+			close(heartbeatDone)
+			<-heartbeatStopped
+		})
+	}
+	defer stopHeartbeat()
 	go func() {
+		defer close(heartbeatStopped)
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		startedAt := time.Now()
@@ -431,34 +477,60 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	if err := h.Agent.Stream(r.Context(), agent.ChatRequest{
+	streamErr := h.Agent.Stream(r.Context(), agent.ChatRequest{
 		UserID:    userID,
 		SessionID: sessionID,
 		MessageID: req.MessageID,
 		Message:   req.Message,
 		History:   historyPayload,
-	}, sink); err != nil {
+		IsAdmin:   middleware.GetIsAdmin(r.Context()),
+	}, sink)
+
+	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
+	// persistence so no goroutine can write to ResponseWriter or chatPersistSink.
+	stopHeartbeat()
+
+	if streamErr != nil {
 		if r.Context().Err() != nil {
-			slog.Info("agent chat stream canceled", "error", err)
+			slog.Info("agent chat stream canceled", "error", streamErr)
 		} else {
-			slog.Error("agent chat stream failed", "error", err)
-			if !sink.errorSent {
-				_ = sink.Send(agent.SSEEvent{Type: agent.EventError, ID: req.MessageID, Error: safeChatStreamError(err.Error())})
+			slog.Error("agent chat stream failed", "error", streamErr)
+			doneSent, errorSent := sink.streamTerminated()
+			if !doneSent && !errorSent {
+				_ = sink.Send(agent.SSEEvent{Type: agent.EventError, ID: req.MessageID, Error: safeChatStreamError(streamErr.Error())})
 			}
 		}
 	}
 
-	// Persist assistant reply
-	if content := assistantContent.String(); content != "" {
-		var sourcesJSON []byte
-		if len(sink.sources) > 0 {
-			sourcesJSON, _ = json.Marshal(sink.sources)
+	// Persist assistant reply (including structured tool calls, metadata, and error marker).
+	snap := sink.snapshot()
+	if snap.content != "" || len(snap.toolCalls) > 0 || len(snap.confirmations) > 0 || snap.isError {
+		var toolCallsJSON, sourcesJSON, metadataJSON []byte
+		if len(snap.toolCalls) > 0 {
+			toolCallsJSON, _ = json.Marshal(snap.toolCalls)
+		}
+		if len(snap.sources) > 0 {
+			sourcesJSON, _ = json.Marshal(snap.sources)
+		}
+		meta := persistedChatMetadata{
+			LoadedTools:   snap.loadedTools,
+			Confirmations: snap.confirmations,
+			Usage:         snap.usage,
+			ContextUsage:  snap.contextUsage,
+			Hops:          snap.hops,
+			ContextWindow: snap.contextWindow,
+		}
+		if meta.LoadedTools != nil || len(meta.Confirmations) > 0 || meta.Usage != nil || meta.ContextUsage != nil || meta.Hops > 0 || meta.ContextWindow > 0 {
+			metadataJSON, _ = json.Marshal(meta)
 		}
 		assistantMsg := &model.ChatMessage{
 			SessionID: sessionID,
 			Role:      "assistant",
-			Content:   content,
+			Content:   snap.content,
+			ToolCalls: toolCallsJSON,
 			Sources:   sourcesJSON,
+			Metadata:  metadataJSON,
+			IsError:   snap.isError,
 		}
 		persistCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -468,34 +540,310 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type persistedToolCall struct {
+	ID     string          `json:"id,omitempty"`
+	Tool   string          `json:"tool"`
+	Args   json.RawMessage `json:"args,omitempty"`
+	Result string          `json:"result,omitempty"`
+}
+
+type persistedLoadedTools struct {
+	Names          []string             `json:"names"`
+	Reason         string               `json:"reason,omitempty"`
+	Intent         string               `json:"intent,omitempty"`
+	ExpansionLevel *int                 `json:"expansion_level,omitempty"`
+	OmittedTools   []agent.ToolOmission `json:"omitted_tools,omitempty"`
+}
+
+type persistedConfirmation struct {
+	ToolCallID   string `json:"tool_call_id"`
+	Tool         string `json:"tool"`
+	Summary      string `json:"summary"`
+	Preview      any    `json:"preview,omitempty"`
+	ExpiresAtISO string `json:"expires_at_iso,omitempty"`
+	Status       string `json:"status"` // confirmed, declined, expired
+	Reason       string `json:"reason,omitempty"`
+}
+
+type persistedChatMetadata struct {
+	LoadedTools   *persistedLoadedTools   `json:"loaded_tools,omitempty"`
+	Confirmations []persistedConfirmation `json:"confirmations,omitempty"`
+	Usage         *agent.TokenUsage       `json:"usage,omitempty"`
+	ContextUsage  *agent.TokenUsage       `json:"context_usage,omitempty"`
+	Hops          int                     `json:"hops,omitempty"`
+	ContextWindow int                     `json:"context_window,omitempty"`
+}
+
+type chatPersistSnapshot struct {
+	content       string
+	toolCalls     []persistedToolCall
+	sources       []string
+	loadedTools   *persistedLoadedTools
+	confirmations []persistedConfirmation
+	usage         *agent.TokenUsage
+	contextUsage  *agent.TokenUsage
+	hops          int
+	contextWindow int
+	isError       bool
+}
+
 type chatPersistSink struct {
 	agent.SSESink
-	assistantContent *strings.Builder
+	mu               sync.Mutex
+	assistantContent strings.Builder
+	toolCalls        []persistedToolCall
 	sources          []string
+	loadedTools      *persistedLoadedTools
+	confirmations    []persistedConfirmation
+	usage            *agent.TokenUsage
+	contextUsage     *agent.TokenUsage
+	hops             int
+	contextWindow    int
+	doneSent         bool
 	errorSent        bool
+	isError          bool
+}
+
+func (s *chatPersistSink) streamTerminated() (doneSent, errorSent bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.doneSent, s.errorSent
+}
+
+func (s *chatPersistSink) snapshot() chatPersistSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	toolCalls := make([]persistedToolCall, len(s.toolCalls))
+	copy(toolCalls, s.toolCalls)
+
+	confirmations := make([]persistedConfirmation, len(s.confirmations))
+	for i, c := range s.confirmations {
+		if c.Status == "pending" || c.Status == "" {
+			c.Status = "declined"
+			if c.Reason == "" {
+				c.Reason = "cancelled"
+			}
+		}
+		confirmations[i] = c
+	}
+
+	var loaded *persistedLoadedTools
+	if s.loadedTools != nil {
+		cp := *s.loadedTools
+		cp.Names = append([]string(nil), s.loadedTools.Names...)
+		cp.OmittedTools = append([]agent.ToolOmission(nil), s.loadedTools.OmittedTools...)
+		loaded = &cp
+	}
+	var usageCopy, ctxUsageCopy *agent.TokenUsage
+	if s.usage != nil {
+		cp := *s.usage
+		usageCopy = &cp
+	}
+	if s.contextUsage != nil {
+		cp := *s.contextUsage
+		ctxUsageCopy = &cp
+	}
+
+	return chatPersistSnapshot{
+		content:       s.assistantContent.String(),
+		toolCalls:     toolCalls,
+		sources:       append([]string(nil), s.sources...),
+		loadedTools:   loaded,
+		confirmations: confirmations,
+		usage:         usageCopy,
+		contextUsage:  ctxUsageCopy,
+		hops:          s.hops,
+		contextWindow: s.contextWindow,
+		isError:       s.isError,
+	}
 }
 
 func (s *chatPersistSink) Send(event agent.SSEEvent) error {
-	if event.Type == agent.EventDone {
-		s.sources = append([]string(nil), event.Sources...)
-	}
-	if event.Type == agent.EventError {
-		s.errorSent = true
-		if strings.TrimSpace(event.Error) != "" && s.assistantContent != nil {
+	s.mu.Lock()
+	switch event.Type {
+	case agent.EventChunk:
+		if event.Delta != "" {
+			s.assistantContent.WriteString(event.Delta)
+		}
+	case agent.EventToolsLoaded:
+		var expLevel *int
+		if event.ExpansionLevel != nil {
+			v := *event.ExpansionLevel
+			expLevel = &v
+		}
+		s.loadedTools = &persistedLoadedTools{
+			Names:          append([]string(nil), event.Tools...),
+			Reason:         event.Reason,
+			Intent:         event.Intent,
+			ExpansionLevel: expLevel,
+			OmittedTools:   append([]agent.ToolOmission(nil), event.OmittedTools...),
+		}
+	case agent.EventToolCall:
+		var argsCopy json.RawMessage
+		if len(event.Args) > 0 {
+			argsCopy = append(json.RawMessage(nil), event.Args...)
+		}
+		s.toolCalls = append(s.toolCalls, persistedToolCall{
+			ID:   event.ToolCallID,
+			Tool: event.Tool,
+			Args: argsCopy,
+		})
+	case agent.EventToolResult:
+		summary := sanitizePersistedToolSummary(event.Summary)
+		updated := false
+		if event.ToolCallID != "" {
+			for i := len(s.toolCalls) - 1; i >= 0; i-- {
+				if s.toolCalls[i].ID == event.ToolCallID {
+					s.toolCalls[i].Result = summary
+					updated = true
+					break
+				}
+			}
+		} else {
+			for i := len(s.toolCalls) - 1; i >= 0; i-- {
+				if s.toolCalls[i].Tool == event.Tool && s.toolCalls[i].Result == "" {
+					s.toolCalls[i].Result = summary
+					updated = true
+					break
+				}
+			}
+		}
+		if !updated {
+			// Upsert for unplanned tool calls that emit EventToolResult without prior EventToolCall.
+			s.toolCalls = append(s.toolCalls, persistedToolCall{
+				ID:     event.ToolCallID,
+				Tool:   event.Tool,
+				Result: summary,
+			})
+		}
+	case agent.EventToolConfirmRequest:
+		expiresISO := ""
+		if event.ExpiresAt != nil && !event.ExpiresAt.IsZero() {
+			expiresISO = event.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		entry := persistedConfirmation{
+			ToolCallID:   event.ToolCallID,
+			Tool:         event.Tool,
+			Summary:      event.Summary,
+			Preview:      event.Preview,
+			ExpiresAtISO: expiresISO,
+			Status:       "pending",
+		}
+		replaced := false
+		for i := range s.confirmations {
+			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
+				s.confirmations[i] = entry
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			s.confirmations = append(s.confirmations, entry)
+		}
+	case agent.EventToolConfirmed:
+		updated := false
+		for i := len(s.confirmations) - 1; i >= 0; i-- {
+			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
+				s.confirmations[i].Status = "confirmed"
+				s.confirmations[i].Reason = ""
+				updated = true
+				break
+			}
+		}
+		if !updated && (event.ToolCallID != "" || event.Tool != "") {
+			s.confirmations = append(s.confirmations, persistedConfirmation{
+				ToolCallID: event.ToolCallID,
+				Tool:       event.Tool,
+				Status:     "confirmed",
+			})
+		}
+	case agent.EventToolDeclined:
+		status := "declined"
+		if event.Reason == "timeout" {
+			status = "expired"
+		}
+		updated := false
+		for i := len(s.confirmations) - 1; i >= 0; i-- {
+			if s.confirmations[i].ToolCallID == event.ToolCallID && event.ToolCallID != "" {
+				s.confirmations[i].Status = status
+				s.confirmations[i].Reason = event.Reason
+				updated = true
+				break
+			}
+		}
+		if !updated && (event.ToolCallID != "" || event.Tool != "") {
+			s.confirmations = append(s.confirmations, persistedConfirmation{
+				ToolCallID: event.ToolCallID,
+				Tool:       event.Tool,
+				Status:     status,
+				Reason:     event.Reason,
+			})
+		}
+	case agent.EventUserQuestion:
+		if q := strings.TrimSpace(event.Question); q != "" {
 			if s.assistantContent.Len() > 0 {
 				s.assistantContent.WriteString("\n\n")
 			}
-			s.assistantContent.WriteString("(Fehler)\n\n")
-			s.assistantContent.WriteString(safeChatStreamError(event.Error))
+			s.assistantContent.WriteString(q)
+		}
+	case agent.EventDone:
+		s.doneSent = true
+		s.sources = append([]string(nil), event.Sources...)
+		s.hops = event.Hops
+		s.contextWindow = event.ContextWindow
+		if event.Usage != nil {
+			cp := *event.Usage
+			s.usage = &cp
+		}
+		if event.ContextUsage != nil {
+			cp := *event.ContextUsage
+			s.contextUsage = &cp
+		}
+	case agent.EventError:
+		s.errorSent = true
+		s.isError = true
+		if errText := strings.TrimSpace(event.Error); errText != "" {
+			if s.assistantContent.Len() > 0 {
+				s.assistantContent.WriteString("\n\n")
+			}
+			s.assistantContent.WriteString(errText)
 		}
 	}
-	if event.Type == agent.EventUserQuestion && strings.TrimSpace(event.Question) != "" && s.assistantContent != nil {
-		if s.assistantContent.Len() > 0 {
-			s.assistantContent.WriteString("\n\n")
-		}
-		s.assistantContent.WriteString(event.Question)
-	}
+	s.mu.Unlock()
+
 	return s.SSESink.Send(event)
+}
+
+func truncatePersistRunes(value string, max int) string {
+	if max <= 0 || utf8.RuneCountInString(value) <= max {
+		return value
+	}
+	count := 0
+	for idx := range value {
+		if count == max {
+			return value[:idx]
+		}
+		count++
+	}
+	return value
+}
+
+func sanitizePersistedToolSummary(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if strings.HasPrefix(trimmed, "Error:") {
+		lower := strings.ToLower(trimmed)
+		switch {
+		case strings.Contains(lower, "sqlstate"),
+			strings.Contains(lower, "pgx"),
+			strings.Contains(lower, "dial tcp"),
+			strings.Contains(lower, "connection refused"),
+			strings.Contains(lower, "pq:"),
+			strings.Contains(lower, "stack"):
+			return "Error: tool execution failed"
+		}
+	}
+	return truncatePersistRunes(value, 4096)
 }
 
 func safeChatStreamError(value string) string {
@@ -526,6 +874,17 @@ func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []a
 		if idx == last && m.Role == "user" && m.Content == currentMessage {
 			continue
 		}
+		if m.IsError {
+			continue
+		}
+		trimmed := strings.TrimSpace(m.Content)
+		if trimmed == "" {
+			continue
+		}
+		// Skip legacy error rows persisted before the is_error column existed.
+		if m.Role == "assistant" && strings.HasPrefix(trimmed, "(Fehler)") {
+			continue
+		}
 		historyPayload = append(historyPayload, agent.ChatHistoryMessage{Role: m.Role, Content: m.Content})
 	}
 	return historyPayload
@@ -542,8 +901,7 @@ func (h *Handler) ConfirmChatToolCall(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !confirmRateLimiter.Allow(userID, 30) {
-		httputil.WriteError(w, http.StatusTooManyRequests, "Too Many Requests", "rate limit exceeded (30/min)", r.URL.Path)
+	if !h.enforceChatRateLimit(w, r, userID, "chat:confirm", 30) {
 		return
 	}
 	sessionID := chi.URLParam(r, "id")
@@ -569,7 +927,7 @@ func (h *Handler) ConfirmChatToolCall(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "args_overrides is not supported", r.URL.Path)
 		return
 	}
-	if !h.Confirm.Resolve(sessionID, req.ToolCallID, agent.ConfirmResponse{
+	if !h.Confirm.ResolveForUser(r.Context(), userID, sessionID, req.ToolCallID, agent.ConfirmResponse{
 		Confirmed: req.Confirmed,
 		Source:    "user",
 	}) {

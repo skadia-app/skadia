@@ -256,4 +256,33 @@ describe('ChatWriteToolSettings', () => {
     await waitForLoadedAllowList()
     expect(screen.getByLabelText('Routing-Profilvariante erstellen')).toBeInTheDocument()
   })
+
+  it('toggles all tools in a group with select-all and deselect-all buttons', async () => {
+    fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (!init || init.method === undefined || init.method === 'GET') {
+        return jsonResponse({
+          chat_expose_document_extracted_data: false,
+          chat_write_tools_enabled: true,
+          chat_allowed_write_tools: [],
+        })
+      }
+      return jsonResponse(JSON.parse(init.body as string))
+    })
+
+    renderSettings()
+    await screen.findByText('AI-Agent-Berechtigungen')
+    await waitFor(() => {
+      expect(screen.getByLabelText('Tag anlegen')).toBeEnabled()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Alle auswählen: Tags' }))
+    expect(screen.getByLabelText('Tag anlegen')).toHaveProperty('checked', true)
+    expect(screen.getByLabelText('Tag ändern')).toHaveProperty('checked', true)
+    expect(screen.getByLabelText('Tag löschen')).toHaveProperty('checked', true)
+    expect(screen.getByLabelText('Tags zusammenführen')).toHaveProperty('checked', true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Alle abwählen: Tags' }))
+    expect(screen.getByLabelText('Tag anlegen')).toHaveProperty('checked', false)
+    expect(screen.getByLabelText('Tags zusammenführen')).toHaveProperty('checked', false)
+  })
 })

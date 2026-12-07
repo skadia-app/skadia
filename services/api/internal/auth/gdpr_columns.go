@@ -29,6 +29,7 @@ var ExportDenyColumns = map[string][]string{
 		"fusion_invalidated_at",
 	},
 	"agent_audit_log":      {"args", "result_detail"},
+	"agent_confirmations":  {"args", "metadata"},
 	"object_access_grants": {"link_token_hash"},
 	"oauth_connections":    {"access_token", "refresh_token"},
 	"user_api_keys":        {"key_hash"},

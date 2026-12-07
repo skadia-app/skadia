@@ -1,11 +1,21 @@
 package database
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
+
+func nullableJSONB(raw json.RawMessage) any {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	return trimmed
+}
 
 // CreateSession creates a new chat session for the given user.
 func (db *DB) CreateSession(ctx context.Context, userID string) (*model.ChatSession, error) {
@@ -61,6 +71,12 @@ func (db *DB) ListSessions(ctx context.Context, userID string) ([]*model.ChatSes
 
 // DeleteSession deletes a chat session by ID, verifying ownership.
 func (db *DB) DeleteSession(ctx context.Context, sessionID, userID string) error {
+	if _, err := db.Pool.Exec(ctx,
+		`DELETE FROM agent_confirmations WHERE session_id = $1 AND user_id = $2`,
+		sessionID, userID,
+	); err != nil {
+		return fmt.Errorf("delete session confirmations: %w", err)
+	}
 	_, err := db.Pool.Exec(ctx,
 		`DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2`,
 		sessionID, userID,
@@ -76,11 +92,17 @@ func (db *DB) DeleteSession(ctx context.Context, sessionID, userID string) error
 func (db *DB) CreateMessage(ctx context.Context, msg *model.ChatMessage) (*model.ChatMessage, error) {
 	var m model.ChatMessage
 	err := db.Pool.QueryRow(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, tool_calls, sources)
-		 VALUES ($1, $2, $3, $4, $5)
-		 RETURNING id, session_id, role, content, tool_calls, sources, created_at`,
-		msg.SessionID, msg.Role, msg.Content, msg.ToolCalls, msg.Sources,
-	).Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.ToolCalls, &m.Sources, &m.CreatedAt)
+		`INSERT INTO chat_messages (session_id, role, content, tool_calls, sources, metadata, is_error)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 RETURNING id, session_id, role, content, tool_calls, sources, metadata, is_error, created_at`,
+		msg.SessionID,
+		msg.Role,
+		msg.Content,
+		nullableJSONB(msg.ToolCalls),
+		nullableJSONB(msg.Sources),
+		nullableJSONB(msg.Metadata),
+		msg.IsError,
+	).Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.ToolCalls, &m.Sources, &m.Metadata, &m.IsError, &m.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("create chat message: %w", err)
 	}
@@ -95,7 +117,7 @@ func (db *DB) CreateMessage(ctx context.Context, msg *model.ChatMessage) (*model
 // GetMessages returns up to limit messages for a session, ordered oldest-first.
 func (db *DB) GetMessages(ctx context.Context, sessionID string, limit int) ([]*model.ChatMessage, error) {
 	rows, err := db.Pool.Query(ctx,
-		`SELECT id, session_id, role, content, tool_calls, sources, created_at
+		`SELECT id, session_id, role, content, tool_calls, sources, metadata, is_error, created_at
 		 FROM chat_messages WHERE session_id = $1
 		 ORDER BY created_at ASC LIMIT $2`,
 		sessionID, limit,
@@ -110,9 +132,46 @@ func (db *DB) GetMessages(ctx context.Context, sessionID string, limit int) ([]*
 		var m model.ChatMessage
 		if err := rows.Scan(
 			&m.ID, &m.SessionID, &m.Role, &m.Content,
-			&m.ToolCalls, &m.Sources, &m.CreatedAt,
+			&m.ToolCalls, &m.Sources, &m.Metadata, &m.IsError, &m.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan chat message: %w", err)
+		}
+		messages = append(messages, &m)
+	}
+	return messages, rows.Err()
+}
+
+// GetRecentMessages returns the most recent limit messages for a session,
+// ordered chronologically (oldest-first within the returned window).
+func (db *DB) GetRecentMessages(ctx context.Context, sessionID string, limit int) ([]*model.ChatMessage, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := db.Pool.Query(ctx,
+		`SELECT id, session_id, role, content, tool_calls, sources, metadata, is_error, created_at
+		 FROM (
+			SELECT id, session_id, role, content, tool_calls, sources, metadata, is_error, created_at
+			FROM chat_messages
+			WHERE session_id = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		 ) recent
+		 ORDER BY created_at ASC, id ASC`,
+		sessionID, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get recent chat messages: %w", err)
+	}
+	defer rows.Close()
+
+	var messages []*model.ChatMessage
+	for rows.Next() {
+		var m model.ChatMessage
+		if err := rows.Scan(
+			&m.ID, &m.SessionID, &m.Role, &m.Content,
+			&m.ToolCalls, &m.Sources, &m.Metadata, &m.IsError, &m.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan recent chat message: %w", err)
 		}
 		messages = append(messages, &m)
 	}

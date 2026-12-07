@@ -6742,6 +6742,8 @@
         "resetTitle": "Reset to preset defaults",
         "hint": "Presets control agent behavior, not model quality. Switch to \"Custom\" for individual tuning.",
         "options": {
+          "auto": "Automatique",
+          "autoResolved": "Automatique ({{preset}})",
           "tiny": "Compact",
           "small": "Standard",
           "medium": "Robust",
@@ -6772,7 +6774,11 @@
         }
       },
       "responseHint": "Choose a higher value when the agent should produce longer rules, structured suggestions, or detailed tool summaries.",
-      "customHint": "All parameters are freely configurable. Changes apply to new chat sessions."
+      "customHint": "All parameters are freely configurable. Changes apply to new chat sessions.",
+      "maxTools": "Max. d'outils par requête",
+      "maxContextTokensPlaceholder": "Fenêtre de contexte du modèle ({{tokens}})",
+      "maxContextTokensPlaceholderDefault": "Fenêtre de contexte du modèle",
+      "maxContextTokensHint": "Laisser vide pour utiliser automatiquement la fenêtre de contexte configurée du modèle. En mode « Personnalisé », vous pouvez définir une limite inférieure."
     },
     "chatWriteToolSettings": {
       "title": "Autorisations de l’agent IA",
@@ -6790,6 +6796,8 @@
         "label": "L’agent IA peut suggérer des modifications",
         "description": "Les outils activés affichent un aperçu avant chaque modification et nécessitent votre confirmation explicite."
       },
+      "selectAll": "Tout sélectionner",
+      "deselectAll": "Tout désélectionner",
       "groups": {
         "gear": "Gear",
         "activities": "Activités",
@@ -7039,6 +7047,18 @@
       "fallbackTitle": "Activité",
       "activityCount_one": "{{count}} activité",
       "activityCount_other": "{{count}} activités"
+    },
+    "userLLMModel": {
+      "title": "Modèle de chat personnel",
+      "description": "Choisissez un modèle alternatif approuvé par l'administrateur pour votre assistant de chat.",
+      "modelLabel": "Modèle de chat",
+      "systemDefault": "Par défaut du système ({{model}})",
+      "staleWarning": "Votre modèle précédemment sélectionné « {{model}} » n'est plus approuvé. Le modèle par défaut du système ({{defaultModel}}) est actuellement utilisé automatiquement.",
+      "resetToDefault": "Réinitialiser sur le modèle par défaut",
+      "toasts": {
+        "saved": "Modèle de chat enregistré",
+        "saveFailed": "Impossible d'enregistrer le modèle de chat"
+      }
     }
   },
   "adminUsers": {
@@ -7299,7 +7319,7 @@
       "selectModel": "Sélectionner un modèle",
       "contextWindow": "Fenêtre de contexte",
       "contextWindowPlaceholder": "p. ex. 32768",
-      "contextWindowHint": "Vide = défaut du modèle. Valeur en tokens.",
+      "contextWindowHint": "Vide = valeur système configurée par défaut. Pour les petits modèles locaux, indiquez la vraie fenêtre de contexte du modèle.",
       "apiKey": "Clé API",
       "provider": "Fournisseur"
     },
@@ -7345,6 +7365,23 @@
       "mistral": "Mistral AI",
       "deepseek": "DeepSeek",
       "customOpenai": "Custom compatible OpenAI"
+    },
+    "alternateModels": {
+      "title": "Modèles alternatifs approuvés pour les utilisateurs",
+      "description": "Évaluez d'autres modèles d'agent de chat sur le même point de terminaison afin que les utilisateurs puissent les sélectionner dans leurs paramètres IA.",
+      "empty": "Aucun modèle alternatif approuvé pour le moment.",
+      "statusApproved": "Approuvé",
+      "statusFailed": "Échec",
+      "statusStale": "Obsolète",
+      "remove": "Supprimer",
+      "inputLabel": "Modèle alternatif",
+      "inputPlaceholder": "Saisir un nom de modèle ou choisir dans la liste",
+      "evalButton": "Évaluer et approuver le modèle alternatif",
+      "saveFirst": "Enregistrez d'abord les modifications de connexion en cours.",
+      "sameAsPrimary": "Le modèle alternatif doit être différent du modèle principal.",
+      "evalPassed": "Le modèle alternatif « {{model}} » a réussi l'évaluation et est approuvé pour les utilisateurs.",
+      "evalFailed": "L'évaluation pour « {{model}} » a échoué.",
+      "evalFailedWithCases": "L'évaluation pour « {{model}} » a échoué ({{cases}})."
     }
   },
   "chatPage": {
@@ -7399,7 +7436,8 @@
       "omitted": "Omis",
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}} %)",
       "hops_one": "{{count}} étape",
-      "hops_other": "{{count}} étapes"
+      "hops_other": "{{count}} étapes",
+      "totalTokens": "Total : {{total}} tok"
     },
     "confirm": {
       "remainingAnnouncement": "Encore {{count}} secondes",
@@ -7427,8 +7465,25 @@
         },
         "tag": "Tag",
         "gear": "Gear",
-        "name": "Nom"
-      }
+        "name": "Nom",
+        "externalRead": {
+          "purpose": "Objet",
+          "provider": "Fournisseur",
+          "query": "Recherche",
+          "coordinates": "Coordonnées",
+          "time": "Heure",
+          "purposes": {
+            "live_weather": "Météo en direct",
+            "external_geocoding": "Recherche de lieu externe"
+          },
+          "summaries": {
+            "live_weather": "Récupérer la météo en direct via un service externe ?",
+            "external_geocoding": "Rechercher le lieu via un service externe ?",
+            "default": "Exécuter la requête externe ?"
+          }
+        }
+      },
+      "confirmedDone": "Confirmé"
     },
     "toolCard": {
       "preview": "Aperçu",

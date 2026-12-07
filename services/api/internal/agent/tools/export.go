@@ -40,7 +40,7 @@ func (r *Registry) ExportDefinitions(profile ToolExportProfile, filter []string,
 	defs := make([]ExportedTool, 0, len(r.tools))
 	for _, name := range r.sortedNames() {
 		t := r.tools[name]
-		if t == nil || !nameAllowed(filterSet, name) {
+		if t == nil || t.RequiresAdmin || !nameAllowed(filterSet, name) {
 			continue
 		}
 		mode, ok := exportMutationMode(profile, t, prefs, allowedWrites)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ const (
 	LLMAPIKeyStateClear     = "clear"
 
 	LLMEvalSuiteID   = "skadia-agent-eval-v2"
-	LLMEvalSuiteHash = "367ddd89b5b30040743f3e2248a06f6cf69cee7f15478224589d51ddfcdd0a38"
+	LLMEvalSuiteHash = "3dd2df2f8ceb1f5aef56f5e6bf137a12774dfef4f9326d0c291502f3a2f31839"
 
 	LLMContextWindowMin = 1024
 	LLMContextWindowMax = 2000000
@@ -56,18 +57,19 @@ var ValidLLMBackendTypes = []string{
 }
 
 type LLMSystemConfig struct {
-	Role            string         `json:"role"`
-	BackendType     string         `json:"backend_type"`
-	APIBase         *string        `json:"api_base,omitempty"`
-	ModelName       *string        `json:"model_name,omitempty"`
-	ContextWindow   *int           `json:"context_window,omitempty"`
-	APIKeyMasked    *string        `json:"api_key_masked,omitempty"` // never return plaintext
-	HasAPIKey       bool           `json:"has_api_key"`
-	Enabled         bool           `json:"enabled"`
-	CapabilityFlags []string       `json:"capability_flags"`
-	EvalStatus      string         `json:"eval_status"`
-	EvalReport      map[string]any `json:"eval_report"`
-	UpdatedAt       time.Time      `json:"updated_at"`
+	Role                   string         `json:"role"`
+	BackendType            string         `json:"backend_type"`
+	APIBase                *string        `json:"api_base,omitempty"`
+	ModelName              *string        `json:"model_name,omitempty"`
+	ContextWindow          *int           `json:"context_window,omitempty"`
+	APIKeyMasked           *string        `json:"api_key_masked,omitempty"` // never return plaintext
+	HasAPIKey              bool           `json:"has_api_key"`
+	Enabled                bool           `json:"enabled"`
+	CapabilityFlags        []string       `json:"capability_flags"`
+	EvalStatus             string         `json:"eval_status"`
+	EvalReport             map[string]any `json:"eval_report"`
+	ApprovedOverrideModels []string       `json:"approved_override_models,omitempty"`
+	UpdatedAt              time.Time      `json:"updated_at"`
 }
 
 type LLMSystemConfigUpdate struct {
@@ -116,6 +118,14 @@ type LLMUserConfig struct {
 	UserID    string  `json:"user_id"`
 	Role      string  `json:"role"`
 	ModelName *string `json:"model_name,omitempty"`
+}
+
+type UserLLMRoleOption struct {
+	Role               string   `json:"role"`
+	DefaultModel       string   `json:"default_model"`
+	SelectedModel      *string  `json:"selected_model,omitempty"`
+	SelectedModelValid bool     `json:"selected_model_valid"`
+	ApprovedModels     []string `json:"approved_models"`
 }
 
 type LLMModelInfo struct {
@@ -293,13 +303,49 @@ func (c LLMSystemConfig) AllowsModelOverrideWithFallback(modelName string, conte
 	}
 	contextWindow := c.EffectiveContextWindow(contextWindowFallback)
 	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
-		if record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, contextWindow) && record.gatePassed() {
+		if c.modelOverrideRecordApproved(record, apiBaseHost, apiBasePath, modelName, contextWindow, contextWindowFallback) {
 			return true
 		}
-		if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && !record.hasContextWindow() &&
-			record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, 0) && record.gatePassed() {
-			return true
+	}
+	return false
+}
+
+func (c LLMSystemConfig) ApprovedOverrideModelsWithFallback(contextWindowFallback int) []string {
+	if !c.Enabled {
+		return nil
+	}
+	apiBaseHost, apiBasePath := apiBaseHostAndPath(c.APIBase)
+	if apiBaseHost == "" {
+		return nil
+	}
+	defaultModel := ""
+	if c.ModelName != nil {
+		defaultModel = strings.TrimSpace(*c.ModelName)
+	}
+	contextWindow := c.EffectiveContextWindow(contextWindowFallback)
+	seen := map[string]bool{}
+	var models []string
+	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
+		candidate := llmEvalRecordString(record, "model_name")
+		if candidate == "" || candidate == defaultModel || seen[candidate] {
+			continue
 		}
+		if c.modelOverrideRecordApproved(record, apiBaseHost, apiBasePath, candidate, contextWindow, contextWindowFallback) {
+			seen[candidate] = true
+			models = append(models, candidate)
+		}
+	}
+	slices.Sort(models)
+	return models
+}
+
+func (c LLMSystemConfig) modelOverrideRecordApproved(record llmEvalRecord, apiBaseHost, apiBasePath, modelName string, contextWindow, contextWindowFallback int) bool {
+	if record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, contextWindow) && record.gatePassed() {
+		return true
+	}
+	if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && !record.hasContextWindow() &&
+		record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, 0) && record.gatePassed() {
+		return true
 	}
 	return false
 }

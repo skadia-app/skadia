@@ -3,10 +3,16 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/enrichment"
+	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 func TestAgentToolRuntimeRateLimitPerUserToolPerHour(t *testing.T) {
@@ -246,4 +252,385 @@ func toolResultMap(t *testing.T, result agent.ToolRuntimeResult) map[string]any 
 		t.Fatalf("unmarshal result: %v; raw=%s", err, raw)
 	}
 	return out
+}
+
+type guardrailCaptureSink struct {
+	mu     sync.Mutex
+	events []agent.SSEEvent
+	onSend func(agent.SSEEvent)
+}
+
+func (s *guardrailCaptureSink) Send(ev agent.SSEEvent) error {
+	s.mu.Lock()
+	s.events = append(s.events, ev)
+	fn := s.onSend
+	s.mu.Unlock()
+	if fn != nil {
+		fn(ev)
+	}
+	return nil
+}
+
+func (s *guardrailCaptureSink) WriteRaw(string) error { return nil }
+func (s *guardrailCaptureSink) OnChunk(func(string))  {}
+
+func TestExternalReadManualConfirmWeatherConfirmedAndDeclined(t *testing.T) {
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_POLICY", "manual_confirm")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_PROVIDER_ENABLED", "true")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_LIMIT_PER_HOUR", "10")
+
+	origFetch := fetchWeatherReadingsFn
+	fetchCalls := 0
+	fetchWeatherReadingsFn = func(_ context.Context, reqs []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+		fetchCalls++
+		lat := reqs[0].Lat
+		lng := reqs[0].Lng
+		temp := 14.5
+		cond := "clear"
+		return []model.WeatherReading{{
+			ReadingType: "single",
+			Lat:         &lat,
+			Lng:         &lng,
+			RecordedAt:  reqs[0].At,
+			TempC:       &temp,
+			Condition:   &cond,
+		}}, nil
+	}
+	t.Cleanup(func() { fetchWeatherReadingsFn = origFetch })
+
+	reg := NewRegistry()
+	reg.Register(QueryWeatherAtPointTimeTool())
+
+	// 1. Direct ExecuteRead without interactive SSE returns structured requires_user_confirmation (never leaks internal sentinel).
+	direct, err := reg.ExecuteRead(context.Background(), &Deps{}, "user-weather-direct", "query_weather_at_point_time", json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`))
+	if err != nil {
+		t.Fatalf("direct ExecuteRead error: %v", err)
+	}
+	directMap := direct.(map[string]any)
+	if directMap["detail_status"] != "requires_user_confirmation" || fetchCalls != 0 {
+		t.Fatalf("direct result = %#v, fetchCalls=%d", directMap, fetchCalls)
+	}
+
+	// 2. Interactive confirmed flow: prompts, fetches once, preserves provider rate_limit + puts tool quota in tool_rate_limit, burns tool quota only ONCE.
+	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
+	runtime := NewAgentToolRuntime(reg, &Deps{Confirm: confirm}, nil)
+	sink := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				go confirm.ResolveForUser(context.Background(), "user-weather-ok", "sess-w1", ev.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"})
+			}
+		},
+	}
+
+	res, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "user-weather-ok",
+		SessionID:  "sess-w1",
+		MessageID:  "msg-w1",
+		ToolCallID: "call-w1",
+		ToolName:   "query_weather_at_point_time",
+		Args:       json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	}, sink)
+	if err != nil {
+		t.Fatalf("confirmed Execute: %v", err)
+	}
+	gotMap := toolResultMap(t, res)
+	if gotMap["status"] != "ok" || gotMap["source"] != "live_provider" || fetchCalls != 1 {
+		t.Fatalf("confirmed result = %#v, fetchCalls=%d", gotMap, fetchCalls)
+	}
+	// Provider rate_limit preserved AND runtime tool_rate_limit burned exactly once (120 -> 119).
+	provRL, ok := gotMap["rate_limit"].(map[string]any)
+	if !ok || provRL["consumed"] != true || int(provRL["limit_per_hour"].(float64)) != 10 {
+		t.Fatalf("provider rate_limit clobbered: %#v", gotMap["rate_limit"])
+	}
+	toolRL, ok := gotMap["tool_rate_limit"].(map[string]any)
+	if !ok || int(toolRL["remaining"].(float64)) != 119 {
+		t.Fatalf("tool_rate_limit = %#v, want remaining=119 (single consumption across 2 passes)", gotMap["tool_rate_limit"])
+	}
+
+	// 3. Interactive declined flow: emits EventToolDeclined and does NOT call live weather provider.
+	sinkDecline := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				go confirm.ResolveForUser(context.Background(), "user-weather-no", "sess-w2", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "user"})
+			}
+		},
+	}
+	declinedRes, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "user-weather-no",
+		SessionID:  "sess-w2",
+		MessageID:  "msg-w2",
+		ToolCallID: "call-w2",
+		ToolName:   "query_weather_at_point_time",
+		Args:       json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	}, sinkDecline)
+	if err != nil {
+		t.Fatalf("declined Execute: %v", err)
+	}
+	decMap := toolResultMap(t, declinedRes)
+	if decMap["status"] != "declined" || decMap["detail_status"] != "user_declined_external_read" || fetchCalls != 1 {
+		t.Fatalf("declined result = %#v, fetchCalls=%d", decMap, fetchCalls)
+	}
+}
+
+func TestExternalReadManualConfirmGeocodePlaceConfirmedAndDeclined(t *testing.T) {
+	provider := &geocodePlaceForwardProvider{results: []geosearch.Result{{
+		Name:   "Alpine Pass",
+		Type:   "place",
+		Lat:    47.2,
+		Lng:    11.5,
+		Source: geosearch.SourceExternal,
+	}}}
+	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
+
+	reg := NewRegistry()
+	reg.Register(GeocodePlaceTool())
+	runtime := NewAgentToolRuntime(reg, &Deps{
+		Confirm:           confirm,
+		GeoSearchExternal: provider,
+		GeoSearchPolicy:   geosearch.ExternalPolicyManualConfirm,
+		GeoSearchCache:    geosearch.NewCache(time.Minute),
+		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
+	}, nil)
+
+	// Confirmed -> calls provider once.
+	sinkOK := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				go confirm.ResolveForUser(context.Background(), "user-geo-ok", "sess-g1", ev.ToolCallID, agent.ConfirmResponse{Confirmed: true, Source: "user"})
+			}
+		},
+	}
+	resOK, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "user-geo-ok",
+		SessionID:  "sess-g1",
+		MessageID:  "msg-g1",
+		ToolCallID: "call-g1",
+		ToolName:   "geocode_place",
+		Args:       json.RawMessage(`{"query":"Alpine Pass","sources":"external"}`),
+	}, sinkOK)
+	if err != nil {
+		t.Fatalf("geocode confirmed Execute: %v", err)
+	}
+	okMap := toolResultMap(t, resOK)
+	if okMap["status"] != "ok" || provider.calls != 1 {
+		t.Fatalf("geocode ok = %#v, provider.calls=%d", okMap, provider.calls)
+	}
+
+	// Declined -> does not call provider again.
+	sinkNo := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				go confirm.ResolveForUser(context.Background(), "user-geo-no", "sess-g2", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "user"})
+			}
+		},
+	}
+	resNo, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "user-geo-no",
+		SessionID:  "sess-g2",
+		MessageID:  "msg-g2",
+		ToolCallID: "call-g2",
+		ToolName:   "geocode_place",
+		Args:       json.RawMessage(`{"query":"Other Pass","sources":"external"}`),
+	}, sinkNo)
+	if err != nil {
+		t.Fatalf("geocode declined Execute: %v", err)
+	}
+	noMap := toolResultMap(t, resNo)
+	if noMap["status"] != "declined" || noMap["purpose"] != "external_geocoding" || provider.calls != 1 {
+		t.Fatalf("geocode declined = %#v, provider.calls=%d", noMap, provider.calls)
+	}
+}
+
+func TestRequiresAdminFailClosedAcrossVisibilityAndExecution(t *testing.T) {
+	reg := NewRegistry()
+	readCalls := 0
+	reg.Register(&Tool{
+		Name:          "admin_diag_read",
+		Description:   "Admin only read",
+		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		Permission:    PermissionRead,
+		RequiresAdmin: true,
+		Capability:    &ToolCapability{Area: "capabilities", PlannerSelectable: true},
+		ExecuteRead: func(context.Context, *Deps, string, json.RawMessage) (any, error) {
+			readCalls++
+			return map[string]any{"status": "ok"}, nil
+		},
+	})
+	reg.Register(&Tool{
+		Name:          "admin_preview",
+		Description:   "Admin only preview",
+		InputSchema:   json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		Permission:    PermissionRead,
+		AuditMode:     AuditPreview,
+		RequiresAdmin: true,
+		ExecutePreview: func(context.Context, *PreviewExecutionDeps, string, json.RawMessage) (any, error) {
+			return map[string]any{"status": "ok"}, nil
+		},
+	})
+
+	// Visibility: hidden from default Definitions, DefinitionsForUser(false), ExportDefinitions, CapabilityManifest.
+	if defs := reg.Definitions(nil, nil); len(defs) != 0 {
+		t.Fatalf("Definitions leaked admin tools: %#v", defs)
+	}
+	if defs := reg.DefinitionsForUser(nil, nil, false); len(defs) != 0 {
+		t.Fatalf("DefinitionsForUser(false) leaked admin tools: %#v", defs)
+	}
+	if defs := reg.DefinitionsForUser(nil, nil, true); len(defs) != 2 {
+		t.Fatalf("DefinitionsForUser(true) len = %d, want 2", len(defs))
+	}
+	if exported := reg.ExportDefinitions(ToolExportInternalChat, nil, nil); len(exported) != 0 {
+		t.Fatalf("ExportDefinitions leaked admin tools: %#v", exported)
+	}
+	if manifest := reg.CapabilityManifest(); len(manifest) != 0 {
+		t.Fatalf("CapabilityManifest leaked admin tools: %#v", manifest)
+	}
+
+	// Execution fail-closed: direct ExecuteRead, runtime Execute(IsAdmin:false), ExecutePreview(IsAdmin:false).
+	if _, err := reg.ExecuteRead(context.Background(), nil, "u1", "admin_diag_read", json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
+		t.Fatalf("direct ExecuteRead err = %v, want admin privileges required", err)
+	}
+	runtime := NewAgentToolRuntime(reg, nil, nil)
+	if _, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{UserID: "u1", ToolName: "admin_diag_read", Args: json.RawMessage(`{}`), IsAdmin: false}, nil); err == nil {
+		t.Fatal("runtime Execute allowed non-admin on RequiresAdmin tool")
+	}
+	if _, err := runtime.Envelope.ExecutePreview(context.Background(), ToolExecutionRequest{UserID: "u1", ToolName: "admin_preview", Args: json.RawMessage(`{}`), IsAdmin: false}); err == nil {
+		t.Fatal("ExecutePreview allowed non-admin on RequiresAdmin tool")
+	}
+
+	// Admin caller succeeds when no DB demotion blocks it.
+	if _, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{UserID: "u1", ToolName: "admin_diag_read", Args: json.RawMessage(`{}`), IsAdmin: true}, nil); err != nil {
+		t.Fatalf("runtime Execute with IsAdmin=true failed: %v", err)
+	}
+	if readCalls != 1 {
+		t.Fatalf("readCalls = %d, want 1", readCalls)
+	}
+}
+
+func TestPublicToolCallArgsSanitizesSecretsAndConsentTokens(t *testing.T) {
+	reg := NewRegistry()
+	reg.Register(&Tool{
+		Name:        "read_with_args",
+		Description: "Read tool",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+		Permission:  PermissionRead,
+		ExecuteRead: func(context.Context, *Deps, string, json.RawMessage) (any, error) { return nil, nil },
+	})
+	runtime := NewAgentToolRuntime(reg, nil, nil)
+
+	raw, ok := runtime.PublicToolCallArgs("read_with_args", json.RawMessage(`{"query":"alps","api_key":"top-secret","consent_token":"tok-123"}`))
+	if !ok {
+		t.Fatal("PublicToolCallArgs returned false for read tool")
+	}
+	text := string(raw)
+	if strings.Contains(text, "top-secret") || strings.Contains(text, "tok-123") || !strings.Contains(text, "alps") {
+		t.Fatalf("PublicToolCallArgs did not sanitize secrets/tokens: %s", text)
+	}
+}
+
+type failingGuardrailSink struct {
+	failOnType string
+	onSend     func(agent.SSEEvent)
+}
+
+func (s *failingGuardrailSink) Send(ev agent.SSEEvent) error {
+	if s.onSend != nil {
+		s.onSend(ev)
+	}
+	if ev.Type == s.failOnType {
+		return errors.New("sse broken pipe")
+	}
+	return nil
+}
+
+func (s *failingGuardrailSink) WriteRaw(string) error { return nil }
+func (s *failingGuardrailSink) OnChunk(func(string))  {}
+
+func TestExternalReadManualConfirmTimeoutCancelAndSinkSendFailureCleanup(t *testing.T) {
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_POLICY", "manual_confirm")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_PROVIDER_ENABLED", "true")
+	t.Setenv("SKADIA_AGENT_LIVE_WEATHER_LIMIT_PER_HOUR", "10")
+
+	origFetch := fetchWeatherReadingsFn
+	fetchCalls := 0
+	fetchWeatherReadingsFn = func(_ context.Context, _ []enrichment.WeatherRequest) ([]model.WeatherReading, error) {
+		fetchCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { fetchWeatherReadingsFn = origFetch })
+
+	reg := NewRegistry()
+	reg.Register(QueryWeatherAtPointTimeTool())
+
+	// 1. Timeout response produces declined/timeout without calling provider.
+	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
+	runtime := NewAgentToolRuntime(reg, &Deps{Confirm: confirm}, nil)
+	timeoutSink := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				go confirm.ResolveForUser(context.Background(), "u-to", "sess-to", ev.ToolCallID, agent.ConfirmResponse{Confirmed: false, Source: "timeout"})
+			}
+		},
+	}
+	resTO, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "u-to",
+		SessionID:  "sess-to",
+		MessageID:  "m-to",
+		ToolCallID: "call-to",
+		ToolName:   "query_weather_at_point_time",
+		Args:       json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	}, timeoutSink)
+	if err != nil {
+		t.Fatalf("timeout Execute: %v", err)
+	}
+	toMap := toolResultMap(t, resTO)
+	if toMap["status"] != "declined" || toMap["reason"] != "timeout" || fetchCalls != 0 {
+		t.Fatalf("timeout result = %#v, fetchCalls=%d", toMap, fetchCalls)
+	}
+
+	// 2. Context cancellation cancels the pending confirmation cleanly.
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancelSink := &guardrailCaptureSink{
+		onSend: func(ev agent.SSEEvent) {
+			if ev.Type == agent.EventToolConfirmRequest {
+				cancel()
+			}
+		},
+	}
+	resCancel, err := runtime.Execute(cancelCtx, agent.ToolRuntimeRequest{
+		UserID:     "u-cancel",
+		SessionID:  "sess-cancel",
+		MessageID:  "m-cancel",
+		ToolCallID: "call-cancel",
+		ToolName:   "query_weather_at_point_time",
+		Args:       json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	}, cancelSink)
+	if err != nil {
+		t.Fatalf("cancel Execute: %v", err)
+	}
+	cancelMap := toolResultMap(t, resCancel)
+	if cancelMap["status"] != "cancelled" || fetchCalls != 0 {
+		t.Fatalf("cancel result = %#v, fetchCalls=%d", cancelMap, fetchCalls)
+	}
+	if confirm.Resolve("sess-cancel", "call-cancel", agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+		t.Fatal("pending confirmation remained active after ctx.Done() cancellation")
+	}
+
+	// 3. Failing sink.Send on EventToolConfirmRequest cleans up pending confirmation via Cancel.
+	failSink := &failingGuardrailSink{failOnType: agent.EventToolConfirmRequest}
+	if _, err := runtime.Execute(context.Background(), agent.ToolRuntimeRequest{
+		UserID:     "u-fail",
+		SessionID:  "sess-fail",
+		MessageID:  "m-fail",
+		ToolCallID: "call-fail",
+		ToolName:   "query_weather_at_point_time",
+		Args:       json.RawMessage(`{"mode":"fetch_only","lat":47.1,"lng":11.2,"time":"2026-05-12T08:30:00Z"}`),
+	}, failSink); err == nil {
+		t.Fatal("expected error when sink.Send fails")
+	}
+	if confirm.Resolve("sess-fail", "call-fail", agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+		t.Fatal("pending confirmation leaked after sink.Send failure")
+	}
 }
