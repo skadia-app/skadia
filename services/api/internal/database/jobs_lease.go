@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 
@@ -321,4 +322,65 @@ func (db *DB) CompleteLeaseJob(ctx context.Context, jobID, workerID string, c Le
 	}
 	db.notifyJobCompletion(ctx, userID, jobType, entityName, c.Failed)
 	return nil
+}
+
+// Transient failures of a lease job loop (listing, counting, storing
+// progress) release the lease for a backoff instead of failing the job;
+// after leaseJobMaxRetries consecutive ones the job fails.
+const leaseJobMaxRetries = 5
+
+// leaseJobBackoff is the wait before the n-th retry (n >= 1):
+// 1, 2, 4, 8, 16 minutes.
+func leaseJobBackoff(n int) time.Duration {
+	if n < 1 {
+		n = 1
+	}
+	return time.Minute << min(n-1, 4)
+}
+
+// LeaseJobLoopError maps an error of a lease job loop: a lost lease and an
+// ended ctx are returned as they are. A transient database error
+// (IsTransientDBError) releases the lease with the stored cursor intact
+// and a backoff before the next claim, until the retry budget is spent
+// (*retries counts the consecutive transient failures); then, and for any
+// other error, the job fails with notify as its notification options. It
+// returns nil once the job is released or failed.
+func (db *DB) LeaseJobLoopError(ctx context.Context, job *LeaseJob, workerID string, retries *int, err error, notify CompleteJobOptions) error {
+	if errors.Is(err, ErrLeaseLost) {
+		return ErrLeaseLost
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	bg := context.WithoutCancel(ctx)
+	msg := err.Error()
+	if IsTransientDBError(err) {
+		n := *retries + 1
+		if n <= leaseJobMaxRetries {
+			backoff := leaseJobBackoff(n)
+			slog.Warn("lease job: transient failure, retrying later",
+				"job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "attempt", n, "backoff", backoff, "error", err)
+			if rerr := db.RetryLeaseJobLater(bg, job.ID, workerID, n, backoff); rerr != nil {
+				return rerr
+			}
+			*retries = n
+			return nil
+		}
+		msg = fmt.Sprintf("giving up after %d transient failures: %v", leaseJobMaxRetries, err)
+	}
+	slog.Error("lease job failed", "job_id", job.ID, "job_type", job.JobType, "user_id", job.UserID, "error", msg)
+	if cerr := db.CompleteLeaseJob(bg, job.ID, workerID, LeaseJobCompletion{Failed: true, Error: msg, Notify: notify}); cerr != nil {
+		return cerr
+	}
+	return nil
+}
+
+// ClaimUserLeaseJob is ClaimLeaseJob limited to the jobs of one user (a
+// targeted run of that user's job; tests use it so they never claim jobs
+// of other users in a shared database).
+func (db *DB) ClaimUserLeaseJob(ctx context.Context, workerID, userID string, types []string, ttl time.Duration) (*LeaseJob, error) {
+	if userID == "" {
+		return nil, errors.New("claim user lease job: empty user id")
+	}
+	return db.claimLeaseJob(ctx, workerID, types, ttl, userID)
 }

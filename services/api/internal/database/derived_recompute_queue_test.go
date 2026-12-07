@@ -191,7 +191,7 @@ func TestDerivedRecompute_BulkMergeAndReenqueueWhileClaimed(t *testing.T) {
 		t.Fatal("non-bulk + bulk: row became bulk")
 	}
 
-	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10)
+	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
 	if err != nil || len(items) != 2 {
 		t.Fatalf("claim = %v, %v; want 2 items", items, err)
 	}
@@ -206,7 +206,7 @@ func TestDerivedRecompute_BulkMergeAndReenqueueWhileClaimed(t *testing.T) {
 	}
 
 	// A failure is counted, then a re-enqueue during the run resets it.
-	if err := e.db.FinishDerivedRecompute(e.ctx, itemA, "boom"); err != nil {
+	if _, err := e.db.FinishDerivedRecompute(e.ctx, itemA, "boom"); err != nil {
 		t.Fatalf("finish failure: %v", err)
 	}
 	if r, _ := drqLoad(e, a); r.Attempts != 1 || r.LastError == nil || *r.LastError != "boom" {
@@ -219,10 +219,10 @@ func TestDerivedRecompute_BulkMergeAndReenqueueWhileClaimed(t *testing.T) {
 	}
 
 	// Success and failure of the stale claim leave the re-enqueued row.
-	if err := e.db.FinishDerivedRecompute(e.ctx, itemA, ""); err != nil {
+	if _, err := e.db.FinishDerivedRecompute(e.ctx, itemA, ""); err != nil {
 		t.Fatalf("finish success: %v", err)
 	}
-	if err := e.db.FinishDerivedRecompute(e.ctx, itemA, "late"); err != nil {
+	if _, err := e.db.FinishDerivedRecompute(e.ctx, itemA, "late"); err != nil {
 		t.Fatalf("finish stale failure: %v", err)
 	}
 	if r2, ok := drqLoad(e, a); !ok || !r2.RequestedAt.Equal(r.RequestedAt) || r2.Attempts != 0 {
@@ -230,12 +230,12 @@ func TestDerivedRecompute_BulkMergeAndReenqueueWhileClaimed(t *testing.T) {
 	}
 
 	// A fresh claim finishes it.
-	items, err = e.db.ClaimDerivedRecompute(e.ctx, e.user, 10)
+	items, err = e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, it := range items {
-		if err := e.db.FinishDerivedRecompute(e.ctx, it, ""); err != nil {
+		if _, err := e.db.FinishDerivedRecompute(e.ctx, it, ""); err != nil {
 			t.Fatalf("finish: %v", err)
 		}
 	}
@@ -258,14 +258,14 @@ func TestDerivedRecompute_ClaimOrderAndSkipLocked(t *testing.T) {
 			id, base.Add(time.Duration(i)*time.Minute))
 	}
 
-	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10)
+	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, want := drqIDs(items), []string{single, singleNew, bulkOld}; !slices.Equal(got, want) {
 		t.Fatalf("claim order %v, want %v (non-bulk first, then oldest)", got, want)
 	}
-	if items, _ := e.db.ClaimDerivedRecompute(e.ctx, e.user, 1); len(items) != 1 || items[0].ActivityID != single {
+	if items, _ := e.db.ClaimDerivedRecompute(e.ctx, e.user, 1, nil); len(items) != 1 || items[0].ActivityID != single {
 		t.Fatalf("limit 1: %v", drqIDs(items))
 	}
 
@@ -276,13 +276,13 @@ func TestDerivedRecompute_ClaimOrderAndSkipLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(e.ctx) //nolint:errcheck // read only
-	first, err := claimDerivedRecompute(e.ctx, tx, e.user, 2)
+	first, err := claimDerivedRecompute(e.ctx, tx, e.user, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
 	defer cancel()
-	second, err := e.db.ClaimDerivedRecompute(ctx, e.user, 10)
+	second, err := e.db.ClaimDerivedRecompute(ctx, e.user, 10, nil)
 	if err != nil {
 		t.Fatalf("concurrent claim: %v", err)
 	}
@@ -300,12 +300,12 @@ func TestDerivedRecompute_AttemptsLimitDropsRow(t *testing.T) {
 	e := newVTEnv(t)
 	id := e.activity(vtAct{noStream: true})
 	drqEnqueue(e, id, false)
-	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 1)
+	items, err := e.db.ClaimDerivedRecompute(e.ctx, e.user, 1, nil)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("claim = %v, %v", items, err)
 	}
 	for i := 1; i <= derivedRecomputeMaxAttempts; i++ {
-		if err := e.db.FinishDerivedRecompute(e.ctx, items[0], "fails"); err != nil {
+		if _, err := e.db.FinishDerivedRecompute(e.ctx, items[0], "fails"); err != nil {
 			t.Fatalf("finish failure %d: %v", i, err)
 		}
 		r, ok := drqLoad(e, id)

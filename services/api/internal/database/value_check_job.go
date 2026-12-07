@@ -306,20 +306,6 @@ func (db *DB) RunValueCheckJob(ctx context.Context, job *LeaseJob, workerID stri
 	})
 }
 
-// Transient failures of the job loop (listing, counting, storing
-// progress) release the lease for a backoff instead of failing the job;
-// after valueCheckJobMaxRetries consecutive ones the job fails.
-const valueCheckJobMaxRetries = 5
-
-// valueCheckJobBackoff is the wait before the n-th retry (n >= 1):
-// 1, 2, 4, 8, 16 minutes.
-func valueCheckJobBackoff(n int) time.Duration {
-	if n < 1 {
-		n = 1
-	}
-	return time.Minute << min(n-1, 4)
-}
-
 // valueCheckJobFault injects errors into the job loop in tests; nil in
 // production.
 var valueCheckJobFaultHook func(stage string) error
@@ -331,39 +317,10 @@ func valueCheckJobFault(stage string) error {
 	return valueCheckJobFaultHook(stage)
 }
 
-// valueCheckJobError maps an error of the job loop: a lost lease and an
-// ended ctx are returned as they are. A transient database error
-// (IsTransientDBError) releases the lease with the stored cursor intact
-// and a backoff before the next claim, until the retry budget is spent;
-// then, and for any other error, the job fails.
+// valueCheckJobError maps an error of the job loop (LeaseJobLoopError);
+// a failed job notifies as usual.
 func (db *DB) valueCheckJobError(ctx context.Context, job *LeaseJob, workerID string, retries *int, err error) error {
-	if errors.Is(err, ErrLeaseLost) {
-		return ErrLeaseLost
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	bg := context.WithoutCancel(ctx)
-	msg := err.Error()
-	if IsTransientDBError(err) {
-		n := *retries + 1
-		if n <= valueCheckJobMaxRetries {
-			backoff := valueCheckJobBackoff(n)
-			slog.Warn("value_check job: transient failure, retrying later",
-				"job_id", job.ID, "user_id", job.UserID, "attempt", n, "backoff", backoff, "error", err)
-			if rerr := db.RetryLeaseJobLater(bg, job.ID, workerID, n, backoff); rerr != nil {
-				return rerr
-			}
-			*retries = n
-			return nil
-		}
-		msg = fmt.Sprintf("giving up after %d transient failures: %v", valueCheckJobMaxRetries, err)
-	}
-	slog.Error("value_check job failed", "job_id", job.ID, "user_id", job.UserID, "error", msg)
-	if cerr := db.CompleteLeaseJob(bg, job.ID, workerID, LeaseJobCompletion{Failed: true, Error: msg}); cerr != nil {
-		return cerr
-	}
-	return nil
+	return db.LeaseJobLoopError(ctx, job, workerID, retries, err, CompleteJobOptions{})
 }
 
 // valueCheckJobBatch returns the next activity ids of the user after
@@ -402,6 +359,9 @@ func (db *DB) valueCheckJobStep(ctx context.Context, activityID string, dryRun b
 		return nil
 	}
 	ch, err := db.ApplyActivityTotals(ctx, activityID, TotalsOptions{Bulk: true})
+	// The transaction committed even when a follow-up step failed (ch is
+	// then set), so the hook runs before the error is handled.
+	db.notifyValueTotalsChanged(ctx, ch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

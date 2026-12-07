@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -43,32 +44,33 @@ func enqueueDerivedRecomputeTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	return nil
 }
 
-// derivedRecomputeQuerier is implemented by *pgxpool.Pool and pgx.Tx.
-type derivedRecomputeQuerier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
-
 // ClaimDerivedRecompute returns up to limit queued activities of the user,
-// non-bulk requests first, then the oldest. Rows locked by a concurrent
-// claim are skipped. The claim holds no lease of its own: the rows of a
-// user are drained only by that user's single running stream_recompute
-// lease job, which owns them while it holds its lease.
-func (db *DB) ClaimDerivedRecompute(ctx context.Context, userID string, limit int) ([]DerivedRecomputeItem, error) {
-	return claimDerivedRecompute(ctx, db.Pool, userID, limit)
+// non-bulk requests first, then the oldest, leaving out the activities in
+// skip (a run passes the rows that already failed in it, so a failing row
+// is retried by the next run instead of at once). Rows locked by a
+// concurrent claim are skipped. The claim holds no lease of its own: the
+// rows of a user are drained only by that user's single running
+// stream_recompute lease job, which owns them while it holds its lease.
+func (db *DB) ClaimDerivedRecompute(ctx context.Context, userID string, limit int, skip []string) ([]DerivedRecomputeItem, error) {
+	return claimDerivedRecompute(ctx, db.Pool, userID, limit, skip)
 }
 
-func claimDerivedRecompute(ctx context.Context, q derivedRecomputeQuerier, userID string, limit int) ([]DerivedRecomputeItem, error) {
+func claimDerivedRecompute(ctx context.Context, q Querier, userID string, limit int, skip []string) ([]DerivedRecomputeItem, error) {
 	if limit <= 0 {
 		return nil, nil
+	}
+	if skip == nil {
+		skip = []string{}
 	}
 	rows, err := q.Query(ctx, `
 		SELECT activity_id::text, requested_at, bulk, attempts
 		FROM activity_derived_recompute_queue
 		WHERE user_id = $1
+		  AND NOT (activity_id = ANY($3::uuid[]))
 		ORDER BY bulk, requested_at, activity_id
 		LIMIT $2
 		FOR UPDATE SKIP LOCKED
-	`, userID, limit)
+	`, userID, limit, skip)
 	if err != nil {
 		return nil, fmt.Errorf("claim derived recompute: %w", err)
 	}
@@ -86,21 +88,21 @@ func claimDerivedRecompute(ctx context.Context, q derivedRecomputeQuerier, userI
 // FinishDerivedRecompute records the outcome of one claimed item. errText
 // "" (success) deletes the row; otherwise the attempts are counted and
 // errText stored, and the row is deleted after
-// derivedRecomputeMaxAttempts failures. Both act only while requested_at
-// still equals the claimed value: a re-enqueue during the run keeps the
-// row (with fresh attempts) for the next run.
-func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeItem, errText string) error {
+// derivedRecomputeMaxAttempts failures (dropped = true). Both act only
+// while requested_at still equals the claimed value: a re-enqueue during
+// the run keeps the row (with fresh attempts) for the next run.
+func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeItem, errText string) (dropped bool, err error) {
 	if errText == "" {
 		if _, err := db.Pool.Exec(ctx, `
 			DELETE FROM activity_derived_recompute_queue
 			WHERE activity_id = $1 AND requested_at = $2
 		`, item.ActivityID, item.RequestedAt); err != nil {
-			return fmt.Errorf("finish derived recompute: %w", err)
+			return false, fmt.Errorf("finish derived recompute: %w", err)
 		}
-		return nil
+		return false, nil
 	}
 	var attempts int
-	err := db.Pool.QueryRow(ctx, `
+	err = db.Pool.QueryRow(ctx, `
 		UPDATE activity_derived_recompute_queue
 		SET attempts = attempts + 1, last_error = $3
 		WHERE activity_id = $1 AND requested_at = $2
@@ -108,13 +110,13 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 	`, item.ActivityID, item.RequestedAt, errText).Scan(&attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Re-enqueued (or the activity deleted) meanwhile.
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("finish derived recompute: record failure: %w", err)
+		return false, fmt.Errorf("finish derived recompute: record failure: %w", err)
 	}
 	if attempts < derivedRecomputeMaxAttempts {
-		return nil
+		return false, nil
 	}
 	// The same guard: a re-enqueue between the two statements resets the
 	// attempts and keeps the row.
@@ -123,13 +125,14 @@ func (db *DB) FinishDerivedRecompute(ctx context.Context, item DerivedRecomputeI
 		WHERE activity_id = $1 AND requested_at = $2 AND attempts >= $3
 	`, item.ActivityID, item.RequestedAt, derivedRecomputeMaxAttempts)
 	if err != nil {
-		return fmt.Errorf("finish derived recompute: drop failed row: %w", err)
+		return false, fmt.Errorf("finish derived recompute: drop failed row: %w", err)
 	}
-	if tag.RowsAffected() > 0 {
-		slog.Error("derived recompute failed permanently; dropped from the queue",
-			"activity_id", item.ActivityID, "attempts", attempts, "error", errText)
+	if tag.RowsAffected() == 0 {
+		return false, nil
 	}
-	return nil
+	slog.Error("derived recompute failed permanently; dropped from the queue",
+		"activity_id", item.ActivityID, "attempts", attempts, "error", errText)
+	return true, nil
 }
 
 // CountDerivedRecompute returns the number of queued activities of the
@@ -166,4 +169,85 @@ func (db *DB) UsersWithPendingDerivedRecompute(ctx context.Context, jobType stri
 		return nil, fmt.Errorf("users with pending derived recompute: %w", err)
 	}
 	return users, nil
+}
+
+// StreamRecomputeJobParams are the run_params of a stream_recompute lease
+// job.
+type StreamRecomputeJobParams struct {
+	// UserID must equal the job's user.
+	UserID string `json:"user_id"`
+}
+
+// SetDerivedRecomputeWake installs the function that wakes this process's
+// lease job runner after a stream_recompute job was enqueued (nil removes
+// it). The wake-up only shortens the wait: the runner's periodic sweep
+// (EnsureDerivedRecomputeJobs) finds every pending row without it.
+func (db *DB) SetDerivedRecomputeWake(fn func(userID string)) {
+	if fn == nil {
+		db.derivedRecomputeWake.Store(nil)
+		return
+	}
+	db.derivedRecomputeWake.Store(&fn)
+}
+
+func (db *DB) wakeDerivedRecompute(userID string) {
+	if fn := db.derivedRecomputeWake.Load(); fn != nil {
+		(*fn)(userID)
+	}
+}
+
+// InsertStreamRecomputeJob inserts the user's stream_recompute lease job.
+// started = false: a stream_recompute job is already running for the user
+// and drains the queue (it re-checks the queue when it completes).
+func (db *DB) InsertStreamRecomputeJob(ctx context.Context, userID string) (bool, error) {
+	params, err := json.Marshal(StreamRecomputeJobParams{UserID: userID})
+	if err != nil {
+		return false, err
+	}
+	_, started, err := db.InsertLeaseJob(ctx, userID, JobTypeStreamRecompute, params)
+	if err != nil {
+		return false, fmt.Errorf("insert stream recompute job: %w", err)
+	}
+	return started, nil
+}
+
+// skipStreamRecomputeJobInsert makes AfterTotalsChange skip the job insert
+// in tests (a lost insert the sweep must repair); nil in production.
+var skipStreamRecomputeJobInsert func() bool
+
+// EnsureDerivedRecomputeJobs inserts a stream_recompute job for every user
+// with queued activities and no running job, and returns how many it
+// inserted. Concurrent sweeps of several processes are safe: the unique
+// running-job index lets one insert win.
+func (db *DB) EnsureDerivedRecomputeJobs(ctx context.Context) (int, error) {
+	users, err := db.UsersWithPendingDerivedRecompute(ctx, JobTypeStreamRecompute)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, u := range users {
+		started, err := db.InsertStreamRecomputeJob(ctx, u)
+		if err != nil {
+			return n, err
+		}
+		if started {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// IsMultisportParent reports whether the activity is a multisport parent
+// (it has child activities; sources hidden under a merged activity are not
+// children).
+func (db *DB) IsMultisportParent(ctx context.Context, activityID string) (bool, error) {
+	var parent bool
+	if err := db.Pool.QueryRow(ctx,
+		`SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`, activityID).Scan(&parent); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("multisport parent check: %w", err)
+	}
+	return parent, nil
 }

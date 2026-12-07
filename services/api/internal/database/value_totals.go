@@ -202,10 +202,19 @@ func (db *DB) ApplyActivityTotals(ctx context.Context, activityID string, opt To
 // AfterTotalsChange refreshes what depends on the effective totals of an
 // activity once the transaction that changed them has committed: gear
 // usage, the user's analytics cache and, for a multisport child, the
-// parent's aggregate. It does nothing when no effective value changed.
+// parent's aggregate. When the change queued the stream-only recompute it
+// inserts the user's stream_recompute job (or leaves it to the running
+// one) and wakes the lease runner. It does nothing when no effective value
+// changed.
 func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 	if !ch.EffectiveChanged {
 		return nil
+	}
+	if ch.RecomputeQueued && (skipStreamRecomputeJobInsert == nil || !skipStreamRecomputeJobInsert()) {
+		if _, err := db.InsertStreamRecomputeJob(ctx, ch.UserID); err != nil {
+			return err
+		}
+		db.wakeDerivedRecompute(ch.UserID)
 	}
 	if _, err := db.RefreshGearUsageForActivityMetricChange(ctx, ch.ActivityID, ch.UserID); err != nil {
 		return fmt.Errorf("refresh gear usage: %w", err)
