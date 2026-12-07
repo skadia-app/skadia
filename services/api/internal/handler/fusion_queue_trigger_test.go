@@ -181,19 +181,28 @@ func TestFusionQueue_BurstOfFiveInsertsCoalescesIntoSingleJob(t *testing.T) {
 	userID := insertTestUser(t, pool)
 	cleanupUserJobsAndNotifs(t, db, userID)
 
-	h := &Handler{DB: db, FusionQueueDebounce: 80 * time.Millisecond}
+	// Use a debounce window well above single-insert TimescaleDB/CI latency so the
+	// 5-insert burst reliably stays inside the trailing window before the timer fires.
+	h := &Handler{DB: db, FusionQueueDebounce: 500 * time.Millisecond}
 	t.Cleanup(func() { h.StopPendingTimers() })
 
 	base := time.Date(2026, 6, 8, 8, 0, 0, 0, time.UTC)
 	for i := range 5 {
 		start := base.Add(time.Duration(i*3) * time.Hour)
 		insertGPSActivityWithTrack(t, db, userID, start, start.Add(20*time.Minute), 47.0+float64(i)*0.1, 11.0+float64(i)*0.1)
+		// Mirror importer.PostProcess (which invalidates after InsertStreams commits)
+		// so stream-copy latency does not eat into the trailing debounce window.
+		if err := db.InvalidateFusionCache(ctx, userID); err != nil {
+			t.Fatalf("InvalidateFusionCache(%d): %v", i, err)
+		}
 		h.MaybeTriggerFusionQueueCompute(ctx, userID)
-		time.Sleep(15 * time.Millisecond)
+		if i < 4 {
+			time.Sleep(15 * time.Millisecond)
+		}
 	}
 
 	// Wait for the single debounced timer + background compute to complete.
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		state, err := db.GetFusionCacheState(ctx, userID)
 		if err != nil {
