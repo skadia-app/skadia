@@ -10,11 +10,12 @@ import (
 
 // InsertHeatmapData inserts both heatmap_lines and heatmap_points for an
 // activity in a single transaction, sharing the expensive track decomposition
-// (ST_DumpPoints + ST_Distance teleportation detection + ST_MakeLine grouping).
-// Uses COALESCE(track_public, track_full) so privacy zones are respected.
-// Segments longer than 2000 m (GPS teleportation jumps) are treated as group
-// boundaries: each contiguous group of points is stored as a separate row so
-// that straight "teleportation lines" never appear in the heatmap.
+// (skadia_heatmap_track_lines). Uses COALESCE(track_public, track_full) so
+// privacy zones are respected: every part of a masked track is decomposed on
+// its own, so no line bridges a masked gap. Segments longer than 2000 m (GPS
+// teleportation jumps) are treated as group boundaries: each contiguous group
+// of points is stored as a separate row so that straight "teleportation
+// lines" never appear in the heatmap.
 func (db *DB) InsertHeatmapData(ctx context.Context, userID, activityID, sportType string, subType *string, startedAt time.Time, intervalM int) error {
 	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
@@ -25,31 +26,11 @@ func (db *DB) InsertHeatmapData(ctx context.Context, userID, activityID, sportTy
 	// Step 1: Shared track decomposition into temp table (dropped on commit).
 	_, err = tx.Exec(ctx, `
 		CREATE TEMP TABLE _heatmap_groups ON COMMIT DROP AS
-		WITH pts AS (
-		  SELECT (ST_DumpPoints(COALESCE(track_public, track_full))).path[1] AS idx,
-		         (ST_DumpPoints(COALESCE(track_public, track_full))).geom  AS pt
-		  FROM activity_tracks
-		  WHERE activity_id = $1
-		    AND track_full IS NOT NULL
-		),
-		with_dist AS (
-		  SELECT idx, pt,
-		    COALESCE(
-		      ST_Distance(pt::geography, LAG(pt) OVER (ORDER BY idx)::geography),
-		      0
-		    ) AS prev_dist
-		  FROM pts
-		),
-		grouped AS (
-		  SELECT idx, pt,
-		    SUM(CASE WHEN prev_dist > 2000 THEN 1 ELSE 0 END)
-		      OVER (ORDER BY idx) AS grp
-		  FROM with_dist
-		)
-		SELECT grp, ST_MakeLine(pt ORDER BY idx) AS geom
-		FROM grouped
-		GROUP BY grp
-		HAVING COUNT(*) >= 2`,
+		SELECT l.geom
+		FROM activity_tracks t
+		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
+		WHERE t.activity_id = $1
+		  AND t.track_full IS NOT NULL`,
 		activityID,
 	)
 	if err != nil {
@@ -122,34 +103,11 @@ func (db *DB) BackfillHeatmapAll(ctx context.Context, userID string, intervalM i
 		        NOT EXISTS (SELECT 1 FROM heatmap_lines h WHERE h.activity_id = a.id)
 		        OR NOT EXISTS (SELECT 1 FROM heatmap_points h WHERE h.activity_id = a.id)
 		    )
-		),
-		pts AS (
-		  SELECT af.activity_id, af.user_id, af.sport_type, af.sub_type, af.started_at,
-		         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).path[1] AS idx,
-		         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).geom  AS pt
-		  FROM activities_to_fill af
-		  JOIN activity_tracks t ON t.activity_id = af.activity_id
-		),
-		with_dist AS (
-		  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-		    COALESCE(
-		      ST_Distance(pt::geography,
-		        LAG(pt) OVER (PARTITION BY activity_id ORDER BY idx)::geography),
-		      0
-		    ) AS prev_dist
-		  FROM pts
-		),
-		grouped AS (
-		  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-		    SUM(CASE WHEN prev_dist > 2000 THEN 1 ELSE 0 END)
-		      OVER (PARTITION BY activity_id ORDER BY idx) AS grp
-		  FROM with_dist
 		)
-		SELECT activity_id, user_id, sport_type, sub_type, started_at, grp,
-		       ST_MakeLine(pt ORDER BY idx) AS geom
-		FROM grouped
-		GROUP BY activity_id, user_id, sport_type, sub_type, started_at, grp
-		HAVING COUNT(*) >= 2`,
+		SELECT af.activity_id, af.user_id, af.sport_type, af.sub_type, af.started_at, l.geom
+		FROM activities_to_fill af
+		JOIN activity_tracks t ON t.activity_id = af.activity_id
+		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)`,
 		userID,
 	)
 	if err != nil {
