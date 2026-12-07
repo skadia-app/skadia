@@ -12,6 +12,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The bundled database no longer restarts all its connections when a process left behind by a command run inside its container is stopped. Before, the database treated the stopped process as its own crash, cut every connection and ran a recovery. **Upgrade note:** the first `./scripts/compose.sh up -d` after the update recreates and restarts the database container (#243).
 - The map of a multisport activity shows its map attribution only once (#234).
 - Missing indexes on the map data tables are rebuilt automatically: the server checks them in the background after start and once a day and rebuilds missing ones without blocking the map data. Before, indexes lost during an import of map data or a repair of a damaged table stayed missing, so searches such as the street search became very slow (#233).
 - Repairing a damaged map data table keeps its column defaults, constraints, indexes, sequences and access rights, so later imports keep assigning way numbers (#233).
