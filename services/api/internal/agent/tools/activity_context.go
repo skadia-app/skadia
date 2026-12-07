@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -79,7 +80,25 @@ func newLiveWeatherQuotaLimiter() *liveWeatherQuotaLimiter {
 	return &liveWeatherQuotaLimiter{buckets: map[string]liveWeatherQuotaBucket{}}
 }
 
-var liveWeatherQuota = newLiveWeatherQuotaLimiter()
+var (
+	liveWeatherQuota       = newLiveWeatherQuotaLimiter()
+	fetchWeatherReadingsFn = enrichment.FetchWeatherReadings
+)
+
+// peek returns the current bucket count for userID in hour without consuming.
+func (l *liveWeatherQuotaLimiter) peek(userID string, hour time.Time, limit int) int {
+	key := userID + "|" + hour.Format(time.RFC3339)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if hour.Before(l.prunedHour) {
+		return limit
+	}
+	bucket := l.buckets[key]
+	if !bucket.Hour.Equal(hour) {
+		return 0
+	}
+	return bucket.Count
+}
 
 // take records one lookup for userID in hour unless limit is reached. It
 // returns the bucket count after the call and whether the lookup was counted.
@@ -243,7 +262,40 @@ func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID stri
 		}), nil
 	}
 
-	quota := consumeLiveWeatherQuota(userID, cfg, time.Now().UTC())
+	now := time.Now().UTC()
+	if cfg.Policy == "manual_confirm" && !hasExternalReadApproval(ctx, "query_weather_at_point_time", "live_weather") {
+		peek := peekLiveWeatherQuota(ctx, deps, userID, cfg, now)
+		if peek["status"] == "rate_limited" {
+			return weatherToolResponse("rate_limited", "rate_limited", queryKind, mode, peek, map[string]any{
+				"weather":         []map[string]any{},
+				"count":           0,
+				"blocking_reason": "rate_limited",
+			}), nil
+		}
+		if hasInteractiveExternalConfirm(ctx) {
+			return nil, &errExternalReadConfirmNeeded{
+				ToolName: "query_weather_at_point_time",
+				Purpose:  "live_weather",
+				Summary:  "Live-Wetter extern abfragen?",
+				Preview: map[string]any{
+					"kind":       "external_read",
+					"purpose":    "live_weather",
+					"provider":   "Open-Meteo",
+					"lat":        point.Lat,
+					"lng":        point.Lng,
+					"time":       point.At.UTC().Format(time.RFC3339),
+					"query_kind": queryKind,
+				},
+			}
+		}
+		return weatherToolResponse("unavailable", "requires_user_confirmation", queryKind, mode, peek, map[string]any{
+			"weather":         []map[string]any{},
+			"count":           0,
+			"blocking_reason": "requires_user_confirmation",
+		}), nil
+	}
+
+	quota := consumeLiveWeatherQuota(ctx, deps, userID, cfg, now)
 	if quota["status"] == "rate_limited" {
 		return weatherToolResponse("rate_limited", "rate_limited", queryKind, mode, quota, map[string]any{
 			"weather":         []map[string]any{},
@@ -251,7 +303,7 @@ func executeQueryWeatherAtPointTime(ctx context.Context, deps *Deps, userID stri
 			"blocking_reason": "rate_limited",
 		}), nil
 	}
-	readings, err := enrichment.FetchWeatherReadings(ctx, []enrichment.WeatherRequest{{
+	readings, err := fetchWeatherReadingsFn(ctx, []enrichment.WeatherRequest{{
 		ReadingType: "single",
 		Lat:         point.Lat,
 		Lng:         point.Lng,
@@ -317,6 +369,8 @@ func weatherMissingForDetail(detailStatus string) []string {
 		return []string{"live_weather_policy"}
 	case "skipped_by_privacy_policy":
 		return []string{"external_weather_policy"}
+	case "requires_user_confirmation":
+		return []string{"user_confirmation"}
 	case "live_weather_manual_confirmation_not_supported":
 		return []string{"external_weather_confirmation_flow"}
 	case "live_weather_unconfigured":
@@ -340,6 +394,8 @@ func weatherNeedsForDetail(detailStatus string) []string {
 		return []string{"stored_weather_or_live_weather"}
 	case "no_point_for_time":
 		return []string{"lat_lng_time_or_activity_stream_point"}
+	case "requires_user_confirmation":
+		return []string{"user_confirmation"}
 	default:
 		return []string{"weather_configuration"}
 	}
@@ -357,6 +413,8 @@ func weatherNextActionForDetail(detailStatus string) string {
 		return "ask_for_place_and_time_or_activity_point"
 	case "live_weather_unreachable":
 		return "report_weather_provider_unreachable"
+	case "requires_user_confirmation":
+		return "request_user_confirmation_for_live_weather"
 	default:
 		return "report_weather_capability_limit"
 	}
@@ -372,6 +430,8 @@ func weatherToolUserMessage(detailStatus string) string {
 		return "Live-Wetterabfragen sind deaktiviert."
 	case "skipped_by_privacy_policy":
 		return "Externe Wetterabfragen sind durch die Datenschutzrichtlinie blockiert."
+	case "requires_user_confirmation":
+		return "Fuer die Live-Wetterabfrage ist eine manuelle Bestaetigung erforderlich."
 	case "live_weather_manual_confirmation_not_supported":
 		return "Externe Wetterabfragen mit manueller Bestaetigung werden hier noch nicht unterstuetzt."
 	case "live_weather_unconfigured":
@@ -596,13 +656,7 @@ func liveWeatherPolicyBlockedResponse(cfg liveWeatherConfig, mode, queryKind str
 			"weather": []map[string]any{},
 			"count":   0,
 		})
-	case "manual_confirm":
-		return weatherToolResponse("unavailable", "live_weather_manual_confirmation_not_supported", queryKind, mode, rateLimit, map[string]any{
-			"weather":         []map[string]any{},
-			"count":           0,
-			"blocking_reason": "manual_confirmation_not_supported",
-		})
-	case "allowed":
+	case "manual_confirm", "allowed":
 		if !cfg.ProviderEnabled {
 			return weatherToolResponse("unavailable", "live_weather_unconfigured", queryKind, mode, rateLimit, map[string]any{
 				"weather": []map[string]any{},
@@ -623,7 +677,61 @@ func liveWeatherQuotaNotConsumed() map[string]any {
 	}
 }
 
-func consumeLiveWeatherQuota(userID string, cfg liveWeatherConfig, now time.Time) map[string]any {
+func peekLiveWeatherQuota(ctx context.Context, deps *Deps, userID string, cfg liveWeatherConfig, now time.Time) map[string]any {
+	resetAt := now.UTC().Truncate(time.Hour).Add(time.Hour)
+	if cfg.LimitPerHour <= 0 {
+		return map[string]any{
+			"status":         "unlimited",
+			"limit_per_hour": nil,
+			"remaining":      nil,
+			"reset_at":       resetAt,
+			"consumed":       false,
+		}
+	}
+	if deps != nil && deps.DB != nil && deps.DB.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := deps.DB.PeekAgentRateLimitAt(ctx, userID, "weather:live", time.Hour, cfg.LimitPerHour, now)
+			if err == nil {
+				out := map[string]any{
+					"status":         "available",
+					"limit_per_hour": res.Limit,
+					"remaining":      res.Remaining,
+					"reset_at":       res.ResetAt,
+					"consumed":       false,
+				}
+				if !res.Allowed {
+					out["status"] = "rate_limited"
+					out["blocking_reason"] = "rate_limited"
+				}
+				return out
+			}
+			slog.Warn("live weather quota peek DB failed; falling back to in-memory limiter", "error", err)
+		}
+	}
+
+	hour := now.UTC().Truncate(time.Hour)
+	used := liveWeatherQuota.peek(userID, hour, cfg.LimitPerHour)
+	remaining := cfg.LimitPerHour - used
+	if remaining <= 0 {
+		return map[string]any{
+			"status":          "rate_limited",
+			"limit_per_hour":  cfg.LimitPerHour,
+			"remaining":       0,
+			"reset_at":        resetAt,
+			"consumed":        false,
+			"blocking_reason": "rate_limited",
+		}
+	}
+	return map[string]any{
+		"status":         "available",
+		"limit_per_hour": cfg.LimitPerHour,
+		"remaining":      remaining,
+		"reset_at":       resetAt,
+		"consumed":       false,
+	}
+}
+
+func consumeLiveWeatherQuota(ctx context.Context, deps *Deps, userID string, cfg liveWeatherConfig, now time.Time) map[string]any {
 	resetAt := now.UTC().Truncate(time.Hour).Add(time.Hour)
 	if cfg.LimitPerHour <= 0 {
 		return map[string]any{
@@ -632,6 +740,31 @@ func consumeLiveWeatherQuota(userID string, cfg liveWeatherConfig, now time.Time
 			"remaining":      nil,
 			"reset_at":       resetAt,
 			"consumed":       true,
+		}
+	}
+	if deps != nil && deps.DB != nil && deps.DB.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := deps.DB.AllowAgentRateLimitAt(ctx, userID, "weather:live", time.Hour, cfg.LimitPerHour, now)
+			if err == nil {
+				if !res.Allowed {
+					return map[string]any{
+						"status":          "rate_limited",
+						"limit_per_hour":  res.Limit,
+						"remaining":       0,
+						"reset_at":        res.ResetAt,
+						"consumed":        false,
+						"blocking_reason": "rate_limited",
+					}
+				}
+				return map[string]any{
+					"status":         "available",
+					"limit_per_hour": res.Limit,
+					"remaining":      res.Remaining,
+					"reset_at":       res.ResetAt,
+					"consumed":       true,
+				}
+			}
+			slog.Warn("live weather quota allow DB failed; falling back to in-memory limiter", "error", err)
 		}
 	}
 

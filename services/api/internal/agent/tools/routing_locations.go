@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 )
@@ -166,21 +169,47 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 			searchResult.Results = append(searchResult.Results, localResult.Results...)
 		}
 		if sources["external"] && len(candidates) == 0 && len(searchResult.Results) == 0 {
-			externalResult, err := service.Search(ctx, geosearch.SearchOptions{
-				Query:           query,
-				Type:            "external",
-				Limit:           limit,
-				Near:            geosearchPoint(near),
-				UserID:          userID,
-				IncludeExternal: true,
-			})
-			if err != nil {
-				return nil, err
+			approved := hasExternalReadApproval(ctx, "geocode_place", "external_geocoding")
+			if geocodePlacePolicy(deps) == geosearch.ExternalPolicyManualConfirm && geocodePlaceExternal(deps) != nil && !approved {
+				quota := geocodePlaceQuota(deps).Check(ctx, userID)
+				if quota.Status == geosearch.QuotaStatusRateLimited {
+					searchResult.ExternalStatus = geosearch.ExternalStatusRateLimited
+					searchResult.Quota = &quota
+				} else if hasInteractiveExternalConfirm(ctx) {
+					preview := map[string]any{
+						"kind":    "external_read",
+						"purpose": "external_geocoding",
+						"query":   query,
+					}
+					if near != nil {
+						preview["near"] = map[string]any{"lat": near.Lat, "lng": near.Lng}
+					}
+					return nil, &errExternalReadConfirmNeeded{
+						ToolName: "geocode_place",
+						Purpose:  "external_geocoding",
+						Summary:  "Ort über externen Dienst suchen?",
+						Preview:  preview,
+					}
+				}
 			}
-			searchResult.ExternalStatus = externalResult.ExternalStatus
-			searchResult.Quota = externalResult.Quota
-			searchResult.ConsentRequest = externalResult.ConsentRequest
-			searchResult.Results = append(searchResult.Results, externalResult.Results...)
+			if searchResult.ExternalStatus != geosearch.ExternalStatusRateLimited {
+				externalResult, err := service.Search(ctx, geosearch.SearchOptions{
+					Query:            query,
+					Type:             "external",
+					Limit:            limit,
+					Near:             geosearchPoint(near),
+					UserID:           userID,
+					IncludeExternal:  true,
+					ConsentConfirmed: approved,
+				})
+				if err != nil {
+					return nil, err
+				}
+				searchResult.ExternalStatus = externalResult.ExternalStatus
+				searchResult.Quota = externalResult.Quota
+				searchResult.ConsentRequest = externalResult.ConsentRequest
+				searchResult.Results = append(searchResult.Results, externalResult.Results...)
+			}
 		}
 		searchResult.Count = len(searchResult.Results)
 		for _, result := range searchResult.Results {
@@ -308,11 +337,11 @@ func geocodePlaceService(deps *Deps) *geosearch.Service {
 		local = geosearch.NewLocalDBSearcher(queryer)
 	}
 	return geosearch.NewService(geosearch.ServiceConfig{
-		Local:    local,
-		External: geocodePlaceExternal(deps),
-		Policy:   geocodePlacePolicy(deps),
-		Cache:    geocodePlaceCache(deps),
-		Quota:    geocodePlaceQuota(deps),
+		Local:        local,
+		External:     geocodePlaceExternal(deps),
+		Policy:       geocodePlacePolicy(deps),
+		Cache:        geocodePlaceCache(deps),
+		QuotaLimiter: geocodePlaceQuota(deps),
 	})
 }
 
@@ -350,16 +379,92 @@ func geocodePlaceCache(deps *Deps) *geosearch.Cache {
 	return defaultGeocodePlaceCache
 }
 
-func geocodePlaceQuota(deps *Deps) *geosearch.Limiter {
+func geocodePlaceQuota(deps *Deps) geosearch.QuotaLimiter {
 	if deps != nil && deps.GeoSearchQuota != nil {
-		return deps.GeoSearchQuota
+		return geosearch.NewLimiterQuotaAdapter(deps.GeoSearchQuota)
 	}
+	if deps != nil && deps.DB != nil && deps.DB.Pool != nil {
+		return dbGeosearchQuotaLimiter{db: deps.DB, limit: 60, window: time.Hour}
+	}
+	return geosearch.NewLimiterQuotaAdapter(defaultGeocodePlaceInMemoryQuota())
+}
+
+func defaultGeocodePlaceInMemoryQuota() *geosearch.Limiter {
 	defaultGeocodePlaceMu.Lock()
 	defer defaultGeocodePlaceMu.Unlock()
 	if defaultGeocodePlaceQuota == nil {
 		defaultGeocodePlaceQuota = geosearch.NewLimiter(60, time.Hour, time.Now)
 	}
 	return defaultGeocodePlaceQuota
+}
+
+type dbGeosearchQuotaLimiter struct {
+	db     *database.DB
+	limit  int
+	window time.Duration
+}
+
+func (l dbGeosearchQuotaLimiter) Check(ctx context.Context, userID string) geosearch.QuotaState {
+	if l.limit <= 0 || l.window <= 0 {
+		return geosearch.QuotaState{Status: geosearch.QuotaStatusUnlimited}
+	}
+	if l.db != nil && l.db.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := l.db.PeekAgentRateLimit(ctx, userID, "geosearch:external", l.window, l.limit)
+			if err == nil {
+				return geosearchQuotaFromRateLimit(res, false)
+			}
+			slog.Warn("geosearch quota peek DB failed; falling back to in-memory limiter", "error", err)
+		}
+	}
+	return defaultGeocodePlaceInMemoryQuota().Check(userID)
+}
+
+func (l dbGeosearchQuotaLimiter) Allow(ctx context.Context, userID string) geosearch.QuotaState {
+	if l.limit <= 0 || l.window <= 0 {
+		return geosearch.QuotaState{Status: geosearch.QuotaStatusUnlimited, Used: true}
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return geosearch.QuotaState{
+			Status:         geosearch.QuotaStatusRateLimited,
+			LimitPerHour:   l.limit,
+			Remaining:      0,
+			BlockingReason: "cancelled",
+		}
+	}
+	if l.db != nil && l.db.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := l.db.AllowAgentRateLimit(ctx, userID, "geosearch:external", l.window, l.limit)
+			if err == nil {
+				return geosearchQuotaFromRateLimit(res, res.Allowed)
+			}
+			if ctx != nil && ctx.Err() != nil {
+				return geosearch.QuotaState{
+					Status:         geosearch.QuotaStatusRateLimited,
+					LimitPerHour:   l.limit,
+					Remaining:      0,
+					BlockingReason: "cancelled",
+				}
+			}
+			slog.Warn("geosearch quota allow DB failed; falling back to in-memory limiter", "error", err)
+		}
+	}
+	return defaultGeocodePlaceInMemoryQuota().Allow(userID)
+}
+
+func geosearchQuotaFromRateLimit(res database.RateLimitResult, used bool) geosearch.QuotaState {
+	state := geosearch.QuotaState{
+		Status:       geosearch.QuotaStatusAvailable,
+		LimitPerHour: res.Limit,
+		Remaining:    res.Remaining,
+		ResetAt:      res.ResetAt,
+		Used:         used,
+	}
+	if !res.Allowed {
+		state.Status = geosearch.QuotaStatusRateLimited
+		state.BlockingReason = "rate_limited"
+	}
+	return state
 }
 
 func geosearchPlaceType(sources map[string]bool) string {

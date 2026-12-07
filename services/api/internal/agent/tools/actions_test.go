@@ -512,6 +512,86 @@ func TestRecordDeclinedActionStoresCallerMetadata(t *testing.T) {
 	}
 }
 
+func TestRequiresAdminWriteToolBlocksNonAdminAndMidSessionDemotion(t *testing.T) {
+	db, userID := executionEnvelopeTestDB(t)
+	ctx := context.Background()
+
+	reg := NewRegistry()
+	writeCalls := 0
+	reg.Register(&Tool{
+		Name:                 "admin_write_action",
+		Description:          "Admin write",
+		InputSchema:          json.RawMessage(`{"type":"object","properties":{"v":{"type":"string"}},"additionalProperties":false}`),
+		Permission:           PermissionWriteSafe,
+		AuditMode:            AuditWrite,
+		RequiresConfirmation: true,
+		RequiresAdmin:        true,
+		ExecuteWrite: func(context.Context, *WriteExecutionDeps, string, json.RawMessage) (any, error) {
+			writeCalls++
+			return map[string]any{"ok": true}, nil
+		},
+	})
+
+	confirm := agent.NewConfirmationManager(time.Minute)
+	defer confirm.Close()
+	deps := &Deps{
+		DB:      db,
+		Audit:   agent.NewAuditWriter(db),
+		Confirm: confirm,
+		Preferences: &agent.PreferenceLoader{Defaults: agent.ChatPreferences{
+			ChatWriteToolsEnabled: true,
+			ChatAllowedWriteTools: []string{"admin_write_action"},
+		}},
+	}
+	envelope := NewExecutionEnvelope(reg, deps)
+
+	// 1. Non-admin user fails PrepareAction.
+	if _, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		UserID:     userID,
+		SessionID:  uuid.NewString(),
+		ToolCallID: "call-non-admin",
+		ToolName:   "admin_write_action",
+		Args:       json.RawMessage(`{"v":"x"}`),
+		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: false},
+	}); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
+		t.Fatalf("PrepareAction(non-admin) err = %v, want admin privileges required", err)
+	}
+
+	// 2. Promote user to admin -> PrepareAction succeeds -> demote user before ExecuteConfirmedAction -> execution blocked fail-closed!
+	if _, err := db.Pool.Exec(ctx, `UPDATE users SET is_admin = true WHERE id = $1::uuid`, userID); err != nil {
+		t.Fatalf("promote admin: %v", err)
+	}
+	sessID := uuid.NewString()
+	prepared, err := envelope.PrepareAction(ctx, ConfirmableActionRequest{
+		UserID:     userID,
+		SessionID:  sessID,
+		ToolCallID: "call-demote",
+		ToolName:   "admin_write_action",
+		Args:       json.RawMessage(`{"v":"y"}`),
+		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: true},
+	})
+	if err != nil {
+		t.Fatalf("PrepareAction(admin): %v", err)
+	}
+	if !confirm.ResolveForUser(ctx, userID, sessID, "call-demote", agent.ConfirmResponse{Confirmed: true, Source: "user"}) {
+		t.Fatal("ResolveForUser returned false")
+	}
+
+	// Demote in DB before confirmed execution.
+	if _, err := db.Pool.Exec(ctx, `UPDATE users SET is_admin = false WHERE id = $1::uuid`, userID); err != nil {
+		t.Fatalf("demote admin: %v", err)
+	}
+	if _, err := envelope.ExecuteConfirmedAction(ctx, prepared.ActionID, userID); err == nil || !strings.Contains(err.Error(), "admin privileges required") {
+		t.Fatalf("ExecuteConfirmedAction after demotion err = %v, want admin privileges required", err)
+	}
+	if writeCalls != 0 {
+		t.Fatalf("writeCalls = %d, want 0 after demotion", writeCalls)
+	}
+	if _, _, ok := confirm.ConsumeConfirmedAction(prepared.ActionID); ok {
+		t.Fatal("confirmation remained consumable after admin demotion failure")
+	}
+}
+
 func actionDeps(db *database.DB, userID string) *Deps {
 	return actionDepsWithConfirm(db, userID, agent.NewConfirmationManager(time.Minute))
 }

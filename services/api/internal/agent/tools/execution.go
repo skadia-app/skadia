@@ -22,6 +22,7 @@ type ToolExecutionRequest struct {
 	Args       json.RawMessage
 	Confirmed  bool
 	AuditMode  AuditMode
+	IsAdmin    bool
 }
 
 type PreparedConfirmation struct {
@@ -47,7 +48,7 @@ func (e *ExecutionEnvelope) PrepareConfirmation(ctx context.Context, req ToolExe
 		ToolCallID: req.ToolCallID,
 		ToolName:   req.ToolName,
 		Args:       req.Args,
-		Caller:     CallerContext{Transport: "internal_chat"},
+		Caller:     CallerContext{Transport: "internal_chat", IsAdmin: req.IsAdmin},
 	})
 	if err != nil {
 		return nil, err
@@ -70,6 +71,9 @@ func (e *ExecutionEnvelope) ExecutePreview(ctx context.Context, req ToolExecutio
 	}
 	if tool.AuditMode != AuditPreview || tool.ExecutePreview == nil {
 		return nil, fmt.Errorf("tool is not a preview tool: %s", req.ToolName)
+	}
+	if err := requireAdminAccess(ctx, e.Deps, req.UserID, req.IsAdmin, tool); err != nil {
+		return nil, err
 	}
 	if err := validateArgs(tool.Name, tool.InputSchema, req.Args); err != nil {
 		return nil, err
