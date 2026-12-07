@@ -82,6 +82,13 @@ func (db *DB) InsertLeaseJob(ctx context.Context, userID, jobType string, params
 // ttl. It returns (nil, nil) when there is none. A job whose lease is
 // still valid is never returned, so two workers never hold the same job.
 func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration) (*LeaseJob, error) {
+	return db.claimLeaseJob(ctx, workerID, types, ttl, "")
+}
+
+// claimLeaseJob is ClaimLeaseJob limited to the jobs of userID when it is
+// not empty. The limit exists for tests, which must not claim jobs of other
+// users left in a shared database.
+func (db *DB) claimLeaseJob(ctx context.Context, workerID string, types []string, ttl time.Duration, userID string) (*LeaseJob, error) {
 	if workerID == "" {
 		return nil, errors.New("claim lease job: empty worker id")
 	}
@@ -98,6 +105,7 @@ func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string
 			  AND run_params IS NOT NULL
 			  AND job_type = ANY($1::text[])
 			  AND (lease_until IS NULL OR lease_until < NOW())
+			  AND ($4::text IS NULL OR user_id::text = $4::text)
 			ORDER BY started_at, id
 			FOR UPDATE SKIP LOCKED
 			LIMIT 1
@@ -111,7 +119,7 @@ func (db *DB) ClaimLeaseJob(ctx context.Context, workerID string, types []string
 		RETURNING b.id::text, b.user_id, b.job_type, b.cursor_activity_id::text,
 		          b.progress_current, b.progress_total, b.run_params,
 		          COALESCE(b.metadata, '{}'::jsonb), b.started_at, b.locked_by, b.lease_until
-	`, types, workerID, leaseTTL(ttl)).Scan(
+	`, types, workerID, leaseTTL(ttl), nullString(userID)).Scan(
 		&j.ID, &j.UserID, &j.JobType, &cursor,
 		&j.ProgressCurrent, &j.ProgressTotal, &j.Params,
 		&j.Metadata, &j.StartedAt, &j.LockedBy, &j.LeaseUntil)

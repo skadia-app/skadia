@@ -372,7 +372,7 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	// (distance, average/maximum speed, elevation gain/loss) are not written
 	// here: the statement returns the stream values and the caller stores
 	// them through the totals write path (fusionTotals).
-	cur, err := readFusionTotalsColumns(ctx, tx, p.merged.ID)
+	cur, err := readFusionTotalsColumns(ctx, tx, p.merged.ID, p.metadataSourceID, p.fieldMap)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read merged totals: %w", err)
 	}
@@ -558,11 +558,14 @@ func (h *Handler) applyFusionTxExtras(ctx context.Context, tx database.Querier, 
 	return warnings, &totals, nil
 }
 
-// readFusionTotalsColumns reads the governed totals the merged activity
-// currently holds (copied from the metadata source or overridden from the
-// FieldMap sources). Fused totals count as parser_derived: they are not a
-// device's session values but derived from the merged streams.
-func readFusionTotalsColumns(ctx context.Context, q database.Querier, mergedID string) (database.FileTotals, error) {
+// readFusionTotalsColumns returns the governed totals the merged activity
+// starts from: those copied from the metadata source, with the totals of
+// each FieldMap field (fieldMapTotals) taken from the source chosen for it
+// when that is neither the metadata source nor "fuse". They are written
+// only through the totals write path. Fused totals count as
+// parser_derived: they are not a device's session values but derived from
+// the merged streams.
+func readFusionTotalsColumns(ctx context.Context, q database.Querier, mergedID, metadataSourceID string, fieldMap map[string]string) (database.FileTotals, error) {
 	ft := database.FileTotals{
 		Origins: model.TotalsOrigins{
 			Distance:   model.OriginParserDerived,
@@ -571,11 +574,29 @@ func readFusionTotalsColumns(ctx context.Context, q database.Querier, mergedID s
 		},
 		Only: []valuecheck.Metric{valuecheck.MetricDistance, valuecheck.MetricElevation},
 	}
-	err := q.QueryRow(ctx, `
+	const totalsSQL = `
 		SELECT distance_m, avg_speed_ms, max_speed_ms, elevation_gain_m, elevation_loss_m
-		FROM activities WHERE id = $1`, mergedID).Scan(
-		&ft.DistanceM, &ft.AvgSpeedMS, &ft.MaxSpeedMS, &ft.ElevationGainM, &ft.ElevationLossM)
-	return ft, err
+		FROM activities WHERE id = $1`
+	if err := q.QueryRow(ctx, totalsSQL, mergedID).Scan(
+		&ft.DistanceM, &ft.AvgSpeedMS, &ft.MaxSpeedMS, &ft.ElevationGainM, &ft.ElevationLossM); err != nil {
+		return ft, err
+	}
+	for field, sourceID := range fieldMap {
+		fields, ok := fieldMapTotals[field]
+		if !ok || sourceID == metadataSourceID || sourceID == "fuse" {
+			continue
+		}
+		var src database.FileTotals
+		if err := q.QueryRow(ctx, totalsSQL, sourceID).Scan(
+			&src.DistanceM, &src.AvgSpeedMS, &src.MaxSpeedMS, &src.ElevationGainM, &src.ElevationLossM); err != nil {
+			return ft, fmt.Errorf("read %s totals of source %s: %w", field, sourceID, err)
+		}
+		dst, from := fields(&ft), fields(&src)
+		for i := range dst {
+			*dst[i] = *from[i]
+		}
+	}
+	return ft, nil
 }
 
 // recomputeFusionAggregates writes the non-governed aggregates of the merged
@@ -1725,15 +1746,25 @@ func createMergedActivity(ctx context.Context, q database.Querier, src *model.Ac
 
 // fieldMapAggregates maps FieldMap keys to the correlated aggregate columns in the
 // activities table. When the user chose a stream field from a non-richest source,
-// the corresponding aggregates must be overwritten from that source.
+// the corresponding aggregates must be overwritten from that source. The
+// governed totals of these fields (fieldMapTotals) are not listed: they reach
+// the merged activity through the totals write path (readFusionTotalsColumns).
 var fieldMapAggregates = map[string][]string{
 	"hr":          {"avg_heart_rate", "max_heart_rate", "min_heart_rate"},
 	"power":       {"avg_power_w", "max_power_w", "min_power_w", "normalized_power_w", "threshold_power_w"},
 	"cadence":     {"avg_cadence", "max_cadence"},
-	"speed":       {"avg_speed_ms", "max_speed_ms", "min_speed_ms"},
-	"altitude":    {"elevation_gain_m", "elevation_loss_m", "max_elevation_m", "min_elevation_m"},
+	"speed":       {"min_speed_ms"},
+	"altitude":    {"max_elevation_m", "min_elevation_m"},
 	"temperature": {"avg_temperature_c", "min_temperature_c", "max_temperature_c"},
-	"gps":         {"distance_m", "has_gps", "start_location", "end_location"},
+	"gps":         {"has_gps", "start_location", "end_location"},
+}
+
+// fieldMapTotals maps FieldMap keys to the governed totals that follow the
+// chosen source, as fields of the merged activity's file totals.
+var fieldMapTotals = map[string]func(ft *database.FileTotals) []**float64{
+	"speed":    func(ft *database.FileTotals) []**float64 { return []**float64{&ft.AvgSpeedMS, &ft.MaxSpeedMS} },
+	"altitude": func(ft *database.FileTotals) []**float64 { return []**float64{&ft.ElevationGainM, &ft.ElevationLossM} },
+	"gps":      func(ft *database.FileTotals) []**float64 { return []**float64{&ft.DistanceM} },
 }
 
 // sessionOnlyCOALESCECols are nullable session-only columns that enrichment does NOT

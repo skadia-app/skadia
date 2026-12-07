@@ -59,6 +59,26 @@ func ElevationDecisionSourceTx(ctx context.Context, q Querier, activityID string
 	return valuecheck.Source(src), nil
 }
 
+// ValueFileUnknown reports whether the metric's decision row of an activity
+// does not know the imported file value (file_origin NULL: a correction
+// carried over from before value decisions, filled by the next metrics
+// reprocess). Without a row the activity columns are the file values, so the
+// value is known.
+func (db *DB) ValueFileUnknown(ctx context.Context, activityID string, m valuecheck.Metric) (bool, error) {
+	var unknown bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT file_origin IS NULL FROM activity_value_decisions
+		WHERE activity_id = $1 AND metric = $2`,
+		activityID, string(m)).Scan(&unknown)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read file value state: %w", err)
+	}
+	return unknown, nil
+}
+
 // ApplyDEMCorrectionToStreamsTx replaces the altitude of the GPS points of
 // streams with the elevation model where it covers them and stays within
 // the correction threshold (the rule of CorrectActivityElevationFromDEM),

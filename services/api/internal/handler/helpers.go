@@ -43,8 +43,9 @@ func (h *Handler) requireActivity(w http.ResponseWriter, r *http.Request, userID
 	return activity, activityID, true
 }
 
-// startResetJob creates a background job and starts it in a goroutine.
-// Writes 202 Accepted with job_id on success.
+// startResetJob creates a background job for one activity and runs it under
+// shutdown.Go (reset and correction endpoints alike). Writes 202 Accepted
+// with job_id on success.
 func (h *Handler) startResetJob(
 	w http.ResponseWriter, r *http.Request,
 	userID, activityID string, activityName *string, jobType string,
