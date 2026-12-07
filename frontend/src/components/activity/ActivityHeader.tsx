@@ -765,25 +765,29 @@ function ActivityHeader({ activity, childCount }: ActivityHeaderProps) {
                   onClick={() => handleExport('original')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-t-lg"
                 >
-                  {t('activityActions.export.downloadOriginal')}
+                  {activity.original_file_format
+                    ? t('activityActions.export.downloadOriginalFormat', {
+                        format: activity.original_file_format.toUpperCase(),
+                      })
+                    : t('activityActions.export.downloadOriginal')}
                 </button>
                 <button
                   onClick={() => handleExport('gpx')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
-                  {t('activityActions.export.exportAs', { format: 'GPX' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'GPX' })}
                 </button>
                 <button
                   onClick={() => handleExport('tcx')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
                 >
-                  {t('activityActions.export.exportAs', { format: 'TCX' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'TCX' })}
                 </button>
                 <button
                   onClick={() => handleExport('fit')}
                   className="w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer rounded-b-lg"
                 >
-                  {t('activityActions.export.exportAs', { format: 'FIT' })}
+                  {t('activityActions.export.exportAsCorrected', { format: 'FIT' })}
                 </button>
               </>
             )}
