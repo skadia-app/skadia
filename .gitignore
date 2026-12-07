@@ -75,6 +75,8 @@ frontend/GEMINI.MD
 .worktrees/
 .private/
 TASKS.md
+# Browser automation snapshots, console logs and screenshots
+.playwright-mcp/
 
 # Per-clone hook overrides (gitignored on purpose; defaults live in .githooks/pre-commit)
 .githooks/config.local.sh
