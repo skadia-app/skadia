@@ -638,7 +638,7 @@ func TestCollectLLMStreamAccumulatesSplitToolDeltasAndGeneratesMissingIDs(t *tes
 		}, FinishReason: "tool_calls"},
 	}}
 
-	calls, finishReason, streamed, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	calls, _, finishReason, streamed, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestCollectLLMStreamDoesNotExecuteTextFallbackToolEnvelope(t *testing.T) {
 	}}}
 	sink := &captureSink{}
 
-	calls, finishReason, streamed, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
+	calls, _, finishReason, streamed, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
@@ -689,12 +689,89 @@ func TestCollectLLMStreamDoesNotDuplicateRepeatedFullToolNames(t *testing.T) {
 		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-1", Name: "run_sql", Args: `{"sql":`}}},
 		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "run_sql", Args: `"SELECT 1"}`}}, FinishReason: "tool_calls"},
 	}}
-	calls, _, _, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	calls, _, _, _, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
 	if len(calls) != 1 || calls[0].Name != "run_sql" {
 		t.Fatalf("calls = %#v, want one run_sql call", calls)
+	}
+}
+
+func TestCollectLLMStreamPreservesRepeatedSubstringChunksInToolName(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-1", Name: "get", Args: `{`}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "_"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "activity"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "_"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "detail", Args: `"id":"a1"}`}}, FinishReason: "tool_calls"},
+	}}
+	calls, _, _, _, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if len(calls) != 1 || calls[0].Name != "get_activity_detail" {
+		t.Fatalf("calls = %#v, want get_activity_detail", calls)
+	}
+}
+
+func TestCollectLLMStreamSplitsDistinctIDsSharingIndexZero(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-a", Name: "query_activities", Args: `{"limit":1}`}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-b", Name: "get_gear_stats", Args: `{}`}}, FinishReason: "tool_calls"},
+	}}
+	calls, _, _, _, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("len(calls) = %d, want 2: %#v", len(calls), calls)
+	}
+	if calls[0].ID != "call-a" || calls[0].Name != "query_activities" || calls[0].Args != `{"limit":1}` {
+		t.Fatalf("call[0] = %#v", calls[0])
+	}
+	if calls[1].ID != "call-b" || calls[1].Name != "get_gear_stats" || calls[1].Args != `{}` {
+		t.Fatalf("call[1] = %#v", calls[1])
+	}
+}
+
+func TestCollectLLMStreamSuppressesSplitRawToolMarkupAndPreservesPrefix(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{Delta: "Ich schaue nach. <to"},
+		{Delta: "ol_call>{\"name\":\"run_sql\"}</tool_call>", FinishReason: "stop"},
+	}}
+	sink := &captureSink{}
+	_, content, _, streamed, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if !streamed {
+		t.Fatal("streamed = false, want true for clean prefix")
+	}
+	if content != "Ich schaue nach. " {
+		t.Fatalf("content = %q, want %q", content, "Ich schaue nach. ")
+	}
+	var emitted strings.Builder
+	for _, ev := range sink.events {
+		if ev.Type == EventChunk {
+			emitted.WriteString(ev.Delta)
+		}
+	}
+	if emitted.String() != "Ich schaue nach. " {
+		t.Fatalf("emitted = %q, want %q", emitted.String(), "Ich schaue nach. ")
+	}
+}
+
+func TestTruncateIsRuneSafeForUTF8(t *testing.T) {
+	input := "Höhenmeter: äöüß🚴"
+	got := truncate(input, 15)
+	if !strings.HasPrefix(input, got) || len([]rune(got)) != 15 {
+		t.Fatalf("truncate(%q, 15) = %q (runes=%d), want valid 15-rune prefix", input, got, len([]rune(got)))
+	}
+	for _, r := range got {
+		if r == '\uFFFD' {
+			t.Fatalf("truncate produced invalid UTF-8 replacement rune in %q", got)
+		}
 	}
 }
 

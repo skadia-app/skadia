@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
@@ -104,20 +104,6 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 	requireTool := shouldRequireTool(req.Message, domains, toolDefs)
 
-	if matched := MatchTemplate(req.Message); matched != nil {
-		if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Step: ThinkingTemplate}); err != nil {
-			return err
-		}
-		if text, err := a.executeTemplate(ctx, req.UserID, matched); err == nil {
-			if err := sink.Send(SSEEvent{Type: EventChunk, ID: req.MessageID, Delta: text}); err != nil {
-				return err
-			}
-			return sink.Send(SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"template"}})
-		} else {
-			slog.Warn("chat template query failed", "template", matched.Name, "error", err)
-		}
-	}
-
 	cfg, err := a.resolveLLM(ctx, req.UserID)
 	if err != nil {
 		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
@@ -160,17 +146,16 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, requireToolNow, fit.MaxTokens)
 		stream := a.streamChat(ctx, cfg, params)
 
-		toolCalls, finishReason, streamed, err := collectLLMStream(req.MessageID, stream, sink, &usage)
+		toolCalls, assistantContent, finishReason, streamed, err := collectLLMStream(req.MessageID, stream, sink, &usage)
 		if err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
 		}
-		hasStreamedContent = hasStreamedContent || streamed
-
 		if len(toolCalls) > 0 {
 			finishReason = "tool_calls"
 		}
 		if finishReason != "tool_calls" || len(toolCalls) == 0 {
+			hasStreamedContent = hasStreamedContent || streamed
 			break
 		}
 
@@ -183,7 +168,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			toolCalls = toolCalls[:maxCalls]
 		}
 
-		messages = append(messages, conversationMessage{Role: "assistant", ToolCalls: toolCalls})
+		messages = append(messages, conversationMessage{Role: "assistant", Content: assistantContent, ToolCalls: toolCalls})
 		for _, call := range toolCalls {
 			resultText, stop, err := a.executeToolCall(ctx, req, call, sink, activeTools, toolPlan.Intent)
 			if err != nil {
@@ -233,7 +218,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		messages = fit.Messages
 		params := a.chatParams(cfg, profile, messages, nil, false, false, fit.MaxTokens)
 		stream := a.streamChat(ctx, cfg, params)
-		if _, _, _, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
+		if _, _, _, _, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
 		}
@@ -706,6 +691,11 @@ func chatUnavailableMessage(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "Chat nicht verfügbar: Zeitlimit überschritten."
 	}
+	if errors.Is(err, ErrLLMRoleDisabled) ||
+		errors.Is(err, ErrLLMRoleNotApproved) ||
+		errors.Is(err, ErrLLMRoleIncomplete) {
+		return err.Error()
+	}
 	return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
 }
 
@@ -735,34 +725,6 @@ func (a *Agent) skillsForDomains(domains []string) []*Skill {
 		}
 	}
 	return out
-}
-
-func (a *Agent) executeTemplate(ctx context.Context, userID string, match *TemplateMatch) (string, error) {
-	if a.db == nil || a.db.ReadonlyPool == nil {
-		return "", fmt.Errorf("readonly database pool is not configured")
-	}
-	tx, err := a.db.ReadonlyPool.Begin(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
-		return "", err
-	}
-	args := append([]any{userID}, match.Params...)
-	rows, err := tx.Query(ctx, match.Template.SQL, args...)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	data, err := rowsToMaps(rows)
-	if err != nil {
-		return "", err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", err
-	}
-	return match.Template.Format + "\n" + formatRows(data), nil
 }
 
 type conversationMessage struct {
@@ -805,7 +767,7 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 			out = append(out, llmwire.ChatMessage{Role: "system", Content: msg.Content})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
-				out = append(out, llmwire.ChatMessage{Role: "assistant", ToolCalls: toLLMToolCalls(msg.ToolCalls)})
+				out = append(out, llmwire.ChatMessage{Role: "assistant", Content: msg.Content, ToolCalls: toLLMToolCalls(msg.ToolCalls)})
 			} else {
 				out = append(out, llmwire.ChatMessage{Role: "assistant", Content: msg.Content})
 			}
@@ -826,16 +788,31 @@ func toLLMToolCalls(calls []pendingToolCall) []llmwire.ChatToolCall {
 	return out
 }
 
-func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) ([]pendingToolCall, string, bool, error) {
-	acc := map[int64]*pendingToolCall{}
-	contentBuffer := strings.Builder{}
+var rawToolMarkupMarkers = []string{"<tool_call>", "<function="}
+
+func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) ([]pendingToolCall, string, string, bool, error) {
+	slots := make([]*pendingToolCall, 0)
+	byIndex := map[int64]*pendingToolCall{}
+	byID := map[string]*pendingToolCall{}
+	visibleContent := strings.Builder{}
+	pendingText := ""
+	suppressMarkup := false
 	streamed := false
 	finishReason := ""
+
+	emitVisible := func(chunk string) error {
+		if chunk == "" {
+			return nil
+		}
+		visibleContent.WriteString(chunk)
+		streamed = true
+		return sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: chunk})
+	}
 
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return nil, finishReason, streamed, fmt.Errorf("%s", event.Error.Message)
+			return nil, visibleContent.String(), finishReason, streamed, fmt.Errorf("%s", event.Error.Message)
 		}
 		if event.Usage != nil && event.Usage.TotalTokens > 0 && usage != nil {
 			usage.PromptTokens += event.Usage.PromptTokens
@@ -846,51 +823,110 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			finishReason = event.FinishReason
 		}
 		for _, tc := range event.ToolCalls {
-			entry := acc[tc.Index]
-			if entry == nil {
-				entry = &pendingToolCall{Index: tc.Index}
-				acc[tc.Index] = entry
-			}
-			if tc.ID != "" {
-				entry.ID = tc.ID
-			}
+			entry := resolveToolCallSlot(tc, &slots, byIndex, byID)
 			if tc.Name != "" {
-				if entry.Name == "" || entry.Name != tc.Name && !strings.Contains(entry.Name, tc.Name) {
+				if entry.Name == "" {
+					entry.Name = tc.Name
+				} else if entry.Name != tc.Name {
+					// Some providers repeat the complete tool name on every delta;
+					// ignore exact duplicates while still concatenating streamed chunks.
 					entry.Name += tc.Name
 				}
 			}
 			entry.Args += tc.Args
 		}
-		if event.Delta != "" {
-			contentBuffer.WriteString(event.Delta)
-			buffered := contentBuffer.String()
-			if !strings.Contains(buffered, "<tool_call>") && !strings.Contains(buffered, "<function=") {
-				streamed = true
-				if err := sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: event.Delta}); err != nil {
-					return nil, finishReason, streamed, err
+		if event.Delta != "" && !suppressMarkup {
+			pendingText += event.Delta
+			if idx := firstMarkerIndex(pendingText, rawToolMarkupMarkers); idx >= 0 {
+				if err := emitVisible(pendingText[:idx]); err != nil {
+					return nil, visibleContent.String(), finishReason, streamed, err
 				}
+				pendingText = ""
+				suppressMarkup = true
+				continue
+			}
+			holdback := trailingMarkerPrefixLen(pendingText, rawToolMarkupMarkers)
+			flushLen := len(pendingText) - holdback
+			if flushLen > 0 {
+				if err := emitVisible(pendingText[:flushLen]); err != nil {
+					return nil, visibleContent.String(), finishReason, streamed, err
+				}
+				pendingText = pendingText[flushLen:]
 			}
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, finishReason, streamed, err
+		return nil, visibleContent.String(), finishReason, streamed, err
 	}
-	calls := sortedToolCalls(acc)
-	return calls, finishReason, streamed, nil
+	if pendingText != "" && !suppressMarkup {
+		if err := emitVisible(pendingText); err != nil {
+			return nil, visibleContent.String(), finishReason, streamed, err
+		}
+	}
+	calls := finalizedToolCalls(slots)
+	return calls, visibleContent.String(), finishReason, streamed, nil
 }
 
-func sortedToolCalls(acc map[int64]*pendingToolCall) []pendingToolCall {
-	if len(acc) == 0 {
+func resolveToolCallSlot(tc llmwire.ToolCallDelta, slots *[]*pendingToolCall, byIndex map[int64]*pendingToolCall, byID map[string]*pendingToolCall) *pendingToolCall {
+	if tc.ID != "" {
+		if existing := byID[tc.ID]; existing != nil {
+			byIndex[tc.Index] = existing
+			return existing
+		}
+		if existing := byIndex[tc.Index]; existing != nil && existing.ID == "" {
+			existing.ID = tc.ID
+			byID[tc.ID] = existing
+			return existing
+		}
+		entry := &pendingToolCall{Index: tc.Index, ID: tc.ID}
+		*slots = append(*slots, entry)
+		byIndex[tc.Index] = entry
+		byID[tc.ID] = entry
+		return entry
+	}
+	if existing := byIndex[tc.Index]; existing != nil {
+		return existing
+	}
+	entry := &pendingToolCall{Index: tc.Index}
+	*slots = append(*slots, entry)
+	byIndex[tc.Index] = entry
+	return entry
+}
+
+func firstMarkerIndex(text string, markers []string) int {
+	best := -1
+	for _, marker := range markers {
+		if idx := strings.Index(text, marker); idx >= 0 && (best < 0 || idx < best) {
+			best = idx
+		}
+	}
+	return best
+}
+
+func trailingMarkerPrefixLen(text string, markers []string) int {
+	best := 0
+	for _, marker := range markers {
+		maxLen := min(len(text), len(marker)-1)
+		for n := maxLen; n > best; n-- {
+			if strings.HasSuffix(text, marker[:n]) {
+				best = n
+				break
+			}
+		}
+	}
+	return best
+}
+
+func finalizedToolCalls(slots []*pendingToolCall) []pendingToolCall {
+	if len(slots) == 0 {
 		return nil
 	}
-	keys := make([]int64, 0, len(acc))
-	for key := range acc {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	out := make([]pendingToolCall, 0, len(keys))
-	for _, key := range keys {
-		call := *acc[key]
+	ordered := make([]*pendingToolCall, len(slots))
+	copy(ordered, slots)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Index < ordered[j].Index })
+	out := make([]pendingToolCall, 0, len(ordered))
+	for _, slot := range ordered {
+		call := *slot
 		if call.ID == "" {
 			call.ID = uuid.NewString()
 		}
@@ -918,53 +954,12 @@ func compressOldToolResults(messages []conversationMessage) {
 		return
 	}
 	cutoff := boundaries[len(boundaries)-2]
+	const compressedSuffix = "...[komprimiert]"
 	for idx := 0; idx < cutoff; idx++ {
-		if messages[idx].Role == "tool" {
-			messages[idx].Content = truncate(messages[idx].Content, 400) + "...[komprimiert]"
+		if messages[idx].Role == "tool" && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
+			messages[idx].Content = truncate(messages[idx].Content, 400) + compressedSuffix
 		}
 	}
-}
-
-func rowsToMaps(rows pgx.Rows) ([]map[string]any, error) {
-	fields := rows.FieldDescriptions()
-	var out []map[string]any
-	for rows.Next() {
-		values, err := rows.Values()
-		if err != nil {
-			return nil, err
-		}
-		row := make(map[string]any, len(fields))
-		for i, field := range fields {
-			row[field.Name] = values[i]
-		}
-		out = append(out, row)
-	}
-	return out, rows.Err()
-}
-
-func formatRows(rows []map[string]any) string {
-	if len(rows) == 0 {
-		return "Keine Daten gefunden."
-	}
-	lines := make([]string, 0, len(rows))
-	for _, row := range rows {
-		keys := make([]string, 0, len(row))
-		for key := range row {
-			if key != "id" {
-				keys = append(keys, key)
-			}
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, key := range keys {
-			parts = append(parts, fmt.Sprintf("%s: %v", key, row[key]))
-		}
-		lines = append(lines, strings.Join(parts, " | "))
-		if len(lines) >= 20 {
-			break
-		}
-	}
-	return strings.Join(lines, "\n")
 }
 
 func marshalResult(value any) string {
@@ -976,8 +971,15 @@ func marshalResult(value any) string {
 }
 
 func truncate(value string, max int) string {
-	if max <= 0 || len(value) <= max {
+	if max <= 0 || utf8.RuneCountInString(value) <= max {
 		return value
 	}
-	return value[:max]
+	count := 0
+	for idx := range value {
+		if count == max {
+			return value[:idx]
+		}
+		count++
+	}
+	return value
 }

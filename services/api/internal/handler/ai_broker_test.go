@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type fakeAIBrokerResolver struct {
@@ -240,4 +241,46 @@ func TestAIBrokerUsesLongerTimeoutForVisionPageTasks(t *testing.T) {
 	if got := aiBrokerTimeoutForTask("markdown_extract"); got != 120*time.Second {
 		t.Fatalf("markdown_extract timeout = %s, want 120s", got)
 	}
+}
+
+func TestAIBrokerClassifiesGermanResolveErrorsAsNotConfigured(t *testing.T) {
+	resolver := agent.NewLLMResolver(fakeAIBrokerConfigStore{}, agent.LLMResolverConfig{})
+	_, resolveErr := resolver.Resolve(context.Background(), aiBrokerServiceUserID, "document_extract")
+	if resolveErr == nil {
+		t.Fatal("expected resolve error for disabled role")
+	}
+
+	h := &Handler{
+		Config:      &HandlerConfig{MLCallbackSecret: "secret"},
+		LLMResolver: resolver,
+	}
+	body := `{"role":"document_extract","task_type":"document_extract","messages":[{"role":"user","content":"invoice"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/internal/ai-broker/chat", strings.NewReader(body))
+	req.Header.Set("X-ML-Service-Token", "secret")
+	rec := httptest.NewRecorder()
+
+	h.HandleAIBrokerChat(rec, req)
+
+	if rec.Code != http.StatusFailedDependency {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusFailedDependency, rec.Body.String())
+	}
+	var resp aiBrokerChatResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Status != "not_configured" {
+		t.Fatalf("status field = %q, want not_configured", resp.Status)
+	}
+}
+
+type fakeAIBrokerConfigStore struct{}
+
+func (fakeAIBrokerConfigStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
+	return nil, nil
+}
+func (fakeAIBrokerConfigStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) {
+	return "", nil
+}
+func (fakeAIBrokerConfigStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
+	return nil, nil
 }

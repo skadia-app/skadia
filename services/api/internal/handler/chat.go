@@ -3,12 +3,14 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -327,13 +329,20 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	// Allow up to 64 KiB so 4000 runes still fit even with multi-byte UTF-8 or
+	// \uXXXX JSON escaping (up to 12 bytes per rune for surrogate pairs).
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 
 	var req struct {
 		MessageID string `json:"message_id"`
 		Message   string `json:"message"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body too large", r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
 		return
 	}
@@ -341,7 +350,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "message is required", r.URL.Path)
 		return
 	}
-	if len(req.Message) > 4000 {
+	if utf8.RuneCountInString(req.Message) > 4000 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "message too long (max 4000 chars)", r.URL.Path)
 		return
 	}

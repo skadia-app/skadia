@@ -37,7 +37,7 @@ const systemPromptStandardSuffix = `
 - Pace (min/km) = (1000 / speed_ms) / 60
 - Speed (km/h) = speed_ms × 3.6
 - Distanz (km) = distance_m / 1000
-- Dauer (h) = duration_s / 3600`
+- Dauer (h) = elapsed_time_s / 3600 (bzw. total_duration_s / 3600)`
 
 const systemPromptRichSuffix = `
 
