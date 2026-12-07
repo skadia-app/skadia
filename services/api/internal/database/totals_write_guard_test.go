@@ -78,6 +78,8 @@ var totalsWriterExceptions = []totalsWriterException{
 		"dynamic SET list of geocoded place-name columns"},
 	{"internal/handler/fusion_merge.go", "applyFusionMetadataOverrides",
 		"dynamic SET lists from fieldMapAggregates and sessionOnlyCOALESCECols; TestFusionOverrideColumnsExcludeGovernedTotals"},
+	{"internal/database/activity_sidecar_metrics.go", "buildSidecarMetricsUpdateSQL",
+		"dynamic SET list from sidecarMetricColumns; the sidecar totals go through ApplyActivityTotalsTx (applySidecarMetricsTx); TestSidecarMetricColumnsExcludeGovernedTotals"},
 	{"cmd/restore/main.go", "applyMetaUserFields",
 		"dynamic SET list of meta-file user fields (title, flags, location); value decisions are restored through ApplyActivityTotals"},
 }
