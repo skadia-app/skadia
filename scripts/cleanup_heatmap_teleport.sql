@@ -59,39 +59,25 @@ WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 \echo ''
 \echo '=== Befülle heatmap_lines neu (mit Teleportationsfilter) ==='
 
-WITH pts AS (
+WITH line_groups AS (
+  -- Same decomposition as the API: every part of the (privacy-masked) track
+  -- is split on its own and again at GPS jumps over 2000 m.
+  -- Only activities shown on the heatmap get rows, sampled at the owner's
+  -- interval.
   SELECT a.id AS activity_id, a.user_id, a.sport_type, a.sub_type, a.started_at,
-         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).path[1] AS idx,
-         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).geom  AS pt
+         COALESCE(u.heatmap_sample_interval_m, 20) AS interval_m, l.geom
   FROM activities a
   JOIN activity_tracks t ON t.activity_id = a.id
+  JOIN users u ON u.id = a.user_id
+  CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
   WHERE a.id IN (SELECT activity_id FROM teleport_activities)
+    AND a.has_gps
+    AND NOT a.exclude_from_heatmap
+    AND NOT a.is_group_secondary
     AND t.track_full IS NOT NULL
-),
-with_dist AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-    COALESCE(
-      ST_Distance(pt::geography,
-        LAG(pt) OVER (PARTITION BY activity_id ORDER BY idx)::geography),
-      0
-    ) AS prev_dist
-  FROM pts
-),
-grouped AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-    SUM(CASE WHEN prev_dist > 2000 THEN 1 ELSE 0 END)
-      OVER (PARTITION BY activity_id ORDER BY idx) AS grp
-  FROM with_dist
-),
-line_groups AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, grp,
-         ST_MakeLine(pt ORDER BY idx) AS geom
-  FROM grouped
-  GROUP BY activity_id, user_id, sport_type, sub_type, started_at, grp
-  HAVING COUNT(*) >= 2
 )
-INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, activity_date)
-SELECT user_id, activity_id, sport_type, sub_type, geom, started_at::date
+INSERT INTO heatmap_lines (user_id, activity_id, sport_type, sub_type, geom, geom_3857, activity_date)
+SELECT user_id, activity_id, sport_type, sub_type, geom, ST_Transform(geom, 3857), started_at::date
 FROM line_groups
 WHERE geom IS NOT NULL;
 
@@ -109,46 +95,31 @@ WHERE activity_id IN (SELECT activity_id FROM teleport_activities);
 \echo 'heatmap_points gelöscht.'
 
 -- ────────────────────────────────────────────────────────────────────────────
--- Schritt 4: heatmap_points neu befüllen (mit Teleportationsfilter)
--- Standard-Sampling-Intervall: 20 m (kann angepasst werden)
+-- Step 4: refill heatmap_points (teleport filter, owner's sampling interval)
 -- ────────────────────────────────────────────────────────────────────────────
 \echo ''
-\echo '=== Befülle heatmap_points neu (Intervall: 20 m) ==='
+\echo '=== Refill heatmap_points (owner sampling interval) ==='
 
-WITH pts AS (
+WITH line_groups AS (
+  -- Same decomposition as the API: every part of the (privacy-masked) track
+  -- is split on its own and again at GPS jumps over 2000 m.
+  -- Only activities shown on the heatmap get rows, sampled at the owner's
+  -- interval.
   SELECT a.id AS activity_id, a.user_id, a.sport_type, a.sub_type, a.started_at,
-         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).path[1] AS idx,
-         (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).geom  AS pt
+         COALESCE(u.heatmap_sample_interval_m, 20) AS interval_m, l.geom
   FROM activities a
   JOIN activity_tracks t ON t.activity_id = a.id
+  JOIN users u ON u.id = a.user_id
+  CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
   WHERE a.id IN (SELECT activity_id FROM teleport_activities)
+    AND a.has_gps
+    AND NOT a.exclude_from_heatmap
+    AND NOT a.is_group_secondary
     AND t.track_full IS NOT NULL
-),
-with_dist AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-    COALESCE(
-      ST_Distance(pt::geography,
-        LAG(pt) OVER (PARTITION BY activity_id ORDER BY idx)::geography),
-      0
-    ) AS prev_dist
-  FROM pts
-),
-grouped AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, idx, pt,
-    SUM(CASE WHEN prev_dist > 2000 THEN 1 ELSE 0 END)
-      OVER (PARTITION BY activity_id ORDER BY idx) AS grp
-  FROM with_dist
-),
-line_groups AS (
-  SELECT activity_id, user_id, sport_type, sub_type, started_at, grp,
-         ST_MakeLine(pt ORDER BY idx) AS geom
-  FROM grouped
-  GROUP BY activity_id, user_id, sport_type, sub_type, started_at, grp
-  HAVING COUNT(*) >= 2
 )
 INSERT INTO heatmap_points (user_id, activity_id, sport_type, sub_type, activity_date, geom)
 SELECT user_id, activity_id, sport_type, sub_type, started_at::date,
-       (ST_DumpPoints(ST_Segmentize(geom::geography, 20)::geometry)).geom
+       (ST_DumpPoints(ST_Segmentize(geom::geography, interval_m)::geometry)).geom
 FROM line_groups
 WHERE geom IS NOT NULL;
 

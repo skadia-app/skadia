@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -180,13 +181,13 @@ func (db *DB) DeletePrivacyZone(ctx context.Context, zoneID, userID string) erro
 	return nil
 }
 
-// ComputeTrackPublic calculates the public track by removing privacy zone areas.
-// Uses PostGIS ST_Difference to subtract buffered privacy zones from the full track.
-// Because activity_tracks.track_public is typed as GEOMETRY(LineString, 4326),
-// multi-part difference results are merged where connected or reduced to the
-// longest outside LineString component (never bridging through a zone), and
-// fully masked tracks are stored as LINESTRING EMPTY so COALESCE(track_public,
-// track_full) cannot fall back to the unmasked geometry.
+// ComputeTrackPublic stores the public track of an activity: the full track
+// with the user's active privacy zones cut out (skadia_privacy_mask_track).
+// track_public is a MultiLineString that keeps every outside part in
+// recording order; a zone in the middle of a route leaves a gap between two
+// parts and is never bridged. A fully masked track is stored as
+// MULTILINESTRING EMPTY so COALESCE(track_public, track_full) cannot fall back
+// to the unmasked geometry. Without an active zone track_public is NULL.
 func (db *DB) ComputeTrackPublic(ctx context.Context, activityID, userID string) error {
 	return computeTrackPublicOn(ctx, db.Pool, activityID, userID)
 }
@@ -219,45 +220,13 @@ func syncTrackPublicIfNeededOn(ctx context.Context, q Querier, activityID, userI
 
 func computeTrackPublicOn(ctx context.Context, q Querier, activityID, userID string) error {
 	_, err := q.Exec(ctx, `
-		WITH zones AS (
-			SELECT ST_Union(
-				CASE
-					WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
-						THEN z.polygon
-					ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-				END
-			) AS geom
-			FROM user_privacy_zones z
-			WHERE z.user_id = $2 AND z.is_active = true
-		),
-		masked AS (
-			SELECT t.activity_id,
-				CASE
-					WHEN z.geom IS NULL THEN t.track_full
-					ELSE ST_LineMerge(ST_CollectionExtract(ST_Difference(t.track_full, z.geom), 2))
-				END AS geom
-			FROM activity_tracks t
-			CROSS JOIN zones z
-			WHERE t.activity_id = $1
-			  AND t.track_full IS NOT NULL
-		)
 		UPDATE activity_tracks t
 		SET track_public = CASE
-			WHEN m.geom IS NULL OR ST_IsEmpty(m.geom)
-				THEN ST_GeomFromText('LINESTRING EMPTY', 4326)
-			WHEN ST_GeometryType(m.geom) = 'ST_LineString'
-				THEN m.geom
-			ELSE COALESCE(
-				(SELECT (d).geom
-				 FROM ST_Dump(m.geom) d
-				 WHERE ST_GeometryType((d).geom) = 'ST_LineString'
-				 ORDER BY ST_Length((d).geom::geography) DESC
-				 LIMIT 1),
-				ST_GeomFromText('LINESTRING EMPTY', 4326)
-			)
+			WHEN z.geom IS NULL THEN NULL
+			ELSE skadia_privacy_mask_track(t.track_full, z.geom)
 		END
-		FROM masked m
-		WHERE t.activity_id = m.activity_id`,
+		FROM (SELECT skadia_privacy_zones_geom($2::uuid) AS geom) z
+		WHERE t.activity_id = $1`,
 		activityID, userID,
 	)
 	if err != nil {
@@ -275,18 +244,10 @@ func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, use
 			SELECT 1
 			FROM activities a
 			JOIN activity_tracks t ON t.activity_id = a.id
-			JOIN user_privacy_zones z ON z.user_id = a.user_id
 			WHERE a.id = $2
 			  AND a.user_id = $1
-			  AND z.is_active = true
 			  AND t.track_full IS NOT NULL
-			  AND ST_Intersects(
-			      t.track_full,
-			      CASE
-			          WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL THEN z.polygon
-			          ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-			      END
-			  )
+			  AND ST_Intersects(t.track_full, skadia_privacy_zones_geom($1::uuid))
 		)
 	`, userID, activityID).Scan(&intersects)
 	if err != nil {
@@ -295,55 +256,49 @@ func (db *DB) ActivityTrackIntersectsActivePrivacyZones(ctx context.Context, use
 	return intersects, nil
 }
 
-// RecomputeAllTrackPublic recalculates track_public for all activities of a user.
-// Also refreshes heatmap_lines to use the updated track_public.
+// RecomputeAllTrackPublic recalculates track_public for all activities of a
+// user (see ComputeTrackPublic) and rebuilds their heatmap rows from it.
+//
+// Zone edits start this in the background, so two runs for the same user can
+// overlap. Step 1 holds a per-user advisory lock and reads the zones only
+// after acquiring it, so a run that started with an older zone set can never
+// overwrite tracks masked with a newer one. Each heatmap rebuild reads the
+// track_public committed at that moment, so the last run leaves the heatmap
+// consistent with the latest zones.
 func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error {
 	// Step 1: Recompute track_public for all user activities
-	_, err := db.Pool.Exec(ctx, `
-		WITH zones AS (
-			SELECT ST_Union(
-				CASE
-					WHEN z.zone_type = 'polygon' AND z.polygon IS NOT NULL
-						THEN z.polygon
-					ELSE ST_Buffer(z.center::geography, z.radius_m)::geometry
-				END
-			) AS geom
-			FROM user_privacy_zones z
-			WHERE z.user_id = $1 AND z.is_active = true
-		),
-		masked AS (
-			SELECT t.activity_id,
-				CASE
-					WHEN z.geom IS NULL THEN t.track_full
-					ELSE ST_LineMerge(ST_CollectionExtract(ST_Difference(t.track_full, z.geom), 2))
-				END AS geom
-			FROM activity_tracks t
-			JOIN activities a ON a.id = t.activity_id
-			CROSS JOIN zones z
-			WHERE a.user_id = $1
-			  AND t.track_full IS NOT NULL
-		)
-		UPDATE activity_tracks t
-		SET track_public = CASE
-			WHEN m.geom IS NULL OR ST_IsEmpty(m.geom)
-				THEN ST_GeomFromText('LINESTRING EMPTY', 4326)
-			WHEN ST_GeometryType(m.geom) = 'ST_LineString'
-				THEN m.geom
-			ELSE COALESCE(
-				(SELECT (d).geom
-				 FROM ST_Dump(m.geom) d
-				 WHERE ST_GeometryType((d).geom) = 'ST_LineString'
-				 ORDER BY ST_Length((d).geom::geography) DESC
-				 LIMIT 1),
-				ST_GeomFromText('LINESTRING EMPTY', 4326)
-			)
-		END
-		FROM masked m
-		WHERE t.activity_id = m.activity_id`,
-		userID,
-	)
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("recompute all track public: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`,
+		dbutil.AdvisoryLockKey("track_public:"+userID),
+	); err != nil {
+		return fmt.Errorf("recompute all track public: lock: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE activity_tracks t
+		SET track_public = m.geom
+		FROM (
+			SELECT t2.activity_id,
+			       CASE
+			           WHEN z.geom IS NULL THEN NULL
+			           ELSE skadia_privacy_mask_track(t2.track_full, z.geom)
+			       END AS geom
+			FROM activity_tracks t2
+			JOIN activities a ON a.id = t2.activity_id
+			CROSS JOIN (SELECT skadia_privacy_zones_geom($1::uuid) AS geom) z
+			WHERE a.user_id = $1
+		) m
+		WHERE t.activity_id = m.activity_id
+		  AND t.track_public IS DISTINCT FROM m.geom`,
+		userID,
+	); err != nil {
 		return fmt.Errorf("recompute all track public: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("recompute all track public: commit: %w", err)
 	}
 
 	// Step 2: Rebuild heatmap_lines (including geom_3857 and teleport splits)
@@ -378,6 +333,7 @@ func (db *DB) RecomputeAllTrackPublic(ctx context.Context, userID string) error 
 			return fmt.Errorf("refresh heatmap for activity %s: %w", actID, err)
 		}
 	}
+	db.InvalidateTerraIncognitaCache(ctx, userID)
 
 	return nil
 }
