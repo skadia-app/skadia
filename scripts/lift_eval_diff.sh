@@ -8,14 +8,16 @@
 # `lift_detect_eval -diff`. Exit code 0 when no tolerance-band flips or
 # per-lift count changes appear; 1 otherwise.
 #
-# This is a template for any algorithm with a reproducible eval corpus —
-# keep paths argument-driven, never hard-code corpus locations.
+# The curated corpus is maintainer-local and not part of this repository.
 #
 # Usage:
-#   scripts/lift_eval_diff.sh --root <corpus-root> [options]
+#   scripts/lift_eval_diff.sh [--root <corpus-root>] [options]
 #
-# Required:
+# Corpus root (first match wins):
 #   --root <dir>          corpus root passed to lift_detect_eval -root
+#   $SKADIA_LIFT_CORPUS   environment variable
+#   .private/training_data/LIFT_ERKENNUNG in the main checkout (also found
+#                         when the script runs inside a linked worktree)
 #
 # Optional:
 #   --head <ref>          git ref for the baseline detect.go (default: HEAD)
@@ -68,9 +70,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -z "$corpus_root" && -n "${SKADIA_LIFT_CORPUS:-}" ]]; then
+  corpus_root="$SKADIA_LIFT_CORPUS"
+fi
 if [[ -z "$corpus_root" ]]; then
-  echo "lift_eval_diff: --root is required" >&2
-  usage 2
+  # The common git dir sits in the main checkout, also for linked worktrees.
+  common_dir="$(git -C "$repo_root" rev-parse --path-format=absolute --git-common-dir)"
+  main_checkout="$(dirname "$common_dir")"
+  default_root="$main_checkout/.private/training_data/LIFT_ERKENNUNG"
+  if [[ -d "$default_root" ]]; then
+    corpus_root="$default_root"
+  else
+    echo "lift_eval_diff: no corpus found. The lift corpus is maintainer-local and" >&2
+    echo "not part of this repository; pass --root <dir> or set SKADIA_LIFT_CORPUS." >&2
+    exit 2
+  fi
 fi
 if [[ ! -d "$corpus_root" ]]; then
   echo "lift_eval_diff: corpus root '$corpus_root' is not a directory" >&2
