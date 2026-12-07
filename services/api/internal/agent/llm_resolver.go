@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/crypto"
@@ -137,7 +138,12 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		if cfg.Role == role && cfg.ModelName != nil && strings.TrimSpace(*cfg.ModelName) != "" {
 			overrideModel := strings.TrimSpace(*cfg.ModelName)
 			if !system.AllowsModelOverrideWithFallback(overrideModel, r.cfg.ContextWindow) {
-				return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleNotApproved, "Modell-Override %q für KI-Rolle %q ist nicht freigegeben", overrideModel, role)
+				slog.Warn("stored user LLM model override is no longer approved; falling back to system default",
+					"role", role,
+					"override_model", overrideModel,
+					"default_model", resolved.Model,
+				)
+				break
 			}
 			resolved.Model = overrideModel
 			break

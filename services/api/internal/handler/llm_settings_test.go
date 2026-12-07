@@ -670,6 +670,235 @@ func TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey(t *testin
 	}
 }
 
+func TestGetLLMUserOptionsAndPatchNormalization(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	h.Config = &HandlerConfig{LLMContextWindow: 8000}
+	userID := insertTestUser(t, pool)
+
+	reportRaw, err := json.Marshal(map[string]any{
+		"model_evals": []any{
+			map[string]any{
+				"status": model.LLMEvalStatusPassed,
+				"identity": map[string]any{
+					"role":           model.LLMRoleToolAgent,
+					"backend_type":   model.LLMBackendOpenAI,
+					"api_base_host":  "api.example.test",
+					"api_base_path":  "/v1",
+					"model_name":     "approved-alt",
+					"context_window": 32000,
+					"suite_id":       model.LLMEvalSuiteID,
+					"suite_hash":     model.LLMEvalSuiteHash,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal eval report: %v", err)
+	}
+
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, context_window, api_key_enc, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'openai', 'https://api.example.test/v1', 'primary-model', 32000, 'secret-cipher', true, 'passed', $1::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			context_window = EXCLUDED.context_window,
+			api_key_enc = EXCLUDED.api_key_enc,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`, string(reportRaw)); err != nil {
+		t.Fatalf("seed tool_agent: %v", err)
+	}
+
+	// Non-tool_agent roles are rejected for user overrides.
+	rec := httptest.NewRecorder()
+	h.PatchLLMUserConfig(rec, llmUserRequest(t, userID, []byte(`{"role":"vision","model_name":"approved-alt"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("non-tool_agent status = %d, want 400", rec.Code)
+	}
+
+	// Selecting the default model normalizes to NULL.
+	rec = httptest.NewRecorder()
+	h.PatchLLMUserConfig(rec, llmUserRequest(t, userID, []byte(`{"role":"tool_agent","model_name":" primary-model "}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("default model status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	userConfigs, err := h.DB.GetLLMUserConfig(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("GetLLMUserConfig: %v", err)
+	}
+	if len(userConfigs) != 1 || userConfigs[0].ModelName != nil {
+		t.Fatalf("expected default selection to normalize to nil, got %#v", userConfigs)
+	}
+
+	// Seed a stale override directly to verify GetLLMUserOptions reports selected_model_valid=false
+	// and never leaks secrets or endpoints.
+	stale := "revoked-model"
+	if err := h.DB.UpsertLLMUserConfig(context.Background(), userID, model.LLMRoleToolAgent, &stale); err != nil {
+		t.Fatalf("seed stale override: %v", err)
+	}
+
+	optReq := httptest.NewRequest(http.MethodGet, "/user/llm-config/options", nil)
+	optReq = optReq.WithContext(context.WithValue(optReq.Context(), middleware.UserIDKey, userID))
+	optRec := httptest.NewRecorder()
+	h.GetLLMUserOptions(optRec, optReq)
+	if optRec.Code != http.StatusOK {
+		t.Fatalf("GetLLMUserOptions status = %d body=%s, want 200", optRec.Code, optRec.Body.String())
+	}
+	bodyStr := optRec.Body.String()
+	for _, forbidden := range []string{"api_base", "api_key", "secret-cipher", "eval_report", "backend_type"} {
+		if strings.Contains(bodyStr, forbidden) {
+			t.Fatalf("GetLLMUserOptions leaked %q in body: %s", forbidden, bodyStr)
+		}
+	}
+	var opts []model.UserLLMRoleOption
+	if err := json.Unmarshal(optRec.Body.Bytes(), &opts); err != nil {
+		t.Fatalf("decode options: %v", err)
+	}
+	if len(opts) != 1 {
+		t.Fatalf("len(opts) = %d, want 1", len(opts))
+	}
+	if opts[0].Role != model.LLMRoleToolAgent || opts[0].DefaultModel != "primary-model" {
+		t.Fatalf("unexpected option: %#v", opts[0])
+	}
+	if opts[0].SelectedModel == nil || *opts[0].SelectedModel != "revoked-model" || opts[0].SelectedModelValid {
+		t.Fatalf("expected invalid stale selected_model, got %#v", opts[0])
+	}
+	if len(opts[0].ApprovedModels) != 1 || opts[0].ApprovedModels[0] != "approved-alt" {
+		t.Fatalf("approved_models = %#v, want [approved-alt]", opts[0].ApprovedModels)
+	}
+
+	// Clearing override via empty string stores nil.
+	rec = httptest.NewRecorder()
+	h.PatchLLMUserConfig(rec, llmUserRequest(t, userID, []byte(`{"role":"tool_agent","model_name":"  "}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear override status = %d, want 200", rec.Code)
+	}
+	userConfigs, err = h.DB.GetLLMUserConfig(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("GetLLMUserConfig after clear: %v", err)
+	}
+	if len(userConfigs) != 1 || userConfigs[0].ModelName != nil {
+		t.Fatalf("expected cleared override to be nil, got %#v", userConfigs)
+	}
+}
+
+func TestDeleteLLMModelEvalAndPostEvalValidation(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	h.Config = &HandlerConfig{}
+
+	reportRaw, err := json.Marshal(map[string]any{
+		"failed_cases": []string{"tool"},
+		"model_evals": []any{
+			map[string]any{
+				"status": model.LLMEvalStatusPassed,
+				"identity": map[string]any{
+					"role":          model.LLMRoleToolAgent,
+					"backend_type":  model.LLMBackendLlamaServer,
+					"api_base_host": "llm.example",
+					"api_base_path": "/v1",
+					"model_name":    "alt-model",
+					"suite_id":      model.LLMEvalSuiteID,
+					"suite_hash":    model.LLMEvalSuiteHash,
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, context_window, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'primary-model', NULL, true, 'failed', $1::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			context_window = NULL,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`, string(reportRaw)); err != nil {
+		t.Fatalf("seed tool_agent: %v", err)
+	}
+
+	// Waiver must preserve existing model_evals.
+	waiverReq := llmRoleRequest(t, http.MethodPatch, "/admin/llm-config/tool_agent/eval-waiver", "tool_agent", []byte(`{"admin_reason":"reviewed"}`))
+	waiverRec := httptest.NewRecorder()
+	h.PatchLLMConfigEvalWaiver(waiverRec, waiverReq)
+	if waiverRec.Code != http.StatusOK {
+		t.Fatalf("waiver status = %d body=%s, want 200", waiverRec.Code, waiverRec.Body.String())
+	}
+
+	// GetLLMConfig populates approved_override_models.
+	getRec := httptest.NewRecorder()
+	h.GetLLMConfig(getRec, httptest.NewRequest(http.MethodGet, "/admin/llm-config", nil))
+	var cfgs []model.LLMSystemConfig
+	if err := json.Unmarshal(getRec.Body.Bytes(), &cfgs); err != nil {
+		t.Fatalf("decode GetLLMConfig: %v", err)
+	}
+	foundAlt := false
+	for _, cfg := range cfgs {
+		if cfg.Role == model.LLMRoleToolAgent && len(cfg.ApprovedOverrideModels) == 1 && cfg.ApprovedOverrideModels[0] == "alt-model" {
+			foundAlt = true
+		}
+	}
+	if !foundAlt {
+		t.Fatalf("GetLLMConfig did not include approved_override_models=[alt-model]: %#v", cfgs)
+	}
+
+	// PostLLMConfigEval normalizes model_name equal to primary model to "" (primary role eval)
+	// and preserves distinct alternate model names.
+	gotOverride, err := h.normalizeEvalModelOverride(context.Background(), model.LLMRoleToolAgent, " primary-model ")
+	if err != nil {
+		t.Fatalf("normalizeEvalModelOverride primary: %v", err)
+	}
+	if gotOverride != "" {
+		t.Fatalf("normalizeEvalModelOverride(primary-model) = %q, want empty (primary eval)", gotOverride)
+	}
+	gotOverride, err = h.normalizeEvalModelOverride(context.Background(), model.LLMRoleToolAgent, "alt-model")
+	if err != nil {
+		t.Fatalf("normalizeEvalModelOverride alt: %v", err)
+	}
+	if gotOverride != "alt-model" {
+		t.Fatalf("normalizeEvalModelOverride(alt-model) = %q, want alt-model", gotOverride)
+	}
+
+	// PostLLMConfigEval rejects >200 char model_name BEFORE flushing headers.
+	longName := strings.Repeat("a", 201)
+	evalReq := llmRoleRequest(t, http.MethodPost, "/admin/llm-config/tool_agent/eval?flush=1", "tool_agent", []byte(`{"model_name":"`+longName+`"}`))
+	evalRec := httptest.NewRecorder()
+	h.PostLLMConfigEval(evalRec, evalReq)
+	if evalRec.Code != http.StatusBadRequest {
+		t.Fatalf("long model_name status = %d body=%s, want 400", evalRec.Code, evalRec.Body.String())
+	}
+
+	// DeleteLLMModelEval removes alt-model.
+	delReq := llmRoleRequest(t, http.MethodDelete, "/admin/llm-config/tool_agent/model-evals?model_name=alt-model", "tool_agent", nil)
+	delRec := httptest.NewRecorder()
+	h.DeleteLLMModelEval(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DeleteLLMModelEval status = %d body=%s, want 200", delRec.Code, delRec.Body.String())
+	}
+
+	getRec2 := httptest.NewRecorder()
+	h.GetLLMConfig(getRec2, httptest.NewRequest(http.MethodGet, "/admin/llm-config", nil))
+	var cfgs2 []model.LLMSystemConfig
+	if err := json.Unmarshal(getRec2.Body.Bytes(), &cfgs2); err != nil {
+		t.Fatalf("decode GetLLMConfig after delete: %v", err)
+	}
+	for _, cfg := range cfgs2 {
+		if cfg.Role == model.LLMRoleToolAgent && len(cfg.ApprovedOverrideModels) != 0 {
+			t.Fatalf("expected approved_override_models empty after delete, got %#v", cfg.ApprovedOverrideModels)
+		}
+	}
+}
+
 func llmRoleRequest(t *testing.T, method, target, role string, body []byte) *http.Request {
 	t.Helper()
 	req := httptest.NewRequest(method, target, bytes.NewReader(body))
