@@ -154,6 +154,12 @@ type Config struct {
 	// database.BackgroundJobReportTypes); 0 keeps them forever.
 	// Env: BACKGROUND_JOB_REPORT_RETENTION_DAYS (default 365, 0..36500).
 	BackgroundJobReportRetentionDays int
+
+	// OSMIndexMaintenance enables the background run that rebuilds missing
+	// required indexes of the OSM tables (see osm.EnsureRequiredIndexes).
+	// Env: SKADIA_OSM_INDEX_MAINTENANCE ("on" default, "off" disables it,
+	// for example when an operator schedules `api ensure-osm-indexes`).
+	OSMIndexMaintenance bool
 }
 
 const (
@@ -370,6 +376,14 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg.BackgroundJobReportRetentionDays = reportRetentionDays
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("SKADIA_OSM_INDEX_MAINTENANCE"))); v {
+	case "", "on", "true":
+		cfg.OSMIndexMaintenance = true
+	case "off", "false":
+		cfg.OSMIndexMaintenance = false
+	default:
+		return nil, fmt.Errorf("SKADIA_OSM_INDEX_MAINTENANCE must be 'on' or 'off', got %q", v)
+	}
 	if strings.TrimSpace(os.Getenv("SKADIA_REPLICA_COUNT")) != "" && cfg.APIReplicaCount < 1 {
 		return nil, fmt.Errorf("SKADIA_REPLICA_COUNT must be >= 1, got %d", cfg.APIReplicaCount)
 	}
