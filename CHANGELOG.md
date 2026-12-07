@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Hiding summits on an activity map or its fullscreen view keeps them hidden after switching the base map (#230).
 - The place search on the map and in an activity's location picker lists an exact town or summit match before similar street names and shows at most five results (#227).
 - While you type a new place search, the results of the previous search disappear at once, the loading indicator stays until the new results arrive, and Escape cancels a running search (#227).
 - Maps now switch to the offline base map when the external base map stays unreachable while a map is open, as long as the Skadia server still answers; before, newly shown map areas stayed empty. They return to the chosen base map once it is reachable again, and a single failed request no longer switches the map. Before, only an external base map that was already unreachable when the page loaded was replaced (#226).
@@ -21,6 +22,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Summits and passes look the same on every map: a dark triangle for summits and a diamond for passes and saddles. On the main map, summits you have visited show from zoom 7 and stand out from the lighter, smaller other summits, which show from zoom 12 (#230).
+- Summit names and elevations appear only where the base map does not show them itself, such as on satellite images, so names no longer appear twice; visited summits keep their name below zoom 12 on every base map. A new option in the map layer settings marks base maps that show summit names themselves (#230).
 - The countries an activity visits and the country of its start, end and manual location are determined much faster, so imports and the country backfill no longer keep the database busy for up to seconds per activity; the results stay the same. A lookup index for country boundaries fills automatically after the update and after each OSM import (#206).
 - **Upgrade note:** A database migration re-applies all active privacy zones to the stored tracks and rebuilds the heatmap of affected activities, so tracks inside privacy zones disappear from the heatmap after the update. It runs once before the API starts and takes about one to two minutes per ten million track points of accounts with an active privacy zone; restart all API instances together (#204).
 
