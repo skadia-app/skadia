@@ -91,8 +91,12 @@ export interface ActivityTrackResponse {
   coordinates: [number, number][]
 }
 
-export async function fetchActivityStreams(id: string): Promise<StreamPoint[]> {
-  return apiClient<StreamPoint[]>(`/activities/${id}/streams`)
+// Default streams carry effective (corrected) distance, speed and grade.
+// `values: 'stored'` returns the values as stored in the file, for editing
+// and source-comparison views.
+export async function fetchActivityStreams(id: string, opts?: { values?: 'stored' }): Promise<StreamPoint[]> {
+  const query = opts?.values === 'stored' ? '?values=stored' : ''
+  return apiClient<StreamPoint[]>(`/activities/${id}/streams${query}`)
 }
 
 export async function fetchActivityTrack(id: string): Promise<ActivityTrackResponse> {

@@ -179,8 +179,8 @@ function GroupItem({ group, onDissolved }: GroupItemProps) {
   const gpsMembers = (group.members ?? []).filter(m => m.has_gps)
   const streamQueries = useQueries({
     queries: gpsMembers.map(m => ({
-      queryKey: ['activity-streams', m.activity_id],
-      queryFn: () => fetchActivityStreams(m.activity_id),
+      queryKey: ['activity-streams', m.activity_id, 'stored'],
+      queryFn: () => fetchActivityStreams(m.activity_id, { values: 'stored' }),
       enabled: inView,
       staleTime: 5 * 60 * 1000,
     })),

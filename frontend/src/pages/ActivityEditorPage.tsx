@@ -247,8 +247,8 @@ export default function ActivityEditorPage() {
   })
 
   const { data: streams = [], isLoading: streamsLoading } = useQuery({
-    queryKey: ['activity-streams', id],
-    queryFn: () => fetchActivityStreams(id!),
+    queryKey: ['activity-streams', id, 'stored'],
+    queryFn: () => fetchActivityStreams(id!, { values: 'stored' }),
     enabled: !!id,
   })
 

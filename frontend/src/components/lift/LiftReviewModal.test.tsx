@@ -866,6 +866,20 @@ describe('LiftReviewModal — D.2: pause-gap banner', () => {
     })
   })
 
+  it('requests stored stream values when expanded', async () => {
+    const { default: LiftReviewModal } = await import('./LiftReviewModal')
+    const activity = makeActivity()
+    render(<LiftReviewModal open={true} onClose={() => {}} activity={activity} candidates={twoHeuristicCandidates} />, {
+      wrapper,
+    })
+
+    fireEvent.click(screen.getByText(/Prüfen/))
+
+    await waitFor(() => {
+      expect(mockFetchStreams).toHaveBeenCalledWith(activity.id, { values: 'stored' })
+    })
+  })
+
   it('banner absent when no gaps present in streams', async () => {
     // Two consecutive points 30s apart — below threshold
     mockFetchStreams.mockResolvedValue([
