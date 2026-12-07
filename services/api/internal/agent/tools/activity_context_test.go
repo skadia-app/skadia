@@ -324,7 +324,9 @@ func TestQueryWeatherAtPointTimePolicyAndQuotaStatuses(t *testing.T) {
 	}
 
 	cfg := liveWeatherConfig{Policy: "allowed", ProviderEnabled: true, LimitPerHour: 1}
-	now := time.Date(2026, 5, 12, 8, 30, 0, 0, time.UTC)
+	// The process-wide limiter refuses hours before the latest hour it has
+	// seen, so use the current time rather than a fixed past date.
+	now := time.Now().UTC()
 	userID := uuid.NewString()
 	first := consumeLiveWeatherQuota(userID, cfg, now)
 	if first["status"] != "available" || first["consumed"] != true || first["remaining"] != 0 {

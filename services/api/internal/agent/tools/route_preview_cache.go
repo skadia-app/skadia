@@ -5,13 +5,34 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 const routePreviewTTL = 30 * time.Minute
+
+// Route preview snapshots are process-local and bounded three ways: at most
+// routePreviewMaxPerUser per user (that user's oldest is evicted first), at
+// most routePreviewMaxEntries overall, and at most routePreviewMaxBytes of
+// approximate snapshot size overall.
+//
+// Size estimate, measured by TestRoutePreviewSnapshotSizeEstimate from
+// synthetic router-shaped results: validateRouteGeometry caps geometry at
+// 2000 vertices (about 36 bytes per vertex); the elevation profile adds about
+// 42 bytes per vertex and segment metadata about 290 bytes per fully tagged
+// segment. A typical preview (500 vertices, one segment per 10 vertices, no
+// enrichment) holds about 47 KB; the worst case within the geometry limits
+// (2000 vertices, one fully tagged segment per vertex, all enrichment
+// ranges) about 745 KB. The elevation profile and segment lists are not
+// capped by the geometry check, so the byte budget, not the entry count, is
+// the hard memory bound: 128 MiB fits about 180 worst-case previews, while
+// for typical previews the 2048-entry cap (about 96 MB) applies first.
+const (
+	routePreviewMaxEntries = 2048
+	routePreviewMaxPerUser = 32
+	routePreviewMaxBytes   = 128 << 20
+)
 
 type routePreviewSnapshot struct {
 	UserID          string
@@ -25,7 +46,24 @@ type routePreviewSnapshot struct {
 	CreatedAt       time.Time
 }
 
-var routePreviewCache sync.Map
+var routePreviewCache = newExpiringTokenStore(expiringTokenStoreLimits[routePreviewSnapshot]{
+	TTL:         routePreviewTTL,
+	MaxEntries:  routePreviewMaxEntries,
+	MaxPerOwner: routePreviewMaxPerUser,
+	MaxBytes:    routePreviewMaxBytes,
+	SizeOf:      routePreviewSnapshotBytes,
+})
+
+// routePreviewSnapshotBytes approximates the memory a snapshot holds: its
+// strings and JSON payloads plus a fixed allowance for headers and the
+// store's bookkeeping.
+func routePreviewSnapshotBytes(s routePreviewSnapshot) int64 {
+	const overhead = 512
+	return int64(overhead + len(s.UserID) + len(s.Token) + len(s.Hash) + len(s.GeometryGeoJSON) +
+		len(s.ProfileKey) + len(s.BaseProfile) + len(s.ProfileVersion) +
+		len(s.Metadata.SubSegments) + len(s.Metadata.ElevationProfile) + len(s.Metadata.Enrichment) +
+		len(s.Metadata.RoutingEngine))
+}
 
 type routePreviewMetadata struct {
 	SubSegments      json.RawMessage
@@ -42,7 +80,7 @@ func attachRoutePreviewToken(userID string, result map[string]any, profileKey, b
 	metadata := routePreviewMetadataFromResult(result)
 	hash := routePreviewHash(userID, geometry, profileKey, baseProfile, profileVersion)
 	token := uuid.NewString()
-	routePreviewCache.Store(token, routePreviewSnapshot{
+	routePreviewCache.Store(token, userID, routePreviewSnapshot{
 		UserID:          userID,
 		Token:           token,
 		Hash:            hash,
@@ -60,11 +98,7 @@ func attachRoutePreviewToken(userID string, result map[string]any, profileKey, b
 }
 
 func verifyRoutePreviewToken(userID, token, geometry, profile string) (*routePreviewSnapshot, error) {
-	raw, ok := routePreviewCache.Load(token)
-	if !ok {
-		return nil, fmt.Errorf("route preview token not found or expired")
-	}
-	snapshot, ok := raw.(routePreviewSnapshot)
+	snapshot, ok := routePreviewCache.Load(token)
 	if !ok || snapshot.UserID != userID {
 		return nil, fmt.Errorf("route preview token not found or expired")
 	}
@@ -86,12 +120,12 @@ func verifyRoutePreviewToken(userID, token, geometry, profile string) (*routePre
 }
 
 func consumeRoutePreviewToken(userID, token, geometry, profile string) (*routePreviewSnapshot, error) {
-	raw, ok := routePreviewCache.LoadAndDelete(token)
+	// Only the owner consumes (and thereby removes) a token; a foreign
+	// user's attempt leaves it in place.
+	snapshot, ok := routePreviewCache.LoadAndDeleteIf(token, func(s routePreviewSnapshot) bool {
+		return s.UserID == userID
+	})
 	if !ok {
-		return nil, fmt.Errorf("route preview token not found or expired")
-	}
-	snapshot, ok := raw.(routePreviewSnapshot)
-	if !ok || snapshot.UserID != userID {
 		return nil, fmt.Errorf("route preview token not found or expired")
 	}
 	if time.Since(snapshot.CreatedAt) > routePreviewTTL {

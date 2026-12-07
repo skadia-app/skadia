@@ -15,7 +15,7 @@ func TestConsumeRoutePreviewTokenIsSingleUse(t *testing.T) {
 	geometry := `{"type":"LineString","coordinates":[[7,47],[7.1,47.1]]}`
 	profile := "bike"
 	profileVersion := "test:1"
-	routePreviewCache.Store(token, routePreviewSnapshot{
+	routePreviewCache.Store(token, userID, routePreviewSnapshot{
 		UserID:          userID,
 		Token:           token,
 		Hash:            routePreviewHash(userID, geometry, profile, profile, profileVersion),
