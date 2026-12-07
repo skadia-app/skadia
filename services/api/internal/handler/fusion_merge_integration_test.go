@@ -60,6 +60,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/dbutil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -2381,9 +2382,13 @@ func TestRevertFusionRestoresPhotos(t *testing.T) {
 // ─── Test: RevertFusion concurrent same-user serializes ───────────────────────
 
 // TestRevertFusionConcurrentSameUser verifies that two concurrent RevertFusion
-// calls for the same merged activity serialize correctly:
+// calls for the same merged activity serialize cleanly:
 //   - One call succeeds (204 No Content).
-//   - The other returns 409 Conflict (idempotent — detected under advisory lock).
+//   - The other returns a clean rejection depending on scheduling:
+//     409 Conflict (advisory lock contention / empty memberships under lock),
+//     400 Bad Request (winner committed flipTx clearing memberships before the
+//     loser's READ COMMITTED pre-check), or 404 Not Found (winner already
+//     deleted the merged activity before the loser's GetActivity).
 //   - No 500 Internal Server Error from either request.
 //   - The merged activity is deleted exactly once (no dangling state).
 //
@@ -2489,13 +2494,13 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 		t.Fatalf("expected 2 results, got %d", len(codes))
 	}
 
-	successCount, conflictCount := 0, 0
+	successCount, rejectedCount := 0, 0
 	for _, c := range codes {
 		switch c {
 		case http.StatusNoContent:
 			successCount++
-		case http.StatusConflict:
-			conflictCount++
+		case http.StatusConflict, http.StatusBadRequest, http.StatusNotFound:
+			rejectedCount++
 		default:
 			t.Errorf("unexpected status code %d (codes: %v)", c, codes)
 		}
@@ -2503,8 +2508,8 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 	if successCount != 1 {
 		t.Errorf("expected exactly 1 success (204), got %d (codes: %v)", successCount, codes)
 	}
-	if conflictCount != 1 {
-		t.Errorf("expected exactly 1 conflict (409), got %d (codes: %v)", conflictCount, codes)
+	if rejectedCount != 1 {
+		t.Errorf("expected exactly 1 clean rejection (409/400/404), got %d (codes: %v)", rejectedCount, codes)
 	}
 
 	// DB invariants: merged activity deleted, no dangling memberships.
@@ -2541,7 +2546,89 @@ func TestRevertFusionConcurrentSameUser(t *testing.T) {
 		}
 	}
 
-	t.Logf("Concurrent RevertFusion: 1×204, 1×409, merged deleted, sources intact — OK")
+	t.Logf("Concurrent RevertFusion: codes=%v, merged deleted, sources intact — OK", codes)
+}
+
+// TestRevertFusionReturnsConflictWhenFusionLockHeld deterministically verifies
+// that RevertFusion returns 409 Conflict and leaves DB state untouched when
+// another fusion operation holds the per-user advisory lock.
+func TestRevertFusionReturnsConflictWhenFusionLockHeld(t *testing.T) {
+	pool := fusionTestPool(t)
+	ctx := context.Background()
+	db := &database.DB{Pool: pool}
+
+	userID := insertTestUser(t, pool)
+	actA := insertMinimalActivity(t, db, userID)
+	actB := insertMinimalActivity(t, db, userID)
+
+	base := time.Date(2024, 11, 2, 9, 0, 0, 0, time.UTC)
+	lat, lng := fusionPtrF64(47.6), fusionPtrF64(11.6)
+	insertStreams(t, db, actA, []model.StreamPoint{
+		{Time: base, Lat: lat, Lng: lng, HeartRate: fusionPtrI16(135)},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, HeartRate: fusionPtrI16(137)},
+	})
+	insertStreams(t, db, actB, []model.StreamPoint{
+		{Time: base, Lat: lat, Lng: lng, PowerW: fusionPtrI16(215)},
+		{Time: base.Add(1 * time.Second), Lat: lat, Lng: lng, PowerW: fusionPtrI16(220)},
+	})
+
+	h := &Handler{DB: db}
+	reqBodyStr := fmt.Sprintf(
+		`{"sources":[%q,%q],"field_map":{"hr":%q,"power":%q},"tags_merge":false}`,
+		actA, actB, actA, actB,
+	)
+	mergeReq := httptest.NewRequest(http.MethodPost, "/api/v1/fusion-merge", strings.NewReader(reqBodyStr))
+	mergeReq = mergeReq.WithContext(context.WithValue(mergeReq.Context(), middleware.UserIDKey, userID))
+	mergeRR := httptest.NewRecorder()
+	h.FusionMerge(mergeRR, mergeReq)
+	if mergeRR.Code != http.StatusCreated {
+		t.Fatalf("FusionMerge: expected 201, got %d — body: %s", mergeRR.Code, mergeRR.Body.String())
+	}
+	var mergeResp struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(mergeRR.Body).Decode(&mergeResp); err != nil {
+		t.Fatalf("decode merge response: %v", err)
+	}
+	mergedID := mergeResp.ID
+
+	// Hold the per-user fusion advisory lock on a dedicated session connection.
+	lockConn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire lock conn: %v", err)
+	}
+	lockKey := dbutil.AdvisoryLockKey("fusion:" + userID)
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
+		lockConn.Release()
+		t.Fatalf("pg_advisory_lock: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = lockConn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, lockKey)
+		lockConn.Release()
+	})
+
+	req := httptest.NewRequest(http.MethodDelete, "/activities/"+mergedID+"/fusion", nil)
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", mergedID)
+	req = req.WithContext(context.WithValue(
+		context.WithValue(req.Context(), chi.RouteCtxKey, rctx),
+		middleware.UserIDKey, userID,
+	))
+	rr := httptest.NewRecorder()
+	h.RevertFusion(rr, req)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("RevertFusion while fusion lock held: status = %d, want 409 (body=%s)", rr.Code, rr.Body.String())
+	}
+
+	var membershipCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM activity_fusion_memberships WHERE merged_id = $1`, mergedID,
+	).Scan(&membershipCount); err != nil {
+		t.Fatalf("count memberships after 409: %v", err)
+	}
+	if membershipCount != 2 {
+		t.Fatalf("memberships after 409 = %d, want 2 (untouched)", membershipCount)
+	}
 }
 
 // ─── Test: RevertFusion wrong-user isolation ──────────────────────────────────
