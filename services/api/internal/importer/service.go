@@ -543,6 +543,16 @@ func (s *Service) PostProcess(
 		}
 	}
 
+	// Value plausibility: store the parsed totals as file values, check them
+	// against the stored stream and write the effective totals before the
+	// steps below read them. The stream enrichment re-evaluates them after
+	// its lift detection (lift segments are a check input) and before stops,
+	// ascents and intervals read the effective stream. Runs without GPS too;
+	// the check's eligibility decides.
+	if _, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: FileTotals(data)}); err != nil {
+		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
+	}
+
 	// Stream-Enrichment runs AFTER InsertStreams (Phase 1) to avoid race condition
 	// where activity_streams is still empty.
 	if data.HasGPS {
@@ -556,14 +566,6 @@ func (s *Service) PostProcess(
 		if err := enrichment.RunStreamEnrichment(ctx, s.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("postprocess: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
 		}
-	}
-
-	// Value plausibility: store the parsed totals as file values, check them
-	// against the stored stream (after the stream enrichment above, which
-	// detects lifts) and write the effective totals before the steps below
-	// read them. Runs without GPS too; the check's eligibility decides.
-	if _, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: FileTotals(data)}); err != nil {
-		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
 	}
 
 	// Geo-Enrichment + Stage-2 NATS event run AFTER InsertTrack (Phase 1) because
@@ -631,7 +633,9 @@ func (s *Service) PostProcess(
 	// indoor, track, and virtual runs when the imported stream carries running dynamics.
 	isRunning := data.SportType == "running"
 	if s.BestEfforts != nil || isRunning {
-		stream, streamErr := s.DB.GetStreamPoints(ctx, activityID)
+		// Effective per-point distance (best efforts); running form reads no
+		// governed column and shares the load.
+		stream, _, streamErr := s.DB.GetEffectiveStreamPoints(ctx, activityID)
 
 		if s.BestEfforts != nil {
 			if streamErr != nil {

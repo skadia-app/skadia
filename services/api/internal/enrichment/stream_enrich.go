@@ -58,9 +58,83 @@ func getEnrichmentStream(ctx context.Context, db *database.DB, activityID string
 	return pts, nil
 }
 
-// GetEnrichmentStream loads stream rows for callers outside this package.
+// GetEnrichmentStream loads the stored stream rows for callers outside this
+// package (surfaces / track analysis read only the geometry).
 func GetEnrichmentStream(ctx context.Context, db *database.DB, activityID string) ([]EnrichmentStreamPoint, error) {
 	return getEnrichmentStream(ctx, db, activityID)
+}
+
+// effectiveEnrichmentStream returns the stream the stops, ascents and
+// intervals modules read: raw, the stored rows, when the activity's
+// effective per-point values are the stored ones; otherwise the effective
+// stream (database.GetEffectiveStreamPointsFor: windowed rows with the
+// effective distance and speed).
+func effectiveEnrichmentStream(ctx context.Context, db *database.DB, activityID string, raw []EnrichmentStreamPoint) ([]EnrichmentStreamPoint, error) {
+	srcs, err := database.LoadEffectiveStreamSources(ctx, db.Pool, []string{activityID})
+	if err != nil {
+		return nil, fmt.Errorf("effective enrichment stream: %w", err)
+	}
+	src, ok := srcs[activityID]
+	if !ok || !src.Derives() {
+		return raw, nil
+	}
+	pts, meta, err := db.GetEffectiveStreamPointsFor(ctx, src)
+	if err != nil {
+		return nil, fmt.Errorf("effective enrichment stream: %w", err)
+	}
+	if meta.Stale {
+		slog.Debug("stream enrichment: effective stream is stale", "activity_id", activityID)
+	}
+	return enrichmentPointsFromStream(pts), nil
+}
+
+// enrichmentPointsFromStream converts stream points to enrichment points
+// with the conversions getEnrichmentStream's scan applies.
+func enrichmentPointsFromStream(pts []model.StreamPoint) []EnrichmentStreamPoint {
+	out := make([]EnrichmentStreamPoint, len(pts))
+	for i := range pts {
+		p := &pts[i]
+		out[i] = EnrichmentStreamPoint{
+			Time:      p.Time,
+			Lat:       p.Lat,
+			Lng:       p.Lng,
+			AltitudeM: p.AltitudeM,
+			SpeedMs:   p.SpeedMS,
+			DistanceM: p.DistanceM,
+			HeartRate: int16PtrToInt(p.HeartRate),
+			PowerW:    int16PtrToFloat(p.PowerW),
+			Cadence:   int16PtrToFloat(p.Cadence),
+		}
+	}
+	return out
+}
+
+func int16PtrToInt(v *int16) *int {
+	if v == nil {
+		return nil
+	}
+	x := int(*v)
+	return &x
+}
+
+func int16PtrToFloat(v *int16) *float64 {
+	if v == nil {
+		return nil
+	}
+	x := float64(*v)
+	return &x
+}
+
+// reevaluateTotalsAfterLifts re-evaluates the activity's governed totals
+// after lift detection: lift segments are a check input, and
+// the stops, ascents and intervals modules read the effective stream that
+// follows the decisions. Activities without decision rows are left alone
+// (ExistingOnly). Errors are logged; the enrichment continues.
+func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID string, bulk bool) {
+	if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: bulk}); err != nil {
+		slog.Warn("stream enrichment: apply totals after lift detection failed",
+			"activity_id", activityID, "error", err)
+	}
 }
 
 // StreamEnrichmentSettings contains the per-user flags that gate individual
@@ -133,6 +207,11 @@ func allStreamEnabled() StreamEnrichmentSettings {
 //   - ascents   → enrichStreamAscents   (climb detection)
 //   - intervals → enrichStreamIntervals (interval detection)
 //
+// Lifts read the stored stream. When the lifts module ran, the governed
+// totals are re-evaluated (database.TotalsOptions.ExistingOnly); stops,
+// ascents and intervals then read the effective stream
+// (effectiveEnrichmentStream).
+//
 // Lift detection runs first because its output (lift time-windows) can serve
 // as hint context for downstream stop/ascent modules — a cable-car ride is
 // neither a "stop" nor an "ascent" even though it superficially resembles
@@ -182,16 +261,50 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 		return enrichStreamLiftsOpts(ctx, db, userID, activityID, stream, skipGear, forceDisableOSMSnap)
 	}
 
+	// Lift detection reads the stored (raw) stream: it must not depend on
+	// value decisions. Its result is a check input, so the
+	// totals are re-evaluated before the other modules read the effective
+	// stream.
+	if settings.EnableLiftDetection {
+		if err := liftFn(ctx, db, userID, activityID, stream); err != nil {
+			slog.Warn("stream enrichment module failed",
+				"module", "lifts",
+				"activity_id", activityID,
+				"error", err,
+			)
+			if settings.FailOnModuleError {
+				return fmt.Errorf("stream enrichment module lifts: %w", err)
+			}
+		}
+		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.SkipGearRefresh)
+	} else {
+		slog.Debug("stream enrichment module disabled, skipping",
+			"module", "lifts",
+			"activity_id", activityID,
+		)
+	}
+
 	type module struct {
 		name    string
 		enabled bool
 		fn      func(context.Context, *database.DB, string, string, []EnrichmentStreamPoint) error
 	}
 	modules := []module{
-		{"lifts", settings.EnableLiftDetection, liftFn},
 		{"stops", settings.EnableStopDetection, enrichStreamStops},
 		{"ascents", settings.EnableAscentDetection, enrichStreamAscents},
 		{"intervals", settings.EnableIntervalDetection, enrichStreamIntervals},
+	}
+
+	var effective []EnrichmentStreamPoint
+	if settings.EnableStopDetection || settings.EnableAscentDetection || settings.EnableIntervalDetection {
+		effective, err = effectiveEnrichmentStream(ctx, db, activityID, stream)
+		if err != nil {
+			slog.Warn("stream enrichment: failed to load effective stream, skipping stops, ascents and intervals",
+				"activity_id", activityID,
+				"error", err,
+			)
+			return err
+		}
 	}
 
 	for _, m := range modules {
@@ -202,7 +315,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 			)
 			continue
 		}
-		if err := m.fn(ctx, db, userID, activityID, stream); err != nil {
+		if err := m.fn(ctx, db, userID, activityID, effective); err != nil {
 			slog.Warn("stream enrichment module failed",
 				"module", m.name,
 				"activity_id", activityID,
