@@ -14,10 +14,15 @@ Usage: $(basename "$0") <command> [args]
 
 Commands:
   ensure                     Create/update test-DB for current worktree.
+                             Also runs 'gc --auto' at most once per interval.
   emit-url                   Print 'export TEST_DATABASE_URL=...' line.
-  run -- <cmd> [args...]     Set TEST_DATABASE_URL+DATABASE_URL and exec <cmd>.
+  run -- <cmd> [args...]     Ensure, then set TEST_DATABASE_URL+DATABASE_URL
+                             and exec <cmd>.
   drop                       Drop test-DB for current worktree.
-  gc                         Drop test-DBs whose worktree no longer exists.
+  gc [--auto]                Drop test-DBs whose worktree no longer exists,
+                             unused for an hour and without client sessions.
+                             --auto skips when another gc runs and logs only
+                             drops and errors.
   inspect                    List all skadia_test_* DBs with worktree mapping.
   help                       Show this message.
 
@@ -27,6 +32,12 @@ Environment:
   SKADIA_TEST_PG_USER       Postgres role (default: skadia)
   SKADIA_TEST_PG_PASSWORD   Password (default: skadia_dev_password)
   SKADIA_TEST_PG_ADMIN_DB   Admin/maintenance DB (default: postgres)
+  SKADIA_TEST_DB_AUTO_GC    1 or 0 to force the automatic gc on or off
+                            (default: on, off when CI is set)
+  SKADIA_TEST_DB_AUTO_GC_INTERVAL
+                            Seconds between automatic gc runs (default: 3600)
+  SKADIA_TEST_DB_STATE_DIR  Directory for gc lock and stamp files
+                            (default: the repository's common Git directory)
 USAGE
 }
 
