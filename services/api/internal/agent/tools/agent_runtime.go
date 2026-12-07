@@ -392,9 +392,17 @@ type ToolQuotaState struct {
 }
 
 type ToolQuotaLimiter struct {
-	mu      sync.Mutex
-	windows map[string]toolQuotaWindow
+	mu        sync.Mutex
+	windows   map[string]toolQuotaWindow
+	now       func() time.Time
+	lastSweep time.Time
 }
+
+// toolQuotaSweepInterval spaces the sweeps that drop windows past their
+// reset time. A window past its reset behaves exactly like a missing one, so
+// dropping it changes no quota decision; it only keeps the map from growing
+// with every (user, tool) pair ever seen.
+const toolQuotaSweepInterval = time.Minute
 
 type toolQuotaWindow struct {
 	count   int
@@ -402,7 +410,7 @@ type toolQuotaWindow struct {
 }
 
 func NewToolQuotaLimiter() *ToolQuotaLimiter {
-	return &ToolQuotaLimiter{windows: make(map[string]toolQuotaWindow)}
+	return &ToolQuotaLimiter{windows: make(map[string]toolQuotaWindow), now: time.Now}
 }
 
 func (l *ToolQuotaLimiter) Allow(userID, toolName string, limitPerHour int) ToolQuotaState {
@@ -412,10 +420,22 @@ func (l *ToolQuotaLimiter) Allow(userID, toolName string, limitPerHour int) Tool
 	if l == nil {
 		l = NewToolQuotaLimiter()
 	}
-	now := time.Now().UTC()
+	clock := l.now
+	if clock == nil {
+		clock = time.Now
+	}
+	now := clock().UTC()
 	key := userID + "\x00" + toolName
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if now.Sub(l.lastSweep) >= toolQuotaSweepInterval {
+		for k, w := range l.windows {
+			if !now.Before(w.resetAt) {
+				delete(l.windows, k)
+			}
+		}
+		l.lastSweep = now
+	}
 	window := l.windows[key]
 	if window.resetAt.IsZero() || !now.Before(window.resetAt) {
 		window = toolQuotaWindow{resetAt: now.Add(time.Hour)}
