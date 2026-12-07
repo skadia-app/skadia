@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	agenteval "github.com/skadia-app/skadia/services/api/internal/agent/eval"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
@@ -27,6 +29,10 @@ func (h *Handler) GetLLMConfig(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get LLM config", r.URL.Path)
 		return
+	}
+	fallback := h.llmContextWindowFallback()
+	for i := range configs {
+		configs[i].ApprovedOverrideModels = configs[i].ApprovedOverrideModelsWithFallback(fallback)
 	}
 	httputil.WriteJSON(w, http.StatusOK, configs)
 }
@@ -282,12 +288,18 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 	}
 	report := make(map[string]any, len(current.EvalReport)+4)
 	maps.Copy(report, current.EvalReport)
+	// Strip model_evals so UpdateLLMEvalResult preserves any concurrent alternate-model evals under FOR UPDATE.
+	delete(report, "model_evals")
 	report["status"] = model.LLMEvalStatusWaived
 	report["identity"] = identity
 	report["admin_reason"] = reason
 	report["waived_at"] = time.Now().UTC().Format(time.RFC3339)
 
-	if err := h.DB.UpdateLLMEvalResult(r.Context(), role, model.LLMEvalStatusWaived, report); err != nil {
+	if err := h.DB.UpdateLLMEvalWaiver(r.Context(), role, report); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httputil.WriteError(w, http.StatusConflict, "Conflict", "role configuration or eval status changed before waiver could be saved", r.URL.Path)
+			return
+		}
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save eval waiver", r.URL.Path)
 		return
 	}
@@ -314,6 +326,15 @@ func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
 	modelNameOverride := strings.TrimSpace(r.URL.Query().Get("model_name"))
 	if strings.TrimSpace(req.ModelName) != "" {
 		modelNameOverride = strings.TrimSpace(req.ModelName)
+	}
+	if len(modelNameOverride) > 200 {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model_name must be at most 200 characters", r.URL.Path)
+		return
+	}
+	modelNameOverride, err := h.normalizeEvalModelOverride(r.Context(), role, modelNameOverride)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get LLM config", r.URL.Path)
+		return
 	}
 	headersFlushed := flushLongEvalHeaders(w, r)
 	policy := h.llmEndpointPolicy()
@@ -343,6 +364,24 @@ func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
 	} else {
 		httputil.WriteJSON(w, http.StatusOK, report)
 	}
+}
+
+func (h *Handler) normalizeEvalModelOverride(ctx context.Context, role, modelNameOverride string) (string, error) {
+	modelNameOverride = strings.TrimSpace(modelNameOverride)
+	if modelNameOverride == "" {
+		return "", nil
+	}
+	configs, err := h.DB.GetLLMSystemConfig(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, cfg := range configs {
+		if cfg.Role == role && cfg.ModelName != nil && strings.TrimSpace(*cfg.ModelName) == modelNameOverride {
+			// Evaluating the active primary model should run as the primary role eval.
+			return "", nil
+		}
+	}
+	return modelNameOverride, nil
 }
 
 func flushLongEvalHeaders(w http.ResponseWriter, r *http.Request) bool {
@@ -519,6 +558,31 @@ func (h *Handler) TestLLMConnection(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
 
+// DeleteLLMModelEval removes an alternate model eval record from a role.
+//
+// DELETE /api/v1/admin/llm-config/{role}/model-evals?model_name=<name>
+func (h *Handler) DeleteLLMModelEval(w http.ResponseWriter, r *http.Request) {
+	role := chi.URLParam(r, "role")
+	if !model.IsValidLLMRole(role) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid role", r.URL.Path)
+		return
+	}
+	modelName := strings.TrimSpace(r.URL.Query().Get("model_name"))
+	if modelName == "" || len(modelName) > 200 {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model_name query parameter is required (max 200 chars)", r.URL.Path)
+		return
+	}
+	if err := h.DB.DeleteLLMModelEvalResult(r.Context(), role, modelName); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			httputil.WriteError(w, http.StatusNotFound, "Not Found", "LLM role config not found", r.URL.Path)
+			return
+		}
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete model eval", r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
 // PatchLLMUserConfig saves the model override for a user.
 func (h *Handler) PatchLLMUserConfig(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
@@ -533,11 +597,18 @@ func (h *Handler) PatchLLMUserConfig(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
 		return
 	}
-	if !model.IsValidLLMRole(req.Role) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid role", r.URL.Path)
+	if req.Role != model.LLMRoleToolAgent {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "user model override is only supported for tool_agent", r.URL.Path)
 		return
 	}
-	if req.ModelName != nil && strings.TrimSpace(*req.ModelName) != "" {
+	var normalizedModel *string
+	if req.ModelName != nil {
+		trimmed := strings.TrimSpace(*req.ModelName)
+		if trimmed != "" {
+			normalizedModel = &trimmed
+		}
+	}
+	if normalizedModel != nil {
 		configs, err := h.DB.GetLLMSystemConfig(r.Context())
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get LLM config", r.URL.Path)
@@ -550,17 +621,86 @@ func (h *Handler) PatchLLMUserConfig(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		contextWindowFallback := h.llmContextWindowFallback()
-		if system == nil || !system.Enabled || !system.AllowsModelOverrideWithFallback(*req.ModelName, contextWindowFallback) {
+		if system == nil || !system.Enabled {
+			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model override is not released for this role", r.URL.Path)
+			return
+		}
+		if system.ModelName != nil && strings.TrimSpace(*system.ModelName) == *normalizedModel {
+			// Selecting the active system default clears the override instead of pinning it.
+			normalizedModel = nil
+		} else if !system.AllowsModelOverrideWithFallback(*normalizedModel, h.llmContextWindowFallback()) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model override is not released for this role", r.URL.Path)
 			return
 		}
 	}
-	if err := h.DB.UpsertLLMUserConfig(r.Context(), userID, req.Role, req.ModelName); err != nil {
+	if err := h.DB.UpsertLLMUserConfig(r.Context(), userID, req.Role, normalizedModel); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save user LLM config", r.URL.Path)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+// GetLLMUserOptions returns approved user-selectable model options for tool_agent
+// without exposing system credentials, endpoints, or eval report internals.
+//
+// GET /api/v1/user/llm-config/options
+func (h *Handler) GetLLMUserOptions(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	systemConfigs, err := h.DB.GetLLMSystemConfig(r.Context())
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get LLM config", r.URL.Path)
+		return
+	}
+	var sys *model.LLMSystemConfig
+	for i := range systemConfigs {
+		if systemConfigs[i].Role == model.LLMRoleToolAgent {
+			sys = &systemConfigs[i]
+			break
+		}
+	}
+	if sys == nil || !sys.Enabled || sys.ModelName == nil || strings.TrimSpace(*sys.ModelName) == "" {
+		httputil.WriteJSON(w, http.StatusOK, []model.UserLLMRoleOption{})
+		return
+	}
+
+	userConfigs, err := h.DB.GetLLMUserConfig(r.Context(), userID)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get user LLM config", r.URL.Path)
+		return
+	}
+
+	defaultModel := strings.TrimSpace(*sys.ModelName)
+	fallback := h.llmContextWindowFallback()
+	approved := sys.ApprovedOverrideModelsWithFallback(fallback)
+	if approved == nil {
+		approved = []string{}
+	}
+
+	var selectedModel *string
+	selectedValid := true
+	for _, uc := range userConfigs {
+		if uc.Role != model.LLMRoleToolAgent || uc.ModelName == nil {
+			continue
+		}
+		trimmed := strings.TrimSpace(*uc.ModelName)
+		if trimmed == "" || trimmed == defaultModel {
+			break
+		}
+		selectedModel = &trimmed
+		selectedValid = sys.AllowsModelOverrideWithFallback(trimmed, fallback)
+		break
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, []model.UserLLMRoleOption{{
+		Role:               model.LLMRoleToolAgent,
+		DefaultModel:       defaultModel,
+		SelectedModel:      selectedModel,
+		SelectedModelValid: selectedValid,
+		ApprovedModels:     approved,
+	}})
 }
 
 // GetLLMUserConfig returns user overrides.

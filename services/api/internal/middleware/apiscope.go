@@ -529,6 +529,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/admin/llm-config/{role}", adminScope(ScopeAdminFull))
 	add(http.MethodPatch, "/api/v1/admin/llm-config/{role}/eval-waiver", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/llm-config/{role}/eval", adminScope(ScopeAdminFull))
+	add(http.MethodDelete, "/api/v1/admin/llm-config/{role}/model-evals", adminScope(ScopeAdminFull))
 	add(http.MethodGet, "/api/v1/admin/llm-config/models", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/llm-config/models", adminScope(ScopeAdminFull))
 	add(http.MethodPost, "/api/v1/admin/llm-config/test", adminScope(ScopeAdminFull))
