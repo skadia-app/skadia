@@ -257,6 +257,10 @@ type preparedTotals struct {
 	Checked bool
 	// Result is the check result the plan rests on (nil with SkipCheck).
 	Result *valuecheck.Result
+	// Settings and Policy are the user's settings and the recording
+	// device's rules the plan used.
+	Settings totalsSettings
+	Policy   map[valuecheck.Metric]valuecheck.DevicePolicy
 }
 
 // prepareMode says how prepareActivityTotalsTx reads.
@@ -345,6 +349,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 		}
 	}
 	p.State, p.Plan, p.Checked, p.Result = st, plan, res != nil, res
+	p.Settings, p.Policy = settings, policy
 	return p, nil
 }
 
