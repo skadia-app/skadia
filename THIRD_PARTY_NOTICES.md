@@ -81,7 +81,7 @@ Important limitations:
 
 Runtime and build images are listed in `container-images.tsv`. The stack uses
 images for PostgreSQL/TimescaleDB, Garage, NATS, BRouter, Martin, Ollama,
-LiteLLM, Traefik, Node.js, nginx, Python, Go, and Debian.
+Traefik, Node.js, nginx, Python, Go, and Debian.
 
 Image licenses and notices are governed by the image publishers and the packages
 inside each image. When publishing built images, retain image-layer notices and
