@@ -84,6 +84,14 @@ func rvtTrack() ([]rvtPoint, float64) {
 // rvtFIT encodes the hike with the given session distance.
 func rvtFIT(t *testing.T, sessionDistM float64) []byte {
 	t.Helper()
+	return rvtFITScaled(t, sessionDistM, 1)
+}
+
+// rvtFITScaled encodes the hike with the given session distance and the
+// per-record cumulative distance multiplied by recordScale (a device that
+// under-counts its distance channel).
+func rvtFITScaled(t *testing.T, sessionDistM, recordScale float64) []byte {
+	t.Helper()
 	pts, _ := rvtTrack()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
@@ -96,7 +104,7 @@ func rvtFIT(t *testing.T, sessionDistM float64) []byte {
 		rec.SetPositionLatDegrees(p.lat)
 		rec.SetPositionLongDegrees(p.lng)
 		rec.SetEnhancedAltitudeScaled(p.alt)
-		rec.SetDistanceScaled(p.dist)
+		rec.SetDistanceScaled(p.dist * recordScale)
 		rec.SetEnhancedSpeedScaled(p.speed)
 		rec.GpsAccuracy = 4
 		msgs = append(msgs, rec.ToMesg(nil))

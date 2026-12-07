@@ -158,7 +158,7 @@ func collectStreamWriteSites(t *testing.T, root string) map[string]streamWriteSi
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == "testdata" || d.Name() == "node_modules" {
+			if d.Name() == "testdata" || d.Name() == "node_modules" || isTestOnlyDir(root, path) {
 				return filepath.SkipDir
 			}
 			return nil
