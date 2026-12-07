@@ -315,6 +315,60 @@ local_private_diff='diff --git a/services/api/internal/example.go b/services/api
 @@ -1,1 +1,2 @@
 +const label = "PrivatePlaceForContentGuardTest"'
 
+local_only_script_comment_diff='diff --git a/scripts/example.sh b/scripts/example.sh
+--- a/scripts/example.sh
++++ b/scripts/example.sh
+@@ -1,1 +1,2 @@
++#   .private/example in the local checkout'
+
+local_only_go_string_diff='diff --git a/services/api/internal/example/example.go b/services/api/internal/example/example.go
+--- a/services/api/internal/example/example.go
++++ b/services/api/internal/example/example.go
+@@ -1,1 +1,2 @@
++	root := filepath.Join(base, ".private", "example")'
+
+local_only_test_file_diff='diff --git a/services/api/internal/example/example_test.go b/services/api/internal/example/example_test.go
+--- a/services/api/internal/example/example_test.go
++++ b/services/api/internal/example/example_test.go
+@@ -1,1 +1,2 @@
++	// corpus lives under .private/example'
+
+local_only_variants_diff='diff --git a/scripts/example.sh b/scripts/example.sh
+--- a/scripts/example.sh
++++ b/scripts/example.sh
+@@ -1,1 +1,2 @@
++root=C:\\work\\.PRIVATE\\example'
+
+local_only_bare_dir_diff='diff --git a/scripts/example.sh b/scripts/example.sh
+--- a/scripts/example.sh
++++ b/scripts/example.sh
+@@ -1,1 +1,2 @@
++cd "$repo/.private"'
+
+local_only_prettierignore_diff='diff --git a/.prettierignore b/.prettierignore
+--- a/.prettierignore
++++ b/.prettierignore
+@@ -1,1 +1,2 @@
++.private'
+
+local_only_nested_dir_diff='diff --git a/scripts/example.sh b/scripts/example.sh
+--- a/scripts/example.sh
++++ b/scripts/example.sh
+@@ -1,1 +1,2 @@
++mkdir -p "$base/sub/.private-notes"'
+
+local_only_gitignore_diff='diff --git a/.gitignore b/.gitignore
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,1 +1,2 @@
++.private/'
+
+local_only_unrelated_word_diff='diff --git a/services/api/internal/example/example.go b/services/api/internal/example/example.go
+--- a/services/api/internal/example/example.go
++++ b/services/api/internal/example/example.go
+@@ -1,1 +1,2 @@
++	key := cfg.privateKey + cfg.private_salt + opts?.private + f().private'
+
 assert_blocks_with "$public_changelog_diff" "coordinate in public/private text"
 assert_blocks_with "$public_degree_coordinate_diff" "coordinate in public/private text"
 assert_blocks_with "$public_latlon_coordinate_diff" "coordinate in public/private text"
@@ -329,6 +383,15 @@ assert_blocks_with "$source_filename_diff" "sensitive filename in public/private
 assert_blocks_with "$public_workflow_diff" "internal workflow wording in public text"
 assert_blocks_with "$public_docs_workflow_diff" "internal workflow wording in public text"
 assert_blocks_with "$public_internal_path_diff" "internal path in public text"
+assert_blocks_with "$local_only_script_comment_diff" "ignored local path in tracked file"
+assert_blocks_with "$local_only_go_string_diff" "ignored local path in tracked file"
+assert_blocks_with "$local_only_test_file_diff" "ignored local path in tracked file"
+assert_blocks_with "$local_only_variants_diff" "ignored local path in tracked file"
+assert_blocks_with "$local_only_bare_dir_diff" "ignored local path in tracked file"
+assert_passes "$local_only_prettierignore_diff"
+assert_passes "$local_only_gitignore_diff"
+assert_passes "$local_only_nested_dir_diff"
+assert_passes "$local_only_unrelated_word_diff"
 assert_blocks_with "$public_backtick_internal_path_diff" "internal path in public text"
 assert_blocks_with "$public_agent_diff" "agent/model name in public text"
 assert_passes "$public_doc_provenance_metadata_diff"
