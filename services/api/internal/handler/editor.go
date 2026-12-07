@@ -174,7 +174,9 @@ func (h *Handler) PutActivityEdits(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, &sidecar)
 }
 
-// DeleteActivityEdits removes the edit sidecar and clears the has_edits flag.
+// DeleteActivityEdits discards an activity's edits: it removes the edit
+// sidecar and the recorded trims and clears the has_edits flag, then rebuilds
+// the metrics of an activity whose trims were removed. Splits stay.
 //
 // DELETE /api/v1/activities/{id}/edits
 func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
@@ -197,26 +199,62 @@ func (h *Handler) DeleteActivityEdits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve sidecar_file_id for ShadowFS deletion (best-effort).
+	ctx := r.Context()
 	var sidecarFileID string
-	_ = h.DB.Pool.QueryRow(r.Context(),
+	_ = h.DB.Pool.QueryRow(ctx,
 		`SELECT COALESCE(sidecar_file_id::text, '') FROM activities WHERE id = $1 AND user_id = $2`,
 		activityID, userID,
 	).Scan(&sidecarFileID)
 
+	// Discarding edits returns the activity to its original recording, except
+	// for splits: a split created a second activity, so its rows stay and a
+	// reprocess keeps cutting the recording at the split. The trim rows go
+	// with the has_edits flag in one transaction.
+	var trimsRemoved int64
+	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
+			activityID, userID, editor.AuditEditTrim,
+		)
+		if err != nil {
+			return fmt.Errorf("delete trim records: %w", err)
+		}
+		trimsRemoved = tag.RowsAffected()
+		if _, err := tx.Exec(ctx,
+			`UPDATE activities SET has_edits = false, edits_applied_at = NULL, sidecar_file_id = NULL WHERE id = $1 AND user_id = $2`,
+			activityID, userID,
+		); err != nil {
+			return fmt.Errorf("clear edit flags: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Error("editor: discard edits failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to discard edits", r.URL.Path)
+		return
+	}
+
 	// Delete sidecar from ShadowFS.
 	if sidecarFileID != "" {
-		if delErr := h.ShadowFS.Delete(r.Context(), userID, sidecarFileID); delErr != nil {
+		if delErr := h.ShadowFS.Delete(ctx, userID, sidecarFileID); delErr != nil {
 			slog.Warn("editor: ShadowFS.Delete sidecar failed", "id", activityID, "file_id", sidecarFileID, "error", delErr)
 		}
 	}
 
-	// Clear has_edits flag and sidecar_file_id.
-	_, err = h.DB.Pool.Exec(r.Context(),
-		`UPDATE activities SET has_edits = false, edits_applied_at = NULL, sidecar_file_id = NULL WHERE id = $1 AND user_id = $2`,
-		activityID, userID,
-	)
-	if err != nil {
-		slog.Warn("editor: failed to clear has_edits flag", "id", activityID, "error", err)
+	// The activity row still holds the trimmed values: rebuild them from the
+	// original file now, so the response already reflects the discard. This
+	// runs synchronously like the editor's apply step (a metrics reprocess of
+	// one activity re-parses one file); a client disconnect must not cut it
+	// off halfway. The discard itself is committed, so a failed rebuild is
+	// only logged: without an original file the row keeps its values, and a
+	// later reprocess rebuilds it.
+	if trimsRemoved > 0 {
+		if err := h.reprocessActivity(context.WithoutCancel(ctx), activityID, userID,
+			map[string]bool{"metrics": true}, 0, false, nil); err != nil {
+			slog.Warn("editor: rebuild after discarding trims failed", "id", activityID, "error", err)
+		} else {
+			h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
+		}
 	}
 
 	w.WriteHeader(http.StatusNoContent)
