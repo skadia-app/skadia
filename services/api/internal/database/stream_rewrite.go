@@ -85,7 +85,8 @@ func destroyPooledConn(conn *pgxpool.Conn) {
 // CASCADE foreign keys. Every transaction that deletes activities or users
 // (both cascade into activity_streams, users also into
 // health_monitoring_samples) or runs DML on those tables must call it, or
-// ConfigureStreamUpdateTx / configureAccountPurgeTx which include it.
+// ConfigureStreamUpdateTx / configureAccountPurgeTx which include it;
+// TestCompressedTableDMLGuard enforces this.
 //
 // PostgreSQL may move a prepared statement to a generic plan after five
 // executions on one connection. Application statements are prepared per
