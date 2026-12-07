@@ -99,6 +99,8 @@ func TestValueCheckKeyHash(t *testing.T) {
 		same.Start = same.Start.In(loc)
 		same.Paused = []valuecheck.TimeRange{{Start: vcAt(100).In(loc), End: vcAt(160).In(loc)}}
 		same.Siblings[0].StartedAt = same.Siblings[0].StartedAt.In(loc)
+		// An empty list is the same input as none.
+		same.Siblings[0].Paused = []valuecheck.TimeRange{}
 		if got := same.Hash(); got != h0 {
 			t.Fatalf("hash changed for equal input: %s vs %s", got, h0)
 		}
@@ -147,6 +149,13 @@ func TestValueCheckKeyHash(t *testing.T) {
 		{"sibling end", func(k *ValueCheckKey) { k.Siblings[0].EndedAt = vcAt(3500) }},
 		{"sibling device", func(k *ValueCheckKey) { k.Siblings[0].RecordingDeviceID = "" }},
 		{"sibling altitude dem", func(k *ValueCheckKey) { k.Siblings[0].AltitudeIsDEM = true }},
+		{"sibling pause", func(k *ValueCheckKey) {
+			k.Siblings[0].Paused = []valuecheck.TimeRange{{Start: vcAt(100), End: vcAt(160)}}
+		}},
+		{"sibling lift", func(k *ValueCheckKey) {
+			k.Siblings[0].Lifts = []valuecheck.TimeRange{{Start: vcAt(1000), End: vcAt(1300)}}
+		}},
+		{"sibling window edited", func(k *ValueCheckKey) { k.Siblings[0].WindowEdited = true }},
 		{"sibling removed", func(k *ValueCheckKey) { k.Siblings = nil }},
 	}
 	seen := map[string]string{h0: "base"}

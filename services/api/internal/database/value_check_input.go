@@ -48,6 +48,18 @@ type ValueCheckSiblingKey struct {
 	// the elevation model (its elevation_source mirror). It changes the
 	// sibling's motion options and with them its GPS distance.
 	AltitudeIsDEM bool
+	// Paused, Lifts and WindowEdited are the sibling's window context, as
+	// the own key holds it: its summary (GPS quality, lift-split motion
+	// options) depends on them, and lift reviews, lift re-detection, timer
+	// event rewrites and trims change them without touching its stream
+	// revision or window.
+	Paused       []valuecheck.TimeRange
+	Lifts        []valuecheck.TimeRange
+	WindowEdited bool
+
+	// pointCount is the sibling's activity_tracks.point_count (0 without a
+	// track), its stream loader's capacity hint. Not part of the hash.
+	pointCount int
 }
 
 // ValueCheckKey holds every input of the plausibility check except the
@@ -72,6 +84,10 @@ type ValueCheckKey struct {
 	AltitudeIsDEM bool
 	LiftInclusion valuecheck.LiftInclusion
 	Siblings      []ValueCheckSiblingKey
+
+	// pointCount is activity_tracks.point_count (0 without a track), the
+	// stream loader's capacity hint. Not part of the hash.
+	pointCount int
 }
 
 // Canonical JSON form of a ValueCheckKey. Field names are fixed here so a
@@ -84,12 +100,15 @@ type canonRange struct {
 }
 
 type canonSibling struct {
-	ActivityID string `json:"id"`
-	StreamsRev int64  `json:"streams_rev"`
-	StartedAt  string `json:"started_at"`
-	EndedAt    string `json:"ended_at"`
-	DeviceID   string `json:"device_id"`
-	DEM        bool   `json:"altitude_is_dem"`
+	ActivityID string       `json:"id"`
+	StreamsRev int64        `json:"streams_rev"`
+	StartedAt  string       `json:"started_at"`
+	EndedAt    string       `json:"ended_at"`
+	DeviceID   string       `json:"device_id"`
+	DEM        bool         `json:"altitude_is_dem"`
+	Paused     []canonRange `json:"paused"`
+	Lifts      []canonRange `json:"lifts"`
+	Edited     bool         `json:"window_edited"`
 }
 
 type canonKey struct {
@@ -180,6 +199,9 @@ func (k ValueCheckKey) Hash() string {
 			EndedAt:    canonTime(s.EndedAt),
 			DeviceID:   s.RecordingDeviceID,
 			DEM:        s.AltitudeIsDEM,
+			Paused:     canonRanges(s.Paused),
+			Lifts:      canonRanges(s.Lifts),
+			Edited:     s.WindowEdited,
 		}
 	}
 	// Strings, bools, ints and slices of them cannot fail to marshal.
@@ -214,13 +236,15 @@ func ValueCheckKeyTx(ctx context.Context, q Querier, activityID string, file val
 		       a.recording_device_id::text,
 		       `+multisportParentSQL+`,
 		       EXISTS (SELECT 1 FROM activity_sensors s
-		               WHERE s.activity_id = a.id AND s.antplus_device_type = ANY($2))
+		               WHERE s.activity_id = a.id AND s.antplus_device_type = ANY($2)),
+		       COALESCE((SELECT t.point_count FROM activity_tracks t WHERE t.activity_id = a.id), 0)
 		FROM activities a
 		WHERE a.id = $1`, activityID, valueCheckSensorTypes).Scan(
 		&k.StreamsRev, &k.Start, &endedAt, &elapsed,
 		&k.SportType, &k.SubType,
 		&k.Flags.IsManual, &k.Flags.IsVirtual, &k.Flags.IsIndoor,
-		&deviceID, &k.Flags.MultisportParent, &k.Flags.DistanceFromSensor)
+		&deviceID, &k.Flags.MultisportParent, &k.Flags.DistanceFromSensor,
+		&k.pointCount)
 	if err != nil {
 		return k, fmt.Errorf("value check activity %s: %w", activityID, err)
 	}
@@ -261,7 +285,16 @@ func LoadValueCheckInputTx(ctx context.Context, tx pgx.Tx, activityID string, fi
 	if err != nil {
 		return valuecheck.CheckInput{}, k, err
 	}
-	points, err := loadValueCheckStream(ctx, tx, activityID)
+	var points []model.StreamPoint
+	var sibs []valuecheck.Sibling
+	err = withoutParallelGather(ctx, tx, func() error {
+		var err error
+		if points, err = loadValueCheckStream(ctx, tx, activityID, k.pointCount); err != nil {
+			return err
+		}
+		sibs, err = loadValueCheckSiblings(ctx, tx, k.Siblings)
+		return err
+	})
 	if err != nil {
 		return valuecheck.CheckInput{}, k, err
 	}
@@ -272,10 +305,6 @@ func LoadValueCheckInputTx(ctx context.Context, tx pgx.Tx, activityID string, fi
 		Paused:       k.Paused,
 		Lifts:        k.Lifts,
 		WindowEdited: k.WindowEdited,
-	}
-	sibs, err := loadValueCheckSiblings(ctx, tx, k.Siblings)
-	if err != nil {
-		return valuecheck.CheckInput{}, k, err
 	}
 	return valuecheck.CheckInput{
 		Input:         in,
@@ -289,13 +318,47 @@ func LoadValueCheckInputTx(ctx context.Context, tx pgx.Tx, activityID string, fi
 	}, k, nil
 }
 
-func loadValueCheckStream(ctx context.Context, q Querier, activityID string) ([]model.StreamPoint, error) {
-	rows, err := q.Query(ctx, `SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC, distance_m ASC NULLS LAST`, activityID)
+// withoutParallelGather runs fn with max_parallel_workers_per_gather = 0
+// in tx and restores the previous transaction-local value afterwards, also
+// when fn fails, so a caller that goes on with the transaction after the
+// error keeps its planner setting. The unwindowed, sorted stream scan of
+// the check can get a parallel plan whose worker start-up costs far more
+// than the scan of a mid-size stream; the serial plan returns the same rows
+// in the same order.
+func withoutParallelGather(ctx context.Context, tx pgx.Tx, fn func() error) (err error) {
+	var prev string
+	if err := tx.QueryRow(ctx, `
+		SELECT current_setting('max_parallel_workers_per_gather'),
+		       set_config('max_parallel_workers_per_gather', '0', true)`).Scan(&prev, nil); err != nil {
+		return fmt.Errorf("value check: disable parallel gather: %w", err)
+	}
+	defer func() {
+		_, rerr := tx.Exec(ctx, `SELECT set_config('max_parallel_workers_per_gather', $1, true)`, prev)
+		// After a failed fn the transaction may be aborted, which also
+		// fails the restore; fn's error is the one to report then.
+		if err == nil && rerr != nil {
+			err = fmt.Errorf("value check: restore parallel gather: %w", rerr)
+		}
+	}()
+	return fn()
+}
+
+// loadValueCheckStream reads the whole stored stream of one activity in the
+// order the check expects. pointCount (activity_tracks.point_count, 0 when
+// unknown) sizes the slice (streamCapacityHint). The statement is not
+// prepared on the connection, so it is always planned for its activity
+// instead of switching to a generic plan over every chunk.
+func loadValueCheckStream(ctx context.Context, q Querier, activityID string, pointCount int) ([]model.StreamPoint, error) {
+	rows, err := q.Query(ctx, `SELECT time, lat, lng, altitude_m, speed_ms, distance_m, gps_accuracy_m FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC, distance_m ASC NULLS LAST`,
+		pgx.QueryExecModeCacheDescribe, activityID)
 	if err != nil {
 		return nil, fmt.Errorf("value check stream query: %w", err)
 	}
 	defer rows.Close()
 	var out []model.StreamPoint
+	if n := streamCapacityHint(pointCount, -1); n > 0 {
+		out = make([]model.StreamPoint, 0, n)
+	}
 	for rows.Next() {
 		var p model.StreamPoint
 		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.AltitudeM, &p.SpeedMS, &p.DistanceM, &p.GpsAccuracyM); err != nil {
@@ -342,31 +405,38 @@ func valueCheckPauseRanges(events []valueCheckTimerEvent, windowEnd time.Time) [
 	return out
 }
 
-// loadValueCheckWindowContext reads the timer pauses, the non-rejected lift
-// segments and whether a trim or split set the window of one activity.
-func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID string, windowEnd time.Time) (paused, lifts []valuecheck.TimeRange, edited bool, err error) {
+// loadValueCheckPauses reads the timer events of one activity and returns
+// its paused intervals (valueCheckPauseRanges).
+func loadValueCheckPauses(ctx context.Context, q Querier, activityID string, windowEnd time.Time) ([]valuecheck.TimeRange, error) {
 	evRows, err := q.Query(ctx, `
 		SELECT timestamp, event_type
 		FROM activity_events
 		WHERE activity_id = $1 AND event = $2
 		ORDER BY timestamp`, activityID, valueCheckEventTimer)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("value check events query: %w", err)
+		return nil, fmt.Errorf("value check events query: %w", err)
 	}
+	defer evRows.Close()
 	var evs []valueCheckTimerEvent
 	for evRows.Next() {
 		var e valueCheckTimerEvent
 		if err := evRows.Scan(&e.At, &e.EventType); err != nil {
-			evRows.Close()
-			return nil, nil, false, fmt.Errorf("value check events scan: %w", err)
+			return nil, fmt.Errorf("value check events scan: %w", err)
 		}
 		evs = append(evs, e)
 	}
-	evRows.Close()
 	if err := evRows.Err(); err != nil {
-		return nil, nil, false, fmt.Errorf("value check events rows: %w", err)
+		return nil, fmt.Errorf("value check events rows: %w", err)
 	}
-	paused = valueCheckPauseRanges(evs, windowEnd)
+	return valueCheckPauseRanges(evs, windowEnd), nil
+}
+
+// loadValueCheckWindowContext reads the timer pauses, the non-rejected lift
+// segments and whether a trim or split set the window of one activity.
+func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID string, windowEnd time.Time) (paused, lifts []valuecheck.TimeRange, edited bool, err error) {
+	if paused, err = loadValueCheckPauses(ctx, q, activityID, windowEnd); err != nil {
+		return nil, nil, false, err
+	}
 
 	// A trim or split sets the window and keeps the stored rows.
 	if err := q.QueryRow(ctx, `
@@ -399,17 +469,46 @@ func loadValueCheckWindowContext(ctx context.Context, q Querier, activityID stri
 }
 
 // loadValueCheckSiblingKeys returns the non-fused members of the activity's
-// recording group, at most valueCheckMaxSiblings, in id order.
+// recording group, at most valueCheckMaxSiblings, in id order, each with its
+// window context (timer pauses, non-rejected lifts, trim/split flag). It is
+// one statement however many siblings there are: the key is loaded on every
+// cached read, and the stream loads of a cache miss reuse the context.
+//
+// The timer events are aggregated into two arrays sorted by the same total
+// order (timestamp, then row id), so the arrays stay aligned element by
+// element and events sharing a timestamp come out in the same order on
+// every load. Lift starts are unique per activity. The member list is cut to
+// the cap before the per-sibling reads run.
 func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string) ([]ValueCheckSiblingKey, error) {
 	rows, err := q.Query(ctx, `
 		SELECT a.id::text, a.streams_rev, a.started_at, a.ended_at, a.recording_device_id::text,
-		       COALESCE(a.elevation_source = 'dem', false)
-		FROM recording_group_members m1
-		JOIN recording_group_members m2 ON m2.group_id = m1.group_id AND m2.activity_id <> m1.activity_id
-		JOIN activities a ON a.id = m2.activity_id
-		WHERE m1.activity_id = $1 AND NOT m2.is_fused
-		ORDER BY m2.activity_id
-		LIMIT $2`, activityID, valueCheckMaxSiblings)
+		       COALESCE(a.elevation_source = 'dem', false),
+		       COALESCE((SELECT t.point_count FROM activity_tracks t WHERE t.activity_id = a.id), 0),
+		       ev.at, ev.types, lf.starts, lf.ends,
+		       EXISTS (SELECT 1 FROM activity_edits ed
+		               WHERE ed.activity_id = a.id AND ed.edit_type IN ('trim', 'split'))
+		FROM (
+			SELECT m2.activity_id
+			FROM recording_group_members m1
+			JOIN recording_group_members m2 ON m2.group_id = m1.group_id AND m2.activity_id <> m1.activity_id
+			WHERE m1.activity_id = $1 AND NOT m2.is_fused
+			ORDER BY m2.activity_id
+			LIMIT $2
+		) sib
+		JOIN activities a ON a.id = sib.activity_id
+		CROSS JOIN LATERAL (
+			SELECT array_agg(e.timestamp ORDER BY e.timestamp, e.id) AS at,
+			       array_agg(e.event_type ORDER BY e.timestamp, e.id) AS types
+			FROM activity_events e
+			WHERE e.activity_id = a.id AND e.event = $3
+		) ev
+		CROSS JOIN LATERAL (
+			SELECT array_agg(l.started_at ORDER BY l.started_at) AS starts,
+			       array_agg(l.ended_at ORDER BY l.started_at) AS ends
+			FROM activity_lift_candidates l
+			WHERE l.activity_id = a.id AND NOT l.rejected_by_user
+		) lf
+		ORDER BY sib.activity_id`, activityID, valueCheckMaxSiblings, valueCheckEventTimer)
 	if err != nil {
 		return nil, fmt.Errorf("value check siblings query: %w", err)
 	}
@@ -419,14 +518,28 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 		var s ValueCheckSiblingKey
 		var ended *time.Time
 		var dev *string
-		if err := rows.Scan(&s.ActivityID, &s.StreamsRev, &s.StartedAt, &ended, &dev, &s.AltitudeIsDEM); err != nil {
+		var evAt, liftStarts, liftEnds []time.Time
+		var evTypes []int16
+		if err := rows.Scan(&s.ActivityID, &s.StreamsRev, &s.StartedAt, &ended, &dev, &s.AltitudeIsDEM, &s.pointCount,
+			&evAt, &evTypes, &liftStarts, &liftEnds, &s.WindowEdited); err != nil {
 			return nil, fmt.Errorf("value check siblings scan: %w", err)
+		}
+		if len(evAt) != len(evTypes) || len(liftStarts) != len(liftEnds) {
+			return nil, fmt.Errorf("value check sibling %s: misaligned window context arrays", s.ActivityID)
 		}
 		if ended != nil {
 			s.EndedAt = *ended
 		}
 		if dev != nil {
 			s.RecordingDeviceID = *dev
+		}
+		evs := make([]valueCheckTimerEvent, len(evAt))
+		for i := range evAt {
+			evs[i] = valueCheckTimerEvent{At: evAt[i], EventType: evTypes[i]}
+		}
+		s.Paused = valueCheckPauseRanges(evs, s.EndedAt)
+		for i := range liftStarts {
+			s.Lifts = append(s.Lifts, valuecheck.TimeRange{Start: liftStarts[i], End: liftEnds[i]})
 		}
 		out = append(out, s)
 	}
@@ -437,25 +550,21 @@ func loadValueCheckSiblingKeys(ctx context.Context, q Querier, activityID string
 }
 
 // loadValueCheckSiblings summarises each sibling with its own cleaned GPS
-// distance, GPS quality and recording fingerprint. Siblings without stream
-// rows are left out.
+// distance, GPS quality and recording fingerprint, using the window context
+// its key carries. Siblings without stream rows are left out.
 func loadValueCheckSiblings(ctx context.Context, q Querier, keys []ValueCheckSiblingKey) ([]valuecheck.Sibling, error) {
 	var out []valuecheck.Sibling
 	for _, sk := range keys {
-		points, err := loadValueCheckStream(ctx, q, sk.ActivityID)
+		points, err := loadValueCheckStream(ctx, q, sk.ActivityID, sk.pointCount)
 		if err != nil {
 			return nil, err
 		}
 		if len(points) == 0 {
 			continue
 		}
-		paused, lifts, edited, err := loadValueCheckWindowContext(ctx, q, sk.ActivityID, sk.EndedAt)
-		if err != nil {
-			return nil, err
-		}
 		sin := valuecheck.Input{
 			Points: points, Start: sk.StartedAt, End: sk.EndedAt,
-			Paused: paused, Lifts: lifts, WindowEdited: edited,
+			Paused: sk.Paused, Lifts: sk.Lifts, WindowEdited: sk.WindowEdited,
 		}
 		// The elevation_source mirror (written with the elevation decision)
 		// says whether the sibling's stored altitude came from the DEM.
