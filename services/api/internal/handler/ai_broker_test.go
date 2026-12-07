@@ -229,17 +229,70 @@ func TestAIBrokerAppliesTaskSpecificTokenLimits(t *testing.T) {
 }
 
 func TestAIBrokerUsesLongerTimeoutForVisionPageTasks(t *testing.T) {
-	if got := aiBrokerTimeoutForTask("document_page"); got != 5*time.Minute {
-		t.Fatalf("document_page timeout = %s, want 5m", got)
+	if got := aiBrokerTimeoutForTask("document_page"); got != 330*time.Second {
+		t.Fatalf("document_page timeout = %s, want 330s", got)
 	}
-	if got := aiBrokerTimeoutForTask("document_vision"); got != 5*time.Minute {
-		t.Fatalf("document_vision timeout = %s, want 5m", got)
+	if got := aiBrokerTimeoutForTask("document_vision"); got != 330*time.Second {
+		t.Fatalf("document_vision timeout = %s, want 330s", got)
 	}
-	if got := aiBrokerTimeoutForTask("invoice_page"); got != 5*time.Minute {
-		t.Fatalf("invoice_page timeout = %s, want 5m", got)
+	if got := aiBrokerTimeoutForTask("invoice_page"); got != 110*time.Second {
+		t.Fatalf("invoice_page timeout = %s, want 110s", got)
 	}
-	if got := aiBrokerTimeoutForTask("markdown_extract"); got != 120*time.Second {
-		t.Fatalf("markdown_extract timeout = %s, want 120s", got)
+	if got := aiBrokerTimeoutForTask("markdown_extract"); got != 110*time.Second {
+		t.Fatalf("markdown_extract timeout = %s, want 110s", got)
+	}
+}
+
+func TestAIBrokerForwardsVisionPayloadToNativeAnthropicBackend(t *testing.T) {
+	var gotAPIKey string
+	var gotPath string
+	var gotBody map[string]any
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIKey = r.Header.Get("x-api-key")
+		gotPath = r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content":     []map[string]any{{"type": "text", "text": `{"products":[]}`}},
+			"stop_reason": "end_turn",
+		})
+	}))
+	defer provider.Close()
+
+	h := &Handler{
+		Config:             &HandlerConfig{MLCallbackSecret: "secret"},
+		AIBrokerHTTPClient: provider.Client(),
+		LLMResolver: fakeAIBrokerResolver{cfg: agent.LLMConfig{
+			BackendType: model.LLMBackendAnthropic,
+			BaseURL:     provider.URL + "/v1",
+			APIKey:      "sk-ant-broker",
+			Model:       "claude-vision",
+		}},
+	}
+	body := `{"role":"vision","task_type":"invoice_page","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAAA"}},{"type":"text","text":"extract"}]}]}`
+	req := httptest.NewRequest(http.MethodPost, "/internal/ai-broker/chat", strings.NewReader(body))
+	req.Header.Set("X-ML-Service-Token", "secret")
+	rec := httptest.NewRecorder()
+
+	h.HandleAIBrokerChat(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if gotAPIKey != "sk-ant-broker" || gotPath != "/v1/messages" {
+		t.Fatalf("key=%q path=%q, want sk-ant-broker + /v1/messages", gotAPIKey, gotPath)
+	}
+	var resp aiBrokerChatResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Text != `{"products":[]}` {
+		t.Fatalf("Text = %q, want JSON output", resp.Text)
+	}
+	msgs := gotBody["messages"].([]any)
+	blocks := msgs[0].(map[string]any)["content"].([]any)
+	if blocks[0].(map[string]any)["type"] != "image" {
+		t.Fatalf("first block = %#v, want anthropic image block", blocks[0])
 	}
 }
 

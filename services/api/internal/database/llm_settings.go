@@ -126,9 +126,15 @@ func (db *DB) UpdateLLMEvalResult(ctx context.Context, role, status string, repo
 	tag, err := db.Pool.Exec(ctx,
 		`UPDATE llm_system_config
 		 SET eval_status = $2,
-		     eval_report = $3::jsonb,
+		     eval_report = CASE
+		       WHEN ($3::jsonb ? 'model_evals') OR NOT (COALESCE(eval_report, '{}'::jsonb) ? 'model_evals')
+		         THEN $3::jsonb
+		       ELSE jsonb_set($3::jsonb, '{model_evals}', eval_report->'model_evals', true)
+		     END,
 		     updated_at = NOW()
-		 WHERE role = $1`,
+		 WHERE role = $1
+		   AND (($3::jsonb #>> '{identity,backend_type}') IS NULL OR backend_type = ($3::jsonb #>> '{identity,backend_type}'))
+		   AND (($3::jsonb #>> '{identity,model_name}') IS NULL OR model_name = ($3::jsonb #>> '{identity,model_name}'))`,
 		role, status, string(raw))
 	if err != nil {
 		return err
@@ -156,6 +162,7 @@ func (db *DB) UpdateLLMModelEvalResult(ctx context.Context, role string, report 
 		         COALESCE(existing.item->>'role', existing.item #>> '{identity,role}') = ($2::jsonb #>> '{identity,role}')
 		         AND COALESCE(existing.item->>'backend_type', existing.item #>> '{identity,backend_type}') = ($2::jsonb #>> '{identity,backend_type}')
 		         AND COALESCE(existing.item->>'api_base_host', existing.item #>> '{identity,api_base_host}') = ($2::jsonb #>> '{identity,api_base_host}')
+		         AND COALESCE(existing.item->>'api_base_path', existing.item #>> '{identity,api_base_path}', '/v1') = COALESCE($2::jsonb #>> '{identity,api_base_path}', '/v1')
 		         AND COALESCE(existing.item->>'model_name', existing.item #>> '{identity,model_name}') = ($2::jsonb #>> '{identity,model_name}')
 		         AND COALESCE(existing.item->>'context_window', existing.item #>> '{identity,context_window}', '0') = COALESCE($2::jsonb #>> '{identity,context_window}', '0')
 		         AND COALESCE(existing.item->>'suite_id', existing.item #>> '{identity,suite_id}') = ($2::jsonb #>> '{identity,suite_id}')

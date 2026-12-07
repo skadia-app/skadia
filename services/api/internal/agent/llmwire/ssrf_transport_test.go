@@ -20,7 +20,19 @@ func TestIsBlockedLLMIP(t *testing.T) {
 		"100.127.255.254",
 		"0.0.0.0",
 		"::ffff:127.0.0.1",
+		"::ffff:a9fe:a9fe",
+		"::ffff:7f00:1",
+		"::ffff:a00:1",
+		"64:ff9b::a9fe:a9fe",
+		"2002:a9fe:a9fe::1",
+		"2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+		"198.18.0.1",
+		"192.0.0.1",
+		"240.0.0.1",
+		"255.255.255.255",
+		"fec0::1",
 		"224.0.0.1",
+		"not-an-ip",
 	}
 	for _, ip := range blocked {
 		if !isBlockedLLMIP(ip) {

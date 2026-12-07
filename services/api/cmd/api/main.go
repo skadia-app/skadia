@@ -570,6 +570,10 @@ func main() {
 		slog.Error("failed to load config", "error", err)
 		os.Exit(1)
 	}
+	if cfg.LLMAllowedEndpointsErr != nil {
+		slog.Error("invalid LLM_ALLOWED_ENDPOINTS configuration", "error", cfg.LLMAllowedEndpointsErr)
+		os.Exit(1)
+	}
 	auth.ValidateConfig(cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -896,8 +900,9 @@ func main() {
 	confirmMgr := agent.NewConfirmationManager(5 * time.Minute)
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
-		EncryptionKey: cfg.LLMEncryptionKey,
-		ContextWindow: cfg.LLMContextWindow,
+		EncryptionKey:  cfg.LLMEncryptionKey,
+		ContextWindow:  cfg.LLMContextWindow,
+		EndpointPolicy: cfg.LLMEndpointPolicy,
 	})
 	agentSkills, err := agent.LoadSkills("")
 	if err != nil {
@@ -966,13 +971,9 @@ func main() {
 			APIReplicaCount:             cfg.APIReplicaCount,
 			SharedStorage:               cfg.SharedStorage,
 			StorageMode:                 cfg.StorageMode,
-			LiteLLMConfigPath:           cfg.LiteLLMConfigPath,
-			LiteLLMInternalURL:          cfg.LiteLLMInternalURL,
 			LLMEncryptionKey:            cfg.LLMEncryptionKey,
-			LLMBaseURL:                  cfg.LLMBaseURL,
-			LLMAPIKey:                   cfg.LLMAPIKey,
-			LLMModel:                    cfg.LLMModel,
 			LLMContextWindow:            cfg.LLMContextWindow,
+			LLMEndpointPolicy:           cfg.LLMEndpointPolicy,
 			MLServiceURL:                cfg.MLServiceURL,
 			MLCallbackSecret:            mlCallbackSecret,
 			MLLLMBrokerToken:            cfg.MLLLMBrokerToken,

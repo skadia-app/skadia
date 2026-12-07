@@ -50,6 +50,7 @@ type RunnerOptions struct {
 	EncryptionKey         string
 	ModelNameOverride     string
 	ContextWindowFallback int
+	EndpointPolicy        *model.LLMEndpointPolicy
 }
 
 type Runner struct {
@@ -62,21 +63,21 @@ type Runner struct {
 	suiteHash             string
 	modelNameOverride     string
 	contextWindowFallback int
+	endpointPolicy        *model.LLMEndpointPolicy
 }
 
 type Candidate struct {
 	Identity
-	APIBase              string
-	APIKey               string
-	Capabilities         []string
-	PreserveAdminRelease bool
-	AdminReleaseReason   string
+	APIBase      string
+	APIKey       string
+	Capabilities []string
 }
 
 type Identity struct {
 	Role          string `json:"role"`
 	BackendType   string `json:"backend_type"`
 	APIBaseHost   string `json:"api_base_host"`
+	APIBasePath   string `json:"api_base_path,omitempty"`
 	ModelName     string `json:"model_name"`
 	ContextWindow int    `json:"context_window,omitempty"`
 	SuiteID       string `json:"suite_id"`
@@ -117,17 +118,16 @@ type ToolCall struct {
 }
 
 type Report struct {
-	Status              string       `json:"status"`
-	Identity            Identity     `json:"identity"`
-	SuiteID             string       `json:"suite_id"`
-	SuiteHash           string       `json:"suite_hash"`
-	SuiteCaseCount      int          `json:"suite_case_count"`
-	LiteLLMPendingApply bool         `json:"litellm_pending_apply,omitempty"`
-	Completed           bool         `json:"completed"`
-	StartedAt           time.Time    `json:"started_at"`
-	CompletedAt         time.Time    `json:"completed_at"`
-	Cases               []CaseResult `json:"cases"`
-	FailedCases         []string     `json:"failed_cases,omitempty"`
+	Status         string       `json:"status"`
+	Identity       Identity     `json:"identity"`
+	SuiteID        string       `json:"suite_id"`
+	SuiteHash      string       `json:"suite_hash"`
+	SuiteCaseCount int          `json:"suite_case_count"`
+	Completed      bool         `json:"completed"`
+	StartedAt      time.Time    `json:"started_at"`
+	CompletedAt    time.Time    `json:"completed_at"`
+	Cases          []CaseResult `json:"cases"`
+	FailedCases    []string     `json:"failed_cases,omitempty"`
 }
 
 type CaseResult struct {
@@ -151,7 +151,7 @@ func NewRunner(store Store, client Client, opts RunnerOptions) *Runner {
 	if now == nil {
 		now = time.Now
 	}
-	return &Runner{store: store, client: client, cases: cases, now: now, key: opts.EncryptionKey, suiteID: model.LLMEvalSuiteID, suiteHash: suiteHash, modelNameOverride: strings.TrimSpace(opts.ModelNameOverride), contextWindowFallback: opts.ContextWindowFallback}
+	return &Runner{store: store, client: client, cases: cases, now: now, key: opts.EncryptionKey, suiteID: model.LLMEvalSuiteID, suiteHash: suiteHash, modelNameOverride: strings.TrimSpace(opts.ModelNameOverride), contextWindowFallback: opts.ContextWindowFallback, endpointPolicy: opts.EndpointPolicy}
 }
 
 func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
@@ -208,13 +208,6 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 		report.Status = model.LLMEvalStatusPassed
 	}
 
-	persistStatus := report.Status
-	persistReport := any(report)
-	if r.modelNameOverride == "" && report.Status == model.LLMEvalStatusFailed && candidate.PreserveAdminRelease {
-		persistStatus = model.LLMEvalStatusWaived
-		persistReport = adminReleasedQualityReport(report, candidate.AdminReleaseReason)
-	}
-
 	if r.modelNameOverride != "" {
 		store, ok := r.store.(ModelEvalStore)
 		if !ok {
@@ -223,7 +216,7 @@ func (r *Runner) Run(ctx context.Context, role string) (Report, error) {
 		if err := store.UpdateLLMModelEvalResult(ctx, role, report); err != nil {
 			return Report{}, fmt.Errorf("store model eval result: %w", err)
 		}
-	} else if err := r.store.UpdateLLMEvalResult(ctx, role, persistStatus, persistReport); err != nil {
+	} else if err := r.store.UpdateLLMEvalResult(ctx, role, report.Status, report); err != nil {
 		return Report{}, fmt.Errorf("store eval result: %w", err)
 	}
 	return report, nil
@@ -251,7 +244,7 @@ func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, err
 	if err != nil {
 		return Candidate{}, err
 	}
-	apiBase, err := model.NormalizeLLMAPIBase(cfg.BackendType, *cfg.APIBase)
+	apiBase, err := model.NormalizeLLMAPIBaseWithPolicy(cfg.BackendType, *cfg.APIBase, r.endpointPolicy)
 	if err != nil {
 		return Candidate{}, fmt.Errorf("LLM role %q has invalid api_base: %w", role, err)
 	}
@@ -259,10 +252,6 @@ func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, err
 		Identity:     identity,
 		APIBase:      apiBase,
 		Capabilities: append([]string(nil), cfg.CapabilityFlags...),
-	}
-	if cfg.EvalStatus == model.LLMEvalStatusWaived && cfg.EvalGatePassedWithFallback(r.contextWindowFallback) {
-		candidate.PreserveAdminRelease = true
-		candidate.AdminReleaseReason = adminReleaseReason(cfg.EvalReport)
 	}
 	if cfg.HasAPIKey {
 		key, err := r.store.GetLLMAPIKeyEnc(ctx, role)
@@ -279,40 +268,6 @@ func (r *Runner) loadCandidate(ctx context.Context, role string) (Candidate, err
 		candidate.APIKey = dec
 	}
 	return candidate, nil
-}
-
-func adminReleasedQualityReport(report Report, reason string) map[string]any {
-	raw, err := json.Marshal(report)
-	if err != nil {
-		return map[string]any{
-			"status":               model.LLMEvalStatusWaived,
-			"quality_status":       report.Status,
-			"quality_failed_cases": append([]string(nil), report.FailedCases...),
-			"identity":             report.Identity,
-			"admin_reason":         reason,
-		}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		out = map[string]any{}
-	}
-	out["status"] = model.LLMEvalStatusWaived
-	out["quality_status"] = report.Status
-	out["quality_failed_cases"] = append([]string(nil), report.FailedCases...)
-	out["quality_checked_at"] = report.CompletedAt.Format(time.RFC3339Nano)
-	if strings.TrimSpace(reason) != "" {
-		out["admin_reason"] = strings.TrimSpace(reason)
-	}
-	return out
-}
-
-func adminReleaseReason(report map[string]any) string {
-	for _, key := range []string{"admin_reason", "waiver_reason"} {
-		if value, ok := report[key].(string); ok && strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 func (r *Runner) applicableCases(candidate Candidate) []Case {
@@ -372,13 +327,19 @@ func IdentityForConfigWithFallback(cfg model.LLMSystemConfig, contextWindowFallb
 	if err != nil {
 		return Identity{}, fmt.Errorf("parse api_base: %w", err)
 	}
-	if parsed.Host == "" {
+	canonicalHost := model.CanonicalLLMAPIBaseHost(parsed)
+	if canonicalHost == "" {
 		return Identity{}, errors.New("api_base host is required for eval identity")
+	}
+	apiBasePath := strings.TrimRight(parsed.Path, "/")
+	if apiBasePath == "" {
+		apiBasePath = "/v1"
 	}
 	return Identity{
 		Role:          strings.TrimSpace(cfg.Role),
 		BackendType:   strings.TrimSpace(cfg.BackendType),
-		APIBaseHost:   parsed.Host,
+		APIBaseHost:   canonicalHost,
+		APIBasePath:   apiBasePath,
 		ModelName:     strings.TrimSpace(*cfg.ModelName),
 		ContextWindow: cfg.EffectiveContextWindow(contextWindowFallback),
 		SuiteID:       model.LLMEvalSuiteID,

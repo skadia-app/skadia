@@ -33,19 +33,21 @@ func wrapLLMResolveError(sentinel error, format string, args ...any) error {
 }
 
 type LLMConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	BackendType   string
-	ContextWindow int
+	BaseURL        string
+	APIKey         string
+	Model          string
+	BackendType    string
+	ContextWindow  int
+	EndpointPolicy *model.LLMEndpointPolicy
 }
 
 type LLMResolverConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	ContextWindow int
-	EncryptionKey string
+	BaseURL        string
+	APIKey         string
+	Model          string
+	ContextWindow  int
+	EncryptionKey  string
+	EndpointPolicy *model.LLMEndpointPolicy
 }
 
 type LLMConfigStore interface {
@@ -64,11 +66,11 @@ func NewLLMResolver(store LLMConfigStore, cfg LLMResolverConfig) *LLMResolver {
 }
 
 func (c LLMConfig) SupportsStreamingUsage() bool {
-	return c.BackendType == model.LLMBackendOpenAI
+	return c.BackendType == model.LLMBackendOpenAI || c.BackendType == model.LLMBackendAnthropic
 }
 
 func (c LLMConfig) SupportsParallelToolControl() bool {
-	return c.BackendType == model.LLMBackendOpenAI
+	return c.BackendType == model.LLMBackendOpenAI || c.BackendType == model.LLMBackendAnthropic
 }
 
 func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConfig, error) {
@@ -93,13 +95,10 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 	if system == nil || !system.Enabled {
 		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleDisabled, "KI-Rolle %q ist nicht aktiviert. Bitte in den KI-Einstellungen eine Verbindung speichern", role)
 	}
-	if !system.EvalGatePassedWithFallback(r.cfg.ContextWindow) {
-		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleNotApproved, "KI-Rolle %q ist noch nicht freigegeben. Bitte in den KI-Einstellungen die Verbindung speichern oder freigeben", role)
-	}
 	if system.APIBase == nil || strings.TrimSpace(*system.APIBase) == "" || system.ModelName == nil || strings.TrimSpace(*system.ModelName) == "" {
 		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "KI-Rolle %q ist unvollständig. Bitte API-Basis-URL und Modell in den KI-Einstellungen speichern", role)
 	}
-	baseURL, err := model.NormalizeLLMAPIBase(system.BackendType, *system.APIBase)
+	baseURL, err := model.NormalizeLLMAPIBaseWithPolicy(system.BackendType, *system.APIBase, r.cfg.EndpointPolicy)
 	if err != nil {
 		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q has invalid api_base: %v", role, err)
 	}
@@ -109,10 +108,11 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 	}
 
 	resolved := LLMConfig{
-		BaseURL:       baseURL,
-		Model:         strings.TrimSpace(*system.ModelName),
-		BackendType:   system.BackendType,
-		ContextWindow: contextWindow,
+		BaseURL:        baseURL,
+		Model:          strings.TrimSpace(*system.ModelName),
+		BackendType:    system.BackendType,
+		ContextWindow:  contextWindow,
+		EndpointPolicy: r.cfg.EndpointPolicy,
 	}
 	if system.HasAPIKey {
 		enc, err := r.store.GetLLMAPIKeyEnc(ctx, role)

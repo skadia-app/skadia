@@ -57,10 +57,13 @@ func TestChatCompletionsClientUsesResolvedBaseURLAndAPIKeyForStreaming(t *testin
 }
 
 func TestNewLLMClientBlocksLoopbackBaseURL(t *testing.T) {
-	client := NewLLMClient(LLMConfig{
+	client, err := NewLLMClient(LLMConfig{
 		BaseURL: "http://127.0.0.1:9/v1",
 		Model:   "test-model",
 	})
+	if err != nil {
+		t.Fatalf("NewLLMClient: %v", err)
+	}
 
 	stream := client.Stream(context.Background(), llmwire.ChatRequest{
 		Model:    "test-model",
