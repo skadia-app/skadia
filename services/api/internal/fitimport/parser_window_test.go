@@ -699,3 +699,143 @@ func TestParseMultiSessionFIT_SameSportStreamRefinesSummedTimer(t *testing.T) {
 		t.Fatalf("MovingTimeS = %d, want 600", data.MovingTimeS)
 	}
 }
+
+// windowTestDistanceRecords returns records from windowTestStart+from up to and
+// including windowTestStart+to, one every interval, whose cumulative distance
+// starts at startM and grows by speedMS metres per second.
+func windowTestDistanceRecords(from, to, interval time.Duration, startM, speedMS float64) []proto.Message {
+	var records []proto.Message
+	for off := from; off <= to; off += interval {
+		rec := mesgdef.NewRecord(nil)
+		rec.Timestamp = windowTestStart.Add(off)
+		rec.HeartRate = 120
+		rec.Distance = uint32((startM + (off-from).Seconds()*speedMS) * 100)
+		records = append(records, rec.ToMesg(nil))
+	}
+	return records
+}
+
+// windowTestSessionWithDistance returns a cycling session like
+// windowTestSessionMesg with a total distance.
+func windowTestSessionWithDistance(start, end, elapsed, timer time.Duration, distanceM float64) proto.Message {
+	s := mesgdef.NewSession(nil)
+	s.StartTime = windowTestStart.Add(start)
+	s.Timestamp = windowTestStart.Add(end)
+	s.Sport = typedef.SportCycling
+	s.TotalElapsedTime = uint32(elapsed.Milliseconds())
+	s.TotalTimerTime = uint32(timer.Milliseconds())
+	s.TotalDistance = uint32(distanceM * 100)
+	return s.ToMesg(nil)
+}
+
+// A session closed after 30 minutes while the records run on for an hour with
+// a 6-minute pause at 40 minutes. The records after the pause continue the
+// cumulative distance and the session total includes them, so they belong to
+// the recording and the window ends at the last record. When the distance
+// before the pause already reaches the session total, the pause ends the
+// recording as before.
+//
+// Convention: only EndedAt reaches across the pause. ElapsedTimeS follows the
+// recording-time cap like any file with a pause: the recording time without
+// gaps above the recording-gap threshold, at least the device timer. So
+// EndedAt - StartedAt (60 min) is larger than ElapsedTimeS (54 min) here.
+func TestParseFIT_PauseWithContinuingDistanceExtendsWindow(t *testing.T) {
+	const speed = 4.0
+	beforePause := windowTestDistanceRecords(0, 40*time.Minute, 10*time.Second, 0, speed)
+	distAtPause := 40 * 60 * speed
+	afterPause := windowTestDistanceRecords(46*time.Minute, 60*time.Minute, 10*time.Second, distAtPause+2, speed)
+	distAtEnd := distAtPause + 2 + 14*60*speed
+
+	t.Run("total includes the records after the pause", func(t *testing.T) {
+		raw := encodeWindowTestMessages(t, beforePause, afterPause,
+			[]proto.Message{windowTestSessionWithDistance(0, 30*time.Minute, 30*time.Minute, 30*time.Minute, distAtEnd)})
+		_, ended, elapsed, moving := parseWindowTestFIT(t, raw)
+		if want := windowTestStart.Add(60 * time.Minute); !ended.Equal(want) {
+			t.Errorf("EndedAt = %v, want %v", ended, want)
+		}
+		// 60 min of records minus the 6-minute pause (capped, see above).
+		if elapsed != 3240 {
+			t.Errorf("ElapsedTimeS = %d, want 3240", elapsed)
+		}
+		if moving > elapsed {
+			t.Errorf("MovingTimeS %d exceeds ElapsedTimeS %d", moving, elapsed)
+		}
+	})
+	t.Run("total reached before the pause", func(t *testing.T) {
+		raw := encodeWindowTestMessages(t, beforePause, afterPause,
+			[]proto.Message{windowTestSessionWithDistance(0, 30*time.Minute, 30*time.Minute, 30*time.Minute, distAtPause)})
+		_, ended, elapsed, _ := parseWindowTestFIT(t, raw)
+		if want := windowTestStart.Add(40 * time.Minute); !ended.Equal(want) {
+			t.Errorf("EndedAt = %v, want %v", ended, want)
+		}
+		if elapsed != 2400 {
+			t.Errorf("ElapsedTimeS = %d, want 2400", elapsed)
+		}
+	})
+	t.Run("timer stop bounds the window", func(t *testing.T) {
+		raw := encodeWindowTestMessages(t,
+			[]proto.Message{windowTestTimerEvent(0, typedef.EventTypeStart)},
+			beforePause, afterPause,
+			[]proto.Message{
+				windowTestTimerEvent(50*time.Minute, typedef.EventTypeStopAll),
+				windowTestSessionWithDistance(0, 30*time.Minute, 30*time.Minute, 30*time.Minute, distAtEnd),
+			})
+		_, ended, elapsed, _ := parseWindowTestFIT(t, raw)
+		if want := windowTestStart.Add(50 * time.Minute); !ended.Equal(want) {
+			t.Errorf("EndedAt = %v, want %v", ended, want)
+		}
+		// The span to the timer stop (50 min) is below the recording time
+		// (54 min), so the cap does not lower it.
+		if elapsed != 3000 {
+			t.Errorf("ElapsedTimeS = %d, want 3000", elapsed)
+		}
+	})
+	t.Run("far-future record after the recording", func(t *testing.T) {
+		farFuture := windowTestDistanceRecords(72*time.Hour, 72*time.Hour, time.Second, distAtEnd, 0)
+		raw := encodeWindowTestMessages(t, beforePause, afterPause, farFuture,
+			[]proto.Message{windowTestSessionWithDistance(0, 30*time.Minute, 30*time.Minute, 30*time.Minute, distAtEnd)})
+		_, ended, _, _ := parseWindowTestFIT(t, raw)
+		if want := windowTestStart.Add(60 * time.Minute); !ended.Equal(want) {
+			t.Errorf("EndedAt = %v, want %v", ended, want)
+		}
+	})
+}
+
+// A distance counter reset after the pause does not end the recording in the
+// FIT import: FixDistanceResets adds the distance reached before the reset as
+// an offset while the streams are extracted, so the records after the pause
+// continue the cumulative distance and the window spans them while the
+// session total is not reached.
+func TestParseFIT_CounterResetAfterPauseIsBridged(t *testing.T) {
+	const speed = 4.0
+	beforePause := windowTestDistanceRecords(0, 40*time.Minute, 10*time.Second, 0, speed)
+	distAtPause := 40 * 60 * speed
+	afterReset := windowTestDistanceRecords(46*time.Minute, 60*time.Minute, 10*time.Second, 2, speed)
+	distAtEnd := distAtPause + 2 + 14*60*speed
+
+	raw := encodeWindowTestMessages(t, beforePause, afterReset,
+		[]proto.Message{windowTestSessionWithDistance(0, 30*time.Minute, 30*time.Minute, 30*time.Minute, distAtEnd)})
+	_, ended, _, _ := parseWindowTestFIT(t, raw)
+	if want := windowTestStart.Add(60 * time.Minute); !ended.Equal(want) {
+		t.Errorf("EndedAt = %v, want %v", ended, want)
+	}
+}
+
+// The merged multi-session path extends its window over a pause after the
+// last session end in the same way, bounded by the summed session distance.
+func TestParseMultiSessionFIT_SameSportPauseWithContinuingDistance(t *testing.T) {
+	const speed = 4.0
+	beforePause := windowTestDistanceRecords(0, 40*time.Minute, 10*time.Second, 0, speed)
+	distAtPause := 40 * 60 * speed
+	afterPause := windowTestDistanceRecords(46*time.Minute, 60*time.Minute, 10*time.Second, distAtPause+2, speed)
+	distAtEnd := distAtPause + 2 + 14*60*speed
+
+	raw := encodeWindowTestMessages(t, beforePause, afterPause, []proto.Message{
+		windowTestSessionWithDistance(0, 20*time.Minute, 20*time.Minute, 20*time.Minute, distAtEnd/2),
+		windowTestSessionWithDistance(20*time.Minute, 30*time.Minute, 10*time.Minute, 10*time.Minute, distAtEnd/2),
+	})
+	ad := parseMergedWindowTestFIT(t, raw)
+	if want := windowTestStart.Add(60 * time.Minute); !ad.EndedAt.Equal(want) {
+		t.Errorf("EndedAt = %v, want %v", ad.EndedAt, want)
+	}
+}

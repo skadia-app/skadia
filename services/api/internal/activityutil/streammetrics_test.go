@@ -424,7 +424,80 @@ func TestContiguousRecordingEnd(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit); !got.Equal(tc.want) {
+			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, 0); !got.Equal(tc.want) {
+				t.Errorf("ContiguousRecordingEnd = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A gap above the recording-gap threshold is a pause, not the end, when the
+// cumulative distance resumes where it stopped and the total distance is not
+// yet reached. Otherwise the gap ends the walk as before. The "helper:" cases
+// pin the distance checks on raw points; the FIT import passes streams after
+// FixDistanceResets and FillMissingDistanceAndSpeed, where resets and missing
+// distances do not reach the helper (see the parser tests).
+func TestContiguousRecordingEnd_PauseWithContinuingDistance(t *testing.T) {
+	base := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
+	type pt struct {
+		sec  int
+		dist float64 // < 0 = no distance
+	}
+	points := func(ps ...pt) []model.StreamPoint {
+		out := make([]model.StreamPoint, 0, len(ps))
+		for _, p := range ps {
+			sp := model.StreamPoint{Time: at(p.sec)}
+			if p.dist >= 0 {
+				d := p.dist
+				sp.DistanceM = &d
+			}
+			out = append(out, sp)
+		}
+		return out
+	}
+	const noDist = -1.0
+	// Records up to 600 s at 4000 m, a 20-minute pause, then 600 s more.
+	pause := points(pt{0, 0}, pt{300, 2000}, pt{600, 4000}, pt{1800, 4006}, pt{2100, 6000}, pt{2400, 8000})
+
+	tests := []struct {
+		name   string
+		points []model.StreamPoint
+		from   time.Time
+		limit  time.Time
+		total  float64
+		want   time.Time
+	}{
+		{"pause below the total extends", pause, at(600), time.Time{}, 8000, at(2400)},
+		{"pause right after from extends", pause, at(700), time.Time{}, 8000, at(2400)},
+		{"unknown total keeps the gap rule", pause, at(600), time.Time{}, 0, at(600)},
+		{"total reached before the gap", pause, at(600), time.Time{}, 4000, at(600)},
+		{"within the total tolerance", pause, at(600), time.Time{}, 4040, at(600)},
+		{"just outside the total tolerance", pause, at(600), time.Time{}, 4060, at(2400)},
+		{"limit bounds the walk after a pause", pause, at(600), at(2000), 8000, at(1800)},
+		{"limit inside the pause", pause, at(600), at(1500), 8000, at(600)},
+		{"helper: distance decrease after the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, 0}, pt{2100, 2000}), at(600), time.Time{}, 8000, at(600)},
+		{"distance jump across the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4101}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(600)},
+		{"advance within the allowance", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4100}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(2100)},
+		{"helper: no distance after the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, noDist}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(600)},
+		// The distance after the gap lies within the advance bound of 0, so
+		// only the missing distance before the gap stops the walk.
+		{"helper: no distance before the gap", points(pt{0, noDist}, pt{600, noDist}, pt{1800, 50}, pt{2100, 2000}), at(600), time.Time{}, 8000, at(600)},
+		{"pause longer than the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 3*3600 + 1, 4000}), at(600), time.Time{}, 8000, at(600)},
+		{"pause at the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 3*3600, 4000}), at(600), time.Time{}, 8000, at(600 + 3*3600)},
+		{"far-future point beyond the pause bound", points(pt{0, 0}, pt{600, 7980}, pt{259200, 7980}), at(600), time.Time{}, 8000, at(600)},
+		// Within the pause bound only the reached total stops the walk.
+		{"point within the pause bound after the total", points(pt{0, 0}, pt{600, 7980}, pt{4200, 7980}), at(600), time.Time{}, 8000, at(600)},
+		// Total 10 km: the 1 % tolerance (100 m) exceeds the 50 m minimum.
+		{"percent tolerance reached", points(pt{0, 0}, pt{600, 9905}, pt{1800, 9905}, pt{2100, 9990}), at(600), time.Time{}, 10000, at(600)},
+		{"percent tolerance not reached", points(pt{0, 0}, pt{600, 9895}, pt{1800, 9895}, pt{2100, 9990}), at(600), time.Time{}, 10000, at(2100)},
+		{"distance reached is the highest before from", points(pt{0, 0}, pt{300, 4000}, pt{600, 3000}, pt{1800, 3500}), at(600), time.Time{}, 8000, at(600)},
+		{"several pauses", points(pt{0, 0}, pt{600, 2000}, pt{1500, 2000}, pt{1800, 4000}, pt{3600, 4010}, pt{3900, 6000}), at(600), time.Time{}, 8000, at(3900)},
+		{"second gap after the total is reached", points(pt{0, 0}, pt{600, 2000}, pt{1500, 2000}, pt{1800, 7990}, pt{3600, 7990}), at(600), time.Time{}, 8000, at(1800)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ContiguousRecordingEnd(tc.points, tc.from, tc.limit, tc.total); !got.Equal(tc.want) {
 				t.Errorf("ContiguousRecordingEnd = %v, want %v", got, tc.want)
 			}
 		})
