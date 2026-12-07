@@ -244,6 +244,70 @@ func main() {
 		os.Exit(0)
 	}
 
+	// ── ensure-osm-indexes subcommand ──────────────────────────────────────────
+	// Usage: api ensure-osm-indexes
+	// Builds the required indexes of the OSM tables that are missing and
+	// rebuilds invalid ones (CREATE INDEX CONCURRENTLY), the same run the API
+	// starts in the background. Idempotent. It never migrates: the schema
+	// must already be current.
+	// Exit codes: 0 done (missing tables or columns do not count as errors),
+	// 75 (EX_TEMPFAIL) try again later (database unreachable, schema not yet
+	// migrated to this binary's version, maintenance lock held, region import
+	// running, connection lost), 1 failure (an index could not be built, a
+	// name is taken, duplicates block a unique index, or invalid
+	// configuration).
+	if len(os.Args) > 1 && os.Args[1] == "ensure-osm-indexes" {
+		const exTempFail = 75
+		fs := flag.NewFlagSet("ensure-osm-indexes", flag.ExitOnError)
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: api ensure-osm-indexes")
+			fmt.Fprintln(fs.Output(), "Builds missing required OSM indexes. Exit codes: 0 done, 75 try again later (database unreachable, schema not current, lock held, import running), 1 failure.")
+			fs.PrintDefaults()
+		}
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: flag parse error: %v\n", err)
+			os.Exit(1)
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: config load failed: %v\n", err)
+			os.Exit(1)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		db, err := database.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			stop()
+			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: database connect failed: %v\n", err)
+			os.Exit(exTempFail)
+		}
+		code := func() int {
+			defer stop()
+			defer db.Close()
+			if err := migrate.RequireCurrentSchema(ctx, db.Pool); err != nil {
+				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: %v\n", err)
+				return exTempFail
+			}
+			res, err := osm.EnsureRequiredIndexes(ctx, db.Pool)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: stopped: %v\n", err)
+				return exTempFail
+			}
+			if res.Skipped != "" {
+				fmt.Fprintf(os.Stderr, "ensure-osm-indexes: skipped (%s), try again later\n", res.Skipped)
+				return exTempFail
+			}
+			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: present=%d created=%d rebuilt=%d table_missing=%d column_missing=%d name_conflict=%d unique_violation=%d failed=%d\n",
+				res.Actions[osm.IndexPresent], res.Actions[osm.IndexCreated], res.Actions[osm.IndexRebuilt],
+				res.Actions[osm.IndexTableMissing], res.Actions[osm.IndexColumnMissing], res.Actions[osm.IndexNameConflict],
+				res.Actions[osm.IndexUniqueViolation], res.Actions[osm.IndexFailed])
+			if res.Failed() {
+				return 1
+			}
+			return 0
+		}()
+		os.Exit(code)
+	}
+
 	// ── repair-activity-formats subcommand ─────────────────────────────────────
 	// Usage: api repair-activity-formats [-dry-run] [-user=<uuid>]
 	// Sets original_file_format of activities with a stored original to the
@@ -1168,6 +1232,25 @@ func main() {
 		}
 	})
 
+	// Required OSM indexes: tables replaced by a create-mode import or the
+	// corruption repair lose their indexes. Check them in the background
+	// after a random delay (replicas started together do not race; the run
+	// takes a cluster-wide advisory lock and skips during region imports),
+	// then daily.
+	// SKADIA_OSM_INDEX_MAINTENANCE=off turns it off.
+	if cfg.OSMIndexMaintenance {
+		shutdown.Go("osm-required-indexes", func(ctx context.Context) {
+			osm.RunRequiredIndexMaintenance(ctx, db.Pool, osm.MaintenanceOptions{
+				StartDelay: rand.N(osmRequiredIndexesStartJitter),
+				SchemaCurrent: func(ctx context.Context) error {
+					return migrate.RequireCurrentSchema(ctx, db.Pool)
+				},
+			})
+		})
+	} else {
+		slog.Info("osm required index maintenance disabled")
+	}
+
 	// Finished background jobs retention: first run after a random delay so
 	// replicas started together do not all run it at once, then daily. Each
 	// run takes a cluster-wide advisory lock; a replica that finds it held
@@ -1560,6 +1643,10 @@ func parseDuration(s string, defaultVal time.Duration) time.Duration {
 	}
 	return d
 }
+
+// osmRequiredIndexesStartJitter bounds the random delay before the first
+// required OSM index check after startup.
+const osmRequiredIndexesStartJitter = 2 * time.Minute
 
 // backgroundJobRetentionStartJitter bounds the random delay before the first
 // finished-job cleanup after startup.

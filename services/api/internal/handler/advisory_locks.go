@@ -33,6 +33,7 @@ package handler
 //	database/gdpr.go                            | derived: hashtextextended('gdpr_purge:'+userID, 0)       | per-user GDPR purge serialization (PostgreSQL builtin hash)
 //	osm/pipeline.go                             | derived: int64(fnv32a(regionID))           | per-OSM-region import serialization
 //	osm/country_boundary_index.go               | CountryBoundaryIndexLockKey (fixed constant, see database.LockCountryBoundaryIndex) | country boundary index build
+//	osm/required_indexes.go                     | OSMRequiredIndexesLockKey (fixed constant, see database.LockOSMRequiredIndexes) | required OSM index maintenance
 //	pmc/service.go                              | derived: pmcLockBase ^ int64(fnv32a(userID)); pmcLockBase = 0x504D4343 | per-user PMC recalculation
 //
 // Note: dbutil.AdvisoryLockKey uses FNV-64a. shadowfs.advisoryLockKey also uses FNV-64a (same algorithm).
