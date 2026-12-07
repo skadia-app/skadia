@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
 	"github.com/skadia-app/skadia/services/api/internal/importmetrics"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
@@ -122,6 +123,12 @@ func (i *ActivitiesImporter) Import(ctx context.Context, p KomootImportParams) (
 			result.Errors = append(result.Errors, fmt.Sprintf("download tour %d: %s", tour.ID, err))
 			tracker.Error(ctx, err)
 			continue
+		}
+
+		// The download endpoint names the requested format; the bytes decide
+		// among the formats this importer parses.
+		if detected := importutil.DetectContentFormat(fileBytes); detected == "fit" || detected == "gpx" {
+			format = detected
 		}
 
 		// Compute file hash for dedup
