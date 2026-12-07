@@ -111,11 +111,6 @@ func chatDocumentTextEnabled(ctx context.Context, deps *Deps, userID string) boo
 }
 
 func queryDocumentSearchRows(ctx context.Context, deps *Deps, userID string, args searchDocumentsArgs, query string, limit int) ([]map[string]any, error) {
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-
 	params := []any{userID}
 	conditions := []string{"user_id = $1"}
 	if strings.TrimSpace(args.GearID) != "" {
@@ -157,12 +152,19 @@ func queryDocumentSearchRows(ctx context.Context, deps *Deps, userID string, arg
 		 ORDER BY created_at DESC
 		 LIMIT $%d`, strings.Join(conditions, " AND "), limitParam)
 
-	rows, err := pool.Query(ctx, sql, params...)
-	if err != nil {
-		return nil, fmt.Errorf("search documents: %w", err)
+	var out []map[string]any
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, sql, params...)
+		if err != nil {
+			return fmt.Errorf("search documents: %w", err)
+		}
+		defer rows.Close()
+		out, err = scanDocumentSearchRows(rows, query)
+		return err
+	}); err != nil {
+		return nil, err
 	}
-	defer rows.Close()
-	return scanDocumentSearchRows(rows, query)
+	return out, nil
 }
 
 func scanDocumentSearchRows(rows pgx.Rows, query string) ([]map[string]any, error) {

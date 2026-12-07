@@ -218,14 +218,10 @@ services:
       BROUTER_PROFILES_DIR: /data/brouter/profiles
       TILES_DIR: ${TILES_DIR:-/data/tiles}
       ROUTING_GRAPH_PATH: ${ROUTING_GRAPH_PATH:-}
-      LITELLM_CONFIG_PATH: /data/litellm/config.yaml
-      LITELLM_INTERNAL_URL: http://litellm:4000
       LLM_ENCRYPTION_KEY: ${LLM_ENCRYPTION_KEY:-}
       LLM_ENCRYPTION_KEY_FILE: ${LLM_ENCRYPTION_KEY_FILE:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-http://litellm:4000/v1}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_API_KEY_FILE: ${LLM_API_KEY_FILE:-}
       LLM_CONTEXT_WINDOW: ${LLM_CONTEXT_WINDOW:-8000}
+      LLM_ALLOWED_ENDPOINTS: ${LLM_ALLOWED_ENDPOINTS:-}
       ML_CALLBACK_SECRET: ${ML_CALLBACK_SECRET:-}
       ML_CALLBACK_SECRET_FILE: ${ML_CALLBACK_SECRET_FILE:-}
       KOMOOT_ENCRYPTION_KEY: ${KOMOOT_ENCRYPTION_KEY:-${LLM_ENCRYPTION_KEY:-}}
@@ -245,8 +241,6 @@ services:
     volumes:
       - ${SHADOW_FS_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/shadow-fs}:/data/shadow-fs${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ${HOTFOLDER_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/hotfolder}:/data/hotfolder${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
-      # ${SKADIA_VOLUME_OPTS_RW_SHARED-:z} (shared) because api writes the generated config and litellm reads it.
-      - ${SKADIA_DATA_ROOT:-./data}/litellm:/data/litellm${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
       - ${IMPORT_DATA_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/import}:/data/import${SKADIA_VOLUME_OPTS_RO_PRIVATE:-:ro,Z}
       - ${OSM_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/osm}:/data/osm${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
       - ${ROUTING_HOST_PATH:-${SKADIA_DATA_ROOT:-./data}/routing}:/data/routing${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
@@ -370,29 +364,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
-
-  litellm:
-    image: ghcr.io/berriai/litellm:v1.83.14-stable.patch.3@sha256:f12d528d4a05add56cb09e54c5126088f2edc6bdf3a2f943bcd3a32b08769da2
-    profiles: ["llm"]
-    command: --config /app/litellm/config.yaml --port 4000 --num_workers 1
-    volumes:
-      - ${SKADIA_DATA_ROOT:-./data}/litellm:/app/litellm${SKADIA_VOLUME_OPTS_RW_SHARED-:z}
-    environment:
-      LITELLM_LOG: INFO
-    expose:
-      - "4000"
-    depends_on:
-      ollama:
-        condition: service_healthy
-    restart: unless-stopped
-    healthcheck:
-      # The litellm image ships no curl; /health requires the master key, while
-      # /health/liveliness is unauthenticated.
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:4000/health/liveliness', timeout=4)"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
 
   ml:
     build:

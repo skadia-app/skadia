@@ -4,22 +4,31 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/crypto"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
-	"gopkg.in/yaml.v3"
 )
+
+func testPublicLLMEndpointPolicy() *model.LLMEndpointPolicy {
+	return (&model.LLMEndpointPolicy{}).WithLookupHost(func(context.Context, string) ([]string, error) {
+		return []string{"93.184.216.34"}, nil
+	})
+}
 
 func TestPutLLMConfigRoleAcceptsExplicitRoleAndRejectsLegacyDefault(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{}
+	h.Config = &HandlerConfig{LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
+	if _, err := pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role = 'tool_agent'`); err != nil {
+		t.Fatalf("clear previous key state: %v", err)
+	}
 
 	body := []byte(`{"backend_type":"llama_server","api_base":"http://llm.example/v1","model_name":"tool-model","context_window":16000,"api_key_state":"unchanged","enabled":true}`)
 	req := llmRoleRequest(t, http.MethodPut, "/admin/llm-config/tool_agent", "tool_agent", body)
@@ -42,17 +51,11 @@ func TestPutLLMConfigRoleAcceptsExplicitRoleAndRejectsLegacyDefault(t *testing.T
 	if toolConfig == nil {
 		t.Fatal("tool_agent config not found")
 	}
-	if toolConfig.EvalStatus != model.LLMEvalStatusWaived {
-		t.Fatalf("eval status = %q, want admin release after saving active config", toolConfig.EvalStatus)
-	}
-	if reason, _ := toolConfig.EvalReport["admin_reason"].(string); reason == "" {
-		t.Fatalf("eval report = %#v, want admin_reason after saving active config", toolConfig.EvalReport)
+	if toolConfig.EvalStatus != model.LLMEvalStatusUntested {
+		t.Fatalf("eval status = %q, want honest untested after saving active config", toolConfig.EvalStatus)
 	}
 	if toolConfig.ContextWindow == nil || *toolConfig.ContextWindow != 16000 {
 		t.Fatalf("context_window = %#v, want 16000", toolConfig.ContextWindow)
-	}
-	if identity, _ := toolConfig.EvalReport["identity"].(map[string]any); identity["context_window"] != float64(16000) {
-		t.Fatalf("eval identity = %#v, want context_window 16000", toolConfig.EvalReport["identity"])
 	}
 
 	req = llmRoleRequest(t, http.MethodPut, "/admin/llm-config/default", "default", body)
@@ -80,7 +83,7 @@ func TestPutLLMConfigRoleRejectsInvalidContextWindow(t *testing.T) {
 func TestPutLLMConfigRolePreservesContextWindowWhenOmitted(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{}
+	h.Config = &HandlerConfig{LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
 	ctx := context.Background()
 
 	if _, err := pool.Exec(ctx, `
@@ -118,12 +121,48 @@ func TestPutLLMConfigRoleRejectsUnsupportedBackendType(t *testing.T) {
 	h := newTestHandler(t, pool)
 	h.Config = &HandlerConfig{}
 
-	body := []byte(`{"backend_type":"anthropic","api_base":"https://api.anthropic.com/v1","model_name":"claude","api_key_state":"unchanged","enabled":true}`)
+	body := []byte(`{"backend_type":"bedrock","api_base":"https://bedrock.example/v1","model_name":"claude","api_key_state":"unchanged","enabled":true}`)
 	req := llmRoleRequest(t, http.MethodPut, "/admin/llm-config/tool_agent", "tool_agent", body)
 	rec := httptest.NewRecorder()
 	h.PutLLMConfigRole(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d body=%s, want 400 for unsupported direct backend", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPutLLMConfigRoleAcceptsAnthropicAndGeminiPaths(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	encKey := strings.Repeat("0123456789abcdef", 4)
+	h.Config = &HandlerConfig{LLMEncryptionKey: encKey, LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role IN ('tool_agent', 'vision')`)
+	})
+
+	// Anthropic native backend
+	body := []byte(`{"backend_type":"anthropic","api_base":"https://api.anthropic.com","model_name":"claude-test","api_key_state":"set","api_key":"sk-ant-1","enabled":true}`)
+	req := llmRoleRequest(t, http.MethodPut, "/admin/llm-config/tool_agent", "tool_agent", body)
+	rec := httptest.NewRecorder()
+	h.PutLLMConfigRole(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("anthropic save status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+
+	// Google AI Studio /v1beta/openai path
+	geminiBody := []byte(`{"backend_type":"openai","api_base":"https://generativelanguage.googleapis.com/v1beta/openai/","model_name":"gemini-test","api_key_state":"set","api_key":"AIza-test","enabled":true}`)
+	req = llmRoleRequest(t, http.MethodPut, "/admin/llm-config/vision", "vision", geminiBody)
+	rec = httptest.NewRecorder()
+	h.PutLLMConfigRole(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gemini save status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+
+	var storedBase string
+	if err := pool.QueryRow(context.Background(), `SELECT api_base FROM llm_system_config WHERE role = 'vision'`).Scan(&storedBase); err != nil {
+		t.Fatalf("query vision api_base: %v", err)
+	}
+	if storedBase != "https://generativelanguage.googleapis.com/v1beta/openai" {
+		t.Fatalf("vision api_base = %q, want normalized /v1beta/openai", storedBase)
 	}
 }
 
@@ -155,7 +194,10 @@ func TestPutLLMConfigRoleNormalizesOllamaExecutionBaseBeforeStorage(t *testing.T
 func TestPutLLMConfigRoleRejectsImplicitKeyCarryAcrossProviderBaseChange(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{}
+	h.Config = &HandlerConfig{LLMEndpointPolicy: testPublicLLMEndpointPolicy()}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role = 'tool_agent'`)
+	})
 
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, api_key_enc, enabled)
@@ -207,7 +249,7 @@ func TestPutLLMConfigRoleRejectsDisabledRoleWithAPIKey(t *testing.T) {
 	}
 }
 
-func TestPutLLMConfigRoleRejectsRecursiveLiteLLMAPIBase(t *testing.T) {
+func TestPutLLMConfigRoleRejectsDefaultBlockedLiteLLMAPIBase(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
 	h.Config = &HandlerConfig{}
@@ -217,27 +259,7 @@ func TestPutLLMConfigRoleRejectsRecursiveLiteLLMAPIBase(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.PutLLMConfigRole(rec, req)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d body=%s, want 400 for recursive LiteLLM base", rec.Code, rec.Body.String())
-	}
-}
-
-func TestPutLLMConfigRoleSurfacesLiteLLMConfigWriteFailure(t *testing.T) {
-	pool := fusionTestPool(t)
-	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{LiteLLMConfigPath: t.TempDir()}
-	if _, err := pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role = 'tool_agent'`); err != nil {
-		t.Fatalf("clear previous key state: %v", err)
-	}
-
-	body := []byte(`{"backend_type":"llama_server","api_base":"https://llm.example/v1","model_name":"tool-model","api_key_state":"unchanged","enabled":true}`)
-	req := llmRoleRequest(t, http.MethodPut, "/admin/llm-config/tool_agent", "tool_agent", body)
-	rec := httptest.NewRecorder()
-	h.PutLLMConfigRole(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s, want 200 because DB config is authoritative", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "warning") {
-		t.Fatalf("body = %s, want warning for optional LiteLLM artifact failure", rec.Body.String())
+		t.Fatalf("status = %d body=%s, want 400 for blocked litellm host", rec.Code, rec.Body.String())
 	}
 }
 
@@ -387,11 +409,10 @@ func TestPatchLLMConfigEvalWaiverRequiresAdminReason(t *testing.T) {
 	}
 }
 
-func TestPatchLLMConfigEvalWaiverStoresReason(t *testing.T) {
+func TestPatchLLMConfigEvalWaiverStoresReasonAndPreservesFailedCases(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	path := t.TempDir() + "/config.yaml"
-	h.Config = &HandlerConfig{LiteLLMConfigPath: path}
+	h.Config = &HandlerConfig{}
 
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
@@ -414,11 +435,8 @@ func TestPatchLLMConfigEvalWaiverStoresReason(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "litellm_pending_apply") {
-		t.Fatalf("body = %s, want pending-apply marker after waiver config regeneration", rec.Body.String())
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("waiver did not regenerate LiteLLM config at %s: %v", path, err)
+	if strings.Contains(rec.Body.String(), "litellm") {
+		t.Fatalf("body = %s, must not contain legacy litellm fields", rec.Body.String())
 	}
 
 	configs, err := h.DB.GetLLMSystemConfig(context.Background())
@@ -441,69 +459,91 @@ func TestPatchLLMConfigEvalWaiverStoresReason(t *testing.T) {
 	if reason, _ := got.EvalReport["admin_reason"].(string); reason == "" {
 		t.Fatalf("eval report = %#v, want admin_reason", got.EvalReport)
 	}
+	failedCases, _ := got.EvalReport["failed_cases"].([]any)
+	if len(failedCases) != 1 || failedCases[0] != "tool" {
+		t.Fatalf("failed_cases = %#v, want preserved failed_cases", got.EvalReport["failed_cases"])
+	}
 	identity, _ := got.EvalReport["identity"].(map[string]any)
 	if identity["api_base_host"] != "llm.example" || identity["model_name"] != "candidate-model" {
 		t.Fatalf("eval report identity = %#v, want current config identity", got.EvalReport["identity"])
 	}
 }
 
-func TestPatchLLMConfigEvalWaiverDoesNotFailWhenOptionalLiteLLMConfigCannotBeWritten(t *testing.T) {
+func TestPatchLLMConfigEvalWaiverRejectsNonFailedRole(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	h.Config = &HandlerConfig{LiteLLMConfigPath: t.TempDir()}
+	h.Config = &HandlerConfig{}
 
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
-		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'candidate-model', true, 'failed', '{"failed_cases":["tool"]}'::jsonb)
-			ON CONFLICT (role) DO UPDATE SET
-				backend_type = EXCLUDED.backend_type,
-				api_base = EXCLUDED.api_base,
-				model_name = EXCLUDED.model_name,
-				api_key_enc = NULL,
-				enabled = EXCLUDED.enabled,
-				eval_status = EXCLUDED.eval_status,
-				eval_report = EXCLUDED.eval_report
+		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'candidate-model', true, 'untested', '{}'::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report,
+			enabled = EXCLUDED.enabled
 	`); err != nil {
 		t.Fatalf("seed system config: %v", err)
 	}
 
-	req := llmRoleRequest(t, http.MethodPatch, "/admin/llm-config/tool_agent/eval-waiver", "tool_agent", []byte(`{"admin_reason":"Temporary local validation while eval service is offline"}`))
+	req := llmRoleRequest(t, http.MethodPatch, "/admin/llm-config/tool_agent/eval-waiver", "tool_agent", []byte(`{"admin_reason":"not needed"}`))
 	rec := httptest.NewRecorder()
 	h.PatchLLMConfigEvalWaiver(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s, want 200 because LiteLLM config is optional", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "warning") || !strings.Contains(rec.Body.String(), "litellm_config_stale") {
-		t.Fatalf("body = %s, want warning for optional LiteLLM artifact failure", rec.Body.String())
-	}
-
-	configs, err := h.DB.GetLLMSystemConfig(context.Background())
-	if err != nil {
-		t.Fatalf("GetLLMSystemConfig: %v", err)
-	}
-	var got *model.LLMSystemConfig
-	for i := range configs {
-		if configs[i].Role == model.LLMRoleToolAgent {
-			got = &configs[i]
-			break
-		}
-	}
-	if got == nil {
-		t.Fatal("tool_agent config not found")
-	}
-	if got.EvalStatus != model.LLMEvalStatusWaived {
-		t.Fatalf("eval status = %q, want waived despite optional LiteLLM artifact failure", got.EvalStatus)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s, want 400 for waiving untested role", rec.Code, rec.Body.String())
 	}
 }
 
-func TestLLMBackendHostBlockedAllowsLocalLLMServiceHosts(t *testing.T) {
-	for _, host := range []string{"ollama", "litellm", "host.containers.internal"} {
-		if llmBackendHostBlocked(host) {
-			t.Fatalf("host %q was blocked, want allowed local LLM service host", host)
-		}
+func TestResolveAdminLLMKeyEnforcesSameOriginGuard(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	encKey := strings.Repeat("0123456789abcdef", 4)
+	h.Config = &HandlerConfig{LLMEncryptionKey: encKey}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `UPDATE llm_system_config SET api_key_enc = NULL WHERE role = 'tool_agent'`)
+	})
+
+	enc, err := crypto.Encrypt("stored-secret-key", encKey)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
 	}
-	if !llmBackendHostBlocked("127.0.0.1") {
-		t.Fatal("127.0.0.1 was allowed without translation, want blocked")
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, api_key_enc, enabled)
+		VALUES ('tool_agent', 'openai', 'https://api.openai.com/v1', 'gpt-test', $1, true)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			api_key_enc = EXCLUDED.api_key_enc,
+			enabled = EXCLUDED.enabled
+	`, enc); err != nil {
+		t.Fatalf("seed system config: %v", err)
+	}
+
+	// Same role + backend + canonical api_base -> reuses stored key
+	got, err := h.resolveAdminLLMKey(context.Background(), "tool_agent", model.LLMBackendOpenAI, "https://api.openai.com/v1", nil)
+	if err != nil {
+		t.Fatalf("resolveAdminLLMKey matching: %v", err)
+	}
+	if got != "stored-secret-key" {
+		t.Fatalf("got = %q, want stored-secret-key", got)
+	}
+
+	// Different api_base -> MUST NOT leak stored key
+	got, err = h.resolveAdminLLMKey(context.Background(), "tool_agent", model.LLMBackendOpenAI, "https://attacker.example/v1", nil)
+	if err != nil {
+		t.Fatalf("resolveAdminLLMKey cross-base: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("cross-base leaked stored key %q, want empty", got)
+	}
+
+	// Different backend_type -> MUST NOT leak stored key
+	got, err = h.resolveAdminLLMKey(context.Background(), "tool_agent", model.LLMBackendAnthropic, "https://api.openai.com/v1", nil)
+	if err != nil {
+		t.Fatalf("resolveAdminLLMKey cross-backend: %v", err)
+	}
+	if got != "" {
+		t.Fatalf("cross-backend leaked stored key %q, want empty", got)
 	}
 }
 
@@ -588,46 +628,45 @@ func TestLLMConnectionReturnsStructuredLocalhostRewriteWarning(t *testing.T) {
 	}
 }
 
-func TestRegenerateLiteLLMConfigUsesYAMLEncoder(t *testing.T) {
+func TestPutLLMConfigRoleRejectsUnresolvableHost(t *testing.T) {
 	pool := fusionTestPool(t)
 	h := newTestHandler(t, pool)
-	path := t.TempDir() + "/config.yaml"
-	h.Config = &HandlerConfig{LiteLLMConfigPath: path}
-	evalReport, err := json.Marshal(map[string]any{"identity": map[string]any{
-		"role": "tool_agent", "backend_type": "llama_server", "api_base_host": "llm.example", "model_name": "model:with:colon",
-		"suite_id": model.LLMEvalSuiteID, "suite_hash": model.LLMEvalSuiteHash,
-	}})
-	if err != nil {
-		t.Fatalf("marshal eval report: %v", err)
-	}
-	if _, err := pool.Exec(context.Background(), `
-			INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
-			VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'model:with:colon', true, 'passed', $1::jsonb)
-			ON CONFLICT (role) DO UPDATE SET
-				backend_type = EXCLUDED.backend_type,
-				api_base = EXCLUDED.api_base,
-				model_name = EXCLUDED.model_name,
-				api_key_enc = NULL,
-				enabled = EXCLUDED.enabled,
-				eval_status = EXCLUDED.eval_status,
-				eval_report = EXCLUDED.eval_report
-	`, string(evalReport)); err != nil {
-		t.Fatalf("seed system config: %v", err)
+	h.Config = &HandlerConfig{
+		LLMEndpointPolicy: (&model.LLMEndpointPolicy{}).WithLookupHost(func(context.Context, string) ([]string, error) {
+			return nil, errors.New("no such host")
+		}),
 	}
 
-	if err := h.regenerateLiteLLMConfig(context.Background()); err != nil {
-		t.Fatalf("regenerateLiteLLMConfig: %v", err)
+	body := []byte(`{"backend_type":"openai","api_base":"https://unresolvable.example.invalid/v1","model_name":"m1","api_key_state":"unchanged","enabled":true}`)
+	req := llmRoleRequest(t, http.MethodPut, "/admin/llm-config/tool_agent", "tool_agent", body)
+	rec := httptest.NewRecorder()
+	h.PutLLMConfigRole(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d body=%s, want 400 for unresolvable host", rec.Code, rec.Body.String())
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
+}
+
+func TestPostLLMModelsRejectsBlockedEndpointAndGetNeverReusesStoredKey(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	encKey := strings.Repeat("0123456789abcdef", 4)
+	h.Config = &HandlerConfig{LLMEncryptionKey: encKey}
+
+	// POST rejects blocked internal endpoint before making outbound calls.
+	body := []byte(`{"role":"tool_agent","backend_type":"openai","api_base":"http://169.254.169.254/v1"}`)
+	req := httptest.NewRequest(http.MethodPost, "/admin/llm-config/models", bytes.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.PostLLMModels(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("PostLLMModels blocked URL status = %d body=%s, want 400", rec.Code, rec.Body.String())
 	}
-	var decoded map[string]any
-	if err := yaml.Unmarshal(raw, &decoded); err != nil {
-		t.Fatalf("generated YAML did not parse: %v\n%s", err, raw)
-	}
-	if !bytes.Contains(raw, []byte("skadia-tool_agent")) || !bytes.Contains(raw, []byte("openai/model:with:colon")) {
-		t.Fatalf("generated YAML missing model entry:\n%s", raw)
+
+	// GET rejects blocked endpoint and never accepts or reuses stored credentials.
+	getReq := httptest.NewRequest(http.MethodGet, "/admin/llm-config/models?backend=openai&api_base=http://[::ffff:a9fe:a9fe]/v1", nil)
+	getRec := httptest.NewRecorder()
+	h.GetLLMModels(getRec, getReq)
+	if getRec.Code != http.StatusBadRequest {
+		t.Fatalf("GetLLMModels blocked URL status = %d body=%s, want 400", getRec.Code, getRec.Body.String())
 	}
 }
 

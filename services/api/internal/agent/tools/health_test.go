@@ -21,8 +21,6 @@ func TestHealthToolsRegisterAsUserOwnedReadTools(t *testing.T) {
 		"get_health_status",
 		"get_training_load",
 		"get_analytics",
-		"get_hrv_trend",
-		"get_readiness",
 	} {
 		tool := reg.tools[name]
 		if tool == nil {
@@ -169,19 +167,12 @@ func TestGetHealthStatusReadsRequestedAspectOnly(t *testing.T) {
 	}
 }
 
-func TestLegacyHealthToolsWrapHealthStatus(t *testing.T) {
+func TestLegacyHealthAliasesRemoved(t *testing.T) {
 	reg := NewRegistry()
 	RegisterHealthTools(reg)
-	for _, item := range []struct {
-		name string
-		args json.RawMessage
-	}{
-		{"get_hrv_trend", json.RawMessage(`{"days": 7}`)},
-		{"get_readiness", json.RawMessage(`{}`)},
-	} {
-		tool := reg.tools[item.name]
-		if tool == nil || !tool.IsUserOwned {
-			t.Fatalf("legacy tool %s not registered as user-owned", item.name)
+	for _, legacy := range []string{"get_hrv_trend", "get_readiness"} {
+		if _, exists := reg.tools[legacy]; exists {
+			t.Fatalf("legacy alias %s should no longer be registered", legacy)
 		}
 	}
 }

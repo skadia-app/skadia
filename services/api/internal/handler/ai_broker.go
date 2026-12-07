@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -49,7 +48,10 @@ type aiBrokerRoleStatus struct {
 	Status string `json:"status"`
 }
 
-const aiBrokerServiceUserID = "00000000-0000-0000-0000-000000000000"
+const (
+	aiBrokerServiceUserID   = "00000000-0000-0000-0000-000000000000"
+	aiBrokerMaxRequestBytes = 4 << 20 // 4 MiB (accommodates 700 KB vision images base64-encoded + prompt JSON)
+)
 
 var aiBrokerAllowedRoles = map[string]bool{
 	model.LLMRoleDocumentExtract: true,
@@ -73,10 +75,14 @@ var aiBrokerTaskTokenLimits = map[string]map[string]int{
 	},
 }
 
+// Budget values stay safely below the ML worker's default httpx timeouts
+// (invoice_ocr.py BROKER_TIMEOUT_SECONDS=120s; document extraction defaults
+// ML_DOCUMENT_VISION_TIMEOUT_SECONDS=360s / ML_DOCUMENT_PAGE_TIMEOUT_SECONDS=360s)
+// so broker retries never outlive or compound caller retries.
 var aiBrokerTaskTimeouts = map[string]time.Duration{
-	"document_page":   5 * time.Minute,
-	"document_vision": 5 * time.Minute,
-	"invoice_page":    5 * time.Minute,
+	"document_page":   330 * time.Second,
+	"document_vision": 330 * time.Second,
+	"invoice_page":    110 * time.Second,
 }
 
 // HandleAIBrokerChat is an internal ML-service endpoint. It accepts only the
@@ -88,7 +94,7 @@ func (h *Handler) HandleAIBrokerChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req aiBrokerChatRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec := json.NewDecoder(io.LimitReader(r.Body, aiBrokerMaxRequestBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		httputil.WriteJSON(w, http.StatusBadRequest, aiBrokerChatResponse{
@@ -105,6 +111,15 @@ func (h *Handler) HandleAIBrokerChat(w http.ResponseWriter, r *http.Request) {
 			Status: "bad_request",
 			Role:   req.Role,
 			Error:  "invalid role/task_type combination or messages",
+		})
+		return
+	}
+	wireMessages, err := parseAIBrokerMessages(req.Messages)
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusBadRequest, aiBrokerChatResponse{
+			Status: "bad_request",
+			Role:   req.Role,
+			Error:  err.Error(),
 		})
 		return
 	}
@@ -132,7 +147,7 @@ func (h *Handler) HandleAIBrokerChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, err := h.forwardAIBrokerChat(r.Context(), cfg, req, maxTokens)
+	text, err := h.forwardAIBrokerChat(r.Context(), cfg, req.TaskType, wireMessages, maxTokens)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusBadGateway, aiBrokerChatResponse{
 			Status: "unavailable",
@@ -209,88 +224,81 @@ func aiBrokerStatusForResolveError(err error) string {
 	if err == nil {
 		return "configured"
 	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "not configured") ||
-		strings.Contains(msg, "not passed") ||
-		strings.Contains(msg, "incomplete") {
+	if errors.Is(err, agent.ErrLLMRoleDisabled) ||
+		errors.Is(err, agent.ErrLLMRoleNotApproved) ||
+		errors.Is(err, agent.ErrLLMRoleIncomplete) {
 		return "not_configured"
 	}
 	return "unavailable"
 }
 
-func (h *Handler) forwardAIBrokerChat(ctx context.Context, cfg agent.LLMConfig, req aiBrokerChatRequest, maxTokens int) (string, error) {
+func parseAIBrokerMessages(in []aiBrokerMessage) ([]llmwire.ChatMessage, error) {
+	out := make([]llmwire.ChatMessage, 0, len(in))
+	for i, msg := range in {
+		role := strings.TrimSpace(msg.Role)
+		if role != "system" && role != "user" && role != "assistant" {
+			return nil, fmt.Errorf("invalid message[%d] role %q", i, role)
+		}
+		if len(msg.Content) == 0 || string(msg.Content) == "null" {
+			return nil, fmt.Errorf("message[%d] content is required", i)
+		}
+		var text string
+		if err := json.Unmarshal(msg.Content, &text); err == nil {
+			out = append(out, llmwire.ChatMessage{Role: role, Content: text})
+			continue
+		}
+		var parts []llmwire.ChatContentPart
+		if err := json.Unmarshal(msg.Content, &parts); err == nil && len(parts) > 0 {
+			out = append(out, llmwire.ChatMessage{Role: role, ContentParts: parts})
+			continue
+		}
+		return nil, fmt.Errorf("message[%d] content must be a string or content-part array", i)
+	}
+	return out, nil
+}
+
+func (h *Handler) forwardAIBrokerChat(
+	ctx context.Context,
+	cfg agent.LLMConfig,
+	taskType string,
+	messages []llmwire.ChatMessage,
+	maxTokens int,
+) (string, error) {
 	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.Model) == "" {
 		return "", errors.New("resolved LLM config is incomplete")
 	}
-	body := providerChatRequest{
-		Model:       cfg.Model,
-		Messages:    req.Messages,
-		Stream:      false,
-		Temperature: floatPtr(0.1),
-		MaxTokens:   intPtr(maxTokens),
+	backendType := strings.TrimSpace(cfg.BackendType)
+	if backendType == "" {
+		backendType = model.LLMBackendOpenAI
 	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return "", err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.BaseURL, "/")+"/chat/completions", bytes.NewReader(raw))
-	if err != nil {
-		return "", err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	if cfg.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-	}
+	budget := aiBrokerTimeoutForTask(taskType)
+	callCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
 	client := h.AIBrokerHTTPClient
 	if client == nil {
-		client = llmwire.NewSSRFProtectedHTTPClient(aiBrokerTimeoutForTask(req.TaskType), nil)
+		policy := cfg.EndpointPolicy
+		if policy == nil {
+			policy = h.llmEndpointPolicy()
+		}
+		client = llmwire.NewSSRFProtectedHTTPClientWithPolicy(budget, policy)
+		defer client.CloseIdleConnections()
 	}
-	resp, err := client.Do(httpReq)
+
+	provider, err := llmwire.NewProviderClient(backendType, cfg.BaseURL, cfg.APIKey, client)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return "", fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))
-	}
-	var out providerChatResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+	resp, err := provider.Complete(callCtx, llmwire.ChatRequest{
+		Model:       cfg.Model,
+		Messages:    messages,
+		Temperature: floatPtr(0.1),
+		MaxTokens:   intPtr(maxTokens),
+	})
+	if err != nil {
 		return "", err
 	}
-	if len(out.Choices) == 0 {
-		return "", errors.New("provider returned no choices")
-	}
-	return out.Choices[0].Message.text()
-}
-
-type providerChatRequest struct {
-	Model       string            `json:"model"`
-	Messages    []aiBrokerMessage `json:"messages"`
-	Stream      bool              `json:"stream"`
-	Temperature *float64          `json:"temperature,omitempty"`
-	MaxTokens   *int              `json:"max_tokens,omitempty"`
-}
-
-type providerChatResponse struct {
-	Choices []struct {
-		Message providerChatMessage `json:"message"`
-	} `json:"choices"`
-}
-
-type providerChatMessage struct {
-	Content json.RawMessage `json:"content"`
-}
-
-func (m providerChatMessage) text() (string, error) {
-	if len(m.Content) == 0 {
-		return "", nil
-	}
-	var text string
-	if err := json.Unmarshal(m.Content, &text); err == nil {
-		return text, nil
-	}
-	return string(m.Content), nil
+	return resp.Content, nil
 }
 
 func aiBrokerMaxTokens(role, taskType string) (int, bool) {
@@ -306,7 +314,7 @@ func aiBrokerTimeoutForTask(taskType string) time.Duration {
 	if timeout, ok := aiBrokerTaskTimeouts[taskType]; ok {
 		return timeout
 	}
-	return 120 * time.Second
+	return 110 * time.Second
 }
 
 func floatPtr(v float64) *float64 {

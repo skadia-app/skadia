@@ -6825,7 +6825,8 @@
         "enable_automation_rule": "Activar regla",
         "disable_automation_rule": "Desactivar regla",
         "apply_automation_rule_retroactively": "Aplicar regla retroactivamente",
-        "save_planned_route": "Guardar route planificada"
+        "save_planned_route": "Guardar route planificada",
+        "create_routing_profile_variant": "Crear variante de perfil de routing"
       }
     },
     "mapFullscreen": {
@@ -7193,7 +7194,7 @@
   },
   "llmSettings": {
     "title": "IA y modelos",
-    "description": "Configura backends LLM directos compatibles con OpenAI. LiteLLM sigue siendo opcional como artefacto de gateway interno.",
+    "description": "Configura backends LLM directos compatibles con OpenAI y la API nativa Anthropic Messages por rol.",
     "sharedToggle": {
       "title": "Un backend para todos los roles",
       "description": "Modo predeterminado: chat, documentos, Markdown y vision usan la misma conexión. Activa roles separados solo para separar modelos deliberadamente.",
@@ -7223,7 +7224,7 @@
     },
     "evalStatus": {
       "passed": "aprobado",
-      "waived": "waived",
+      "waived": "aprobado manualmente",
       "failed": "evaluación fallida",
       "untested": "no comprobado",
       "unknown": "no comprobado"
@@ -7239,7 +7240,8 @@
         "connectionFailedWithDetail": "La conexión falló: {{detail}}",
         "invalidUrl": "URL no válida.",
         "invalidUrlWithDetail": "URL no válida: {{detail}}",
-        "unknownBackendType": "Tipo de backend desconocido."
+        "unknownBackendType": "Tipo de backend desconocido.",
+        "redirectNotFollowed": "La redirección ({{detail}}) no se sigue por motivos de seguridad."
       },
       "warnings": {
         "localhostRewrittenForContainer": "localhost se tradujo automáticamente a host.containers.internal para la prueba (red del contenedor)."
@@ -7265,7 +7267,9 @@
       "modelRequired": "Los roles activos necesitan un modelo.",
       "sharedOpenAiKeyRequired": "Para el modo OpenAI compartido, vuelve a introducir la clave API para todos los roles activos.",
       "openAiKeyRequired": "El modo OpenAI necesita una clave API.",
-      "keyResetRequired": "Guarda primero para eliminar la clave API."
+      "keyResetRequired": "Configura una nueva clave API o elimina la existente al cambiar de proveedor.",
+      "cloudKeyRequired": "Este proveedor en la nube necesita una clave API.",
+      "sharedCloudKeyRequired": "En el modo compartido en la nube, introduce de nuevo la clave API para que la reciban todos los roles activos."
     },
     "eval": {
       "saveBeforeEval": "Guarda antes de evaluar.",
@@ -7276,7 +7280,8 @@
       "passed": "aprobado",
       "failedSummary": "Evaluación fallida para {{summary}}",
       "failed": "Evaluación fallida: {{error}}",
-      "passedMarker": "aprobado"
+      "passedMarker": "aprobado",
+      "failedCasesList": "Fallidos: {{cases}}"
     },
     "waiver": {
       "reasonPlaceholder": "¿Por qué es aceptable esta desviación?",
@@ -7295,14 +7300,16 @@
       "contextWindow": "Ventana de contexto",
       "contextWindowPlaceholder": "p. ej. 32768",
       "contextWindowHint": "Vacío = valor predeterminado del modelo. Valor en tokens.",
-      "apiKey": "Clave API"
+      "apiKey": "Clave API",
+      "provider": "Proveedor"
     },
     "apiKey": {
       "set": "definida",
       "willDelete": "La clave se eliminará",
       "sharedPlaceholder": "Introduce nueva clave API compartida",
       "placeholder": "Introduce nueva clave API",
-      "keep": "Conservar clave existente"
+      "keep": "Conservar clave existente",
+      "optional": "opcional"
     },
     "actions": {
       "loadModels": "Cargar modelos",
@@ -7316,7 +7323,28 @@
     "backends": {
       "ollama": "Ollama (Container)",
       "llamaServer": "llama-server / compatible con OpenAI",
-      "openai": "OpenAI API"
+      "openai": "OpenAI API",
+      "anthropic": "Anthropic (Claude)"
+    },
+    "models": {
+      "empty": "El punto de conexión no devolvió modelos.",
+      "manualInput": "Introducir manualmente",
+      "chooseFromList": "Elegir de la lista"
+    },
+    "privacy": {
+      "freeTierHint": "Aviso de privacidad (nivel gratuito): según la región y las condiciones del proveedor, los planes gratuitos en la nube pueden usar los prompts para mejorar el servicio. Comprueba las condiciones sin entrenamiento o usa un modelo local para datos sensibles de salud, GPS o facturas."
+    },
+    "presets": {
+      "ollama": "Ollama (local / contenedor)",
+      "llamaServer": "llama-server (llama.cpp)",
+      "googleAiStudio": "Google AI Studio (Gemini)",
+      "anthropic": "Anthropic (Claude)",
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "groq": "Groq",
+      "mistral": "Mistral AI",
+      "deepseek": "DeepSeek",
+      "customOpenai": "Custom compatible con OpenAI"
     }
   },
   "chatPage": {

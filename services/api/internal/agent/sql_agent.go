@@ -18,14 +18,64 @@ var sqlWriteKeywords = regexp.MustCompile(`(?i)^\s*(insert|update|delete|drop|al
 var sqlRoundCall = regexp.MustCompile(`(?i)ROUND\(([^()]+(?:\([^()]*\))?[^()]*),\s*(\d+)\)`)
 var sqlGeoElevation = regexp.MustCompile(`\b(agt?|gt)\.elevation\b`)
 
+// TableWhitelist defines the exact 40 tables accessible to the SQL Agent.
+// Must remain 1:1 synchronized with the SELECT grants of the dedicated
+// skadia_sql_agent NOLOGIN role (33 RLS-protected tables + 7 public osm_* tables).
 var TableWhitelist = map[string]bool{
-	"activities": true, "activity_laps": true, "activity_splits": true,
-	"activity_geo_tags": true, "activity_stops": true, "activity_rr_intervals": true, "activity_photos": true,
+	// Activity tables (14 — all RLS-protected)
+	"activities":                true,
+	"activity_laps":             true,
+	"activity_splits":           true,
+	"activity_intervals":        true,
+	"activity_detected_laps":    true,
+	"activity_climbs":           true,
+	"activity_geo_tags":         true,
+	"activity_stops":            true,
+	"activity_rr_intervals":     true,
+	"activity_photos":           true,
 	"activity_gear_assignments": true,
-	"health_snapshots":          true, "health_sleep": true, "health_weight_entries": true,
-	"gear": true, "gear_components": true, "segment_efforts": true,
-	"pmc_daily": true, "user_daily_features": true, "tags": true, "activity_tags": true,
-	"osm_pois": true, "osm_ways": true, "osm_pistes": true, "osm_glaciers": true, "osm_wetlands": true, "osm_routes": true,
+	"activity_weather":          true,
+	"activity_enrichments":      true,
+	"activity_sensors":          true,
+
+	// Health tables (4 — all RLS-protected)
+	"health_snapshots":      true,
+	"health_sleep":          true,
+	"health_weight_entries": true,
+	"health_daily_summary":  true,
+
+	// Gear tables (4 — all RLS-protected)
+	"gear":                   true,
+	"gear_components":        true,
+	"gear_service_events":    true,
+	"gear_service_intervals": true,
+
+	// Segment tables (2 — both RLS-protected)
+	"segments":        true,
+	"segment_efforts": true,
+
+	// Training & analytics features (2 — both RLS-protected)
+	"pmc_daily":           true,
+	"user_daily_features": true,
+
+	// Tag tables (2 — both RLS-protected)
+	"tags":          true,
+	"activity_tags": true,
+
+	// Routes, rules, devices & workouts (5 — all RLS-protected)
+	"planned_routes":   true,
+	"automation_rules": true,
+	"devices":          true,
+	"workouts":         true,
+	"workout_steps":    true,
+
+	// Public OSM tables (7 — no user data)
+	"osm_pois":           true,
+	"osm_ways":           true,
+	"osm_pistes":         true,
+	"osm_glaciers":       true,
+	"osm_wetlands":       true,
+	"osm_routes":         true,
 	"osm_import_regions": true,
 }
 
@@ -71,7 +121,7 @@ func ValidateSQL(sql string) error {
 		return fmt.Errorf("session or configuration function access is not allowed")
 	}
 	for _, table := range analysis.Tables {
-		if !TableWhitelist[strings.ToLower(table)] {
+		if !TableWhitelist[table] {
 			return fmt.Errorf("table is not allowed: %s", table)
 		}
 	}
@@ -100,6 +150,9 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	if a == nil || a.db == nil || a.db.ReadonlyPool == nil {
 		return nil, fmt.Errorf("readonly database pool is not configured")
 	}
+	if strings.TrimSpace(userID) == "" {
+		return nil, fmt.Errorf("user_id is required")
+	}
 	if maxRows <= 0 {
 		maxRows = 100
 	}
@@ -117,8 +170,23 @@ func (a *SQLAgent) ExecuteSQL(ctx context.Context, sql, userID string, maxRows i
 	if err := verifyReadonlyRole(ctx, tx); err != nil {
 		return nil, err
 	}
+	// Set RLS user context BEFORE switching to skadia_sql_agent so
+	// skadia_sql_agent itself requires zero EXECUTE privilege on set_config.
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_user_id', $1, true)", userID); err != nil {
 		return nil, fmt.Errorf("set local rls context: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+		return nil, fmt.Errorf("switch to sql agent role: %w", err)
+	}
+	// Fail-closed defense-in-depth: on managed PostgreSQL without superuser
+	// privileges, migration 000411's REVOKE on pg_catalog.set_config may have
+	// been skipped. Refuse execution if skadia_sql_agent can still call set_config.
+	var canSetConfig bool
+	if err := tx.QueryRow(ctx, "SELECT has_function_privilege('pg_catalog.set_config(text,text,boolean)', 'EXECUTE')").Scan(&canSetConfig); err != nil {
+		return nil, fmt.Errorf("verify sql agent set_config restriction: %w", err)
+	}
+	if canSetConfig {
+		return nil, fmt.Errorf("sql agent role must not have EXECUTE privilege on pg_catalog.set_config")
 	}
 
 	rows, err := tx.Query(ctx, sql)

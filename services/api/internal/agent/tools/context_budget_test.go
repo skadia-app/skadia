@@ -15,12 +15,11 @@ func TestPointToPointRoutingToolDefinitionsFitEightKContext(t *testing.T) {
 		"max_response_tokens": 2000,
 	})
 	query := "Wie weit ist es von Beispielort A nach Beispielort B? Kannst du mir eine MTB-Route planen?"
-	route := agent.RouteQuery(query, &profile)
-	toolNames := agent.GetToolsForQuery(query, route.Domains, &profile)
+	plan := agent.BuildToolPlan(query, &profile, &agent.ChatPreferences{})
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	defs := reg.Definitions(toolNames, &agent.ChatPreferences{})
+	defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
 	if len(defs) == 0 {
 		t.Fatal("routing point-to-point query produced no tool definitions")
 	}
@@ -31,7 +30,7 @@ func TestPointToPointRoutingToolDefinitionsFitEightKContext(t *testing.T) {
 		{Role: "user", Content: query},
 	}, defs, 2000)
 	if tokens > 8000 {
-		t.Fatalf("estimated request tokens = %d, want <= 8000; tools = %#v", tokens, toolNames)
+		t.Fatalf("estimated request tokens = %d, want <= 8000; tools = %#v", tokens, plan.Tools)
 	}
 }
 
@@ -41,12 +40,11 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		"max_response_tokens": 1000,
 	})
 	query := "Wie weit ist Beispielort A von Beispielort B entfernt?"
-	route := agent.RouteQuery(query, &profile)
-	toolNames := agent.GetToolsForQuery(query, route.Domains, &profile)
+	plan := agent.BuildToolPlan(query, &profile, &agent.ChatPreferences{})
 
 	reg := NewRegistry()
 	RegisterAll(reg)
-	defs := reg.Definitions(toolNames, &agent.ChatPreferences{})
+	defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
 	if len(defs) == 0 {
 		t.Fatal("routing point-to-point query produced no tool definitions")
 	}
@@ -56,7 +54,7 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		t.Fatalf("LoadSkills: %v", err)
 	}
 	var activeSkills []*agent.Skill
-	for _, domain := range route.Domains {
+	for _, domain := range plan.Intent.Domains {
 		if skill := skills[domain]; skill != nil {
 			activeSkills = append(activeSkills, skill)
 		}
@@ -68,7 +66,78 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		{Role: "user", Content: query},
 	}, defs, 750)
 	if tokens > 4000 {
-		t.Fatalf("estimated request tokens = %d, want <= 4000; domains = %#v tools = %#v", tokens, route.Domains, toolNames)
+		t.Fatalf("estimated request tokens = %d, want <= 4000; domains = %#v tools = %#v", tokens, plan.Intent.Domains, plan.Tools)
+	}
+}
+
+func TestCrossDomainAndLargeProfileFitContextBudgets(t *testing.T) {
+	reg := NewRegistry()
+	RegisterAll(reg)
+	skills, err := agent.LoadSkills("")
+	if err != nil {
+		t.Fatalf("LoadSkills: %v", err)
+	}
+
+	cases := []struct {
+		name          string
+		profileName   string
+		maxContext    int
+		maxResponse   int
+		responseToken int
+		query         string
+	}{
+		{
+			name:          "small 12k cross-domain health+training",
+			profileName:   "small",
+			maxContext:    12000,
+			maxResponse:   2000,
+			responseToken: 2000,
+			query:         "Wie waren mein HRV und meine Trainingsbelastung letzte Woche?",
+		},
+		{
+			name:          "small 12k worst-case combined routing+goal+POI+weather",
+			profileName:   "small",
+			maxContext:    12000,
+			maxResponse:   2000,
+			responseToken: 2000,
+			query:         "Plane eine Rundtour von Startort nach Zielort mit Einkehr in einer Hütte und Wetter",
+		},
+		{
+			name:          "large 16k broad tool scope with scored skills",
+			profileName:   "large",
+			maxContext:    16000,
+			maxResponse:   4000,
+			responseToken: 4000,
+			query:         "Wie viele Gipfel habe ich in meinen letzten Läufen bestiegen?",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := agent.GetProfile(tc.profileName, "", map[string]any{
+				"max_context_tokens":  tc.maxContext,
+				"max_response_tokens": tc.maxResponse,
+			})
+			plan := agent.BuildToolPlan(tc.query, &profile, &agent.ChatPreferences{})
+			defs := reg.Definitions(plan.Tools, &agent.ChatPreferences{})
+			if len(defs) == 0 {
+				t.Fatalf("no tool definitions for %s", tc.name)
+			}
+			var activeSkills []*agent.Skill
+			for _, domain := range plan.Intent.Domains {
+				if skill := skills[domain]; skill != nil {
+					activeSkills = append(activeSkills, skill)
+				}
+			}
+			systemPrompt := agent.AssembleSystemPrompt(profile, activeSkills, time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
+			tokens := estimateChatRequestTokensForTest([]llmwire.ChatMessage{
+				{Role: "system", Content: systemPrompt},
+				{Role: "user", Content: tc.query},
+			}, defs, tc.responseToken)
+			if tokens > tc.maxContext {
+				t.Fatalf("estimated request tokens = %d, want <= %d; domains=%#v tools=%#v", tokens, tc.maxContext, plan.Intent.Domains, plan.Tools)
+			}
+		})
 	}
 }
 

@@ -38,6 +38,7 @@ func TestIdentityIncludesRoleProviderHostAndModel(t *testing.T) {
 		Role:          model.LLMRoleToolAgent,
 		BackendType:   "llama_server",
 		APIBaseHost:   "llm.example.test:8443",
+		APIBasePath:   "/v1",
 		ModelName:     "candidate-model",
 		ContextWindow: contextWindow,
 		SuiteID:       model.LLMEvalSuiteID,
@@ -359,14 +360,8 @@ func TestRunnerDoesNotDemoteCurrentAdminReleaseOnFailedQualityCheck(t *testing.T
 	if report.Status != model.LLMEvalStatusFailed {
 		t.Fatalf("returned status = %q, want diagnostic failure", report.Status)
 	}
-	if store.lastStatus != model.LLMEvalStatusWaived {
-		t.Fatalf("stored status = %q, want preserved admin release", store.lastStatus)
-	}
-	if got, _ := store.lastReportAny.(map[string]any)["quality_status"].(string); got != model.LLMEvalStatusFailed {
-		t.Fatalf("stored quality_status = %q, want failed in diagnostic report %#v", got, store.lastReportAny)
-	}
-	if got, _ := store.lastReportAny.(map[string]any)["admin_reason"].(string); got != "Admin configured local model" {
-		t.Fatalf("stored admin_reason = %q, want preserved reason", got)
+	if store.lastStatus != model.LLMEvalStatusFailed {
+		t.Fatalf("stored status = %q, want honest failed status", store.lastStatus)
 	}
 }
 
@@ -381,7 +376,7 @@ func evalIdentityReport(role, backendType, apiBaseHost, modelName string) map[st
 	}}
 }
 
-func TestRunnerIsOnlyPathAllowedToExecuteUntestedCandidate(t *testing.T) {
+func TestRunnerAndResolverExecuteUntestedEnabledCandidate(t *testing.T) {
 	apiBase := "http://llm.example.test/v1"
 	modelName := "candidate-model"
 	cfg := model.LLMSystemConfig{
@@ -394,8 +389,8 @@ func TestRunnerIsOnlyPathAllowedToExecuteUntestedCandidate(t *testing.T) {
 	}
 
 	normal := agent.NewLLMResolver(fakeResolverStore{system: []model.LLMSystemConfig{cfg}}, agent.LLMResolverConfig{})
-	if _, err := normal.Resolve(context.Background(), "user-1", model.LLMRoleToolAgent); err == nil {
-		t.Fatal("normal resolver allowed untested role, want eval gate error")
+	if _, err := normal.Resolve(context.Background(), "user-1", model.LLMRoleToolAgent); err != nil {
+		t.Fatalf("normal resolver rejected enabled untested role: %v", err)
 	}
 
 	store := &fakeStore{system: []model.LLMSystemConfig{cfg}}
@@ -412,6 +407,40 @@ func TestRunnerIsOnlyPathAllowedToExecuteUntestedCandidate(t *testing.T) {
 	}
 	if len(client.called) != 1 {
 		t.Fatalf("client calls = %d, want 1", len(client.called))
+	}
+}
+
+func TestWireClientExecutesAnthropicMessagesCase(t *testing.T) {
+	var gotKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("x-api-key")
+		if r.URL.Path != "/v1/messages" {
+			t.Fatalf("path = %q, want /v1/messages", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n")
+		fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+		fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Antwort.\"}}\n\n")
+		fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+		fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n")
+		fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	t.Cleanup(server.Close)
+
+	transcript, err := (WireClient{HTTPClient: server.Client()}).RunCase(context.Background(), Candidate{
+		Identity: Identity{BackendType: model.LLMBackendAnthropic, ModelName: "claude-test"},
+		APIBase:  server.URL + "/v1",
+		APIKey:   "sk-ant-eval",
+	}, Case{
+		ID:       "de",
+		Category: CategoryGermanFactual,
+		Prompt:   "Antworte kurz.",
+	})
+	if err != nil {
+		t.Fatalf("RunCase anthropic: %v", err)
+	}
+	if gotKey != "sk-ant-eval" || transcript.Content != "Antwort." || transcript.FinishReason != "stop" {
+		t.Fatalf("gotKey=%q transcript=%#v", gotKey, transcript)
 	}
 }
 

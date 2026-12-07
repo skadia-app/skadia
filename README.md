@@ -177,7 +177,7 @@ Configured via `COMPOSE_PROFILES` in `.env` (managed by `scripts/setup.sh`):
 - `full-local-data`: Martin vector tile server for self-hosted vector maps, Tracks, and Heatmap tiles.
 - `s3`: Bundled Garage S3-compatible object storage.
 - `ml`: Python ML worker (daily Readiness score, activity clustering, CLIP photo embeddings, plus PDF receipt/document and vision extraction when an LLM provider is configured).
-- `llm`: Local Ollama and LiteLLM broker containers.
+- `llm`: Local Ollama container for self-hosted LLM inference.
 - `proxy`: Traefik reverse proxy (HTTPS via Let's Encrypt, or plain HTTP for trusted local networks); not used when Skadia runs behind your own reverse proxy.
 
 ### Resource Usage
@@ -242,7 +242,7 @@ Core activity files, GPS streams, photos, gear, health entries, and imported geo
 | **Web Frontend** | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, ECharts, i18next |
 | **Database** | PostgreSQL 18, TimescaleDB, PostGIS |
 | **Maps & Routing** | BRouter, local routing graph engine, Martin vector tile server |
-| **Optional Services** | Garage (S3), Python ML worker (PyTorch CPU), Ollama, LiteLLM, Traefik |
+| **Optional Services** | Garage (S3), Python ML worker (PyTorch CPU), Ollama, Traefik |
 
 ---
 

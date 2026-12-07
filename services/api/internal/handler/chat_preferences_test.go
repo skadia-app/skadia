@@ -252,6 +252,7 @@ func TestSendChatMessageUsesGoAgentAndPersistsAssistant(t *testing.T) {
 			backend_type = EXCLUDED.backend_type,
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report
@@ -303,6 +304,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 			backend_type = EXCLUDED.backend_type,
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report
@@ -424,3 +426,58 @@ func (s *handlerFakeStream) Current() llmwire.ChatStreamEvent {
 }
 
 func (s *handlerFakeStream) Err() error { return nil }
+
+func TestSendChatMessageAcceptsMultiByteUTF8UpTo4000Runes(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	h.Agent = agent.New(agent.Config{
+		LLMResolver: agent.NewLLMResolver(fakeAIBrokerConfigStore{}, agent.LLMResolverConfig{}),
+		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{Delta: "ok", FinishReason: "stop"}}}
+		},
+	})
+	sess, err := h.DB.CreateSession(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// Exactly 4000 German umlauts = 8000 UTF-8 bytes (> old 4096 byte cap) must be accepted.
+	payload, err := json.Marshal(map[string]string{
+		"message_id": "msg-utf8-ok",
+		"message":    strings.Repeat("ä", 4000),
+	})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+sess.ID+"/send", userID, payload)
+	w := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("4000-rune UTF-8 message status = %d body=%s, want 200", w.Code, w.Body.String())
+	}
+
+	// 4001 runes must still be rejected with 400.
+	tooLong, _ := json.Marshal(map[string]string{
+		"message_id": "msg-utf8-too-long",
+		"message":    strings.Repeat("ä", 4001),
+	})
+	req2 := chatPrefsRequest(t, http.MethodPost, "/sessions/"+sess.ID+"/send", userID, tooLong)
+	w2 := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w2, req2)
+	if w2.Code != http.StatusBadRequest {
+		t.Fatalf("4001-rune UTF-8 message status = %d body=%s, want 400", w2.Code, w2.Body.String())
+	}
+
+	// Oversized request body (> 64 KiB) must be rejected with 413 Request Entity Too Large.
+	oversized, _ := json.Marshal(map[string]string{
+		"message_id": "msg-too-large",
+		"message":    strings.Repeat("a", 70000),
+	})
+	req3 := chatPrefsRequest(t, http.MethodPost, "/sessions/"+sess.ID+"/send", userID, oversized)
+	w3 := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w3, req3)
+	if w3.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d body=%s, want 413", w3.Code, w3.Body.String())
+	}
+}

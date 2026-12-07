@@ -1464,14 +1464,13 @@ test_api_writable_runtime_paths_keep_host_owner_for_keep_id() {
 
     run_setup "$tmp"
 
-    grep -Eq 'unshare chown .*data/(litellm|library|ml|exports|imports)' "$tmp/commands.log" \
+    grep -Eq 'unshare chown .*data/(library|ml|exports|imports)' "$tmp/commands.log" \
         && fail "setup must not podman-unshare chown fresh API/ML writable paths; keep-id maps the host owner to the container UID"
     [ "$(stat -c '%a' "$tmp/data/library")" = "755" ] || fail "data/library mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/ml")" = "755" ] || fail "data/ml mode is not 755"
     [ "$(stat -c '%a' "$tmp/data/exports")" = "700" ] || fail "data/exports mode is not 700"
     [ "$(stat -c '%a' "$tmp/data/imports")" = "700" ] || fail "data/imports mode is not 700"
-    [ "$(stat -c '%a' "$tmp/data/litellm")" = "750" ] || fail "data/litellm mode is not 750"
-    [ "$(stat -c '%a' "$tmp/data/litellm/config.yaml")" = "640" ] || fail "data/litellm/config.yaml mode is not 640"
+    [ ! -e "$tmp/data/litellm" ] || fail "setup must not create legacy data/litellm directory"
 }
 
 test_api_writable_runtime_paths_repair_legacy_podman_subuid_owner() {
@@ -1482,7 +1481,7 @@ test_api_writable_runtime_paths_repair_legacy_podman_subuid_owner() {
     cat > "$tmp/bin/chmod" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "$*" = "0750 data/litellm" ]; then
+if [ "$*" = "0755 data/ml" ]; then
     exit 1
 fi
 exec /usr/bin/chmod "$@"
@@ -1491,10 +1490,10 @@ SH
 
     run_setup "$tmp"
 
-    grep -q 'unshare chown 0:0 data/litellm' "$tmp/commands.log" \
-        || fail "setup did not repair legacy subuid ownership for data/litellm"
-    grep -q 'unshare chmod 0750 data/litellm' "$tmp/commands.log" \
-        || fail "setup did not restore the data/litellm mode after ownership repair"
+    grep -q 'unshare chown 0:0 data/ml' "$tmp/commands.log" \
+        || fail "setup did not repair legacy subuid ownership for data/ml"
+    grep -q 'unshare chmod 0755 data/ml' "$tmp/commands.log" \
+        || fail "setup did not restore the data/ml mode after ownership repair"
     grep -q 'unshare chown 999:999' "$tmp/commands.log" \
         && fail "setup must not recreate legacy subuid ownership"
 }
@@ -2481,12 +2480,25 @@ test_external_s3_interactive_prompts_for_settings() {
 test_ml_prompt_no_longer_claims_s3_requirement() {
     assert_not_contains "photo embeddings require S3" "$ROOT/scripts/setup.sh"
     assert_contains '"CMD", "ollama", "list"' "$ROOT/docker-compose.yml"
-    assert_contains "/health/liveliness" "$ROOT/docker-compose.yml"
+    assert_not_contains "ghcr.io/berriai/litellm" "$ROOT/docker-compose.yml"
     assert_not_contains '"curl", "-sf", "http://localhost:11434/api/tags"' "$ROOT/docker-compose.yml"
     assert_not_contains '"curl", "-sf", "http://localhost:4000/health"' "$ROOT/docker-compose.yml"
     assert_contains 'BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}' "$ROOT/docker-compose.yml"
     assert_not_contains "kubernetes-deployment.md" "$ROOT/scripts/setup.sh"
     assert_not_contains "howto-storage-backend-migration.md" "$ROOT/scripts/setup.sh"
+}
+
+test_setup_warns_when_legacy_litellm_config_exists() {
+    local tmp
+    tmp="$(new_fixture)"
+    trap 'rm -rf "$tmp"' RETURN
+    mkdir -p "$tmp/data/litellm"
+    printf 'model_list: []\n' > "$tmp/data/litellm/config.yaml"
+
+    run_setup "$tmp"
+
+    assert_contains "litellm/config.yaml detected" "$tmp/out"
+    assert_contains "--remove-orphans" "$tmp/out"
 }
 
 test_kubernetes_target_exits_before_compose_state_mutation
@@ -2594,5 +2606,6 @@ test_quiet_local_garage_runs_init_only_with_flag
 test_interactive_local_garage_offers_init
 test_external_s3_interactive_prompts_for_settings
 test_ml_prompt_no_longer_claims_s3_requirement
+test_setup_warns_when_legacy_litellm_config_exists
 
 echo "setup internal tests passed"

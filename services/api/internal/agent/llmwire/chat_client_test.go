@@ -93,6 +93,7 @@ func TestChatCompletionsClientSendsOptionalProviderParamsOnlyWhenRequested(t *te
 	stream := NewChatCompletionsClient(server.URL, "key", nil).Stream(context.Background(), ChatRequest{
 		Model:                    "test-model",
 		Messages:                 []ChatMessage{{Role: "user", Content: "Hallo"}},
+		Tools:                    []ToolDefinition{{Name: "ping", InputSchema: json.RawMessage(`{"type":"object"}`)}},
 		IncludeUsage:             true,
 		DisableParallelToolCalls: true,
 	})

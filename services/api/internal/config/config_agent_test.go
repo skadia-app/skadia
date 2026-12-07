@@ -8,9 +8,9 @@ import (
 func TestLoadAgentDefaults(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://skadia:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
 	t.Setenv("READONLY_DATABASE_URL", "postgres://skadia_readonly:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
-	t.Setenv("LLM_MODEL", "")
 	t.Setenv("LLM_CONTEXT_WINDOW", "")
 	t.Setenv("LLM_ENCRYPTION_KEY", "")
+	t.Setenv("LLM_ALLOWED_ENDPOINTS", "")
 
 	cfg, err := Load()
 	if err != nil {
@@ -20,11 +20,41 @@ func TestLoadAgentDefaults(t *testing.T) {
 	if cfg.ReadonlyDatabaseURL == "" {
 		t.Fatal("ReadonlyDatabaseURL is empty")
 	}
-	if cfg.LLMModel != "" {
-		t.Fatalf("LLMModel = %q, want empty when LLM_MODEL is unset", cfg.LLMModel)
-	}
 	if cfg.LLMContextWindow != 8000 {
 		t.Fatalf("LLMContextWindow = %d, want 8000", cfg.LLMContextWindow)
+	}
+	if cfg.LLMAllowedEndpointsErr != nil {
+		t.Fatalf("LLMAllowedEndpointsErr = %v, want nil", cfg.LLMAllowedEndpointsErr)
+	}
+	if cfg.LLMEndpointPolicy == nil {
+		t.Fatal("LLMEndpointPolicy is nil, want initialized empty policy")
+	}
+}
+
+func TestLoadLLMAllowedEndpointsValidAndInvalid(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://skadia:secret@localhost:5432/skadia_test_abcdef123456?sslmode=disable")
+	t.Setenv("LLM_ALLOWED_ENDPOINTS", "host.containers.internal:8181,192.168.1.50:11434,10.0.10.0/24:8000")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load valid allowlist: %v", err)
+	}
+	if cfg.LLMAllowedEndpointsErr != nil {
+		t.Fatalf("LLMAllowedEndpointsErr = %v, want nil", cfg.LLMAllowedEndpointsErr)
+	}
+	if cfg.LLMEndpointPolicy == nil {
+		t.Fatal("LLMEndpointPolicy is nil")
+	}
+
+	// Invalid entry records LLMAllowedEndpointsErr without aborting Load() so
+	// maintenance subcommands can still run.
+	t.Setenv("LLM_ALLOWED_ENDPOINTS", "postgres:5432")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load invalid allowlist should not fail Load directly: %v", err)
+	}
+	if cfg.LLMAllowedEndpointsErr == nil {
+		t.Fatal("LLMAllowedEndpointsErr = nil, want error for blocked internal service")
 	}
 }
 

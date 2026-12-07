@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -422,7 +423,7 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 	profile := defaultProfiles["small"]
 	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
 
-	openAIParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, false, profile.MaxResponseTokens)
+	openAIParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
 	if !openAIParams.IncludeUsage {
 		t.Fatal("OpenAI chat params did not request streaming usage")
 	}
@@ -430,7 +431,15 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 		t.Fatal("OpenAI chat params did not disable parallel tool calls when tools are allowed")
 	}
 
-	llamaParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, false, profile.MaxResponseTokens)
+	anthropicParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendAnthropic}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
+	if !anthropicParams.IncludeUsage || !anthropicParams.DisableParallelToolCalls {
+		t.Fatal("Anthropic chat params did not enable usage and parallel tool control")
+	}
+	if anthropicParams.PresencePenalty != nil {
+		t.Fatal("Anthropic chat params must omit presence_penalty")
+	}
+
+	llamaParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendLlamaServer}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
 	if llamaParams.IncludeUsage {
 		t.Fatal("llama_server chat params requested provider-specific streaming usage")
 	}
@@ -448,7 +457,7 @@ func TestAgentChatParamsCanRequireToolChoice(t *testing.T) {
 		[]conversationMessage{{Role: "user", Content: "Wann war ich zuletzt schwimmen?"}},
 		[]llmwire.ToolDefinition{{Name: "query_activities"}},
 		true,
-		true,
+		"required",
 		profile.MaxResponseTokens,
 	)
 	if params.ToolChoice != "required" {
@@ -457,12 +466,19 @@ func TestAgentChatParamsCanRequireToolChoice(t *testing.T) {
 }
 
 func TestNewLLMClientUsesLongTimeoutForLocalStreams(t *testing.T) {
-	client := NewLLMClient(LLMConfig{BaseURL: "http://llm.test/v1"})
-	if client.HTTPClient == nil {
+	client, err := NewLLMClient(LLMConfig{BaseURL: "http://llm.test/v1"})
+	if err != nil {
+		t.Fatalf("NewLLMClient: %v", err)
+	}
+	openAIClient, ok := client.(*llmwire.ChatCompletionsClient)
+	if !ok {
+		t.Fatalf("client type = %T, want *llmwire.ChatCompletionsClient", client)
+	}
+	if openAIClient.HTTPClient == nil {
 		t.Fatal("HTTPClient is nil")
 	}
-	if client.HTTPClient.Timeout < 10*time.Minute {
-		t.Fatalf("HTTPClient.Timeout = %s, want at least 10m for local LLM streams", client.HTTPClient.Timeout)
+	if openAIClient.HTTPClient.Timeout < 10*time.Minute {
+		t.Fatalf("HTTPClient.Timeout = %s, want at least 10m for local LLM streams", openAIClient.HTTPClient.Timeout)
 	}
 }
 
@@ -638,10 +654,11 @@ func TestCollectLLMStreamAccumulatesSplitToolDeltasAndGeneratesMissingIDs(t *tes
 		}, FinishReason: "tool_calls"},
 	}}
 
-	calls, finishReason, streamed, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	res, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
+	calls, finishReason, streamed := res.toolCalls, res.finishReason, res.streamed
 	if streamed {
 		t.Fatal("streamed = true, want false for tool-only chunks")
 	}
@@ -669,10 +686,11 @@ func TestCollectLLMStreamDoesNotExecuteTextFallbackToolEnvelope(t *testing.T) {
 	}}}
 	sink := &captureSink{}
 
-	calls, finishReason, streamed, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
+	res, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
+	calls, finishReason, streamed := res.toolCalls, res.finishReason, res.streamed
 	if len(calls) != 0 {
 		t.Fatalf("calls = %#v, want no free-text fallback tool execution", calls)
 	}
@@ -689,12 +707,156 @@ func TestCollectLLMStreamDoesNotDuplicateRepeatedFullToolNames(t *testing.T) {
 		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-1", Name: "run_sql", Args: `{"sql":`}}},
 		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "run_sql", Args: `"SELECT 1"}`}}, FinishReason: "tool_calls"},
 	}}
-	calls, _, _, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	res, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
 	if err != nil {
 		t.Fatalf("collectLLMStream: %v", err)
 	}
+	calls := res.toolCalls
 	if len(calls) != 1 || calls[0].Name != "run_sql" {
 		t.Fatalf("calls = %#v, want one run_sql call", calls)
+	}
+}
+
+func TestCollectLLMStreamPreservesRepeatedSubstringChunksInToolName(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-1", Name: "get", Args: `{`}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "_"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "activity"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "_"}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, Name: "detail", Args: `"id":"a1"}`}}, FinishReason: "tool_calls"},
+	}}
+	res, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	calls := res.toolCalls
+	if len(calls) != 1 || calls[0].Name != "get_activity_detail" {
+		t.Fatalf("calls = %#v, want get_activity_detail", calls)
+	}
+}
+
+func TestCollectLLMStreamSplitsDistinctIDsSharingIndexZero(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-a", Name: "query_activities", Args: `{"limit":1}`}}},
+		{ToolCalls: []llmwire.ToolCallDelta{{Index: 0, ID: "call-b", Name: "get_gear_stats", Args: `{}`}}, FinishReason: "tool_calls"},
+	}}
+	res, err := collectLLMStream("message-1", stream, &captureSink{}, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	calls := res.toolCalls
+	if len(calls) != 2 {
+		t.Fatalf("len(calls) = %d, want 2: %#v", len(calls), calls)
+	}
+	if calls[0].ID != "call-a" || calls[0].Name != "query_activities" || calls[0].Args != `{"limit":1}` {
+		t.Fatalf("call[0] = %#v", calls[0])
+	}
+	if calls[1].ID != "call-b" || calls[1].Name != "get_gear_stats" || calls[1].Args != `{}` {
+		t.Fatalf("call[1] = %#v", calls[1])
+	}
+}
+
+func TestCollectLLMStreamSuppressesSplitRawToolMarkupAndPreservesPrefix(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{Delta: "Ich schaue nach. <to"},
+		{Delta: "ol_call>{\"name\":\"run_sql\"}</tool_call>", FinishReason: "stop"},
+	}}
+	sink := &captureSink{}
+	res, err := collectLLMStream("message-1", stream, sink, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if !res.streamed {
+		t.Fatal("streamed = false, want true for clean prefix")
+	}
+	if res.content != "Ich schaue nach. " {
+		t.Fatalf("content = %q, want %q", res.content, "Ich schaue nach. ")
+	}
+	var emitted strings.Builder
+	for _, ev := range sink.events {
+		if ev.Type == EventChunk {
+			emitted.WriteString(ev.Delta)
+		}
+	}
+	if emitted.String() != "Ich schaue nach. " {
+		t.Fatalf("emitted = %q, want %q", emitted.String(), "Ich schaue nach. ")
+	}
+}
+
+func TestTrimConversationToContextRemovesToolPairsAtomicallyAndDropsLeadingAssistant(t *testing.T) {
+	msgs := []conversationMessage{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "turn 1 " + strings.Repeat("a", 200)},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "c1", Name: "query", Args: `{}`}}},
+		{Role: "tool", ToolCallID: "c1", Content: strings.Repeat("b", 200)},
+		{Role: "user", Content: "turn 2"},
+	}
+	trimmed := trimConversationToContext(msgs, nil, 50, 120)
+	if len(trimmed) < 2 || trimmed[0].Role != "system" || trimmed[1].Role != "user" {
+		t.Fatalf("trimmed = %#v, want system followed by user without orphaned tool messages", trimmed)
+	}
+	for _, m := range trimmed {
+		if m.Role == "tool" {
+			t.Fatalf("trimmed left orphaned tool message: %#v", trimmed)
+		}
+	}
+}
+
+func TestBuildConversationDropsLeadingAssistantHistory(t *testing.T) {
+	msgs := buildConversation("sys", []ChatHistoryMessage{
+		{Role: "assistant", Content: "stale assistant"},
+		{Role: "user", Content: "u1"},
+		{Role: "assistant", Content: "a1"},
+	}, "u2", 3)
+	if len(msgs) != 4 || msgs[1].Role != "user" || msgs[1].Content != "u1" {
+		t.Fatalf("msgs = %#v, want leading assistant dropped", msgs)
+	}
+}
+
+func TestCollectLLMStreamEmitsSingleReasoningThinkingIndicatorAndPreservesExtraContent(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ReasoningDelta: "thinking part 1"},
+		{ReasoningDelta: "thinking part 2"},
+		{ToolCalls: []llmwire.ToolCallDelta{{
+			Index:        0,
+			ID:           "call-gem",
+			Name:         "query_activities",
+			Args:         `{}`,
+			ExtraContent: json.RawMessage(`{"google":{"thought_signature":"sig-123"}}`),
+		}}, FinishReason: "tool_calls"},
+	}}
+	sink := &captureSink{}
+	res, err := collectLLMStream("msg-1", stream, sink, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	thinkingCount := 0
+	for _, ev := range sink.events {
+		if ev.Type == EventThinking && ev.Step == ThinkingReasoning {
+			thinkingCount++
+		}
+	}
+	if thinkingCount != 1 {
+		t.Fatalf("ThinkingReasoning count = %d, want 1", thinkingCount)
+	}
+	if res.reasoningContent != "thinking part 1thinking part 2" {
+		t.Fatalf("reasoningContent = %q", res.reasoningContent)
+	}
+	if len(res.toolCalls) != 1 || !strings.Contains(string(res.toolCalls[0].ExtraContent), "sig-123") {
+		t.Fatalf("toolCalls = %#v, want preserved ExtraContent", res.toolCalls)
+	}
+}
+
+func TestTruncateIsRuneSafeForUTF8(t *testing.T) {
+	input := "Höhenmeter: äöüß🚴"
+	got := truncate(input, 15)
+	if !strings.HasPrefix(input, got) || len([]rune(got)) != 15 {
+		t.Fatalf("truncate(%q, 15) = %q (runes=%d), want valid 15-rune prefix", input, got, len([]rune(got)))
+	}
+	for _, r := range got {
+		if r == '\uFFFD' {
+			t.Fatalf("truncate produced invalid UTF-8 replacement rune in %q", got)
+		}
 	}
 }
 
@@ -964,4 +1126,148 @@ func hasLLMToolDefinition(tools []llmwire.ToolDefinition, name string) bool {
 		}
 	}
 	return false
+}
+
+func TestFitChatRequestPreservesCurrentUserMessageOnMultiHopTightContext(t *testing.T) {
+	profile := GetProfile("small", "", nil)
+	msgs := []conversationMessage{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "current user question"},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "c1", Name: "query", Args: `{}`}}},
+		{Role: "tool", ToolCallID: "c1", Content: strings.Repeat("x", 4000)},
+		{Role: "assistant", ToolCalls: []pendingToolCall{{ID: "c2", Name: "query", Args: `{}`}}},
+		{Role: "tool", ToolCallID: "c2", Content: strings.Repeat("y", 4000)},
+	}
+	// Tight context where shrinking tool results makes the request fit while preserving user question.
+	fit, ok := fitChatRequest(msgs, nil, &profile, 600, nil)
+	if !ok {
+		t.Fatalf("expected fitChatRequest to shrink tool results and succeed")
+	}
+	if len(fit.Messages) < 2 || fit.Messages[1].Role != "user" || fit.Messages[1].Content != "current user question" {
+		t.Fatalf("fit.Messages lost current user message: %#v", fit.Messages)
+	}
+
+	// Impossibly tight context must return ok=false rather than dropping current user message into [system, tool].
+	if badFit, ok := fitChatRequest(msgs, nil, &profile, 50, nil); ok {
+		t.Fatalf("expected ok=false for impossibly tight context, got %#v", badFit.Messages)
+	}
+}
+
+type backendLLMConfigStore struct {
+	backend string
+	baseURL string
+}
+
+func (s backendLLMConfigStore) GetLLMSystemConfig(context.Context) ([]model.LLMSystemConfig, error) {
+	base := s.baseURL
+	modelName := "model"
+	return []model.LLMSystemConfig{{
+		Role:        model.LLMRoleToolAgent,
+		BackendType: s.backend,
+		APIBase:     &base,
+		ModelName:   &modelName,
+		Enabled:     true,
+		EvalStatus:  model.LLMEvalStatusUntested,
+	}}, nil
+}
+
+func (backendLLMConfigStore) GetLLMAPIKeyEnc(context.Context, string) (string, error) { return "", nil }
+func (backendLLMConfigStore) GetLLMUserConfig(context.Context, string) ([]model.LLMUserConfig, error) {
+	return nil, nil
+}
+
+func TestAgentFinalHopSetsToolChoiceNoneForAnthropicAndOmitsToolsForOllama(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		backend        string
+		baseURL        string
+		wantTools      bool
+		wantToolChoice string
+	}{
+		{name: "anthropic", backend: model.LLMBackendAnthropic, baseURL: "https://api.anthropic.com/v1", wantTools: true, wantToolChoice: "none"},
+		{name: "ollama", backend: model.LLMBackendOllama, baseURL: "http://ollama:11434/v1", wantTools: false, wantToolChoice: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests []llmwire.ChatRequest
+			hopCount := 0
+			runtime := &fakeToolRuntime{
+				result: ToolRuntimeResult{Result: map[string]any{"activities": []any{}}, Summary: `{"activities":[]}`},
+			}
+			a := New(Config{
+				LLMResolver: NewLLMResolver(backendLLMConfigStore{backend: tc.backend, baseURL: tc.baseURL}, LLMResolverConfig{}),
+				Tools:       runtime,
+				StreamChat: func(_ context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
+					requests = append(requests, params)
+					hopCount++
+					if hopCount < defaultMaxHops {
+						return &fakeStream{events: []llmwire.ChatStreamEvent{{
+							ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: fmt.Sprintf("c%d", hopCount), Name: "query_activities", Args: `{}`}},
+							FinishReason: "tool_calls",
+						}}}
+					}
+					return &fakeStream{events: []llmwire.ChatStreamEvent{{Delta: "Done", FinishReason: "stop"}}}
+				},
+			})
+
+			sink := &captureSink{}
+			if err := a.Stream(context.Background(), ChatRequest{
+				UserID:    "u1",
+				MessageID: "m1",
+				Message:   "analysiere mein training",
+			}, sink); err != nil {
+				t.Fatalf("Stream: %v", err)
+			}
+			if len(requests) != defaultMaxHops {
+				t.Fatalf("hops = %d, want %d", len(requests), defaultMaxHops)
+			}
+			finalReq := requests[len(requests)-1]
+			if (len(finalReq.Tools) > 0) != tc.wantTools {
+				t.Fatalf("final hop len(Tools)=%d, wantTools=%v", len(finalReq.Tools), tc.wantTools)
+			}
+			if finalReq.ToolChoice != tc.wantToolChoice {
+				t.Fatalf("final hop ToolChoice=%q, want %q", finalReq.ToolChoice, tc.wantToolChoice)
+			}
+		})
+	}
+}
+
+func TestAgentErrorsWhenLengthTruncatedDuringReasoning(t *testing.T) {
+	a := New(Config{
+		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{}),
+		StreamChat: func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+			return &fakeStream{events: []llmwire.ChatStreamEvent{
+				{ReasoningDelta: "long chain of thought...", ReasoningField: "reasoning"},
+				{FinishReason: "length"},
+			}}
+		},
+	})
+	sink := &captureSink{}
+	err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "Hallo"}, sink)
+	if err == nil || !strings.Contains(err.Error(), "reasoning phase") {
+		t.Fatalf("err = %v, want reasoning phase truncation error", err)
+	}
+}
+
+func TestCollectLLMStreamMergesReasoningDetailsArraysAndPreservesReasoningField(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{ReasoningDelta: "groq thought", ReasoningField: "reasoning"},
+		{ReasoningDetails: json.RawMessage(`[{"type":"reasoning.text","text":"part1"}]`)},
+		{ReasoningDetails: json.RawMessage(`[{"type":"reasoning.encrypted","data":"sig"}]`)},
+		{Delta: "Antwort", FinishReason: "stop"},
+	}}
+	sink := &captureSink{}
+	res, err := collectLLMStream("m1", stream, sink, &TokenUsage{})
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if !res.hasReasoning {
+		t.Fatal("expected hasReasoning=true")
+	}
+	if res.reasoningContent != "" {
+		t.Fatalf("reasoningContent = %q, want empty when provider emitted 'reasoning' field", res.reasoningContent)
+	}
+	var merged []map[string]any
+	if err := json.Unmarshal(res.reasoningDetails, &merged); err != nil || len(merged) != 2 {
+		t.Fatalf("merged reasoningDetails = %s (err=%v), want 2-element array", string(res.reasoningDetails), err)
+	}
 }

@@ -4,18 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type WireClient struct {
 	HTTPClient *http.Client
 }
 
-const maxEvalToolCallIndex = 32
+const (
+	maxEvalToolCalls = 32
+	evalMaxTokens    = 1024
+)
 
 func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (Transcript, error) {
-	client := llmwire.NewChatCompletionsClient(candidate.APIBase, candidate.APIKey, c.HTTPClient)
+	backendType := strings.TrimSpace(candidate.BackendType)
+	if backendType == "" {
+		backendType = model.LLMBackendOpenAI
+	}
+	client, err := llmwire.NewProviderClient(backendType, candidate.APIBase, candidate.APIKey, c.HTTPClient)
+	if err != nil {
+		return Transcript{}, err
+	}
 	message := llmwire.ChatMessage{
 		Role:    "user",
 		Content: tc.Prompt,
@@ -31,9 +43,10 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 		Model:     candidate.ModelName,
 		Messages:  []llmwire.ChatMessage{message},
 		Tools:     evalToolDefinitions(tc),
-		MaxTokens: intPtr(512),
+		MaxTokens: intPtr(evalMaxTokens),
 	})
 	var out Transcript
+	acc := llmwire.NewToolCallAccumulator(maxEvalToolCalls)
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
@@ -44,20 +57,19 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 			out.FinishReason = event.FinishReason
 		}
 		for _, call := range event.ToolCalls {
-			if call.Index < 0 || call.Index > maxEvalToolCallIndex {
+			if call.Index < 0 || call.Index > maxEvalToolCalls {
 				return out, fmt.Errorf("provider tool call index %d is outside eval bounds", call.Index)
 			}
-			index := int(call.Index)
-			for len(out.ToolCalls) <= index {
-				out.ToolCalls = append(out.ToolCalls, ToolCall{})
-			}
-			if call.Name != "" {
-				out.ToolCalls[index].Name += call.Name
-			}
-			if call.Args != "" {
-				out.ToolCalls[index].Arguments += call.Args
+			if err := acc.Add(call); err != nil {
+				return out, err
 			}
 		}
+	}
+	for _, call := range acc.Finalize() {
+		out.ToolCalls = append(out.ToolCalls, ToolCall{
+			Name:      call.Name,
+			Arguments: call.Args,
+		})
 	}
 	return out, stream.Err()
 }

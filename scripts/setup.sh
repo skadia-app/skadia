@@ -593,7 +593,6 @@ prepare_optional_runtime_dirs() {
             "$DATA_ROOT/routing"
             "$DATA_ROOT/osm"
             "$DATA_ROOT/dem"
-            "$DATA_ROOT/litellm"
             "$DATA_ROOT/ml"
             "$DATA_ROOT/ollama"
             "$DATA_ROOT/models"
@@ -614,15 +613,11 @@ prepare_optional_runtime_dirs() {
 
     if [ "$DEPLOYMENT_PROFILE" = "full" ]; then
         prepare_api_writable_runtime_path "$DATA_ROOT/ml" 0755
-        prepare_api_writable_runtime_path "$DATA_ROOT/litellm" 0750
-        if [ ! -f "$DATA_ROOT/litellm/config.yaml" ]; then
-            if [ -f services/litellm/config.yaml ]; then
-                cp services/litellm/config.yaml "$DATA_ROOT/litellm/config.yaml"
-            else
-                printf 'model_list: []\n\nlitellm_settings:\n  drop_params: true\n  request_timeout: 120\n' > "$DATA_ROOT/litellm/config.yaml"
-            fi
-        fi
-        prepare_api_writable_runtime_path "$DATA_ROOT/litellm/config.yaml" 0640
+    fi
+
+    if [ -f "$DATA_ROOT/litellm/config.yaml" ]; then
+        warn "Legacy $DATA_ROOT/litellm/config.yaml detected — LiteLLM has been removed and this file may contain old plaintext LLM API keys."
+        warn "Remove it and any orphaned container with: rm -rf \"$DATA_ROOT/litellm\" (or: podman unshare rm -rf \"$DATA_ROOT/litellm\" if owned by a rootless sub-UID) && podman compose up -d --remove-orphans (rotate exposed provider keys)."
     fi
 
     if $GARAGE_INIT_REQUIRED && [ "${FS_TYPE:-}" = "btrfs" ]; then

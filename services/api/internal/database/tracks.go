@@ -335,10 +335,18 @@ func insertHeatmapRebuildTx(ctx context.Context, tx pgx.Tx, activityID string, i
 
 // BatchTrackIntersectsCircle checks which activities have tracks intersecting a circle.
 func (db *DB) BatchTrackIntersectsCircle(ctx context.Context, activityIDs []string, lat, lon, radiusM float64) (map[string]bool, error) {
+	return batchTrackIntersectsCircleQ(ctx, db.Pool, activityIDs, lat, lon, radiusM)
+}
+
+func (db *DB) BatchTrackIntersectsCircleTx(ctx context.Context, tx pgx.Tx, activityIDs []string, lat, lon, radiusM float64) (map[string]bool, error) {
+	return batchTrackIntersectsCircleQ(ctx, tx, activityIDs, lat, lon, radiusM)
+}
+
+func batchTrackIntersectsCircleQ(ctx context.Context, q dbQueryer, activityIDs []string, lat, lon, radiusM float64) (map[string]bool, error) {
 	if len(activityIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT activity_id, ST_DWithin(
 			track_simplified::geography,
 			ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
@@ -365,6 +373,14 @@ func (db *DB) BatchTrackIntersectsCircle(ctx context.Context, activityIDs []stri
 // for at least minDwellSeconds. Dwell is determined by: time span of low-speed
 // (< 3 m/s ≈ 10 km/h) GPS points within the geofence exceeds the threshold.
 func (db *DB) BatchDwellInCircle(ctx context.Context, activityIDs []string, lat, lon, radiusM float64, minDwellSeconds int) (map[string]bool, error) {
+	return batchDwellInCircleQ(ctx, db.Pool, activityIDs, lat, lon, radiusM, minDwellSeconds)
+}
+
+func (db *DB) BatchDwellInCircleTx(ctx context.Context, tx pgx.Tx, activityIDs []string, lat, lon, radiusM float64, minDwellSeconds int) (map[string]bool, error) {
+	return batchDwellInCircleQ(ctx, tx, activityIDs, lat, lon, radiusM, minDwellSeconds)
+}
+
+func batchDwellInCircleQ(ctx context.Context, q dbQueryer, activityIDs []string, lat, lon, radiusM float64, minDwellSeconds int) (map[string]bool, error) {
 	if len(activityIDs) == 0 {
 		return nil, nil
 	}
@@ -376,7 +392,7 @@ func (db *DB) BatchDwellInCircle(ctx context.Context, activityIDs []string, lat,
 	// HAVING COUNT(*) >= 30 prevents false positives from brief pass-throughs
 	// (e.g. two traffic light stops hours apart would have MAX-MIN >> 30min
 	// but only 2-5 low-speed points each).
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT activity_id,
 			MAX(time) - MIN(time) >= make_interval(secs => $5::float)
 		FROM activity_streams
@@ -411,10 +427,18 @@ func (db *DB) BatchDwellInCircle(ctx context.Context, activityIDs []string, lat,
 
 // BatchTrackIntersectsPolygon checks which activities have tracks intersecting a GeoJSON polygon.
 func (db *DB) BatchTrackIntersectsPolygon(ctx context.Context, activityIDs []string, geoJSONPolygon string) (map[string]bool, error) {
+	return batchTrackIntersectsPolygonQ(ctx, db.Pool, activityIDs, geoJSONPolygon)
+}
+
+func (db *DB) BatchTrackIntersectsPolygonTx(ctx context.Context, tx pgx.Tx, activityIDs []string, geoJSONPolygon string) (map[string]bool, error) {
+	return batchTrackIntersectsPolygonQ(ctx, tx, activityIDs, geoJSONPolygon)
+}
+
+func batchTrackIntersectsPolygonQ(ctx context.Context, q dbQueryer, activityIDs []string, geoJSONPolygon string) (map[string]bool, error) {
 	if len(activityIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := db.Pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT activity_id, ST_Intersects(
 			track_simplified,
 			ST_SetSRID(ST_GeomFromGeoJSON($1), 4326)

@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LLMSettingsPage from './LLMSettingsPage'
-import { runLLMEval, saveLLMRole, testLLMConnection, waiveLLMEval } from '@/api/llmSettings'
+import { fetchLLMModels, runLLMEval, saveLLMRole, testLLMConnection, waiveLLMEval } from '@/api/llmSettings'
 import { i18n } from '@/i18n/i18n'
 
 const mockState = vi.hoisted(() => ({
@@ -35,6 +35,7 @@ const mockState = vi.hoisted(() => ({
 vi.mock('@/api/llmSettings', () => ({
   fetchLLMConfig: vi.fn(async () => mockState.configs),
   saveLLMRole: vi.fn(),
+  fetchLLMModels: vi.fn(),
   fetchOllamaModels: vi.fn(),
   testLLMConnection: vi.fn(),
   runLLMEval: vi.fn(),
@@ -189,7 +190,7 @@ describe('LLMSettingsPage', () => {
     await enableSeparateRoles(user)
 
     await user.click(await screen.findByLabelText('Aktiviere Vision'))
-    await user.type(await screen.findByPlaceholderText('gpt-4o'), 'vision-model')
+    await user.type(await screen.findByPlaceholderText('model.gguf'), 'vision-model')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
     expect(saveLLMRole).toHaveBeenCalledWith(
@@ -203,10 +204,10 @@ describe('LLMSettingsPage', () => {
     )
   })
 
-  it('surfaces LiteLLM regeneration warnings returned by save', async () => {
+  it('surfaces warnings returned by save', async () => {
     vi.mocked(saveLLMRole).mockResolvedValueOnce({
       status: 'saved',
-      warning: 'optional LiteLLM config could not be regenerated',
+      warning: 'custom save warning',
     })
     mockState.configs = [
       {
@@ -228,7 +229,7 @@ describe('LLMSettingsPage', () => {
     await screen.findByText('Gemeinsames Backend')
     await user.click(screen.getByRole('button', { name: 'Speichern' }))
 
-    expect(await screen.findByRole('status')).toHaveTextContent('optional LiteLLM config could not be regenerated')
+    expect(await screen.findByRole('status')).toHaveTextContent('custom save warning')
   })
 
   it('shows save errors returned by the role config API', async () => {
@@ -474,7 +475,7 @@ describe('LLMSettingsPage', () => {
     )
   })
 
-  it('allows releasing an active role from the shared backend view', async () => {
+  it('allows waiving a failed role from the shared backend view and omits waiver form when untested', async () => {
     mockState.configs = [
       {
         role: 'tool_agent',
@@ -485,13 +486,15 @@ describe('LLMSettingsPage', () => {
         has_api_key: false,
         updated_at: '2026-05-12T00:00:00Z',
         capability_flags: ['tool_calls'],
-        eval_status: 'untested',
-        eval_report: {},
+        eval_status: 'failed',
+        eval_report: { failed_cases: ['tool_call_basic'] },
       },
       {
         role: 'vision',
-        backend_type: 'disabled',
-        enabled: false,
+        backend_type: 'llama_server',
+        api_base: 'https://llm.example/v1',
+        model_name: 'tool-model',
+        enabled: true,
         has_api_key: false,
         updated_at: '2026-05-12T00:00:00Z',
         capability_flags: [],
@@ -503,9 +506,93 @@ describe('LLMSettingsPage', () => {
     renderPage()
 
     await screen.findByText('Gemeinsames Backend')
+    expect(screen.getByText(/tool_call_basic/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Grund für Vision')).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('Grund für Tool-Agent'), 'Lokales Testmodell geprüft')
     await user.click(screen.getByRole('button', { name: 'Freigeben' }))
 
     expect(waiveLLMEval).toHaveBeenCalledWith('tool_agent', 'Lokales Testmodell geprüft')
+  })
+
+  it('switches provider presets, shows free-tier privacy hint, and discovers models via POST with matching role', async () => {
+    vi.mocked(fetchLLMModels).mockResolvedValueOnce([
+      { name: 'gemini-model-a', display_name: 'Gemini A' },
+      { name: 'gemini-model-b' },
+    ])
+    mockState.configs = [
+      {
+        role: 'tool_agent',
+        backend_type: 'llama_server',
+        api_base: 'http://host.containers.internal:8000/v1',
+        model_name: 'local-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    const providerSelect = await screen.findByLabelText('Anbieter')
+    await user.selectOptions(providerSelect, 'google_ai_studio')
+
+    expect(screen.getByDisplayValue('https://generativelanguage.googleapis.com/v1beta/openai')).toBeInTheDocument()
+    expect(screen.getByText(/Hinweis zum Free Tier/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Modelle laden' }))
+    expect(fetchLLMModels).toHaveBeenCalledWith({
+      role: 'tool_agent',
+      backend_type: 'openai',
+      api_base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      api_key: undefined,
+    })
+    expect(await screen.findByText('Gemini A (gemini-model-a)')).toBeInTheDocument()
+
+    // Switching to Anthropic updates wire backend_type and URL
+    await user.selectOptions(providerSelect, 'anthropic')
+    expect(screen.getByDisplayValue('https://api.anthropic.com/v1')).toBeInTheDocument()
+    expect(screen.queryByText(/Hinweis zum Free Tier/)).not.toBeInTheDocument()
+
+    // Switching to Custom OpenAI clears default URL and disables test button instead of falling back to OpenAI
+    await user.selectOptions(providerSelect, 'custom_openai')
+    expect(screen.getByRole('button', { name: 'Verbindung testen' })).toBeDisabled()
+  })
+
+  it('passes matching role with stored key to testLLMConnection from shared card', async () => {
+    vi.mocked(testLLMConnection).mockResolvedValueOnce({
+      success: true,
+      message: 'HTTP 200',
+      message_code: 'api_reachable',
+    })
+    mockState.configs = [
+      {
+        role: 'tool_agent',
+        backend_type: 'anthropic',
+        api_base: 'https://api.anthropic.com/v1',
+        model_name: 'claude-model',
+        enabled: true,
+        has_api_key: true,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'untested',
+        eval_report: {},
+      },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('Gemeinsames Backend')
+    await user.click(screen.getByRole('button', { name: 'Verbindung testen' }))
+
+    expect(testLLMConnection).toHaveBeenCalledWith({
+      role: 'tool_agent',
+      backend_type: 'anthropic',
+      api_base: 'https://api.anthropic.com/v1',
+      model_name: 'claude-model',
+      api_key: undefined,
+    })
   })
 })

@@ -13,7 +13,7 @@ type ToolGroup = {
   tools: Array<{ id: string; labelKey: string; requiredCapability?: CapabilityKey }>
 }
 
-const WRITE_TOOL_GROUPS: ToolGroup[] = [
+export const WRITE_TOOL_GROUPS: ToolGroup[] = [
   {
     titleKey: 'components.chatWriteToolSettings.groups.gear',
     tools: [
@@ -77,7 +77,14 @@ const WRITE_TOOL_GROUPS: ToolGroup[] = [
   },
   {
     titleKey: 'components.chatWriteToolSettings.groups.routes',
-    tools: [{ id: 'save_planned_route', labelKey: 'components.chatWriteToolSettings.tools.save_planned_route' }],
+    tools: [
+      { id: 'save_planned_route', labelKey: 'components.chatWriteToolSettings.tools.save_planned_route' },
+      {
+        id: 'create_routing_profile_variant',
+        labelKey: 'components.chatWriteToolSettings.tools.create_routing_profile_variant',
+        requiredCapability: 'badrouter',
+      },
+    ],
   },
 ]
 
