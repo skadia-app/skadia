@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Missing indexes on the map data tables are rebuilt automatically: the server checks them in the background after start and once a day and rebuilds missing ones without blocking the map data. Before, indexes lost during an import of map data or a repair of a damaged table stayed missing, so searches such as the street search became very slow (#233).
+- Repairing a damaged map data table keeps its column defaults, constraints, indexes, sequences and access rights, so later imports keep assigning way numbers (#233).
 - Hiding summits on an activity map or its fullscreen view keeps them hidden after switching the base map (#230).
 - The place search on the map and in an activity's location picker lists an exact town or summit match before similar street names and shows at most five results (#227).
 - While you type a new place search, the results of the previous search disappear at once, the loading indicator stays until the new results arrive, and Escape cancels a running search (#227).
@@ -22,6 +24,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- Administrators can check and rebuild the map data indexes with `api ensure-osm-indexes`, and switch the automatic background check off with `SKADIA_OSM_INDEX_MAINTENANCE=off`. On a database that lost indexes, the first check after the upgrade rebuilds them, which takes some time and disk activity on large tables (#233).
 - The summit collection map groups nearby summits and passes into a circle with their number at lower zoom levels; a click on a group zooms in, and from zoom 11 every summit shows on its own. The selected summit stays visible in orange at every zoom (#232).
 - Summits and passes look the same on every map: a dark triangle for summits and a diamond for passes and saddles. On the main map, summits you have visited show from zoom 7 and stand out from the lighter, smaller other summits, which show from zoom 12 (#230).
 - Summit names and elevations appear only where the base map does not show them itself, such as on satellite images, so names no longer appear twice; visited summits keep their name below zoom 12 on every base map. A new option in the map layer settings marks base maps that show summit names themselves (#230).
