@@ -1,0 +1,241 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/skadia-app/skadia/services/api/internal/editor"
+	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
+)
+
+// editWindowShadowFS adds the edit-sidecar writes of the trim and split
+// operations to the in-memory original-file store.
+type editWindowShadowFS struct {
+	sportFlowShadowFS
+}
+
+func (m editWindowShadowFS) Put(_ context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
+	raw, err := io.ReadAll(data)
+	if err != nil {
+		return shadowfs.FileRecord{}, err
+	}
+	id := uuid.NewString()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blobs[id] = raw
+	return shadowfs.FileRecord{ID: id, UserID: entry.UserID, FileType: entry.FileType}, nil
+}
+
+func (m editWindowShadowFS) Delete(_ context.Context, _, fileID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.blobs, fileID)
+	return nil
+}
+
+func newEditWindowFixture(t *testing.T) sportFlowFixture {
+	t.Helper()
+	f := newSportFlowFixture(t)
+	f.h.ShadowFS = editWindowShadowFS{f.fs}
+	return f
+}
+
+// importedActivity stores the synthetic 30-minute cycling GPX and imports
+// its streams and metrics through a reprocess.
+func (f sportFlowFixture) importedActivity(t *testing.T) string {
+	t.Helper()
+	return f.importedFile(t, "gpx", buildEditWindowGPX(0))
+}
+
+func (f sportFlowFixture) postEdit(t *testing.T, op, activityID string, body any) []byte {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+activityID+"/"+op, bytes.NewReader(raw))
+	req = req.WithContext(withUserAndAdmin(req.Context(), f.userID, false))
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", activityID)
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	switch op {
+	case "trim":
+		f.h.TrimActivity(w, req)
+	case "split":
+		f.h.SplitActivity(w, req)
+	default:
+		t.Fatalf("unknown edit op %q", op)
+	}
+	if w.Code != http.StatusOK && w.Code != http.StatusCreated {
+		t.Fatalf("%s status = %d, body = %s", op, w.Code, w.Body.String())
+	}
+	return w.Body.Bytes()
+}
+
+// windowState is the part of an activity row a trim or split rewrites.
+type windowState struct {
+	startedAt, endedAt time.Time
+	elapsed, moving    int
+	distance, avgSpeed float64
+	// Latitude of the start and end position, nil without a position.
+	startLat, endLat *float64
+}
+
+func (f sportFlowFixture) windowState(t *testing.T, activityID string) windowState {
+	t.Helper()
+	var s windowState
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT started_at, ended_at, COALESCE(elapsed_time_s, 0), COALESCE(moving_time_s, 0),
+		       COALESCE(distance_m, 0), COALESCE(avg_speed_ms, 0),
+		       ST_Y(start_location), ST_Y(end_location)
+		FROM activities WHERE id = $1`, activityID).
+		Scan(&s.startedAt, &s.endedAt, &s.elapsed, &s.moving, &s.distance, &s.avgSpeed, &s.startLat, &s.endLat); err != nil {
+		t.Fatalf("read activity window: %v", err)
+	}
+	return s
+}
+
+var editWindowBase = time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+
+func assertWindow(t *testing.T, label string, got windowState, from, to time.Time) {
+	t.Helper()
+	if !got.startedAt.Equal(from) || !got.endedAt.Equal(to) {
+		t.Errorf("%s: window = [%s, %s], want [%s, %s]", label,
+			got.startedAt.UTC().Format(time.TimeOnly), got.endedAt.UTC().Format(time.TimeOnly),
+			from.Format(time.TimeOnly), to.Format(time.TimeOnly))
+	}
+	if want := int(to.Sub(from).Seconds()); got.elapsed != want {
+		t.Errorf("%s: elapsed_time_s = %d, want %d", label, got.elapsed, want)
+	}
+	if got.moving > got.elapsed {
+		t.Errorf("%s: moving_time_s = %d exceeds elapsed %d", label, got.moving, got.elapsed)
+	}
+}
+
+// A reprocess of a trimmed activity keeps the trimmed window and the totals
+// over it, for every scope that rewrites the activity's metric columns.
+func TestReprocessKeepsTrimmedWindow(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedActivity(t)
+	whole := f.windowState(t, id)
+	assertWindow(t, "imported", whole, editWindowBase, editWindowBase.Add(30*time.Minute))
+	if whole.startLat == nil || whole.endLat == nil {
+		t.Fatalf("imported activity has no start/end position")
+	}
+
+	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
+	f.postEdit(t, "trim", id, map[string]string{
+		"trim_start": from.Format(time.RFC3339), "trim_end": to.Format(time.RFC3339),
+	})
+	trimmed := f.windowState(t, id)
+	assertWindow(t, "trimmed", trimmed, from, to)
+	if trimmed.distance >= whole.distance {
+		t.Fatalf("trim kept distance %.1f of the whole file (%.1f)", trimmed.distance, whole.distance)
+	}
+
+	for _, scope := range [][]string{{"metrics"}, {"sport_type"}, {"streams", "metrics", "sport_type", "details"}} {
+		f.reprocess(t, id, scope...)
+		got := f.windowState(t, id)
+		label := "reprocess " + scopeLabel(scope)
+		assertWindow(t, label, got, from, to)
+		if math.Abs(got.distance-trimmed.distance) > 0.01 {
+			t.Errorf("%s: distance_m = %.2f, want trimmed %.2f", label, got.distance, trimmed.distance)
+		}
+		if math.Abs(got.avgSpeed-trimmed.avgSpeed) > 0.0001 {
+			t.Errorf("%s: avg_speed_ms = %.4f, want trimmed %.4f", label, got.avgSpeed, trimmed.avgSpeed)
+		}
+		// Cycling moves for the first 5 minutes of the window (3 m/s) and
+		// crawls below the threshold for the rest (0.3 m/s).
+		if got.moving != 300 {
+			t.Errorf("%s: moving_time_s = %d, want 300", label, got.moving)
+		}
+		if got.startLat == nil || got.endLat == nil ||
+			*got.startLat <= *whole.startLat || *got.endLat >= *whole.endLat {
+			t.Errorf("%s: positions = (%v, %v), want inside the whole-file (%.6f, %.6f)",
+				label, got.startLat, got.endLat, *whole.startLat, *whole.endLat)
+		}
+	}
+}
+
+// A reprocess of the first part of a split activity keeps its end at the
+// split point instead of re-covering the second part.
+func TestReprocessKeepsSplitWindow(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedActivity(t)
+
+	splitAt := editWindowBase.Add(20 * time.Minute)
+	var resp struct {
+		NewActivityID string `json:"new_activity_id"`
+	}
+	if err := json.Unmarshal(f.postEdit(t, "split", id, map[string]string{"split_at": splitAt.Format(time.RFC3339)}), &resp); err != nil {
+		t.Fatalf("decode split response: %v", err)
+	}
+	split := f.windowState(t, id)
+	assertWindow(t, "split part 1", split, editWindowBase, splitAt)
+
+	f.reprocess(t, id, "metrics")
+	got := f.windowState(t, id)
+	assertWindow(t, "reprocess part 1", got, editWindowBase, splitAt)
+	if math.Abs(got.distance-split.distance) > 0.01 {
+		t.Errorf("distance_m = %.2f, want split %.2f", got.distance, split.distance)
+	}
+
+	// The second part has no original file of its own.
+	err := f.h.reprocessActivity(context.Background(), resp.NewActivityID, f.userID, map[string]bool{"metrics": true}, 0, false, nil)
+	if !errors.Is(err, errNoOriginalFile) {
+		t.Errorf("reprocess part 2: err = %v, want errNoOriginalFile", err)
+	}
+}
+
+// A stored window with fewer than two points of the original file (none, or
+// a single one without duration) stops the reprocess instead of restoring the
+// whole file.
+func TestApplyEditWindowRejectsTooFewPoints(t *testing.T) {
+	for name, bounds := range map[string][2]time.Duration{
+		"empty":     {2 * time.Hour, 3 * time.Hour},
+		"one point": {5*time.Minute - time.Second, 5*time.Minute + time.Second},
+	} {
+		data := parseReprocessSportTestGPX(t, "cycling")
+		from, to := editWindowBase.Add(bounds[0]), editWindowBase.Add(bounds[1])
+		err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", "")
+		if !errors.Is(err, editor.ErrWindowTooFewPoints) {
+			t.Errorf("%s: err = %v, want ErrWindowTooFewPoints", name, err)
+		}
+		if !data.StartedAt.Equal(editWindowBase) {
+			t.Errorf("%s: started_at changed to %s on a rejected window", name, data.StartedAt)
+		}
+	}
+}
+
+// Streams and track points stay whole: edits are non-destructive.
+func TestApplyEditWindowKeepsStreams(t *testing.T) {
+	data := parseReprocessSportTestGPX(t, "cycling")
+	streams, track := len(data.Streams), len(data.TrackPoints)
+	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(15*time.Minute)
+	if err := applyEditWindow(data, editor.Window{From: &from, To: &to}, "cycling", ""); err != nil {
+		t.Fatalf("applyEditWindow: %v", err)
+	}
+	if len(data.Streams) != streams || len(data.TrackPoints) != track {
+		t.Errorf("streams/track = %d/%d, want whole %d/%d", len(data.Streams), len(data.TrackPoints), streams, track)
+	}
+	if !data.StartedAt.Equal(from) || !data.EndedAt.Equal(to) || data.ElapsedTimeS != 600 {
+		t.Errorf("window = [%s, %s] elapsed %d, want [%s, %s] 600", data.StartedAt, data.EndedAt, data.ElapsedTimeS, from, to)
+	}
+}
+
+func scopeLabel(scope []string) string {
+	if len(scope) == 0 {
+		return "all"
+	}
+	b, _ := json.Marshal(scope)
+	return string(b)
+}
