@@ -265,7 +265,16 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("get activity: get gear assignments failed", "id", id, "error", gearErr)
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, activity)
+	// Value check: read only, the totals and decisions stay
+	// as stored; stale says a re-check would change them.
+	resp := activityDetailResponse{Activity: activity}
+	if vc, vcErr := h.DB.GetActivityValueCheck(r.Context(), id); vcErr == nil {
+		resp.ValueCheck = vc
+	} else {
+		slog.Warn("get activity: value check failed", "id", id, "error", vcErr)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
 // GetChildActivities returns all child activities for a multisport parent.

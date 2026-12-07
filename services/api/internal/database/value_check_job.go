@@ -132,7 +132,7 @@ func (db *DB) PreviewActivityTotals(ctx context.Context, activityID string) (Val
 		return out, fmt.Errorf("begin value preview: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // read only
-	p, err := prepareActivityTotalsTx(ctx, tx, activityID, TotalsOptions{}, false)
+	p, err := prepareActivityTotalsTx(ctx, tx, activityID, TotalsOptions{}, preparePreview)
 	if err != nil {
 		return out, err
 	}

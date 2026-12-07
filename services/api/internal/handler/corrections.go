@@ -106,6 +106,20 @@ func (h *Handler) ResetActivityDistance(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) runDistanceResetJob(jobID, activityID, userID string) {
+	h.runDistanceFileJob(jobID, activityID, userID, false)
+}
+
+// runDistanceClearJob removes the distance decision (the policy decides
+// again) after making sure the file distance is stored, like
+// runDistanceResetJob.
+func (h *Handler) runDistanceClearJob(jobID, activityID, userID string) {
+	h.runDistanceFileJob(jobID, activityID, userID, true)
+}
+
+// runDistanceFileJob re-parses the original file when the stored file
+// distance is unknown, then stores the user's file decision for the
+// distance or, with clear, removes the distance decision.
+func (h *Handler) runDistanceFileJob(jobID, activityID, userID string, clear bool) {
 	ctx := context.Background()
 
 	defer func() {
@@ -134,10 +148,12 @@ func (h *Handler) runDistanceResetJob(jobID, activityID, userID string) {
 		}
 	}
 
-	if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
-		UserDecision: &database.UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceFile},
-	}); err != nil {
-		slog.Error("distance reset: apply file distance failed", "error", err, "activity_id", activityID)
+	ud := database.UserDecision{Metric: valuecheck.MetricDistance, Source: valuecheck.SourceFile}
+	if clear {
+		ud = database.UserDecision{Metric: valuecheck.MetricDistance, Clear: true}
+	}
+	if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{UserDecision: &ud}); err != nil {
+		slog.Error("distance reset: apply file distance failed", "error", err, "activity_id", activityID, "clear", clear)
 		h.DB.CompleteBackgroundJob(ctx, jobID, true, valueDecisionJobError(err))
 		return
 	}
