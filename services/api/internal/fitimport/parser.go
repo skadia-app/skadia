@@ -2303,9 +2303,11 @@ func timerStoppedAt(events []model.EventRecord) time.Time {
 
 // extendWindowEnd returns the window end for an activity starting at
 // data.StartedAt: at least end and start + elapsed time, extended over the
-// records contiguous with it (record gaps up to the recording-gap threshold),
-// but not past stopAt when the timer was stopped. Isolated records with a
-// wrong clock (far-future timestamps, clock jumps) do not move the end.
+// records contiguous with it (record gaps up to the recording-gap threshold,
+// or longer pauses after which the cumulative distance continues below
+// data.DistanceM, the summed session distance), but not past stopAt when the
+// timer was stopped. Isolated far-future records and clock jumps beyond the
+// pause bound do not move the end (see activityutil.ContiguousRecordingEnd).
 func extendWindowEnd(data *model.ActivityData, end, stopAt time.Time) time.Time {
 	start := data.StartedAt
 	if !start.IsZero() {
@@ -2316,7 +2318,7 @@ func extendWindowEnd(data *model.ActivityData, end, stopAt time.Time) time.Time 
 	if end.IsZero() {
 		end = start
 	}
-	return activityutil.ContiguousRecordingEnd(data.Streams, end, stopAt)
+	return activityutil.ContiguousRecordingEnd(data.Streams, end, stopAt, data.DistanceM)
 }
 
 // resolveActivityWindow derives StartedAt, EndedAt and ElapsedTimeS from the
@@ -2331,9 +2333,13 @@ func extendWindowEnd(data *model.ActivityData, end, stopAt time.Time) time.Time 
 // elapsed time) and, for single-session files, to the span of the records up
 // to the session end or contiguous with it. All records are stored as the
 // activity's streams, so records written right after the session end are part
-// of the recording. Records separated from it by more than the recording-gap
-// threshold (a clock jump or a single far-future timestamp) and records after
-// the timer was stopped (stopAt) are not. With several sessions (same-sport
+// of the recording, including records after a longer pause when the
+// cumulative distance continues and the session total distance
+// (data.DistanceM) is not yet reached (see
+// activityutil.ContiguousRecordingEnd for the guards). Records separated from
+// it by more than the recording-gap threshold otherwise (a single far-future
+// timestamp, a clock jump beyond the pause bound) and records after the timer
+// was stopped (stopAt) are not. With several sessions (same-sport
 // files merged into one activity) the records belong to all sessions and
 // mergeSessionTotals sums the per-session totals and extends the window, so
 // the records must not be applied to the first session here.
@@ -2366,7 +2372,7 @@ func resolveActivityWindow(data *model.ActivityData, session *mesgdef.Session, s
 			anchor = byElapsed
 		}
 		lastRecord := latestTimeAtOrBefore(data.Streams, anchor)
-		if recordEnd := activityutil.ContiguousRecordingEnd(data.Streams, anchor, stopAt); recordEnd.After(anchor) {
+		if recordEnd := activityutil.ContiguousRecordingEnd(data.Streams, anchor, stopAt, data.DistanceM); recordEnd.After(anchor) {
 			end = recordEnd
 			lastRecord = recordEnd
 		}
