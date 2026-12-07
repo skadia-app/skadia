@@ -1,10 +1,12 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -520,15 +522,47 @@ func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]G
 const pmcColumnsSQL = `time, power_w, heart_rate, cadence, speed_ms, grade_pct, gap_speed_ms, developer_fields`
 
 // pmcFileSQL is the load of an activity whose values are the stored ones:
-// getStreamPoints restricted to pmcColumnsSQL, same row order.
-const pmcFileSQL = `SELECT ` + pmcColumnsSQL + ` FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`
+// getStreamPoints restricted to pmcColumnsSQL plus distance_m, which only
+// orders same-second rows (sortSameSecondByDistance) and is cleared again.
+// The SQL orders by time alone: a second sort key costs a full sort of the
+// activity per chunk, the stable sort in Go only touches equal-time runs.
+const pmcFileSQL = `SELECT ` + pmcColumnsSQL + `, distance_m FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`
+
+// sortSameSecondByDistance orders rows with equal time by distance_m
+// ascending, NULL last, like the derived loads' SQL order. pts must be
+// ordered by time already.
+func sortSameSecondByDistance(pts []model.StreamPoint) {
+	for i := 0; i < len(pts); {
+		j := i + 1
+		for j < len(pts) && pts[j].Time.Equal(pts[i].Time) {
+			j++
+		}
+		if j-i > 1 && !slices.IsSortedFunc(pts[i:j], compareDistanceNilLast) {
+			slices.SortStableFunc(pts[i:j], compareDistanceNilLast)
+		}
+		i = j
+	}
+}
+
+func compareDistanceNilLast(a, b model.StreamPoint) int {
+	switch {
+	case a.DistanceM == nil && b.DistanceM == nil:
+		return 0
+	case a.DistanceM == nil:
+		return 1
+	case b.DistanceM == nil:
+		return -1
+	}
+	return cmp.Compare(*a.DistanceM, *b.DistanceM)
+}
 
 // GetEffectiveStreamPointsPMC loads the stream points of an activity for
 // the training load with effective speed and grade. Only the fields
 // pmcColumnsSQL names are set, plus the position, altitude, distance and
 // accuracy of a derived load; every other field of a point is nil. For an
 // activity whose values are the stored ones the points equal those of
-// GetStreamPoints on the pmcColumnsSQL fields, in the same order. sources
+// GetStreamPoints on the pmcColumnsSQL fields, up to the order of rows with
+// the same timestamp, which is by device distance here (NULL last). sources
 // come from LoadEffectiveStreamSources, once per bulk run.
 func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPoint, EffectiveStreamMeta, error) {
 	derived := src.Derives()
@@ -553,6 +587,8 @@ func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.Effecti
 		dest := []any{&s.Time, &s.PowerW, &s.HeartRate, &s.Cadence, &s.SpeedMS, &s.GradePct, &s.GapSpeedMS, &s.DeveloperFields}
 		if derived {
 			dest = append(dest, &s.Lat, &s.Lng, &s.AltitudeM, &s.DistanceM, &s.GpsAccuracyM)
+		} else {
+			dest = append(dest, &s.DistanceM)
 		}
 		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
@@ -566,6 +602,10 @@ func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.Effecti
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
 	}
 	if !derived {
+		sortSameSecondByDistance(pts)
+		for i := range pts {
+			pts[i].DistanceM = nil
+		}
 		return pts, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, nil
 	}
 	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)

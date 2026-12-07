@@ -2,7 +2,9 @@ package database
 
 import (
 	"reflect"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
@@ -32,7 +34,8 @@ func (e *vtEnv) pmcLoad(id string) ([]model.StreamPoint, EffectiveStreamMeta, mo
 }
 
 // The training-load loader of an activity with stored values equals
-// getStreamPoints on its fields, in the same order.
+// getStreamPoints on its fields; rows of one second are ordered by device
+// distance, which getStreamPoints leaves open.
 func TestEffectiveStreamPointsPMC_FileOnlyEqualsRaw(t *testing.T) {
 	e := newVTEnv(t)
 	id := e.esActivity(esFixture{extras: true})
@@ -45,6 +48,17 @@ func TestEffectiveStreamPointsPMC_FileOnlyEqualsRaw(t *testing.T) {
 	}
 	if len(pts) != len(raw) || len(pts) == 0 {
 		t.Fatalf("%d rows, want %d", len(pts), len(raw))
+	}
+	sortSameSecondByDistance(raw)
+	// The fixture marks its three same-second rows 1, 2, 3 in distance order.
+	first := slices.IndexFunc(pts, func(p model.StreamPoint) bool { return p.HeartRate != nil && *p.HeartRate == 1 })
+	if first < 0 || first+2 >= len(pts) {
+		t.Fatalf("same-second rows not found (%d)", first)
+	}
+	for i, want := range []int16{1, 2, 3} {
+		if hr := pts[first+i].HeartRate; hr == nil || *hr != want {
+			t.Fatalf("same-second row %d: heart rate %v, want %d", i, hr, want)
+		}
 	}
 	for i := range raw {
 		if !reflect.DeepEqual(pts[i], pmcFields(raw[i])) {
@@ -127,5 +141,58 @@ func TestEffectiveStreamPointsPMC_DEMGradeOnly(t *testing.T) {
 	}
 	if !reflect.DeepEqual(meta.DerivedFields, []string{"grade_pct"}) {
 		t.Errorf("meta %+v", meta)
+	}
+}
+
+func TestSortSameSecondByDistance(t *testing.T) {
+	t0 := time.Date(2032, 1, 1, 0, 0, 0, 0, time.UTC)
+	row := func(sec int, dist *float64, hr int16) model.StreamPoint {
+		return model.StreamPoint{Time: t0.Add(time.Duration(sec) * time.Second), DistanceM: dist, HeartRate: new(hr)}
+	}
+	pts := []model.StreamPoint{
+		row(0, new(5.0), 1),
+		row(1, nil, 2), row(1, new(9.0), 3), row(1, new(2.0), 4), row(1, nil, 5),
+		row(2, new(1.0), 6),
+	}
+	sortSameSecondByDistance(pts)
+	var got []int16
+	for _, p := range pts {
+		got = append(got, *p.HeartRate)
+	}
+	// Equal keys (the two NULL distances) keep their input order.
+	if want := []int16{1, 4, 3, 2, 5, 6}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
+
+func BenchmarkSortSameSecondByDistance50k(b *testing.B) {
+	t0 := time.Date(2032, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		reversed bool
+	}{{"ordered", false}, {"reversed", true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			src := make([]model.StreamPoint, 50000)
+			for i := range src {
+				d := float64(i%2) * 0.3
+				if tc.reversed {
+					d = 0.3 - d
+				}
+				src[i] = model.StreamPoint{Time: t0.Add(time.Duration(i/2) * time.Second), DistanceM: &d}
+			}
+			pts := make([]model.StreamPoint, len(src))
+			for range b.N {
+				copy(pts, src)
+				sortSameSecondByDistance(pts)
+			}
+		})
+	}
+}
+
+func BenchmarkCopyOnly50k(b *testing.B) {
+	src := make([]model.StreamPoint, 50000)
+	pts := make([]model.StreamPoint, len(src))
+	for range b.N {
+		copy(pts, src)
 	}
 }
