@@ -228,7 +228,20 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	// user-id under details.user_id. This avoids FK violations when the failure
 	// happens AFTER `DELETE FROM users` (the user row is gone but the audit
 	// insert would otherwise FK-violate).
+	//
+	// The phase-2 transaction runs on conn as well, so a job status write on
+	// conn while it is open would become part of it: it fails once the
+	// transaction is aborted, and the deferred rollback discards it otherwise.
+	// rollbackPhase2Tx ends that transaction first.
+	var phase2Tx pgx.Tx
+	rollbackPhase2Tx := func() {
+		if phase2Tx != nil {
+			_ = phase2Tx.Rollback(ctx)
+			phase2Tx = nil
+		}
+	}
 	recordPurgeFailure := func(phase, errMsg string) {
+		rollbackPhase2Tx()
 		if _, err := conn.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, finished_at = NOW()
 			WHERE id = $1`, purgeJobID, errMsg); err != nil {
 			slog.Error("GDPR: recordPurgeFailure update failed", "user_id", userID, "error", err)
@@ -257,11 +270,31 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	// on an already-empty table is a no-op).
 	var phase1Errors []string
 
+	// Each delete runs in its own transaction configured by
+	// configureAccountPurgeTx: the statements are prepared on this pooled
+	// connection, and a generic plan would make TimescaleDB decompress nearly
+	// every compressed chunk of activity_streams or health_monitoring_samples
+	// instead of deleting this user's batches (see forceCustomPlanTx).
+	execDelete := func(sql string, args ...any) error {
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx) //nolint:errcheck
+		if err := configureAccountPurgeTx(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+
 	retryDelete := func(name, sql string, args ...any) {
 		const maxAttempts = 3
 		var lastErr error
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			if _, err := conn.Exec(ctx, sql, args...); err != nil {
+			if err := execDelete(sql, args...); err != nil {
 				lastErr = err
 				if !isTransientPgError(err) || attempt == maxAttempts {
 					break
@@ -281,41 +314,8 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 
 	actIDs := db.getUserActivityIDs(ctx, userID)
 	if len(actIDs) > 0 {
-		// Run activity_streams deletion inside a transaction with unlimited
-		// TimescaleDB DML decompression so users with large compressed chunks
-		// do not hit the default 100k tuple cap during GDPR purge.
-		const maxAttempts = 3
-		var lastErr error
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			tx, txErr := conn.Begin(ctx)
-			if txErr != nil {
-				lastErr = txErr
-			} else {
-				err := setUnlimitedDecompressionTx(ctx, tx)
-				if err == nil {
-					_, err = tx.Exec(ctx, `DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
-				}
-				if err == nil {
-					err = tx.Commit(ctx)
-				} else {
-					_ = tx.Rollback(ctx)
-				}
-				lastErr = err
-			}
-			if lastErr == nil {
-				break
-			}
-			if !isTransientPgError(lastErr) || attempt == maxAttempts {
-				slog.Error("GDPR: delete phase1 table failed permanently",
-					"table", "activity_streams", "error", lastErr)
-				phase1Errors = append(phase1Errors, fmt.Sprintf("activity_streams: %s", lastErr))
-				break
-			}
-			backoff := time.Duration(attempt) * 250 * time.Millisecond
-			slog.Warn("GDPR: phase1 delete transient error, retrying",
-				"table", "activity_streams", "attempt", attempt, "backoff_ms", backoff.Milliseconds(), "error", lastErr)
-			time.Sleep(backoff)
-		}
+		retryDelete("activity_streams",
+			`DELETE FROM activity_streams WHERE activity_id = ANY($1)`, actIDs)
 	}
 
 	segIDs := db.getUserSegmentIDs(ctx, userID)
@@ -381,6 +381,17 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	phase2Tx = tx
+
+	// DELETE FROM users cascades to activities and from there, per chunk, to
+	// activity_streams (and to health_monitoring_samples). Those cascade
+	// statements run once per activity and may move to a generic plan after
+	// five runs, which would decompress nearly every compressed chunk (see
+	// forceCustomPlanTx).
+	if err := configureAccountPurgeTx(ctx, tx); err != nil {
+		recordPurgeFailure("phase2_tx_settings", err.Error())
+		return fmt.Errorf("GDPR: %w", err)
+	}
 
 	// Safety net — verify user is still marked for deletion.
 	var deletedAt *time.Time
@@ -393,6 +404,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		// Skipped is NOT a failure — the user revoked their deletion. The
 		// user still exists at this point, so we can keep the FK on user_id
 		// intact for the audit event.
+		rollbackPhase2Tx()
 		if _, err := conn.Exec(ctx,
 			`UPDATE background_jobs SET status = 'completed', error = 'skipped: user not marked for deletion', finished_at = NOW()
 			 WHERE id = $1`, purgeJobID); err != nil {

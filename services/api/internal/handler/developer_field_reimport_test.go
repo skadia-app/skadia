@@ -275,7 +275,7 @@ func (f reimportFixture) rows(t *testing.T, activityID string) []gotRow {
 		       heart_rate, altitude_m,
 		       COALESCE(running_smoothness_pct::text, 'NULL'), COALESCE(glucose_mg_dl::text, 'NULL')
 		FROM activity_streams WHERE activity_id = $1
-		ORDER BY time, developer_fields IS NULL, developer_fields::text`,
+		ORDER BY time, developer_fields IS NULL, developer_fields::text, heart_rate NULLS FIRST`,
 		activityID, f.base, model.DeveloperFieldsFormatKey)
 	if err != nil {
 		t.Fatalf("read stream rows: %v", err)

@@ -646,8 +646,8 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 		return nil
 	}
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
-			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		if err := ConfigureStreamUpdateTx(ctx, tx); err != nil {
+			return err
 		}
 		_, err := tx.Exec(ctx, `
 			UPDATE activity_streams AS a
@@ -1760,7 +1760,9 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 		return fmt.Errorf("delete activity: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+	// Custom plans keep the cascade to activity_streams a direct delete of the
+	// activity's compressed batches (see forceCustomPlanTx).
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return fmt.Errorf("delete activity: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
@@ -1775,6 +1777,31 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 		return fmt.Errorf("delete activity: commit: %w", err)
 	}
 	db.refreshGroupsAfterActivityDelete(userID, []string{id}, groupFlags)
+	return nil
+}
+
+// DeleteMultisportParent deletes the multisport group parent parentID of
+// userID. The caller releases the group's children first. A parent that no
+// longer exists is not an error.
+func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("delete multisport parent: begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	// The parent has no stream rows, but the cascade still runs per chunk of
+	// activity_streams; custom plans keep it from decompressing them.
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
+		return fmt.Errorf("delete multisport parent: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
+		parentID, userID); err != nil {
+		return fmt.Errorf("delete multisport parent: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("delete multisport parent: commit: %w", err)
+	}
 	return nil
 }
 
@@ -1838,7 +1865,7 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
@@ -2445,13 +2472,14 @@ func (db *DB) CountStreamChannels(ctx context.Context, activityID string) (int, 
 }
 
 // DeleteStreams removes all stream points for an activity under the activity's
-// stream lock with unlimited TimescaleDB DML decompression.
+// stream lock.
 func (db *DB) DeleteStreams(ctx context.Context, activityID string) error {
 	return db.DeleteStreamsLocked(ctx, activityID)
 }
 
 // DeleteStreamsTx removes all stream points for an activity within a
-// caller-managed transaction holding the activity's stream lock.
+// caller-managed transaction holding the activity's stream lock. The caller
+// must have called forceCustomPlanTx on tx.
 func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	return deleteStreams(ctx, tx, activityID)
 }

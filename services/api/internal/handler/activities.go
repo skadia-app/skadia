@@ -1711,9 +1711,7 @@ func (h *Handler) UngroupActivities(w http.ResponseWriter, r *http.Request) {
 	h.cleanupActivityFiles(deleteCtx, userID, parentID)
 
 	// Delete the parent.
-	if _, err := h.DB.Pool.Exec(deleteCtx,
-		`DELETE FROM activities WHERE id = $1 AND user_id = $2 AND sport_type = 'multisport'`,
-		parentID, userID); err != nil {
+	if err := h.DB.DeleteMultisportParent(deleteCtx, userID, parentID); err != nil {
 		slog.Error("ungroup activities: delete parent failed", "parent_id", parentID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to delete multisport group", r.URL.Path)
 		return

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -125,5 +126,74 @@ func TestDeleteUserDataRemovesRoutePublicationEventsForPurgedSubjects(t *testing
 	}
 	if actorUserID != nil {
 		t.Fatalf("actor-only event actor_user_id = %q, want NULL", *actorUserID)
+	}
+}
+
+func gdprPurgeJobStatus(t *testing.T, ctx context.Context, db *DB, userID string) (string, string) {
+	t.Helper()
+	var status, errText string
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT status, COALESCE(error, '') FROM background_jobs
+		WHERE job_type = 'gdpr_purge' AND user_id = $1
+		ORDER BY started_at DESC LIMIT 1`, userID).Scan(&status, &errText); err != nil {
+		t.Fatalf("read purge job: %v", err)
+	}
+	return status, errText
+}
+
+// TestDeleteUserDataRecordsSkippedJobStatus verifies that a purge of a user
+// who is no longer marked for deletion leaves its job row completed: the
+// status write must not be part of the rolled-back purge transaction.
+func TestDeleteUserDataRecordsSkippedJobStatus(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source)
+		VALUES ($1, $2, $3, true, 'test')`,
+		userID, "gdpr_skip_"+userID[:8], "gdpr_skip_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+	})
+
+	if err := db.DeleteUserData(ctx, userID, nil); !errors.Is(err, ErrPurgeSkipped) {
+		t.Fatalf("DeleteUserData = %v, want ErrPurgeSkipped", err)
+	}
+	if status, errText := gdprPurgeJobStatus(t, ctx, db, userID); status != "completed" {
+		t.Fatalf("purge job status = %q (%q), want completed", status, errText)
+	}
+}
+
+// TestDeleteUserDataRecordsPhase2FailureJobStatus verifies that a failure
+// inside the purge transaction marks the job row failed instead of leaving
+// it running. The storage cleanup removes the user row, so the transaction's
+// user lookup fails.
+func TestDeleteUserDataRecordsPhase2FailureJobStatus(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source, deleted_at)
+		VALUES ($1, $2, $3, true, 'test', NOW() - INTERVAL '31 days')`,
+		userID, "gdpr_fail_"+userID[:8], "gdpr_fail_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+	})
+	removeUser := func(ctx context.Context, id string) error {
+		_, err := db.Pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+		return err
+	}
+
+	if err := db.DeleteUserData(ctx, userID, removeUser); err == nil {
+		t.Fatal("DeleteUserData succeeded although the user row vanished")
+	}
+	if status, errText := gdprPurgeJobStatus(t, ctx, db, userID); status != "failed" {
+		t.Fatalf("purge job status = %q (%q), want failed", status, errText)
 	}
 }
