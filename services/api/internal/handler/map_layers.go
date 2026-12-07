@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -59,7 +62,7 @@ func (h *Handler) getMapLayersInternal(w http.ResponseWriter, r *http.Request, i
 // Decodes a MapLayer from the request body, enforces server-controlled fields,
 // validates source-kind-specific constraints, sanitizes attribution, then inserts.
 func (h *Handler) CreateMapLayer(w http.ResponseWriter, r *http.Request) {
-	m, ok := httputil.DecodeJSON[model.MapLayer](w, r)
+	m, ok := decodeMapLayerCreateBody[model.MapLayer](w, r)
 	if !ok {
 		return
 	}
@@ -176,6 +179,10 @@ func (h *Handler) PatchMapLayer(w http.ResponseWriter, r *http.Request) {
 	// Validate min_zoom / max_zoom / sort_order ranges (clamps to MapLibre's 0..24
 	// for zoom; bounded INTEGER range for sort_order).
 	if code, msg := validateZoomAndSort(patch); code != "" {
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
+		return
+	}
+	if code, msg := validateLabelsPeaks(patch); code != "" {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
 		return
 	}
@@ -464,6 +471,55 @@ func validateZoomAndSort(p map[string]any) (string, string) {
 	return "", ""
 }
 
+// validateLabelsPeaks requires labels_peaks, when present in a create or PATCH
+// body, to be a JSON boolean. null is rejected as well: the column is NOT NULL,
+// and a missing value must not silently fall back to "no own summit names".
+func validateLabelsPeaks(p map[string]any) (string, string) {
+	raw, present := p["labels_peaks"]
+	if !present {
+		return "", ""
+	}
+	if _, ok := raw.(bool); !ok {
+		return "invalid_labels_peaks", "labels_peaks must be true or false"
+	}
+	return "", ""
+}
+
+// mapLayerCreateBodyLimit caps create request bodies (a layer is a few
+// hundred bytes of JSON).
+const mapLayerCreateBodyLimit = 1 << 20
+
+// decodeMapLayerCreateBody decodes a create body into T. labels_peaks is
+// checked on the raw JSON first with validateLabelsPeaks, so a null or
+// non-boolean value gets the same 422 invalid_labels_peaks as on PATCH instead
+// of a 400 decode error (wrong type) or a silent false (null). Writes the
+// error response and returns false on failure.
+func decodeMapLayerCreateBody[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var v T
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mapLayerCreateBodyLimit))
+	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			httputil.WriteError(w, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "request body too large", r.URL.Path)
+			return v, false
+		}
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return v, false
+	}
+	// A body that is not a JSON object fails the typed decode below.
+	var fields map[string]any
+	if json.NewDecoder(bytes.NewReader(body)).Decode(&fields) == nil {
+		if code, msg := validateLabelsPeaks(fields); code != "" {
+			httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
+			return v, false
+		}
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&v); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return v, false
+	}
+	return v, true
+}
+
 func containsKey(m map[string]any, k string) bool {
 	_, ok := m[k]
 	return ok
@@ -486,7 +542,7 @@ func mapLayerPatchFieldAllowed(field string) bool {
 	switch field {
 	case "name", "enabled", "sort_order", "default_opacity",
 		"attribution", "url_template", "style_url",
-		"min_zoom", "max_zoom", "requires_capability":
+		"min_zoom", "max_zoom", "requires_capability", "labels_peaks":
 		return true
 	}
 	return false

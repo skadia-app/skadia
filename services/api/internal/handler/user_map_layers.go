@@ -35,7 +35,7 @@ func (h *Handler) CreateUserMapLayer(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	m, ok := httputil.DecodeJSON[model.UserMapLayer](w, r)
+	m, ok := decodeMapLayerCreateBody[model.UserMapLayer](w, r)
 	if !ok {
 		return
 	}
@@ -281,6 +281,10 @@ func (h *Handler) PatchUserMapLayer(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
 		return
 	}
+	if code, msg := validateLabelsPeaks(patch); code != "" {
+		httputil.WriteJSON(w, http.StatusUnprocessableEntity, mapLayerErrBody(code, msg))
+		return
+	}
 
 	patchErr := h.DB.UpdateUserMapLayer(r.Context(), uid, id, patch)
 	switch {
@@ -376,7 +380,7 @@ func userMapLayerPatchFieldAllowed(field string) bool {
 	switch field {
 	case "name", "role", "source_kind", "url_template", "style_url",
 		"attribution", "min_zoom", "max_zoom", "default_opacity",
-		"enabled", "sort_order":
+		"enabled", "sort_order", "labels_peaks":
 		return true
 	}
 	return false

@@ -20,6 +20,7 @@ type MapLayer struct {
 	SortOrder           int32     `json:"sort_order"`
 	ProxyThroughBackend bool      `json:"proxy_through_backend"`
 	RequiresCapability  *string   `json:"requires_capability,omitempty"`
+	LabelsPeaks         bool      `json:"labels_peaks"` // base map draws its own summit names; evaluated for role "base" only
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
 }
@@ -54,6 +55,7 @@ type UserMapLayer struct {
 	DefaultOpacity int16     `json:"default_opacity"`
 	Enabled        bool      `json:"enabled"`
 	SortOrder      int32     `json:"sort_order"`
+	LabelsPeaks    bool      `json:"labels_peaks"` // see MapLayer.LabelsPeaks
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
