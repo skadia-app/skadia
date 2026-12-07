@@ -18,6 +18,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The countries an activity visits and the country of its start, end and manual location are determined much faster, so imports and the country backfill no longer keep the database busy for up to seconds per activity; the results stay the same. A lookup index for country boundaries fills automatically after the update and after each OSM import (#206).
 - **Upgrade note:** A database migration re-applies all active privacy zones to the stored tracks and rebuilds the heatmap of affected activities, so tracks inside privacy zones disappear from the heatmap after the update. It runs once before the API starts and takes about one to two minutes per ten million track points of accounts with an active privacy zone; restart all API instances together (#204).
 
 ## 2026-12-06
