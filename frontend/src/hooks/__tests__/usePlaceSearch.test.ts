@@ -92,18 +92,33 @@ describe('usePlaceSearch', () => {
     expect(result.current.results.map(r => r.name)).toEqual(['Beta Village'])
   })
 
-  it('does not search below three characters and stops loading', async () => {
+  it('does not search below two characters and stops loading', async () => {
     const pending = deferredFetch()
     const { result } = renderHook(() => usePlaceSearch())
 
     act(() => result.current.changeQuery('Alpha'))
-    act(() => result.current.changeQuery('Al'))
+    act(() => result.current.changeQuery(' A '))
     await act(async () => {
       vi.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS * 2)
     })
     expect(pending).toHaveLength(0)
     expect(result.current.isLoading).toBe(false)
     expect(result.current.results).toEqual([])
+  })
+
+  it('searches two-letter place names', async () => {
+    const pending = deferredFetch()
+    const { result } = renderHook(() => usePlaceSearch())
+
+    act(() => result.current.changeQuery('Al'))
+    await act(async () => {
+      vi.advanceTimersByTime(PLACE_SEARCH_DEBOUNCE_MS)
+    })
+    expect(pending).toHaveLength(1)
+    expect(new URL(pending[0].url, 'http://localhost').searchParams.get('q')).toBe('Al')
+    pending[0].resolve(jsonResponse(['Al']))
+    await flush()
+    expect(result.current.results.map(r => r.name)).toEqual(['Al'])
   })
 
   it('keeps the chosen name without searching again and clears everything on clear', async () => {

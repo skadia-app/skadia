@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/text/unicode/norm"
 )
 
 type Source string
@@ -83,6 +85,10 @@ type Result struct {
 	Similarity float64  `json:"similarity,omitempty"`
 	DistanceM  *float64 `json:"distance_m,omitempty"`
 	Source     Source   `json:"source"`
+
+	// match is how the name matches the query; it ranks local results
+	// (rankLocalResults) and is not part of the response.
+	match matchKind
 }
 
 type SearchResult struct {
@@ -241,7 +247,9 @@ func quotaPtr(state QuotaState) *QuotaState {
 }
 
 func normalizeOptions(opts SearchOptions) SearchOptions {
-	opts.Query = strings.TrimSpace(opts.Query)
+	// NFC, the form map data names use, so a decomposed "o" plus combining
+	// diaeresis matches a stored precomposed letter.
+	opts.Query = norm.NFC.String(strings.TrimSpace(opts.Query))
 	if opts.Type == "" {
 		opts.Type = "all"
 	}
@@ -295,83 +303,147 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 		return []Result{}, nil
 	}
 	opts = normalizeOptions(opts)
+	streets := opts.Type == "all" || opts.Type == "street"
+	places := opts.Type == "all" || opts.Type == "place"
+	runes := utf8.RuneCountInString(opts.Query)
 	var results []Result
 
-	if opts.Type == "all" || opts.Type == "street" {
-		query, args, err := buildStreetSearchQuery(opts)
+	// Exact and prefix matches come from the name btree indexes and are
+	// cheap for any query length.
+	if streets {
+		query, args := buildStreetNameQuery(opts)
+		found, err := s.queryStreets(ctx, query, args)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := s.DB.Query(ctx, query, args...)
+		results = append(results, found...)
+	}
+	if places {
+		query, args := buildPlaceNameQuery(opts)
+		found, err := s.queryPlaces(ctx, query, args)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var r Result
-			r.Type = "street"
-			r.Source = SourceLocal
-			if err := rows.Scan(&r.Name, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM); err != nil {
-				rows.Close()
+		results = append(results, found...)
+
+		// Places that contain the query as a whole word ("Bad Example" for
+		// "Example") rank with the prefix matches, so the place similarity
+		// query runs even when prefix matches already fill the limit.
+		if runes >= minPlaceSimilarRunes {
+			query, args := buildPlaceSearchQuery(opts)
+			found, err := s.queryPlaces(ctx, query, args)
+			if err != nil {
 				return nil, err
 			}
-			results = append(results, r)
+			results = append(results, found...)
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 
-	if opts.Type == "all" || opts.Type == "place" {
-		query, args, err := buildPlaceSearchQuery(opts)
+	// Similar street names rank behind every exact, prefix and whole-word
+	// match, so they only run when those leave room in the result.
+	if streets && runes >= minStreetSimilarRunes && countRankedAbove(results, matchSimilar) < opts.Limit {
+		query, args := buildStreetSearchQuery(opts)
+		found, err := s.queryStreets(ctx, query, args)
 		if err != nil {
 			return nil, err
 		}
-		rows, err := s.DB.Query(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var r Result
-			var category string
-			r.Type = "place"
-			r.Source = SourceLocal
-			if err := rows.Scan(&r.Name, &category, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			r.Type = category
-			results = append(results, r)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
+		results = append(results, found...)
 	}
 
-	if opts.Type == "all" {
-		// Each query returns up to Limit rows; merge both into one ranking so
-		// an exact place is not listed behind fuzzy street matches and the
-		// response honours Limit.
-		return rankLocalResults(results, opts.Limit), nil
-	}
-	if results == nil {
-		results = []Result{}
-	}
-	return results, nil
+	// Each query returns up to Limit rows; merge them into one ranking so an
+	// exact place is not listed behind street matches and the response
+	// honours Limit.
+	return rankLocalResults(results, opts.Limit), nil
 }
 
-// rankLocalResults orders street and place matches by similarity (highest
-// first) and returns at most limit results. On equal similarity places come
-// before streets, and of two streets the nearer one comes first when the
-// search had a reference point. With a reference point the street query
-// still picks the nearest matches, but within the merged list similarity
-// ranks first and distance only breaks ties (places carry no distance).
+func countRankedAbove(results []Result, kind matchKind) int {
+	n := 0
+	for _, r := range results {
+		if r.match < kind {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *LocalDBSearcher) queryStreets(ctx context.Context, query string, args []any) ([]Result, error) {
+	rows, err := s.DB.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var results []Result
+	for rows.Next() {
+		r := Result{Type: "street", Source: SourceLocal}
+		if err := rows.Scan(&r.Name, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM, &r.match); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, rows.Err()
+}
+
+func (s *LocalDBSearcher) queryPlaces(ctx context.Context, query string, args []any) ([]Result, error) {
+	rows, err := s.DB.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var results []Result
+	for rows.Next() {
+		r := Result{Source: SourceLocal}
+		if err := rows.Scan(&r.Name, &r.Type, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.match); err != nil {
+			return nil, err
+		}
+		results = append(results, r)
+	}
+	return results, rows.Err()
+}
+
+// matchKind says how a local result's name matches the query. Lower kinds
+// rank first.
+type matchKind int
+
+const (
+	// matchExact: the name equals the query, ignoring case.
+	matchExact matchKind = iota
+	// matchPrefix: the name starts with the query, ignoring case, or (places
+	// only) contains it as a whole word.
+	matchPrefix
+	// matchSimilar: the name is similar to the query (trigram similarity).
+	matchSimilar
+)
+
+// Similar names come from the trigram indexes. A query of n characters has
+// n+1 trigrams, and a name passes the default similarity threshold (0.3)
+// with two shared trigrams up to five characters and three up to eight, so
+// for short queries the index finds every name with a word that starts with
+// the same two or three letters. On a large map extract that is hundreds of
+// thousands of street names (seconds to tens of seconds without cache), but
+// only tens of thousands of place names (well below a second).
+const (
+	// minPlaceSimilarRunes: from four characters the place similarity query
+	// always runs; it finds the places that contain the query as a whole
+	// word, and a typo in the last letter still matches.
+	minPlaceSimilarRunes = 4
+	// minStreetSimilarRunes: similar street names only from six characters,
+	// and only when the result has room left.
+	minStreetSimilarRunes = 6
+)
+
+// rankLocalResults orders street and place matches and returns at most limit
+// results. Exact name matches come first, then prefix and whole-word matches,
+// then similar names. Within each group a higher similarity ranks first; on
+// equal similarity places come before streets, and of two streets the nearer
+// one comes first when the search had a reference point (places carry no
+// distance). The sort is stable, so equal results keep the query order
+// (larger places first among places of the same name).
 func rankLocalResults(results []Result, limit int) []Result {
 	ranked := slices.Clone(results)
 	slices.SortStableFunc(ranked, func(a, b Result) int {
+		if c := cmp.Compare(a.match, b.match); c != 0 {
+			return c
+		}
 		if c := cmp.Compare(b.Similarity, a.Similarity); c != 0 {
 			return c
 		}
@@ -395,39 +467,156 @@ func rankLocalResults(results []Result, limit int) []Result {
 	return ranked
 }
 
-func buildStreetSearchQuery(opts SearchOptions) (string, []any, error) {
+// Name conditions shared by the queries. $1 is the query. They compare
+// lower(name) in the "C" collation, the leading column of the name btree
+// indexes (idx_osm_ways_name_lower, idx_osm_pois_place_name_lower), so they
+// work in every database collation and with prepared statements. Byte order
+// in "C" is code point order for UTF-8, the encoding the map data needs, so
+// every name that starts with the query sorts below the query followed by
+// U+10FFFF (chr(1114111)), the highest code point.
+const (
+	namePrefixRange = `lower(name) COLLATE "C" >= lower($1) AND lower(name) COLLATE "C" < lower($1) || chr(1114111)`
+	// distinctPrefixNames lists each distinct name in the prefix range once,
+	// read from the index in key order.
+	distinctPrefixNames = `SELECT DISTINCT lower(name) COLLATE "C" AS lname, name
+	                       FROM %s
+	                       WHERE name IS NOT NULL AND %s` + namePrefixRange
+)
+
+// placeCategories are the osm_pois categories the place search covers; the
+// partial index idx_osm_pois_place_name_lower has the same filter.
+const placeCategories = `category IN ('settlement', 'summit', 'pass')`
+
+// placeSizeRank lists cities, towns and villages before smaller places.
+const placeSizeRank = `CASE subtype WHEN 'city' THEN 0 WHEN 'town' THEN 1 WHEN 'village' THEN 2 ELSE 3 END`
+
+// buildStreetNameQuery returns the streets whose name equals or starts with
+// the query. The distinct names come from an index-only scan and are ranked
+// first (exact before prefix, then similarity, scored once per name); only
+// the chosen names fetch their ways: in osm_id order, or the nearest ones
+// when the search has a reference point.
+func buildStreetNameQuery(opts SearchOptions) (string, []any) {
+	opts = normalizeOptions(opts)
+	names := `
+				WITH names AS (
+				    SELECT lname, name,
+				           CASE WHEN lname = lower($1) THEN 0 ELSE 1 END AS match_kind,
+				           similarity(name, $1) AS sim
+				    FROM (` + fmt.Sprintf(distinctPrefixNames, "osm_ways", "") + `) d
+				    ORDER BY match_kind, sim DESC, name
+				    LIMIT %s
+				)`
+	if opts.Near != nil {
+		return fmt.Sprintf(names, "$4") + `
+				SELECT n.name, w.highway,
+				       ST_Y(ST_Centroid(w.geom)) AS lat, ST_X(ST_Centroid(w.geom)) AS lng,
+				       n.sim,
+				       ST_Distance(w.geom::geography, ST_Point($2,$3)::geography) AS dist_m,
+				       n.match_kind
+				FROM names n
+				CROSS JOIN LATERAL (
+				    SELECT highway, geom, osm_id
+				    FROM osm_ways
+				    WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name
+				    ORDER BY geom <-> ST_SetSRID(ST_MakePoint($2,$3), 4326), osm_id
+				    LIMIT $4
+				) w
+				ORDER BY n.match_kind, n.sim DESC, dist_m, n.name, w.osm_id
+				LIMIT $4`, []any{opts.Query, opts.Near.Lng, opts.Near.Lat, opts.Limit}
+	}
+	return fmt.Sprintf(names, "$2") + `
+				SELECT n.name, w.highway,
+				       ST_Y(ST_Centroid(w.geom)) AS lat, ST_X(ST_Centroid(w.geom)) AS lng,
+				       n.sim, NULL::float8 AS dist_m, n.match_kind
+				FROM names n
+				CROSS JOIN LATERAL (
+				    SELECT highway, geom, osm_id
+				    FROM osm_ways
+				    WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name
+				    ORDER BY osm_id
+				    LIMIT $2
+				) w
+				ORDER BY n.match_kind, n.sim DESC, n.name, w.osm_id
+				LIMIT $2`, []any{opts.Query, opts.Limit}
+}
+
+// buildPlaceNameQuery returns the places whose name equals or starts with
+// the query, exact matches first and the best similarity next. Places that
+// share a name list cities, towns and villages before smaller places.
+func buildPlaceNameQuery(opts SearchOptions) (string, []any) {
+	opts = normalizeOptions(opts)
+	return `
+			WITH names AS (
+			    SELECT lname, name,
+			           CASE WHEN lname = lower($1) THEN 0 ELSE 1 END AS match_kind,
+			           similarity(name, $1) AS sim
+			    FROM (` + fmt.Sprintf(distinctPrefixNames, "osm_pois", placeCategories+" AND ") + `) d
+			    ORDER BY match_kind, sim DESC, name
+			    LIMIT $2
+			)
+			SELECT n.name, p.category, p.subtype, p.lat, p.lng, n.sim, n.match_kind
+			FROM names n
+			CROSS JOIN LATERAL (
+			    SELECT category, subtype,
+			           ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+			           ` + placeSizeRank + ` AS size_rank,
+			           osm_id
+			    FROM osm_pois
+			    WHERE name IS NOT NULL AND ` + placeCategories + `
+			      AND lower(name) COLLATE "C" = n.lname AND name = n.name
+			    ORDER BY size_rank, osm_id
+			    LIMIT $2
+			) p
+			ORDER BY n.match_kind, n.sim DESC, p.size_rank, n.name, p.osm_id
+			LIMIT $2`, []any{opts.Query, opts.Limit}
+}
+
+// buildStreetSearchQuery returns streets with a name similar to the query
+// that does not start with it (buildStreetNameQuery covers those).
+func buildStreetSearchQuery(opts SearchOptions) (string, []any) {
 	opts = normalizeOptions(opts)
 	if opts.Near != nil {
 		return `
 				SELECT name, highway,
 				       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
 				       similarity(name, $1) AS sim,
-				       ST_Distance(geom::geography, ST_Point($2,$3)::geography) AS dist_m
+				       ST_Distance(geom::geography, ST_Point($2,$3)::geography) AS dist_m,
+				       2 AS match_kind
 				FROM osm_ways
 				WHERE name % $1 AND name IS NOT NULL
-				ORDER BY geom::geography <-> ST_Point($2,$3)::geography
-				LIMIT $4`, []any{opts.Query, opts.Near.Lng, opts.Near.Lat, opts.Limit}, nil
+				  AND NOT (` + namePrefixRange + `)
+				ORDER BY geom::geography <-> ST_Point($2,$3)::geography, osm_id
+				LIMIT $4`, []any{opts.Query, opts.Near.Lng, opts.Near.Lat, opts.Limit}
 	}
 	return `
 				SELECT name, highway,
 				       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
 				       similarity(name, $1) AS sim,
-				       NULL::float8 AS dist_m
+				       NULL::float8 AS dist_m,
+				       2 AS match_kind
 				FROM osm_ways
 				WHERE name % $1 AND name IS NOT NULL
-				ORDER BY similarity(name, $1) DESC
-				LIMIT $2`, []any{opts.Query, opts.Limit}, nil
+				  AND NOT (` + namePrefixRange + `)
+				ORDER BY similarity(name, $1) DESC, osm_id
+				LIMIT $2`, []any{opts.Query, opts.Limit}
 }
 
-func buildPlaceSearchQuery(opts SearchOptions) (string, []any, error) {
+// buildPlaceSearchQuery returns places with a name similar to the query
+// that does not start with it (buildPlaceNameQuery covers those). A place
+// whose name contains the query as a whole word (strict word similarity 1,
+// "Bad Example" for "Example") ranks with the prefix matches; the others
+// are similar names.
+func buildPlaceSearchQuery(opts SearchOptions) (string, []any) {
 	opts = normalizeOptions(opts)
 	return `
 			SELECT name, category, subtype,
 			       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-			       similarity(name, $1) AS sim
+			       similarity(name, $1) AS sim,
+			       CASE WHEN strict_word_similarity($1, name) = 1 THEN 1 ELSE 2 END AS match_kind
 			FROM osm_pois
 			WHERE name % $1 AND name IS NOT NULL
-			  AND category IN ('settlement', 'summit', 'pass')
-			ORDER BY similarity(name, $1) DESC
-			LIMIT $2`, []any{opts.Query, opts.Limit}, nil
+			  AND ` + placeCategories + `
+			  AND NOT (` + namePrefixRange + `)
+			ORDER BY match_kind, similarity(name, $1) DESC, ` + placeSizeRank + `, osm_id
+			LIMIT $2`, []any{opts.Query, opts.Limit}
 }

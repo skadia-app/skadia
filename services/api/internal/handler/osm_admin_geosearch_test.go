@@ -36,3 +36,20 @@ func TestSearchAddressReturnsExternalStatusWithoutConfiguredForwardProvider(t *t
 		t.Fatalf("external_status = %q, want disabled", body.ExternalStatus)
 	}
 }
+
+func TestSearchAddressCountsQueryCharactersNotBytes(t *testing.T) {
+	h := &Handler{}
+	for query, want := range map[string]int{
+		"%C3%96":    http.StatusBadRequest, // one character, two bytes
+		"%C3%96d":   http.StatusOK,
+		"Ex":        http.StatusOK,
+		"E":         http.StatusBadRequest,
+		"+%C3%96++": http.StatusBadRequest, // trimmed to one character
+	} {
+		rec := httptest.NewRecorder()
+		h.SearchAddress(rec, httptest.NewRequest(http.MethodGet, "/api/v1/geo/search?q="+query, nil))
+		if rec.Code != want {
+			t.Errorf("q=%s: status = %d, want %d", query, rec.Code, want)
+		}
+	}
+}

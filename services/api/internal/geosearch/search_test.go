@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
@@ -15,10 +16,7 @@ func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
 		Near:  &Point{Lat: 1.2, Lng: 3.4},
 	}
 
-	streetSQL, streetArgs, err := buildStreetSearchQuery(opts)
-	if err != nil {
-		t.Fatalf("buildStreetSearchQuery returned error: %v", err)
-	}
+	streetSQL, streetArgs := buildStreetSearchQuery(opts)
 	if len(streetArgs) != 4 {
 		t.Fatalf("street args len = %d, want 4", len(streetArgs))
 	}
@@ -28,23 +26,20 @@ func TestSearchServiceBuildsLocalQueriesWithProximity(t *testing.T) {
 	if !containsAll(streetSQL, []string{
 		"FROM osm_ways",
 		"ST_Distance(geom::geography, ST_Point($2,$3)::geography) AS dist_m",
-		"ORDER BY geom::geography <-> ST_Point($2,$3)::geography",
+		"ORDER BY geom::geography <-> ST_Point($2,$3)::geography, osm_id",
 		"LIMIT $4",
 	}) {
 		t.Fatalf("street SQL missing expected proximity clauses:\n%s", streetSQL)
 	}
 
-	placeSQL, placeArgs, err := buildPlaceSearchQuery(opts)
-	if err != nil {
-		t.Fatalf("buildPlaceSearchQuery returned error: %v", err)
-	}
+	placeSQL, placeArgs := buildPlaceSearchQuery(opts)
 	if len(placeArgs) != 2 || placeArgs[0] != "Example" || placeArgs[1] != 7 {
 		t.Fatalf("place args = %#v", placeArgs)
 	}
 	if !containsAll(placeSQL, []string{
 		"FROM osm_pois",
 		"category IN ('settlement', 'summit', 'pass')",
-		"ORDER BY similarity(name, $1) DESC",
+		"similarity(name, $1) DESC",
 	}) {
 		t.Fatalf("place SQL missing expected clauses:\n%s", placeSQL)
 	}
@@ -431,5 +426,50 @@ func TestRankLocalResultsMergesStreetsAndPlacesBySimilarity(t *testing.T) {
 
 	if got := rankLocalResults(nil, 5); len(got) != 0 {
 		t.Fatalf("empty input = %#v, want empty", got)
+	}
+}
+
+func TestRankLocalResultsOrdersExactPrefixSimilar(t *testing.T) {
+	results := []Result{
+		{Name: "Exampleville Road", Type: "street", Similarity: 0.9, match: matchSimilar},
+		{Name: "Examplebrook", Type: "settlement", Similarity: 0.3, match: matchPrefix},
+		{Name: "Example", Type: "street", Similarity: 1, match: matchExact},
+		{Name: "Example Lane", Type: "street", Similarity: 0.5, match: matchPrefix},
+		{Name: "Example", Type: "settlement", Similarity: 1, match: matchExact},
+	}
+	got := rankLocalResults(results, 4)
+	want := []string{
+		"Example/settlement", // exact: places before streets
+		"Example/street",
+		"Example Lane/street", // prefix: higher similarity first
+		"Examplebrook/settlement",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d: %#v", len(got), len(want), got)
+	}
+	for i, r := range got {
+		if key := r.Name + "/" + r.Type; key != want[i] {
+			t.Fatalf("result %d = %s, want %s (all: %#v)", i, key, want[i], got)
+		}
+	}
+}
+
+func TestSimilarNameThresholdsCountCharacters(t *testing.T) {
+	for query, want := range map[string]int{
+		"Exa":    3,
+		"Öda":    3, // characters, not bytes
+		"Ödal":   4,
+		"Exampl": 6,
+	} {
+		if got := utf8.RuneCountInString(normalizeOptions(SearchOptions{Query: query}).Query); got != want {
+			t.Errorf("%q: %d characters, want %d", query, got, want)
+		}
+	}
+	if minPlaceSimilarRunes != 4 || minStreetSimilarRunes != 6 {
+		t.Fatalf("thresholds = %d/%d, want 4/6", minPlaceSimilarRunes, minStreetSimilarRunes)
+	}
+	// A decomposed umlaut is normalized to the precomposed form.
+	if got := normalizeOptions(SearchOptions{Query: " To\u0308lz "}).Query; got != "T\u00f6lz" {
+		t.Fatalf("normalized query = %q, want NFC", got)
 	}
 }
