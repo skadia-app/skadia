@@ -223,7 +223,7 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 // the commit.
 func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions) (TotalsChange, error) {
 	ch := TotalsChange{ActivityID: activityID, Bulk: opt.Bulk}
-	p, err := prepareActivityTotalsTx(ctx, tx, activityID, opt, true)
+	p, err := prepareActivityTotalsTx(ctx, tx, activityID, opt, prepareWrite)
 	if err != nil {
 		return ch, err
 	}
@@ -255,16 +255,35 @@ type preparedTotals struct {
 	Plan  totalsPlan
 	// Checked: the plan rests on a check result (not SkipCheck).
 	Checked bool
+	// Result is the check result the plan rests on (nil with SkipCheck).
+	Result *valuecheck.Result
 }
 
+// prepareMode says how prepareActivityTotalsTx reads.
+type prepareMode int
+
+const (
+	// prepareWrite: the write path. Takes the stream lock and the row
+	// locks and stores a computed check result in the cache.
+	prepareWrite prepareMode = iota
+	// preparePreview: reads only, no locks and no cache write (a read-only
+	// transaction works).
+	preparePreview
+	// prepareRead: the detail read path. No locks; a computed
+	// check result is stored in the cache best effort (regenerable data,
+	// see storeValueCheckBestEffort); the stored stream is not read just
+	// for the maximum speed of a non-file distance on a cache hit, so the
+	// planned maximum speed then keeps the column.
+	prepareRead
+)
+
 // prepareActivityTotalsTx reads the stored state of an activity, runs the
-// check and plans the totals without writing them. With lock it takes the
-// stream lock and the row locks of the write path and stores a computed
-// check result in the cache; without lock it only reads (a read-only
-// transaction works), for previews. A multisport parent returns with
+// check and plans the totals without writing them; mode decides about
+// locks and the cache (prepareMode). A multisport parent returns with
 // Act.IsParent and no plan.
-func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions, lock bool) (preparedTotals, error) {
+func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions, mode prepareMode) (preparedTotals, error) {
 	var p preparedTotals
+	lock := mode == prepareWrite
 	if opt.SkipCheck && opt.DEMStream != DEMStreamUnchanged {
 		return p, errors.New("apply activity totals: DEMStream needs the check")
 	}
@@ -304,7 +323,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 
 	var res *valuecheck.Result
 	if !opt.SkipCheck {
-		r, stream, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), lock)
+		r, stream, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), mode)
 		if err != nil {
 			return p, err
 		}
@@ -315,7 +334,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 	if err != nil {
 		return p, err
 	}
-	if plan.NeedsStream {
+	if plan.NeedsStream && mode != prepareRead {
 		ci, _, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
 		if err != nil {
 			return p, err
@@ -325,7 +344,7 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 			return p, err
 		}
 	}
-	p.State, p.Plan, p.Checked = st, plan, res != nil
+	p.State, p.Plan, p.Checked, p.Result = st, plan, res != nil, res
 	return p, nil
 }
 
@@ -1282,10 +1301,11 @@ func loadDevicePolicies(ctx context.Context, q Querier, deviceID string) (map[va
 }
 
 // valueCheckResult returns the check result for the given file values,
-// from the cache when its input hash matches, else computed and, with
-// store, cached. The stream is returned when it was read (nil on a cache
-// hit).
-func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM, store bool) (valuecheck.Result, *totalsStream, error) {
+// from the cache when its input hash matches, else computed and cached
+// (prepareWrite), cached best effort (prepareRead) or not cached
+// (preparePreview). The stream is returned when it was read (nil on a
+// cache hit).
+func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM bool, mode prepareMode) (valuecheck.Result, *totalsStream, error) {
 	var cache ValueCheckCache = PgValueCheckCache{}
 	key, err := ValueCheckKeyTx(ctx, tx, activityID, file, altitudeIsDEM)
 	if err != nil {
@@ -1303,13 +1323,16 @@ func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string,
 		return valuecheck.Result{}, nil, err
 	}
 	res := valuecheck.Check(ci)
-	if !store {
-		return res, &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}, nil
+	stream := &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}
+	switch mode {
+	case prepareWrite:
+		if err := cache.Put(ctx, tx, activityID, userID, k.Hash(), res); err != nil {
+			return valuecheck.Result{}, nil, err
+		}
+	case prepareRead:
+		storeValueCheckBestEffort(ctx, tx, cache, activityID, userID, k.Hash(), res)
 	}
-	if err := cache.Put(ctx, tx, activityID, userID, k.Hash(), res); err != nil {
-		return valuecheck.Result{}, nil, err
-	}
-	return res, &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}, nil
+	return res, stream, nil
 }
 
 // writeTotalsColumns updates the governed columns that differ.
