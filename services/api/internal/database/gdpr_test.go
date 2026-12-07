@@ -197,3 +197,94 @@ func TestDeleteUserDataRecordsPhase2FailureJobStatus(t *testing.T) {
 		t.Fatalf("purge job status = %q (%q), want failed", status, errText)
 	}
 }
+
+// TestDeleteUserDataRemovesJobsThatCanNeverRun verifies that a completed purge
+// deletes the user's queued and running jobs, including a crashed earlier
+// purge attempt left in a non-terminal state, and keeps the purge's own
+// tracking row plus finished gdpr_purge history.
+func TestDeleteUserDataRemovesJobsThatCanNeverRun(t *testing.T) {
+	ctx := context.Background()
+	db := &DB{Pool: testdb.Open(t)}
+	userID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source, deleted_at)
+		VALUES ($1, $2, $3, true, 'test', NOW() - INTERVAL '31 days')`,
+		userID, "gdpr_jobs_"+userID[:8], "gdpr_jobs_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE user_id = $1`, userID)
+	})
+
+	insertJob := func(jobType, status string) string {
+		t.Helper()
+		var id string
+		if err := db.Pool.QueryRow(ctx, `
+			INSERT INTO background_jobs (id, user_id, job_type, status, finished_at)
+			VALUES (gen_random_uuid(), $1, $2, $3,
+			        CASE WHEN $3 IN ('completed', 'failed') THEN NOW() END)
+			RETURNING id::text`, userID, jobType, status).Scan(&id); err != nil {
+			t.Fatalf("insert %s job (%s): %v", jobType, status, err)
+		}
+		return id
+	}
+	removed := map[string]string{
+		"queued export":        insertJob("gdpr_export", "queued"),
+		"running backfill":     insertJob("geocoding_backfill", "running"),
+		"pending recompute":    insertJob("lift_recompute", "pending"),
+		"completed other job":  insertJob("tile_build", "completed"),
+		"queued purge attempt": insertJob("gdpr_purge", "queued"),
+	}
+	keptHistory := insertJob("gdpr_purge", "failed")
+
+	if err := db.DeleteUserData(ctx, userID, nil); err != nil {
+		t.Fatalf("DeleteUserData: %v", err)
+	}
+
+	for name, id := range removed {
+		var exists bool
+		if err := db.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM background_jobs WHERE id = $1)`, id).Scan(&exists); err != nil {
+			t.Fatalf("check %s: %v", name, err)
+		}
+		if exists {
+			t.Errorf("%s survived the purge", name)
+		}
+	}
+
+	rows, err := db.Pool.Query(ctx, `
+		SELECT id::text, job_type, status FROM background_jobs WHERE user_id = $1`, userID)
+	if err != nil {
+		t.Fatalf("list remaining jobs: %v", err)
+	}
+	defer rows.Close()
+	var completedPurges int
+	var historyKept bool
+	for rows.Next() {
+		var id, jobType, status string
+		if err := rows.Scan(&id, &jobType, &status); err != nil {
+			t.Fatalf("scan job: %v", err)
+		}
+		if jobType != "gdpr_purge" {
+			t.Errorf("job %s of type %s (%s) survived the purge", id, jobType, status)
+			continue
+		}
+		switch {
+		case id == keptHistory:
+			historyKept = true
+		case status == "completed":
+			completedPurges++
+		default:
+			t.Errorf("unexpected gdpr_purge row %s with status %s", id, status)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate jobs: %v", err)
+	}
+	if completedPurges != 1 {
+		t.Errorf("completed purge tracking rows = %d, want 1", completedPurges)
+	}
+	if !historyKept {
+		t.Error("finished gdpr_purge history row was deleted")
+	}
+}
