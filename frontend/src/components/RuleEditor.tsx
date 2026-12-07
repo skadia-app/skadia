@@ -934,14 +934,21 @@ function hasValidNumericConditionValue(condition: RuleCondition): boolean {
   return isFiniteRuleNumber(condition.value)
 }
 
-function validateConditionGroupsForSubmit(groups: RuleConditionGroup[], t: TFunction) {
+function validateConditionGroupsForSubmit(groups: RuleConditionGroup[], t: TFunction, branchNumber?: number) {
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
     for (const condition of groups[groupIndex].conditions) {
       if (condition.op !== 'is_null' && condition.op !== 'is_not_null') {
         const isNumeric =
           findFieldDef(condition.field)?.inputType === 'number' || NUMERIC_CONDITION_OPS.includes(condition.op)
         if (isNumeric && !hasValidNumericConditionValue(condition)) {
-          throw new Error(t('ruleEditor.validation.numericConditionValueRequired', { index: groupIndex + 1 }))
+          throw new Error(
+            branchNumber === undefined
+              ? t('ruleEditor.validation.numericConditionValueRequired', { index: groupIndex + 1 })
+              : t('ruleEditor.validation.numericConditionValueRequiredInBranch', {
+                  branch: branchNumber,
+                  index: groupIndex + 1,
+                }),
+          )
         }
       }
       if (!RULE_TRAIT_CONDITION_FIELD_KEYS.has(condition.field)) continue
@@ -2739,6 +2746,11 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
         }
         continue
       }
+      if (a.action === 'webhook' && a.params && 'allowlist' in a.params) {
+        const { allowlist: _legacyAllowlist, ...params } = a.params
+        normalized.push({ ...a, params })
+        continue
+      }
       normalized.push(a)
     }
     return dedupeSystemTagActions(normalized, tagNameForAction, t)
@@ -2755,8 +2767,14 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
       normalizedActions = normaliseActions(actions)
       const normalizedGroups = groups.map(normaliseSportTupleConditionGroup)
       validateConditionGroupsForSubmit(normalizedGroups, t)
+      let elseIfNumber = 0
       for (const b of branches) {
-        validateConditionGroupsForSubmit(b.condition_groups.map(normaliseSportTupleConditionGroup), t)
+        if (b.type === 'else_if') elseIfNumber++
+        validateConditionGroupsForSubmit(
+          b.condition_groups.map(normaliseSportTupleConditionGroup),
+          t,
+          b.type === 'else_if' ? elseIfNumber : undefined,
+        )
       }
       const duplicateGroup = findDuplicateSportTupleGroup(normalizedGroups)
       if (duplicateGroup !== null) {

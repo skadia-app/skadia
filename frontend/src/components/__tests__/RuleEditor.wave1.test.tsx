@@ -73,6 +73,7 @@ function withElseIf(branchCondition: RuleCondition) {
 
 const submit = () => fireEvent.click(screen.getByRole('button', { name: 'Speichern' }))
 const ERROR = 'Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe 1'
+const BRANCH_ERROR = 'Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ 1, Gruppe 1'
 
 describe('RuleEditor wave 1 safety', () => {
   beforeEach(async () => {
@@ -109,7 +110,7 @@ describe('RuleEditor wave 1 safety', () => {
 
     submit()
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(ERROR))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(BRANCH_ERROR))
     expect(onSave).not.toHaveBeenCalled()
   })
 
@@ -140,5 +141,24 @@ describe('RuleEditor wave 1 safety', () => {
     submit()
 
     await waitFor(() => expect(onSave).toHaveBeenCalled())
+  })
+
+  it('drops a legacy webhook allowlist when saving', async () => {
+    const onSave = renderEditor({
+      actions: [
+        ...ACTIONS,
+        {
+          action: 'webhook',
+          params: { url: 'https://example.com/hook', allowlist: ['example.com'] },
+        },
+      ],
+    })
+
+    submit()
+
+    await waitFor(() => expect(onSave).toHaveBeenCalled())
+    const saved = onSave.mock.calls[0][0] as AutomationRule
+    const webhook = saved.actions.find(a => a.action === 'webhook')
+    expect(webhook?.params).toEqual({ url: 'https://example.com/hook' })
   })
 })

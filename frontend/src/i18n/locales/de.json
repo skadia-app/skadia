@@ -3151,6 +3151,7 @@
       "incompleteAction": "{{surface}} \"{{label}}\" ist unvollständig: {{missing}}",
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
       "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
+      "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
       "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}"
     },
     "errors": {
