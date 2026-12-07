@@ -52,7 +52,7 @@ vi.mock('@/api/tags', () => ({ fetchTags: vi.fn() }))
 vi.mock('@/api/activityPhotos', () => ({ uploadActivityPhoto: vi.fn() }))
 vi.mock('@/api/enrichment', () => ({ fetchGeoTags: vi.fn(), fetchStops: vi.fn() }))
 vi.mock('@/api/bestEfforts', () => ({ fetchActivityBestEfforts: vi.fn() }))
-vi.mock('@/api/trackSummary', () => ({ useActivityTrackSummary: vi.fn() }))
+vi.mock('@/api/trackSummary', () => ({ useActivityTrackSummary: vi.fn(), useActivityTrackSummaries: vi.fn(() => []) }))
 vi.mock('@/hooks/useCapabilities', () => ({
   useCapabilities: () => ({
     data: activityDetailMocks.capabilities,
