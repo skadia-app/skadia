@@ -104,3 +104,20 @@ func TestReprocessOldCSVSidecarRecoversAndKeeps(t *testing.T) {
 		}
 	}
 }
+
+func TestReprocessSidecarStreamScopesKeepChildRows(t *testing.T) {
+	f := newSportFlowFixture(t)
+	id := f.sidecarActivity(t, "strava_csv", []byte(csvSidecarOldJSON), "")
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO activity_sensors (activity_id, device_index, source_type) VALUES ($1, 0, 'heart_rate')`, id); err != nil {
+		t.Fatalf("seed sensor row: %v", err)
+	}
+	f.reprocess(t, id, "sensors", "details")
+	var n int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM activity_sensors WHERE activity_id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("sensor rows = %d, want 1 kept", n)
+	}
+}

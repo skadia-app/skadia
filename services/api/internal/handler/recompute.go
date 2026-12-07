@@ -628,6 +628,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
 	}
 
+	// A sidecar carries no streams, sensors or laps, so replacing the stored
+	// child rows from it would only delete them.
+	if fromSidecar {
+		doStreams, doSensors, doDetails = false, false, false
+	}
+
 	// Serialize destructive child-table rewrites (streams, track, sensors, laps)
 	// against concurrent importer PostProcess runs using the outer per-activity
 	// postprocess lock (strictly outer -> inner before activity_streams).
