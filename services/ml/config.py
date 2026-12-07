@@ -34,15 +34,6 @@ def _env_or_file(key: str, default: str = "") -> str:
 ML_MODE = os.getenv("ML_MODE", "local")
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://skadia:skadia@postgres:5432/skadia")
-_readonly_url_raw = os.getenv("READONLY_DATABASE_URL")
-if _readonly_url_raw:
-    READONLY_DATABASE_URL = _readonly_url_raw
-else:
-    _config_logger.warning(
-        "READONLY_DATABASE_URL not set — falling back to DATABASE_URL for readonly pool. "
-        "Set READONLY_DATABASE_URL to use the skadia_readonly role."
-    )
-    READONLY_DATABASE_URL = DATABASE_URL
 
 ML_LLM_BROKER_URL = os.getenv(
     "ML_LLM_BROKER_URL",
