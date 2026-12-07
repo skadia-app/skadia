@@ -15,6 +15,7 @@ import { buildLayerStyle, normalizeBasemapLang, type Capabilities } from '@/lib/
 import {
   consumeOfflineFallbackToast,
   getExternalBaseProbeStatus,
+  getOwnOriginProbeStatus,
   probeExternalBaseLayer,
   resolveExternalProbeTarget,
   retryExternalBaseProbe,
@@ -131,7 +132,17 @@ function useResolveBaseMapStyle(
   // Wait for the probe before exposing an external style so MapLibre does not
   // fire external tile requests when offline.
   const probePending = shouldProbe && (probeStatus === 'idle' || probeStatus === 'pending')
-  const isFallbackActive = Boolean(shouldProbe && probeStatus === 'unreachable' && offlineLayer)
+  // The offline map comes from the Skadia server itself: when that is out of
+  // reach too (remote server, internet gone), switching would only replace
+  // the tiles already shown with nothing, so the map keeps its layer.
+  const ownOriginStatus = useSyncExternalStore(
+    subscribeExternalBaseProbe,
+    getOwnOriginProbeStatus,
+    getOwnOriginProbeStatus,
+  )
+  const isFallbackActive = Boolean(
+    shouldProbe && probeStatus === 'unreachable' && offlineLayer && ownOriginStatus !== 'unreachable',
+  )
 
   useEffect(() => {
     if (!isFallbackActive || !toast) return
