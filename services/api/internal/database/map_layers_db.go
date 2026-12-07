@@ -38,7 +38,7 @@ func (db *DB) ListMapLayers(ctx context.Context, includeDisabled bool) ([]model.
 	query := `
 		SELECT id, key, role, name, source_kind, url_template, style_url, attribution,
 		       min_zoom, max_zoom, default_opacity, is_system, enabled, sort_order,
-		       proxy_through_backend, requires_capability, created_at, updated_at
+		       proxy_through_backend, requires_capability, labels_peaks, created_at, updated_at
 		FROM map_layers`
 	if !includeDisabled {
 		query += " WHERE enabled = true"
@@ -59,13 +59,13 @@ func (db *DB) InsertMapLayer(ctx context.Context, m *model.MapLayer) error {
 	err := db.Pool.QueryRow(ctx, `
 		INSERT INTO map_layers (key, role, name, source_kind, url_template, style_url, attribution,
 		                        min_zoom, max_zoom, default_opacity, is_system, enabled, sort_order,
-		                        proxy_through_backend, requires_capability)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		                        proxy_through_backend, requires_capability, labels_peaks)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		RETURNING id, created_at, updated_at
 	`,
 		m.Key, m.Role, m.Name, m.SourceKind, m.URLTemplate, m.StyleURL, m.Attribution,
 		m.MinZoom, m.MaxZoom, m.DefaultOpacity, m.IsSystem,
-		m.Enabled, m.SortOrder, m.ProxyThroughBackend, m.RequiresCapability,
+		m.Enabled, m.SortOrder, m.ProxyThroughBackend, m.RequiresCapability, m.LabelsPeaks,
 	).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err, "map_layers_key_key") {
@@ -288,7 +288,7 @@ func (db *DB) ListUserMapLayers(ctx context.Context, userID string) ([]model.Use
 	rows, err := db.Pool.Query(ctx, `
 		SELECT id, user_id, role, name, source_kind, url_template, style_url,
 		       attribution, min_zoom, max_zoom,
-		       default_opacity, enabled, sort_order, created_at, updated_at
+		       default_opacity, enabled, sort_order, labels_peaks, created_at, updated_at
 		FROM user_map_layers
 		WHERE user_id = $1
 		ORDER BY sort_order, id
@@ -324,13 +324,13 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 	err = tx.QueryRow(ctx, `
 		INSERT INTO user_map_layers (user_id, role, name, source_kind, url_template, style_url,
 		                             attribution, min_zoom, max_zoom,
-		                             default_opacity, enabled, sort_order)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		                             default_opacity, enabled, sort_order, labels_peaks)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING id, created_at, updated_at
 	`,
 		m.UserID, m.Role, m.Name, m.SourceKind, m.URLTemplate, m.StyleURL,
 		m.Attribution, m.MinZoom, m.MaxZoom,
-		m.DefaultOpacity, m.Enabled, m.SortOrder,
+		m.DefaultOpacity, m.Enabled, m.SortOrder, m.LabelsPeaks,
 	).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
 	if err != nil {
 		if isUniqueViolation(err, "user_map_layers_user_name") {
@@ -342,8 +342,7 @@ func (db *DB) InsertUserMapLayer(ctx context.Context, m *model.UserMapLayer, lim
 }
 
 // UpdateUserMapLayer PATCHes a row owned by userID (user-isolation: WHERE user_id=$1 AND id=$2).
-// The patch map accepts: name, url_template, attribution, min_zoom, max_zoom, default_opacity,
-// enabled, sort_order. The caller must validate/sanitize before calling.
+// The patch map accepts the fields whitelisted by userMapLayerPgIdent. The caller must validate/sanitize before calling.
 // Returns ErrNotFound when no row matches (non-existent or belongs to a different user).
 func (db *DB) UpdateUserMapLayer(ctx context.Context, userID string, id int64, patch map[string]any) error {
 	setClauses := make([]string, 0, len(patch))
@@ -440,7 +439,7 @@ func scanMapLayers(rows pgx.Rows) ([]model.MapLayer, error) {
 			&m.URLTemplate, &m.StyleURL, &m.Attribution,
 			&m.MinZoom, &m.MaxZoom, &m.DefaultOpacity,
 			&m.IsSystem, &m.Enabled, &m.SortOrder,
-			&m.ProxyThroughBackend, &m.RequiresCapability,
+			&m.ProxyThroughBackend, &m.RequiresCapability, &m.LabelsPeaks,
 			&m.CreatedAt, &m.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -458,7 +457,7 @@ func scanUserMapLayers(rows pgx.Rows) ([]model.UserMapLayer, error) {
 			&m.ID, &m.UserID, &m.Role, &m.Name, &m.SourceKind,
 			&m.URLTemplate, &m.StyleURL, &m.Attribution,
 			&m.MinZoom, &m.MaxZoom, &m.DefaultOpacity, &m.Enabled, &m.SortOrder,
-			&m.CreatedAt, &m.UpdatedAt,
+			&m.LabelsPeaks, &m.CreatedAt, &m.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -485,6 +484,7 @@ func mapLayerPgIdent(field string) string {
 		"min_zoom":            "min_zoom",
 		"max_zoom":            "max_zoom",
 		"requires_capability": "requires_capability",
+		"labels_peaks":        "labels_peaks",
 	}
 	if col, ok := allowed[field]; ok {
 		return col
@@ -522,6 +522,7 @@ func userMapLayerPgIdent(field string) string {
 		"default_opacity": "default_opacity",
 		"enabled":         "enabled",
 		"sort_order":      "sort_order",
+		"labels_peaks":    "labels_peaks",
 	}
 	if col, ok := allowed[field]; ok {
 		return col
