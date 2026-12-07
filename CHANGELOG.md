@@ -8,6 +8,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- The place search on the map and in an activity's location picker lists an exact town or summit match before similar street names and shows at most five results (#227).
+- While you type a new place search, the results of the previous search disappear at once, the loading indicator stays until the new results arrive, and Escape cancels a running search (#227).
 - Maps now switch to the offline base map when the external base map stays unreachable while a map is open, as long as the Skadia server still answers; before, newly shown map areas stayed empty. They return to the chosen base map once it is reachable again, and a single failed request no longer switches the map. Before, only an external base map that was already unreachable when the page loaded was replaced (#226).
 - Deleting activities or an account no longer slows down or fails after a few deletions: a delete removes only the deleted activity's stored track data instead of temporarily unpacking nearly all stored track data, and an account deletion that fails or is skipped now records its job status (#221).
 - Reprocessing a manually entered activity or one imported from a CSV export keeps its stored values, such as moving time, end time, heart rate, cadence, calories and training load, instead of clearing everything the activity's source file does not contain; activities from earlier CSV imports get missing totals back from the stored CSV row (#219).
