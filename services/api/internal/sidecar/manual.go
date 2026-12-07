@@ -7,6 +7,10 @@ import (
 
 // ManualActivityFile is the S3-stored source file for manual activities and
 // Strava CSV-only imports.
+// ManualActivityFile is the JSON source file of manual entries and CSV-import
+// activities. Numeric totals are written with omitempty and a zero value
+// means "not carried", never a recorded zero: reprocessing leaves the stored
+// value of such a field untouched.
 type ManualActivityFile struct {
 	SchemaVersion  int               `json:"schema_version"`
 	SkadiaID       string            `json:"skadia_id,omitempty"`
@@ -21,6 +25,15 @@ type ManualActivityFile struct {
 	DistanceM      float64           `json:"distance_m,omitempty"`
 	ElevationGainM float64           `json:"elevation_gain_m,omitempty"`
 	ElevationLossM float64           `json:"elevation_loss_m,omitempty"`
+	AvgSpeedMS     float64           `json:"avg_speed_ms,omitempty"`
+	MaxSpeedMS     float64           `json:"max_speed_ms,omitempty"`
+	MaxElevationM  float64           `json:"max_elevation_m,omitempty"`
+	MinElevationM  float64           `json:"min_elevation_m,omitempty"`
+	AvgHeartRate   float64           `json:"avg_heart_rate,omitempty"`
+	MaxHeartRate   int               `json:"max_heart_rate,omitempty"`
+	AvgCadence     float64           `json:"avg_cadence,omitempty"`
+	TotalCalories  int               `json:"total_calories,omitempty"`
+	AvgTempC       float64           `json:"avg_temperature_c,omitempty"`
 	Tags           []string          `json:"tags,omitempty"`
 	GearID         string            `json:"gear_id,omitempty"`
 	IsElectric     bool              `json:"is_electric,omitempty"`

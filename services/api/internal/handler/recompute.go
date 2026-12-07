@@ -36,6 +36,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/strava"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
@@ -594,6 +595,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 	// 3. Re-parse the file.
 	var data *model.ActivityData
+	var fromSidecar bool
 	switch info.FileFormat {
 	case "fit":
 		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
@@ -602,10 +604,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	case "tcx":
 		data, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), info.OriginalFilename)
 	case "manual", "strava_csv":
+		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
 		if parseErr != nil {
 			return fmt.Errorf("parse %s JSON: %w", info.FileFormat, parseErr)
 		}
+		strava.RecoverSidecarTotalsFromSourceFields(mf)
 		data = activityDataFromManualSidecar(mf)
 		existing, getErr := h.DB.GetActivity(ctx, activityID)
 		if getErr != nil {
@@ -622,6 +626,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
+	}
+
+	// A sidecar carries no streams, sensors or laps, so replacing the stored
+	// child rows from it would only delete them.
+	if fromSidecar {
+		doStreams, doSensors, doDetails = false, false, false
 	}
 
 	// Serialize destructive child-table rewrites (streams, track, sensors, laps)
@@ -847,7 +857,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	//     denormalized tag state for the row; resync repairs once at commit.
 	if doMetrics || doSportType {
 		var metricsErr error
-		if skipSport {
+		if fromSidecar {
+			metricsErr = h.DB.UpdateSidecarActivityMetrics(ctx, activityID, data, database.SidecarMetricsOptions{
+				IncludeSportAndModifiers: !skipSport,
+				ManualEntry:              info.FileFormat == "manual",
+			})
+		} else if skipSport {
 			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
 		} else {
 			metricsErr = h.DB.UpdateActivityMetricsWithSportAndModifiers(ctx, activityID, data)
@@ -865,6 +880,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	activity, actErr := h.DB.GetActivity(ctx, activityID)
 	if actErr != nil {
 		slog.Error("reprocess: get activity for meta failed", "id", activityID, "error", actErr)
+	}
+	if fromSidecar {
+		keepStoredTotalsAbsentFromSidecar(finalData, activity)
 	}
 	if h.ShadowFS != nil && activity != nil && activity.FileID != nil && *activity.FileID != "" {
 		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
@@ -1308,25 +1326,91 @@ func reprocessFinalActivityData(data *model.ActivityData, info *database.Reproce
 
 func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.ActivityData {
 	data := &model.ActivityData{
-		FileFormat:     mf.FileFormat,
-		Source:         mf.Source,
-		SportType:      mf.SportType,
-		SubType:        mf.SubType,
-		StartedAt:      mf.StartedAt,
-		ElapsedTimeS:   int(mf.ElapsedTimeS),
-		MovingTimeS:    int(mf.MovingTimeS),
-		DistanceM:      mf.DistanceM,
-		ElevationGainM: mf.ElevationGainM,
-		ElevationLossM: mf.ElevationLossM,
-		IsElectric:     mf.IsElectric,
-		IsIndoor:       mf.IsIndoor,
-		IsVirtual:      mf.IsVirtual,
-		IsCommute:      mf.IsCommute,
+		FileFormat:      mf.FileFormat,
+		Source:          mf.Source,
+		SportType:       mf.SportType,
+		SubType:         mf.SubType,
+		StartedAt:       mf.StartedAt,
+		ElapsedTimeS:    int(mf.ElapsedTimeS),
+		MovingTimeS:     int(mf.MovingTimeS),
+		DistanceM:       mf.DistanceM,
+		ElevationGainM:  mf.ElevationGainM,
+		ElevationLossM:  mf.ElevationLossM,
+		AvgSpeedMS:      mf.AvgSpeedMS,
+		MaxSpeedMS:      mf.MaxSpeedMS,
+		MaxElevationM:   mf.MaxElevationM,
+		MinElevationM:   mf.MinElevationM,
+		AvgHeartRate:    mf.AvgHeartRate,
+		MaxHeartRate:    mf.MaxHeartRate,
+		AvgCadence:      mf.AvgCadence,
+		TotalCalories:   mf.TotalCalories,
+		AvgTemperatureC: mf.AvgTempC,
+		IsElectric:      mf.IsElectric,
+		IsIndoor:        mf.IsIndoor,
+		IsVirtual:       mf.IsVirtual,
+		IsCommute:       mf.IsCommute,
 	}
 	if mf.ElapsedTimeS > 0 {
 		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
 	}
 	return data
+}
+
+// keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
+// from the activity row, so the .meta companion shows the same values the
+// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them
+// in SQL).
+//
+// A zero value in the sidecar means "absent", not "zero": sidecar numbers are
+// written with omitempty, and older sidecars omit fields added later. A
+// reprocess therefore resets only the totals the sidecar carries and cannot
+// reset an omitted total to a legitimate zero.
+func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model.Activity) {
+	if data == nil || existing == nil {
+		return
+	}
+	if data.ElapsedTimeS == 0 && existing.ElapsedTimeS != nil {
+		data.ElapsedTimeS = *existing.ElapsedTimeS
+	}
+	if data.MovingTimeS == 0 && existing.MovingTimeS != nil {
+		data.MovingTimeS = *existing.MovingTimeS
+	}
+	if data.DistanceM == 0 && existing.DistanceM != nil {
+		data.DistanceM = *existing.DistanceM
+	}
+	if data.ElevationGainM == 0 && existing.ElevationGainM != nil {
+		data.ElevationGainM = *existing.ElevationGainM
+	}
+	if data.ElevationLossM == 0 && existing.ElevationLossM != nil {
+		data.ElevationLossM = *existing.ElevationLossM
+	}
+	if data.AvgSpeedMS == 0 && existing.AvgSpeedMS != nil {
+		data.AvgSpeedMS = *existing.AvgSpeedMS
+	}
+	if data.MaxSpeedMS == 0 && existing.MaxSpeedMS != nil {
+		data.MaxSpeedMS = *existing.MaxSpeedMS
+	}
+	if data.MaxElevationM == 0 && existing.MaxElevationM != nil {
+		data.MaxElevationM = *existing.MaxElevationM
+	}
+	if data.MinElevationM == 0 && existing.MinElevationM != nil {
+		data.MinElevationM = *existing.MinElevationM
+	}
+	if data.AvgHeartRate == 0 && existing.AvgHeartRate != nil {
+		data.AvgHeartRate = *existing.AvgHeartRate
+	}
+	if data.MaxHeartRate == 0 && existing.MaxHeartRate != nil {
+		data.MaxHeartRate = *existing.MaxHeartRate
+	}
+	if data.AvgCadence == 0 && existing.AvgCadence != nil {
+		data.AvgCadence = *existing.AvgCadence
+	}
+	if data.TotalCalories == 0 && existing.TotalCalories != nil {
+		data.TotalCalories = *existing.TotalCalories
+	}
+	if data.AvgTemperatureC == 0 && existing.AvgTemperatureC != nil {
+		data.AvgTemperatureC = *existing.AvgTemperatureC
+	}
 }
 
 func manualSidecarEnrichmentFields(mf *sidecar.ManualActivityFile, existing *model.Activity) map[string]any {
