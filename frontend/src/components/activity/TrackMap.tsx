@@ -21,18 +21,13 @@ import MapColorLegend from './MapColorLegend'
 import ScaleLegend from '@/components/shared/scale-legend/ScaleLegend'
 import { buildTrackMapFitTarget } from './trackMapZoom'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
-import {
-  normaliseSummitProperties,
-  registerSummitMarkerImages,
-  TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
-} from '@/lib/summitMarkers'
-import {
-  applySummitLabelStyle,
-  summitLabelColors,
-  summitLabelLayout,
-  summitLabelMode,
-  summitTextField,
-} from '@/lib/summitLabels'
+import { registerSummitMarkerImages } from '@/lib/summitMarkers'
+import { applySummitLabelStyle, summitLabelColors, summitLabelMode, summitTextField } from '@/lib/summitLabels'
+import type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
+import { mapToolbarButtonClass } from './mapToolbarButton'
+import { addTrackSummitLayer, mapStyleReady, trackPoiPopupHtml, trackSummitFeature } from './trackSummitLayer'
+
+export type { HighlightedPoi, HighlightedPoiCategory, HighlightedPoiHoverKind } from './highlightedPois'
 
 export type SurfaceHighlightKey = {
   kind: 'highway' | 'surface'
@@ -40,20 +35,6 @@ export type SurfaceHighlightKey = {
   /** Raw OSM types that overflowed into the '__other__' bucket — used to union their ranges. */
   overflowRawTypes?: string[]
 } | null
-
-export type HighlightedPoiCategory = 'summit' | 'pass' | 'still_water' | 'flowing_water' | 'settlement'
-export type HighlightedPoiHoverKind = 'summit' | 'water' | 'settlement'
-
-export interface HighlightedPoi {
-  id: string
-  category: HighlightedPoiCategory
-  name: string
-  lat: number
-  lng: number
-  trackPos: number | null
-  distM: number | null
-  eleM: number | null
-}
 
 interface TrackMapProps {
   activityId?: string
@@ -122,15 +103,6 @@ function highlightedPoiKind(category: HighlightedPoiCategory): HighlightedPoiHov
   if (category === 'summit' || category === 'pass') return 'summit'
   if (category === 'still_water' || category === 'flowing_water') return 'water'
   return 'settlement'
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
 }
 
 export default function TrackMap({
@@ -556,7 +528,8 @@ export default function TrackMap({
   // cheap to update for hover and visually quieter than photo thumbnails.
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapLoaded || !hasTrack) return
+    // A style rebuild after setStyle may still be loading; styleVersion re-runs this effect.
+    if (!map || !mapLoaded || !hasTrack || !mapStyleReady(map)) return
 
     if (!map.getSource(SUMMARY_SUMMIT_SOURCE_ID)) {
       map.addSource(SUMMARY_SUMMIT_SOURCE_ID, {
@@ -564,36 +537,15 @@ export default function TrackMap({
         data: { type: 'FeatureCollection', features: [] },
       })
     }
-    if (!map.getLayer(SUMMARY_SUMMIT_LAYER_ID)) {
-      // Shared marker images; summits of the activity use the full slate look.
-      const emphasis: maplibregl.ExpressionSpecification = ['case', ['boolean', ['get', 'dimmed'], false], 0.25, 0.9]
-      map.addLayer({
-        id: SUMMARY_SUMMIT_LAYER_ID,
-        type: 'symbol',
-        source: SUMMARY_SUMMIT_SOURCE_ID,
-        layout: {
-          'icon-image': TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
-          // Stronger active/dimmed contrast than the quiet POI layer below — pulls
-          // the eye to summits/passes when the user hovers the matching pill.
-          'icon-size': ['case', ['boolean', ['get', 'active'], false], 1.2, 0.6],
-          'icon-allow-overlap': true,
-          'icon-ignore-placement': true,
-          visibility: showSummitsRef.current ? 'visible' : 'none',
-          ...summitLabelLayout(summitLabelField, [
-            'case',
-            ['boolean', ['get', 'active'], false],
-            ['literal', [0, 1.5]],
-            ['literal', [0, 0.85]],
-          ]),
-        },
-        paint: {
-          'icon-opacity': emphasis,
-          'text-opacity': emphasis,
-          ...summitLabelPaint,
-          'text-halo-width': 1,
-        },
-      })
-    }
+    // Stronger active/dimmed contrast than the quiet POI layer below — pulls
+    // the eye to summits/passes when the user hovers the matching pill.
+    addTrackSummitLayer(map, {
+      id: SUMMARY_SUMMIT_LAYER_ID,
+      source: SUMMARY_SUMMIT_SOURCE_ID,
+      textField: summitLabelField,
+      colors: summitLabelPaint,
+      visible: showSummitsRef.current,
+    })
     applySummitLabelStyle(map, SUMMARY_SUMMIT_LAYER_ID, summitLabelField, summitLabelPaint)
 
     if (!map.getSource(SUMMARY_POI_SOURCE_ID)) {
@@ -701,17 +653,13 @@ export default function TrackMap({
 
     const summitFeatures = highlightedPois
       .filter(p => p.category === 'summit' || p.category === 'pass')
-      .map(p => ({
-        type: 'Feature' as const,
-        geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
-        properties: {
-          ...p,
-          ...normaliseSummitProperties({ name: p.name, eleM: p.eleM, category: p.category }),
+      .map(p =>
+        trackSummitFeature(p, {
           label: poiLabels[p.category],
           active: highlightedPoiHoverKind === highlightedPoiKind(p.category),
           dimmed: highlightedPoiHoverKind != null && highlightedPoiHoverKind !== highlightedPoiKind(p.category),
-        },
-      }))
+        }),
+      )
     // Water features carry no active/dimmed flags — paint is static.
     // Settlements (`category: 'settlement'`) are intentionally dropped from the
     // map: they're areas, not points, so a single dot at the geocoded centre
@@ -742,16 +690,7 @@ export default function TrackMap({
     const showPopup = (e: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) => {
       const props = e.features?.[0]?.properties
       if (!props) return
-      const name = escapeHtml(String(props.name || props.label || 'POI'))
-      const label = escapeHtml(String(props.label || 'POI'))
-      const ele = props.eleM != null ? ` · ${escapeHtml(formatElevation(Number(props.eleM)))}` : ''
-      const dist = props.distM != null ? ` · ${escapeHtml(formatDistanceCompact(Number(props.distM)))}` : ''
-      popup
-        .setLngLat(e.lngLat)
-        .setHTML(
-          `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}${dist}</span>`,
-        )
-        .addTo(map)
+      popup.setLngLat(e.lngLat).setHTML(trackPoiPopupHtml(props, { formatElevation, formatDistanceCompact })).addTo(map)
     }
     const setPointer = () => {
       map.getCanvas().style.cursor = 'pointer'
@@ -1143,13 +1082,6 @@ export default function TrackMap({
     )
   }
 
-  const btnBase =
-    'flex items-center justify-center w-8 h-8 rounded-lg bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md cursor-pointer transition-colors'
-  const btnActive =
-    'text-neutral-600 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
-  const btnDimmed =
-    'text-neutral-400 dark:text-neutral-600 hover:bg-white dark:hover:bg-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
-
   return (
     <div className="relative rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
       <div ref={mapContainerRef} className="h-[400px] w-full" />
@@ -1157,7 +1089,7 @@ export default function TrackMap({
       {/* Toolbar top-left */}
       <div className="absolute top-3 left-3 z-10 flex gap-2">
         {/* Maximize */}
-        <button onClick={onMaximize} className={`${btnBase} ${btnActive}`} title={t('trackMap.maximize')}>
+        <button onClick={onMaximize} className={mapToolbarButtonClass()} title={t('trackMap.maximize')}>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
             <path d="M13.28 7.78l3.22-3.22v2.69a.75.75 0 001.5 0v-4.5a.75.75 0 00-.75-.75h-4.5a.75.75 0 000 1.5h2.69l-3.22 3.22a.75.75 0 001.06 1.06zM2 17.25v-4.5a.75.75 0 011.5 0v2.69l3.22-3.22a.75.75 0 011.06 1.06L4.56 16.5h2.69a.75.75 0 010 1.5h-4.5a.75.75 0 01-.75-.75z" />
           </svg>
@@ -1167,7 +1099,7 @@ export default function TrackMap({
         {positionedPhotos.length > 0 && (
           <button
             onClick={() => setShowPhotos(p => !p)}
-            className={`${btnBase} ${showPhotos ? btnActive : btnDimmed}`}
+            className={mapToolbarButtonClass(showPhotos)}
             title={showPhotos ? t('trackMap.hidePhotos') : t('trackMap.showPhotos')}
           >
             <svg viewBox="0 0 20 20" fill="currentColor" className="w-4 h-4">
@@ -1184,7 +1116,8 @@ export default function TrackMap({
         {hasSummarySummitPois && (
           <button
             onClick={() => setShowSummits(p => !p)}
-            className={`${btnBase} ${showSummits ? btnActive : btnDimmed}`}
+            className={mapToolbarButtonClass(showSummits)}
+            aria-pressed={showSummits}
             title={showSummits ? t('trackMap.hideSummits') : t('trackMap.showSummits')}
           >
             <Mountain className="w-4 h-4" aria-hidden="true" />

@@ -18,6 +18,8 @@ const mapMocks = vi.hoisted(() => {
     extend = vi.fn(() => this)
   }
   class FakeMap {
+    // Style parse state: false while a style set with setStyle is loading.
+    style = { _loaded: true }
     sources = new Set<string>()
     layers = new Set<string>()
     loadHandlers: Array<() => void> = []
@@ -31,6 +33,7 @@ const mapMocks = vi.hoisted(() => {
     addImage = vi.fn()
     fitBounds = vi.fn()
     setStyle = vi.fn(() => {
+      this.style = { _loaded: false }
       this.sources.clear()
       this.layers.clear()
     })
@@ -60,6 +63,7 @@ const mapMocks = vi.hoisted(() => {
     })
     off = vi.fn()
     addSource = vi.fn((id: string) => {
+      if (!this.style._loaded) throw new Error('Style is not done loading.')
       this.sources.add(id)
     })
     getSource = vi.fn((id: string) => {
@@ -71,6 +75,7 @@ const mapMocks = vi.hoisted(() => {
     })
     getLayer = vi.fn((id: string) => this.layers.has(id))
     trigger(event: string) {
+      if (event === 'style.load') this.style._loaded = true
       if (event === 'load') {
         for (const callback of this.loadHandlers) callback()
       }
@@ -347,6 +352,26 @@ describe('TrackMap chart zoom coupling', () => {
 
     expect(map.setStyle).toHaveBeenCalledTimes(1)
     expect(map.layers.has('track-line')).toBe(false)
+    expect(map.layers.has('activity-track-summary-pois-layer')).toBe(false)
+
+    // A summit hover while the new style is still loading must not touch it.
+    await act(async () => {
+      rerender(
+        <QueryClientProvider client={client}>
+          <TrackMap
+            streams={streams}
+            hoverIndex={null}
+            sportColor="#f97316"
+            sportType="running"
+            hasGps
+            zoomRange={null}
+            onMaximize={vi.fn()}
+            highlightedPois={summaryPois}
+            highlightedPoiHoverKind="summit"
+          />
+        </QueryClientProvider>,
+      )
+    })
     expect(map.layers.has('activity-track-summary-pois-layer')).toBe(false)
 
     await act(async () => {

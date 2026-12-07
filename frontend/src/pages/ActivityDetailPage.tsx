@@ -49,7 +49,7 @@ import { apiFetch } from '@/lib/auth'
 import { throwOnApiResponse } from '@/api/client'
 import type { GeoTag, ActivityStop, LiftCandidate } from '@/api/types'
 import { fetchActivityBestEfforts } from '@/api/bestEfforts'
-import { useActivityTrackSummary } from '@/api/trackSummary'
+import { useActivityTrackSummaries, useActivityTrackSummary } from '@/api/trackSummary'
 import MultisportSection from '@/components/MultisportSection'
 import { MultisportMap, type MultisportMapHandle } from '@/components/activity/MultisportMap'
 import MultisportEnrichments from '@/components/activity/MultisportEnrichments'
@@ -72,7 +72,12 @@ import TrackMap, {
   type HighlightedPoiHoverKind,
   type SurfaceHighlightKey,
 } from '@/components/activity/TrackMap'
-import { resolveTrackSummaryPoiCoords } from '@/components/activity/highlightedPois'
+import {
+  multisportSummitPois,
+  type MultisportSummitPoi,
+  resolveTrackSummaryPoiCoords,
+  summitPoisFromTrackSummary,
+} from '@/components/activity/highlightedPois'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import type { HighlightKind } from '@/hooks/useStickyHighlight'
 import ZoneDistributionChart from '@/components/activity/ZoneDistributionChart'
@@ -496,22 +501,7 @@ export default function ActivityDetailPage() {
     const summary = trackSummaryQuery.data
     if (!summary || activity?.sport_type === 'multisport') return []
 
-    const pois: HighlightedPoi[] = []
-    for (const item of summary.summits ?? []) {
-      const coords = resolveTrackSummaryPoiCoords(item, gpsStreams)
-      if (!coords) continue
-      const category = item.category === 'pass' ? 'pass' : 'summit'
-      pois.push({
-        id: `summary-${category}-${item.id}`,
-        category,
-        name: item.name,
-        lat: coords.lat,
-        lng: coords.lng,
-        trackPos: item.track_pos,
-        distM: item.dist_m,
-        eleM: item.ele_m,
-      })
-    }
+    const pois: HighlightedPoi[] = summitPoisFromTrackSummary(summary, gpsStreams)
     for (const item of summary.waters ?? []) {
       const coords = resolveTrackSummaryPoiCoords(item, gpsStreams)
       if (!coords) continue
@@ -543,6 +533,22 @@ export default function ActivityDetailPage() {
 
     return pois.sort((a, b) => (a.distM ?? Number.MAX_SAFE_INTEGER) - (b.distM ?? Number.MAX_SAFE_INTEGER))
   }, [activity?.sport_type, gpsStreams, trackSummaryQuery.data])
+
+  // Summits and passes of the sub-activities, shown on the multisport map.
+  const gpsChildIds = useMemo(() => (childActivities ?? []).filter(c => c.has_gps).map(c => c.id), [childActivities])
+  const childTrackSummaries = useActivityTrackSummaries(gpsChildIds, geoPOIAvailable)
+  const multisportSummits = useMemo<MultisportSummitPoi[]>(() => {
+    if (!childActivities) return []
+    return multisportSummitPois(
+      gpsChildIds.map((id, i) => {
+        const streamsIdx = childActivities.findIndex(c => c.id === id)
+        const childGpsStreams = (childStreams?.[streamsIdx] ?? []).filter(
+          (s): s is StreamPoint & { lat: number; lng: number } => s.lat != null && s.lng != null,
+        )
+        return { activityId: id, summary: childTrackSummaries[i], gpsStreams: childGpsStreams }
+      }),
+    )
+  }, [childActivities, childStreams, gpsChildIds, childTrackSummaries])
 
   const handleTrackSummarySymbolHover = useCallback((kind: HighlightedPoiHoverKind) => {
     setHighlightedPoiHoverKind(kind)
@@ -758,6 +764,7 @@ export default function ActivityDetailPage() {
             activityId={activity.id}
             className="h-80 w-full rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800"
             hoveredActivityId={hoveredChildId}
+            summits={multisportSummits}
           />
 
           {/* Aggregated totals */}

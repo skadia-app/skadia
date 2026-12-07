@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { apiClient } from './client'
 import type { CoordRange } from './routes'
 import type { CapabilityFeatureState } from './routes'
@@ -62,11 +62,31 @@ export function fetchActivityTrackSummary(activityId: string): Promise<ActivityT
   return apiClient<ActivityTrackSummary>(`/activities/${activityId}/track-summary`)
 }
 
-export function useActivityTrackSummary(activityId: string | null | undefined, enabled = true) {
-  return useQuery({
+function trackSummaryQueryOptions(activityId: string | null | undefined, enabled: boolean) {
+  return {
     queryKey: ['activity-track-summary', activityId],
     queryFn: () => fetchActivityTrackSummary(activityId!),
     enabled: enabled && !!activityId,
     staleTime: 24 * 60 * 60 * 1000,
+  }
+}
+
+export function useActivityTrackSummary(activityId: string | null | undefined, enabled = true) {
+  return useQuery(trackSummaryQueryOptions(activityId, enabled))
+}
+
+function summaryData(results: Array<{ data?: ActivityTrackSummary }>): Array<ActivityTrackSummary | undefined> {
+  return results.map(r => r.data)
+}
+
+/**
+ * Track summaries of several activities (e.g. the sub-activities of a
+ * multisport activity), in input order; undefined while one is loading or
+ * failed. The array keeps its identity while no summary changes.
+ */
+export function useActivityTrackSummaries(activityIds: string[], enabled = true) {
+  return useQueries({
+    queries: activityIds.map(id => trackSummaryQueryOptions(id, enabled)),
+    combine: summaryData,
   })
 }
