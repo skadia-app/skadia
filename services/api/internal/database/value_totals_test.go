@@ -151,12 +151,29 @@ func vtReference(t testing.TB, h vtHike) vtRef {
 		Loss:   *r.Elevation.Candidates[0].LossValue,
 		Moving: r.MovingTime.Candidates[0].Value,
 	}
-	ms := maxSpeedFor(totalsStream{In: in}, valuecheck.SourceGPS, ref.GPS)
+	ms := maxSpeedFor(in, false, valuecheck.SourceGPS, ref.GPS)
 	if ms == nil {
 		t.Fatalf("no reference max speed")
 	}
 	ref.GPSMaxSpeed = *ms
 	return ref
+}
+
+// maxSpeedFor is the reference maximum speed of a non-file distance
+// source: the maximum of the effective per-point speeds
+// (valuecheck.DeriveEffective); nil when the source is not derivable.
+func maxSpeedFor(in valuecheck.Input, altitudeIsDEM bool, src valuecheck.Source, target float64) *float64 {
+	ep := valuecheck.DeriveEffective(in, valuecheck.EffectiveOptions{Distance: src, GroupTargetM: target, AltitudeIsDEM: altitudeIsDEM})
+	if !ep.OK {
+		return nil
+	}
+	var best *float64
+	for _, v := range ep.SpeedMS {
+		if v != nil && (best == nil || *v > *best) {
+			best = new(*v)
+		}
+	}
+	return best
 }
 
 // File totals relative to the reference: plausible, notable, impossible.
@@ -650,7 +667,7 @@ func TestApplyActivityTotals_SpeedsAndMirrors(t *testing.T) {
 		if ref.GPSMaxSpeed < 1.3 || ref.GPSMaxSpeed > 3 {
 			t.Fatalf("implausible reference max speed %v", ref.GPSMaxSpeed)
 		}
-		// Second run hits the cache and loads the stream for the max speed.
+		// Second run hits the cache; the max speed comes from its speed summary.
 		var n int
 		if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM activity_value_check_cache WHERE activity_id = $1`, id).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("cache rows %d %v", n, err)

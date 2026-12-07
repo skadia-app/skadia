@@ -118,7 +118,8 @@ func TestPlanActivityTotalsTx(t *testing.T) {
 // 50 000-point activity (1 Hz, about 14 h): the check computed (cache
 // miss), a re-evaluation with the cached result while the distance is the
 // file value, and the same while an auto gps decision applies (the maximum
-// speed then reads the stream again). The detail read (Ruling R25) is
+// speed comes from the cached speed summary; for a cached result from
+// before the summary it reads the stream once). The detail read, which never writes totals, is
 // measured with and without a cached result, and the loader and the check
 // on their own for the split.
 //
@@ -180,6 +181,18 @@ func BenchmarkApplyActivityTotals50k(b *testing.B) {
 		id := insert()
 		apply(id, TotalsOptions{File: impossible})
 		for b.Loop() {
+			apply(id, TotalsOptions{})
+		}
+	})
+	b.Run("cache_hit_gps_decision_without_summary", func(b *testing.B) {
+		id := insert()
+		apply(id, TotalsOptions{File: impossible})
+		for b.Loop() {
+			b.StopTimer()
+			if _, err := pool.Exec(ctx, `UPDATE activity_value_check_cache SET result = result - 'speeds' WHERE activity_id = $1`, id); err != nil {
+				b.Fatalf("strip speeds: %v", err)
+			}
+			b.StartTimer()
 			apply(id, TotalsOptions{})
 		}
 	})

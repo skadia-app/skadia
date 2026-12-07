@@ -88,6 +88,76 @@ func TestPointSpeeds(t *testing.T) {
 		}
 	})
 
+	// A position jump: the receiver relocates by 1.5 km between two
+	// samples and continues from there. The cleaned distance keeps the jump
+	// as one long step; the per-point speed and its maximum must not show
+	// it.
+	jumpCases := []struct {
+		name string
+		ps   func() []genPos
+	}{
+		{"jump that stays", func() []genPos {
+			ps := genLine(0, 1, 600, 0, 0, 1.4)
+			for i := 300; i < len(ps); i++ {
+				ps[i].east += 1500
+			}
+			return ps
+		}},
+		{"jump that stays while standing", func() []genPos {
+			ps := genStationary(0, 1, 600, 0, 0, 7)
+			for i := 300; i < len(ps); i++ {
+				ps[i].east += 1500
+			}
+			return ps
+		}},
+		{"single spike", func() []genPos {
+			ps := genLine(0, 1, 600, 0, 0, 1.4)
+			ps[300].east += 250
+			return ps
+		}},
+		{"jump that stays, sub-second records", func() []genPos {
+			ps := genSubSecond(600, 4, 1.4)
+			for i := 4 * 300; i < len(ps); i++ {
+				ps[i].east += 1500
+			}
+			return ps
+		}},
+	}
+	for _, tc := range jumpCases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := genInput(tc.ps())
+			res := CleanGPSDistance(in, MotionOptionsForInput(in, false))
+			sp := PointSpeeds(in, res.CumulativeM, res.StopWindows, 0)
+			got := maxOf(sp)
+			if got == nil || *got > 3 {
+				t.Fatalf("max point speed %v, want at most 3 m/s (no jump artefact; cleaned total %.0f m)", deref(got), res.TotalM)
+			}
+			// The summary of the check is the maximum of the same speeds.
+			sum := Check(CheckInput{Input: in}).Speeds
+			if sum == nil || sum.GPSMaxMS == nil || *sum.GPSMaxMS != *got {
+				t.Fatalf("summary max %v, want %v", sum, *got)
+			}
+			ep := DeriveEffective(in, EffectiveOptions{Distance: SourceGPS})
+			if em := maxOf(ep.SpeedMS); em == nil || *em != *got {
+				t.Fatalf("derived max %v, want %v", deref(em), *got)
+			}
+		})
+	}
+
+	t.Run("a real speed change is kept", func(t *testing.T) {
+		ps := genLine(0, 1, 300, 0, 0, 1.4)
+		p := lastPos(ps)
+		ps = append(ps, genLine(p.sec+1, 1, 60, p.east, p.north+1.4, 9)...)
+		in := genInput(ps)
+		res := CleanGPSDistance(in, MotionOptions{})
+		sp := PointSpeeds(in, res.CumulativeM, res.StopWindows, 0)
+		for i := 310; i < 350; i++ {
+			if sp[i] == nil || math.Abs(*sp[i]-9) > 0.05*9 {
+				t.Fatalf("speed[%d] = %v, want 9", i, deref(sp[i]))
+			}
+		}
+	})
+
 	t.Run("outside window, paused and gaps", func(t *testing.T) {
 		ps := append(genLine(0, 1, 300, 0, 0, 2), genLine(1000, 1, 300, 0, 2000, 2)...)
 		ps = append(ps, genLine(1400, 1, 100, 0, 3000, 2)...)
@@ -111,6 +181,99 @@ func TestPointSpeeds(t *testing.T) {
 		}
 		if sp[600] == nil || math.Abs(*sp[600]-2) > 0.1 {
 			t.Fatalf("speed after pause = %v, want 2", deref(sp[600]))
+		}
+	})
+}
+
+// stepCumulative returns the cumulative distance of n samples one second
+// apart whose step k (from sample k-1 to k) covers steps(k) metres.
+func stepCumulative(n int, steps func(k int) float64) []float64 {
+	cum := make([]float64, n)
+	for k := 1; k < n; k++ {
+		cum[k] = cum[k-1] + steps(k)
+	}
+	return cum
+}
+
+func TestPointSpeedsIsolatedPeaks(t *testing.T) {
+	const n = 300
+	in := genInput(genLine(0, 1, n, 0, 0, 1.3)) // times only; the speeds come from cum
+	walk := func(extra map[int]float64) []float64 {
+		return stepCumulative(n, func(k int) float64 {
+			if v, ok := extra[k]; ok {
+				return v
+			}
+			return 1.3
+		})
+	}
+	// Peaks: each case's maximum stays at the walking speed.
+	peaks := []struct {
+		name  string
+		steps map[int]float64
+	}{
+		{"single spike mid-track", map[int]float64{150: 60}},
+		// The first timestamp carries the speed of the first step, so the
+		// peak enters the centred median twice.
+		{"spike at the start", map[int]float64{1: 60}},
+		{"spike at the end", map[int]float64{n - 1: 60}},
+		{"two adjacent spikes", map[int]float64{150: 60, 151: 60}},
+		// Two jumps around a short noisy step and a frozen fix: the
+		// centred median sees two of the three raised steps at once.
+		{"two jumps around noisy fixes", map[int]float64{150: 64, 151: 9.9, 152: 0, 153: 64}},
+		{"three adjacent spikes", map[int]float64{150: 14, 151: 40, 152: 14}},
+	}
+	for _, tc := range peaks {
+		t.Run(tc.name, func(t *testing.T) {
+			cum := walk(tc.steps)
+			got := maxOf(PointSpeeds(in, cum, nil, 0))
+			if got == nil || *got > 1.3+1e-9 {
+				t.Fatalf("max point speed %v, want 1.3 (peak kept)", deref(got))
+			}
+			if mx := maxPointSpeed(in, cum, nil, 0); mx == nil || *mx != *got {
+				t.Fatalf("maxPointSpeed %v, PointSpeeds max %v", deref(mx), *got)
+			}
+		})
+	}
+
+	// Genuine speed changes sustained over several fixes stay.
+	sustained := []struct {
+		name       string
+		base, fast float64
+		from, to   int // fast steps [from, to)
+	}{
+		{"running sprint", 3, 9, 150, 158},
+		{"cycling sprint", 8, 20, 150, 156},
+		{"start from standing", 0, 11, 150, n},
+		{"fast from the first fix", 25, 25, 1, n},
+	}
+	for _, tc := range sustained {
+		t.Run(tc.name, func(t *testing.T) {
+			cum := stepCumulative(n, func(k int) float64 {
+				if k >= tc.from && k < tc.to {
+					return tc.fast
+				}
+				return tc.base
+			})
+			sp := PointSpeeds(in, cum, nil, 0)
+			got := maxOf(sp)
+			if got == nil || math.Abs(*got-tc.fast) > 1e-9 {
+				t.Fatalf("max point speed %v, want %v", deref(got), tc.fast)
+			}
+			mid := (tc.from + min(tc.to, n)) / 2
+			if sp[mid] == nil || math.Abs(*sp[mid]-tc.fast) > 1e-9 {
+				t.Fatalf("speed[%d] = %v, want %v", mid, deref(sp[mid]), tc.fast)
+			}
+		})
+	}
+
+	t.Run("too few neighbours keep the step", func(t *testing.T) {
+		short := genInput(genLine(0, 1, 3, 0, 0, 1.3))
+		cum := []float64{0, 60, 61.3}
+		sp := PointSpeeds(short, cum, nil, 0)
+		// Steps 60 (carried by the first two timestamps) and 1.3: no step
+		// has peakMinNeighbours neighbours, so the start spike stays.
+		if got := maxOf(sp); got == nil || math.Abs(*got-60) > 1e-9 {
+			t.Fatalf("max point speed %v, want 60", deref(got))
 		}
 	})
 }
@@ -303,8 +466,9 @@ func deref(p *float64) any {
 	return *p
 }
 
-func BenchmarkDerive50k(b *testing.B) {
-	// 50 000 points: walking with regular stops.
+// genWalk50k returns 50 000 points of walking with regular stops and a
+// gently rising altitude.
+func genWalk50k() []genPos {
 	var ps []genPos
 	for len(ps) < 50000 {
 		sec := 0.0
@@ -322,7 +486,11 @@ func BenchmarkDerive50k(b *testing.B) {
 	for i := range ps {
 		ps[i].altitudeM, ps[i].hasAltitude = 400+ps[i].north*0.05, true
 	}
-	in := genInput(ps)
+	return ps
+}
+
+func BenchmarkDerive50k(b *testing.B) {
+	in := genInput(genWalk50k())
 	b.ResetTimer()
 	for b.Loop() {
 		res := CleanGPSDistance(in, MotionOptions{})

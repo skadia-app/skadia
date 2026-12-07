@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
@@ -275,9 +274,10 @@ const (
 	preparePreview
 	// prepareRead: the detail read path. No locks; a computed
 	// check result is stored in the cache best effort (regenerable data,
-	// see storeValueCheckBestEffort); the stored stream is not read just
-	// for the maximum speed of a non-file distance on a cache hit, so the
-	// planned maximum speed then keeps the column.
+	// see storeValueCheckBestEffort). The maximum speed of a non-file
+	// distance comes from the result's speed summary; the stored stream is
+	// not read for a cached result without one, so the planned maximum
+	// speed then keeps the column.
 	prepareRead
 )
 
@@ -327,11 +327,11 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 
 	var res *valuecheck.Result
 	if !opt.SkipCheck {
-		r, stream, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), mode)
+		r, err := valueCheckResult(ctx, tx, activityID, act.UserID, st.checkFile(), st.altitudeIsDEM(), mode)
 		if err != nil {
 			return p, err
 		}
-		res, st.Stream = &r, stream
+		res = &r
 	}
 
 	plan, err := planActivityTotals(st, res, policy, settings)
@@ -339,11 +339,21 @@ func prepareActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, 
 		return p, err
 	}
 	if plan.NeedsStream && mode != prepareRead {
-		ci, _, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
+		// A cached result from before the speed summary: derive the
+		// summary from the stream once and, on the write path, store the
+		// completed result under the same input hash.
+		ci, k, err := LoadValueCheckInputTx(ctx, tx, activityID, st.checkFile(), st.altitudeIsDEM())
 		if err != nil {
 			return p, err
 		}
-		st.Stream = &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}
+		r := *res
+		r.Speeds = valuecheck.SummariseSpeeds(ci.Input, ci.AltitudeIsDEM)
+		res = &r
+		if mode == prepareWrite {
+			if err := (PgValueCheckCache{}).Put(ctx, tx, activityID, act.UserID, k.Hash(), r); err != nil {
+				return p, err
+			}
+		}
 		if plan, err = planActivityTotals(st, res, policy, settings); err != nil {
 			return p, err
 		}
@@ -431,12 +441,6 @@ func (f *totalsFile) metric(m valuecheck.Metric) *fileMetric {
 	}
 }
 
-// totalsStream is the stored stream of the activity as the check read it.
-type totalsStream struct {
-	In            valuecheck.Input
-	AltitudeIsDEM bool
-}
-
 // totalsSettings are the user's settings the selection reads.
 type totalsSettings struct {
 	// AutoCorrection is user_enrichment_settings.enable_value_auto_correction.
@@ -458,9 +462,6 @@ type totalsState struct {
 	UserDecision      *UserDecision
 	// DEMStream is TotalsOptions.DEMStream.
 	DEMStream DEMStreamState
-	// Stream is the stored stream; nil when the check result came from
-	// the cache (planActivityTotals then asks for it via NeedsStream).
-	Stream *totalsStream
 }
 
 func newTotalsState(rows map[valuecheck.Metric]valueRow, act totalsActivity) totalsState {
@@ -652,8 +653,9 @@ type totalsPlan struct {
 	Metrics map[valuecheck.Metric]*metricPlan
 	// Columns are the governed columns to store.
 	Columns totalsColumns
-	// NeedsStream: the maximum speed of a non-file distance needs the
-	// stored stream; load it into totalsState.Stream and plan again.
+	// NeedsStream: the maximum speed of a non-file distance needs a speed
+	// summary the check result lacks (cached before it existed); derive
+	// it from the stored stream and plan again.
 	NeedsStream bool
 }
 
@@ -681,7 +683,7 @@ func planActivityTotals(st totalsState, res *valuecheck.Result, policy map[value
 		}
 		plan.Metrics[m] = planMetric(st, m, decisions[m], mr, policy[m], settings)
 	}
-	plan.Columns, plan.NeedsStream = planColumns(st, plan.Metrics)
+	plan.Columns, plan.NeedsStream = planColumns(st, res, plan.Metrics)
 	return plan, nil
 }
 
@@ -901,8 +903,9 @@ func reviewState(row valueRow, p *metricPlan) string {
 	return ""
 }
 
-// planColumns derives the governed columns from the per-metric plans.
-func planColumns(st totalsState, mp map[valuecheck.Metric]*metricPlan) (totalsColumns, bool) {
+// planColumns derives the governed columns from the per-metric plans; res
+// is the check result (nil when the check was skipped).
+func planColumns(st totalsState, res *valuecheck.Result, mp map[valuecheck.Metric]*metricPlan) (totalsColumns, bool) {
 	cur := st.Columns
 	col := cur
 	dist := mp[valuecheck.MetricDistance]
@@ -938,11 +941,13 @@ func planColumns(st totalsState, mp map[valuecheck.Metric]*metricPlan) (totalsCo
 			}
 		case dist.Value == nil:
 			// Not checked and no applied value known: keep the column.
-		case st.Stream == nil:
+		case res == nil:
 			// Without a check (SkipCheck) the stored maximum stays.
+		case res.Speeds == nil:
+			// A cached result without the speed summary.
 			needsStream = dist.Checked
 		default:
-			col.MaxSpeedMS = maxSpeedFor(*st.Stream, dist.Effective, *dist.Value)
+			col.MaxSpeedMS = res.Speeds.MaxSpeedMS(dist.Effective, *dist.Value)
 		}
 	}
 
@@ -959,37 +964,6 @@ func planColumns(st totalsState, mp map[valuecheck.Metric]*metricPlan) (totalsCo
 		col.ElevationSource = "device"
 	}
 	return col, needsStream
-}
-
-// maxSpeedFor is the maximum of the per-point speeds over the effective
-// cumulative distance of a non-file distance source (Ruling R3): the
-// cleaned GPS distance, or for a group sibling this activity's own
-// cumulative distance (cleaned GPS, without GPS the device's) scaled to
-// the sibling's total.
-func maxSpeedFor(s totalsStream, src valuecheck.Source, target float64) *float64 {
-	d := valuecheck.CleanGPSDistance(s.In, valuecheck.MotionOptionsFor(valuecheck.DeriveElevation(s.In, s.AltitudeIsDEM)))
-	cum := d.CumulativeM
-	if src == valuecheck.SourceGroup {
-		base := cum
-		if d.FixCount == 0 {
-			base = valuecheck.DeviceCumulative(s.In)
-		}
-		scaled, ok := valuecheck.ScaleCumulative(base, target)
-		if !ok {
-			return nil
-		}
-		cum = scaled
-	}
-	if len(cum) == 0 {
-		return nil
-	}
-	var best *float64
-	for _, v := range valuecheck.PointSpeeds(s.In, cum, d.StopWindows, activityutil.DefaultSpeedSmoothingWindow) {
-		if v != nil && (best == nil || *v > *best) {
-			best = new(*v)
-		}
-	}
-	return best
 }
 
 // newRow builds the decision row to store for metric m.
@@ -1308,36 +1282,34 @@ func loadDevicePolicies(ctx context.Context, q Querier, deviceID string) (map[va
 // valueCheckResult returns the check result for the given file values,
 // from the cache when its input hash matches, else computed and cached
 // (prepareWrite), cached best effort (prepareRead) or not cached
-// (preparePreview). The stream is returned when it was read (nil on a
-// cache hit).
-func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM bool, mode prepareMode) (valuecheck.Result, *totalsStream, error) {
+// (preparePreview).
+func valueCheckResult(ctx context.Context, tx pgx.Tx, activityID, userID string, file valuecheck.FileValues, altitudeIsDEM bool, mode prepareMode) (valuecheck.Result, error) {
 	var cache ValueCheckCache = PgValueCheckCache{}
 	key, err := ValueCheckKeyTx(ctx, tx, activityID, file, altitudeIsDEM)
 	if err != nil {
-		return valuecheck.Result{}, nil, err
+		return valuecheck.Result{}, err
 	}
 	hash, cached, ok, err := cache.Get(ctx, tx, activityID)
 	if err != nil {
-		return valuecheck.Result{}, nil, err
+		return valuecheck.Result{}, err
 	}
 	if ok && hash == key.Hash() {
-		return cached, nil, nil
+		return cached, nil
 	}
 	ci, k, err := LoadValueCheckInputTx(ctx, tx, activityID, file, altitudeIsDEM)
 	if err != nil {
-		return valuecheck.Result{}, nil, err
+		return valuecheck.Result{}, err
 	}
 	res := valuecheck.Check(ci)
-	stream := &totalsStream{In: ci.Input, AltitudeIsDEM: ci.AltitudeIsDEM}
 	switch mode {
 	case prepareWrite:
 		if err := cache.Put(ctx, tx, activityID, userID, k.Hash(), res); err != nil {
-			return valuecheck.Result{}, nil, err
+			return valuecheck.Result{}, err
 		}
 	case prepareRead:
 		storeValueCheckBestEffort(ctx, tx, cache, activityID, userID, k.Hash(), res)
 	}
-	return res, stream, nil
+	return res, nil
 }
 
 // writeTotalsColumns updates the governed columns that differ.

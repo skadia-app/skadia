@@ -152,6 +152,9 @@ type Result struct {
 	MovingTime       MetricResult     `json:"moving_time"`
 	GPS              *GPSSummary      `json:"gps,omitempty"`
 	Altitude         *AltitudeSummary `json:"altitude,omitempty"`
+	// Speeds is the speed summary for the maximum speed of a non-file
+	// distance; nil in results cached before it existed.
+	Speeds *SpeedSummary `json:"speeds,omitempty"`
 }
 
 // Check derives the candidates, rules and verdicts for distance, elevation
@@ -202,7 +205,7 @@ func Check(ci CheckInput) Result {
 		BridgedM:        d.BridgedM,
 		Frozen:          DeviceFrozen(in, d),
 	}
-	res := Result{AlgorithmVersion: AlgorithmVersion, GPS: gps}
+	res := Result{AlgorithmVersion: AlgorithmVersion, GPS: gps, Speeds: speedSummary(in, d)}
 	res.Distance = checkDistance(ci, elig.Distance, d, gps)
 
 	if er.Available {
