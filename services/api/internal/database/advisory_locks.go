@@ -43,4 +43,9 @@ const (
 	// LockBackgroundJobRetention lets only one API instance at a time run
 	// the finished background job cleanup (session-level pg_try_advisory_lock).
 	LockBackgroundJobRetention int64 = 0x6669747069705f06
+
+	// LockOSMRequiredIndexes lets only one process at a time build missing
+	// required OSM indexes (session-level lock, held by the osm package,
+	// which defines the value because it cannot import this package).
+	LockOSMRequiredIndexes int64 = osm.OSMRequiredIndexesLockKey
 )

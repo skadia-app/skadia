@@ -230,7 +230,7 @@ func refreshCountryBoundaryIndexRows(ctx context.Context, pool *pgxpool.Pool, wa
 	}
 
 	if !wait {
-		running, err := countryBoundaryImportRunning(ctx, conn)
+		running, err := regionImportRunning(ctx, conn)
 		if err != nil {
 			return stats, err
 		}
@@ -643,11 +643,13 @@ func unlockCountryBoundaryIndex(conn *pgxpool.Conn) {
 	}
 }
 
-// countryBoundaryImportRunning reports whether a region import holds its
+// regionImportRunning reports whether a region import holds its
 // import lock right now. Imports outside the API (the import scripts) hold
-// no such lock; a refresh during them indexes the rows loaded so far, which
-// costs only those rows, and later refreshes index the rest.
-func countryBoundaryImportRunning(ctx context.Context, conn *pgxpool.Conn) (bool, error) {
+// no such lock; a country boundary refresh during them indexes the rows
+// loaded so far, which costs only those rows, and later refreshes index the
+// rest. The required-index maintenance uses it to leave the tables to a
+// running import.
+func regionImportRunning(ctx context.Context, conn *pgxpool.Conn) (bool, error) {
 	rows, err := conn.Query(ctx, `SELECT region_id FROM public.osm_import_regions WHERE status = 'importing'`)
 	if err != nil {
 		return false, fmt.Errorf("list importing regions: %w", err)

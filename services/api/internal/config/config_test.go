@@ -46,6 +46,25 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("GDPR_IMPORT_STAGING_QUOTA_BYTES", "")
 	t.Setenv("BACKGROUND_JOB_RETENTION_DAYS", "")
 	t.Setenv("BACKGROUND_JOB_REPORT_RETENTION_DAYS", "")
+	t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", "")
+}
+
+func TestLoadOSMIndexMaintenance(t *testing.T) {
+	withBaseEnv(t)
+	for raw, want := range map[string]bool{"": true, "on": true, " ON ": true, "true": true, "off": false, "false": false} {
+		t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", raw)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load with %q: %v", raw, err)
+		}
+		if cfg.OSMIndexMaintenance != want {
+			t.Fatalf("SKADIA_OSM_INDEX_MAINTENANCE=%q -> %t, want %t", raw, cfg.OSMIndexMaintenance, want)
+		}
+	}
+	t.Setenv("SKADIA_OSM_INDEX_MAINTENANCE", "sometimes")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SKADIA_OSM_INDEX_MAINTENANCE") {
+		t.Fatalf("Load with invalid value: err = %v", err)
+	}
 }
 
 func TestLoadBackgroundJobRetentionDays(t *testing.T) {

@@ -252,8 +252,33 @@ var categoryEnvVars = map[string][]string{
 // Deprecated: Use RunPerRegion() instead. Run imports all regions at once without per-region tracking.
 // Run executes the full OSM import pipeline. It reports progress via reporter and never returns an error —
 // failures are reported via reporter.Fail().
+//
+// Run has no production caller. It replaces the public tables with osm2pgsql
+// in create mode, so it holds the required-index maintenance lock for its
+// whole run (like scripts/import-osm.sh): the background maintenance must
+// not build indexes on tables osm2pgsql is about to drop.
 func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineConfig, reporter ProgressReporter) bool {
 	categories := config.Categories
+
+	lockConn, err := p.Pool.Acquire(ctx)
+	if err != nil {
+		slog.Error("osm import: no connection for the index maintenance lock", "error", err)
+		reportPipelineFailure(reporter, "osm.import.lock_connection_unavailable", map[string]any{
+			"error": err.Error(),
+		}, "Lock-Connection nicht verfügbar: "+err.Error())
+		return false
+	}
+	defer lockConn.Release()
+	// Waits for a running maintenance run; pgx cancels the wait with ctx
+	// (and closes the connection, which drops a lock granted meanwhile).
+	if _, err := lockConn.Exec(ctx, `SELECT pg_advisory_lock($1)`, OSMRequiredIndexesLockKey); err != nil {
+		slog.Error("osm import: index maintenance lock failed", "error", err)
+		reportPipelineFailure(reporter, "osm.import.advisory_lock_failed", map[string]any{
+			"error": err.Error(),
+		}, "Advisory Lock fehlgeschlagen: "+err.Error())
+		return false
+	}
+	defer unlockIndexMaintenance(lockConn, OSMRequiredIndexesLockKey)
 
 	if err := os.MkdirAll(p.DataDir, 0755); err != nil {
 		slog.Error("osm import: failed to create data dir", "error", err)
@@ -617,6 +642,15 @@ func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineCon
 	// trotzdem ~2x schneller als sequentiell.
 	reporter.SetPhase("index")
 
+	// osm2pgsql --create replaced the Lua-defined tables and with them their
+	// indexes. Build the missing required ones with plain CREATE INDEX (no
+	// reader or writer uses the fresh tables yet), maxParallelDBOps at a
+	// time. Entries an equivalent index satisfies (for example osm2pgsql's
+	// own geometry index) are skipped. This run holds the maintenance lock,
+	// so no maintenance run builds on the same tables meanwhile.
+	idxRes := ensureTableIndexes(ctx, p.Pool, "public", requiredIndexes, requiredIndexTables(), maxParallelDBOps)
+	logIndexEnsureResult("osm import: required indexes", idxRes)
+
 	indexGroups := buildParallelIndexGroups(categories)
 	var completed int64
 	for _, group := range indexGroups {
@@ -895,98 +929,18 @@ func downloadWithProgress(ctx context.Context, url, destPath string, progress fu
 	return nil
 }
 
-// buildParallelIndexGroups gibt Gruppen von Statements zurück, die parallel ausgeführt werden können.
-// Gruppe 1: CREATE INDEX (auf verschiedenen Tabellen → parallelisierbar)
-// Gruppe 2: ANALYZE (nach allen Indexes)
+// buildParallelIndexGroups returns groups of statements that can run in
+// parallel after a create-mode import: grants on the recreated tables, then
+// ANALYZE. The indexes are built before from requiredIndexes (see
+// ensureTableIndexes).
 func buildParallelIndexGroups(categories []string) [][]string {
-	catSet := make(map[string]bool)
-	for _, c := range categories {
-		catSet[c] = true
-	}
-
-	type indexDef struct {
-		cat   string
-		name  string
-		table string
-		extra string
-	}
-
-	allIndexes := []indexDef{
-		{"lifts", "osm_lifts_geog_idx", "osm_lifts", "USING gist ((geom::geography))"},
-		// osm_ways_geog_idx removed — 6.6 GB unused index (Migration 000194).
-		// No query uses ST_DWithin/ST_Distance on osm_ways with geography cast.
-		{"waterways", "osm_waterways_geog_idx", "osm_waterways", "USING gist ((geom::geography))"},
-		{"waterways", "osm_waters_geog_idx", "osm_waters", "USING gist ((geom::geography))"},
-		{"forests", "osm_forests_geog_idx", "osm_forests", "USING gist (geom)"},
-		{"wetlands", "osm_wetlands_geog_idx", "osm_wetlands", "USING gist ((geom::geography))"},
-		{"glaciers", "osm_glaciers_geog_idx", "osm_glaciers", "USING gist ((geom::geography))"},
-		{"boundaries", "osm_boundaries_geog_idx", "osm_boundaries", "USING gist ((geom::geography))"},
-		{"pistes", "osm_pistes_geog_idx", "osm_pistes", "USING gist ((geom::geography))"},
-		{"routes", "osm_routes_geog_idx", "osm_routes", "USING gist ((geom::geography))"},
-		{"landuse", "idx_osm_landuse_geom", "osm_landuse", "USING GIST (geom)"},
-		{"landuse", "idx_osm_landuse_type", "osm_landuse", "(landuse)"},
-		{"railways", "idx_osm_railways_geom", "osm_railways", "USING GIST (geom)"},
-		{"pistes", "idx_osm_piste_areas_geom", "osm_piste_areas", "USING GIST (geom)"},
-	}
-
-	var indexStmts []string
-	analyzeTables := make(map[string]bool)
-
-	// osm_pois: ANALYZE wenn mindestens eine POI-Kategorie importiert wurde
-	poiCats := []string{
-		"summits", "passes", "settlements", "gastronomy", "accommodation",
-		"infrastructure", "transport", "viewpoints", "shops", "sport",
-		"camping", "information", "landmarks", "religion",
-	}
-	for _, pc := range poiCats {
-		if catSet[pc] {
-			analyzeTables["osm_pois"] = true
-			// osm_pois: Partial GIST indexes + category B-Tree + trigram (lost in --create mode)
-			poisIndexes := []string{
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_geom ON osm_pois USING GIST(geom)",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_summit ON osm_pois USING GIST(geom) WHERE category = 'summit'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_pass ON osm_pois USING GIST(geom) WHERE category = 'pass'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_settlement ON osm_pois USING GIST(geom) WHERE category = 'settlement'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_gastronomy ON osm_pois USING GIST(geom) WHERE category = 'gastronomy'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_accommodation ON osm_pois USING GIST(geom) WHERE category = 'accommodation'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_shelter ON osm_pois USING GIST(geom) WHERE category = 'shelter'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_water_supply ON osm_pois USING GIST(geom) WHERE category = 'water_supply'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_transport ON osm_pois USING GIST(geom) WHERE category = 'transport'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_parking ON osm_pois USING GIST(geom) WHERE category = 'parking'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_viewpoint ON osm_pois USING GIST(geom) WHERE category = 'viewpoint'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_shop ON osm_pois USING GIST(geom) WHERE category = 'shop'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_barrier ON osm_pois USING GIST(geom) WHERE category = 'barrier'",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_category ON osm_pois(category)",
-				// (osm_type, osm_id) joins: summit tiles below zoom 10, summit collection.
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_osm_id ON osm_pois(osm_id)",
-				"CREATE INDEX IF NOT EXISTS idx_osm_pois_name_trgm ON osm_pois USING GIN(name gin_trgm_ops) WHERE name IS NOT NULL",
-			}
-			indexStmts = append(indexStmts, poisIndexes...)
-			break
-		}
-	}
-
-	for _, idx := range allIndexes {
-		if !catSet[idx.cat] {
-			continue
-		}
-		indexStmts = append(indexStmts, fmt.Sprintf(
-			"CREATE INDEX IF NOT EXISTS %s ON %s %s",
-			idx.name, idx.table, idx.extra,
-		))
-		analyzeTables[idx.table] = true
-	}
-
-	var analyzeStmts []string
-	for table := range analyzeTables {
+	grantTables := buildVacuumTables(categories)
+	analyzeStmts := make([]string, 0, len(grantTables))
+	for _, table := range grantTables {
 		analyzeStmts = append(analyzeStmts, "ANALYZE "+table)
 	}
 
 	var groups [][]string
-	if len(indexStmts) > 0 {
-		groups = append(groups, indexStmts)
-	}
-	grantTables := buildVacuumTables(categories)
 	if len(grantTables) > 0 {
 		grantStmts := make([]string, 0, len(grantTables))
 		for _, table := range grantTables {
