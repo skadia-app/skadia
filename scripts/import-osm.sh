@@ -154,6 +154,14 @@ BEGIN
   IF to_regclass('osm_pois') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skadia_tiles') THEN
     GRANT SELECT ON osm_pois TO skadia_tiles;
   END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'skadia_sql_agent') THEN
+    FOREACH t IN ARRAY ARRAY['osm_pois', 'osm_ways', 'osm_pistes', 'osm_glaciers',
+                             'osm_wetlands', 'osm_routes', 'osm_import_regions'] LOOP
+      IF to_regclass(t) IS NOT NULL THEN
+        EXECUTE format('GRANT SELECT ON %I TO skadia_sql_agent', t);
+      END IF;
+    END LOOP;
+  END IF;
 END
 $$;
 SQL

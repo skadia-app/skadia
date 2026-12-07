@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -19,17 +21,34 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 		"SELECT * FROM activities a, users u",
 		"SELECT * FROM activity_streams",
 		"SELECT count(*) FROM analytics_cache",
-		"SELECT * FROM segments",
 		"SELECT * FROM segment_versions",
-		"SELECT se.id FROM segment_efforts se JOIN segments s ON s.id = se.segment_id",
+		"SELECT * FROM gear_documents",
+		"SELECT * FROM background_jobs",
+		"SELECT * FROM object_access_scopes",
+		"SELECT * FROM object_access_grants",
+		"SELECT * FROM activity_tracks",
 		"SELECT 1; SELECT 2",
 		"SELECT * FROM activities WHERE user_id = '00000000-0000-0000-0000-000000000000'",
 		"SELECT current_user",
+		"SELECT current_catalog FROM activities",
+		"SELECT current_schema FROM activities",
 		"SELECT current_setting('app.current_user_id')",
+		"SELECT 1+current_setting('app.current_user_id')",
 		"SELECT current_setting('skadia.skip_system_modifier_tag_sync', true)",
 		"SELECT set_config('app.current_user_id', '00000000-0000-0000-0000-000000000000', true)",
 		"SELECT pg_advisory_lock(42)",
 		"SELECT pg_try_advisory_xact_lock(42)",
+		"SELECT pg_ls_dir('.')",
+		"SELECT pg_stat_file('postgresql.conf')",
+		"SELECT pg_read_binary_file('postgresql.conf')",
+		"SELECT query_to_xml('SELECT * FROM users', true, true, '')",
+		"SELECT table_to_xml('users', true, true, '')",
+		"SELECT database_to_xml(true, true, '')",
+		"SELECT schema_to_xml('public', true, true, '')",
+		"SELECT cursor_to_xml('c', 1, true, true, '')",
+		"SELECT query_to_xml_and_xmlschema('SELECT 1', true, true, '')",
+		"SELECT dblink('dbname=skadia', 'SELECT 1')",
+		"SELECT skadia_current_user_can_view_access_scope('00000000-0000-0000-0000-000000000000'::uuid)",
 		"SELECT nextval('activities_id_seq')",
 		"SELECT currval('activities_id_seq')",
 		"SELECT lo_create(1234)",
@@ -42,6 +61,31 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 		"UPDATE activities SET title = 'x'",
 		"WITH changed AS (UPDATE activities SET title = 'x' RETURNING id) SELECT id FROM changed",
 		"WITH deleted AS (DELETE FROM activities RETURNING id) SELECT id FROM deleted",
+		// C1-C6 bypass vectors
+		`SELECT a$$ FROM activities; SELECT * FROM activity_streams -- $$`,
+		`SELECT E'foo\'bar'; SELECT * FROM activity_streams`,
+		`SELECT * FROM"activity_streams"`,
+		`SELECT "--" FROM activity_streams`,
+		`WITH activity_streams AS (SELECT * FROM activity_streams) SELECT * FROM activity_streams`,
+		`WITH RECURSIVE activity_streams AS (SELECT * FROM activity_streams UNION ALL SELECT * FROM activity_streams WHERE false) SELECT * FROM activity_streams`,
+		`SELECT * FROM (activity_streams CROSS JOIN activities)`,
+		`SELECT * FROM ((activity_streams JOIN activities ON true) CROSS JOIN gear)`,
+		`SELECT * FROM (TABLE activity_streams) x`,
+		`SELECT id FROM activities UNION TABLE activity_streams`,
+		`SELECT 'unterminated FROM activities`,
+		`SELECT "unterminated FROM activities`,
+		`SELECT $tag$unterminated`,
+		// Critic C1-C4 & H1 bypass vectors
+		`SELECT U&"set\005fconfig"('app.current_user_id','00000000-0000-0000-0000-000000000000',true)`,
+		`SELECT u&"set\005fconfig"('role','none',true)`,
+		`SELECT "set_config"('role','none',true)`,
+		`SELECT pg_catalog.set_config('role','none',true)`,
+		`SELECT (SELECT count(*) FROM ts_stat('select to_tsvector(set_config(''app.current_user_id'',''00000000-0000-0000-0000-000000000000'',true))')), (SELECT count(*) FROM activities)`,
+		`SELECT ts_rewrite(to_tsvector('a'), 'SELECT ''a''::tsquery, ''b''::tsquery')`,
+		"SELECT 1 --x\r, set_config('app.current_user_id','00000000-0000-0000-0000-000000000000',true), (SELECT count(*) FROM activities)",
+		`WITH "USERS" AS (SELECT 1) SELECT * FROM users`,
+		"WITH activity_trac\u212As AS (SELECT 1) SELECT * FROM activity_tracks",
+		`SELECT * FROM "ACTIVITIES"`,
 	}
 	for _, sql := range tests {
 		t.Run(sql, func(t *testing.T) {
@@ -53,7 +97,18 @@ func TestValidateSQLRejectsUnsafeQueries(t *testing.T) {
 }
 
 func TestTableWhitelistExcludesKnownUnscopedTables(t *testing.T) {
-	for _, table := range []string{"segments", "segment_versions", "activity_streams", "analytics_cache", "activity_lift_candidates", "users"} {
+	for _, table := range []string{
+		"segment_versions",
+		"activity_streams",
+		"analytics_cache",
+		"activity_lift_candidates",
+		"users",
+		"gear_documents",
+		"background_jobs",
+		"object_access_scopes",
+		"object_access_grants",
+		"activity_tracks",
+	} {
 		if TableWhitelist[table] {
 			t.Fatalf("TableWhitelist[%q] = true, want false", table)
 		}
@@ -75,6 +130,17 @@ func TestValidateSQLAllowsReadOnlyRLSTables(t *testing.T) {
 		"SELECT id, name FROM gear",
 		"SELECT id, name FROM tags",
 		"SELECT at.activity_id, t.name FROM activity_tags at JOIN tags t ON t.id = at.tag_id",
+		"SELECT s.id, s.name FROM segments s",
+		"SELECT se.id, s.name FROM segment_efforts se JOIN segments s ON s.id = se.segment_id",
+		"SELECT w.id, ws.step_name FROM workouts w JOIN workout_steps ws ON ws.workout_id = w.id",
+		"SELECT id, name FROM planned_routes",
+		"SELECT id, name FROM automation_rules",
+		"SELECT id, name FROM devices",
+		"SELECT date FROM health_daily_summary",
+		"SELECT id FROM gear_service_events",
+		"SELECT id FROM gear_service_intervals",
+		"SELECT id FROM activity_climbs",
+		"SELECT id FROM activity_weather",
 	}
 	for _, sql := range tests {
 		t.Run(sql, func(t *testing.T) {
@@ -150,6 +216,227 @@ func TestSQLAgentExecuteRejectsValidatorFailures(t *testing.T) {
 
 	if _, err := agent.ExecuteSQL(ctx, `SELECT * FROM users`, "00000000-0000-0000-0000-000000000123", 100); err == nil {
 		t.Fatal("ExecuteSQL returned nil error, want validator error")
+	}
+}
+
+func TestSQLAgentRolePrivilegesMatchWhitelistAndRLS(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLAgentTestDB(t)
+
+	// 1. Verify skadia_sql_agent SELECT privileges across all non-extension
+	// tables in public match TableWhitelist 1:1 (0 extra, 0 missing).
+	rows, err := db.Pool.Query(ctx, `
+		SELECT c.relname, c.relrowsecurity
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public'
+		  AND c.relkind IN ('r', 'p')
+		  AND NOT EXISTS (
+			  SELECT 1 FROM pg_depend d
+			  WHERE d.objid = c.oid AND d.deptype = 'e'
+		  )
+		ORDER BY c.relname
+	`)
+	if err != nil {
+		t.Fatalf("query public tables: %v", err)
+	}
+	defer rows.Close()
+
+	grantedTables := map[string]bool{}
+	rlsEnabled := map[string]bool{}
+	for rows.Next() {
+		var name string
+		var hasRLS bool
+		if err := rows.Scan(&name, &hasRLS); err != nil {
+			t.Fatalf("scan table row: %v", err)
+		}
+		var hasSelect bool
+		if err := db.Pool.QueryRow(ctx, `SELECT has_table_privilege('skadia_sql_agent', $1, 'SELECT')`, "public."+name).Scan(&hasSelect); err != nil {
+			t.Fatalf("check has_table_privilege on %s: %v", name, err)
+		}
+		if hasSelect {
+			grantedTables[name] = true
+		}
+		rlsEnabled[name] = hasRLS
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate public tables: %v", err)
+	}
+
+	var extra, missing []string
+	for tbl := range grantedTables {
+		if !TableWhitelist[tbl] {
+			extra = append(extra, tbl)
+		}
+	}
+	for tbl := range TableWhitelist {
+		if !grantedTables[tbl] {
+			missing = append(missing, tbl)
+		}
+	}
+	sort.Strings(extra)
+	sort.Strings(missing)
+	if len(extra) > 0 {
+		t.Fatalf("skadia_sql_agent has SELECT on tables outside TableWhitelist: %v", extra)
+	}
+	if len(missing) > 0 {
+		t.Fatalf("skadia_sql_agent lacks SELECT on TableWhitelist tables: %v", missing)
+	}
+	if len(TableWhitelist) != 40 {
+		t.Fatalf("len(TableWhitelist) = %d, want 40", len(TableWhitelist))
+	}
+
+	// 2. Every non-OSM table in TableWhitelist must have RLS enabled AND an
+	// active SELECT policy for skadia_sql_agent referencing app.current_user_id.
+	for tbl := range TableWhitelist {
+		if strings.HasPrefix(tbl, "osm_") {
+			continue
+		}
+		if !rlsEnabled[tbl] {
+			t.Errorf("TableWhitelist table %s does not have RLS enabled", tbl)
+		}
+		var policyCount int
+		if err := db.Pool.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM pg_policies
+			WHERE schemaname = 'public'
+			  AND tablename = $1
+			  AND cmd = 'SELECT'
+			  AND 'skadia_sql_agent' = ANY(roles)
+			  AND qual LIKE '%app.current_user_id%'
+		`, tbl).Scan(&policyCount); err != nil {
+			t.Fatalf("query pg_policies for %s: %v", tbl, err)
+		}
+		if policyCount == 0 {
+			t.Errorf("TableWhitelist table %s lacks a SELECT RLS policy for skadia_sql_agent using app.current_user_id", tbl)
+		}
+	}
+
+	// 3. Verify defense-in-depth at the DB layer: even bypassing ValidateSQL,
+	// skadia_sql_agent cannot query unscoped tables OR call set_config/dynamic SQL.
+	for _, forbidden := range []string{"activity_streams", "gear_documents", "users", "analytics_cache"} {
+		tx, err := db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatalf("begin readonly tx: %v", err)
+		}
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
+		}
+		var cnt int
+		err = tx.QueryRow(ctx, "SELECT COUNT(*) FROM "+forbidden).Scan(&cnt)
+		_ = tx.Rollback(ctx)
+		if err == nil {
+			t.Fatalf("skadia_sql_agent unexpectedly succeeded reading %s", forbidden)
+		}
+	}
+	for _, forbiddenFn := range []string{
+		`SELECT set_config('role', 'none', true)`,
+		`SELECT set_config('app.current_user_id', '00000000-0000-0000-0000-000000000000', true)`,
+		`SELECT count(*) FROM ts_stat('SELECT to_tsvector(''a'')')`,
+		`SELECT query_to_xml('SELECT 1', true, true, '')`,
+	} {
+		tx, err := db.ReadonlyPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatalf("begin readonly tx: %v", err)
+		}
+		if _, err := tx.Exec(ctx, "SET LOCAL ROLE skadia_sql_agent"); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("SET LOCAL ROLE skadia_sql_agent: %v", err)
+		}
+		var dummy any
+		err = tx.QueryRow(ctx, forbiddenFn).Scan(&dummy)
+		_ = tx.Rollback(ctx)
+		if err == nil {
+			t.Fatalf("skadia_sql_agent unexpectedly succeeded calling %s", forbiddenFn)
+		}
+	}
+
+	// 4. End-to-end ExecuteSQL cross-tenant isolation on segments (public/private/shared),
+	// workouts, and workout_steps.
+	userA := uuid.NewString()
+	userB := uuid.NewString()
+	userC := uuid.NewString()
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM segments WHERE created_by IN ($1, $2, $3)`, userA, userB, userC)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM object_access_scopes WHERE owner_user_id IN ($1, $2, $3)`, userA, userB, userC)
+		_, _ = db.Pool.Exec(context.Background(), `DELETE FROM users WHERE id IN ($1, $2, $3)`, userA, userB, userC)
+	})
+	for i, uid := range []string{userA, userB, userC} {
+		if _, err := db.Pool.Exec(ctx,
+			`INSERT INTO users (id, username, email, password_hash) VALUES ($1, $2, $3, 'hash')`,
+			uid, "sql_iso_"+uid[:8], "sql_iso_"+uid[:8]+"@example.test",
+		); err != nil {
+			t.Fatalf("insert user %d: %v", i, err)
+		}
+	}
+
+	scopeID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO object_access_scopes (id, owner_kind, owner_user_id, scope_kind, created_by)
+		VALUES ($1, 'user', $2, 'manual', $2)
+	`, scopeID, userA); err != nil {
+		t.Fatalf("insert scope: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO object_access_grants (id, access_scope_id, principal_kind, principal_user_id, permission)
+		VALUES ($1, $2, 'user', $3, 'view')
+	`, uuid.NewString(), scopeID, userB); err != nil {
+		t.Fatalf("insert grant: %v", err)
+	}
+
+	segPub := uuid.NewString()
+	segPriv := uuid.NewString()
+	segShared := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO segments (id, created_by, name, visibility, access_scope_id) VALUES
+		($1, $4, 'SQLAgent Public', 'public', NULL),
+		($2, $4, 'SQLAgent Private', 'private', NULL),
+		($3, $4, 'SQLAgent Shared', 'shared', $5)
+	`, segPub, segPriv, segShared, userA, scopeID); err != nil {
+		t.Fatalf("insert segments: %v", err)
+	}
+
+	workoutID := uuid.NewString()
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO workouts (id, user_id, name, source_hash)
+		VALUES ($1, $2, 'SQLAgent Workout', 'sql-iso-hash')
+	`, workoutID, userA); err != nil {
+		t.Fatalf("insert workout: %v", err)
+	}
+	if _, err := db.Pool.Exec(ctx, `
+		INSERT INTO workout_steps (id, workout_id, message_index, step_name)
+		VALUES ($1, $2, 0, 'Main Set')
+	`, uuid.NewString(), workoutID); err != nil {
+		t.Fatalf("insert workout_step: %v", err)
+	}
+
+	agent := NewSQLAgent(db)
+	segQuery := "SELECT id FROM segments WHERE id IN ('" + segPub + "', '" + segPriv + "', '" + segShared + "')"
+	for _, tc := range []struct {
+		name string
+		uid  string
+		want int
+	}{
+		{name: "owner", uid: userA, want: 3},
+		{name: "grantee", uid: userB, want: 2},
+		{name: "unrelated", uid: userC, want: 1},
+	} {
+		got, err := agent.ExecuteSQL(ctx, segQuery, tc.uid, 10)
+		if err != nil {
+			t.Fatalf("ExecuteSQL segments (%s): %v", tc.name, err)
+		}
+		if len(got) != tc.want {
+			t.Fatalf("ExecuteSQL segments (%s): got %d rows, want %d", tc.name, len(got), tc.want)
+		}
+	}
+
+	wQuery := "SELECT w.id, ws.step_name FROM workouts w JOIN workout_steps ws ON ws.workout_id = w.id WHERE w.id = '" + workoutID + "'"
+	if got, err := agent.ExecuteSQL(ctx, wQuery, userA, 10); err != nil || len(got) != 1 {
+		t.Fatalf("ExecuteSQL workouts (owner): got %d, err=%v, want 1", len(got), err)
+	}
+	if got, err := agent.ExecuteSQL(ctx, wQuery, userB, 10); err != nil || len(got) != 0 {
+		t.Fatalf("ExecuteSQL workouts (other): got %d, err=%v, want 0", len(got), err)
 	}
 }
 

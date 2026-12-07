@@ -49,7 +49,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 	query := strings.TrimSpace(args.Query)
 
 	sql, params := buildResolveUserLocationSQL(userID, query, category, limit)
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func countUserLocationMatchesMissingCoordinates(ctx context.Context, deps *Deps,
 		params = append(params, "%"+query+"%")
 		where = append(where, fmt.Sprintf("name ILIKE $%d", len(params)))
 	}
-	rows, err := queryRows(ctx, deps, "SELECT count(*) AS count FROM tags WHERE "+strings.Join(where, " AND "), params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, "SELECT count(*) AS count FROM tags WHERE "+strings.Join(where, " AND "), params...)
 	if err != nil {
 		return 0, err
 	}
@@ -317,16 +317,11 @@ func geocodePlaceService(deps *Deps) *geosearch.Service {
 }
 
 func geocodePlaceQueryer(deps *Deps) geosearch.Queryer {
-	if deps == nil {
+	pool, err := readonlyPool(deps)
+	if err != nil {
 		return nil
 	}
-	if deps.Readonly != nil {
-		return deps.Readonly
-	}
-	if deps.DB != nil && deps.DB.Pool != nil {
-		return deps.DB.Pool
-	}
-	return nil
+	return pool
 }
 
 func geocodePlaceExternal(deps *Deps) geosearch.ForwardSearcher {

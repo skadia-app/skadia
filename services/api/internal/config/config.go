@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 type Config struct {
@@ -80,14 +82,12 @@ type Config struct {
 	S3BucketActivity string // Optional: separate bucket for activities
 	S3BucketMedia    string // Optional: separate bucket for media
 
-	// LLM / LiteLLM
-	LiteLLMConfigPath  string // writable path to litellm config.yaml
-	LiteLLMInternalURL string // e.g. http://litellm:4000
-	LLMEncryptionKey   string // 32-byte hex for AES-256-GCM API key encryption
-	LLMBaseURL         string // OpenAI-compatible chat endpoint base URL
-	LLMAPIKey          string // fallback API key when no DB-backed key is configured
-	LLMModel           string // fallback chat model
-	LLMContextWindow   int    // fallback context window for chat assembly
+	// LLM
+	LLMEncryptionKey       string                   // 32-byte hex for AES-256-GCM API key encryption
+	LLMContextWindow       int                      // fallback context window for chat assembly
+	LLMAllowedEndpointsRaw string                   // comma-separated host:port, ip:port, or cidr:port allowlist
+	LLMEndpointPolicy      *model.LLMEndpointPolicy // parsed SSRF endpoint policy
+	LLMAllowedEndpointsErr error                    // non-nil when LLM_ALLOWED_ENDPOINTS failed to parse; enforced at HTTP server startup
 
 	// Komoot
 	KomootEncryptionKey string // 32-byte hex for AES-256-GCM password encryption
@@ -234,13 +234,9 @@ func Load() (*Config, error) {
 		S3BucketActivity: os.Getenv("S3_BUCKET_ACTIVITY"),
 		S3BucketMedia:    os.Getenv("S3_BUCKET_MEDIA"),
 
-		LiteLLMConfigPath:  getEnvDefault("LITELLM_CONFIG_PATH", "/app/litellm/config.yaml"),
-		LiteLLMInternalURL: getEnvDefault("LITELLM_INTERNAL_URL", "http://litellm:4000"),
-		LLMEncryptionKey:   getSecret("LLM_ENCRYPTION_KEY", ""),
-		LLMBaseURL:         getEnvDefault("LLM_BASE_URL", "http://litellm:4000/v1"),
-		LLMAPIKey:          getSecret("LLM_API_KEY", ""),
-		LLMModel:           strings.TrimSpace(os.Getenv("LLM_MODEL")),
-		LLMContextWindow:   parseIntDefault(os.Getenv("LLM_CONTEXT_WINDOW"), 8000),
+		LLMEncryptionKey:       getSecret("LLM_ENCRYPTION_KEY", ""),
+		LLMContextWindow:       parseIntDefault(os.Getenv("LLM_CONTEXT_WINDOW"), 8000),
+		LLMAllowedEndpointsRaw: strings.TrimSpace(os.Getenv("LLM_ALLOWED_ENDPOINTS")),
 
 		KomootEncryptionKey: getSecret("KOMOOT_ENCRYPTION_KEY", getSecret("LLM_ENCRYPTION_KEY", "")),
 
@@ -423,6 +419,23 @@ func Load() (*Config, error) {
 	// Validate TRUSTED_PROXY_CIDRS when set: reject malformed entries, zone IDs, and /0 wildcards.
 	if err := validateTrustedProxyCIDRs(cfg.TrustedProxyCIDRs); err != nil {
 		return nil, err
+	}
+
+	// Parse LLM_ALLOWED_ENDPOINTS; store error instead of aborting Load() so
+	// maintenance subcommands (migrate, repair-*) can still run with a warning.
+	if policy, err := model.ParseLLMEndpointAllowlist(cfg.LLMAllowedEndpointsRaw); err != nil {
+		cfg.LLMAllowedEndpointsErr = err
+		slog.Warn("invalid LLM_ALLOWED_ENDPOINTS configuration", "error", err)
+	} else {
+		cfg.LLMEndpointPolicy = policy
+	}
+
+	// Warn if deprecated LiteLLM or unused fallback LLM env vars are still injected
+	// (e.g. direct/Kubernetes deployments; docker-compose no longer forwards them).
+	for _, deprecated := range []string{"LITELLM_CONFIG_PATH", "LITELLM_INTERNAL_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_API_KEY_FILE", "LLM_MODEL"} {
+		if strings.TrimSpace(os.Getenv(deprecated)) != "" {
+			slog.Warn("deprecated LLM environment variable is ignored; configure LLM providers in Admin Settings", "env", deprecated)
+		}
 	}
 
 	// M21: Validate LIBRARY_BASE_PATH.

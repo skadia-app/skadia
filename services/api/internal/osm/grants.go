@@ -18,6 +18,19 @@ var tileServerOSMTables = map[string]bool{
 	"osm_pois": true,
 }
 
+// sqlAgentOSMTables are the public OSM tables whitelisted for the SQL Agent
+// (skadia_sql_agent). Their SELECT grants must also be restored after an OSM
+// table rebuild so TableWhitelist and DB privileges stay in sync.
+var sqlAgentOSMTables = map[string]bool{
+	"osm_pois":           true,
+	"osm_ways":           true,
+	"osm_pistes":         true,
+	"osm_glaciers":       true,
+	"osm_wetlands":       true,
+	"osm_routes":         true,
+	"osm_import_regions": true,
+}
+
 // osmTableGrantStmts returns the statements that restore the read grants of
 // an OSM table after it was recreated (osm2pgsql in create mode, or the
 // DROP + RENAME repair fallback), which drops all of its grants. The tile
@@ -28,6 +41,11 @@ func osmTableGrantStmts(table string) []string {
 	if tileServerOSMTables[table] {
 		stmts = append(stmts, "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"+
 			dbrole.Tiles+"') THEN GRANT SELECT ON "+table+" TO "+dbrole.Tiles+
+			"; END IF; END $$")
+	}
+	if sqlAgentOSMTables[table] {
+		stmts = append(stmts, "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"+
+			dbrole.SQLAgent+"') THEN GRANT SELECT ON "+table+" TO "+dbrole.SQLAgent+
 			"; END IF; END $$")
 	}
 	return stmts

@@ -8,9 +8,9 @@ import (
 )
 
 const (
-	ThinkingTemplate = "Template-Antwort..."
-	ThinkingAnalyze  = "Analysiere Frage..."
-	ThinkingHopFmt   = "Schritt %d/%d..."
+	ThinkingAnalyze   = "Analysiere Frage..."
+	ThinkingReasoning = "Denke nach..."
+	ThinkingHopFmt    = "Schritt %d/%d..."
 )
 
 type SSESink interface {

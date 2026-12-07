@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -211,7 +212,7 @@ func executeSearchRoutes(ctx context.Context, deps *Deps, userID string, raw jso
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -308,12 +309,10 @@ func executeGetIsochrone(ctx context.Context, deps *Deps, _ string, raw json.Raw
 		return map[string]any{"error": "coordinates out of range"}, nil
 	}
 	nearestSQL, distanceSQL, hullSQL := buildIsochroneSQL()
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
 	var nearestID int64
-	if err := pool.QueryRow(ctx, nearestSQL, args.Lng, args.Lat).Scan(&nearestID); err != nil {
+	if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, nearestSQL, args.Lng, args.Lat).Scan(&nearestID)
+	}); err != nil {
 		return map[string]any{"error": "Keine Topologie verfügbar - OSM-Import mit Trail-Topologie nötig"}, nil
 	}
 	timeMinutes := clampIntPtr(args.TimeMinutes, 30, 1, maxIsochroneMinutes)
@@ -333,7 +332,9 @@ func executeGetIsochrone(ctx context.Context, deps *Deps, _ string, raw json.Raw
 	var hull any
 	if len(points) >= 3 {
 		var hullString *string
-		if err := pool.QueryRow(ctx, hullSQL, lngs, lats).Scan(&hullString); err != nil {
+		if err := withReadonlyUserTx(ctx, deps, "", func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, hullSQL, lngs, lats).Scan(&hullString)
+		}); err != nil {
 			return nil, err
 		}
 		if hullString != nil {

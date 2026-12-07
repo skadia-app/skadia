@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,20 +10,44 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
+var (
+	ErrLLMRoleInvalid     = errors.New("llm role invalid")
+	ErrLLMRoleDisabled    = errors.New("llm role disabled")
+	ErrLLMRoleNotApproved = errors.New("llm role not approved")
+	ErrLLMRoleIncomplete  = errors.New("llm role incomplete")
+)
+
+type llmResolveError struct {
+	sentinel error
+	message  string
+}
+
+func (e *llmResolveError) Error() string { return e.message }
+func (e *llmResolveError) Unwrap() error { return e.sentinel }
+
+func wrapLLMResolveError(sentinel error, format string, args ...any) error {
+	return &llmResolveError{
+		sentinel: sentinel,
+		message:  fmt.Sprintf(format, args...),
+	}
+}
+
 type LLMConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	BackendType   string
-	ContextWindow int
+	BaseURL        string
+	APIKey         string
+	Model          string
+	BackendType    string
+	ContextWindow  int
+	EndpointPolicy *model.LLMEndpointPolicy
 }
 
 type LLMResolverConfig struct {
-	BaseURL       string
-	APIKey        string
-	Model         string
-	ContextWindow int
-	EncryptionKey string
+	BaseURL        string
+	APIKey         string
+	Model          string
+	ContextWindow  int
+	EncryptionKey  string
+	EndpointPolicy *model.LLMEndpointPolicy
 }
 
 type LLMConfigStore interface {
@@ -41,11 +66,11 @@ func NewLLMResolver(store LLMConfigStore, cfg LLMResolverConfig) *LLMResolver {
 }
 
 func (c LLMConfig) SupportsStreamingUsage() bool {
-	return c.BackendType == model.LLMBackendOpenAI
+	return c.BackendType == model.LLMBackendOpenAI || c.BackendType == model.LLMBackendAnthropic
 }
 
 func (c LLMConfig) SupportsParallelToolControl() bool {
-	return c.BackendType == model.LLMBackendOpenAI
+	return c.BackendType == model.LLMBackendOpenAI || c.BackendType == model.LLMBackendAnthropic
 }
 
 func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConfig, error) {
@@ -53,7 +78,7 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		role = model.LLMRoleToolAgent
 	}
 	if !model.IsValidLLMRole(role) {
-		return LLMConfig{}, fmt.Errorf("invalid LLM role %q", role)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleInvalid, "invalid LLM role %q", role)
 	}
 
 	systemConfigs, err := r.store.GetLLMSystemConfig(ctx)
@@ -68,17 +93,14 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		}
 	}
 	if system == nil || !system.Enabled {
-		return LLMConfig{}, fmt.Errorf("KI-Rolle %q ist nicht aktiviert. Bitte in den KI-Einstellungen eine Verbindung speichern", role)
-	}
-	if !system.EvalGatePassedWithFallback(r.cfg.ContextWindow) {
-		return LLMConfig{}, fmt.Errorf("KI-Rolle %q ist noch nicht freigegeben. Bitte in den KI-Einstellungen die Verbindung speichern oder freigeben", role)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleDisabled, "KI-Rolle %q ist nicht aktiviert. Bitte in den KI-Einstellungen eine Verbindung speichern", role)
 	}
 	if system.APIBase == nil || strings.TrimSpace(*system.APIBase) == "" || system.ModelName == nil || strings.TrimSpace(*system.ModelName) == "" {
-		return LLMConfig{}, fmt.Errorf("KI-Rolle %q ist unvollständig. Bitte API-Basis-URL und Modell in den KI-Einstellungen speichern", role)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "KI-Rolle %q ist unvollständig. Bitte API-Basis-URL und Modell in den KI-Einstellungen speichern", role)
 	}
-	baseURL, err := model.NormalizeLLMAPIBase(system.BackendType, *system.APIBase)
+	baseURL, err := model.NormalizeLLMAPIBaseWithPolicy(system.BackendType, *system.APIBase, r.cfg.EndpointPolicy)
 	if err != nil {
-		return LLMConfig{}, fmt.Errorf("LLM role %q has invalid api_base: %w", role, err)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q has invalid api_base: %v", role, err)
 	}
 	contextWindow := r.cfg.ContextWindow
 	if system.ContextWindow != nil {
@@ -86,10 +108,11 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 	}
 
 	resolved := LLMConfig{
-		BaseURL:       baseURL,
-		Model:         strings.TrimSpace(*system.ModelName),
-		BackendType:   system.BackendType,
-		ContextWindow: contextWindow,
+		BaseURL:        baseURL,
+		Model:          strings.TrimSpace(*system.ModelName),
+		BackendType:    system.BackendType,
+		ContextWindow:  contextWindow,
+		EndpointPolicy: r.cfg.EndpointPolicy,
 	}
 	if system.HasAPIKey {
 		enc, err := r.store.GetLLMAPIKeyEnc(ctx, role)
@@ -97,7 +120,7 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 			return LLMConfig{}, fmt.Errorf("get system llm api key: %w", err)
 		}
 		if strings.TrimSpace(enc) == "" {
-			return LLMConfig{}, fmt.Errorf("LLM role %q is marked with an API key but no key is available", role)
+			return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q is marked with an API key but no key is available", role)
 		}
 		dec, err := crypto.Decrypt(enc, r.cfg.EncryptionKey)
 		if err != nil {
@@ -114,7 +137,7 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		if cfg.Role == role && cfg.ModelName != nil && strings.TrimSpace(*cfg.ModelName) != "" {
 			overrideModel := strings.TrimSpace(*cfg.ModelName)
 			if !system.AllowsModelOverrideWithFallback(overrideModel, r.cfg.ContextWindow) {
-				return LLMConfig{}, fmt.Errorf("Modell-Override %q für KI-Rolle %q ist nicht freigegeben", overrideModel, role)
+				return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleNotApproved, "Modell-Override %q für KI-Rolle %q ist nicht freigegeben", overrideModel, role)
 			}
 			resolved.Model = overrideModel
 			break

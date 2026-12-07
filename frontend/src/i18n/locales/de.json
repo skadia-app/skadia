@@ -6825,7 +6825,8 @@
         "enable_automation_rule": "Regel aktivieren",
         "disable_automation_rule": "Regel deaktivieren",
         "apply_automation_rule_retroactively": "Regel rückwirkend anwenden",
-        "save_planned_route": "Geplante Route speichern"
+        "save_planned_route": "Geplante Route speichern",
+        "create_routing_profile_variant": "Routing-Profilvariante erstellen"
       }
     },
     "mapFullscreen": {
@@ -7193,7 +7194,7 @@
   },
   "llmSettings": {
     "title": "KI & Modelle",
-    "description": "Direkte OpenAI-kompatible LLM-Backends konfigurieren. LiteLLM bleibt optional als internes Gateway-Artefakt.",
+    "description": "Direkte OpenAI-kompatible LLM-Backends und die native Anthropic Messages API pro Rolle konfigurieren.",
     "sharedToggle": {
       "title": "Ein Backend für alle Rollen",
       "description": "Standardmodus: Chat, Dokumente, Markdown und Vision verwenden dieselbe Verbindung. Separate Rollen nur aktivieren, wenn Modelle gezielt getrennt werden sollen.",
@@ -7239,7 +7240,8 @@
         "connectionFailedWithDetail": "Verbindung fehlgeschlagen: {{detail}}",
         "invalidUrl": "Ungültige URL.",
         "invalidUrlWithDetail": "Ungültige URL: {{detail}}",
-        "unknownBackendType": "Unbekannter Backend-Typ."
+        "unknownBackendType": "Unbekannter Backend-Typ.",
+        "redirectNotFollowed": "Weiterleitung ({{detail}}) wird aus Sicherheitsgründen nicht verfolgt."
       },
       "warnings": {
         "localhostRewrittenForContainer": "localhost wurde für den Test automatisch zu host.containers.internal übersetzt (Container-Netzwerk)."
@@ -7265,7 +7267,9 @@
       "modelRequired": "Aktive Rollen brauchen ein Modell.",
       "sharedOpenAiKeyRequired": "Für den gemeinsamen OpenAI-Modus den API-Schlüssel neu eingeben, damit alle aktiven Rollen ihn erhalten.",
       "openAiKeyRequired": "OpenAI-Modus braucht einen API-Schlüssel.",
-      "keyResetRequired": "Zum Entfernen des API-Schlüssels zuerst speichern."
+      "keyResetRequired": "API-Schlüssel beim Anbieterwechsel neu setzen oder löschen.",
+      "cloudKeyRequired": "Dieser Cloud-Anbieter braucht einen API-Schlüssel.",
+      "sharedCloudKeyRequired": "Für den gemeinsamen Cloud-Modus den API-Schlüssel neu eingeben, damit alle aktiven Rollen ihn erhalten."
     },
     "eval": {
       "saveBeforeEval": "Speichern vor der Evaluierung erforderlich.",
@@ -7276,7 +7280,8 @@
       "passed": "bestanden",
       "failedSummary": "Prüfung fehlgeschlagen für {{summary}}",
       "failed": "Prüfung fehlgeschlagen: {{error}}",
-      "passedMarker": "bestanden"
+      "passedMarker": "bestanden",
+      "failedCasesList": "Fehlgeschlagen: {{cases}}"
     },
     "waiver": {
       "reasonPlaceholder": "Warum ist diese Abweichung akzeptabel?",
@@ -7295,14 +7300,16 @@
       "contextWindow": "Kontextfenster",
       "contextWindowPlaceholder": "z. B. 32768",
       "contextWindowHint": "Leer = Modellstandard. Wert in Tokens.",
-      "apiKey": "API-Schlüssel"
+      "apiKey": "API-Schlüssel",
+      "provider": "Anbieter"
     },
     "apiKey": {
       "set": "gesetzt",
       "willDelete": "Schlüssel wird gelöscht",
       "sharedPlaceholder": "Neuen gemeinsamen API-Schlüssel eingeben",
       "placeholder": "Neuen API-Schlüssel eingeben",
-      "keep": "Vorhandenen Schlüssel beibehalten"
+      "keep": "Vorhandenen Schlüssel beibehalten",
+      "optional": "optional"
     },
     "actions": {
       "loadModels": "Modelle laden",
@@ -7316,7 +7323,28 @@
     "backends": {
       "ollama": "Ollama (Container)",
       "llamaServer": "llama-server / OpenAI-kompatibel",
-      "openai": "OpenAI API"
+      "openai": "OpenAI API",
+      "anthropic": "Anthropic (Claude)"
+    },
+    "models": {
+      "empty": "Keine Modelle vom Endpunkt zurückgegeben.",
+      "manualInput": "Manuell eingeben",
+      "chooseFromList": "Aus Liste wählen"
+    },
+    "privacy": {
+      "freeTierHint": "Hinweis zum Free Tier: Kostenlose Cloud-Tarife können Prompts je nach Region und Anbieterbedingungen zur Produktverbesserung verwenden. Für sensible Gesundheits-, GPS- oder Rechnungsdaten Zero-Training-Bedingungen prüfen oder ein lokales Modell nutzen."
+    },
+    "presets": {
+      "ollama": "Ollama (lokal / Container)",
+      "llamaServer": "llama-server (llama.cpp)",
+      "googleAiStudio": "Google AI Studio (Gemini)",
+      "anthropic": "Anthropic (Claude)",
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "groq": "Groq",
+      "mistral": "Mistral AI",
+      "deepseek": "DeepSeek",
+      "customOpenai": "Custom OpenAI-kompatibel"
     }
   },
   "chatPage": {

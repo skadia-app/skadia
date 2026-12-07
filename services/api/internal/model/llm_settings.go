@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -24,6 +25,7 @@ const (
 	LLMBackendOllama      = "ollama"
 	LLMBackendLlamaServer = "llama_server"
 	LLMBackendOpenAI      = "openai"
+	LLMBackendAnthropic   = "anthropic"
 
 	LLMAPIKeyStateUnchanged = "unchanged"
 	LLMAPIKeyStateSet       = "set"
@@ -50,6 +52,7 @@ var ValidLLMBackendTypes = []string{
 	LLMBackendOllama,
 	LLMBackendLlamaServer,
 	LLMBackendOpenAI,
+	LLMBackendAnthropic,
 }
 
 type LLMSystemConfig struct {
@@ -102,6 +105,7 @@ type LLMEvalIdentity struct {
 	Role          string `json:"role"`
 	BackendType   string `json:"backend_type"`
 	APIBaseHost   string `json:"api_base_host"`
+	APIBasePath   string `json:"api_base_path,omitempty"`
 	ModelName     string `json:"model_name"`
 	ContextWindow int    `json:"context_window,omitempty"`
 	SuiteID       string `json:"suite_id"`
@@ -114,11 +118,16 @@ type LLMUserConfig struct {
 	ModelName *string `json:"model_name,omitempty"`
 }
 
-type OllamaModel struct {
-	Name       string `json:"name"`
-	ModifiedAt string `json:"modified_at"`
-	Size       int64  `json:"size"`
+type LLMModelInfo struct {
+	Name        string `json:"name"`
+	DisplayName string `json:"display_name,omitempty"`
+	OwnedBy     string `json:"owned_by,omitempty"`
+	ModifiedAt  string `json:"modified_at,omitempty"`
+	Size        int64  `json:"size,omitempty"`
 }
+
+// OllamaModel is a backwards-compatible alias for LLMModelInfo.
+type OllamaModel = LLMModelInfo
 
 type LLMTestResult struct {
 	Success     bool   `json:"success"`
@@ -149,7 +158,7 @@ func IsValidLLMBackendType(backendType string) bool {
 
 func IsDirectLLMBackendType(backendType string) bool {
 	switch backendType {
-	case LLMBackendOllama, LLMBackendLlamaServer, LLMBackendOpenAI:
+	case LLMBackendOllama, LLMBackendLlamaServer, LLMBackendOpenAI, LLMBackendAnthropic:
 		return true
 	default:
 		return false
@@ -205,10 +214,12 @@ func (c LLMSystemConfig) CurrentEvalIdentityWithFallback(contextWindowFallback i
 	if c.ModelName != nil {
 		modelName = strings.TrimSpace(*c.ModelName)
 	}
+	host, basePath := apiBaseHostAndPath(c.APIBase)
 	identity := LLMEvalIdentity{
 		Role:        strings.TrimSpace(c.Role),
 		BackendType: strings.TrimSpace(c.BackendType),
-		APIBaseHost: apiBaseHost(c.APIBase),
+		APIBaseHost: host,
+		APIBasePath: basePath,
 		ModelName:   modelName,
 		SuiteID:     LLMEvalSuiteID,
 		SuiteHash:   LLMEvalSuiteHash,
@@ -232,14 +243,24 @@ func (c LLMSystemConfig) EvalIdentityMatchesCurrentConfigWithFallback(contextWin
 	if !ok {
 		return false
 	}
-	if reportIdentity == current {
+	if evalIdentitiesEqual(reportIdentity, current) {
 		return true
 	}
 	if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && reportIdentity.ContextWindow == 0 {
 		legacyCurrent, legacyOK := c.CurrentEvalIdentityWithFallback(0)
-		return legacyOK && reportIdentity == legacyCurrent
+		return legacyOK && evalIdentitiesEqual(reportIdentity, legacyCurrent)
 	}
 	return false
+}
+
+func evalIdentitiesEqual(report, current LLMEvalIdentity) bool {
+	if report.APIBasePath == "" {
+		report.APIBasePath = "/v1"
+	}
+	if current.APIBasePath == "" {
+		current.APIBasePath = "/v1"
+	}
+	return report == current
 }
 
 func (c LLMSystemConfig) HasAdminWaiverReason() bool {
@@ -260,20 +281,23 @@ func (c LLMSystemConfig) AllowsModelOverrideWithFallback(modelName string, conte
 	if modelName == "" {
 		return true
 	}
-	if c.ModelName != nil && strings.TrimSpace(*c.ModelName) == modelName {
-		return c.EvalGatePassedWithFallback(contextWindowFallback)
+	if !c.Enabled {
+		return false
 	}
-	apiBaseHost := apiBaseHost(c.APIBase)
+	if c.ModelName != nil && strings.TrimSpace(*c.ModelName) == modelName {
+		return true
+	}
+	apiBaseHost, apiBasePath := apiBaseHostAndPath(c.APIBase)
 	if apiBaseHost == "" {
 		return false
 	}
 	contextWindow := c.EffectiveContextWindow(contextWindowFallback)
 	for _, record := range llmEvalRecords(c.EvalReport["model_evals"]) {
-		if record.matches(c.Role, c.BackendType, apiBaseHost, modelName, contextWindow) && record.gatePassed() {
+		if record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, contextWindow) && record.gatePassed() {
 			return true
 		}
 		if c.ContextWindow == nil && legacyEvalAllowsMissingContextWindow(contextWindowFallback) && !record.hasContextWindow() &&
-			record.matches(c.Role, c.BackendType, apiBaseHost, modelName, 0) && record.gatePassed() {
+			record.matches(c.Role, c.BackendType, apiBaseHost, apiBasePath, modelName, 0) && record.gatePassed() {
 			return true
 		}
 	}
@@ -295,6 +319,7 @@ func evalIdentityFromReport(raw any) (LLMEvalIdentity, bool) {
 		Role:          stringValue(record["role"]),
 		BackendType:   stringValue(record["backend_type"]),
 		APIBaseHost:   stringValue(record["api_base_host"]),
+		APIBasePath:   stringValue(record["api_base_path"]),
 		ModelName:     stringValue(record["model_name"]),
 		ContextWindow: intValue(record["context_window"]),
 		SuiteID:       stringValue(record["suite_id"]),
@@ -317,10 +342,18 @@ func llmEvalRecords(raw any) []llmEvalRecord {
 	return records
 }
 
-func (r llmEvalRecord) matches(role, backendType, apiBaseHost, modelName string, contextWindow int) bool {
+func (r llmEvalRecord) matches(role, backendType, apiBaseHost, apiBasePath, modelName string, contextWindow int) bool {
+	recordPath := llmEvalRecordString(r, "api_base_path")
+	if recordPath == "" {
+		recordPath = "/v1"
+	}
+	if apiBasePath == "" {
+		apiBasePath = "/v1"
+	}
 	return llmEvalRecordString(r, "role") == role &&
 		llmEvalRecordString(r, "backend_type") == backendType &&
 		llmEvalRecordString(r, "api_base_host") == apiBaseHost &&
+		recordPath == apiBasePath &&
 		llmEvalRecordString(r, "model_name") == modelName &&
 		llmEvalRecordInt(r, "context_window") == contextWindow &&
 		llmEvalRecordString(r, "suite_id") == LLMEvalSuiteID &&
@@ -400,18 +433,48 @@ func intValue(v any) int {
 	return 0
 }
 
-func apiBaseHost(raw *string) string {
+func apiBaseHostAndPath(raw *string) (string, string) {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return ""
+		return "", ""
 	}
 	parsed, err := url.Parse(strings.TrimSpace(*raw))
 	if err != nil {
+		return "", ""
+	}
+	host := canonicalURLHost(parsed)
+	path := strings.TrimRight(parsed.Path, "/")
+	if path == "" {
+		path = "/v1"
+	}
+	return host, path
+}
+
+func canonicalURLHost(parsed *url.URL) string {
+	hostname := NormalizeLLMHostname(parsed.Hostname())
+	if hostname == "" {
 		return ""
 	}
-	return parsed.Host
+	port := parsed.Port()
+	if (parsed.Scheme == "http" && port == "80") || (parsed.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return net.JoinHostPort(hostname, port)
+	}
+	if strings.Contains(hostname, ":") {
+		return "[" + hostname + "]"
+	}
+	return hostname
 }
 
 func NormalizeLLMAPIBase(backendType, raw string) (string, error) {
+	return NormalizeLLMAPIBaseWithPolicy(backendType, raw, nil)
+}
+
+// NormalizeLLMAPIBaseWithPolicy validates URL syntax, normalizes host/port/path,
+// and applies static SSRF checks without performing DNS lookups (safe for hot
+// request paths such as LLMResolver.Resolve).
+func NormalizeLLMAPIBaseWithPolicy(backendType, raw string, policy *LLMEndpointPolicy) (string, error) {
 	backendType = strings.TrimSpace(backendType)
 	raw = strings.TrimSpace(raw)
 	if backendType == LLMBackendDisabled {
@@ -430,42 +493,133 @@ func NormalizeLLMAPIBase(backendType, raw string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("parse api_base: %w", err)
 	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return "", fmt.Errorf("api_base scheme must be http or https")
+	}
+	if parsed.User != nil {
+		return "", fmt.Errorf("api_base must not contain userinfo")
 	}
 	if parsed.Hostname() == "" {
 		return "", fmt.Errorf("api_base host is required")
 	}
-	if parsed.RawQuery != "" || parsed.Fragment != "" {
+	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return "", fmt.Errorf("api_base must not contain query or fragment")
 	}
+
+	explicitPort := parsed.Port()
 	rewriteLocalLLMHost(parsed)
-	if isRecursiveLiteLLMAPIBase(parsed.Hostname(), parsed.Port()) {
-		return "", fmt.Errorf("api_base must point to a direct provider, not the LiteLLM gateway")
+	parsed.Host = canonicalURLHost(parsed)
+
+	effectivePort := explicitPort
+	if effectivePort == "" {
+		if parsed.Scheme == "https" {
+			effectivePort = "443"
+		} else {
+			effectivePort = "80"
+		}
 	}
-	if LLMBackendAddrBlocked(backendType, parsed.Hostname(), parsed.Port()) {
-		return "", fmt.Errorf("api_base address %q is blocked by LLM SSRF policy", parsed.Host)
+
+	if err := policy.CheckStatic(parsed.Hostname(), effectivePort, explicitPort != ""); err != nil {
+		return "", err
 	}
-	if err := normalizeOpenAICompatiblePath(parsed); err != nil {
+	if err := normalizeLLMAPIPath(parsed); err != nil {
 		return "", err
 	}
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
-func normalizeOpenAICompatiblePath(parsed *url.URL) error {
-	path := strings.TrimRight(parsed.EscapedPath(), "/")
-	switch path {
-	case "", "/v1":
+// ValidateLLMAPIBaseWithPolicy performs syntax normalization plus a bounded-
+// timeout DNS check for admin save flows. Unresolvable hosts and hosts
+// resolving to any blocked IP are rejected immediately.
+func ValidateLLMAPIBaseWithPolicy(ctx context.Context, backendType, raw string, policy *LLMEndpointPolicy) (string, error) {
+	normalized, err := NormalizeLLMAPIBaseWithPolicy(backendType, raw, policy)
+	if err != nil || normalized == "" {
+		return normalized, err
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil {
+		return "", fmt.Errorf("parse normalized api_base: %w", err)
+	}
+	host := NormalizeLLMHostname(parsed.Hostname())
+	// Skip save-time DNS for built-in local container/host names (e.g. ollama,
+	// host.containers.internal) which may not resolve in non-container test runs
+	// and are checked fail-closed at dial time.
+	if isBuiltinLocalLLMHost(host) {
+		return normalized, nil
+	}
+	port := parsed.Port()
+	if port == "" {
+		if parsed.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ips, lookupErr := policy.lookup(lookupCtx, host)
+	if lookupErr != nil {
+		return "", fmt.Errorf("cannot resolve api_base host: %w", lookupErr)
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("cannot resolve api_base host: no addresses returned")
+	}
+	if _, err := policy.EvaluateDial(lookupCtx, host, port, func(context.Context, string) ([]string, error) {
+		return ips, nil
+	}); err != nil {
+		return "", err
+	}
+	return normalized, nil
+}
+
+// CanonicalLLMAPIBaseHost returns the canonical host[:port] representation used
+// across URL normalization and eval identity matching.
+func CanonicalLLMAPIBaseHost(parsed *url.URL) string {
+	return canonicalURLHost(parsed)
+}
+
+func normalizeLLMAPIPath(parsed *url.URL) error {
+	rawPath := parsed.EscapedPath()
+	for i := 0; i < len(rawPath); i++ {
+		c := rawPath[i]
+		if c < 0x20 || c == 0x7f || c == '\\' {
+			return fmt.Errorf("api_base path contains invalid control characters or backslash")
+		}
+	}
+	trimmed := strings.TrimRight(rawPath, "/")
+	if trimmed == "" {
 		parsed.Path = "/v1"
 		parsed.RawPath = ""
 		return nil
-	default:
-		return fmt.Errorf("api_base path must be empty or /v1 for the direct chat-completions adapter")
 	}
+	parts := strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
+	cleaned := make([]string, 0, len(parts))
+	for _, seg := range parts {
+		if seg == "" {
+			return fmt.Errorf("api_base path must not contain empty segments")
+		}
+		unescaped, err := url.PathUnescape(seg)
+		if err != nil {
+			return fmt.Errorf("api_base path contains invalid escape sequence")
+		}
+		if unescaped == "." || unescaped == ".." || strings.ContainsAny(unescaped, "/\\") {
+			return fmt.Errorf("api_base path must not contain dot segments or slashes")
+		}
+		for i := 0; i < len(unescaped); i++ {
+			if unescaped[i] < 0x20 || unescaped[i] == 0x7f {
+				return fmt.Errorf("api_base path contains invalid control characters")
+			}
+		}
+		cleaned = append(cleaned, unescaped)
+	}
+	parsed.Path = "/" + strings.Join(cleaned, "/")
+	parsed.RawPath = ""
+	return nil
 }
 
 func rewriteLocalLLMHost(parsed *url.URL) {
-	host := strings.ToLower(parsed.Hostname())
+	host := NormalizeLLMHostname(parsed.Hostname())
 	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
 		return
 	}
@@ -474,89 +628,4 @@ func rewriteLocalLLMHost(parsed *url.URL) {
 		return
 	}
 	parsed.Host = "host.containers.internal"
-}
-
-func isRecursiveLiteLLMAPIBase(host, port string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	port = strings.TrimSpace(port)
-	return (host == "litellm" || host == "host.containers.internal") && port == "4000"
-}
-
-func LLMBackendHostBlocked(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || isAllowedLocalLLMBackendHost(host) {
-		return false
-	}
-	if host == "localhost" {
-		return true
-	}
-	ips, err := net.LookupHost(host)
-	if err != nil {
-		ips = []string{host}
-	}
-	for _, ip := range ips {
-		if isBlockedLLMBackendIP(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-func LLMBackendAddrBlocked(backendType, host, port string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	port = strings.TrimSpace(port)
-	if host == "" {
-		return false
-	}
-	if isAllowedLocalLLMBackendHost(host) {
-		return !isAllowedLocalLLMBackendPort(backendType, host, port)
-	}
-	return LLMBackendHostBlocked(host)
-}
-
-func isAllowedLocalLLMBackendHost(host string) bool {
-	switch strings.ToLower(strings.TrimSpace(host)) {
-	case "ollama", "litellm", "host.containers.internal":
-		return true
-	default:
-		return false
-	}
-}
-
-func isAllowedLocalLLMBackendPort(backendType, host, port string) bool {
-	if port == "" {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(host)) {
-	case "ollama":
-		return port == "11434"
-	case "litellm":
-		return port == "4000"
-	case "host.containers.internal":
-		switch strings.TrimSpace(backendType) {
-		case LLMBackendOllama:
-			return port == "11434"
-		case LLMBackendLlamaServer:
-			return port == "8000" || port == "8080"
-		default:
-			return false
-		}
-	default:
-		return false
-	}
-}
-
-func isBlockedLLMBackendIP(ipStr string) bool {
-	if after, ok := strings.CutPrefix(ipStr, "::ffff:"); ok {
-		ipStr = after
-	}
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		return false
-	}
-	if ip.Equal(net.IPv4zero) || ipStr == "0.0.0.0" {
-		return true
-	}
-	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsPrivate() || ip.IsUnspecified()
 }

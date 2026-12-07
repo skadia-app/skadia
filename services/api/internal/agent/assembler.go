@@ -37,7 +37,7 @@ const systemPromptStandardSuffix = `
 - Pace (min/km) = (1000 / speed_ms) / 60
 - Speed (km/h) = speed_ms × 3.6
 - Distanz (km) = distance_m / 1000
-- Dauer (h) = duration_s / 3600`
+- Dauer (h) = elapsed_time_s / 3600 (bzw. total_duration_s / 3600)`
 
 const systemPromptRichSuffix = `
 
@@ -64,8 +64,8 @@ const toolGuide = `## Werkzeug-Auswahl
 - "HRV / Schlaf / Erholung" → get_health_status
 - "CTL / ATL / Form / Belastung" → get_training_load
 - "Segment / Bestzeit / PR / schnellste Zeit auf Trail" → zuerst query_segments. Aktivitäten nur als Fallback suchen, wenn kein Segment passt.
-- "Ausrüstung / Schuhe / km-Stand" → get_gear_stats
-- "Kette/Reifen/Kassette fällig, überfällig, Wartungshistorie" → query_gear_maintenance
+- "Ausrüstung / Schuhe / km-Stand / Übersicht" → gear_list, gear_summary oder get_gear_stats
+- "Kette/Reifen/Kassette fällig, überfällig, Komponente, Wartungshistorie" → query_gear_maintenance, gear_component_detail oder gear_service_events
 - Neue Ausrüstung wie Fahrrad/Schuhe/Uhr → create_gear. Komponenten wie Kette/Reifen/Kassette/Bremsbeläge/Gabel/Dämpfer niemals als eigenes Gear anlegen; dafür add_gear_component oder create_gear.components verwenden.
 - Neue Ausrüstung mit Komponenten → zuerst create_gear mit components, danach bei Rotation die zurückgegebenen component_ids an create_chain_rotation übergeben.
 - Komponenten an bestehender Ausrüstung hinzufügen → zuerst find_gear/resolve_entity, dann add_gear_component; bei "Kettenrotation" create_chain_rotation mit den Component-IDs.
@@ -85,6 +85,8 @@ const toolGuide = `## Werkzeug-Auswahl
 - Subjektive Routing-Wünsche ("Gravel", "wenig Verkehr", "schoen/schön", "Trail", "Pendeln") → zuerst list_routing_profiles, Abdeckung prüfen, dann passendes Profil wählen und read-only planen
 - Routing-Profil ändern/anpassen → nur create_routing_profile_variant verwenden, wenn es verfügbar ist; bestehende Profile niemals überschreiben
 - Wetter-/Terrain-Kontext für geplante Route → query_weather_at_point_time und query_activity_terrain_summary nur ergänzend nach Orts-/Routenauflösung nutzen. Disabled/unconfigured/rate_limited/requires_user_confirmation klar melden und nicht retryen
+- "Regel testen / Dry-Run / Vorschau" → dry_run_rule vor apply_automation_rule_retroactively
+- "Isochrone / Erreichbarkeit" → get_isochrone; "POIs entlang einer Route" → search_pois_on_route
 - "Tags / Welche Aktivitäten haben Tag X" → query_activities mit tag_name, bei komplexer Statistik run_sql mit JOIN tags + activity_tags
 - Komplexe Vergleiche (MTB vs Gravel, Jahresvergleich mit SUB_TYPE) → run_sql`
 

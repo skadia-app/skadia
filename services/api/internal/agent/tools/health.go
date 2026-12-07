@@ -23,10 +23,6 @@ type getAnalyticsArgs struct {
 	Analysis string `json:"analysis"`
 }
 
-type getHRVTrendArgs struct {
-	Days int `json:"days,omitempty"`
-}
-
 func RegisterHealthTools(reg *Registry) {
 	for _, tool := range HealthTools() {
 		reg.Register(tool)
@@ -58,22 +54,6 @@ func HealthTools() []*Tool {
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeGetAnalytics,
-		},
-		{
-			Name:        "get_hrv_trend",
-			Description: "Legacy alias for get_health_status with aspect hrv.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"days":{"type":"integer","minimum":1,"default":30}},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: true,
-			ExecuteRead: executeGetHRVTrendLegacy,
-		},
-		{
-			Name:        "get_readiness",
-			Description: "Legacy alias for get_health_status with aspect readiness.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: true,
-			ExecuteRead: executeGetReadinessLegacy,
 		},
 	}
 	return append(tools, RecordHealthMetricTool())
@@ -115,41 +95,6 @@ func executeGetAnalytics(ctx context.Context, deps *Deps, userID string, raw jso
 	return getAnalytics(ctx, pool, userID, args)
 }
 
-func executeGetHRVTrendLegacy(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	var args getHRVTrendArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("decode get_hrv_trend args: %w", err)
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	result, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "hrv", Days: args.days()})
-	if err != nil {
-		return nil, err
-	}
-	hrv, _ := result["hrv"].(map[string]any)
-	return map[string]any{"hrv_data": hrv["data"]}, nil
-}
-
-func executeGetReadinessLegacy(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	if len(raw) > 0 {
-		var args map[string]any
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return nil, fmt.Errorf("decode get_readiness args: %w", err)
-		}
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	result, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "readiness", Days: 30})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"readiness": result["readiness"]}, nil
-}
-
 func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, args getHealthStatusArgs) (map[string]any, error) {
 	aspect := args.aspect()
 	since := sinceDate(time.Now().UTC(), args.days())
@@ -177,7 +122,7 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 		result["readiness"] = readiness
 	}
 	if aspect == "weight" || aspect == "all" {
-		weight, err := queryRowsFromPool(ctx, pool, `
+		weight, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 			SELECT measured_at_utc::date AS date,
 			       ROUND((weight_g / 1000.0)::numeric, 1)::float8 AS weight_kg,
 			       body_fat_pct
@@ -191,7 +136,7 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 		result["weight"] = weight
 	}
 	if aspect == "resting_hr" || aspect == "all" {
-		restingHR, err := queryRowsFromPool(ctx, pool, `
+		restingHR, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 			SELECT calendar_date AS date, resting_heart_rate AS resting_hr_bpm
 			FROM health_daily_summary
 			WHERE user_id = $1::uuid AND calendar_date >= $2 AND resting_heart_rate IS NOT NULL
@@ -206,7 +151,7 @@ func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 }
 
 func getHealthHRV(ctx context.Context, pool *pgxpool.Pool, userID string, since time.Time) (map[string]any, error) {
-	rows, err := queryRowsFromPool(ctx, pool, `
+	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 		SELECT measured_at_utc::date AS date, rmssd_ms, sdrr_ms, extra_data
 		FROM health_snapshots
 		WHERE user_id = $1::uuid AND measured_at_utc >= $2
@@ -246,7 +191,7 @@ func getHealthHRV(ctx context.Context, pool *pgxpool.Pool, userID string, since 
 }
 
 func getHealthSleep(ctx context.Context, pool *pgxpool.Pool, userID string, since time.Time) (map[string]any, error) {
-	data, err := queryRowsFromPool(ctx, pool, `
+	data, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 		SELECT calendar_date AS date,
 		       (COALESCE(deep_seconds, 0) + COALESCE(light_seconds, 0) + COALESCE(rem_seconds, 0)) AS total_sleep_s,
 		       deep_seconds, light_seconds, rem_seconds, awake_seconds, score_overall AS score
@@ -277,7 +222,7 @@ func getHealthSleep(ctx context.Context, pool *pgxpool.Pool, userID string, sinc
 }
 
 func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, args getTrainingLoadArgs) (map[string]any, error) {
-	rows, err := queryRowsFromPool(ctx, pool, `
+	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `
 		SELECT date, tss, ctl, atl, tsb
 		FROM pmc_daily
 		WHERE user_id = $1::uuid AND date >= $2
@@ -299,7 +244,7 @@ func getTrainingLoad(ctx context.Context, pool *pgxpool.Pool, userID string, arg
 }
 
 func getAnalytics(ctx context.Context, pool *pgxpool.Pool, userID string, args getAnalyticsArgs) (map[string]any, error) {
-	row, err := querySingleRowFromPool(ctx, pool, `
+	row, err := querySingleRowFromPoolForUser(ctx, pool, userID, `
 		SELECT data, computed_at
 		FROM analytics_cache
 		WHERE user_id = $1::uuid AND cache_key = $2
@@ -320,7 +265,7 @@ func getAnalytics(ctx context.Context, pool *pgxpool.Pool, userID string, args g
 }
 
 func getLatestAnalyticsData(ctx context.Context, pool *pgxpool.Pool, userID, key string) (any, error) {
-	row, err := querySingleRowFromPool(ctx, pool, `
+	row, err := querySingleRowFromPoolForUser(ctx, pool, userID, `
 		SELECT data
 		FROM analytics_cache
 		WHERE user_id = $1::uuid AND cache_key = $2
@@ -332,17 +277,8 @@ func getLatestAnalyticsData(ctx context.Context, pool *pgxpool.Pool, userID, key
 	return decodeJSONValue(row["data"]), nil
 }
 
-func queryRowsFromPool(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) ([]map[string]any, error) {
-	rows, err := pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return collectToolRows(rows)
-}
-
-func querySingleRowFromPool(ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) (map[string]any, error) {
-	rows, err := queryRowsFromPool(ctx, pool, sql, args...)
+func querySingleRowFromPoolForUser(ctx context.Context, pool *pgxpool.Pool, userID, sql string, args ...any) (map[string]any, error) {
+	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, sql, args...)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -432,13 +368,6 @@ func (a getHealthStatusArgs) days() int {
 }
 
 func (a getTrainingLoadArgs) days() int {
-	if a.Days <= 0 {
-		return 30
-	}
-	return a.Days
-}
-
-func (a getHRVTrendArgs) days() int {
 	if a.Days <= 0 {
 		return 30
 	}
