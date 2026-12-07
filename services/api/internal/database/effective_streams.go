@@ -159,6 +159,7 @@ const (
 		ORDER BY time ASC, distance_m ASC NULLS LAST`
 	effectiveFullSQL  = `SELECT ` + streamPointColumnsSQL + effectiveWindowSQL
 	effectiveLightSQL = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m, lat, lng` + effectiveWindowSQL
+	effectivePMCSQL   = `SELECT ` + pmcColumnsSQL + `, lat, lng, altitude_m, distance_m, gps_accuracy_m` + effectiveWindowSQL
 	effectiveGPSSQL   = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m, distance_m, gps_accuracy_m` + effectiveWindowSQL
 )
 
@@ -460,4 +461,66 @@ func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]G
 			HeartRate: extras[i].hr, PowerW: extras[i].power, AltitudeM: p.AltitudeM})
 	}
 	return out, d.meta(src), nil
+}
+
+// pmcColumnsSQL is the column set the training load reads: the merge of
+// same-second rows (power, heart rate, cadence, speed), the grade and
+// grade-adjusted speed, and the developer fields (foot-pod power).
+const pmcColumnsSQL = `time, power_w, heart_rate, cadence, speed_ms, grade_pct, gap_speed_ms, developer_fields`
+
+// pmcFileSQL is the load of an activity whose values are the stored ones:
+// getStreamPoints restricted to pmcColumnsSQL, same row order.
+const pmcFileSQL = `SELECT ` + pmcColumnsSQL + ` FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`
+
+// GetEffectiveStreamPointsPMC loads the stream points of an activity for
+// the training load with effective speed and grade. Only the fields
+// pmcColumnsSQL names are set, plus the position, altitude, distance and
+// accuracy of a derived load; every other field of a point is nil. For an
+// activity whose values are the stored ones the points equal those of
+// GetStreamPoints on the pmcColumnsSQL fields, in the same order. sources
+// come from LoadEffectiveStreamSources, once per bulk run.
+func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPoint, EffectiveStreamMeta, error) {
+	derived := src.Derives()
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if derived {
+		rows, err = queryEffectiveWindow(ctx, db.Pool, effectivePMCSQL, src)
+	} else {
+		rows, err = db.Pool.Query(ctx, pmcFileSQL, src.ActivityID)
+	}
+	if err != nil {
+		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
+	}
+	var pts []model.StreamPoint
+	if derived {
+		pts = make([]model.StreamPoint, 0, src.PointCountHint)
+	}
+	for rows.Next() {
+		var s model.StreamPoint
+		dest := []any{&s.Time, &s.PowerW, &s.HeartRate, &s.Cadence, &s.SpeedMS, &s.GradePct, &s.GapSpeedMS, &s.DeveloperFields}
+		if derived {
+			dest = append(dest, &s.Lat, &s.Lng, &s.AltitudeM, &s.DistanceM, &s.GpsAccuracyM)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			rows.Close()
+			return nil, EffectiveStreamMeta{}, fmt.Errorf("scan stream point for training load: %w", err)
+		}
+		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
+		pts = append(pts, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
+	}
+	if !derived {
+		return pts, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, nil
+	}
+	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)
+	if err != nil {
+		return nil, EffectiveStreamMeta{}, err
+	}
+	d.applyToPoints(pts)
+	return pts, d.meta(src), nil
 }
