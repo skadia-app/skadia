@@ -196,6 +196,31 @@ func TestReprocessKeepsSplitWindow(t *testing.T) {
 	}
 }
 
+// A split of a trimmed activity cuts inside the trimmed window: neither part
+// regains the trimmed-off start or end, and a reprocess keeps both cuts.
+func TestSplitOfTrimmedActivityKeepsTrim(t *testing.T) {
+	f := newEditWindowFixture(t)
+	id := f.importedActivity(t)
+
+	from, to := editWindowBase.Add(5*time.Minute), editWindowBase.Add(25*time.Minute)
+	f.postEdit(t, "trim", id, map[string]string{
+		"trim_start": from.Format(time.RFC3339), "trim_end": to.Format(time.RFC3339),
+	})
+	splitAt := editWindowBase.Add(15 * time.Minute)
+	var resp struct {
+		NewActivityID string `json:"new_activity_id"`
+	}
+	if err := json.Unmarshal(f.postEdit(t, "split", id, map[string]string{"split_at": splitAt.Format(time.RFC3339)}), &resp); err != nil {
+		t.Fatalf("decode split response: %v", err)
+	}
+
+	assertWindow(t, "part 1", f.windowState(t, id), from, splitAt)
+	assertWindow(t, "part 2", f.windowState(t, resp.NewActivityID), splitAt, to)
+
+	f.reprocess(t, id, "metrics")
+	assertWindow(t, "reprocess part 1", f.windowState(t, id), from, splitAt)
+}
+
 // A stored window with fewer than two points of the original file (none, or
 // a single one without duration) stops the reprocess instead of restoring the
 // whole file.

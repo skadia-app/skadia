@@ -199,6 +199,18 @@ func (h *Handler) applyTrimMetrics(ctx context.Context, activityID string, m edi
 	return err
 }
 
+// currentEditWindow returns the window the activity covers after its stored
+// trims and splits (open bounds for an unedited side), the same resolution a
+// reprocess replays.
+func (h *Handler) currentEditWindow(ctx context.Context, activityID, userID string) (editor.Window, error) {
+	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
+	if err != nil {
+		return editor.Window{}, err
+	}
+	window, _, err := editor.ResolveWindow(edits)
+	return window, err
+}
+
 // ── Split ─────────────────────────────────────────────────────────────────────
 
 // SplitActivity splits an activity at a given timestamp.
@@ -245,9 +257,9 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		var existingCount int
 		_ = h.DB.Pool.QueryRow(r.Context(),
 			`SELECT COUNT(*) FROM activity_edits
-			 WHERE activity_id = $1 AND edit_type = 'split'
-			   AND edit_data->>'split_at' = $2`,
-			activityID, req.SplitAt,
+			 WHERE activity_id = $1 AND user_id = $2 AND edit_type = 'split'
+			   AND edit_data->>'split_at' = $3`,
+			activityID, userID, req.SplitAt,
 		).Scan(&existingCount)
 		if existingCount > 0 {
 			httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_split"})
@@ -273,8 +285,18 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	part1Streams := editor.FilterStreamsBefore(streams, splitAt)
-	part2Streams := editor.FilterStreamsAfter(streams, splitAt)
+	// The stored streams keep the whole recording (trims are logical), so
+	// both parts are cut from the activity's current window, resolved from
+	// its stored edits exactly as a reprocess replays them: a trimmed-off
+	// start or end stays off, an untrimmed side stays open.
+	current, err := h.currentEditWindow(r.Context(), activityID, userID)
+	if err != nil {
+		slog.Error("split: resolve current window failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve the activity's edits", r.URL.Path)
+		return
+	}
+	part1Streams := editor.Window{From: current.From, To: &splitAt}.Filter(streams)
+	part2Streams := editor.Window{From: &splitAt, To: current.To}.Filter(streams)
 
 	if len(part1Streams) < 2 {
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "split point too close to activity start (fewer than 2 stream points in part 1)", r.URL.Path)
