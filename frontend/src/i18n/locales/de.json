@@ -735,7 +735,7 @@
     "ownMapAria": "{{name}} (eigene Karte)",
     "offlineFallback": {
       "title": "Offline-Karte aktiv",
-      "message": "Externe Karte nicht erreichbar — Offline-Karte wird für diese Sitzung verwendet."
+      "message": "Externe Karte nicht erreichbar — Offline-Karte wird verwendet, bis sie wieder erreichbar ist."
     },
     "markerPrompt": {
       "title": "Marker-Name",

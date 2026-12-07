@@ -1,8 +1,13 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
 import { MAP_DEFAULTS_STORAGE_KEY } from '@/lib/mapDefaults'
-import { resetOfflineFallbackProbeForTests } from '@/lib/offlineFallbackProbe'
+import {
+  EXTERNAL_BASE_RECHECK_INTERVAL_MS,
+  EXTERNAL_BASE_REPROBE_INTERVAL_MS,
+  EXTERNAL_BASE_REPROBE_MIN_GAP_MS,
+  resetOfflineFallbackProbeForTests,
+} from '@/lib/offlineFallbackProbe'
 
 const useMapLayersMock = vi.fn()
 const useMapLayersMergedMock = vi.fn()
@@ -250,6 +255,92 @@ describe('useBaseMapStyle', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  describe('mid-session connectivity', () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    const state = { online: true, ownOnline: true }
+    let fetchMock: ReturnType<typeof vi.fn>
+    const externalCalls = () => fetchMock.mock.calls.filter(c => String(c[0]).includes('tiles.example.test')).length
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      state.online = true
+      state.ownOnline = true
+      fetchMock = vi.fn(async (url: string) => {
+        const own = !url.includes('tiles.example.test')
+        if (own ? !state.ownOnline : !state.online) throw new TypeError('Failed to fetch')
+        return new Response('', { status: 200, headers: { 'content-type': own ? 'application/json' : 'image/png' } })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      useMapLayersMock.mockReturnValue({
+        isLoading: false,
+        capabilitiesLoading: false,
+        base: [osmLayer, offlineLayer],
+        overlay: [],
+        disabled: [],
+        raw: [osmLayer, offlineLayer],
+        systemVisibility: {},
+      })
+      useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    // Two failed checks: the regular recheck and one after the minimum gap.
+    const LOSS_DETECTED_MS = EXTERNAL_BASE_RECHECK_INTERVAL_MS + EXTERNAL_BASE_REPROBE_MIN_GAP_MS
+
+    it('moves a mounted map to offline when the connection drops and back when it returns', async () => {
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await advance(0)
+      expect(result.current.layer?.key).toBe('osm')
+
+      state.online = false
+      await advance(LOSS_DETECTED_MS)
+      expect(result.current.layer?.key).toBe('offline')
+      expect(result.current.isFallbackActive).toBe(true)
+      expect(addToastMock).toHaveBeenCalledTimes(1)
+
+      state.online = true
+      await advance(EXTERNAL_BASE_REPROBE_INTERVAL_MS)
+      expect(result.current.layer?.key).toBe('osm')
+      expect(result.current.isFallbackActive).toBe(false)
+    })
+
+    it('keeps the external layer when the own server does not answer either', async () => {
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await advance(0)
+
+      state.online = false
+      state.ownOnline = false
+      await advance(LOSS_DETECTED_MS)
+      expect(result.current.layer?.key).toBe('osm')
+      expect(result.current.isFallbackActive).toBe(false)
+      expect(addToastMock).not.toHaveBeenCalled()
+    })
+
+    it('stops checking once the map unmounts', async () => {
+      const { unmount } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await advance(0)
+      expect(externalCalls()).toBe(1)
+
+      unmount()
+      await advance(EXTERNAL_BASE_RECHECK_INTERVAL_MS * 3)
+      expect(externalCalls()).toBe(1)
+    })
+  })
+
   it('falls back to offline for the session, toasts once across maps, and never mutates localStorage', async () => {
     const offlineLayer = makeLayer('offline', {
       id: 3,
@@ -261,7 +352,7 @@ describe('useBaseMapStyle', () => {
     localStorage.setItem('skadia-map-viewport', JSON.stringify({ baseStyle: 'topo', center: [10, 50], zoom: 8 }))
 
     const fetchMock = vi.fn(
-      async () =>
+      async (_url: string) =>
         new Response('<html>captive portal</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
     )
     vi.stubGlobal('fetch', fetchMock)
@@ -288,7 +379,8 @@ describe('useBaseMapStyle', () => {
 
     expect(first.result.current.isFallbackActive).toBe(true)
     expect(second.result.current.isFallbackActive).toBe(true)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    // One probe of the shared external host (plus the check of the own server).
+    expect(fetchMock.mock.calls.filter(c => String(c[0]).includes('tiles.example.test'))).toHaveLength(1)
     expect(addToastMock).toHaveBeenCalledTimes(1)
     expect(addToastMock).toHaveBeenCalledWith(
       expect.objectContaining({

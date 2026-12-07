@@ -735,7 +735,7 @@
     "ownMapAria": "{{name}} (mappa personale)",
     "offlineFallback": {
       "title": "Mappa offline attiva",
-      "message": "Mappa esterna non raggiungibile — utilizzo della mappa offline per questa sessione."
+      "message": "Mappa esterna non raggiungibile — utilizzo della mappa offline finché non torna raggiungibile."
     },
     "markerPrompt": {
       "title": "Nome marker",

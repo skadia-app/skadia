@@ -8,6 +8,11 @@ export const EXTERNAL_BASE_PROBE_TIMEOUT_MS = 3000
 export const EXTERNAL_BASE_REPROBE_INTERVAL_MS = 60_000
 /** Minimum spacing between re-probes of one host, whatever triggers them. */
 export const EXTERNAL_BASE_REPROBE_MIN_GAP_MS = 10_000
+/**
+ * Interval at which a reachable host that a mounted map still uses is checked
+ * again, so a connection lost mid-session moves maps to the offline layer.
+ */
+export const EXTERNAL_BASE_RECHECK_INTERVAL_MS = 60_000
 
 export interface ExternalProbeTarget {
   url: string
@@ -93,11 +98,20 @@ interface HostProbeEntry {
   target: ExternalProbeTarget
   /** Time the last request for this host started (ms since epoch). */
   lastAttemptAt: number
-  retryTimer: ReturnType<typeof setTimeout> | null
+  /** Consecutive failed rechecks while the host is still marked reachable. */
+  failStreak: number
 }
 
+export type OwnOriginProbeStatus = 'idle' | 'reachable' | 'unreachable'
+
 const hostEntries = new Map<string, HostProbeEntry>()
+/** Number of mounted maps per host that currently use an external base layer. */
+const watchCounts = new Map<string, number>()
+let tickTimer: ReturnType<typeof setInterval> | null = null
 let fallbackToastShown = false
+let ownOriginStatus: OwnOriginProbeStatus = 'idle'
+let ownOriginPromise: Promise<OwnOriginProbeStatus> | null = null
+let ownOriginLastAttemptAt = 0
 const listeners = new Set<() => void>()
 
 function notify(): void {
@@ -111,6 +125,15 @@ export function getExternalBaseProbeStatus(originKey?: string | null): ExternalB
   return hostEntries.get(originKey)?.status ?? 'idle'
 }
 
+/**
+ * Reachability of the Skadia server itself, which serves the offline base
+ * map. Checked only after an external host failed: when the internet is gone
+ * and the server is remote, switching to the offline map would not help.
+ */
+export function getOwnOriginProbeStatus(): OwnOriginProbeStatus {
+  return ownOriginStatus
+}
+
 export function subscribeExternalBaseProbe(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
@@ -119,8 +142,9 @@ export function subscribeExternalBaseProbe(listener: () => void): () => void {
 }
 
 /**
- * Atomically marks the offline-fallback toast as shown for the current session.
- * Returns true only for the first caller so concurrent maps never emit duplicates.
+ * Atomically marks the offline-fallback toast as shown. Returns true only for
+ * the first caller so concurrent maps never emit duplicates; it is armed again
+ * once an external host is reachable again.
  */
 export function consumeOfflineFallbackToast(): boolean {
   if (fallbackToastShown) return false
@@ -149,24 +173,71 @@ async function fetchProbe(target: ExternalProbeTarget): Promise<'reachable' | 'u
   }
 }
 
-function scheduleReprobe(entry: HostProbeEntry): void {
-  if (entry.retryTimer !== null) clearTimeout(entry.retryTimer)
-  entry.retryTimer = setTimeout(() => {
-    entry.retryTimer = null
-    retryExternalBaseProbe(entry.target.origin)
-  }, EXTERNAL_BASE_REPROBE_INTERVAL_MS)
+/** Path on the own origin that serves the offline base map's TileJSON. */
+const OWN_ORIGIN_PROBE_PATH = '/api/v1/tiles/basemap'
+
+function probeOwnOrigin(): Promise<OwnOriginProbeStatus> {
+  if (ownOriginPromise) return ownOriginPromise
+  ownOriginLastAttemptAt = Date.now()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), EXTERNAL_BASE_PROBE_TIMEOUT_MS)
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  // Any HTTP answer (also 401 without credentials) shows the server is reachable.
+  const run: Promise<OwnOriginProbeStatus> = fetch(`${origin}${OWN_ORIGIN_PROBE_PATH}`, {
+    method: 'GET',
+    cache: 'no-store',
+    signal: controller.signal,
+  })
+    .then(response => {
+      response.body?.cancel?.().catch(() => {})
+      return 'reachable' as const
+    })
+    .catch(() => 'unreachable' as const)
+    .then(result => {
+      clearTimeout(timer)
+      if (ownOriginPromise !== run) return result
+      ownOriginPromise = null
+      const changed = ownOriginStatus !== result
+      ownOriginStatus = result
+      if (changed) notify()
+      return result
+    })
+  ownOriginPromise = run
+  return run
+}
+
+/** Failed rechecks in a row before a reachable host counts as unreachable. */
+const REACHABLE_FAILURES_TO_FLIP = 2
+
+function browserReportsOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
 }
 
 function runProbe(entry: HostProbeEntry): Promise<'reachable' | 'unreachable'> {
   entry.lastAttemptAt = Date.now()
-  const run = fetchProbe(entry.target).then(result => {
+  const run = fetchProbe(entry.target).then(async result => {
     if (hostEntries.get(entry.target.origin) !== entry || entry.promise !== run) return result
+    if (result === 'reachable') {
+      entry.failStreak = 0
+      if (entry.status === 'unreachable') fallbackToastShown = false
+    } else if (entry.status === 'reachable') {
+      // One lost request must not move every map: require a second failure
+      // (rechecked after the minimum gap) unless the browser reports offline.
+      entry.failStreak += 1
+      if (entry.failStreak < REACHABLE_FAILURES_TO_FLIP && !browserReportsOffline()) {
+        entry.promise = null
+        return result
+      }
+    }
+    if (result === 'unreachable') {
+      // Publish an unreachable host only together with the own server's
+      // status, so maps never switch to an offline map that cannot load.
+      await probeOwnOrigin()
+      if (hostEntries.get(entry.target.origin) !== entry || entry.promise !== run) return result
+    }
     entry.promise = null
     const changed = entry.status !== result
     entry.status = result
-    if (result === 'unreachable') {
-      scheduleReprobe(entry)
-    }
     if (changed) notify()
     return result
   })
@@ -177,9 +248,9 @@ function runProbe(entry: HostProbeEntry): Promise<'reachable' | 'unreachable'> {
 /**
  * Runs a browser reachability check per external host. Concurrent callers
  * targeting the same host share the same in-flight promise, and a settled
- * result is reused. An unreachable host is probed again in the background
- * (see retryExternalBaseProbe); its status stays `unreachable` until a
- * re-probe succeeds, so maps keep the fallback instead of reloading.
+ * result is reused. While a map watches the host (watchExternalBaseHost) it
+ * is checked again in the background, so maps follow a connection that drops
+ * or comes back.
  */
 export function probeExternalBaseLayer(layer: MapLayer, originOverride?: string): Promise<'reachable' | 'unreachable'> {
   const target = resolveExternalProbeTarget(layer, originOverride)
@@ -195,46 +266,128 @@ export function probeExternalBaseLayer(layer: MapLayer, originOverride?: string)
     }
   }
 
-  const entry: HostProbeEntry = { status: 'pending', promise: null, target, lastAttemptAt: 0, retryTimer: null }
+  const entry: HostProbeEntry = { status: 'pending', promise: null, target, lastAttemptAt: 0, failStreak: 0 }
   hostEntries.set(target.origin, entry)
   notify()
   return runProbe(entry)
 }
 
-/**
- * Probes an unreachable host again, e.g. when the browser comes back online
- * or the user explicitly picks that layer. Calls within
- * EXTERNAL_BASE_REPROBE_MIN_GAP_MS of the last attempt are ignored.
- */
-export function retryExternalBaseProbe(originKey: string | null | undefined): void {
-  if (!originKey) return
+function probeHost(originKey: string, minGapMs: number): void {
   const entry = hostEntries.get(originKey)
-  if (!entry || entry.status !== 'unreachable' || entry.promise) return
-  if (Date.now() - entry.lastAttemptAt < EXTERNAL_BASE_REPROBE_MIN_GAP_MS) return
+  if (!entry || entry.promise) return
+  if (entry.status !== 'reachable' && entry.status !== 'unreachable') return
+  if (Date.now() - entry.lastAttemptAt < minGapMs) return
   void runProbe(entry)
 }
 
-function retryAllUnreachable(): void {
-  for (const origin of hostEntries.keys()) {
-    retryExternalBaseProbe(origin)
+/**
+ * Probes an unreachable host again when the user explicitly picks that
+ * layer. Calls within EXTERNAL_BASE_REPROBE_MIN_GAP_MS of the last attempt
+ * are ignored.
+ */
+export function retryExternalBaseProbe(originKey: string | null | undefined): void {
+  if (!originKey) return
+  if (hostEntries.get(originKey)?.status !== 'unreachable') return
+  probeHost(originKey, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
+}
+
+/** Delay until a watched host is due for its next check. */
+function dueAfterMs(entry: HostProbeEntry): number {
+  if (entry.status === 'unreachable') return EXTERNAL_BASE_REPROBE_INTERVAL_MS
+  if (entry.failStreak > 0) return EXTERNAL_BASE_REPROBE_MIN_GAP_MS
+  return EXTERNAL_BASE_RECHECK_INTERVAL_MS
+}
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
+/**
+ * Checks every watched host whose last check is older than its interval.
+ * Driven by the age of the last check, not by a timer phase, so mounting
+ * and unmounting maps never postpones a check. Skipped while the page is
+ * hidden; becoming visible runs it at once.
+ */
+function checkWatchedHosts(): void {
+  if (pageHidden()) return
+  for (const origin of watchCounts.keys()) {
+    const entry = hostEntries.get(origin)
+    if (entry) probeHost(origin, dueAfterMs(entry))
+  }
+  if (ownOriginStatus === 'unreachable' && Date.now() - ownOriginLastAttemptAt >= EXTERNAL_BASE_REPROBE_INTERVAL_MS) {
+    void probeOwnOrigin()
   }
 }
 
+/** Tick of the background check; each host keeps its own interval. */
+const WATCH_TICK_MS = 5_000
+
+/**
+ * Registers a mounted map that uses an external base layer from this host.
+ * While at least one map watches a host, a reachable host is checked again
+ * every EXTERNAL_BASE_RECHECK_INTERVAL_MS and an unreachable one every
+ * EXTERNAL_BASE_REPROBE_INTERVAL_MS (not while the page is hidden), and at
+ * once when the browser reports going offline or online. Returns an
+ * idempotent unwatch.
+ */
+export function watchExternalBaseHost(originKey: string): () => void {
+  watchCounts.set(originKey, (watchCounts.get(originKey) ?? 0) + 1)
+  if (tickTimer === null) {
+    tickTimer = setInterval(checkWatchedHosts, WATCH_TICK_MS)
+  }
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    const remaining = (watchCounts.get(originKey) ?? 1) - 1
+    if (remaining > 0) {
+      watchCounts.set(originKey, remaining)
+    } else {
+      watchCounts.delete(originKey)
+    }
+    if (watchCounts.size === 0 && tickTimer !== null) {
+      clearInterval(tickTimer)
+      tickTimer = null
+    }
+  }
+}
+
+function onBrowserOffline(): void {
+  // A hidden page skips this; becoming visible runs the regular check.
+  if (pageHidden()) return
+  for (const origin of watchCounts.keys()) {
+    if (hostEntries.get(origin)?.status === 'reachable') probeHost(origin, EXTERNAL_BASE_REPROBE_MIN_GAP_MS)
+  }
+}
+
+function onBrowserOnline(): void {
+  // Coming back online skips the minimum gap so a short drop does not keep
+  // the offline map for a full interval.
+  for (const [origin, entry] of hostEntries) {
+    if (entry.status === 'unreachable') probeHost(origin, 0)
+  }
+  if (ownOriginStatus === 'unreachable') void probeOwnOrigin()
+}
+
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', retryAllUnreachable)
+  window.addEventListener('online', onBrowserOnline)
+  window.addEventListener('offline', onBrowserOffline)
 }
 if (typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') retryAllUnreachable()
-  })
+  document.addEventListener('visibilitychange', checkWatchedHosts)
 }
 
 /** Resets session-level probe and toast state (test helper only). */
 export function resetOfflineFallbackProbeForTests(): void {
-  for (const entry of hostEntries.values()) {
-    if (entry.retryTimer !== null) clearTimeout(entry.retryTimer)
-  }
   hostEntries.clear()
+  watchCounts.clear()
+  if (tickTimer !== null) {
+    clearInterval(tickTimer)
+    tickTimer = null
+  }
   fallbackToastShown = false
+  ownOriginStatus = 'idle'
+  ownOriginPromise = null
+  ownOriginLastAttemptAt = 0
   listeners.clear()
 }
