@@ -26,6 +26,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
@@ -38,12 +39,7 @@ import (
 
 // TrimActivity logically trims the start and/or end of an activity.
 // The original streams are not deleted; the activity metadata is updated to
-// reflect the new time window and recalculated metrics.
-//
-// The bounds must lie inside the activity's current window (its stored trims
-// and splits): a trim only narrows. The window values come from
-// editor.WindowMetrics, the same derivation a reprocess replays, and the
-// metric update and the audit record are written together.
+// reflect the new time window and recalculated metrics (recordTrim).
 //
 // POST /api/v1/activities/{id}/trim
 // Body: { "trim_start": "RFC3339", "trim_end": "RFC3339" }
@@ -80,96 +76,27 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Serialize against a reprocess and other edits of this activity, then
-	// read the activity and its window again under the lock.
-	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
-	if err != nil {
-		slog.Error("trim: acquire activity lock failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
-		return
-	}
-	defer unlock()
-	activity, err = h.DB.GetActivity(ctx, activityID)
-	if err != nil || activity == nil {
-		slog.Error("trim: reload activity failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-	current, err := h.currentEditWindow(ctx, activityID, userID)
-	if err != nil {
-		slog.Error("trim: resolve current window failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve the activity's edits", r.URL.Path)
-		return
-	}
-
 	// Parse timestamps.
-	var trimStart, trimEnd time.Time
+	var trimStart, trimEnd *time.Time
 	if req.TrimStart != nil {
-		trimStart, err = time.Parse(time.RFC3339, *req.TrimStart)
+		t, err := time.Parse(time.RFC3339, *req.TrimStart)
 		if err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim_start is not a valid RFC3339 timestamp", r.URL.Path)
 			return
 		}
-	} else {
-		trimStart = activity.StartedAt
+		trimStart = &t
 	}
 	if req.TrimEnd != nil {
-		trimEnd, err = time.Parse(time.RFC3339, *req.TrimEnd)
+		t, err := time.Parse(time.RFC3339, *req.TrimEnd)
 		if err != nil {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim_end is not a valid RFC3339 timestamp", r.URL.Path)
 			return
 		}
-	} else if activity.EndedAt != nil {
-		trimEnd = *activity.EndedAt
-	} else {
-		trimEnd = time.Now()
+		trimEnd = &t
 	}
 
-	if !trimStart.Before(trimEnd) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim_start must be before trim_end", r.URL.Path)
-		return
-	}
-	if (current.From != nil && trimStart.Before(*current.From)) || (current.To != nil && trimEnd.After(*current.To)) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim bounds must lie inside the activity's current time range", r.URL.Path)
-		return
-	}
-
-	// Load stream data to recalculate metrics.
-	streams, err := h.DB.GetStreamPoints(ctx, activityID)
-	if err != nil {
-		slog.Error("trim: get streams failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
-		return
-	}
-
-	// Filter to the trimmed window and recalculate metrics.
-	totals, err := editor.WindowMetrics(editor.Window{From: &trimStart, To: &trimEnd}.Filter(streams),
-		activity.SportType, derefString(activity.SubType))
-	if errors.Is(err, editor.ErrWindowTooFewPoints) {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "trim window holds fewer than 2 stream points", r.URL.Path)
-		return
-	}
-	if err != nil {
-		slog.Error("trim: window metrics failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to compute trim metrics", r.URL.Path)
-		return
-	}
-
-	// Persist the metrics and the audit record together: a reprocess replays
-	// the window from the audit record.
-	editData, _ := json.Marshal(map[string]any{
-		"trim_start": trimStart.Format(time.RFC3339Nano),
-		"trim_end":   trimEnd.Format(time.RFC3339Nano),
-	})
-	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
-		if err := applyWindowTotals(ctx, tx, activityID, totals); err != nil {
-			return err
-		}
-		return insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData)
-	})
-	if err != nil {
-		slog.Error("trim: update metrics failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update activity metrics", r.URL.Path)
+	if _, err := h.recordTrim(ctx, activityID, userID, trimStart, trimEnd, trimNarrow); err != nil {
+		writeTrimError(w, r, activityID, err)
 		return
 	}
 	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
@@ -193,6 +120,241 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, updated)
+}
+
+// Errors of recordTrim that describe a trim the caller asked for wrongly.
+var (
+	errTrimBoundsOrder   = errors.New("trim_start must be before trim_end")
+	errTrimOutsideWindow = errors.New("trim bounds must lie inside the activity's current time range")
+	errTrimOutsideSplit  = errors.New("trim bounds must lie inside the part of the recording this activity covers after its splits")
+	errDraftTrimInvalid  = errors.New("edit draft holds an invalid trim")
+)
+
+// Machine-readable codes of the trim errors the editor tells apart.
+const (
+	trimOutsideWindowCode = "trim_outside_window"
+	trimOutsideSplitCode  = "trim_outside_split"
+)
+
+// writeTrimError answers a failed recordTrim: request errors as 400/422,
+// everything else as 500.
+func writeTrimError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
+	switch {
+	case errors.Is(err, errTrimOutsideSplit):
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), trimOutsideSplitCode, r.URL.Path)
+	case errors.Is(err, errTrimOutsideWindow):
+		httputil.WriteProblem(w, http.StatusBadRequest, "Bad Request", err.Error(), trimOutsideWindowCode, r.URL.Path)
+	case errors.Is(err, errTrimBoundsOrder), errors.Is(err, errDraftTrimInvalid):
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+	case errors.Is(err, editor.ErrWindowTooFewPoints):
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "trim window holds fewer than 2 stream points", r.URL.Path)
+	default:
+		slog.Error("trim failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to trim activity", r.URL.Path)
+	}
+}
+
+// trimMode selects how recordTrim relates a trim to the stored edits.
+type trimMode int
+
+const (
+	// trimNarrow (trim endpoint): the bounds must lie inside the current
+	// window (trims and splits), a nil bound keeps the current start or end,
+	// and the trim is added to the stored ones.
+	trimNarrow trimMode = iota
+	// trimReplace (editor draft): the draft is the source of the trim. The
+	// bounds must lie inside the split window only, a nil bound is the split
+	// window's bound (the recording's edge without a split), and the trim
+	// replaces every stored trim. Without any bound the stored trims are
+	// removed.
+	trimReplace
+)
+
+// recordTrim trims an owned activity to [start, end] (see trimMode for the
+// bounds). It is the one trim path, used by the trim endpoint (trimNarrow)
+// and by the editor's apply step for the trim of the edit draft
+// (trimReplace).
+//
+// The window values come from editor.WindowMetrics, the same derivation a
+// reprocess replays, and the metric update and the audit records are
+// written in one transaction under the activity's post-process lock. A trim
+// that selects the same stream points as the current window changes nothing
+// and records nothing, so applying the same trim again is a no-op. Removing
+// the trims (trimReplace without bounds) deletes the records only; the
+// caller rebuilds the values with a reprocess. recorded reports whether
+// anything was written.
+func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, start, end *time.Time, mode trimMode) (recorded bool, err error) {
+	// Serialize against a reprocess and other edits of this activity, then
+	// read the activity and its windows under the lock.
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		return false, fmt.Errorf("acquire activity lock: %w", err)
+	}
+	defer unlock()
+	activity, err := h.DB.GetActivity(ctx, activityID)
+	if err != nil {
+		return false, fmt.Errorf("load activity: %w", err)
+	}
+	if activity == nil || activity.UserID != userID {
+		return false, fmt.Errorf("activity %s not found", activityID)
+	}
+	edits, err := h.DB.ListActivityWindowEdits(ctx, activityID, userID)
+	if err != nil {
+		return false, err
+	}
+	current, _, err := editor.ResolveWindow(edits)
+	if err != nil {
+		return false, fmt.Errorf("resolve current window: %w", err)
+	}
+
+	if mode == trimReplace && start == nil && end == nil {
+		var trims int
+		for _, e := range edits {
+			if e.Type == editor.AuditEditTrim {
+				trims++
+			}
+		}
+		if trims == 0 {
+			return false, nil
+		}
+		if err := deleteTrimRecords(ctx, h.DB.Pool, activityID, userID); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	streams, err := h.DB.GetStreamPoints(ctx, activityID)
+	if err != nil {
+		return false, fmt.Errorf("load streams: %w", err)
+	}
+
+	var trimStart, trimEnd time.Time
+	switch mode {
+	case trimNarrow:
+		trimStart = activity.StartedAt
+		if start != nil {
+			trimStart = *start
+		}
+		switch {
+		case end != nil:
+			trimEnd = *end
+		case activity.EndedAt != nil:
+			trimEnd = *activity.EndedAt
+		default:
+			trimEnd = time.Now()
+		}
+		if !trimStart.Before(trimEnd) {
+			return false, errTrimBoundsOrder
+		}
+		if (current.From != nil && trimStart.Before(*current.From)) || (current.To != nil && trimEnd.After(*current.To)) {
+			return false, errTrimOutsideWindow
+		}
+	case trimReplace:
+		limits, err := splitWindow(edits)
+		if err != nil {
+			return false, fmt.Errorf("resolve split window: %w", err)
+		}
+		trimStart, trimEnd = windowEdges(limits, streams)
+		if start != nil {
+			trimStart = *start
+		}
+		if end != nil {
+			trimEnd = *end
+		}
+		if !trimStart.Before(trimEnd) {
+			return false, errTrimBoundsOrder
+		}
+		if (limits.From != nil && trimStart.Before(*limits.From)) || (limits.To != nil && trimEnd.After(*limits.To)) {
+			return false, errTrimOutsideSplit
+		}
+	}
+
+	trimWindow := editor.Window{From: &trimStart, To: &trimEnd}
+	points := trimWindow.Filter(streams)
+	if len(points) >= 2 && samePointRange(points, current.Filter(streams)) {
+		return false, nil
+	}
+	totals, err := editor.WindowMetrics(points, activity.SportType, derefString(activity.SubType))
+	if err != nil {
+		return false, err
+	}
+
+	// Persist the metrics and the audit record together: a reprocess replays
+	// the window from the audit records.
+	editData, _ := json.Marshal(map[string]any{
+		"trim_start": trimStart.Format(time.RFC3339Nano),
+		"trim_end":   trimEnd.Format(time.RFC3339Nano),
+	})
+	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+		if mode == trimReplace {
+			if err := deleteTrimRecords(ctx, tx, activityID, userID); err != nil {
+				return err
+			}
+		}
+		if err := applyWindowTotals(ctx, tx, activityID, totals); err != nil {
+			return err
+		}
+		return insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData)
+	})
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// deleteTrimRecords removes an activity's recorded trims.
+func deleteTrimRecords(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, activityID, userID string) error {
+	if _, err := db.Exec(ctx,
+		`DELETE FROM activity_edits WHERE activity_id = $1 AND user_id = $2 AND edit_type = $3`,
+		activityID, userID, editor.AuditEditTrim,
+	); err != nil {
+		return fmt.Errorf("delete trim records: %w", err)
+	}
+	return nil
+}
+
+// splitWindow returns the part of the recording an activity covers after
+// its splits alone (open bounds without a split).
+func splitWindow(edits []editor.AuditEdit) (editor.Window, error) {
+	var splits []editor.AuditEdit
+	for _, e := range edits {
+		if e.Type == editor.AuditEditSplit {
+			splits = append(splits, e)
+		}
+	}
+	w, _, err := editor.ResolveWindow(splits)
+	return w, err
+}
+
+// windowEdges returns the closed bounds of w on streams: an open bound is the
+// first or last stream point inside w.
+func windowEdges(w editor.Window, streams []model.StreamPoint) (from, to time.Time) {
+	points := w.Filter(streams)
+	if w.From != nil {
+		from = *w.From
+	} else if len(points) > 0 {
+		from = points[0].Time
+	}
+	if w.To != nil {
+		to = *w.To
+	} else if len(points) > 0 {
+		to = points[len(points)-1].Time
+	}
+	return from, to
+}
+
+// samePointRange reports whether two window selections of the same streams
+// hold the same points (same count, first and last time).
+func samePointRange(a, b []model.StreamPoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	return a[0].Time.Equal(b[0].Time) && a[len(a)-1].Time.Equal(b[len(b)-1].Time)
 }
 
 // applyWindowTotals writes the values of an edit window to the activity row.

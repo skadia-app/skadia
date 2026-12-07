@@ -8401,6 +8401,7 @@
       "saveFailed": "Save failed.",
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
+      "trimOutsideSplit": "El recorte va más allá de la división. Elige el inicio y el fin dentro de esta parte de la actividad.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
