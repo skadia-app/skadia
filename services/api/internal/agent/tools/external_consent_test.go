@@ -155,3 +155,51 @@ func consentRequestFromResult(t *testing.T, result agent.ToolRuntimeResult) Exte
 	}
 	return request
 }
+
+func TestExternalReadConsentRequestPrunesExpiredRequests(t *testing.T) {
+	ctx := context.Background()
+	consent := NewExternalReadConsentManager(time.Minute)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	consent.now = func() time.Time { return now }
+	req := agentExternalReadConsentRequest{
+		UserID: "user-a", SessionID: "session-a", ToolName: "synthetic_tool",
+		Args: json.RawMessage(`{"q":"synthetic"}`),
+	}
+
+	var stale []string
+	for range 5 {
+		r, err := consent.Request(ctx, req)
+		if err != nil {
+			t.Fatalf("Request: %v", err)
+		}
+		stale = append(stale, r.Token)
+	}
+	longReq := req
+	longReq.TTL = 10 * time.Minute
+	longLived, err := consent.Request(ctx, longReq)
+	if err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+
+	now = now.Add(2 * time.Minute)
+	fresh, err := consent.Request(ctx, req)
+	if err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	consent.mu.Lock()
+	n := len(consent.entries)
+	_, hasStale := consent.entries[stale[0]]
+	consent.mu.Unlock()
+	if n != 2 || hasStale {
+		t.Fatalf("entries = %d (stale kept: %v), want 2 without expired requests", n, hasStale)
+	}
+	// Requests within their own TTL still work.
+	for _, tok := range []string{longLived.Token, fresh.Token} {
+		if !consent.Confirm("user-a", tok) {
+			t.Fatal("unexpired request could not be confirmed")
+		}
+	}
+	if !consent.Consume(ctx, req, fresh.Token) {
+		t.Fatal("confirmed fresh request could not be consumed")
+	}
+}
