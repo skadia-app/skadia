@@ -189,14 +189,13 @@ func evalCondition(c Condition, activity map[string]any) bool {
 		return compareValues(val, c.Value)
 	case "neq":
 		return !compareValues(val, c.Value)
-	case "gt":
-		return toFloat(val) > toFloat(c.Value)
-	case "lt":
-		return toFloat(val) < toFloat(c.Value)
-	case "gte":
-		return toFloat(val) >= toFloat(c.Value)
-	case "lte":
-		return toFloat(val) <= toFloat(c.Value)
+	case "gt", "lt", "gte", "lte":
+		have, okHave := toFloatOK(val)
+		want, okWant := toFloatOK(c.Value)
+		if !okHave || !okWant {
+			return false
+		}
+		return compareFloat(have, want, c.Op)
 	case "contains":
 		return strings.Contains(strings.ToLower(toStringValue(val)), strings.ToLower(toStringValue(c.Value)))
 	case "not_contains":
@@ -214,14 +213,12 @@ func evalCondition(c Condition, activity map[string]any) bool {
 	case "is_not_null":
 		return val != nil
 	case "between":
-		parts := strings.SplitN(toStringValue(c.Value), ",", 2)
-		if len(parts) != 2 {
+		lo, hi, okRange := parseBetweenRange(c.Value)
+		if !okRange {
 			return false
 		}
-		fVal := toFloat(val)
-		lo, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-		hi, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if err1 != nil || err2 != nil {
+		fVal, okVal := toFloatOK(val)
+		if !okVal {
 			return false
 		}
 		return fVal >= lo && fVal <= hi
@@ -258,21 +255,15 @@ func evalGeofence(c Condition, activity map[string]any) bool {
 		}
 		pLat = toFloat(endLat)
 		pLon = toFloat(endLon)
-	case "track":
-		key := geofenceTrackKey(params)
-		val, exists := activity[key]
-		if !exists {
+	case "track", "dwell":
+		// Read the precomputed track/dwell result from the activity map. A
+		// condition with missing or invalid geometry never matches, in either
+		// mode, so "outside" cannot match every activity by accident.
+		spec, ok := parseGeofenceTrackSpec(params)
+		if !ok {
 			return false
 		}
-		inside, _ := val.(bool)
-		if mode == "outside" {
-			return !inside
-		}
-		return inside
-	case "dwell":
-		// Read precomputed dwell result from activity map
-		key := geofenceDwellKey(params)
-		val, exists := activity[key]
+		val, exists := activity[spec.Key]
 		if !exists {
 			return false
 		}
@@ -300,9 +291,12 @@ func evalGeofence(c Condition, activity map[string]any) bool {
 		}
 		inside = pointInGeoJSONPolygon(pLat, pLon, polyStr)
 	default: // "circle"
-		lat := toFloat(params["lat"])
-		lon := toFloat(params["lon"])
-		radiusM := toFloat(params["radius_m"])
+		lat, okLat := toFloatOK(params["lat"])
+		lon, okLon := toFloatOK(params["lon"])
+		radiusM, okRadius := toFloatOK(params["radius_m"])
+		if !okLat || !okLon || !okRadius {
+			return false
+		}
 		inside = HaversineM(pLat, pLon, lat, lon) <= radiusM
 	}
 
@@ -310,6 +304,100 @@ func evalGeofence(c Condition, activity map[string]any) bool {
 		return !inside
 	}
 	return inside
+}
+
+// GeofenceTrackSpec is the parsed geometry of a geofence condition whose
+// result is precomputed from the activity track (check "track" or "dwell").
+type GeofenceTrackSpec struct {
+	// Key is the activity-map key the precomputed result is stored under.
+	Key string
+	// Dwell is true for check "dwell"; dwell checks always use the circle.
+	Dwell bool
+	// Polygon is the GeoJSON polygon for track checks with shape "polygon";
+	// empty for circle checks.
+	Polygon   string
+	Lat       float64
+	Lon       float64
+	RadiusM   float64
+	MinDwellS int
+}
+
+// ParseGeofenceTrackSpec parses a geofence condition value with check "track"
+// or "dwell" using the same rules the engine applies when it evaluates the
+// condition. ok is false for other checks and for missing or invalid geometry
+// (see parseGeofenceCircle); callers must then skip precomputation.
+func ParseGeofenceTrackSpec(value any) (GeofenceTrackSpec, bool) {
+	params, ok := toStringMap(value)
+	if !ok {
+		return GeofenceTrackSpec{}, false
+	}
+	return parseGeofenceTrackSpec(params)
+}
+
+func parseGeofenceTrackSpec(params map[string]any) (GeofenceTrackSpec, bool) {
+	check, _ := params["check"].(string)
+	switch check {
+	case "track":
+		shape, _ := params["shape"].(string)
+		if shape == "polygon" {
+			polygon, _ := params["polygon"].(string)
+			if strings.TrimSpace(polygon) == "" {
+				return GeofenceTrackSpec{}, false
+			}
+			return GeofenceTrackSpec{Key: geofenceTrackKey(params), Polygon: polygon}, true
+		}
+		lat, lon, radiusM, ok := parseGeofenceCircle(params)
+		if !ok {
+			return GeofenceTrackSpec{}, false
+		}
+		return GeofenceTrackSpec{Key: geofenceTrackKey(params), Lat: lat, Lon: lon, RadiusM: radiusM}, true
+	case "dwell":
+		lat, lon, radiusM, ok := parseGeofenceCircle(params)
+		if !ok {
+			return GeofenceTrackSpec{}, false
+		}
+		minDwell, ok := parseGeofenceMinDwell(params)
+		if !ok {
+			return GeofenceTrackSpec{}, false
+		}
+		return GeofenceTrackSpec{
+			Key: geofenceDwellKey(params), Dwell: true,
+			Lat: lat, Lon: lon, RadiusM: radiusM, MinDwellS: minDwell,
+		}, true
+	default:
+		return GeofenceTrackSpec{}, false
+	}
+}
+
+// parseGeofenceCircle reads the circle geometry of a geofence condition. It
+// requires finite numbers (numeric strings accepted) with lat in [-90, 90],
+// lon in [-180, 180] and radius_m > 0.
+func parseGeofenceCircle(params map[string]any) (lat, lon, radiusM float64, ok bool) {
+	lat, okLat := toFloatOK(params["lat"])
+	lon, okLon := toFloatOK(params["lon"])
+	radiusM, okRadius := toFloatOK(params["radius_m"])
+	if !okLat || !okLon || !okRadius {
+		return 0, 0, 0, false
+	}
+	if lat < -90 || lat > 90 || lon < -180 || lon > 180 || radiusM <= 0 {
+		return 0, 0, 0, false
+	}
+	return lat, lon, radiusM, true
+}
+
+// parseGeofenceMinDwell reads min_dwell_s of a dwell geofence. An absent or
+// null value means no minimum (0); a present value must be a finite number
+// in [0, MaxInt32].
+func parseGeofenceMinDwell(params map[string]any) (int, bool) {
+	raw, present := params["min_dwell_s"]
+	if !present || raw == nil {
+		return 0, true
+	}
+	f, ok := toFloatOK(raw)
+	if !ok || f < 0 || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int(f), true
 }
 
 // GeofenceTrackKey returns the activity-map key for a precomputed track intersection result.
@@ -382,7 +470,10 @@ func evalPace(c Condition, activity map[string]any) bool {
 		return false
 	}
 	paceMinKm := 1000.0 / (speedMS * 60.0)
-	want := toFloat(c.Value)
+	want, okWant := toFloatOK(c.Value)
+	if !okWant {
+		return false
+	}
 	switch c.Op {
 	case "lte":
 		return paceMinKm <= want
@@ -494,7 +585,10 @@ func evalSegment(c Condition, activity map[string]any) bool {
 		return false
 	case "segment_effort_rank":
 		wantID := segmentID(c.Value, params)
-		want := toFloat(params["rank"])
+		want, okWant := toFloatOK(params["rank"])
+		if !okWant {
+			return false
+		}
 		for _, e := range effortList {
 			if toStringValue(e["segment_id"]) == wantID {
 				return compareFloat(toFloat(e["rank"]), want, c.Op)
@@ -503,7 +597,10 @@ func evalSegment(c Condition, activity map[string]any) bool {
 		return false
 	case "segment_effort_time_s":
 		wantID := segmentID(c.Value, params)
-		want := toFloat(params["time_s"])
+		want, okWant := toFloatOK(params["time_s"])
+		if !okWant {
+			return false
+		}
 		for _, e := range effortList {
 			if toStringValue(e["segment_id"]) == wantID {
 				return compareFloat(toFloat(e["elapsed_time_s"]), want, c.Op)
@@ -561,21 +658,20 @@ func ParseBranches(raw json.RawMessage) []ParsedBranch {
 // actionParams is the consolidated struct for all action parameter fields.
 // A single Unmarshal covers all action types, eliminating repeated per-case allocations.
 type actionParams struct {
-	GearID     string   `json:"gear_id"`
-	TagID      string   `json:"tag_id"`
-	Visibility string   `json:"visibility"`
-	SportType  string   `json:"sport_type"`
-	SubType    string   `json:"sub_type"`
-	Template   string   `json:"template"`
-	Intensity  string   `json:"intensity"`
-	Indoor     bool     `json:"indoor"`
-	Electric   bool     `json:"electric"`
-	Virtual    bool     `json:"virtual"`
-	Commute    bool     `json:"commute"`
-	Field      string   `json:"field"`
-	Value      any      `json:"value"`
-	URL        string   `json:"url,omitempty"`
-	Allowlist  []string `json:"allowlist,omitempty"`
+	GearID     string `json:"gear_id"`
+	TagID      string `json:"tag_id"`
+	Visibility string `json:"visibility"`
+	SportType  string `json:"sport_type"`
+	SubType    string `json:"sub_type"`
+	Template   string `json:"template"`
+	Intensity  string `json:"intensity"`
+	Indoor     bool   `json:"indoor"`
+	Electric   bool   `json:"electric"`
+	Virtual    bool   `json:"virtual"`
+	Commute    bool   `json:"commute"`
+	Field      string `json:"field"`
+	Value      any    `json:"value"`
+	URL        string `json:"url,omitempty"`
 }
 
 func Apply(actions []Action) []ActivityChange {
@@ -623,12 +719,13 @@ func Apply(actions []Action) []ActivityChange {
 		case "set_commute":
 			changes = append(changes, ActivityChange{Field: "is_commute", Value: p.Commute})
 		case "set_field":
-			if p.Field != "" {
-				// Only explicitly supported activity fields may be written.
-				switch p.Field {
-				case "is_round_trip", "is_indoor", "is_electric", "is_virtual", "is_commute", "exclude_from_stats", "exclude_from_heatmap", "hide_map":
-					changes = append(changes, ActivityChange{Field: p.Field, Value: p.Value})
-				}
+			// Defense for rules stored before save-time validation: only
+			// whitelisted columns with a strict bool value are written.
+			if _, allowed := AllowedSetFieldBoolColumns[p.Field]; !allowed {
+				continue
+			}
+			if b, isBool := p.Value.(bool); isBool {
+				changes = append(changes, ActivityChange{Field: p.Field, Value: b})
 			}
 		case "notify":
 			if p.Template != "" {
@@ -636,32 +733,105 @@ func Apply(actions []Action) []ActivityChange {
 			}
 		case "webhook":
 			if p.URL != "" {
-				changes = append(changes, ActivityChange{Field: "webhook", Value: map[string]any{
-					"url":       p.URL,
-					"allowlist": p.Allowlist,
-				}})
+				changes = append(changes, ActivityChange{Field: "webhook", Value: p.URL})
 			}
 		}
 	}
 	return changes
 }
 
-func toFloat(v any) float64 {
+// AllowedSetFieldBoolColumns lists the activity columns a set_field action may
+// write. All of them are boolean columns.
+var AllowedSetFieldBoolColumns = map[string]struct{}{
+	"is_round_trip":        {},
+	"is_indoor":            {},
+	"is_electric":          {},
+	"is_virtual":           {},
+	"is_commute":           {},
+	"exclude_from_stats":   {},
+	"exclude_from_heatmap": {},
+	"hide_map":             {},
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// toFloatOK converts a numeric value to a finite float64. Strings are accepted
+// when they parse as a finite number after trimming; empty, non-numeric, NaN
+// and infinite inputs and unsupported types report false.
+func toFloatOK(v any) (float64, bool) {
+	var f float64
 	switch n := v.(type) {
 	case float64:
-		return n
+		f = n
 	case float32:
-		return float64(n)
+		f = float64(n)
 	case int:
-		return float64(n)
+		f = float64(n)
+	case int8:
+		f = float64(n)
+	case int16:
+		f = float64(n)
+	case int32:
+		f = float64(n)
 	case int64:
-		return float64(n)
+		f = float64(n)
+	case uint:
+		f = float64(n)
+	case uint8:
+		f = float64(n)
+	case uint16:
+		f = float64(n)
+	case uint32:
+		f = float64(n)
+	case uint64:
+		f = float64(n)
 	case json.Number:
-		f, _ := n.Float64()
-		return f
+		parsed, err := n.Float64()
+		if err != nil {
+			return 0, false
+		}
+		f = parsed
+	case string:
+		trimmed := strings.TrimSpace(n)
+		if trimmed == "" {
+			return 0, false
+		}
+		parsed, err := strconv.ParseFloat(trimmed, 64)
+		if err != nil {
+			return 0, false
+		}
+		f = parsed
 	default:
-		return 0
+		return 0, false
 	}
+	if !isFinite(f) {
+		return 0, false
+	}
+	return f, true
+}
+
+// parseBetweenRange parses a "lo,hi" value with exactly one comma and two
+// finite numbers.
+func parseBetweenRange(v any) (lo, hi float64, ok bool) {
+	raw, isString := v.(string)
+	if !isString {
+		raw = toStringValue(v)
+	}
+	if strings.Count(raw, ",") != 1 {
+		return 0, 0, false
+	}
+	parts := strings.SplitN(raw, ",", 2)
+	lo, okLo := toFloatOK(parts[0])
+	hi, okHi := toFloatOK(parts[1])
+	if !okLo || !okHi {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+func toFloat(v any) float64 {
+	f, _ := toFloatOK(v)
+	return f
 }
 
 func ToFloat(v any) float64 { return toFloat(v) }

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 
@@ -1005,7 +1006,23 @@ type AutomationRule struct {
 
 // HasBranches reports whether the rule has a non-empty branches array.
 func (r AutomationRule) HasBranches() bool {
-	return len(r.Branches) > 0 && string(r.Branches) != "null"
+	return HasNonEmptyBranches(r.Branches)
+}
+
+// HasNonEmptyBranches reports whether raw holds at least one branch. Absent,
+// whitespace-only, null and empty arrays (in any JSON formatting, e.g. "[ ]")
+// count as empty. Content that is not a valid JSON array (malformed JSON, an
+// object, a scalar) counts as non-empty, so callers route it into branch
+// validation, which rejects it, instead of silently treating it as absent.
+func HasNonEmptyBranches(raw json.RawMessage) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var branches []json.RawMessage
+	if err := json.Unmarshal(raw, &branches); err != nil {
+		return true
+	}
+	return len(branches) > 0
 }
 
 // AutomationRuleCreate is the request body for creating an automation rule.
