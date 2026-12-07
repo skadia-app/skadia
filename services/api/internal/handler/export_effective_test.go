@@ -7,7 +7,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -110,19 +112,39 @@ func TestGeneratedExportsAreEffective(t *testing.T) {
 	})
 
 	t.Run("gpx", func(t *testing.T) {
+		var startedAt, endedAt time.Time
+		if err := e.pool.QueryRow(e.ctx, `SELECT started_at, ended_at FROM activities WHERE id = $1`, id).Scan(&startedAt, &endedAt); err != nil {
+			t.Fatalf("load window: %v", err)
+		}
+		// Stored rows outside [started_at, ended_at] must not reach the file.
+		lat, lng := 1.0, 2.0
+		stray := []time.Time{startedAt.Add(-30 * time.Second), endedAt.Add(30 * time.Second), endedAt.Add(31 * time.Second)}
+		for _, at := range stray {
+			insertRawStreamRow(t, e.ctx, e.pool, id, at, &lat, &lng, nil, nil)
+		}
+		t.Cleanup(func() {
+			e.exec(`DELETE FROM activity_streams WHERE activity_id = $1 AND (time < $2 OR time > $3)`, id, startedAt, endedAt)
+		})
 		var g gpxRoot
 		if err := xml.Unmarshal(e.exportReq(id, "gpx").Body.Bytes(), &g); err != nil {
 			t.Fatalf("decode GPX: %v", err)
 		}
-		n := len(g.Trk.Seg.Points)
-		withPos := 0
+		var want []string
 		for _, p := range eff {
 			if p.Lat != nil && p.Lng != nil {
-				withPos++
+				want = append(want, p.Time.Format(time.RFC3339))
 			}
 		}
-		if n != withPos {
-			t.Fatalf("GPX trackpoints %d, effective points with a position %d", n, withPos)
+		got := make([]string, 0, len(g.Trk.Seg.Points))
+		for _, p := range g.Trk.Seg.Points {
+			got = append(got, p.Time)
+			ts, err := time.Parse(time.RFC3339, p.Time)
+			if err != nil || ts.Before(startedAt) || ts.After(endedAt) {
+				t.Fatalf("trackpoint %q outside the window [%s, %s] (err %v)", p.Time, startedAt, endedAt, err)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("GPX trackpoint times differ from the effective points: %d vs %d", len(got), len(want))
 		}
 	})
 
