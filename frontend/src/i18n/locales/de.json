@@ -281,6 +281,12 @@
       "description": "Importierte Dateien mit manueller Nacharbeit prüfen, zuordnen oder verwerfen."
     }
   },
+  "mapLayers": {
+    "labelsPeaks": {
+      "label": "Basiskarte zeigt Gipfelnamen",
+      "hint": "Kreuze das an, wenn diese Basiskarte die Namen von Gipfeln selbst anzeigt. Skadia schreibt Gipfelnamen dann nur dort, wo sie gebraucht werden."
+    }
+  },
   "mapLayersAdmin": {
     "title": "Karten-Layer (Admin)",
     "description": "Systemweite Kachel-Layer: Reihenfolge, Sichtbarkeit, URL und Fähigkeiten.",

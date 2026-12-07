@@ -1,0 +1,54 @@
+import { act, renderHook } from '@testing-library/react'
+import type * as maplibregl from 'maplibre-gl'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLayerOrder } from '../useLayerOrder'
+
+const LS_KEY = 'skadia-layer-order'
+
+describe('useLayerOrder summit ids', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('picks up the visited summit layer in a saved order that knows only the unvisited one', () => {
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify([
+        { key: 'waters', zone: 'above', maplibreIds: ['waters-layer'] },
+        { key: 'summits', zone: 'above', maplibreIds: ['summits-layer'] },
+      ]),
+    )
+    const { result } = renderHook(() => useLayerOrder())
+    // mergeWithDefaults keeps the saved entry and its saved position.
+    const keys = result.current.layerEntries.map(e => e.key)
+    expect(keys.slice(0, 2)).toEqual(['waters', 'summits'])
+    expect(result.current.layerEntries.find(e => e.key === 'summits')?.maplibreIds).toEqual(['summits-layer'])
+
+    act(() => {
+      result.current.registerIds('summits', ['summits-layer', 'summits-visited-layer'])
+    })
+    expect(result.current.layerEntries.find(e => e.key === 'summits')?.maplibreIds).toEqual([
+      'summits-layer',
+      'summits-visited-layer',
+    ])
+    const persisted = JSON.parse(localStorage.getItem(LS_KEY) ?? '[]') as Array<{ key: string; maplibreIds: string[] }>
+    expect(persisted.find(e => e.key === 'summits')?.maplibreIds).toEqual(['summits-layer', 'summits-visited-layer'])
+
+    // applyOrder moves each id to the top in turn: the visited layer ends above the unvisited one.
+    const present = new Set(['waters-layer', 'summits-layer', 'summits-visited-layer'])
+    const moved: string[] = []
+    const map = {
+      getLayer: vi.fn((id: string) => (present.has(id) ? { id } : undefined)),
+      moveLayer: vi.fn((id: string) => {
+        moved.push(id)
+      }),
+    }
+    result.current.applyOrder(map as unknown as maplibregl.Map)
+    expect(moved.indexOf('summits-visited-layer')).toBe(moved.indexOf('summits-layer') + 1)
+    // The first entry of the list (waters) ends on top of the map.
+    expect(moved.at(-1)).toBe('waters-layer')
+  })
+})

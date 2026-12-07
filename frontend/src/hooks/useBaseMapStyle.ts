@@ -50,6 +50,8 @@ export interface UseBaseMapStyleResult {
   disabledLayers: DisabledLayer[]
   /** True when an automatic session fallback overrode the requested external layer. */
   isFallbackActive: boolean
+  /** Flavor the offline vector base is built with (follows the UI theme). */
+  flavor: 'light' | 'dark'
 }
 
 export interface UseBaseMapStyleMergedResult extends UseBaseMapStyleResult {
@@ -202,6 +204,7 @@ function useResolveBaseMapStyle(
     baseLayers,
     disabledLayers,
     isFallbackActive,
+    flavor,
   }
 }
 

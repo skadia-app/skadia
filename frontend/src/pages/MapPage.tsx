@@ -80,6 +80,29 @@ import { useToast } from '@/lib/toast'
 import { findNearbyLocationTag, pickMaxZoomForBounds } from '@/lib/geoUtils'
 import { removeTerraIncognitaLayers, addTerraIncognitaLayers } from '@/lib/mapTerraIncognita'
 import { enforceRouteLayersOnTop } from '@/lib/mapRouteLayers'
+import {
+  SUMMITS_LAYER,
+  SUMMITS_VISITED_LAYER,
+  summitOverlayActive,
+  summitOverlayEnabled,
+  syncSummitOverlay,
+} from '@/lib/summitOverlay'
+import { useSystemLayerVisibility } from '@/hooks/useSystemLayerVisibility'
+import {
+  normaliseSummitProperties,
+  registerSummitMarkerImages,
+  TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
+} from '@/lib/summitMarkers'
+import {
+  applyOfflinePeakVisibility,
+  applySummitLabelStyle,
+  shouldHideOfflinePeaks,
+  summitLabelColors,
+  summitLabelLayout,
+  summitLabelMode,
+  summitLabelOffset,
+  summitTextField,
+} from '@/lib/summitLabels'
 import GeoSearch from '@/components/map/GeoSearch'
 import { useStickyHighlight } from '@/hooks/useStickyHighlight'
 import { isInteractiveDescriptorKey } from '@/lib/descriptorFilter'
@@ -113,6 +136,8 @@ const SOURCE_RANGE_HIGHLIGHT = 'route-highlight-source'
 const LAYER_ROUTE_HIGHLIGHT = 'route-planner-highlight'
 const LAYER_SUMMIT_MARKERS = 'route-summit-markers-layer'
 const SOURCE_SUMMIT_MARKERS = 'route-summit-markers-source'
+// On-screen size of the route-planner summit markers (images are 24 CSS px).
+const ROUTE_SUMMIT_ICON_PX = 18
 
 type ViewMode = 'off' | 'tracks' | 'heatmap' | 'terra_incognita'
 const VALID_VIEW_MODES: readonly ViewMode[] = ['off', 'tracks', 'heatmap', 'terra_incognita']
@@ -159,30 +184,6 @@ const defaultOverlayState: MapOverlayState = {
   showAmenities: false,
   showSegmentsOverlay: false,
 }
-
-const SUMMIT_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-    '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
-    '</svg>',
-)}`
-const SUMMIT_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-    '<path d="M2 20 L8 8 L12 14 L16 8 L22 20 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
-    '</svg>',
-)}`
-
-const PASS_ICON_VISITED = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#f97316" stroke="white" stroke-width="1.5"/>' +
-    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
-    '</svg>',
-)}`
-const PASS_ICON_UNVISITED = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
-    '<path d="M12 2 L22 12 L12 22 L2 12 Z" fill="#9ca3af" stroke="white" stroke-width="1.5"/>' +
-    '<path d="M6.5 9.5 Q12 16 17.5 9.5" fill="none" stroke="white" stroke-width="1.8" stroke-linecap="round"/>' +
-    '</svg>',
-)}`
 
 const defaultFilters: MapFilterState = {
   sportTypes: null,
@@ -302,7 +303,7 @@ function buildTileUrl(
 
 export default function MapPage() {
   const { t, i18n } = useTranslation()
-  const { formatDistanceCompact } = useUnitFormatters()
+  const { formatDistanceCompact, options: unitOptions } = useUnitFormatters()
   const mapRelativeRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const routePlannerMapRef = useRef<RoutePlannerMapHandle>(null)
@@ -324,7 +325,19 @@ export default function MapPage() {
     systemOverlay: systemOverlayLayers,
     disabledLayers,
     isFallbackActive: isOfflineFallbackActive,
+    flavor: baseFlavor,
   } = useBaseMapStyleMerged({ selectedKey: baseStyle })
+  // Summit label colours follow the resolved base, not the UI theme.
+  const summitLabelPaint = useMemo(
+    () => summitLabelColors(selectedBaseLayer, baseFlavor),
+    [selectedBaseLayer, baseFlavor],
+  )
+  // Route-planner summits are a subset of all summits: they never hide the
+  // offline map's own peaks (label rule 3), so only rule 1 / 2 apply.
+  const routeSummitTextField = useMemo(
+    () => summitTextField(summitLabelMode(selectedBaseLayer, false), unitOptions),
+    [selectedBaseLayer, unitOptions],
+  )
   const { data: caps } = useCapabilities()
   // Overlay re-apply: track the previous stack to compute minimal diffs.
   const prevOverlayStackRef = useRef<MapLayer[]>([])
@@ -399,6 +412,8 @@ export default function MapPage() {
   // (for example after loading the /me response) trigger a reload. The summit
   // source also tracks the tile version, see the summit layer effect.
   const lastSummitsSourceKey = useRef<string>('')
+  // Cleanup of the shared summit marker images (missing-image resolver).
+  const summitImagesCleanupRef = useRef<(() => void) | null>(null)
   const lastForestsUserId = useRef<string>('')
   const lastPoisUserId = useRef<string>('')
 
@@ -1062,45 +1077,23 @@ export default function MapPage() {
           data: { type: 'FeatureCollection', features: [] },
         })
       }
-      if (!map.hasImage('summit-icon')) {
-        // Mountain silhouette: triangle with snow cap — drawn synchronously on canvas.
-        const sz = 32
-        const cvs = document.createElement('canvas')
-        cvs.width = sz
-        cvs.height = sz
-        const ctx = cvs.getContext('2d')!
-        // Mountain body
-        ctx.beginPath()
-        ctx.moveTo(sz / 2, 2)
-        ctx.lineTo(2, sz - 2)
-        ctx.lineTo(sz - 2, sz - 2)
-        ctx.closePath()
-        ctx.fillStyle = '#475569'
-        ctx.fill()
-        ctx.strokeStyle = '#ffffff'
-        ctx.lineWidth = 2.5
-        ctx.lineJoin = 'round'
-        ctx.stroke()
-        // Snow cap (covers the inner part of the stroke — stays clean white)
-        ctx.beginPath()
-        ctx.moveTo(sz / 2, 2)
-        ctx.lineTo(sz / 2 - 5, 12)
-        ctx.lineTo(sz / 2 + 5, 12)
-        ctx.closePath()
-        ctx.fillStyle = '#f1f5f9'
-        ctx.fill()
-        map.addImage('summit-icon', ctx.getImageData(0, 0, sz, sz))
-      }
       if (!map.getLayer(LAYER_SUMMIT_MARKERS)) {
+        // Shared marker images (missing-image resolver set in onMapReady);
+        // planned-route summits use the full slate look, shape by kind.
         map.addLayer({
           id: LAYER_SUMMIT_MARKERS,
           type: 'symbol',
           source: SOURCE_SUMMIT_MARKERS,
           layout: {
-            'icon-image': 'summit-icon',
-            'icon-size': 1,
+            'icon-image': TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
+            'icon-size': ROUTE_SUMMIT_ICON_PX / 24,
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
+            ...summitLabelLayout(routeSummitTextField, summitLabelOffset(ROUTE_SUMMIT_ICON_PX)),
+          },
+          paint: {
+            ...summitLabelPaint,
+            'text-halo-width': 1,
           },
         })
       }
@@ -1345,7 +1338,11 @@ export default function MapPage() {
       features: summits.map(s => ({
         type: 'Feature' as const,
         geometry: { type: 'Point' as const, coordinates: [s.lng, s.lat] },
-        properties: { name: s.name, ele_m: s.ele_m, category: s.category },
+        properties: {
+          ...normaliseSummitProperties({ name: s.name, ele_m: s.ele_m, category: s.category }),
+          ele_m: s.ele_m,
+          category: s.category,
+        },
       })),
     })
     // Z-order: summit markers must sit above the route line (useRouteEditor adds
@@ -1361,6 +1358,13 @@ export default function MapPage() {
       }
     }
   }, [summitMarkersActive, planner.routeStats?.summits_passed, layersReady, styleVersion])
+
+  // Route-planner summit labels follow base map, units and locale.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !layersReady) return
+    applySummitLabelStyle(map, LAYER_SUMMIT_MARKERS, routeSummitTextField, summitLabelPaint)
+  }, [routeSummitTextField, summitLabelPaint, layersReady, styleVersion])
 
   // ── Highlight-Overlay source content (forest/protected descriptor-hover) ──
   //
@@ -1589,10 +1593,16 @@ export default function MapPage() {
   // URL includes a version that changes when the user's summit visits change.
   // The layer waits until the lookup has settled; a failed lookup only means
   // the URL has no version.
+  const { visibility: systemLayerVisibility } = useSystemLayerVisibility()
+  // The admin can disable the summits layer (layer visibility config) while
+  // the user's saved overlay state still has it switched on.
+  const summitsAdminEnabled = systemLayerVisibility('summits').enabled
   const { data: summitTileVersion, isPending: summitTileVersionPending } = useQuery({
     queryKey: ['summit-tile-version', currentUserId],
     queryFn: fetchSummitTileVersion,
-    enabled: overlayState.showSummits && currentUserId !== '',
+    enabled:
+      summitOverlayEnabled({ showSummits: overlayState.showSummits, adminEnabled: summitsAdminEnabled }) &&
+      currentUserId !== '',
     staleTime: 0,
     refetchOnMount: 'always',
     retry: false,
@@ -3133,111 +3143,65 @@ export default function MapPage() {
   }, [selectedLocationTagId, tagActivities])
 
   // ── Summit layer ─────────────────────────────────────────────────────────
+  // Rule 3 of the summit labels: on the offline base, the overlay showing all
+  // summits hides the offline map's own peaks and labels its markers instead.
+  const summitOverlayGate = useMemo(
+    () => ({
+      showSummits: overlayState.showSummits,
+      adminEnabled: summitsAdminEnabled,
+      userId: currentUserId,
+      tileVersionPending: summitTileVersionPending,
+    }),
+    [overlayState.showSummits, summitsAdminEnabled, currentUserId, summitTileVersionPending],
+  )
+  // Peaks are hidden only while the summit layers are actually drawn.
+  const hideOfflinePeaks = shouldHideOfflinePeaks(selectedBaseLayer, {
+    overlayVisible: summitOverlayActive(summitOverlayGate),
+    onlyVisited: overlayState.summitsOnlyVisited,
+  })
+  const overlaySummitTextField = useMemo(
+    () => summitTextField(summitLabelMode(selectedBaseLayer, hideOfflinePeaks), unitOptions),
+    [selectedBaseLayer, hideOfflinePeaks, unitOptions],
+  )
+
+  // The saved layer order stores maplibre ids per entry: pick up both summit
+  // layers (visited last, so it stays above the unvisited markers).
+  useEffect(() => {
+    registerIds('summits', [SUMMITS_LAYER, SUMMITS_VISITED_LAYER])
+  }, [registerIds])
+
   useEffect(() => {
     const map = mapRef.current
     if (!map || styleVersion === 0) return
-    const martinBase = getTileBaseUrl()
-    const summitTileUrl =
-      `${martinBase}/summits/{z}/{x}/{y}?user_id=${encodeURIComponent(currentUserId)}` +
-      (summitTileVersion ? `&v=${encodeURIComponent(summitTileVersion)}` : '')
-    const summitsSourceKey = `${currentUserId}|${summitTileVersion ?? ''}`
-
-    const addSummitsLayer = () => {
-      // The tiles are per user: without a known user the source URL would be
-      // identical for every user and a shared cache could serve one user's tiles
-      // to another. The effect re-runs once the user is known.
-      if (!currentUserId || summitTileVersionPending) return
-      // Reload the source when the user or the tile version changed (render the visited flag correctly).
-      if (map.getSource('summits-source') && lastSummitsSourceKey.current !== summitsSourceKey) {
-        if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
-        map.removeSource('summits-source')
-      }
-      if (!map.getSource('summits-source')) {
-        map.addSource('summits-source', {
-          type: 'vector',
-          tiles: [summitTileUrl],
-          minzoom: 0,
-          maxzoom: 14,
-        })
-        lastSummitsSourceKey.current = summitsSourceKey
-      }
-      if (!map.getLayer('summits-layer')) {
-        map.addLayer({
-          id: 'summits-layer',
-          type: 'symbol',
-          source: 'summits-source',
-          'source-layer': 'summits',
-          minzoom: 10,
-          layout: {
-            'icon-image': [
-              'case',
-              ['==', ['get', 'kind'], 'pass'],
-              ['case', ['get', 'visited'], 'pass-visited', 'pass-unvisited'],
-              ['case', ['get', 'visited'], 'summit-visited', 'summit-unvisited'],
-            ] as maplibregl.ExpressionSpecification,
-            'icon-size': 0.8,
-            'icon-allow-overlap': false,
-            'text-field': ['get', 'name'] as maplibregl.ExpressionSpecification,
-            'text-font': ['Noto Sans Regular'],
-            'text-size': 11,
-            'text-offset': [0, 1.2],
-            'text-anchor': 'top',
-            'text-optional': true,
-          },
-          paint: {
-            'text-color': '#374151',
-            'text-halo-color': 'white',
-            'text-halo-width': 1,
-          },
-          filter: overlayState.summitsOnlyVisited ? ['==', ['get', 'visited'], true] : ['literal', true],
-        })
-      } else {
-        map.setFilter(
-          'summits-layer',
-          overlayState.summitsOnlyVisited ? ['==', ['get', 'visited'], true] : ['literal', true],
-        )
-      }
+    syncSummitOverlay(map, {
+      ...summitOverlayGate,
+      onlyVisited: overlayState.summitsOnlyVisited,
+      tileVersion: summitTileVersion,
+      tileBaseUrl: getTileBaseUrl(),
+      lastSourceKey: lastSummitsSourceKey,
+      textField: overlaySummitTextField,
+      labelColors: summitLabelPaint,
+      applyLabelStyle: id => applySummitLabelStyle(map, id, overlaySummitTextField, summitLabelPaint),
       // Wave 3, Fix 5: bring route layers back to the top.
-      enforceRouteLayersOnTop(map)
-    }
-
-    if (overlayState.showSummits) {
-      const icons = [
-        { name: 'summit-visited', src: SUMMIT_ICON_VISITED },
-        { name: 'summit-unvisited', src: SUMMIT_ICON_UNVISITED },
-        { name: 'pass-visited', src: PASS_ICON_VISITED },
-        { name: 'pass-unvisited', src: PASS_ICON_UNVISITED },
-      ]
-      const missing = icons.filter(icon => !map.hasImage(icon.name))
-      if (missing.length > 0) {
-        let loaded = 0
-        const onLoad = () => {
-          if (++loaded === missing.length) addSummitsLayer()
-        }
-        for (const icon of missing) {
-          const img = new Image(24, 24)
-          img.onload = () => {
-            if (!map.hasImage(icon.name)) map.addImage(icon.name, img)
-            onLoad()
-          }
-          img.onerror = onLoad
-          img.src = icon.src
-        }
-      } else {
-        addSummitsLayer()
-      }
-    } else {
-      if (map.getLayer('summits-layer')) map.removeLayer('summits-layer')
-      if (map.getSource('summits-source')) map.removeSource('summits-source')
-    }
+      onLayersReady: () => enforceRouteLayersOnTop(map),
+    })
   }, [
-    overlayState.showSummits,
+    summitOverlayGate,
     overlayState.summitsOnlyVisited,
     styleVersion,
-    currentUserId,
     summitTileVersion,
-    summitTileVersionPending,
-  ]) // eslint-disable-line react-hooks/exhaustive-deps
+    overlaySummitTextField,
+    summitLabelPaint,
+  ])
+
+  // Offline base: hide its own peaks while the overlay shows all summits, and
+  // restore them otherwise. Built from the freshly built style object and
+  // re-applied on every style reload, so it is idempotent.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
+    applyOfflinePeakVisibility(map, resolvedBaseStyle, hideOfflinePeaks)
+  }, [styleVersion, resolvedBaseStyle, hideOfflinePeaks])
 
   // ── Water layer ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -3589,8 +3553,12 @@ export default function MapPage() {
               initialZoom={savedViewport ? savedViewport.zoom : 6}
               onMapReady={map => {
                 mapRef.current = map
+                summitImagesCleanupRef.current?.()
+                summitImagesCleanupRef.current = registerSummitMarkerImages(map)
               }}
               onMapDispose={() => {
+                summitImagesCleanupRef.current?.()
+                summitImagesCleanupRef.current = null
                 mapRef.current = null
               }}
               onStyleLoad={handleMapStyleLoad}

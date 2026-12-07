@@ -124,6 +124,7 @@ function userLayerToMapLayer(ul: UserMapLayer): MapLayer {
     proxy_through_backend: false,
     // User layers have no capability gate.
     requires_capability: undefined,
+    labels_peaks: ul.labels_peaks ?? false,
     created_at: ul.created_at,
     updated_at: ul.updated_at,
   }

@@ -52,6 +52,19 @@ import {
   temperatureToDisplayValue,
 } from '@/lib/units'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import {
+  normaliseSummitProperties,
+  registerSummitMarkerImages,
+  TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
+} from '@/lib/summitMarkers'
+import {
+  applySummitLabelStyle,
+  summitLabelColors,
+  summitLabelLayout,
+  summitLabelMode,
+  summitLabelOffset,
+  summitTextField,
+} from '@/lib/summitLabels'
 
 echarts.use([
   LineChart,
@@ -142,6 +155,11 @@ export function buildAllStreams(
     { key: 'temperature', label: labels.temperature, unit: units.temperature, color: '#06b6d4', yAxisIndex: 5 },
   ]
 }
+
+const FULLSCREEN_SUMMITS_SOURCE = 'fullscreen-summits'
+const FULLSCREEN_SUMMITS_LAYER = 'fullscreen-summits-layer'
+// On-screen size of the fullscreen summit markers (images are 24 CSS px).
+const FULLSCREEN_SUMMIT_ICON_PX = 22
 
 // ── Data processing (mirrors ActivityCharts) ──────────────────────────────────
 
@@ -291,7 +309,25 @@ export default function MapFullscreen({
     style: resolvedStyle,
     styleKey: resolvedStyleKey,
     isLoading: baseStyleLoading,
+    layer: resolvedBaseLayer,
+    flavor: baseFlavor,
   } = useBaseMapStyle({ selectedKey: baseStyle })
+  // Activity summits are a subset: they never hide the offline map's peaks.
+  const summitLabelField = useMemo(
+    () => summitTextField(summitLabelMode(resolvedBaseLayer, false), unitOptions),
+    [resolvedBaseLayer, unitOptions],
+  )
+  const summitLabelPaint = useMemo(
+    () => summitLabelColors(resolvedBaseLayer, baseFlavor),
+    [resolvedBaseLayer, baseFlavor],
+  )
+
+  // Map event handlers are registered once per map instance; they read the
+  // current translation and unit formatter through these refs.
+  const tRef = useRef(t)
+  tRef.current = t
+  const formatElevationRef = useRef(formatElevation)
+  formatElevationRef.current = formatElevation
 
   // Sync baseStyle to DB reality once loaded: if the persisted key is no longer
   // in base (admin disabled it), fall back to base[0].
@@ -426,6 +462,8 @@ export default function MapFullscreen({
 
     let map: maplibregl.Map | null = null
     let disposed = false
+    let unregisterSummitImages: (() => void) | null = null
+    let summitPopup: maplibregl.Popup | null = null
 
     const addTrackLayers = (m: maplibregl.Map) => {
       if (m.getSource('track')) return // guard: don't double-add
@@ -459,112 +497,6 @@ export default function MapFullscreen({
         paint: { 'line-color': sportColor, 'line-width': 3, 'line-opacity': 0.85 },
       })
 
-      // Summit/pass markers from geoTags — gray triangle, label-less. Style
-      // mirrors TrackMap's track-summary summit layer; no hover-grow here
-      // because MapFullscreen has no driving pill list. Click on the icon
-      // surfaces name + elevation via the existing popup handler below.
-      const summitTags = (geoTags ?? []).filter(
-        t => (t.category === 'summit' || t.category === 'pass') && t.lat != null,
-      )
-      if (summitTags.length > 0 && !m.getSource('fullscreen-summits')) {
-        m.addSource('fullscreen-summits', {
-          type: 'geojson',
-          data: {
-            type: 'FeatureCollection',
-            features: summitTags.map(tag => ({
-              type: 'Feature' as const,
-              geometry: { type: 'Point' as const, coordinates: [tag.lng!, tag.lat!] },
-              properties: {
-                name: tag.name ?? '',
-                ele_m: tag.ele_m ?? tag.ele ?? null,
-                category: tag.category,
-              },
-            })),
-          },
-        })
-        const addSummitLayer = () => {
-          if (m.getLayer('fullscreen-summits-layer')) return
-          m.addLayer({
-            id: 'fullscreen-summits-layer',
-            type: 'symbol',
-            source: 'fullscreen-summits',
-            layout: {
-              'icon-image': 'fullscreen-summit-icon',
-              // Slightly larger than TrackMap's default (0.6) — fullscreen has
-              // more screen real estate and benefits from more presence.
-              'icon-size': 0.9,
-              'icon-allow-overlap': true,
-              'icon-ignore-placement': true,
-            },
-            paint: {
-              'icon-opacity': 0.9,
-            },
-          })
-        }
-        if (m.hasImage('fullscreen-summit-icon')) {
-          addSummitLayer()
-        } else {
-          const sz = 24
-          const cvs = document.createElement('canvas')
-          cvs.width = sz
-          cvs.height = sz
-          const ctx = cvs.getContext('2d')
-          if (ctx) {
-            // Outer gray triangle with white stroke
-            ctx.beginPath()
-            ctx.moveTo(sz / 2, 3)
-            ctx.lineTo(3, sz - 3)
-            ctx.lineTo(sz - 3, sz - 3)
-            ctx.closePath()
-            ctx.fillStyle = '#475569'
-            ctx.fill()
-            ctx.strokeStyle = '#ffffff'
-            ctx.lineWidth = 2
-            ctx.lineJoin = 'round'
-            ctx.stroke()
-            // Inner white "snow cap" triangle
-            ctx.beginPath()
-            ctx.moveTo(sz / 2, 3)
-            ctx.lineTo(sz / 2 - 4, 11)
-            ctx.lineTo(sz / 2 + 4, 11)
-            ctx.closePath()
-            ctx.fillStyle = '#f8fafc'
-            ctx.fill()
-            m.addImage('fullscreen-summit-icon', ctx.getImageData(0, 0, sz, sz))
-          }
-          addSummitLayer()
-        }
-
-        // Click-popup with summit name + category + elevation — same HTML
-        // shape as TrackMap's track-summary popup so the two views look
-        // identical when the user clicks a triangle.
-        const summitPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 10 })
-        const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        m.on('click', 'fullscreen-summits-layer', e => {
-          const props = e.features?.[0]?.properties
-          if (!props) return
-          const fallbackLabel =
-            props.category === 'pass'
-              ? t('components.mapFullscreen.poi.pass')
-              : t('components.mapFullscreen.poi.summit')
-          const name = escapeHtml(String(props.name || fallbackLabel))
-          const label = escapeHtml(fallbackLabel)
-          const ele = props.ele_m != null ? ` · ${formatElevation(Number(props.ele_m))}` : ''
-          summitPopup
-            .setLngLat(e.lngLat)
-            .setHTML(
-              `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}</span>`,
-            )
-            .addTo(m)
-        })
-        m.on('mouseenter', 'fullscreen-summits-layer', () => {
-          m.getCanvas().style.cursor = 'pointer'
-        })
-        m.on('mouseleave', 'fullscreen-summits-layer', () => {
-          m.getCanvas().style.cursor = ''
-        })
-      }
-
       if (!initialFitDoneRef.current) {
         const bounds = new maplibregl.LngLatBounds()
         for (const c of coordinates) bounds.extend(c)
@@ -589,6 +521,39 @@ export default function MapFullscreen({
       })
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')
+      unregisterSummitImages = registerSummitMarkerImages(map)
+
+      // Click popup with summit name + category + elevation — same HTML shape
+      // as TrackMap's track-summary popup. Registered once per map: layer
+      // listeners survive setStyle and tolerate the layer being absent.
+      const m = map
+      const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: true, offset: 10 })
+      summitPopup = popup
+      const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      m.on('click', FULLSCREEN_SUMMITS_LAYER, e => {
+        const props = e.features?.[0]?.properties
+        if (!props) return
+        const tr = tRef.current
+        const fallbackLabel =
+          props.category === 'pass'
+            ? tr('components.mapFullscreen.poi.pass')
+            : tr('components.mapFullscreen.poi.summit')
+        const name = escapeHtml(String(props.name || fallbackLabel))
+        const label = escapeHtml(fallbackLabel)
+        const ele = props.ele_m != null ? ` · ${escapeHtml(formatElevationRef.current(Number(props.ele_m)))}` : ''
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<span style="font-size:12px;font-weight:600">${name}</span><br><span style="font-size:11px;color:#6b7280">${label}${ele}</span>`,
+          )
+          .addTo(m)
+      })
+      m.on('mouseenter', FULLSCREEN_SUMMITS_LAYER, () => {
+        m.getCanvas().style.cursor = 'pointer'
+      })
+      m.on('mouseleave', FULLSCREEN_SUMMITS_LAYER, () => {
+        m.getCanvas().style.cursor = ''
+      })
 
       map.on('load', () => {
         map!.resize()
@@ -633,6 +598,9 @@ export default function MapFullscreen({
       photoMarkersRef.current = []
       photoBlobUrlsRef.current.forEach(u => URL.revokeObjectURL(u))
       photoBlobUrlsRef.current = []
+      unregisterSummitImages?.()
+      summitPopup?.remove()
+      summitPopup = null
       map?.remove()
       mapRef.current = null
       setMapInstance(null)
@@ -731,14 +699,69 @@ export default function MapFullscreen({
     }
   }, [positionedPhotos, mapLoaded, showPhotos])
 
-  // Summit-layer visibility — toggleable via toolbar button.
+  // Summit/pass markers from the current geo tags. Every marker belongs to
+  // this activity and uses the full slate look. Runs after each style load
+  // (styleVersion) so the layer comes back after a base-map switch.
+  const summitFeatures = useMemo<GeoJSON.FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features: (geoTags ?? [])
+        .filter(tag => (tag.category === 'summit' || tag.category === 'pass') && tag.lat != null && tag.lng != null)
+        .map(tag => ({
+          type: 'Feature' as const,
+          geometry: { type: 'Point' as const, coordinates: [tag.lng!, tag.lat!] },
+          properties: {
+            ...normaliseSummitProperties({ name: tag.name, ele_m: tag.ele_m, ele: tag.ele, category: tag.category }),
+            ele_m: tag.ele_m ?? tag.ele ?? null,
+            category: tag.category,
+          },
+        })),
+    }),
+    [geoTags],
+  )
+
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapLoaded) return
-    if (map.getLayer('fullscreen-summits-layer')) {
-      map.setLayoutProperty('fullscreen-summits-layer', 'visibility', showSummits ? 'visible' : 'none')
+    if (!map || styleVersion === 0) return
+    const source = map.getSource(FULLSCREEN_SUMMITS_SOURCE) as maplibregl.GeoJSONSource | undefined
+    if (source) {
+      source.setData(summitFeatures)
+    } else {
+      map.addSource(FULLSCREEN_SUMMITS_SOURCE, { type: 'geojson', data: summitFeatures })
     }
-  }, [showSummits, mapLoaded])
+    if (!map.getLayer(FULLSCREEN_SUMMITS_LAYER)) {
+      map.addLayer({
+        id: FULLSCREEN_SUMMITS_LAYER,
+        type: 'symbol',
+        source: FULLSCREEN_SUMMITS_SOURCE,
+        layout: {
+          'icon-image': TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
+          // Larger than TrackMap's default — fullscreen has more room.
+          'icon-size': FULLSCREEN_SUMMIT_ICON_PX / 24,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          ...summitLabelLayout(summitLabelField, summitLabelOffset(FULLSCREEN_SUMMIT_ICON_PX)),
+        },
+        paint: {
+          'icon-opacity': 0.9,
+          'text-opacity': 0.9,
+          ...summitLabelPaint,
+          'text-halo-width': 1,
+        },
+      })
+    }
+    applySummitLabelStyle(map, FULLSCREEN_SUMMITS_LAYER, summitLabelField, summitLabelPaint)
+  }, [styleVersion, summitFeatures, summitLabelField, summitLabelPaint])
+
+  // Summit-layer visibility — toggleable via toolbar button. styleVersion:
+  // setStyle drops and re-adds the layer, which must keep the toggle state.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || styleVersion === 0) return
+    if (map.getLayer(FULLSCREEN_SUMMITS_LAYER)) {
+      map.setLayoutProperty(FULLSCREEN_SUMMITS_LAYER, 'visibility', showSummits ? 'visible' : 'none')
+    }
+  }, [showSummits, styleVersion, summitFeatures])
 
   // ── Move hover marker on map ──────────────────────────────────────────────
   const moveMarker = useCallback(

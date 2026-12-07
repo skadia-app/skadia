@@ -44,6 +44,8 @@ function useCustomLayerLabels() {
     fieldMinZoom: t('components.userCustomLayers.fields.minZoom'),
     fieldMaxZoom: t('components.userCustomLayers.fields.maxZoom'),
     fieldDefaultOpacity: t('components.userCustomLayers.fields.defaultOpacity'),
+    fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
+    fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     privacyTitle: t('components.userCustomLayers.privacy.title'),
     privacyLine1: t('components.userCustomLayers.privacy.line1'),
     privacyLine3: t('components.userCustomLayers.privacy.line2'),
@@ -84,6 +86,7 @@ interface LayerFormState {
   min_zoom: string
   max_zoom: string
   default_opacity_pct: string
+  labels_peaks: boolean
 }
 
 function emptyForm(): LayerFormState {
@@ -97,6 +100,7 @@ function emptyForm(): LayerFormState {
     min_zoom: '0',
     max_zoom: '22',
     default_opacity_pct: '100',
+    labels_peaks: false,
   }
 }
 
@@ -111,6 +115,7 @@ function layerToForm(l: UserMapLayer): LayerFormState {
     min_zoom: l.min_zoom != null ? String(l.min_zoom) : '',
     max_zoom: l.max_zoom != null ? String(l.max_zoom) : '',
     default_opacity_pct: String(l.default_opacity ?? 100),
+    labels_peaks: l.labels_peaks ?? false,
   }
 }
 
@@ -123,6 +128,7 @@ function formToBody(f: LayerFormState): Partial<UserMapLayer> {
     min_zoom: f.min_zoom !== '' ? Number(f.min_zoom) : undefined,
     max_zoom: f.max_zoom !== '' ? Number(f.max_zoom) : undefined,
     default_opacity: Number(f.default_opacity_pct),
+    labels_peaks: f.labels_peaks,
   }
   // Send only the relevant URL field; clear the other so the backend stays consistent.
   if (f.source_kind === 'raster_tiles') {
@@ -472,6 +478,25 @@ function LayerModal({ layer, usedCount, maxCount, onClose }: LayerModalProps) {
             className="w-full accent-accent-DEFAULT"
           />
         </div>
+
+        {/* Base map writes its own summit names */}
+        {form.role === 'base' && (
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.labels_peaks}
+                onChange={e => patch({ labels_peaks: e.target.checked })}
+                aria-describedby="user-layer-modal-labels-peaks-hint"
+                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
+              />
+              <span className="text-sm text-neutral-700 dark:text-neutral-300">{LABELS.fieldLabelsPeaks}</span>
+            </label>
+            <p id="user-layer-modal-labels-peaks-hint" className="text-xs text-neutral-400 dark:text-neutral-500">
+              {LABELS.fieldLabelsPeaksHint}
+            </p>
+          </div>
+        )}
 
         {/* Actions */}
         <div className="flex gap-2 pt-2 border-t border-neutral-200 dark:border-neutral-700">
