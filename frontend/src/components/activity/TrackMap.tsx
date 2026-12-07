@@ -21,6 +21,18 @@ import MapColorLegend from './MapColorLegend'
 import ScaleLegend from '@/components/shared/scale-legend/ScaleLegend'
 import { buildTrackMapFitTarget } from './trackMapZoom'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import {
+  normaliseSummitProperties,
+  registerSummitMarkerImages,
+  TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
+} from '@/lib/summitMarkers'
+import {
+  applySummitLabelStyle,
+  summitLabelColors,
+  summitLabelLayout,
+  summitLabelMode,
+  summitTextField,
+} from '@/lib/summitLabels'
 
 export type SurfaceHighlightKey = {
   kind: 'highway' | 'surface'
@@ -148,7 +160,7 @@ export default function TrackMap({
   hasUnknownVf = false,
 }: TrackMapProps) {
   const { t } = useTranslation()
-  const { formatDistanceCompact, formatElevation } = useUnitFormatters()
+  const { formatDistanceCompact, formatElevation, options: unitOptions } = useUnitFormatters()
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const markerRef = useRef<maplibregl.Marker | null>(null)
@@ -159,6 +171,8 @@ export default function TrackMap({
 
   const [showPhotos, setShowPhotos] = useState(true)
   const [showSummits, setShowSummits] = useState(true)
+  const showSummitsRef = useRef(showSummits)
+  showSummitsRef.current = showSummits
   const [mapLoaded, setMapLoaded] = useState(false)
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null)
   const hasSummarySummitPois = highlightedPois.some(p => p.category === 'summit' || p.category === 'pass')
@@ -241,7 +255,21 @@ export default function TrackMap({
   }, [coordinates, resampleSpacingM])
 
   const [styleVersion, setStyleVersion] = useState(0)
-  const { style: resolvedStyle, styleKey: resolvedStyleKey } = useBaseMapStyle()
+  const {
+    style: resolvedStyle,
+    styleKey: resolvedStyleKey,
+    layer: resolvedBaseLayer,
+    flavor: baseFlavor,
+  } = useBaseMapStyle()
+  // Activity summits are a subset: they never hide the offline map's peaks.
+  const summitLabelField = useMemo(
+    () => summitTextField(summitLabelMode(resolvedBaseLayer, false), unitOptions),
+    [resolvedBaseLayer, unitOptions],
+  )
+  const summitLabelPaint = useMemo(
+    () => summitLabelColors(resolvedBaseLayer, baseFlavor),
+    [resolvedBaseLayer, baseFlavor],
+  )
   const resolvedStyleRef = useRef(resolvedStyle)
   const resolvedStyleKeyRef = useRef(resolvedStyleKey)
   resolvedStyleRef.current = resolvedStyle
@@ -288,6 +316,7 @@ export default function TrackMap({
     })
 
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
+    const unregisterSummitImages = registerSummitMarkerImages(map)
 
     let fitDone = false
     let poiHandlersRegistered = false
@@ -509,6 +538,7 @@ export default function TrackMap({
       if (map.getLayer('heading-arrows')) map.removeLayer('heading-arrows')
       if (map.getSource('heading-arrows')) map.removeSource('heading-arrows')
       setMapInstance(null)
+      unregisterSummitImages()
       map.remove()
       mapRef.current = null
     }
@@ -534,52 +564,37 @@ export default function TrackMap({
         data: { type: 'FeatureCollection', features: [] },
       })
     }
-    if (!map.hasImage('summary-summit-icon')) {
-      const sz = 24
-      const cvs = document.createElement('canvas')
-      cvs.width = sz
-      cvs.height = sz
-      const ctx = cvs.getContext('2d')
-      if (ctx) {
-        ctx.beginPath()
-        ctx.moveTo(sz / 2, 3)
-        ctx.lineTo(3, sz - 3)
-        ctx.lineTo(sz - 3, sz - 3)
-        ctx.closePath()
-        ctx.fillStyle = '#475569'
-        ctx.fill()
-        ctx.strokeStyle = '#ffffff'
-        ctx.lineWidth = 2
-        ctx.lineJoin = 'round'
-        ctx.stroke()
-        ctx.beginPath()
-        ctx.moveTo(sz / 2, 3)
-        ctx.lineTo(sz / 2 - 4, 11)
-        ctx.lineTo(sz / 2 + 4, 11)
-        ctx.closePath()
-        ctx.fillStyle = '#f8fafc'
-        ctx.fill()
-        map.addImage('summary-summit-icon', ctx.getImageData(0, 0, sz, sz))
-      }
-    }
-    if (!map.getLayer(SUMMARY_SUMMIT_LAYER_ID) && map.hasImage('summary-summit-icon')) {
+    if (!map.getLayer(SUMMARY_SUMMIT_LAYER_ID)) {
+      // Shared marker images; summits of the activity use the full slate look.
+      const emphasis: maplibregl.ExpressionSpecification = ['case', ['boolean', ['get', 'dimmed'], false], 0.25, 0.9]
       map.addLayer({
         id: SUMMARY_SUMMIT_LAYER_ID,
         type: 'symbol',
         source: SUMMARY_SUMMIT_SOURCE_ID,
         layout: {
-          'icon-image': 'summary-summit-icon',
+          'icon-image': TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
           // Stronger active/dimmed contrast than the quiet POI layer below — pulls
           // the eye to summits/passes when the user hovers the matching pill.
           'icon-size': ['case', ['boolean', ['get', 'active'], false], 1.2, 0.6],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
+          visibility: showSummitsRef.current ? 'visible' : 'none',
+          ...summitLabelLayout(summitLabelField, [
+            'case',
+            ['boolean', ['get', 'active'], false],
+            ['literal', [0, 1.5]],
+            ['literal', [0, 0.85]],
+          ]),
         },
         paint: {
-          'icon-opacity': ['case', ['boolean', ['get', 'dimmed'], false], 0.25, 0.9],
+          'icon-opacity': emphasis,
+          'text-opacity': emphasis,
+          ...summitLabelPaint,
+          'text-halo-width': 1,
         },
       })
     }
+    applySummitLabelStyle(map, SUMMARY_SUMMIT_LAYER_ID, summitLabelField, summitLabelPaint)
 
     if (!map.getSource(SUMMARY_POI_SOURCE_ID)) {
       map.addSource(SUMMARY_POI_SOURCE_ID, {
@@ -691,7 +706,7 @@ export default function TrackMap({
         geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
         properties: {
           ...p,
-          kind: highlightedPoiKind(p.category),
+          ...normaliseSummitProperties({ name: p.name, eleM: p.eleM, category: p.category }),
           label: poiLabels[p.category],
           active: highlightedPoiHoverKind === highlightedPoiKind(p.category),
           dimmed: highlightedPoiHoverKind != null && highlightedPoiHoverKind !== highlightedPoiKind(p.category),
@@ -772,6 +787,8 @@ export default function TrackMap({
     mapLoaded,
     poiLabels,
     styleVersion,
+    summitLabelField,
+    summitLabelPaint,
   ])
 
   // Surface/highway highlight overlay — yellow line over the matching parts
@@ -997,7 +1014,8 @@ export default function TrackMap({
     }
   }, [positionedPhotos, mapLoaded, showPhotos]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Summit layer visibility — toggleable via toolbar button.
+  // Summit layer visibility — toggleable via toolbar button. styleVersion:
+  // setStyle drops and re-adds the layer, which must keep the toggle state.
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapLoaded) return
@@ -1005,7 +1023,7 @@ export default function TrackMap({
     if (map.getLayer(SUMMARY_SUMMIT_LAYER_ID)) {
       map.setLayoutProperty(SUMMARY_SUMMIT_LAYER_ID, 'visibility', visibility)
     }
-  }, [showSummits, mapLoaded])
+  }, [showSummits, mapLoaded, styleVersion])
 
   // Chart brush/wheel zoom drives the map viewport and visible selection overlay directly.
   useEffect(() => {

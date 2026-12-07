@@ -281,6 +281,12 @@
       "description": "Controlla, assegna o scarta i file importati che richiedono intervento manuale."
     }
   },
+  "mapLayers": {
+    "labelsPeaks": {
+      "label": "La mappa base mostra i nomi delle vette",
+      "hint": "Seleziona questa opzione se questa mappa base mostra già i nomi delle vette. Skadia scrive allora i nomi delle vette solo dove servono."
+    }
+  },
   "mapLayersAdmin": {
     "title": "Layer mappa (admin)",
     "description": "Layer tile di sistema: ordine, visibilità, URL e capacità.",

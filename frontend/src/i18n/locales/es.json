@@ -281,6 +281,12 @@
       "description": "Revisa, asigna o descarta archivos importados que requieren intervención manual."
     }
   },
+  "mapLayers": {
+    "labelsPeaks": {
+      "label": "El mapa base muestra los nombres de las cumbres",
+      "hint": "Marca esta opción si este mapa base ya muestra los nombres de las cumbres. Skadia escribe entonces los nombres de las cumbres solo donde hacen falta."
+    }
+  },
   "mapLayersAdmin": {
     "title": "Layers de mapa (admin)",
     "description": "Layers de teselas del sistema: orden, visibilidad, URL y capacidades.",

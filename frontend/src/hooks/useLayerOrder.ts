@@ -11,7 +11,8 @@ export interface LayerEntry {
 const LS_KEY = 'skadia-layer-order'
 
 const SYSTEM_DEFAULTS: LayerEntry[] = [
-  { key: 'summits', zone: 'above', maplibreIds: ['summits-layer'] },
+  // Visited summits last so they stay above the unvisited markers.
+  { key: 'summits', zone: 'above', maplibreIds: ['summits-layer', 'summits-visited-layer'] },
   { key: 'waters', zone: 'above', maplibreIds: ['waters-layer'] },
   { key: 'forests', zone: 'above', maplibreIds: ['forests-layer'] },
   { key: 'visitedPois', zone: 'above', maplibreIds: ['visited-pois-layer'] },

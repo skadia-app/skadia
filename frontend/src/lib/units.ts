@@ -12,7 +12,7 @@ export interface LocaleFormatOptions {
 export type FixedDisplayUnit = 'W' | 'bpm' | '%' | 'TSS' | 'FTP' | 'PMC' | 'HRV'
 
 const METERS_PER_MILE = 1609.344
-const FEET_PER_METER = 3.280839895
+export const FEET_PER_METER = 3.280839895
 const POUNDS_PER_KG = 2.2046226218
 const MM_PER_INCH = 25.4
 

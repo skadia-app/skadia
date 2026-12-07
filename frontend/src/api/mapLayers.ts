@@ -20,6 +20,12 @@ export interface MapLayer {
   sort_order: number
   proxy_through_backend: boolean
   requires_capability?: string
+  /**
+   * True when this base map writes summit names itself; Skadia then labels its
+   * summit markers only where needed. Missing means false. Evaluated only for
+   * role 'base'.
+   */
+  labels_peaks?: boolean
   created_at: string
   updated_at: string
 }
@@ -56,6 +62,12 @@ export interface UserMapLayer {
   default_opacity: number
   enabled: boolean
   sort_order: number
+  /**
+   * True when this base map writes summit names itself; Skadia then labels its
+   * summit markers only where needed. Missing means false. Evaluated only for
+   * role 'base'.
+   */
+  labels_peaks?: boolean
   created_at: string
   updated_at: string
 }
