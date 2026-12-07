@@ -735,7 +735,7 @@
     "ownMapAria": "{{name}} (mapa propio)",
     "offlineFallback": {
       "title": "Mapa sin conexión activo",
-      "message": "Mapa externo inaccesible — usando el mapa sin conexión durante esta sesión."
+      "message": "Mapa externo inaccesible — usando el mapa sin conexión hasta que vuelva a estar disponible."
     },
     "markerPrompt": {
       "title": "Nombre del marker",
