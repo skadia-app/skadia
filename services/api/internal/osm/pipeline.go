@@ -957,6 +957,8 @@ func buildParallelIndexGroups(categories []string) [][]string {
 				"CREATE INDEX IF NOT EXISTS idx_osm_pois_shop ON osm_pois USING GIST(geom) WHERE category = 'shop'",
 				"CREATE INDEX IF NOT EXISTS idx_osm_pois_barrier ON osm_pois USING GIST(geom) WHERE category = 'barrier'",
 				"CREATE INDEX IF NOT EXISTS idx_osm_pois_category ON osm_pois(category)",
+				// (osm_type, osm_id) joins: summit tiles below zoom 10, summit collection.
+				"CREATE INDEX IF NOT EXISTS idx_osm_pois_osm_id ON osm_pois(osm_id)",
 				"CREATE INDEX IF NOT EXISTS idx_osm_pois_name_trgm ON osm_pois USING GIN(name gin_trgm_ops) WHERE name IS NOT NULL",
 			}
 			indexStmts = append(indexStmts, poisIndexes...)
