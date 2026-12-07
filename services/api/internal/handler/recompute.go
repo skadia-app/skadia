@@ -1186,11 +1186,6 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		// supersedes existing active efforts instead of deleting history.
 		affectedSegIDs, _ := h.DB.GetAffectedSegmentIDs(ctx, activityID)
 
-		// Detected laps are not versioned yet, so they still use replace semantics.
-		if err := h.DB.DeleteDetectedLaps(ctx, activityID); err != nil {
-			slog.Error("reprocess: delete detected laps failed", "id", activityID, "error", err)
-		}
-
 		// Re-run segment matching synchronously (includes lap detection).
 		var gearIDPtr *string
 		activityStartedAt := data.StartedAt
@@ -1204,16 +1199,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		matchSportType, matchSubType := segmentMatchSportTupleForReprocess(data, activity)
 		MatchActivitySegments(ctx, h.DB, activityID, userID, matchSportType, matchSubType, gearIDPtr, activityStartedAt)
 
-		// Lap detection.
-		if h.DB.IsLapDetectionEnabled(ctx, userID) {
-			gpsStream, gpsErr := h.DB.GetActivityGPSStream(ctx, activityID)
-			if gpsErr == nil && len(gpsStream) >= 20 {
-				if laps := DetectLaps(activityID, gpsStream); len(laps) > 0 {
-					if err := h.DB.InsertDetectedLaps(ctx, activityID, laps); err != nil {
-						slog.Error("reprocess: insert detected laps failed", "id", activityID, "error", err)
-					}
-				}
-			}
+		// Lap detection on the effective GPS stream (replace semantics).
+		if err := DetectAndStoreLaps(ctx, h.DB, activityID, userID); err != nil {
+			slog.Error("reprocess: detect laps failed", "id", activityID, "error", err)
 		}
 
 		// Segment rank updates: either defer into the collector (bulk recompute)
