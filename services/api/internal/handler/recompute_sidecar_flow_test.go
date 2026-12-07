@@ -1,0 +1,123 @@
+package handler
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// sidecarActivity stores a JSON source file and an activity row of the given
+// original format pointing at it.
+func (f sportFlowFixture) sidecarActivity(t *testing.T, format string, blob []byte, extraSQL string) string {
+	t.Helper()
+	ctx := context.Background()
+	fileID := uuid.NewString()
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO user_files
+			(id, user_id, file_type, storage_backend, storage_path,
+			 content_type, file_name, size_bytes, has_sidecar, is_renaming, status)
+		VALUES ($1, $2, 'activity', 'local', $3, 'application/json', 'synthetic.json', $4, false, false, 'active')`,
+		fileID, f.userID, "/synthetic/"+fileID, len(blob)); err != nil {
+		t.Fatalf("insert user file: %v", err)
+	}
+	f.fs.mu.Lock()
+	f.fs.blobs[fileID] = blob
+	f.fs.mu.Unlock()
+
+	activityID := uuid.NewString()
+	started := time.Date(2021, 6, 13, 7, 0, 0, 0, time.UTC)
+	if _, err := f.pool.Exec(ctx, `
+		INSERT INTO activities (id, user_id, sport_type, parsed_sport_type, started_at, ended_at, elapsed_time_s,
+		                        file_id, original_file_format, original_filename, is_manual_entry, tss, workout_feel)
+		VALUES ($1, $2, 'cycling', 'cycling', $3, $4, 3600, $5, $6, 'synthetic.json', false, 40, 2)`,
+		activityID, f.userID, started, started.Add(time.Hour), fileID, format); err != nil {
+		t.Fatalf("insert activity: %v", err)
+	}
+	if extraSQL != "" {
+		if _, err := f.pool.Exec(ctx, "UPDATE activities SET "+extraSQL+" WHERE id = $1", activityID); err != nil {
+			t.Fatalf("extra update: %v", err)
+		}
+	}
+	return activityID
+}
+
+type sidecarRow struct {
+	ended         *time.Time
+	elapsed       *int
+	moving        *int
+	manual        bool
+	tss           *float64
+	feel          *int
+	avgHR         *float64
+	elevationLoss *float64
+}
+
+func (f sportFlowFixture) sidecarRow(t *testing.T, id string) sidecarRow {
+	t.Helper()
+	var r sidecarRow
+	if err := f.pool.QueryRow(context.Background(), `SELECT ended_at, elapsed_time_s, moving_time_s, is_manual_entry,
+		tss, workout_feel, avg_heart_rate, elevation_loss_m FROM activities WHERE id = $1`, id).
+		Scan(&r.ended, &r.elapsed, &r.moving, &r.manual, &r.tss, &r.feel, &r.avgHR, &r.elevationLoss); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+const manualSidecarJSON = `{"schema_version":1,"file_format":"manual","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","distance_m":5000,"is_manual_entry":true,"source":"manual","created_at":"2021-06-13T07:00:00Z"}`
+
+const csvSidecarOldJSON = `{"schema_version":1,"file_format":"strava_csv","sport_type":"cycling","started_at":"2021-06-13T07:00:00Z","elapsed_time_s":3600,"distance_m":5000,"source":"Strava","source_fields":{"Bewegungszeit":"3500","Durchschnittliche Herzfrequenz":"140","Max. Herzfrequenz":"190"},"created_at":"2021-06-13T07:00:00Z"}`
+
+func TestReprocessManualSidecarKeepsStoredValues(t *testing.T) {
+	for _, scope := range [][]string{{"metrics", "sport_type"}, {"metrics"}} {
+		f := newSportFlowFixture(t)
+		id := f.sidecarActivity(t, "manual", []byte(manualSidecarJSON), "")
+		f.reprocess(t, id, scope...)
+		r := f.sidecarRow(t, id)
+		if r.ended == nil || r.elapsed == nil || *r.elapsed != 3600 {
+			t.Fatalf("scope %v: ended_at/elapsed lost: %+v", scope, r)
+		}
+		if !r.manual {
+			t.Fatalf("scope %v: is_manual_entry not restored", scope)
+		}
+		if r.tss == nil || *r.tss != 40 || r.feel == nil || *r.feel != 2 {
+			t.Fatalf("scope %v: tss/workout_feel lost: %+v", scope, r)
+		}
+	}
+}
+
+func TestReprocessOldCSVSidecarRecoversAndKeeps(t *testing.T) {
+	for _, scope := range [][]string{{"metrics", "sport_type"}, {"metrics"}} {
+		f := newSportFlowFixture(t)
+		id := f.sidecarActivity(t, "strava_csv", []byte(csvSidecarOldJSON), "elevation_loss_m = 40")
+		f.reprocess(t, id, scope...)
+		r := f.sidecarRow(t, id)
+		if r.moving == nil || *r.moving != 3500 || r.avgHR == nil || *r.avgHR != 140 {
+			t.Fatalf("scope %v: source fields not recovered: %+v", scope, r)
+		}
+		if r.elevationLoss == nil || *r.elevationLoss != 40 {
+			t.Fatalf("scope %v: stored elevation loss lost", scope)
+		}
+		if r.ended == nil || r.manual || r.tss == nil || *r.tss != 40 || r.feel == nil || *r.feel != 2 {
+			t.Fatalf("scope %v: columns outside the sidecar changed: %+v", scope, r)
+		}
+	}
+}
+
+func TestReprocessSidecarStreamScopesKeepChildRows(t *testing.T) {
+	f := newSportFlowFixture(t)
+	id := f.sidecarActivity(t, "strava_csv", []byte(csvSidecarOldJSON), "")
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO activity_sensors (activity_id, device_index, source_type) VALUES ($1, 0, 'heart_rate')`, id); err != nil {
+		t.Fatalf("seed sensor row: %v", err)
+	}
+	f.reprocess(t, id, "sensors", "details")
+	var n int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM activity_sensors WHERE activity_id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("sensor rows = %d, want 1 kept", n)
+	}
+}
