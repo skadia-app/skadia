@@ -176,7 +176,7 @@ func (h *Handler) exportActivityBytes(ctx context.Context, activity *model.Activ
 		return data, filename, nil
 
 	case "gpx", "tcx", "fit":
-		streams, err := h.DB.GetActivityStreams(ctx, activity.ID)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(ctx, activity.ID)
 		if err != nil {
 			return nil, "", fmt.Errorf("load streams: %w", err)
 		}
