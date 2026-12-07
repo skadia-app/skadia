@@ -268,11 +268,16 @@ func TestMigration_GearItemJSONBAndAssignments_Up(t *testing.T) {
 				if !tableHasRLS000355(t, ctx, pool, tbl) {
 					t.Errorf("table %q does not have RLS enabled", tbl)
 				}
-				if n := countPolicies000355(t, ctx, pool, tbl, "SELECT"); n != 1 {
-					t.Errorf("table %q: expected 1 SELECT policy, got %d", tbl, n)
+				wantPolicies := 1
+				if tbl == "activity_gear_assignments" {
+					// SQL-agent role migration adds a dedicated SELECT policy for skadia_sql_agent.
+					wantPolicies = 2
 				}
-				if n := countAllPolicies000355(t, ctx, pool, tbl); n != 1 {
-					t.Errorf("table %q: expected exactly 1 policy total, got %d", tbl, n)
+				if n := countPolicies000355(t, ctx, pool, tbl, "SELECT"); n != wantPolicies {
+					t.Errorf("table %q: expected %d SELECT policies, got %d", tbl, wantPolicies, n)
+				}
+				if n := countAllPolicies000355(t, ctx, pool, tbl); n != wantPolicies {
+					t.Errorf("table %q: expected exactly %d policies total, got %d", tbl, wantPolicies, n)
 				}
 			})
 		}

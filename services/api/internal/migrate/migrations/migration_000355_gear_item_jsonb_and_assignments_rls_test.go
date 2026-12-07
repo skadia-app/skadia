@@ -135,16 +135,26 @@ func TestRLSOnlySelectPoliciesForGearTables(t *testing.T) {
 				t.Fatalf("rows err: %v", err)
 			}
 
-			if len(policies) != 1 {
-				t.Errorf("%s: expected 1 policy, got %d", tbl, len(policies))
+			wantPolicies := 1
+			if tbl == "activity_gear_assignments" {
+				// SQL-agent role migration adds a dedicated SELECT policy for skadia_sql_agent.
+				wantPolicies = 2
+			}
+			if len(policies) != wantPolicies {
+				t.Errorf("%s: expected %d policies, got %d", tbl, wantPolicies, len(policies))
 				return
 			}
-			p := policies[0]
-			if p.cmd != "SELECT" {
-				t.Errorf("%s: policy cmd = %q, want SELECT", tbl, p.cmd)
+			hasReadonly := false
+			for _, p := range policies {
+				if p.cmd != "SELECT" {
+					t.Errorf("%s: policy cmd = %q, want SELECT", tbl, p.cmd)
+				}
+				if strings.Contains(p.roles, "skadia_readonly") {
+					hasReadonly = true
+				}
 			}
-			if !strings.Contains(p.roles, "skadia_readonly") {
-				t.Errorf("%s: policy roles = %q, want to contain skadia_readonly", tbl, p.roles)
+			if !hasReadonly {
+				t.Errorf("%s: no policy found for skadia_readonly: %+v", tbl, policies)
 			}
 		})
 	}

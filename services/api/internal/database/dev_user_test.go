@@ -390,6 +390,7 @@ func TestReconcileDevAuthUser_RespectsForceRLSUnderNonSuperuserRole(t *testing.T
 		for _, grant := range []string{
 			`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
 			`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ` + schema + ` TO ` + role,
+			`GRANT EXECUTE ON FUNCTION pg_catalog.set_config(text, text, boolean) TO ` + role,
 		} {
 			if _, err := mainPool.Exec(ctx, grant); err != nil {
 				t.Fatalf("grant role privileges: %v", err)

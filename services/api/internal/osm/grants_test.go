@@ -85,7 +85,7 @@ func TestOSMTableGrantStmtsRestoreTileServerGrant(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM skadia_readonly, "+dbrole.Tiles); err != nil {
+	if _, err := tx.Exec(ctx, "REVOKE SELECT ON osm_pois FROM skadia_readonly, "+dbrole.Tiles+", "+dbrole.SQLAgent); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	for _, stmt := range osmTableGrantStmts("osm_pois") {
@@ -93,7 +93,7 @@ func TestOSMTableGrantStmtsRestoreTileServerGrant(t *testing.T) {
 			t.Fatalf("exec %q: %v", stmt, err)
 		}
 	}
-	for _, role := range []string{"skadia_readonly", dbrole.Tiles} {
+	for _, role := range []string{"skadia_readonly", dbrole.Tiles, dbrole.SQLAgent} {
 		var ok bool
 		if err := tx.QueryRow(ctx, `SELECT has_table_privilege($1::name, 'osm_pois', 'SELECT')`, role).Scan(&ok); err != nil {
 			t.Fatalf("check %s: %v", role, err)
