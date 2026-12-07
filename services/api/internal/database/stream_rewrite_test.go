@@ -190,6 +190,19 @@ func TestReplaceStreams_FailureKeepsStoredStream(t *testing.T) {
 	assertStreamsEqual(t, "after failed replace", read, stored)
 }
 
+// correctStreamsFromDEM runs the stream part of the DEM correction under the
+// activity's stream lock. The two-point streams of these tests are too short
+// for the value check, so the elevation decision (covered by the
+// correct-elevation endpoint test in package handler) is not set here.
+func correctStreamsFromDEM(ctx context.Context, db *DB, activityID string) (corrected int, source string, err error) {
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		var err error
+		corrected, source, err = db.correctStreamsFromDEMTx(ctx, tx, activityID)
+		return err
+	})
+	return corrected, source, err
+}
+
 // TestCorrectActivityElevationFromDEM_PreservesStreamColumns runs the DEM
 // correction against a synthetic raster tile and verifies that only altitude
 // changes. Requires TEST_DATABASE_URL to be set.
@@ -228,9 +241,9 @@ func TestCorrectActivityElevationFromDEM_PreservesStreamColumns(t *testing.T) {
 		t.Fatalf("InsertStreams: %v", err)
 	}
 
-	corrected, gotSource, err := db.CorrectActivityElevationFromDEM(ctx, activityID)
+	corrected, gotSource, err := correctStreamsFromDEM(ctx, db, activityID)
 	if err != nil {
-		t.Fatalf("CorrectActivityElevationFromDEM: %v", err)
+		t.Fatalf("correctStreamsFromDEM: %v", err)
 	}
 	if corrected != len(original) || gotSource != source {
 		t.Fatalf("corrected = %d (source %q), want %d (source %q)", corrected, gotSource, len(original), source)
@@ -514,9 +527,9 @@ func TestDEMRewriteStreams_PreservesTimestampConflict(t *testing.T) {
 		t.Fatalf("InsertStreams: %v", err)
 	}
 
-	corrected, _, err := db.CorrectActivityElevationFromDEM(ctx, activityID)
+	corrected, _, err := correctStreamsFromDEM(ctx, db, activityID)
 	if err != nil {
-		t.Fatalf("CorrectActivityElevationFromDEM: %v", err)
+		t.Fatalf("correctStreamsFromDEM: %v", err)
 	}
 	if corrected != 2 {
 		t.Fatalf("corrected = %d, want 2", corrected)

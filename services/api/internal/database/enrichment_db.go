@@ -45,27 +45,21 @@ func liftAdvisoryLockKey(activityID string) int64 {
 // set is skipped with a warning log so that a future caller passing user-
 // controlled input cannot inject arbitrary SQL identifiers.
 var validEnrichmentCols = map[string]bool{
-	// Scalar metrics (from importer/enrich.go buildEnrichFields / buildReplaceFields)
+	// Scalar metrics (from importer/enrich.go buildEnrichFields / buildReplaceFields).
+	// The governed totals (distance_m, elevation_gain_m, elevation_loss_m,
+	// moving_time_s, avg_speed_ms, max_speed_ms) and their source mirrors
+	// (distance_source, elevation_source) are deliberately absent: they are
+	// written only by the totals write path (ApplyActivityTotalsTx);
+	// TestValidEnrichmentColsExcludeGovernedTotals keeps them out.
 	"avg_heart_rate":    true,
 	"max_heart_rate":    true,
 	"avg_power_w":       true,
 	"max_power_w":       true,
 	"avg_cadence":       true,
 	"avg_temperature_c": true,
-	"elevation_gain_m":  true,
-	"elevation_loss_m":  true,
 	"max_elevation_m":   true,
 	"min_elevation_m":   true,
-	"moving_time_s":     true,
 	"tss":               true,
-	"distance_m":        true,
-	// Speed metrics (from editor.go recalcActivityMetricsFromStreams)
-	"avg_speed_ms": true,
-	"max_speed_ms": true,
-	// Distance / source flags (from corrections.go)
-	"distance_source": true,
-	// Elevation source (from elevation.go, stage1.go)
-	"elevation_source": true,
 	// Stage-1 enrichment fields (from enrichment/stage1.go)
 	"time_of_day":          true,
 	"sunrise_at":           true,

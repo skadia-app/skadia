@@ -455,11 +455,11 @@ func TestReprocessValueTotals_DEMReapplied(t *testing.T) {
 	if !ok || rvtStr(applied.Source) != "dem" || rvtStr(applied.Origin) != "user" || rvtStr(applied.Reason) == "dem_unavailable" {
 		t.Fatalf("dem applied: decision %s/%s reason %s", rvtStr(applied.Source), rvtStr(applied.Origin), rvtStr(applied.Reason))
 	}
-	// The elevation_source mirror is not asserted: Stage 1 of the
-	// reprocess still writes it from its own DEM setting.
+	// The mirror is written by the write path only; Stage 1 of the
+	// reprocess leaves it alone.
 	c := e.cols(id)
-	if applied.Applied == nil || !rvtNear(c.GainM, *applied.Applied, 1e-6) {
-		t.Fatalf("dem applied: gain %s (applied %s)", rvtF(c.GainM), rvtF(applied.Applied))
+	if applied.Applied == nil || !rvtNear(c.GainM, *applied.Applied, 1e-6) || rvtStr(c.ElevationSource) != "dem" {
+		t.Fatalf("dem applied: gain %s (applied %s) mirror %s, want dem", rvtF(c.GainM), rvtF(applied.Applied), rvtStr(c.ElevationSource))
 	}
 	if rvtNear(c.GainM, 300, 1) {
 		t.Fatalf("dem gain %s equals the file gain", rvtF(c.GainM))
@@ -471,8 +471,8 @@ func TestReprocessValueTotals_DEMReapplied(t *testing.T) {
 	if !rvtNear(r.FileValue, 300, 1e-6) || !rvtNear(r.FileLoss, 300, 1e-6) || rvtStr(r.Reason) == "dem_unavailable" {
 		t.Fatalf("after metrics: file %s/%s reason %s", rvtF(r.FileValue), rvtF(r.FileLoss), rvtStr(r.Reason))
 	}
-	if c := e.cols(id); !rvtNear(c.GainM, *applied.Applied, 1e-6) {
-		t.Fatalf("after metrics: gain %s, want DEM %s", rvtF(c.GainM), rvtF(applied.Applied))
+	if c := e.cols(id); !rvtNear(c.GainM, *applied.Applied, 1e-6) || rvtStr(c.ElevationSource) != "dem" {
+		t.Fatalf("after metrics: gain %s mirror %s, want DEM %s dem", rvtF(c.GainM), rvtStr(c.ElevationSource), rvtF(applied.Applied))
 	}
 
 	// Without coverage the rewrite stores the recorded altitude and the
@@ -487,8 +487,8 @@ func TestReprocessValueTotals_DEMReapplied(t *testing.T) {
 		t.Fatalf("fallback: decision %s/%s reason %s review %s", rvtStr(fb.Source), rvtStr(fb.Origin), rvtStr(fb.Reason), rvtStr(fb.Review))
 	}
 	c = e.cols(id)
-	if !rvtNear(c.GainM, 300, 1e-6) || !rvtNear(c.LossM, 300, 1e-6) {
-		t.Fatalf("fallback: gain %s loss %s, want file 300/300", rvtF(c.GainM), rvtF(c.LossM))
+	if !rvtNear(c.GainM, 300, 1e-6) || !rvtNear(c.LossM, 300, 1e-6) || rvtStr(c.ElevationSource) != "device" {
+		t.Fatalf("fallback: gain %s loss %s mirror %s, want file 300/300 device", rvtF(c.GainM), rvtF(c.LossM), rvtStr(c.ElevationSource))
 	}
 
 	// A metrics-only reprocess does not rewrite the stream: the recorded
@@ -508,8 +508,8 @@ func TestReprocessValueTotals_DEMReapplied(t *testing.T) {
 	if rvtStr(back.Source) != "dem" || rvtStr(back.Reason) == "dem_unavailable" {
 		t.Fatalf("coverage back: decision %s reason %s", rvtStr(back.Source), rvtStr(back.Reason))
 	}
-	if c := e.cols(id); !rvtNear(c.GainM, *applied.Applied, 1e-6) {
-		t.Fatalf("coverage back: gain %s, want DEM %s", rvtF(c.GainM), rvtF(applied.Applied))
+	if c := e.cols(id); !rvtNear(c.GainM, *applied.Applied, 1e-6) || rvtStr(c.ElevationSource) != "dem" {
+		t.Fatalf("coverage back: gain %s mirror %s, want DEM %s dem", rvtF(c.GainM), rvtStr(c.ElevationSource), rvtF(applied.Applied))
 	}
 }
 

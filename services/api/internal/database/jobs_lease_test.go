@@ -41,7 +41,7 @@ func (e *vtEnv) valueCheckJob(p ValueCheckJobParams) string {
 
 func (e *vtEnv) claim(worker string, ttl time.Duration) *LeaseJob {
 	e.t.Helper()
-	j, err := e.db.ClaimLeaseJob(e.ctx, worker, []string{JobTypeValueCheck}, ttl)
+	j, err := e.db.claimLeaseJob(e.ctx, worker, []string{JobTypeValueCheck}, ttl, e.user)
 	if err != nil {
 		e.t.Fatalf("ClaimLeaseJob(%s): %v", worker, err)
 	}
@@ -145,7 +145,7 @@ func TestLeaseJob_ClaimAdvanceComplete(t *testing.T) {
 		}
 	}
 
-	if j, err := e.db.ClaimLeaseJob(e.ctx, "w-a", []string{"other_type"}, time.Minute); err != nil || j != nil {
+	if j, err := e.db.claimLeaseJob(e.ctx, "w-a", []string{"other_type"}, time.Minute, e.user); err != nil || j != nil {
 		t.Fatalf("claim other type: %v %v", j, err)
 	}
 	a := e.claim("w-a", time.Minute)
@@ -216,7 +216,7 @@ func TestLeaseJob_TwoWorkersNeverShareAJob(t *testing.T) {
 		for i := range 2 {
 			wg.Go(func() {
 				<-start
-				got[i], errs[i] = e.db.ClaimLeaseJob(e.ctx, []string{"w-a", "w-b"}[i], []string{JobTypeValueCheck}, time.Minute)
+				got[i], errs[i] = e.db.claimLeaseJob(e.ctx, []string{"w-a", "w-b"}[i], []string{JobTypeValueCheck}, time.Minute, e.user)
 			})
 		}
 		close(start)
@@ -239,7 +239,7 @@ func TestLeaseJob_TwoWorkersNeverShareAJob(t *testing.T) {
 		wg.Go(func() {
 			// Each worker keeps trying until the job is finished.
 			for range 50 {
-				j, err := e.db.ClaimLeaseJob(e.ctx, w, []string{JobTypeValueCheck}, time.Minute)
+				j, err := e.db.claimLeaseJob(e.ctx, w, []string{JobTypeValueCheck}, time.Minute, e.user)
 				if err != nil {
 					t.Errorf("%s claim: %v", w, err)
 					return

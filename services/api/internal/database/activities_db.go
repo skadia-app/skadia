@@ -2332,22 +2332,6 @@ func (db *DB) ListActivityIDsForUser(ctx context.Context, userID string) ([]stri
 	return ids, nil
 }
 
-// UpdateMovingTime sets moving_time_s for a single activity, scoped by user_id
-// to prevent cross-user mutations.
-func (db *DB) UpdateMovingTime(ctx context.Context, activityID, userID string, movingTimeS int) error {
-	result, err := db.Pool.Exec(ctx,
-		`UPDATE activities SET moving_time_s = $1 WHERE id = $2 AND user_id = $3`,
-		movingTimeS, activityID, userID,
-	)
-	if err != nil {
-		return fmt.Errorf("update moving time: %w", err)
-	}
-	if result.RowsAffected() == 0 {
-		return fmt.Errorf("activity not found or access denied")
-	}
-	return nil
-}
-
 // UpdateRunningForm persists computed running form metrics for an activity.
 func (db *DB) UpdateRunningForm(ctx context.Context, activityID string, dutyFactor, verticalRatio, gctAsymmetry, fatigueDuty, fatigueVR *float64, tier *int) error {
 	_, err := db.Pool.Exec(ctx, `

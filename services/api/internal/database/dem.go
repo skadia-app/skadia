@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/model"
+	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // ElevationPoint represents a single point in an elevation profile.
@@ -113,29 +114,63 @@ func (db *DB) GetElevationProfile(ctx context.Context, geojson string, numPoints
 const demCorrectionThresholdM = 50.0
 
 // CorrectActivityElevationFromDEM queries PostGIS DEM elevations for all GPS-bearing
-// stream points of an activity and writes the corrected altitudes back. Reading,
-// correcting and writing run in one transaction under the activity's stream lock
-// (RewriteStreams), so concurrent locked stream writers are neither overwritten
-// nor duplicated. Only altitude values change; every other stream column and
-// developer_fields are written back as read.
+// stream points of an activity, writes the corrected altitudes back and makes
+// the elevation from the corrected altitude the effective elevation: the
+// user's elevation decision becomes dem (ApplyActivityTotalsTx), which also
+// writes the elevation_source mirror. Reading, correcting, writing and the
+// decision run in one transaction under the activity's stream lock
+// (concurrent locked stream writers are neither overwritten nor duplicated);
+// when the decision is refused (ErrValueSourceUnavailable: the check offers
+// no elevation from the corrected altitude) nothing is stored. Only altitude
+// values change in the stream; every other stream column and
+// developer_fields are written back as read. Nothing is written when no point
+// was corrected.
 //
 // Returns the number of stream points whose altitude was corrected and the DEM source
 // identifier of the last successfully queried raster tile.
 func (db *DB) CorrectActivityElevationFromDEM(ctx context.Context, activityID string) (corrected int, source string, err error) {
-	source = "none"
-	err = db.RewriteStreams(ctx, activityID, func(tx pgx.Tx, streams []model.StreamPoint) (bool, error) {
-		corrected, source = 0, "none"
-		n, src, err := applyDEMCorrection(ctx, tx, streams)
-		if err != nil {
-			return false, err
-		}
+	var ch TotalsChange
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		ch = TotalsChange{}
+		n, src, err := db.correctStreamsFromDEMTx(ctx, tx, activityID)
 		corrected, source = n, src
-		return n > 0, nil
+		if err != nil || n == 0 {
+			return err
+		}
+		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{
+			UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
+			DEMStream:    DEMStreamApplied,
+		})
+		return err
 	})
 	if err != nil {
 		return 0, "none", fmt.Errorf("DEM elevation correction: %w", err)
 	}
+	if err := db.AfterTotalsChange(ctx, ch); err != nil {
+		return corrected, source, fmt.Errorf("DEM elevation correction: %w", err)
+	}
 	return corrected, source, nil
+}
+
+// correctStreamsFromDEMTx reads the activity's stream points in tx, applies
+// the DEM correction and writes them back when a point changed. The caller
+// holds the activity's stream lock in tx.
+func (db *DB) correctStreamsFromDEMTx(ctx context.Context, tx pgx.Tx, activityID string) (int, string, error) {
+	streams, err := db.GetStreamPointsTx(ctx, tx, activityID)
+	if err != nil {
+		return 0, "none", err
+	}
+	if len(streams) == 0 {
+		return 0, "none", nil
+	}
+	n, src, err := applyDEMCorrection(ctx, tx, streams)
+	if err != nil || n == 0 {
+		return 0, "none", err
+	}
+	if err := db.ReplaceStreamsTx(ctx, tx, activityID, streams); err != nil {
+		return 0, "none", err
+	}
+	return n, src, nil
 }
 
 // applyDEMCorrection replaces the altitude of GPS-bearing stream points with
