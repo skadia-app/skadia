@@ -270,11 +270,30 @@ func (h *Handler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	resp := activityDetailResponse{Activity: activity}
 	if vc, vcErr := h.DB.GetActivityValueCheck(r.Context(), id); vcErr == nil {
 		resp.ValueCheck = vc
+		if slices.Contains(vc.DerivedFields, "grade_pct") {
+			h.overlayEffectiveGradeStats(r.Context(), activity)
+		}
 	} else {
 		slog.Warn("get activity: value check failed", "id", id, "error", vcErr)
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, resp)
+}
+
+// overlayEffectiveGradeStats replaces the session grade statistics of the
+// read copy with those of the effective grade; the stored columns stay.
+func (h *Handler) overlayEffectiveGradeStats(ctx context.Context, activity *model.Activity) {
+	srcs, err := database.LoadEffectiveStreamSources(ctx, h.DB.Pool, []string{activity.ID})
+	if err != nil {
+		slog.Warn("get activity: load stream sources for grade statistics failed", "id", activity.ID, "error", err)
+		return
+	}
+	stats, err := h.DB.EffectiveSessionGradeStats(ctx, srcs[activity.ID])
+	if err != nil {
+		slog.Warn("get activity: effective grade statistics failed", "id", activity.ID, "error", err)
+		return
+	}
+	stats.ApplyTo(activity)
 }
 
 // GetChildActivities returns all child activities for a multisport parent.
