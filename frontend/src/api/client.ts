@@ -397,7 +397,7 @@ export function triggerNativeDownload(url: string, filename?: string): void {
 export async function apiDownload(
   path: string,
   options?: { method?: string; body?: unknown },
-): Promise<{ blob: Blob; filename?: string }> {
+): Promise<{ blob: Blob; filename?: string; headers: Headers }> {
   const token = getToken()
   const url = resolveDownloadUrl(path)
   const method = options?.method ?? 'GET'
@@ -421,5 +421,5 @@ export async function apiDownload(
   if (!res.ok) throw new ApiError(res.status, await res.text())
   const blob = await res.blob()
   const filename = parseContentDisposition(res.headers.get('Content-Disposition'))
-  return { blob, filename }
+  return { blob, filename, headers: res.headers }
 }
