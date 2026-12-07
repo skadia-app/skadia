@@ -1,8 +1,12 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { fetchSummitCollection } from '@/api/summits'
+import { fetchSummitCollection, type SummitVisit } from '@/api/summits'
 import type { ElevClass } from '@/components/summit/summitConstants'
 import { useCurrentUserId } from '@/providers/UserProvider'
+
+// Shared empty list while loading, so the returned arrays keep their identity
+// across renders and memos/effects of consumers do not rerun.
+const NO_SUMMITS: SummitVisit[] = []
 
 interface UseSummitCollectionOptions {
   countryFilter: string
@@ -35,7 +39,7 @@ export function useSummitCollection({ countryFilter, elevClass, yearFilter }: Us
     staleTime: 2 * 60 * 1000,
   })
 
-  const displaySummits = (isFiltered ? filteredData : allSummits) ?? []
+  const displaySummits = (isFiltered ? filteredData : allSummits) ?? NO_SUMMITS
   const isLoading = isLoadingAll || (isFiltered && isLoadingFiltered)
 
   const availableCountries = useMemo(
@@ -52,5 +56,12 @@ export function useSummitCollection({ countryFilter, elevClass, yearFilter }: Us
     return [...years].sort().reverse()
   }, [allSummits])
 
-  return { allSummits: allSummits ?? [], displaySummits, isLoading, isFiltered, availableCountries, availableYears }
+  return {
+    allSummits: allSummits ?? NO_SUMMITS,
+    displaySummits,
+    isLoading,
+    isFiltered,
+    availableCountries,
+    availableYears,
+  }
 }

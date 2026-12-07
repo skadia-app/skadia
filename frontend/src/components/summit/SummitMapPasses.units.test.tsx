@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { i18n } from '@/i18n/i18n'
 import type { SummitVisit } from '@/api/summits'
-import { createSummitMarker } from './markerUtils'
+import { summitFeatureCollection } from './summitClusterLayers'
 import SummitMapFullscreen from './SummitMapFullscreen'
 
 const mocks = vi.hoisted(() => ({ entries: [] as SummitVisit[] }))
@@ -47,11 +47,8 @@ describe('summit map passes and saddles', () => {
   })
 
   it('draws passes and saddles with the pass marker', () => {
-    const summit = createSummitMarker(false, vi.fn()).marker.getElement()
-    const saddle = createSummitMarker(false, vi.fn(), 'saddle').marker.getElement()
-    expect(summit.dataset.kind).toBe('summit')
-    expect(saddle.dataset.kind).toBe('saddle')
-    expect(saddle.innerHTML).not.toBe(summit.innerHTML)
+    const kinds = summitFeatureCollection(mocks.entries).features.map(f => f.properties.kind)
+    expect(kinds).toEqual(['summit', 'pass', 'pass'])
   })
 
   it('counts summits and passes separately in the fullscreen map', () => {

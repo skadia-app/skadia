@@ -2,19 +2,21 @@ import { createPropertyExpression, latest, type StylePropertySpecification } fro
 import { describe, expect, it, vi } from 'vitest'
 import {
   normaliseSummitProperties,
+  PASS_IMAGE_SELECTED,
   PASS_IMAGE_UNVISITED,
   PASS_IMAGE_VISITED,
   rasteriseSummitMarkerImage,
   registerSummitMarkerImages,
+  SUMMIT_IMAGE_SELECTED,
   SUMMIT_IMAGE_UNVISITED,
   SUMMIT_IMAGE_VISITED,
   SUMMIT_MARKER_FILL,
   SUMMIT_MARKER_IMAGE_IDS,
   SUMMIT_MARKER_PIXEL_RATIO,
+  SUMMIT_MARKER_SELECTED_FILL,
   SUMMIT_MARKER_UNVISITED_FILL,
   SUMMIT_MARKER_UNVISITED_OPACITY,
   summitMarkerParts,
-  summitMarkerSvg,
   SUMMIT_ICON_IMAGE_EXPRESSION,
   TRACK_SUMMIT_ICON_IMAGE_EXPRESSION,
   type SummitMarkerRasteriser,
@@ -62,23 +64,21 @@ describe('summit marker shapes', () => {
     expect(pass[1].fill).toBeUndefined()
     expect(pass[1].stroke).toBe('#ffffff')
   })
-
-  it('renders standalone SVG markup with the shared paths', () => {
-    const svg = summitMarkerSvg('summit', { fill: '#f97316', size: 28 })
-    expect(svg).toContain('width="28"')
-    expect(svg).toContain('fill="#f97316"')
-    for (const part of summitMarkerParts('summit', '#f97316')) expect(svg).toContain(`d="${part.d}"`)
-    expect(svg).not.toContain('opacity=')
-    expect(summitMarkerSvg('pass', { fill: '#000', size: 24, opacity: 0.5 })).toContain('opacity="0.5"')
-  })
 })
 
 describe('summit marker images', () => {
-  it('rasterises the four images with variant E colours', () => {
+  it('rasterises the overlay, track and selected images with their colours', () => {
     const { rasterise, calls } = fakeRasteriser()
     for (const id of SUMMIT_MARKER_IMAGE_IDS) expect(rasteriseSummitMarkerImage(id, rasterise)).not.toBeNull()
     expect(SUMMIT_MARKER_IMAGE_IDS).toEqual(
-      expect.arrayContaining([SUMMIT_IMAGE_UNVISITED, SUMMIT_IMAGE_VISITED, PASS_IMAGE_UNVISITED, PASS_IMAGE_VISITED]),
+      expect.arrayContaining([
+        SUMMIT_IMAGE_UNVISITED,
+        SUMMIT_IMAGE_VISITED,
+        PASS_IMAGE_UNVISITED,
+        PASS_IMAGE_VISITED,
+        SUMMIT_IMAGE_SELECTED,
+        PASS_IMAGE_SELECTED,
+      ]),
     )
     const byId = Object.fromEntries(SUMMIT_MARKER_IMAGE_IDS.map((id, i) => [id, calls[i]]))
     expect(byId[SUMMIT_IMAGE_UNVISITED].fills[0]).toBe(SUMMIT_MARKER_UNVISITED_FILL)
@@ -87,6 +87,9 @@ describe('summit marker images', () => {
     expect(byId[SUMMIT_IMAGE_VISITED].opacity).toBe(1)
     expect(byId[PASS_IMAGE_UNVISITED].fills[0]).toBe(SUMMIT_MARKER_UNVISITED_FILL)
     expect(byId[PASS_IMAGE_VISITED].fills[0]).toBe(SUMMIT_MARKER_FILL)
+    expect(byId[SUMMIT_IMAGE_SELECTED].fills[0]).toBe(SUMMIT_MARKER_SELECTED_FILL)
+    expect(byId[SUMMIT_IMAGE_SELECTED].opacity).toBe(1)
+    expect(byId[PASS_IMAGE_SELECTED].fills[0]).toBe(SUMMIT_MARKER_SELECTED_FILL)
     expect(calls.every(c => c.pixels === 24 * SUMMIT_MARKER_PIXEL_RATIO)).toBe(true)
     expect(rasteriseSummitMarkerImage('unknown-image', rasterise)).toBeNull()
   })
