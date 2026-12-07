@@ -177,10 +177,9 @@ func (h *Handler) collectMLSnapshot(ctx context.Context) (systemstatus.MLSnapsho
 	return snap, nil
 }
 
-func (h *Handler) collectBRouterComponent(ctx context.Context, caps capabilities.Capabilities) systemstatus.ComponentStatus {
+func (h *Handler) collectBRouterComponent(_ context.Context, caps capabilities.Capabilities) systemstatus.ComponentStatus {
 	snap := systemstatus.BRouterSnapshot{CheckedAt: time.Now().UTC()}
 	if h != nil && h.Config != nil {
-		caps := capabilities.Detect(ctx, nil, h.detectInputForGate())
 		if state, ok := caps.Features[capabilities.KeyBRouter]; ok {
 			snap.Reachable = state.Available
 		}
