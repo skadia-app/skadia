@@ -92,6 +92,13 @@ func rvtFIT(t *testing.T, sessionDistM float64) []byte {
 // under-counts its distance channel).
 func rvtFITScaled(t *testing.T, sessionDistM, recordScale float64) []byte {
 	t.Helper()
+	return rvtFITDetails(t, sessionDistM, recordScale, false)
+}
+
+// rvtFITDetails is rvtFITScaled; with details it adds three tiling laps and
+// two workout splits whose distances are the device's (record-scaled) ones.
+func rvtFITDetails(t *testing.T, sessionDistM, recordScale float64, details bool) []byte {
+	t.Helper()
 	pts, _ := rvtTrack()
 	fileID := mesgdef.NewFileId(nil)
 	fileID.Type = typedef.FileActivity
@@ -108,6 +115,37 @@ func rvtFITScaled(t *testing.T, sessionDistM, recordScale float64) []byte {
 		rec.SetEnhancedSpeedScaled(p.speed)
 		rec.GpsAccuracy = 4
 		msgs = append(msgs, rec.ToMesg(nil))
+	}
+	if details {
+		const lapS = rvtDurationS / 3
+		for i := range 3 {
+			a, b := pts[i*lapS], pts[(i+1)*lapS]
+			l := mesgdef.NewLap(nil)
+			l.SetMessageIndex(typedef.MessageIndex(i))
+			l.StartTime = a.t
+			l.Timestamp = b.t
+			l.SetTotalElapsedTimeScaled(lapS)
+			l.SetTotalTimerTimeScaled(lapS)
+			l.SetTotalDistanceScaled((b.dist - a.dist) * recordScale)
+			l.SetEnhancedAvgSpeedScaled((b.dist - a.dist) * recordScale / lapS)
+			l.SetTotalAscent(100)
+			l.SetTotalDescent(100)
+			msgs = append(msgs, l.ToMesg(nil))
+		}
+		for i, st := range []typedef.SplitType{typedef.SplitTypeIntervalActive, typedef.SplitTypeIntervalRest} {
+			a, b := pts[i*rvtDurationS/2], pts[(i+1)*rvtDurationS/2]
+			sp := mesgdef.NewSplit(nil)
+			sp.SetMessageIndex(typedef.MessageIndex(i))
+			sp.SetSplitType(st)
+			sp.StartTime = a.t
+			sp.EndTime = b.t
+			sp.Timestamp = b.t
+			sp.SetTotalElapsedTimeScaled(rvtDurationS / 2)
+			sp.SetTotalTimerTimeScaled(rvtDurationS / 2)
+			sp.SetTotalDistanceScaled((b.dist - a.dist) * recordScale)
+			sp.SetAvgSpeedScaled((b.dist - a.dist) * recordScale / (rvtDurationS / 2))
+			msgs = append(msgs, sp.ToMesg(nil))
+		}
 	}
 	s := mesgdef.NewSession(nil)
 	s.StartTime = rvtStart
