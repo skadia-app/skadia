@@ -2,6 +2,7 @@ package geosearch
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -195,16 +196,18 @@ func TestLocalSearchFindsPlaceWithQueryAsWord(t *testing.T) {
 	tx := localSearchTestTx(t)
 	ctx := context.Background()
 	const limit = 5
+	// One street of the name in each of several towns, a degree apart.
 	for i := range limit + 3 {
 		if _, err := tx.Exec(ctx, `INSERT INTO osm_ways (osm_id, name, highway, geom)
-			VALUES ($1, 'Vqxoer Str', 'residential', ST_SetSRID(ST_MakeLine(ST_MakePoint(13, 46), ST_MakePoint(13.001, 46)), 4326))`,
-			-930000-i); err != nil {
+			VALUES ($1, 'Vqxoer Str', 'residential', ST_SetSRID(ST_MakeLine(ST_MakePoint($2, 46), ST_MakePoint($2 + 0.001, 46)), 4326))`,
+			-930000-i, 5.0+float64(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, stmt := range []string{
+		// A village: ranks with the prefix matches by similarity.
 		`INSERT INTO osm_pois (osm_id, name, category, type, subtype, geom, osm_type)
-			VALUES (-940001, 'Bad Vqxo', 'settlement', 'place', 'town', ST_SetSRID(ST_MakePoint(13.5, 46.5), 4326), 'N')`,
+			VALUES (-940001, 'Bad Vqxo', 'settlement', 'place', 'village', ST_SetSRID(ST_MakePoint(13.5, 46.5), 4326), 'N')`,
 		// Similar but not a whole word: stays behind the prefix matches.
 		`INSERT INTO osm_pois (osm_id, name, category, type, subtype, geom, osm_type)
 			VALUES (-940002, 'Vqxa', 'settlement', 'place', 'hamlet', ST_SetSRID(ST_MakePoint(13.6, 46.6), 4326), 'N')`,
@@ -319,5 +322,204 @@ func TestLocalSearchNearOrdersEqualStreetsByDistance(t *testing.T) {
 	}
 	if *got[0].DistanceM >= *got[1].DistanceM {
 		t.Fatalf("distances = %v, %v, want the nearer exact match first", *got[0].DistanceM, *got[1].DistanceM)
+	}
+}
+
+// insertWays adds street segments as straight lines along latitude 47 from
+// lng to lng+length (degrees).
+func insertWays(t *testing.T, tx pgx.Tx, rows ...testWay) {
+	t.Helper()
+	for _, r := range rows {
+		if _, err := tx.Exec(context.Background(), `INSERT INTO osm_ways (osm_id, name, highway, geom)
+			VALUES ($1, $2, $3, ST_SetSRID(ST_MakeLine(ST_MakePoint($4, 47), ST_MakePoint($4 + $5, 47)), 4326))`,
+			r.id, r.name, r.highway, r.lng, r.length); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The segments of one street come back as one result; a street of the same
+// name in another town stays a separate result.
+func TestLocalSearchCollapsesStreetSegments(t *testing.T) {
+	tx := localSearchTestTx(t)
+	ctx := context.Background()
+	type way = testWay
+	// At latitude 47 a degree of longitude is about 76 km: the first three
+	// segments are a chain with gaps of about 80 and 300 m (the first and the
+	// last are 1.4 km apart), the fourth is 38 km away.
+	insertWays(t, tx,
+		way{-950009, "Wzxroad", "residential", 10.000, 0.001},
+		way{-950008, "Wzxroad", "secondary", 10.002, 0.014},
+		way{-950007, "Wzxroad", "track", 10.020, 0.001},
+		way{-950001, "Wzxroad", "service", 10.500, 0.001},
+	)
+
+	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzxroad", Type: "all", Limit: 5})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if keys := resultKeys(got); strings.Join(keys, ",") != "Wzxroad/street/secondary,Wzxroad/street/service" {
+		t.Fatalf("results = %q, want the merged street (road type of its longest segment), then the other town", keys)
+	}
+	// The merged street lies at the middle of its longest segment.
+	if lng := got[0].Lng; lng < 10.008 || lng > 10.010 {
+		t.Fatalf("merged street at lng %v, want the middle of the longest segment (10.009)", lng)
+	}
+
+	// With a reference point the nearer street comes first, and a merged
+	// street is as far away as its nearest segment.
+	got, err = NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{
+		Query: "Wzxroad", Type: "street", Limit: 5, Near: &Point{Lat: 47, Lng: 10.0205},
+	})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if len(got) != 2 || got[0].Subtype != "secondary" || got[1].Subtype != "service" {
+		t.Fatalf("near results = %q, want the merged street, then the other town", resultKeys(got))
+	}
+	if d := got[0].DistanceM; d == nil || *d > 1 {
+		t.Fatalf("merged street distance = %v, want 0 (the reference point is on its last segment)", d)
+	}
+}
+
+// Cities and towns that start with the query or contain it as a whole word
+// rank before smaller places and streets that start with the query, even
+// with a lower similarity; an exact match still comes first.
+func TestLocalSearchRanksMajorPlacesBeforePrefixMatches(t *testing.T) {
+	tx := localSearchTestTx(t)
+	ctx := context.Background()
+	place := func(id int64, name, subtype string) string {
+		return `INSERT INTO osm_pois (osm_id, name, category, type, subtype, geom, osm_type)
+			VALUES (` + strconv.FormatInt(id, 10) + `, '` + name + `', 'settlement', 'place', '` + subtype + `', ST_SetSRID(ST_MakePoint(14, 47), 4326), 'N')`
+	}
+	for _, stmt := range []string{
+		place(-960001, "Wzyq", "hamlet"),        // exact
+		place(-960002, "Bad Wzyq", "city"),      // whole word
+		place(-960003, "Wzyqa", "village"),      // prefix
+		place(-960004, "Upper Wzyq", "village"), // whole word, but a village
+		place(-960005, "Wzyqberg", "town"),      // prefix
+	} {
+		if _, err := tx.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertWays(t, tx, testWay{-960101, "Wzyqb", "residential", 14, 0.001})
+
+	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzyq", Type: "all", Limit: 10})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if len(got) != 6 {
+		t.Fatalf("results = %q, want 6", resultKeys(got))
+	}
+	if got[0].Name != "Wzyq" || got[0].match != matchExact {
+		t.Fatalf("results = %q, want the exact hamlet first", resultKeys(got))
+	}
+	major := map[string]bool{got[1].Name: true, got[2].Name: true}
+	if !major["Bad Wzyq"] || !major["Wzyqberg"] || got[1].match != matchMajorPlace || got[2].match != matchMajorPlace {
+		t.Fatalf("results = %q, want the city and the town after the exact match", resultKeys(got))
+	}
+	sim := map[string]float64{}
+	for _, r := range got {
+		sim[r.Name] = r.Similarity
+		if i := slices.IndexFunc(got, func(o Result) bool { return o.Name == r.Name }); i >= 3 && r.match != matchPrefix {
+			t.Fatalf("%s match = %d, want prefix", r.Name, r.match)
+		}
+	}
+	// The ranking is not just similarity: the prefix village and the street
+	// are more similar to the query than the city.
+	if sim["Wzyqa"] <= sim["Bad Wzyq"] || sim["Wzyqb"] <= sim["Bad Wzyq"] {
+		t.Fatalf("similarities = %v, want the village and the street above the city", sim)
+	}
+	// The whole-word village ranks with the prefix matches by similarity.
+	if got[5].Name != "Upper Wzyq" {
+		t.Fatalf("results = %q, want Upper Wzyq last (lowest similarity among the prefix matches)", resultKeys(got))
+	}
+}
+
+type testWay = struct {
+	id      int64
+	name    string
+	highway string
+	lng     float64
+	length  float64
+}
+
+// A street mapped as more segments than a name reads comes back as one
+// result, and neither its exact name nor a name that filled its segment
+// budget searches similar street names.
+func TestLocalSearchLongStreetSkipsSimilarStreets(t *testing.T) {
+	tx := localSearchTestTx(t)
+	ctx := context.Background()
+	const segments = 30 // more than streetSegmentsPerName(5)
+	var ways []testWay
+	for i := range segments {
+		// Contiguous segments of about 40 m, 1.1 km in all.
+		ways = append(ways, testWay{int64(-970000 - i), "Wzqstreet", "residential", 11 + float64(i)*0.0005, 0.0005})
+	}
+	insertWays(t, tx, ways...)
+	if segments <= streetSegmentsPerName(5) {
+		t.Fatalf("test needs more than %d segments", streetSegmentsPerName(5))
+	}
+
+	for _, query := range []string{"Wzqstreet", "Wzqstree"} {
+		db := &countingQueryer{inner: tx}
+		got, err := NewLocalDBSearcher(db).SearchLocal(ctx, SearchOptions{Query: query, Type: "all", Limit: 5})
+		if err != nil {
+			t.Fatalf("%s: SearchLocal: %v", query, err)
+		}
+		if keys := resultKeys(got); strings.Join(keys, ",") != "Wzqstreet/street/residential" {
+			t.Fatalf("%s: results = %q, want the street once", query, keys)
+		}
+		if n := db.similarQueriesOn("osm_ways"); n != 0 {
+			t.Fatalf("%s: ran %d street similarity queries, want none", query, n)
+		}
+	}
+}
+
+// A chain of same-named segments stops merging where it would span more than
+// maxStreetExtentM.
+func TestLocalSearchBoundsMergedStreetExtent(t *testing.T) {
+	tx := localSearchTestTx(t)
+	var ways []testWay
+	for i := range 11 {
+		// Contiguous segments of about 760 m, 8.4 km in all.
+		ways = append(ways, testWay{int64(-975000 - i), "Wzpchain", "secondary", 12 + float64(i)*0.01, 0.01})
+	}
+	insertWays(t, tx, ways...)
+	got, err := NewLocalDBSearcher(tx).SearchLocal(context.Background(), SearchOptions{Query: "Wzpchain", Type: "street", Limit: 5})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("results = %q, want the 8.4 km chain as two streets", resultKeys(got))
+	}
+}
+
+// A city or town that starts with the query is found even when more
+// villages than the limit start with it and are more similar.
+func TestLocalSearchFindsPrefixTownBehindSimilarVillages(t *testing.T) {
+	tx := localSearchTestTx(t)
+	ctx := context.Background()
+	for i, name := range []string{"Wzra", "Wzrb", "Wzrc", "Wzrd", "Wzre", "Wzrlongtownname"} {
+		subtype := "village"
+		if name == "Wzrlongtownname" {
+			subtype = "town"
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO osm_pois (osm_id, name, category, type, subtype, geom, osm_type)
+			VALUES ($1, $2, 'settlement', 'place', $3, ST_SetSRID(ST_MakePoint(15, 47), 4326), 'N')`,
+			int64(-980000-i), name, subtype); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NewLocalDBSearcher(tx).SearchLocal(ctx, SearchOptions{Query: "Wzr", Type: "place", Limit: 3})
+	if err != nil {
+		t.Fatalf("SearchLocal: %v", err)
+	}
+	if len(got) != 3 || got[0].Name != "Wzrlongtownname" || got[0].match != matchMajorPlace {
+		t.Fatalf("results = %q, want the town first", resultKeys(got))
+	}
+	if got[0].Similarity >= got[1].Similarity {
+		t.Fatalf("similarities %v, %v: want the town less similar than the villages", got[0].Similarity, got[1].Similarity)
 	}
 }
