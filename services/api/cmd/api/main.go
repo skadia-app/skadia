@@ -1185,17 +1185,8 @@ func main() {
 	importSvc.SegmentMatcher = func(activityID, userID, sportType, subType string, gearID *string, activityDate time.Time) {
 		bgCtx := context.Background()
 		handler.MatchActivitySegments(bgCtx, db, activityID, userID, sportType, subType, gearID, activityDate)
-		if db.IsLapDetectionEnabled(bgCtx, userID) {
-			gpsStream, err := db.GetActivityGPSStream(bgCtx, activityID)
-			if err == nil && len(gpsStream) >= 20 {
-				if laps := handler.DetectLaps(activityID, gpsStream); len(laps) > 0 {
-					if err := db.InsertDetectedLaps(bgCtx, activityID, laps); err != nil {
-						slog.Error("import: insert detected laps failed", "id", activityID, "error", err)
-					} else {
-						slog.Info("import: detected laps", "id", activityID, "count", len(laps))
-					}
-				}
-			}
+		if err := handler.DetectAndStoreLaps(bgCtx, db, activityID, userID); err != nil {
+			slog.Error("import: detect laps failed", "id", activityID, "error", err)
 		}
 	}
 	// Wire PostImportHook: triggers fusion queue recompute after successful imports.

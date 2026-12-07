@@ -58,7 +58,6 @@ var activityStreamsReadRe = regexp.MustCompile(`(?i)\b(from|join)\s+activity_str
 // read of activity_streams outside internal/migrate. Keys are
 // "<path relative to services/api>:<function>".
 var streamConsumers = map[string]streamConsumer{
-	"cmd/api/main.go:main":                                                               {consumerRaw, "lap detection after import reads geometry only (own haversine); detected laps are tracked separately"},
 	"cmd/lift_detect_db_scan/main.go:loadStreamPoints":                                   {consumerRaw, "lift detection dev tool; lift detection must not depend on decisions"},
 	"internal/agent/tools/activity_context.go:buildWeatherActivityPointSQL":              {consumerNA, "time, lat, lng, altitude only"},
 	"internal/agent/tools/activity_context.go:buildWeatherAtPointTimeSQL":                {consumerNA, "time, lat, lng, altitude only"},
@@ -134,7 +133,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/fusion_merge.go:postCommitFusionCleanup":                           {consumerEffective, "best efforts after fusion"},
 	"internal/handler/fusion_merge.go:recomputeFusionAggregates":                         {consumerRaw, "fusion aggregates are file values of the fused recording"},
 	"internal/handler/recompute.go:recomputeBestEffortsAndRunningForm":                   {consumerEffective, "best efforts are derived results; running form reads no governed column"},
-	"internal/handler/recompute.go:reprocessActivity":                                    {consumerRaw, "speed smoothing rewrites the stored speed; lap detection and surfaces read geometry only"},
+	"internal/handler/recompute.go:reprocessActivity":                                    {consumerRaw, "speed smoothing rewrites the stored speed; surfaces read geometry only"},
 	"internal/handler/route_from_activity.go:RouteDraftFromActivity":                     {consumerRaw, "route geometry from the recording"},
 	"internal/handler/route_from_activity.go:RouteFromActivity":                          {consumerRaw, "route geometry from the recording"},
 	"internal/handler/route_from_activity.go:RouteFromActivityWaypoints":                 {consumerRaw, "route geometry from the recording"},
