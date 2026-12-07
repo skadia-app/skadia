@@ -7193,7 +7193,7 @@
   },
   "llmSettings": {
     "title": "IA et modèles",
-    "description": "Configurer des backends LLM directement compatibles OpenAI. LiteLLM reste optionnel comme artefact gateway interne.",
+    "description": "Configure des backends LLM directs compatibles OpenAI et l'API native Anthropic Messages par rôle.",
     "sharedToggle": {
       "title": "Un backend pour tous les rôles",
       "description": "Mode par défaut : chat, documents, Markdown et vision utilisent la même connexion. Activez les rôles séparés uniquement pour séparer volontairement les modèles.",
@@ -7223,7 +7223,7 @@
     },
     "evalStatus": {
       "passed": "validé",
-      "waived": "waived",
+      "waived": "approuvé manuellement",
       "failed": "évaluation échouée",
       "untested": "non vérifié",
       "unknown": "non vérifié"
@@ -7239,7 +7239,8 @@
         "connectionFailedWithDetail": "Connexion échouée : {{detail}}",
         "invalidUrl": "URL invalide.",
         "invalidUrlWithDetail": "URL invalide : {{detail}}",
-        "unknownBackendType": "Type de backend inconnu."
+        "unknownBackendType": "Type de backend inconnu.",
+        "redirectNotFollowed": "La redirection ({{detail}}) n'est pas suivie pour des raisons de sécurité."
       },
       "warnings": {
         "localhostRewrittenForContainer": "localhost a été automatiquement traduit en host.containers.internal pour le test (réseau du conteneur)."
@@ -7265,7 +7266,9 @@
       "modelRequired": "Les rôles actifs ont besoin d’un modèle.",
       "sharedOpenAiKeyRequired": "En mode OpenAI partagé, saisissez à nouveau la clé API pour tous les rôles actifs.",
       "openAiKeyRequired": "Le mode OpenAI nécessite une clé API.",
-      "keyResetRequired": "Enregistrez d’abord pour supprimer la clé API."
+      "keyResetRequired": "Définis une nouvelle clé API ou supprime l’existante lors d’un changement de fournisseur.",
+      "cloudKeyRequired": "Ce fournisseur cloud nécessite une clé API.",
+      "sharedCloudKeyRequired": "En mode cloud partagé, saisis à nouveau la clé API afin que tous les rôles actifs la reçoivent."
     },
     "eval": {
       "saveBeforeEval": "Enregistrez avant l’évaluation.",
@@ -7276,7 +7279,8 @@
       "passed": "validé",
       "failedSummary": "Évaluation échouée pour {{summary}}",
       "failed": "Évaluation échouée : {{error}}",
-      "passedMarker": "validé"
+      "passedMarker": "validé",
+      "failedCasesList": "Échecs : {{cases}}"
     },
     "waiver": {
       "reasonPlaceholder": "Pourquoi cet écart est-il acceptable ?",
@@ -7295,14 +7299,16 @@
       "contextWindow": "Fenêtre de contexte",
       "contextWindowPlaceholder": "p. ex. 32768",
       "contextWindowHint": "Vide = défaut du modèle. Valeur en tokens.",
-      "apiKey": "Clé API"
+      "apiKey": "Clé API",
+      "provider": "Fournisseur"
     },
     "apiKey": {
       "set": "définie",
       "willDelete": "La clé sera supprimée",
       "sharedPlaceholder": "Saisir une nouvelle clé API partagée",
       "placeholder": "Saisir une nouvelle clé API",
-      "keep": "Conserver la clé existante"
+      "keep": "Conserver la clé existante",
+      "optional": "optionnel"
     },
     "actions": {
       "loadModels": "Charger les modèles",
@@ -7316,7 +7322,28 @@
     "backends": {
       "ollama": "Ollama (Container)",
       "llamaServer": "llama-server / compatible OpenAI",
-      "openai": "OpenAI API"
+      "openai": "OpenAI API",
+      "anthropic": "Anthropic (Claude)"
+    },
+    "models": {
+      "empty": "Aucun modèle renvoyé par le point de terminaison.",
+      "manualInput": "Saisir manuellement",
+      "chooseFromList": "Choisir dans la liste"
+    },
+    "privacy": {
+      "freeTierHint": "Note de confidentialité (offre gratuite) : selon la région et les conditions du fournisseur, les offres gratuites cloud peuvent utiliser tes prompts pour améliorer le service. Vérifie les conditions sans entraînement ou utilise un modèle local pour tes données de santé, GPS ou factures."
+    },
+    "presets": {
+      "ollama": "Ollama (local / conteneur)",
+      "llamaServer": "llama-server (llama.cpp)",
+      "googleAiStudio": "Google AI Studio (Gemini)",
+      "anthropic": "Anthropic (Claude)",
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "groq": "Groq",
+      "mistral": "Mistral AI",
+      "deepseek": "DeepSeek",
+      "customOpenai": "Custom compatible OpenAI"
     }
   },
   "chatPage": {

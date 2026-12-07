@@ -7193,7 +7193,7 @@
   },
   "llmSettings": {
     "title": "AI & models",
-    "description": "Configure direct OpenAI-compatible LLM backends. LiteLLM remains optional as an internal gateway artifact.",
+    "description": "Configure direct OpenAI-compatible LLM backends and the native Anthropic Messages API per role.",
     "sharedToggle": {
       "title": "One backend for all roles",
       "description": "Default mode: chat, documents, Markdown, and vision use the same connection. Enable separate roles only when models should be split intentionally.",
@@ -7239,7 +7239,8 @@
         "connectionFailedWithDetail": "Connection failed: {{detail}}",
         "invalidUrl": "Invalid URL.",
         "invalidUrlWithDetail": "Invalid URL: {{detail}}",
-        "unknownBackendType": "Unknown backend type."
+        "unknownBackendType": "Unknown backend type.",
+        "redirectNotFollowed": "Redirect ({{detail}}) is not followed for security reasons."
       },
       "warnings": {
         "localhostRewrittenForContainer": "localhost was automatically translated to host.containers.internal for the test (container network)."
@@ -7265,7 +7266,9 @@
       "modelRequired": "Active roles need a model.",
       "sharedOpenAiKeyRequired": "For shared OpenAI mode, enter the API key again so all active roles receive it.",
       "openAiKeyRequired": "OpenAI mode needs an API key.",
-      "keyResetRequired": "Save first to remove the API key."
+      "keyResetRequired": "Set a new API key or delete the existing one when changing provider.",
+      "cloudKeyRequired": "This cloud provider requires an API key.",
+      "sharedCloudKeyRequired": "For shared cloud mode, enter the API key again so all active roles receive it."
     },
     "eval": {
       "saveBeforeEval": "Save before evaluation.",
@@ -7276,7 +7279,8 @@
       "passed": "passed",
       "failedSummary": "Evaluation failed for {{summary}}",
       "failed": "Evaluation failed: {{error}}",
-      "passedMarker": "passed"
+      "passedMarker": "passed",
+      "failedCasesList": "Failed: {{cases}}"
     },
     "waiver": {
       "reasonPlaceholder": "Why is this deviation acceptable?",
@@ -7295,14 +7299,16 @@
       "contextWindow": "Context window",
       "contextWindowPlaceholder": "e.g. 32768",
       "contextWindowHint": "Empty = model default. Value in tokens.",
-      "apiKey": "API key"
+      "apiKey": "API key",
+      "provider": "Provider"
     },
     "apiKey": {
       "set": "set",
       "willDelete": "Key will be deleted",
       "sharedPlaceholder": "Enter new shared API key",
       "placeholder": "Enter new API key",
-      "keep": "Keep existing key"
+      "keep": "Keep existing key",
+      "optional": "optional"
     },
     "actions": {
       "loadModels": "Load models",
@@ -7316,7 +7322,28 @@
     "backends": {
       "ollama": "Ollama (Container)",
       "llamaServer": "llama-server / OpenAI-compatible",
-      "openai": "OpenAI API"
+      "openai": "OpenAI API",
+      "anthropic": "Anthropic (Claude)"
+    },
+    "models": {
+      "empty": "No models returned by endpoint.",
+      "manualInput": "Enter manually",
+      "chooseFromList": "Choose from list"
+    },
+    "privacy": {
+      "freeTierHint": "Free-tier privacy note: Free cloud tiers may use prompts for service improvement depending on region and provider terms. Verify zero-training terms or use a local model for sensitive health, GPS, or invoice data."
+    },
+    "presets": {
+      "ollama": "Ollama (local / container)",
+      "llamaServer": "llama-server (llama.cpp)",
+      "googleAiStudio": "Google AI Studio (Gemini)",
+      "anthropic": "Anthropic (Claude)",
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "groq": "Groq",
+      "mistral": "Mistral AI",
+      "deepseek": "DeepSeek",
+      "customOpenai": "Custom OpenAI-compatible"
     }
   },
   "chatPage": {

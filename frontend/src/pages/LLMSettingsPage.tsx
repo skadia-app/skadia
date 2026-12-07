@@ -6,10 +6,12 @@ import type { TFunction } from 'i18next'
 import {
   fetchLLMConfig,
   saveLLMRole,
-  fetchOllamaModels,
+  fetchLLMModels,
   testLLMConnection,
   runLLMEval,
   waiveLLMEval,
+  type LLMBackendType,
+  type LLMModelInfo,
   type LLMSystemConfig,
   type LLMTestResult,
   type LLMAPIKeyState,
@@ -22,17 +24,152 @@ const ROLE_ORDER = ['tool_agent', 'document_extract', 'markdown_extract', 'visio
 const MANAGED_ROLE_KEYS = new Set(ROLE_ORDER)
 const EVAL_STATUS_KEYS = new Set(['passed', 'waived', 'failed', 'untested', 'unknown'])
 
-const BACKEND_OPTIONS = [
-  { value: 'disabled', labelKey: 'common.disabled' },
-  { value: 'ollama', labelKey: 'llmSettings.backends.ollama' },
-  { value: 'llama_server', labelKey: 'llmSettings.backends.llamaServer' },
-  { value: 'openai', labelKey: 'llmSettings.backends.openai' },
+type ProviderPresetId =
+  | 'ollama'
+  | 'llama_server'
+  | 'google_ai_studio'
+  | 'anthropic'
+  | 'openai'
+  | 'openrouter'
+  | 'groq'
+  | 'mistral'
+  | 'deepseek'
+  | 'custom_openai'
+
+interface ProviderPreset {
+  id: ProviderPresetId
+  labelKey: string
+  backendType: Exclude<LLMBackendType, 'disabled'>
+  defaultUrl: string
+  modelPlaceholder: string
+  requiresApiKey: boolean
+  freeTierPrivacyHint?: boolean
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: 'ollama',
+    labelKey: 'llmSettings.presets.ollama',
+    backendType: 'ollama',
+    defaultUrl: 'http://ollama:11434/v1',
+    modelPlaceholder: 'qwen3:8b',
+    requiresApiKey: false,
+  },
+  {
+    id: 'llama_server',
+    labelKey: 'llmSettings.presets.llamaServer',
+    backendType: 'llama_server',
+    defaultUrl: 'http://host.containers.internal:8000/v1',
+    modelPlaceholder: 'model.gguf',
+    requiresApiKey: false,
+  },
+  {
+    id: 'google_ai_studio',
+    labelKey: 'llmSettings.presets.googleAiStudio',
+    backendType: 'openai',
+    defaultUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    modelPlaceholder: 'gemini-...',
+    requiresApiKey: true,
+    freeTierPrivacyHint: true,
+  },
+  {
+    id: 'anthropic',
+    labelKey: 'llmSettings.presets.anthropic',
+    backendType: 'anthropic',
+    defaultUrl: 'https://api.anthropic.com/v1',
+    modelPlaceholder: 'claude-...',
+    requiresApiKey: true,
+  },
+  {
+    id: 'openai',
+    labelKey: 'llmSettings.presets.openai',
+    backendType: 'openai',
+    defaultUrl: 'https://api.openai.com/v1',
+    modelPlaceholder: 'gpt-...',
+    requiresApiKey: true,
+  },
+  {
+    id: 'openrouter',
+    labelKey: 'llmSettings.presets.openrouter',
+    backendType: 'openai',
+    defaultUrl: 'https://openrouter.ai/api/v1',
+    modelPlaceholder: 'provider/model',
+    requiresApiKey: true,
+    freeTierPrivacyHint: true,
+  },
+  {
+    id: 'groq',
+    labelKey: 'llmSettings.presets.groq',
+    backendType: 'openai',
+    defaultUrl: 'https://api.groq.com/openai/v1',
+    modelPlaceholder: 'model-id',
+    requiresApiKey: true,
+    freeTierPrivacyHint: true,
+  },
+  {
+    id: 'mistral',
+    labelKey: 'llmSettings.presets.mistral',
+    backendType: 'openai',
+    defaultUrl: 'https://api.mistral.ai/v1',
+    modelPlaceholder: 'mistral-...',
+    requiresApiKey: true,
+  },
+  {
+    id: 'deepseek',
+    labelKey: 'llmSettings.presets.deepseek',
+    backendType: 'openai',
+    defaultUrl: 'https://api.deepseek.com/v1',
+    modelPlaceholder: 'deepseek-...',
+    requiresApiKey: true,
+  },
+  {
+    id: 'custom_openai',
+    labelKey: 'llmSettings.presets.customOpenai',
+    backendType: 'openai',
+    defaultUrl: '',
+    modelPlaceholder: 'model-id',
+    requiresApiKey: false,
+  },
 ]
 
-const DEFAULT_URLS: Record<string, string> = {
-  ollama: 'http://ollama:11434/v1',
-  llama_server: 'http://host.containers.internal:8000/v1',
-  openai: 'https://api.openai.com/v1',
+const PRESETS_BY_ID = new Map(PROVIDER_PRESETS.map(preset => [preset.id, preset]))
+const KNOWN_DEFAULT_URLS = new Set(PROVIDER_PRESETS.map(preset => preset.defaultUrl).filter(url => url.length > 0))
+
+function detectPreset(backendType?: string, apiBase?: string): ProviderPresetId {
+  switch (backendType) {
+    case 'ollama':
+      return 'ollama'
+    case 'llama_server':
+      return 'llama_server'
+    case 'anthropic':
+      return 'anthropic'
+    case 'openai': {
+      const host = extractHostnameLower(apiBase)
+      if (host === 'generativelanguage.googleapis.com') return 'google_ai_studio'
+      if (host === 'api.openai.com') return 'openai'
+      if (host === 'openrouter.ai') return 'openrouter'
+      if (host === 'api.groq.com') return 'groq'
+      if (host === 'api.mistral.ai') return 'mistral'
+      if (host === 'api.deepseek.com') return 'deepseek'
+      return 'custom_openai'
+    }
+    default:
+      return 'llama_server'
+  }
+}
+
+function extractHostnameLower(apiBase?: string | null): string {
+  const trimmed = (apiBase || '').trim()
+  if (!trimmed) return ''
+  try {
+    return new URL(trimmed).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+function getPreset(id: ProviderPresetId): ProviderPreset {
+  return PRESETS_BY_ID.get(id) ?? PROVIDER_PRESETS[1]
 }
 
 const CONTEXT_WINDOW_MIN = 1024
@@ -72,6 +209,12 @@ function evalStatusLabel(status: LLMSystemConfig['eval_status'] | string | undef
   return t(`llmSettings.evalStatus.${key}`)
 }
 
+function failedCasesFromReport(report?: Record<string, unknown>): string[] {
+  const raw = report?.failed_cases
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+}
+
 function isSuccessfulEvalMessage(message: string, t: TFunction): boolean {
   return (
     message === t('llmSettings.eval.allActivePassed') ||
@@ -93,6 +236,19 @@ function sameConnection(a?: LLMSystemConfig, b?: LLMSystemConfig): boolean {
     (a.context_window ?? null) === (b.context_window ?? null) &&
     a.has_api_key === b.has_api_key
   )
+}
+
+function findMatchingStoredKeyRole(
+  roles: LLMSystemConfig[],
+  backend: string,
+  apiBase: string,
+  fallbackRole: string,
+): string {
+  const trimmedBase = apiBase.trim()
+  const match = roles.find(
+    role => role.has_api_key && role.backend_type === backend && (role.api_base || '').trim() === trimmedBase,
+  )
+  return match?.role ?? fallbackRole
 }
 
 function mutationErrorMessage(err: unknown, t: TFunction): string {
@@ -119,6 +275,8 @@ function llmTestMessage(result: LLMTestResult, t: TFunction): string {
       return t('llmSettings.connectionTest.messages.apiReachable', { detail })
     case 'api_responded_with_status':
       return t('llmSettings.connectionTest.messages.apiRespondedWithStatus', { detail })
+    case 'redirect_not_followed':
+      return t('llmSettings.connectionTest.messages.redirectNotFollowed', { detail })
     case 'connection_failed':
       return detail
         ? t('llmSettings.connectionTest.messages.connectionFailedWithDetail', { detail })
@@ -298,7 +456,10 @@ function LLMSharedConfigCard({
   onSave: () => void
 }) {
   const { t } = useTranslation()
-  const [backend, setBackend] = useState(primaryConfig.backend_type || 'disabled')
+  const [presetId, setPresetId] = useState<ProviderPresetId>(() =>
+    detectPreset(primaryConfig.backend_type, primaryConfig.api_base),
+  )
+  const [backend, setBackend] = useState<LLMBackendType>(primaryConfig.backend_type || 'disabled')
   const [apiBase, setApiBase] = useState(primaryConfig.api_base || '')
   const [modelName, setModelName] = useState(primaryConfig.model_name || '')
   const [contextWindow, setContextWindow] = useState(contextWindowToInput(primaryConfig.context_window))
@@ -311,13 +472,16 @@ function LLMSharedConfigCard({
   const [saveWarning, setSaveWarning] = useState<string | null>(null)
   const [waiverReasons, setWaiverReasons] = useState<Record<string, string>>({})
   const [waivingRole, setWaivingRole] = useState<string | null>(null)
-  const [ollamaModels, setOllamaModels] = useState<string[]>([])
+  const [discoveredModels, setDiscoveredModels] = useState<LLMModelInfo[]>([])
+  const [useModelDropdown, setUseModelDropdown] = useState(false)
+  const [modelLoadError, setModelLoadError] = useState<string | null>(null)
   const [isLoadingModels, setIsLoadingModels] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
   const [isEvaluating, setIsEvaluating] = useState(false)
   const contextWindowInputID = useId()
 
   useEffect(() => {
+    setPresetId(detectPreset(primaryConfig.backend_type, primaryConfig.api_base))
     setBackend(primaryConfig.backend_type || 'disabled')
     setApiBase(primaryConfig.api_base || '')
     setModelName(primaryConfig.model_name || '')
@@ -331,14 +495,23 @@ function LLMSharedConfigCard({
     setSaveWarning(null)
     setWaiverReasons({})
     setWaivingRole(null)
+    setDiscoveredModels([])
+    setUseModelDropdown(false)
+    setModelLoadError(null)
   }, [primaryConfig, roles])
 
+  const preset = getPreset(presetId)
   const roleConfigsByName = new Map(roles.map(role => [role.role, role]))
   const needsURL = backend !== 'disabled'
-  const needsAPIKey = backend === 'openai'
-  const isOllama = backend === 'ollama'
-  const canShowKeyControls = needsAPIKey || roles.some(role => role.has_api_key)
+  const needsAPIKey = preset.requiresApiKey
   const activeRoleNames = roleNames.filter(roleName => enabledByRole[roleName])
+  const anyStoredKey = roles.some(role => role.has_api_key)
+  const matchingStoredKeyRole = findMatchingStoredKeyRole(roles, backend, apiBase, '')
+  const hasMatchingStoredKey = matchingStoredKeyRole !== ''
+  const sharedProviderBaseChanged = activeRoleNames.some(roleName => {
+    const cfg = roleConfigsByName.get(roleName)
+    return !!cfg?.has_api_key && (backend !== cfg.backend_type || (apiBase || '') !== (cfg.api_base || ''))
+  })
   const isDirty =
     backend !== (primaryConfig.backend_type || 'disabled') ||
     (apiBase || '') !== (primaryConfig.api_base || '') ||
@@ -354,9 +527,12 @@ function LLMSharedConfigCard({
     if (!modelName.trim()) return t('llmSettings.validation.modelRequired')
     const contextWindowError = validateContextWindowInput(contextWindow, t)
     if (contextWindowError) return contextWindowError
+    if (sharedProviderBaseChanged && apiKeyState === 'unchanged') {
+      return t('llmSettings.validation.keyResetRequired')
+    }
     if (needsAPIKey && apiKeyState !== 'set') {
       const roleWithoutKey = activeRoleNames.find(roleName => !roleConfigsByName.get(roleName)?.has_api_key)
-      if (roleWithoutKey) return t('llmSettings.validation.sharedOpenAiKeyRequired')
+      if (roleWithoutKey) return t('llmSettings.validation.sharedCloudKeyRequired')
     }
     return null
   }
@@ -391,21 +567,45 @@ function LLMSharedConfigCard({
     },
   })
 
-  const handleBackendChange = (newBackend: string) => {
-    setBackend(newBackend as Parameters<typeof setBackend>[0])
-    if (DEFAULT_URLS[newBackend] && !apiBase) setApiBase(DEFAULT_URLS[newBackend])
-    setOllamaModels([])
+  const handlePresetChange = (nextPresetId: ProviderPresetId) => {
+    const nextPreset = getPreset(nextPresetId)
+    setPresetId(nextPresetId)
+    setBackend(nextPreset.backendType)
+    const trimmedCurrent = apiBase.trim()
+    if (!trimmedCurrent || KNOWN_DEFAULT_URLS.has(trimmedCurrent)) {
+      setApiBase(nextPreset.defaultUrl)
+    }
+    setDiscoveredModels([])
+    setUseModelDropdown(false)
+    setModelLoadError(null)
     setTestResult(null)
     setEvalResult(null)
     setLocalSaveError(null)
     setSaveWarning(null)
   }
 
-  const loadOllamaModels = async () => {
+  const loadModels = async () => {
+    const trimmedBase = apiBase.trim()
+    if (!trimmedBase || backend === 'disabled') return
     setIsLoadingModels(true)
+    setModelLoadError(null)
     try {
-      const models = await fetchOllamaModels(apiBase || DEFAULT_URLS.ollama)
-      setOllamaModels(models.map(m => m.name))
+      const roleForKey =
+        apiKeyState === 'clear' ? undefined : findMatchingStoredKeyRole(roles, backend, trimmedBase, primaryConfig.role)
+      const models = await fetchLLMModels({
+        role: roleForKey,
+        backend_type: backend,
+        api_base: trimmedBase,
+        api_key: apiKey || undefined,
+      })
+      setDiscoveredModels(models)
+      if (models.length > 0) {
+        setUseModelDropdown(true)
+      } else {
+        setModelLoadError(t('llmSettings.models.empty'))
+      }
+    } catch (err) {
+      setModelLoadError(mutationErrorMessage(err, t))
     } finally {
       setIsLoadingModels(false)
     }
@@ -417,12 +617,20 @@ function LLMSharedConfigCard({
       setTestResult({ success: false, message: contextWindowError })
       return
     }
+    const trimmedBase = apiBase.trim()
+    if (!trimmedBase) {
+      setTestResult({ success: false, message: t('llmSettings.validation.apiBaseRequired') })
+      return
+    }
     setIsTesting(true)
     setTestResult(null)
     try {
+      const roleForKey =
+        apiKeyState === 'clear' ? undefined : findMatchingStoredKeyRole(roles, backend, trimmedBase, primaryConfig.role)
       const result = await testLLMConnection({
+        role: roleForKey,
         backend_type: backend,
-        api_base: apiBase || DEFAULT_URLS[backend] || '',
+        api_base: trimmedBase,
         model_name: modelName,
         api_key: apiKey || undefined,
       })
@@ -507,102 +715,115 @@ function LLMSharedConfigCard({
       </div>
 
       <div className="grid gap-3 md:grid-cols-2">
-        {roles.map(role => (
-          <div
-            key={role.role}
-            className="rounded-lg border border-neutral-100 dark:border-neutral-800 px-3 py-2 space-y-2"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                  {getRoleLabel(role.role, t)}
+        {roles.map(role => {
+          const failedCases = failedCasesFromReport(role.eval_report)
+          return (
+            <div
+              key={role.role}
+              className="rounded-lg border border-neutral-100 dark:border-neutral-800 px-3 py-2 space-y-2"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                    {getRoleLabel(role.role, t)}
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">{getRoleDescription(role.role, t)}</p>
+                  <span
+                    className={`mt-1 inline-block rounded px-2 py-0.5 text-xs ${
+                      role.eval_status === 'passed'
+                        ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
+                        : role.eval_status === 'waived'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                          : role.eval_status === 'failed'
+                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                            : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
+                    }`}
+                  >
+                    {t('llmSettings.statusWithValue', { status: evalStatusLabel(role.eval_status, t) })}
+                  </span>
+                  {failedCases.length > 0 && (role.eval_status === 'failed' || role.eval_status === 'waived') && (
+                    <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                      {t('llmSettings.eval.failedCasesList', { cases: failedCases.join(', ') })}
+                    </p>
+                  )}
                 </div>
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">{getRoleDescription(role.role, t)}</p>
-                <span
-                  className={`mt-1 inline-block rounded px-2 py-0.5 text-xs ${
-                    role.eval_status === 'passed'
-                      ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
-                      : role.eval_status === 'waived'
-                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-                        : role.eval_status === 'failed'
-                          ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
-                          : 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300'
-                  }`}
-                >
-                  {t('llmSettings.statusWithValue', { status: evalStatusLabel(role.eval_status, t) })}
-                </span>
-              </div>
-              <Toggle
-                checked={!!enabledByRole[role.role]}
-                onChange={checked => {
-                  setEnabledByRole(current => ({ ...current, [role.role]: checked }))
-                  setEvalResult(null)
-                  setLocalSaveError(null)
-                  setSaveWarning(null)
-                  if (checked && backend === 'disabled') {
-                    setBackend('llama_server')
-                    if (!apiBase) setApiBase(DEFAULT_URLS.llama_server)
-                  }
-                }}
-                aria-label={t('llmSettings.enableRole', { role: getRoleLabel(role.role, t) })}
-              />
-            </div>
-            {enabledByRole[role.role] && role.eval_status !== 'passed' && role.eval_status !== 'waived' && (
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={waiverReasons[role.role] ?? ''}
-                  onChange={e => setWaiverReasons(current => ({ ...current, [role.role]: e.target.value }))}
-                  placeholder={t('llmSettings.waiver.reasonPlaceholder')}
-                  className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none"
-                  aria-label={t('llmSettings.waiver.reasonAriaLabel', { role: getRoleLabel(role.role, t) })}
+                <Toggle
+                  checked={!!enabledByRole[role.role]}
+                  onChange={checked => {
+                    setEnabledByRole(current => ({ ...current, [role.role]: checked }))
+                    setEvalResult(null)
+                    setLocalSaveError(null)
+                    setSaveWarning(null)
+                    if (checked && backend === 'disabled') {
+                      const defaultPreset = getPreset('llama_server')
+                      setPresetId(defaultPreset.id)
+                      setBackend(defaultPreset.backendType)
+                      if (!apiBase) setApiBase(defaultPreset.defaultUrl)
+                    }
+                  }}
+                  aria-label={t('llmSettings.enableRole', { role: getRoleLabel(role.role, t) })}
                 />
-                <button
-                  type="button"
-                  onClick={() => saveWaiver(role.role)}
-                  disabled={
-                    !!waiverDisabledReason || waivingRole === role.role || !(waiverReasons[role.role] ?? '').trim()
-                  }
-                  title={waiverDisabledReason ?? undefined}
-                  className="cursor-pointer px-2 py-1 rounded-lg text-xs border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                >
-                  {waivingRole === role.role ? t('common.saving') : t('llmSettings.waiver.submit')}
-                </button>
               </div>
-            )}
-            {enabledByRole[role.role] &&
-              role.eval_status !== 'passed' &&
-              role.eval_status !== 'waived' &&
-              waiverDisabledReason && (
+              {enabledByRole[role.role] && role.eval_status === 'failed' && (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={waiverReasons[role.role] ?? ''}
+                    onChange={e => setWaiverReasons(current => ({ ...current, [role.role]: e.target.value }))}
+                    placeholder={t('llmSettings.waiver.reasonPlaceholder')}
+                    className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-2 py-1 text-xs text-neutral-900 dark:text-neutral-100 focus:outline-none"
+                    aria-label={t('llmSettings.waiver.reasonAriaLabel', { role: getRoleLabel(role.role, t) })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => saveWaiver(role.role)}
+                    disabled={
+                      !!waiverDisabledReason || waivingRole === role.role || !(waiverReasons[role.role] ?? '').trim()
+                    }
+                    title={waiverDisabledReason ?? undefined}
+                    className="cursor-pointer px-2 py-1 rounded-lg text-xs border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                  >
+                    {waivingRole === role.role ? t('common.saving') : t('llmSettings.waiver.submit')}
+                  </button>
+                </div>
+              )}
+              {enabledByRole[role.role] && role.eval_status === 'failed' && waiverDisabledReason && (
                 <p className="text-xs text-amber-600 dark:text-amber-400">{waiverDisabledReason}</p>
               )}
-          </div>
-        ))}
+            </div>
+          )
+        })}
       </div>
 
       {activeRoleNames.length > 0 && (
         <div className="space-y-3">
           <div>
             <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-              {t('llmSettings.fields.backend')}
+              {t('llmSettings.fields.provider')}
             </label>
             <select
-              value={backend}
-              onChange={e => handleBackendChange(e.target.value)}
+              value={presetId}
+              onChange={e => handlePresetChange(e.target.value as ProviderPresetId)}
+              aria-label={t('llmSettings.fields.provider')}
               className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
             >
-              {BACKEND_OPTIONS.filter(o => o.value !== 'disabled').map(o => (
-                <option key={o.value} value={o.value}>
-                  {t(o.labelKey)}
+              {PROVIDER_PRESETS.map(item => (
+                <option key={item.id} value={item.id}>
+                  {t(item.labelKey)}
                 </option>
               ))}
             </select>
+            {preset.freeTierPrivacyHint && (
+              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-2">
+                {t('llmSettings.privacy.freeTierHint')}
+              </p>
+            )}
           </div>
 
           {needsURL && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {isOllama ? 'Ollama URL' : t('llmSettings.fields.apiBaseUrl')}
+                {t('llmSettings.fields.apiBaseUrl')}
               </label>
               <input
                 type="text"
@@ -611,10 +832,11 @@ function LLMSharedConfigCard({
                   setApiBase(e.target.value)
                   setTestResult(null)
                   setEvalResult(null)
+                  setModelLoadError(null)
                   setLocalSaveError(null)
                   setSaveWarning(null)
                 }}
-                placeholder={DEFAULT_URLS[backend] || 'https://...'}
+                placeholder={preset.defaultUrl || 'https://...'}
                 className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none"
               />
             </div>
@@ -622,24 +844,44 @@ function LLMSharedConfigCard({
 
           {needsURL && (
             <div>
-              <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {t('llmSettings.fields.model')}
-              </label>
-              {isOllama && ollamaModels.length > 0 ? (
-                <select
-                  value={modelName}
-                  onChange={e => setModelName(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
-                >
-                  <option value="">{t('llmSettings.fields.selectModel')}</option>
-                  {ollamaModels.map(m => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="flex gap-2 mt-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+                  {t('llmSettings.fields.model')}
+                </label>
+                {discoveredModels.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setUseModelDropdown(v => !v)}
+                    className="cursor-pointer text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+                  >
+                    {useModelDropdown ? t('llmSettings.models.manualInput') : t('llmSettings.models.chooseFromList')}
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2 mt-1">
+                {useModelDropdown && discoveredModels.length > 0 ? (
+                  <select
+                    value={modelName}
+                    onChange={e => {
+                      setModelName(e.target.value)
+                      setTestResult(null)
+                      setEvalResult(null)
+                      setLocalSaveError(null)
+                      setSaveWarning(null)
+                    }}
+                    className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
+                  >
+                    <option value="">{t('llmSettings.fields.selectModel')}</option>
+                    {modelName && !discoveredModels.some(m => m.name === modelName) && (
+                      <option value={modelName}>{modelName}</option>
+                    )}
+                    {discoveredModels.map(m => (
+                      <option key={m.name} value={m.name}>
+                        {m.display_name ? `${m.display_name} (${m.name})` : m.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
                   <input
                     type="text"
                     value={modelName}
@@ -650,20 +892,20 @@ function LLMSharedConfigCard({
                       setLocalSaveError(null)
                       setSaveWarning(null)
                     }}
-                    placeholder={isOllama ? 'qwen3:8b' : 'gpt-4o'}
+                    placeholder={preset.modelPlaceholder}
                     className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none"
                   />
-                  {isOllama && (
-                    <button
-                      onClick={loadOllamaModels}
-                      disabled={isLoadingModels}
-                      className="cursor-pointer px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                    >
-                      {isLoadingModels ? t('common.loading') : t('llmSettings.actions.loadModels')}
-                    </button>
-                  )}
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={loadModels}
+                  disabled={isLoadingModels || !apiBase.trim()}
+                  className="cursor-pointer px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                >
+                  {isLoadingModels ? t('common.loading') : t('llmSettings.actions.loadModels')}
+                </button>
+              </div>
+              {modelLoadError && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{modelLoadError}</p>}
             </div>
           )}
 
@@ -697,11 +939,14 @@ function LLMSharedConfigCard({
             </div>
           )}
 
-          {canShowKeyControls && (
+          {needsURL && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
                 {t('llmSettings.fields.apiKey')}{' '}
-                {roles.some(role => role.has_api_key) && apiKeyState === 'unchanged' && (
+                {!needsAPIKey && (
+                  <span className="normal-case font-normal text-neutral-400">({t('llmSettings.apiKey.optional')})</span>
+                )}{' '}
+                {hasMatchingStoredKey && apiKeyState === 'unchanged' && (
                   <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>
                 )}
                 {apiKeyState === 'clear' && (
@@ -711,21 +956,21 @@ function LLMSharedConfigCard({
               <div className="mt-1 flex gap-2">
                 <input
                   type="password"
+                  autoComplete="new-password"
                   value={apiKey}
                   onChange={e => {
                     setApiKey(e.target.value)
                     setApiKeyState(e.target.value ? 'set' : 'unchanged')
                     setTestResult(null)
                     setEvalResult(null)
+                    setModelLoadError(null)
                     setLocalSaveError(null)
                     setSaveWarning(null)
                   }}
-                  placeholder={
-                    roles.some(role => role.has_api_key) ? t('llmSettings.apiKey.sharedPlaceholder') : 'sk-...'
-                  }
+                  placeholder={anyStoredKey ? t('llmSettings.apiKey.sharedPlaceholder') : 'sk-...'}
                   className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono text-neutral-900 dark:text-neutral-100 focus:outline-none"
                 />
-                {roles.some(role => role.has_api_key) && (
+                {anyStoredKey && (
                   <button
                     type="button"
                     onClick={() => {
@@ -741,15 +986,17 @@ function LLMSharedConfigCard({
             </div>
           )}
 
-          <div className="flex items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
+              type="button"
               onClick={runTest}
-              disabled={isTesting || !needsURL}
+              disabled={isTesting || !needsURL || !apiBase.trim()}
               className="cursor-pointer px-3 py-1.5 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {isTesting ? t('llmSettings.actions.testing') : t('llmSettings.actions.testConnection')}
             </button>
             <button
+              type="button"
               onClick={runEval}
               disabled={isEvaluating || !needsURL || !modelName || isDirty || activeRoleNames.length === 0}
               title={evalDisabledReason ?? undefined}
@@ -780,6 +1027,7 @@ function LLMSharedConfigCard({
 
       <div className="flex justify-end pt-1">
         <button
+          type="button"
           onClick={handleSave}
           disabled={saveMutation.isPending}
           className="cursor-pointer px-4 py-1.5 text-sm rounded-lg text-white bg-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -819,7 +1067,8 @@ function LLMRoleCard({
   onSave: () => void
 }) {
   const { t } = useTranslation()
-  const [backend, setBackend] = useState(config?.backend_type || 'disabled')
+  const [presetId, setPresetId] = useState<ProviderPresetId>(() => detectPreset(config?.backend_type, config?.api_base))
+  const [backend, setBackend] = useState<LLMBackendType>(config?.backend_type || 'disabled')
   const [apiBase, setApiBase] = useState(config?.api_base || '')
   const [modelName, setModelName] = useState(config?.model_name || '')
   const [contextWindow, setContextWindow] = useState(contextWindowToInput(config?.context_window))
@@ -832,11 +1081,20 @@ function LLMRoleCard({
   const [isWaiving, setIsWaiving] = useState(false)
   const [localSaveError, setLocalSaveError] = useState<string | null>(null)
   const [saveWarning, setSaveWarning] = useState<string | null>(null)
+  const [discoveredModels, setDiscoveredModels] = useState<LLMModelInfo[]>([])
+  const [useModelDropdown, setUseModelDropdown] = useState(false)
+  const [modelLoadError, setModelLoadError] = useState<string | null>(null)
+  const [isLoadingModels, setIsLoadingModels] = useState(false)
+  const [isTesting, setIsTesting] = useState(false)
+  const [isEvaluating, setIsEvaluating] = useState(false)
+  const contextWindowInputID = useId()
+
   const rolesToSave = saveRoleNames?.length ? saveRoleNames : [role]
   const isSharedCard = rolesToSave.length > 1
   const roleConfigsByName = new Map((allRoleConfigs ?? (config ? [config] : [])).map(item => [item.role, item]))
 
   useEffect(() => {
+    setPresetId(detectPreset(config?.backend_type, config?.api_base))
     setBackend(config?.backend_type || 'disabled')
     setApiBase(config?.api_base || '')
     setModelName(config?.model_name || '')
@@ -846,12 +1104,12 @@ function LLMRoleCard({
     setEnabled(config?.enabled || false)
     setLocalSaveError(null)
     setSaveWarning(null)
+    setDiscoveredModels([])
+    setUseModelDropdown(false)
+    setModelLoadError(null)
   }, [config])
-  const [ollamaModels, setOllamaModels] = useState<string[]>([])
-  const [isLoadingModels, setIsLoadingModels] = useState(false)
-  const [isTesting, setIsTesting] = useState(false)
-  const [isEvaluating, setIsEvaluating] = useState(false)
-  const contextWindowInputID = useId()
+
+  const preset = getPreset(presetId)
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -881,23 +1139,43 @@ function LLMRoleCard({
     },
   })
 
-  const handleBackendChange = (newBackend: string) => {
-    setBackend(newBackend as Parameters<typeof setBackend>[0])
-    if (DEFAULT_URLS[newBackend] && !apiBase) {
-      setApiBase(DEFAULT_URLS[newBackend])
+  const handlePresetChange = (nextPresetId: ProviderPresetId) => {
+    const nextPreset = getPreset(nextPresetId)
+    setPresetId(nextPresetId)
+    setBackend(nextPreset.backendType)
+    const trimmedCurrent = apiBase.trim()
+    if (!trimmedCurrent || KNOWN_DEFAULT_URLS.has(trimmedCurrent)) {
+      setApiBase(nextPreset.defaultUrl)
     }
-    setOllamaModels([])
+    setDiscoveredModels([])
+    setUseModelDropdown(false)
+    setModelLoadError(null)
     setTestResult(null)
     setEvalResult(null)
     setLocalSaveError(null)
     setSaveWarning(null)
   }
 
-  const loadOllamaModels = async () => {
+  const loadModels = async () => {
+    const trimmedBase = apiBase.trim()
+    if (!trimmedBase || backend === 'disabled') return
     setIsLoadingModels(true)
+    setModelLoadError(null)
     try {
-      const models = await fetchOllamaModels(apiBase || DEFAULT_URLS.ollama)
-      setOllamaModels(models.map(m => m.name))
+      const models = await fetchLLMModels({
+        role: apiKeyState === 'clear' ? undefined : role,
+        backend_type: backend,
+        api_base: trimmedBase,
+        api_key: apiKey || undefined,
+      })
+      setDiscoveredModels(models)
+      if (models.length > 0) {
+        setUseModelDropdown(true)
+      } else {
+        setModelLoadError(t('llmSettings.models.empty'))
+      }
+    } catch (err) {
+      setModelLoadError(mutationErrorMessage(err, t))
     } finally {
       setIsLoadingModels(false)
     }
@@ -909,12 +1187,18 @@ function LLMRoleCard({
       setTestResult({ success: false, message: contextWindowError })
       return
     }
+    const trimmedBase = apiBase.trim()
+    if (!trimmedBase) {
+      setTestResult({ success: false, message: t('llmSettings.validation.apiBaseRequired') })
+      return
+    }
     setIsTesting(true)
     setTestResult(null)
     try {
       const result = await testLLMConnection({
+        role: apiKeyState === 'clear' ? undefined : role,
         backend_type: backend,
-        api_base: apiBase || DEFAULT_URLS[backend] || '',
+        api_base: trimmedBase,
         model_name: modelName,
         api_key: apiKey || undefined,
       })
@@ -976,9 +1260,7 @@ function LLMRoleCard({
   }
 
   const needsURL = backend !== 'disabled'
-  const needsAPIKey = backend === 'openai'
-  const canShowKeyControls = needsAPIKey || !!config?.has_api_key
-  const isOllama = backend === 'ollama'
+  const needsAPIKey = preset.requiresApiKey
   const providerBaseChanged =
     !!config?.has_api_key && (backend !== config.backend_type || (apiBase || '') !== (config.api_base || ''))
   const isDirty =
@@ -991,6 +1273,7 @@ function LLMRoleCard({
   const saveError = localSaveError ?? (saveMutation.isError ? mutationErrorMessage(saveMutation.error, t) : null)
   const evalDisabledReason = isDirty ? t('llmSettings.eval.saveBeforeEvalSentence') : null
   const waiverDisabledReason = isDirty ? t('llmSettings.eval.saveBeforeWaiver') : null
+  const failedCases = failedCasesFromReport(config?.eval_report)
 
   const validateBeforeSave = (): string | null => {
     if (!enabled) return null
@@ -1000,10 +1283,10 @@ function LLMRoleCard({
     const contextWindowError = validateContextWindowInput(contextWindow, t)
     if (contextWindowError) return contextWindowError
     if (needsAPIKey && !config?.has_api_key && apiKeyState !== 'set')
-      return t('llmSettings.validation.openAiKeyRequired')
+      return t('llmSettings.validation.cloudKeyRequired')
     if (isSharedCard && needsAPIKey && apiKeyState !== 'set') {
       const roleWithoutKey = rolesToSave.find(roleName => !roleConfigsByName.get(roleName)?.has_api_key)
-      if (roleWithoutKey) return t('llmSettings.validation.sharedOpenAiKeyRequired')
+      if (roleWithoutKey) return t('llmSettings.validation.sharedCloudKeyRequired')
     }
     if (providerBaseChanged && apiKeyState === 'unchanged') return t('llmSettings.validation.keyResetRequired')
     return null
@@ -1016,8 +1299,10 @@ function LLMRoleCard({
     setLocalSaveError(null)
     setSaveWarning(null)
     if (nextEnabled && backend === 'disabled') {
-      setBackend('llama_server')
-      if (!apiBase) setApiBase(DEFAULT_URLS.llama_server)
+      const defaultPreset = getPreset('llama_server')
+      setPresetId(defaultPreset.id)
+      setBackend(defaultPreset.backendType)
+      if (!apiBase) setApiBase(defaultPreset.defaultUrl)
     }
   }
 
@@ -1025,6 +1310,7 @@ function LLMRoleCard({
     setApiBase(nextApiBase)
     setTestResult(null)
     setEvalResult(null)
+    setModelLoadError(null)
     setLocalSaveError(null)
     setSaveWarning(null)
   }
@@ -1094,6 +1380,11 @@ function LLMRoleCard({
                 {config.eval_status === 'waived' && (
                   <span className="text-amber-600 dark:text-amber-400">{t('llmSettings.waiver.active')}</span>
                 )}
+                {failedCases.length > 0 && (config.eval_status === 'failed' || config.eval_status === 'waived') && (
+                  <span className="text-rose-600 dark:text-rose-400">
+                    {t('llmSettings.eval.failedCasesList', { cases: failedCases.join(', ') })}
+                  </span>
+                )}
               </div>
             )
           )}
@@ -1107,37 +1398,43 @@ function LLMRoleCard({
 
       {enabled && (
         <div className="space-y-3">
-          {/* Backend selector */}
+          {/* Provider preset selector */}
           <div>
             <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-              {t('llmSettings.fields.backend')}
+              {t('llmSettings.fields.provider')}
             </label>
             <select
-              value={backend}
-              onChange={e => handleBackendChange(e.target.value)}
+              value={presetId}
+              onChange={e => handlePresetChange(e.target.value as ProviderPresetId)}
+              aria-label={t('llmSettings.fields.provider')}
               className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700
                          bg-white dark:bg-neutral-800 px-3 py-2 text-sm
                          text-neutral-900 dark:text-neutral-100 focus:outline-none"
             >
-              {BACKEND_OPTIONS.filter(o => o.value !== 'disabled').map(o => (
-                <option key={o.value} value={o.value}>
-                  {t(o.labelKey)}
+              {PROVIDER_PRESETS.map(item => (
+                <option key={item.id} value={item.id}>
+                  {t(item.labelKey)}
                 </option>
               ))}
             </select>
+            {preset.freeTierPrivacyHint && (
+              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-2">
+                {t('llmSettings.privacy.freeTierHint')}
+              </p>
+            )}
           </div>
 
           {/* API base URL */}
           {needsURL && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {isOllama ? 'Ollama URL' : t('llmSettings.fields.apiBaseUrl')}
+                {t('llmSettings.fields.apiBaseUrl')}
               </label>
               <input
                 type="text"
                 value={apiBase}
                 onChange={e => handleApiBaseChange(e.target.value)}
-                placeholder={DEFAULT_URLS[backend] || 'https://...'}
+                placeholder={preset.defaultUrl || 'https://...'}
                 className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700
                            bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono
                            text-neutral-900 dark:text-neutral-100 focus:outline-none"
@@ -1148,48 +1445,62 @@ function LLMRoleCard({
           {/* Model selector */}
           {needsURL && (
             <div>
-              <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                {t('llmSettings.fields.model')}
-              </label>
-              {isOllama && ollamaModels.length > 0 ? (
-                <select
-                  value={modelName}
-                  onChange={e => setModelName(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-neutral-200 dark:border-neutral-700
-                             bg-white dark:bg-neutral-800 px-3 py-2 text-sm
-                             text-neutral-900 dark:text-neutral-100 focus:outline-none"
-                >
-                  <option value="">{t('llmSettings.fields.selectModel')}</option>
-                  {ollamaModels.map(m => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <div className="flex gap-2 mt-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
+                  {t('llmSettings.fields.model')}
+                </label>
+                {discoveredModels.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setUseModelDropdown(v => !v)}
+                    className="cursor-pointer text-xs text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300"
+                  >
+                    {useModelDropdown ? t('llmSettings.models.manualInput') : t('llmSettings.models.chooseFromList')}
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2 mt-1">
+                {useModelDropdown && discoveredModels.length > 0 ? (
+                  <select
+                    value={modelName}
+                    onChange={e => handleModelNameChange(e.target.value)}
+                    className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700
+                               bg-white dark:bg-neutral-800 px-3 py-2 text-sm
+                               text-neutral-900 dark:text-neutral-100 focus:outline-none"
+                  >
+                    <option value="">{t('llmSettings.fields.selectModel')}</option>
+                    {modelName && !discoveredModels.some(m => m.name === modelName) && (
+                      <option value={modelName}>{modelName}</option>
+                    )}
+                    {discoveredModels.map(m => (
+                      <option key={m.name} value={m.name}>
+                        {m.display_name ? `${m.display_name} (${m.name})` : m.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
                   <input
                     type="text"
                     value={modelName}
                     onChange={e => handleModelNameChange(e.target.value)}
-                    placeholder={isOllama ? 'qwen3:8b' : 'gpt-4o'}
+                    placeholder={preset.modelPlaceholder}
                     className="flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700
                                bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-mono
                                text-neutral-900 dark:text-neutral-100 focus:outline-none"
                   />
-                  {isOllama && (
-                    <button
-                      onClick={loadOllamaModels}
-                      disabled={isLoadingModels}
-                      className="cursor-pointer px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700
-                                 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800
-                                 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                    >
-                      {isLoadingModels ? t('common.loading') : t('llmSettings.actions.loadModels')}
-                    </button>
-                  )}
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={loadModels}
+                  disabled={isLoadingModels || !apiBase.trim()}
+                  className="cursor-pointer px-3 py-2 rounded-lg text-sm border border-neutral-200 dark:border-neutral-700
+                             text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800
+                             disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                >
+                  {isLoadingModels ? t('common.loading') : t('llmSettings.actions.loadModels')}
+                </button>
+              </div>
+              {modelLoadError && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{modelLoadError}</p>}
             </div>
           )}
 
@@ -1221,11 +1532,14 @@ function LLMRoleCard({
             </div>
           )}
 
-          {/* API key */}
-          {canShowKeyControls && (
+          {/* API key (available for all active providers, optional for local/custom) */}
+          {needsURL && (
             <div>
               <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
                 {t('llmSettings.fields.apiKey')}{' '}
+                {!needsAPIKey && (
+                  <span className="normal-case font-normal text-neutral-400">({t('llmSettings.apiKey.optional')})</span>
+                )}{' '}
                 {config?.has_api_key && apiKeyState === 'unchanged' && (
                   <span className="text-green-500">{t('llmSettings.apiKey.set')}</span>
                 )}
@@ -1236,12 +1550,14 @@ function LLMRoleCard({
               <div className="mt-1 flex gap-2">
                 <input
                   type="password"
+                  autoComplete="new-password"
                   value={apiKey}
                   onChange={e => {
                     setApiKey(e.target.value)
                     setApiKeyState(e.target.value ? 'set' : 'unchanged')
                     setTestResult(null)
                     setEvalResult(null)
+                    setModelLoadError(null)
                     setLocalSaveError(null)
                     setSaveWarning(null)
                   }}
@@ -1278,10 +1594,11 @@ function LLMRoleCard({
           )}
 
           {/* Connection checks */}
-          <div className="flex items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
+              type="button"
               onClick={runTest}
-              disabled={isTesting || !needsURL}
+              disabled={isTesting || !needsURL || !apiBase.trim()}
               className="cursor-pointer px-3 py-1.5 text-sm rounded-lg border border-neutral-200 dark:border-neutral-700
                          text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800
                          disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
@@ -1289,6 +1606,7 @@ function LLMRoleCard({
               {isTesting ? t('llmSettings.actions.testing') : t('llmSettings.actions.testConnection')}
             </button>
             <button
+              type="button"
               onClick={runEval}
               disabled={isEvaluating || !needsURL || !modelName || isDirty}
               title={evalDisabledReason ?? undefined}
@@ -1317,7 +1635,7 @@ function LLMRoleCard({
           </div>
           {evalDisabledReason && <p className="text-xs text-amber-600 dark:text-amber-400">{evalDisabledReason}</p>}
 
-          {!isSharedCard && config?.eval_status !== 'passed' && config?.eval_status !== 'waived' && (
+          {!isSharedCard && config?.eval_status === 'failed' && (
             <div className="pt-2 space-y-2">
               <label
                 htmlFor={`waiver-${role}`}
@@ -1359,6 +1677,7 @@ function LLMRoleCard({
       {/* Save button stays visible even when disabled */}
       <div className="flex justify-end pt-1">
         <button
+          type="button"
           onClick={handleSave}
           disabled={saveMutation.isPending}
           className="cursor-pointer px-4 py-1.5 text-sm rounded-lg text-white bg-accent-DEFAULT disabled:opacity-50 disabled:cursor-not-allowed transition-colors"

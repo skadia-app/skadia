@@ -1,8 +1,10 @@
 import { apiClient } from '@/api/client'
 
+export type LLMBackendType = 'ollama' | 'llama_server' | 'openai' | 'anthropic' | 'disabled'
+
 export interface LLMSystemConfig {
   role: string
-  backend_type: 'ollama' | 'llama_server' | 'openai' | 'disabled'
+  backend_type: LLMBackendType
   api_base?: string
   model_name?: string
   context_window?: number | null
@@ -14,11 +16,15 @@ export interface LLMSystemConfig {
   updated_at: string
 }
 
-export interface OllamaModel {
+export interface LLMModelInfo {
   name: string
-  modified_at: string
-  size: number
+  display_name?: string
+  owned_by?: string
+  modified_at?: string
+  size?: number
 }
+
+export type OllamaModel = LLMModelInfo
 
 export interface LLMTestResult {
   success: boolean
@@ -63,17 +69,28 @@ export async function saveLLMRole(
   })
 }
 
+export async function fetchLLMModels(params: {
+  role?: string
+  backend_type: string
+  api_base: string
+  api_key?: string
+}): Promise<LLMModelInfo[]> {
+  return apiClient<LLMModelInfo[]>('/admin/llm-config/models', {
+    method: 'POST',
+    body: params,
+  })
+}
+
 export async function fetchOllamaModels(apiBase: string): Promise<OllamaModel[]> {
   try {
-    return await apiClient<OllamaModel[]>(
-      `/admin/llm-config/models?backend=ollama&api_base=${encodeURIComponent(apiBase)}`,
-    )
+    return await fetchLLMModels({ backend_type: 'ollama', api_base: apiBase })
   } catch {
     return []
   }
 }
 
 export async function testLLMConnection(params: {
+  role?: string
   backend_type: string
   api_base: string
   model_name: string
