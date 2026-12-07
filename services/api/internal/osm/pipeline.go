@@ -1933,17 +1933,18 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 			break
 		}
 
-		table := extractCorruptedTable(mergeErr)
+		schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
 		if table == "" {
-			slog.Error("osm import: corruption detected but cannot identify table",
+			slog.Error("osm import: corruption detected but cannot identify the table, not repaired",
 				"region", regionID, "error", mergeErr)
 			break
 		}
-
-		// Staging table corruption can't be repaired
-		if strings.HasPrefix(table, "staging_") {
-			slog.Error("osm import: staging table corrupted, cannot auto-repair",
-				"table", table, "region", regionID)
+		// Only public tables are repaired. A corrupted staging table (or
+		// any other schema) is never mistaken for the public table of the
+		// same name; the staging schema is rebuilt by the next import.
+		if schema != "public" {
+			slog.Error("osm import: corrupted table outside the public schema, not repaired",
+				"schema", schema, "table", table, "region", regionID)
 			break
 		}
 
@@ -1963,9 +1964,11 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	if mergeErr != nil {
 		msg := "Merge fehlgeschlagen: " + mergeErr.Error()
 		if isCorruptionError(mergeErr) {
-			table := extractCorruptedTable(mergeErr)
+			schema, table := identifyCorruptedRelation(ctx, p.Pool, mergeErr)
 			if table == "" {
 				table = "(unbekannt)"
+			} else {
+				table = schema + "." + table
 			}
 			msg = fmt.Sprintf(
 				"Datenbank-Korruption in Tabelle %s (Region: %s). "+
@@ -2033,25 +2036,64 @@ func isCorruptionError(err error) bool {
 	return false
 }
 
-// extractCorruptedTable tries to identify the corrupted table from the error.
-// First checks PgError.TableName, then falls back to error message parsing.
-func extractCorruptedTable(err error) string {
+// corruptedRelationFileRe matches the data file a PostgreSQL corruption
+// error names ("invalid page in block 7 of relation base/16384/24576").
+var corruptedRelationFileRe = regexp.MustCompile(`relation (?:base/\d+|pg_tblspc/(\d+)/[^/\s]+/\d+)/(\d+)`)
+
+// relationFile is a data file named by a corruption error: the filenode in
+// a tablespace (0 is the database's default tablespace).
+type relationFile struct{ tablespace, filenode uint32 }
+
+// extractCorruptedRelation reads from a corruption error what it can about
+// the corrupted table without asking the database: the schema and table of
+// the error fields, else the filenode of the named data file, else the
+// table of a clearRegionData step ("clear <table>: ..."), which only touches
+// public tables. Steps of importRegionFromStaging ("import <table>: ...")
+// read the staging table and write the public one, so they do not identify
+// the corrupted table.
+func extractCorruptedRelation(err error) (schema, table string, file relationFile) {
 	if err == nil {
-		return ""
+		return "", "", file
 	}
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.TableName != "" {
-		return pgErr.TableName
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.TableName != "" && pgErr.SchemaName != "" {
+		return pgErr.SchemaName, pgErr.TableName, file
 	}
-	// clearRegionData wraps errors as "clear <table>: <err>"
-	// importRegionFromStaging wraps as "import <table>: <err>"
 	msg := err.Error()
-	for _, prefix := range []string{"clear ", "import "} {
-		if strings.HasPrefix(msg, prefix) {
-			rest := msg[len(prefix):]
-			if idx := strings.Index(rest, ":"); idx > 0 {
-				return rest[:idx]
-			}
+	if m := corruptedRelationFileRe.FindStringSubmatch(msg); m != nil {
+		n, convErr := strconv.ParseUint(m[2], 10, 32)
+		var tbs uint64
+		if m[1] != "" && convErr == nil {
+			tbs, convErr = strconv.ParseUint(m[1], 10, 32)
+		}
+		if convErr == nil {
+			return "", "", relationFile{tablespace: uint32(tbs), filenode: uint32(n)}
 		}
 	}
-	return ""
+	if rest, ok := strings.CutPrefix(msg, "clear "); ok {
+		if idx := strings.Index(rest, ":"); idx > 0 && validSchemaRe.MatchString(rest[:idx]) {
+			return "public", rest[:idx], file
+		}
+	}
+	return "", "", file
+}
+
+// identifyCorruptedRelation returns the schema and table a corruption error
+// is about, or empty strings when it cannot tell. A data file is resolved
+// through the catalog; a corrupted index stands for its table.
+func identifyCorruptedRelation(ctx context.Context, pool *pgxpool.Pool, err error) (schema, table string) {
+	schema, table, file := extractCorruptedRelation(err)
+	if file.filenode == 0 {
+		return schema, table
+	}
+	if qErr := pool.QueryRow(ctx, `
+		SELECT n.nspname, t.relname
+		FROM pg_class c
+		LEFT JOIN pg_index i ON i.indexrelid = c.oid
+		JOIN pg_class t ON t.oid = COALESCE(i.indrelid, c.oid)
+		JOIN pg_namespace n ON n.oid = t.relnamespace
+		WHERE c.oid = pg_filenode_relation($1::oid, $2::oid)`, file.tablespace, file.filenode).Scan(&schema, &table); qErr != nil {
+		slog.Warn("osm import: corrupted data file not resolved", "tablespace", file.tablespace, "filenode", file.filenode, "error", qErr)
+		return "", ""
+	}
+	return schema, table
 }

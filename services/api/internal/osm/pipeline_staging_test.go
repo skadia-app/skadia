@@ -3,8 +3,10 @@ package osm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -165,15 +167,16 @@ func TestBuildOSM2PGSQLPGOptionsAndEnvHelpers(t *testing.T) {
 	}
 }
 
-func TestExtractCorruptedTable_StagingErrorPrefixes(t *testing.T) {
-	if got := extractCorruptedTable(errors.New("clear osm_way_regions: page corrupted")); got != "osm_way_regions" {
-		t.Errorf("got %q, want osm_way_regions", got)
+func TestExtractCorruptedRelation_StagingErrorPrefixes(t *testing.T) {
+	if schema, table, _ := extractCorruptedRelation(errors.New("clear osm_way_regions: page corrupted")); schema != "public" || table != "osm_way_regions" {
+		t.Errorf("got %q.%q, want public.osm_way_regions", schema, table)
 	}
-	if got := extractCorruptedTable(errors.New("import osm_route_regions: page corrupted")); got != "osm_route_regions" {
-		t.Errorf("got %q, want osm_route_regions", got)
+	// The merge's import steps read staging and write public tables.
+	if _, table, _ := extractCorruptedRelation(errors.New("import osm_route_regions: page corrupted")); table != "" {
+		t.Errorf("import step identified table %q, want none", table)
 	}
-	if got := extractCorruptedTable(errors.New("drop temp _clear_way_ids: error")); got != "" {
-		t.Errorf("drop temp error should not match table, got %q", got)
+	if _, table, _ := extractCorruptedRelation(errors.New("drop temp _clear_way_ids: error")); table != "" {
+		t.Errorf("drop temp error should not match table, got %q", table)
 	}
 }
 
@@ -428,5 +431,38 @@ func TestImportRegionFromStaging_ReturnsOriginalErrorImmediately(t *testing.T) {
 	}
 	if pgErr.Code != "23502" {
 		t.Errorf("SQLSTATE = %q, want 23502 (not 25P02 cascade)", pgErr.Code)
+	}
+}
+
+// TestIdentifyCorruptedRelation_ResolvesDataFiles resolves the data file a
+// corruption error names to its schema and table: a staging table is never
+// taken for the public table of the same name, and an index stands for its
+// table.
+func TestIdentifyCorruptedRelation_ResolvesDataFiles(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	schema := fmt.Sprintf("staging_corrupt_test_%d", time.Now().UnixNano())
+	for _, stmt := range []string{
+		"CREATE SCHEMA " + schema,
+		"CREATE TABLE " + schema + ".osm_ways (osm_id bigint)",
+		"CREATE INDEX osm_ways_osm_id_test_idx ON " + schema + ".osm_ways (osm_id)",
+	} {
+		if _, err := pool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
+
+	for _, rel := range []string{schema + ".osm_ways", schema + ".osm_ways_osm_id_test_idx"} {
+		var path string
+		if err := pool.QueryRow(ctx, "SELECT pg_relation_filepath($1::regclass)", rel).Scan(&path); err != nil {
+			t.Fatal(err)
+		}
+		err := fmt.Errorf("import osm_ways: %w", &pgconn.PgError{Code: "XX001",
+			Message: "invalid page in block 3 of relation " + path})
+		gotSchema, gotTable := identifyCorruptedRelation(ctx, pool, err)
+		if gotSchema != schema || gotTable != "osm_ways" {
+			t.Errorf("%s (%s): identified %q.%q, want %s.osm_ways", rel, path, gotSchema, gotTable, schema)
+		}
 	}
 }
