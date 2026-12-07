@@ -44,6 +44,50 @@ func withBaseEnv(t *testing.T) {
 	t.Setenv("GDPR_ARTIFACT_USER_ACTIVE_BYTES", "")
 	t.Setenv("GDPR_ARTIFACT_S3_QUOTA_BYTES", "")
 	t.Setenv("GDPR_IMPORT_STAGING_QUOTA_BYTES", "")
+	t.Setenv("BACKGROUND_JOB_RETENTION_DAYS", "")
+	t.Setenv("BACKGROUND_JOB_REPORT_RETENTION_DAYS", "")
+}
+
+func TestLoadBackgroundJobRetentionDays(t *testing.T) {
+	withBaseEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BackgroundJobRetentionDays != DefaultBackgroundJobRetentionDays ||
+		cfg.BackgroundJobReportRetentionDays != DefaultBackgroundJobReportRetentionDays {
+		t.Fatalf("default retention = %d/%d, want %d/%d",
+			cfg.BackgroundJobRetentionDays, cfg.BackgroundJobReportRetentionDays,
+			DefaultBackgroundJobRetentionDays, DefaultBackgroundJobReportRetentionDays)
+	}
+
+	for _, key := range []string{"BACKGROUND_JOB_RETENTION_DAYS", "BACKGROUND_JOB_REPORT_RETENTION_DAYS"} {
+		t.Run(key, func(t *testing.T) {
+			withBaseEnv(t)
+			get := func(cfg *Config) int {
+				if key == "BACKGROUND_JOB_RETENTION_DAYS" {
+					return cfg.BackgroundJobRetentionDays
+				}
+				return cfg.BackgroundJobReportRetentionDays
+			}
+			for raw, want := range map[string]int{" 7 ": 7, "0": 0, "36500": MaxBackgroundJobRetentionDays} {
+				t.Setenv(key, raw)
+				cfg, err := Load()
+				if err != nil {
+					t.Fatalf("Load with %q: %v", raw, err)
+				}
+				if got := get(cfg); got != want {
+					t.Fatalf("%s=%q -> %d, want %d", key, raw, got, want)
+				}
+			}
+			for _, raw := range []string{"-3", "36501", "9223372036854775807", "99999999999999999999", "30d", "1.5"} {
+				t.Setenv(key, raw)
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), key) {
+					t.Fatalf("Load with %q: err = %v, want %s error", raw, err, key)
+				}
+			}
+		})
+	}
 }
 
 func TestLoadReplicaStorageSafetyDefaultsToUnknownWithoutDeploymentInputs(t *testing.T) {

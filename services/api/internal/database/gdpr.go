@@ -1007,11 +1007,22 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		slog.Warn("GDPR: delete terra_incognita_cache failed", "error", err)
 	}
 
-	// background_jobs: clear all OTHER background_jobs for this user. The
-	// gdpr_purge row is intentionally KEPT and marked 'completed' below
-	// (still inside this TX) so the admin UI can show its final state.
-	if _, err := tx.Exec(ctx, `DELETE FROM background_jobs WHERE user_id = $1 AND job_type != 'gdpr_purge'`, userID); err != nil {
-		slog.Warn("GDPR: delete background_jobs failed", "error", err)
+	// background_jobs: user_id has no FK, so nothing cascades. Delete every
+	// job of this user except gdpr_purge history: queued and running jobs can
+	// never run once the account is gone, and finished ones are user data.
+	// Earlier gdpr_purge rows are kept only when finished (retention removes
+	// them later); a non-terminal one is a crashed attempt. This purge's own
+	// row is KEPT and marked 'completed' below (still inside this TX) so the
+	// admin UI can show its final state. A failure here aborts the TX, so it
+	// is recorded as its own phase instead of surfacing at the next statement.
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM background_jobs
+		WHERE user_id = $1
+		  AND id <> $2::uuid
+		  AND (job_type <> 'gdpr_purge' OR NOT (status = ANY($3::text[])))`,
+		userID, purgeJobID, backgroundJobTerminalStatuses); err != nil {
+		recordPurgeFailure("phase2_background_jobs", err.Error())
+		return fmt.Errorf("GDPR: delete background_jobs: %w", err)
 	}
 
 	// Mark the gdpr_purge tracking row as 'completed' INSIDE the TX so it
