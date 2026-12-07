@@ -63,7 +63,7 @@ func executeResolveUserLocation(ctx context.Context, deps *Deps, userID string, 
 		}
 		tagID := stringValue(row["source_id"])
 		name := stringValue(row["name"])
-		row["ref"] = encodeRouteResolverRef(routeResolverRef{
+		row["ref"] = encodeRouteResolverRef(userID, routeResolverRef{
 			Kind:      "location_tag",
 			Source:    "user_location",
 			SourceID:  tagID,
@@ -184,7 +184,7 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 		}
 		searchResult.Count = len(searchResult.Results)
 		for _, result := range searchResult.Results {
-			candidates = append(candidates, geocodePlaceCandidate(result))
+			candidates = append(candidates, geocodePlaceCandidate(userID, result))
 		}
 	}
 	sortRouteCandidateRows(candidates)
@@ -374,9 +374,9 @@ func geosearchPlaceType(sources map[string]bool) string {
 	return "place"
 }
 
-func geocodePlaceCandidate(result geosearch.Result) map[string]any {
+func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]any {
 	row := map[string]any{
-		"ref": encodeRouteResolverRef(routeResolverRef{
+		"ref": encodeRouteResolverRef(userID, routeResolverRef{
 			Kind:      result.Type,
 			Source:    string(result.Source),
 			Name:      result.Name,

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +19,15 @@ import (
 
 const maxRouteResolverCandidates = 20
 const routeResolverRefTTL = 30 * time.Minute
+
+// Route resolver refs are process-local and small (a few hundred bytes).
+// One search hands out up to maxRouteResolverCandidates refs, so a user may
+// hold routeResolverRefMaxPerUser refs (that user's oldest is evicted first)
+// and all users together routeResolverRefMaxEntries.
+const (
+	routeResolverRefMaxEntries = 16384
+	routeResolverRefMaxPerUser = 256
+)
 
 type routePoint struct {
 	Ref string   `json:"ref,omitempty"`
@@ -104,7 +112,11 @@ type routeResolverRef struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-var routeResolverRefCache sync.Map
+var routeResolverRefCache = newExpiringTokenStore(expiringTokenStoreLimits[routeResolverRef]{
+	TTL:         routeResolverRefTTL,
+	MaxEntries:  routeResolverRefMaxEntries,
+	MaxPerOwner: routeResolverRefMaxPerUser,
+})
 
 func ResolveRoutePlaceTool() *Tool {
 	return &Tool{
@@ -218,7 +230,7 @@ func SuggestRouteGoalTool() *Tool {
 	}
 }
 
-func executeResolveRoutePlace(ctx context.Context, deps *Deps, _ string, raw json.RawMessage) (any, error) {
+func executeResolveRoutePlace(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args resolveRoutePlaceArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode resolve_route_place args: %w", err)
@@ -234,7 +246,7 @@ func executeResolveRoutePlace(ctx context.Context, deps *Deps, _ string, raw jso
 	if err != nil {
 		return nil, err
 	}
-	candidates := addRefsToRouteCandidates(rows, "place")
+	candidates := addRefsToRouteCandidates(userID, rows, "place")
 	return map[string]any{
 		"query":            query,
 		"kind":             kind,
@@ -245,7 +257,7 @@ func executeResolveRoutePlace(ctx context.Context, deps *Deps, _ string, raw jso
 	}, nil
 }
 
-func executeResolveRouteFeature(ctx context.Context, deps *Deps, _ string, raw json.RawMessage) (any, error) {
+func executeResolveRouteFeature(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
 	var args resolveRouteFeatureArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, fmt.Errorf("decode resolve_route_feature args: %w", err)
@@ -265,7 +277,7 @@ func executeResolveRouteFeature(ctx context.Context, deps *Deps, _ string, raw j
 	if err != nil {
 		return nil, err
 	}
-	features := addRefsToRouteCandidates(rows, "feature")
+	features := addRefsToRouteCandidates(userID, rows, "feature")
 	return map[string]any{
 		"query":            query,
 		"feature_kind":     featureKind,
@@ -716,13 +728,13 @@ func addParam(params *[]any, value any) string {
 	return fmt.Sprintf("$%d", len(*params))
 }
 
-func addRefsToRouteCandidates(rows []map[string]any, refKind string) []map[string]any {
+func addRefsToRouteCandidates(userID string, rows []map[string]any, refKind string) []map[string]any {
 	for _, row := range rows {
 		lat := numberValue(row["lat"])
 		lng := numberValue(row["lng"])
 		name := stringValue(row["name"])
 		kind := stringValue(row["kind"])
-		row["ref"] = encodeRouteResolverRef(routeResolverRef{
+		row["ref"] = encodeRouteResolverRef(userID, routeResolverRef{
 			Kind:        kind,
 			Source:      stringValue(row["source"]),
 			SourceID:    stringValue(row["source_id"]),
@@ -740,12 +752,15 @@ func addRefsToRouteCandidates(rows []map[string]any, refKind string) []map[strin
 	return rows
 }
 
-func encodeRouteResolverRef(ref routeResolverRef) string {
+// encodeRouteResolverRef stores ref and returns its opaque token. ownerID is
+// the user the ref is handed to; it only bounds how many refs one user holds
+// and is not checked on decode (user_location refs carry their own UserID).
+func encodeRouteResolverRef(ownerID string, ref routeResolverRef) string {
 	token := uuid.NewString()
 	if ref.CreatedAt.IsZero() {
 		ref.CreatedAt = time.Now()
 	}
-	routeResolverRefCache.Store(token, ref)
+	routeResolverRefCache.Store(token, ownerID, ref)
 	return "route-ref:" + token
 }
 
@@ -758,13 +773,8 @@ func decodeRouteResolverRef(raw string) (routeResolverRef, error) {
 	if err != nil || parsedToken.String() != token {
 		return routeResolverRef{}, fmt.Errorf("invalid resolver ref")
 	}
-	cached, ok := routeResolverRefCache.Load(token)
+	ref, ok := routeResolverRefCache.Load(token)
 	if !ok {
-		return routeResolverRef{}, fmt.Errorf("resolver ref not found or expired")
-	}
-	ref, ok := cached.(routeResolverRef)
-	if !ok {
-		routeResolverRefCache.Delete(token)
 		return routeResolverRef{}, fmt.Errorf("resolver ref not found or expired")
 	}
 	if time.Since(ref.CreatedAt) > routeResolverRefTTL {

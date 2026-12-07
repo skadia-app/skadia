@@ -44,7 +44,7 @@ func TestNaturalRoutingToolsMetadata(t *testing.T) {
 
 func TestRouteResolverRefRoundTripAndRejectsForeignRefs(t *testing.T) {
 	ref := routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0}
-	encoded := encodeRouteResolverRef(ref)
+	encoded := encodeRouteResolverRef("", ref)
 	decoded, err := decodeRouteResolverRef(encoded)
 	if err != nil {
 		t.Fatalf("decodeRouteResolverRef: %v", err)
@@ -141,7 +141,7 @@ func TestGetRoutingCoverageUsesResolverRefsAndComputesTilesAndDEMCells(t *testin
 	t.Setenv("BROUTER_SEGMENTS_DIR", segmentsDir)
 	t.Setenv("DEM_DATA_DIR", demDir)
 
-	ref := encodeRouteResolverRef(routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0})
+	ref := encodeRouteResolverRef("", routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0})
 	result, err := executeGetRoutingCoverage(context.Background(), nil, "", json.RawMessage(`{
 		"place_refs": ["`+ref+`"],
 		"intent": "direct"
@@ -267,7 +267,7 @@ func TestPlanRouteBetweenConvertsNamedLatLngToLegacyLonLatPreview(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write rd5 fixture: %v", err)
 	}
-	startRef := encodeRouteResolverRef(routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0})
+	startRef := encodeRouteResolverRef("", routeResolverRef{Kind: "settlement", Source: "osm_pois", Name: "Synthetic Start", Lat: 48.0, Lng: 11.0})
 	var gotQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
@@ -303,7 +303,7 @@ func TestPlanRouteBetweenCoverageAcceptsOwnedUserLocationRefs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(segmentsDir, "E10_N45.rd5"), []byte("x"), 0o644); err != nil {
 		t.Fatalf("write rd5 fixture: %v", err)
 	}
-	startRef := encodeRouteResolverRef(routeResolverRef{Kind: "location_tag", Source: "user_location", UserID: userID, Name: "Saved Start", Lat: 48.0, Lng: 11.0})
+	startRef := encodeRouteResolverRef(userID, routeResolverRef{Kind: "location_tag", Source: "user_location", UserID: userID, Name: "Saved Start", Lat: 48.0, Lng: 11.0})
 	called := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
