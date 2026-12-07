@@ -501,10 +501,19 @@ func TestCheckResultJSON(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"algorithm_version", "distance", "elevation", "moving_time", "gps", "altitude"} {
+	for _, k := range []string{"algorithm_version", "distance", "elevation", "moving_time", "gps", "altitude", "speeds"} {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("missing key %q in %s", k, b)
 		}
+	}
+	speeds := m["speeds"].(map[string]any)
+	for _, k := range []string{"gps_max_ms", "gps_cum_max_m", "device_cum_max_m"} {
+		if _, ok := speeds[k]; !ok {
+			t.Fatalf("missing speeds key %q in %s", k, b)
+		}
+	}
+	if _, ok := speeds["device_max_ms"]; ok {
+		t.Fatalf("device_max_ms with GPS fixes: %s", b)
 	}
 	dist := m["distance"].(map[string]any)
 	for _, k := range []string{"metric", "eligibility", "file_value", "candidates", "verdict"} {
@@ -528,6 +537,16 @@ func TestCheckResultJSON(t *testing.T) {
 	b2, _ := json.Marshal(back)
 	if string(b) != string(b2) {
 		t.Fatalf("round trip differs:\n%s\n%s", b, b2)
+	}
+	if back.Speeds == nil || *back.Speeds.GPSMaxMS != *res.Speeds.GPSMaxMS || back.Speeds.GPSCumMaxM != res.Speeds.GPSCumMaxM {
+		t.Fatalf("speeds round trip: %+v, want %+v", back.Speeds, res.Speeds)
+	}
+	// A result cached before the speed summary decodes without one.
+	delete(m, "speeds")
+	old, _ := json.Marshal(m)
+	var noSpeeds Result
+	if err := json.Unmarshal(old, &noSpeeds); err != nil || noSpeeds.Speeds != nil {
+		t.Fatalf("result without speeds: %v %+v", err, noSpeeds.Speeds)
 	}
 	// Deterministic output.
 	b3, _ := json.Marshal(checkOf(ps, func(ci *CheckInput) {

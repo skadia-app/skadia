@@ -40,6 +40,19 @@ const (
 	excursionMaxPoints = 10
 )
 
+// Per-point speed: isolated peaks (see rejectSpeedPeaks). A step whose
+// point-to-point speed exceeds the spike threshold of the median of up to
+// peakNeighbourSteps contiguous steps on each side (one side at a segment
+// end or next to a gap) counts with that median. Fewer than
+// peakMinNeighbours neighbours leave the step as it is. Ten neighbours keep
+// the median at the surrounding speed when two or three noisy fixes sit
+// next to each other, and at the start of a segment, where the first step
+// enters the window twice (the first timestamp uses the next step).
+const (
+	peakNeighbourSteps = 5
+	peakMinNeighbours  = 3
+)
+
 // Cleaned GPS distance, step 2: endpoint outliers.
 const (
 	// endpointTestPoints: the first and last endpointTestPoints accepted

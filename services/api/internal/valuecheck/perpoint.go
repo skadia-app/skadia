@@ -23,67 +23,171 @@ func usablePoints(in Input) [][]int {
 // aligned to in.Points (cleaned GPS, device or scaled; see
 // ScaleCumulative).
 //
-// The window mirrors activityutil.SmoothSpeed: up to window points on each
-// side, stopping at a step with Δt < 0 or Δt >= 5 min, and widened while
-// all its points share one timestamp; it additionally
-// stops at a timer pause and a backward time jump. The speed is the change
-// of cumulative distance across the window divided by its duration, so it
-// smooths without a separate median pass. Points inside a stop window get
-// 0. Points outside the activity window, paused, duplicate, or without any
-// neighbour get nil. window <= 0 selects
-// activityutil.DefaultSpeedSmoothingWindow.
+// The filter is activityutil.SmoothSpeed's: a point-to-point speed, then a
+// centred median over up to window steps on each side. Points sharing one
+// timestamp (sub-second records at whole-second resolution) form one step:
+// its speed is the change of cumulative distance since the previous
+// timestamp divided by the time between them (the first timestamp of a run
+// uses the next one), and every point of it gets the same value. A step
+// across Δt >= 5 min, a timer pause or a backward time jump has no speed,
+// and the median window stops there. Before the median, an isolated peak
+// (a step faster than the spike threshold of the median of its neighbours)
+// counts with that neighbour median (rejectSpeedPeaks), so the maximum
+// speed does not sit on a few noisy fixes. The median removes a single position
+// jump that the cleaned distance still counts as one long step; a mean over
+// the window would spread it over every point of the window. Points inside
+// a stop window get 0. Points outside the activity window, paused, or
+// without any neighbour get nil. window <= 0 selects
+// activityutil.DefaultSpeedSmoothingWindow. The speed is linear in the
+// scale of cumM, so a scaled distance scales every speed.
 func PointSpeeds(in Input, cumM []float64, stops []TimeRange, window int) []*float64 {
+	out := make([]*float64, len(in.Points))
+	vals := make([]float64, len(in.Points)) // one backing array, not one allocation per point
+	eachPointSpeed(in, cumM, stops, window, func(i int, v float64) {
+		vals[i] = v
+		out[i] = &vals[i]
+	})
+	return out
+}
+
+// maxPointSpeed returns the maximum of PointSpeeds without building the
+// per-point slice; nil when no point has a speed.
+func maxPointSpeed(in Input, cumM []float64, stops []TimeRange, window int) *float64 {
+	best, ok := 0.0, false
+	eachPointSpeed(in, cumM, stops, window, func(_ int, v float64) {
+		if !ok || v > best {
+			best, ok = v, true
+		}
+	})
+	if !ok {
+		return nil
+	}
+	return &best
+}
+
+// eachPointSpeed calls emit with the speed of every point that has one
+// (see PointSpeeds), in segment order.
+func eachPointSpeed(in Input, cumM []float64, stops []TimeRange, window int, emit func(i int, v float64)) {
 	if window <= 0 {
 		window = activityutil.DefaultSpeedSmoothingWindow
 	}
-	out := make([]*float64, len(in.Points))
-	// Consecutive points of a segment may share a timestamp (sub-second
-	// records at whole-second resolution); they stay in the window, and the
-	// speed is taken over the window's whole time span.
-	contiguous := func(a, b int) bool {
-		ta, tb := in.Points[a].Time, in.Points[b].Time
-		dt := tb.Sub(ta)
-		return dt >= 0 && dt < gapThreshold && !in.pauseBetween(ta, tb)
-	}
+	groups := make([]speedStep, 0, len(in.Points)) // reused per segment
+	buf := make([]float64, 0, 2*window+1)
 	for _, seg := range usablePoints(in) {
-		for k, i := range seg {
-			if inAny(stops, in.Points[i].Time) {
-				out[i] = new(0.0)
-				continue
+		// Steps: runs of consecutive points with one timestamp.
+		groups = groups[:0]
+		for k := 0; k < len(seg); {
+			e := k + 1
+			for e < len(seg) && in.Points[seg[e]].Time.Equal(in.Points[seg[k]].Time) {
+				e++
 			}
-			lo, hi := k, k
-			for lo > 0 && k-lo < window && contiguous(seg[lo-1], seg[lo]) {
-				lo--
+			groups = append(groups, speedStep{from: k, to: e, t: in.Points[seg[k]].Time, cumM: cumM[seg[e-1]]})
+			k = e
+		}
+		// linked(g): steps g-1 and g are contiguous.
+		for g := 1; g < len(groups); g++ {
+			a, b := groups[g-1].t, groups[g].t
+			dt := b.Sub(a)
+			groups[g].linked = dt > 0 && dt < gapThreshold && !in.pauseBetween(a, b)
+		}
+		linked := func(g int) bool { return groups[g].linked }
+		rate := func(a, b int) float64 {
+			return max(0, groups[b].cumM-groups[a].cumM) / groups[b].t.Sub(groups[a].t).Seconds()
+		}
+		for g := range groups {
+			switch {
+			case g > 0 && linked(g):
+				groups[g].v, groups[g].ok = rate(g-1, g), true
+			case g+1 < len(groups) && linked(g+1):
+				groups[g].v, groups[g].ok = rate(g, g+1), true
 			}
-			for hi < len(seg)-1 && hi-k < window && contiguous(seg[hi], seg[hi+1]) {
-				hi++
-			}
-			span := func() float64 { return in.Points[seg[hi]].Time.Sub(in.Points[seg[lo]].Time).Seconds() }
-			// A window whose points all share one timestamp is widened
-			// until it spans time.
-			for span() <= 0 {
-				grew := false
-				if hi < len(seg)-1 && contiguous(seg[hi], seg[hi+1]) {
-					hi++
-					grew = true
+		}
+		rejectSpeedPeaks(groups, &buf)
+		for g := range groups {
+			v, ok := 0.0, false
+			if groups[g].ok {
+				buf = append(buf[:0], groups[g].v)
+				for j := 1; j <= window && g-j >= 0 && linked(g-j+1); j++ {
+					if groups[g-j].ok {
+						buf = append(buf, groups[g-j].v)
+					}
 				}
-				if span() <= 0 && lo > 0 && contiguous(seg[lo-1], seg[lo]) {
-					lo--
-					grew = true
+				for j := 1; j <= window && g+j < len(groups) && linked(g+j); j++ {
+					if groups[g+j].ok {
+						buf = append(buf, groups[g+j].v)
+					}
 				}
-				if !grew {
-					break
+				v, ok = activityutil.Median(buf), true
+			}
+			for _, i := range seg[groups[g].from:groups[g].to] {
+				switch {
+				case inAny(stops, in.Points[i].Time):
+					emit(i, 0)
+				case ok:
+					emit(i, v)
 				}
 			}
-			dt := span()
-			if dt <= 0 {
-				continue
-			}
-			a, b := seg[lo], seg[hi]
-			out[i] = new(max(0, cumM[b]-cumM[a]) / dt)
 		}
 	}
-	return out
+}
+
+// rejectSpeedPeaks replaces the point-to-point speed of every isolated peak
+// in groups by the median of its neighbours: a step whose speed exceeds
+// spikeThreshold of the median of the speeds of up to peakNeighbourSteps
+// contiguous steps on each side (itself excluded; at least
+// peakMinNeighbours of them). The medians are taken over the original
+// speeds, so the order of the steps does not matter.
+//
+// The centred median of eachPointSpeed removes one peak in its window, but
+// not a peak that enters the window twice (the first timestamp of a run
+// carries the speed of the next step) or a second noisy step close by.
+// Distances are not touched: the step keeps its share of the cumulative
+// distance, only its speed counts as the surrounding speed.
+func rejectSpeedPeaks(groups []speedStep, buf *[]float64) {
+	for g := range groups {
+		groups[g].peak = false
+		if !groups[g].ok {
+			continue
+		}
+		nb := (*buf)[:0]
+		for j := 1; j <= peakNeighbourSteps && g-j >= 0 && groups[g-j+1].linked; j++ {
+			if groups[g-j].ok {
+				nb = append(nb, groups[g-j].v)
+			}
+		}
+		for j := 1; j <= peakNeighbourSteps && g+j < len(groups) && groups[g+j].linked; j++ {
+			if groups[g+j].ok {
+				nb = append(nb, groups[g+j].v)
+			}
+		}
+		*buf = nb
+		if len(nb) < peakMinNeighbours {
+			continue
+		}
+		ref := activityutil.Median(nb)
+		if groups[g].v > spikeThreshold(ref) {
+			groups[g].peak, groups[g].ref = true, ref
+		}
+	}
+	for g := range groups {
+		if groups[g].peak {
+			groups[g].v = groups[g].ref
+		}
+	}
+}
+
+// speedStep is one timestamp of a segment for PointSpeeds: the points
+// seg[from:to], their time, the cumulative distance at the last of them,
+// the point-to-point speed (ok false: none), and whether the step before
+// it is contiguous (linked). peak marks an isolated peak whose speed
+// counts as ref, the median of its neighbours (rejectSpeedPeaks).
+type speedStep struct {
+	from, to   int
+	t          time.Time
+	cumM       float64
+	v, ref     float64
+	ok, linked bool
+	peak       bool
 }
 
 // inAny reports whether t lies inside one of the (closed) ranges.
@@ -108,6 +212,7 @@ func inAny(rs []TimeRange, t time.Time) bool {
 // get nil; a NaN altitude counts as none, like in DeriveElevation.
 func PointGrades(in Input, cumM []float64) []*float64 {
 	out := make([]*float64, len(in.Points))
+	vals := make([]float64, len(in.Points)) // one backing array, not one allocation per point
 	for _, seg := range usablePoints(in) {
 		var idx []int
 		var alts, dists []float64
@@ -149,7 +254,9 @@ func PointGrades(in Input, cumM []float64) []*float64 {
 				}
 			}
 			g := (smoothed[b] - smoothed[a]) / (dists[b] - dists[a]) * 100
-			out[idx[k]] = new(max(-gradeClampPct, min(gradeClampPct, g)))
+			i := idx[k]
+			vals[i] = max(-gradeClampPct, min(gradeClampPct, g))
+			out[i] = &vals[i]
 		}
 	}
 	return out
