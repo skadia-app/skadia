@@ -56,16 +56,19 @@ type RequiredIndex struct {
 var requiredIndexes = []RequiredIndex{
 	// osm_ways: geometry (routing graph tiles, enrichment), unique osm_id
 	// (ON CONFLICT (osm_id) of the region merge), way_id (enrichment
-	// updates), name trigram (street search).
+	// updates), name trigram (street search, similar names), lower-case
+	// name (street search, exact and prefix matches).
 	{Name: "osm_ways_geom_idx", Table: "osm_ways", Body: "USING gist (geom)"},
 	{Name: "idx_osm_ways_osm_id", Table: "osm_ways", Unique: true, Body: "USING btree (osm_id)"},
 	{Name: "idx_osm_ways_way_id", Table: "osm_ways", Body: "USING btree (way_id)"},
 	{Name: "idx_osm_ways_name_trgm", Table: "osm_ways", Body: "USING gin (name gin_trgm_ops) WHERE (name IS NOT NULL)"},
+	{Name: "idx_osm_ways_name_lower", Table: "osm_ways", Body: `USING btree (lower(name) COLLATE "C", name, osm_id) WHERE (name IS NOT NULL)`},
 
 	// osm_pois: geometry, per-category partial geometry indexes (category
 	// filtered spatial lookups), category, osm_id ((osm_type, osm_id) joins
 	// of summit tiles and the summit collection), name trigram (place
-	// search), source_region (region removal).
+	// search, similar names), lower-case place name (place search, exact and
+	// prefix matches), source_region (region removal).
 	{Name: "idx_osm_pois_geom", Table: "osm_pois", Body: "USING gist (geom)"},
 	{Name: "idx_osm_pois_summit", Table: "osm_pois", Body: "USING gist (geom) WHERE (category = 'summit'::text)"},
 	{Name: "idx_osm_pois_pass", Table: "osm_pois", Body: "USING gist (geom) WHERE (category = 'pass'::text)"},
@@ -82,6 +85,7 @@ var requiredIndexes = []RequiredIndex{
 	{Name: "idx_osm_pois_category", Table: "osm_pois", Body: "USING btree (category)"},
 	{Name: "idx_osm_pois_osm_id", Table: "osm_pois", Body: "USING btree (osm_id)"},
 	{Name: "idx_osm_pois_name_trgm", Table: "osm_pois", Body: "USING gin (name gin_trgm_ops) WHERE (name IS NOT NULL)"},
+	{Name: "idx_osm_pois_place_name_lower", Table: "osm_pois", Body: `USING btree (lower(name) COLLATE "C", name, osm_id) WHERE ((name IS NOT NULL) AND (category = ANY (ARRAY['settlement'::text, 'summit'::text, 'pass'::text])))`},
 	{Name: "idx_osm_pois_region", Table: "osm_pois", Body: "USING btree (source_region)"},
 
 	// osm_boundaries: geometry, municipality lookups (admin_level 8),

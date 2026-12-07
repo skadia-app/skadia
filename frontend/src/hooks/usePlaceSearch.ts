@@ -14,7 +14,7 @@ interface PlaceSearchResponse {
   results: PlaceSearchResult[]
 }
 
-export const PLACE_SEARCH_MIN_LENGTH = 3
+export const PLACE_SEARCH_MIN_LENGTH = 2
 export const PLACE_SEARCH_DEBOUNCE_MS = 500
 const PLACE_SEARCH_LIMIT = 5
 
