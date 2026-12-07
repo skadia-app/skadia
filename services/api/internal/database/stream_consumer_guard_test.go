@@ -81,6 +81,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/effective_streams.go:GetEffectiveStreamPoints":                    {consumerEffective, "effective loader"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight":         {consumerEffective, "effective loader; file-only activities delegate to the raw lightweight loader"},
 	"internal/database/effective_streams.go:GetEffectiveStreams":                         {consumerEffective, "effective loader; file-only activities delegate to the raw loader"},
+	"internal/database/effective_streams_probe.go:ProbeEffectiveStream":                  {consumerEffective, "calibration probe: counts stored rows outside the window and runs the derived load for given sources"},
 	"internal/database/enrichment_db.go:GetStreamPointNearTime":                          {consumerNA, "time, lat, lng only"},
 	"internal/database/gdpr.go:DeleteUserData":                                           {consumerRaw, "writer, covered by the streams_rev guard (user deletion)"},
 	"internal/database/segments.go:GetActivityGPSStream":                                 {consumerRaw, "raw geometry loader (lat, lng, speed); consumers that need effective speed use GetEffectiveGPSStream"},

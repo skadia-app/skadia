@@ -99,8 +99,22 @@ func TestSchemaTx(t *testing.T) {
 		if _, err := tx.Begin(ctx); !errors.Is(err, errCalibrationWrite) {
 			t.Fatalf("savepoint: %v", err)
 		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('max_parallel_workers_per_gather', $1, false)`, "2"); !errors.Is(err, errCalibrationWrite) {
+			t.Fatalf("session setting: %v", err)
+		}
 		if len(in.sql) != 0 {
 			t.Fatalf("write reached the server: %v", in.sql)
+		}
+	})
+
+	t.Run("transaction-local planner setting passes", func(t *testing.T) {
+		in := &recordTx{}
+		tx := newSchemaTx(in, full)
+		if _, err := tx.Exec(ctx, localSettingSQL, "2"); err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+		if len(in.sql) != 1 || in.sql[0] != localSettingSQL {
+			t.Fatalf("sql %v", in.sql)
 		}
 	})
 }

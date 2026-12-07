@@ -119,7 +119,15 @@ func (t schemaTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	return t.Tx.QueryRow(ctx, t.rewrite(sql), args...)
 }
 
-func (t schemaTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+// localSettingSQL is the only statement Exec passes on: the check loader
+// restores a transaction-local planner setting with it. It changes no data
+// and is allowed inside a READ ONLY transaction.
+const localSettingSQL = `SELECT set_config('max_parallel_workers_per_gather', $1, true)`
+
+func (t schemaTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if sql == localSettingSQL {
+		return t.Tx.Exec(ctx, sql, args...)
+	}
 	return pgconn.CommandTag{}, errCalibrationWrite
 }
 

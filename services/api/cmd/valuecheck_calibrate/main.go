@@ -13,6 +13,11 @@
 //	# per metric, by source class and device product:
 //	go run ./cmd/valuecheck_calibrate -plan -jsonl /tmp/plan.jsonl
 //
+//	# with -plan: derive the effective stream of every activity whose plan
+//	# yields a non-file distance or elevation-model altitude, and compare
+//	# the derived distance and maximum speed with the planned totals:
+//	go run ./cmd/valuecheck_calibrate -plan -effective
+//
 // Writes NOTHING to the DB: the connection sets default_transaction_read_only,
 // every activity is read inside a READ ONLY transaction, the loaders run on a
 // transaction wrapper that refuses writes, and the tool checks the setting on
@@ -47,8 +52,10 @@ type config struct {
 	allSports bool
 	jsonlPath string
 	// plan: report what a re-evaluation would decide (PlanActivityTotalsTx).
-	plan   bool
-	schema valueSchema
+	plan bool
+	// effective (with plan): report the effective stream consistency.
+	effective bool
+	schema    valueSchema
 }
 
 func main() {
@@ -61,13 +68,14 @@ func main() {
 	noGPSFilter := flag.Bool("include-no-gps", false, "also check activities without GPS")
 	jsonl := flag.String("jsonl", "", "write one JSON line per checked activity (labels + full result) to this file")
 	plan := flag.Bool("plan", false, "report the planned decision per metric (stored decisions, device rules and the auto-correction setting applied)")
+	effective := flag.Bool("effective", false, "with -plan: derive the effective stream of each activity with a non-file distance or dem elevation and compare it with the planned totals")
 	flag.Parse()
 
 	if *dbURL == "" {
 		fmt.Fprintln(os.Stderr, "need -db-url or DATABASE_URL")
 		os.Exit(2)
 	}
-	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl, plan: *plan}
+	cfg := config{userID: *user, limit: *limit, workers: max(1, *workers), allSports: *noGPSFilter, jsonlPath: *jsonl, plan: *plan, effective: *effective}
 	switch inc := valuecheck.LiftInclusion(*liftInc); inc {
 	case valuecheck.LiftsUnknown, valuecheck.LiftsIncluded, valuecheck.LiftsExcluded:
 		cfg.lifts = inc
@@ -77,6 +85,10 @@ func main() {
 	}
 	if cfg.plan && cfg.lifts != valuecheck.LiftsUnknown {
 		fmt.Fprintln(os.Stderr, "-plan uses the production lift inclusion; drop -lift-inclusion")
+		os.Exit(2)
+	}
+	if cfg.effective && !cfg.plan {
+		fmt.Fprintln(os.Stderr, "-effective needs -plan")
 		os.Exit(2)
 	}
 	for s := range strings.SplitSeq(*idList, ",") {
@@ -171,6 +183,7 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	detail := len(cfg.ids) > 0
 	t := newTally()
 	pt := newPlanTally()
+	var effLines []*effectiveLine
 	var done, failed atomic.Int64
 	start := time.Now()
 	for o := range results {
@@ -187,6 +200,10 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 			if o.plan != nil {
 				pt.add(o.rec.Class, o.rec.Product, o.plan.actions(), o.plan.fallbacks())
 				line.Flags, line.Plan = &o.plan.flags, o.plan.lines()
+				if o.plan.effective != nil {
+					line.Effective = o.plan.effective
+					effLines = append(effLines, o.plan.effective)
+				}
 			}
 			if jw != nil {
 				if err := jw.Encode(line); err != nil {
@@ -210,6 +227,9 @@ func run(ctx context.Context, dbURL string, cfg config) error {
 	t.write(os.Stdout)
 	if cfg.plan {
 		pt.write(os.Stdout)
+	}
+	if cfg.effective {
+		writeEffectiveReport(os.Stdout, effLines)
 	}
 	if failed.Load() > 0 {
 		fmt.Printf("\nfailed activities: %d\n", failed.Load())
@@ -287,6 +307,9 @@ type planOutcome struct {
 	parent bool
 	flags  valuecheck.ActivityFlags
 	plan   database.ValueTotalsPlan
+	// effective is the -effective outcome (nil = not requested or nothing
+	// derived).
+	effective *effectiveLine
 }
 
 func (p *planOutcome) actions() map[valuecheck.Metric]string {
@@ -354,6 +377,11 @@ func planOne(ctx context.Context, pool *pgxpool.Pool, id string, cfg config) (pl
 		out.res = *out.plan.Result
 	}
 	out.rec = row.record(out.res)
+	if cfg.effective {
+		if out.effective, err = probeEffective(ctx, stx, id, out.plan); err != nil {
+			return out, err
+		}
+	}
 	return out, nil
 }
 
@@ -369,4 +397,6 @@ type activityLine struct {
 	// Flags and Plan are set by -plan.
 	Flags *valuecheck.ActivityFlags      `json:"flags,omitempty"`
 	Plan  map[valuecheck.Metric]planLine `json:"plan,omitempty"`
+	// Effective is set by -effective.
+	Effective *effectiveLine `json:"effective,omitempty"`
 }
