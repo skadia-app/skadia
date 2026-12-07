@@ -21,8 +21,8 @@ FIX=skadia_tfix_
 export SKADIA_TEST_DB_NAME_PREFIX="$FIX"
 cleanup_dirs+=("$GC_STATE_DIR")
 
-cleanup() {
-  local spec backup target db
+drop_fixture_dbs() {
+  local db
   for db in "${cleanup_dbs[@]:-}"; do
     [ -n "$db" ] || continue
     (
@@ -35,6 +35,15 @@ DROP DATABASE IF EXISTS :"db";
 SQL
     )
   done
+  cleanup_dbs=()
+}
+
+cleanup() {
+  local spec backup target
+  # The suite's own worktree database also uses the fixture prefix; do not
+  # leave it behind.
+  cleanup_dbs+=("$FIX$(source "$SCRIPT_DIR/lib.sh"; worktree_slug 2>/dev/null)")
+  drop_fixture_dbs
   for spec in "${restore_specs[@]:-}"; do
     backup="${spec%%::*}"
     target="${spec#*::}"
@@ -61,13 +70,24 @@ assert_eq() {
     echo "  FAIL: $name"
     echo "    actual:   $actual"
     echo "    expected: $expected"
+    TEST_FAILED=1
     return 1
   fi
 }
 
+# run_test fails when the test returns non-zero or when any assertion inside
+# it failed, also one whose status the test did not propagate. Fixture
+# databases are dropped after every test.
 run_test() {
   echo "=== $1 ==="
-  "$@" || { echo "  test runner: FAILURE"; return 1; }
+  TEST_FAILED=0
+  local rc=0
+  "$@" || rc=$?
+  drop_fixture_dbs
+  if [ "$rc" -ne 0 ] || [ "$TEST_FAILED" -ne 0 ]; then
+    echo "  test runner: FAILURE"
+    exit 1
+  fi
 }
 
 test_help_exits_zero() {
@@ -191,6 +211,9 @@ test_ensure_creates_db_first_call() {
     >/dev/null 2>&1 \
     || { echo "  FAIL: activity_lift_candidates not present after ensure"; return 1; }
   echo "  PASS: ensure creates DB and applies migrations"
+  local comment_path
+  comment_path="$(source "$SCRIPT_DIR/lib.sh"; gc_registration "$(worktree_db_name)" | cut -f1)"
+  assert_eq "$comment_path" "$(git rev-parse --show-toplevel)" "ensure registers the worktree path in the database comment"
 }
 
 test_ensure_idempotent_when_fingerprint_unchanged() {
@@ -353,6 +376,7 @@ SQL
 assert_db_dropped() {
   if db_exists "$1"; then
     echo "  FAIL: $2"
+    TEST_FAILED=1
     return 1
   fi
   echo "  PASS: $2"
@@ -361,6 +385,7 @@ assert_db_dropped() {
 assert_db_kept() {
   if ! db_exists "$1"; then
     echo "  FAIL: $2"
+    TEST_FAILED=1
     return 1
   fi
   echo "  PASS: $2"
@@ -485,7 +510,7 @@ test_gc_keeps_locked_worktree_db() {
 test_gc_follows_moved_worktree() {
   # shellcheck source=lib.sh
   source "$SCRIPT_DIR/lib.sh"
-  local repo wt moved slug moved_slug db fp
+  local repo wt moved slug moved_slug moved_db fp
   repo="$(make_git_repo)"
   wt="$repo-wt"
   moved="$repo-moved"
@@ -493,8 +518,8 @@ test_gc_follows_moved_worktree() {
   git -C "$repo" worktree add -q --detach "$wt"
   slug="$(worktree_slug_for_path "$wt")"
   fp="$(migrations_fingerprint_for_root "$wt")"
-  db="${FIX}${slug}"
-  make_registered_db "$db" "$wt" 0 "$fp"
+  moved_db="${FIX}${slug}"
+  make_registered_db "$moved_db" "$wt" 0 "$fp"
 
   git -C "$repo" worktree move "$wt" "$moved"
   moved_slug="$(worktree_slug_for_path "$moved")"
@@ -504,16 +529,79 @@ test_gc_follows_moved_worktree() {
   fi
 
   (cd "$repo" && "$TEST_DB_SH" gc 2>/dev/null)
-  assert_db_kept "$db" "gc keeps a recently used DB whose recorded path moved away"
+  assert_db_kept "$moved_db" "gc keeps a recently used DB whose recorded path moved away"
 
   (cd "$moved" && "$TEST_DB_SH" ensure >/dev/null 2>&1)
   local path
-  path="$(fixture_psql "$db" -c "SELECT worktree_path FROM _test_meta WHERE id = 1")"
+  path="$(fixture_psql "$moved_db" -c "SELECT worktree_path FROM _test_meta WHERE id = 1")"
   assert_eq "$path" "$moved" "ensure records the new path of a moved worktree"
+  path="$(source "$SCRIPT_DIR/lib.sh"; gc_registration "$moved_db" | cut -f1)"
+  assert_eq "$path" "$moved" "ensure records the new path in the database comment"
 
-  fixture_psql "$db" -c "UPDATE _test_meta SET last_used_at = now() - interval '2 hours'" >/dev/null
+  register_test_db "$moved_db" "$moved" fixture 7200
   (cd "$repo" && "$TEST_DB_SH" gc 2>/dev/null)
-  assert_db_kept "$db" "gc keeps the DB of a moved worktree after ensure ran there"
+  assert_db_kept "$moved_db" "gc keeps the DB of a moved worktree after ensure ran there"
+}
+
+test_gc_uses_database_comment_registration() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local parent repo
+  parent="$(new_parent_dir)"
+  repo="$(make_git_repo)"
+
+  make_registered_db "${FIX}0000000000d1" -
+  register_test_db "${FIX}0000000000d1" "$parent/removed-worktree" fixture 7200
+  make_registered_db "${FIX}0000000000d2" -
+  register_test_db "${FIX}0000000000d2" "$parent/removed-worktree" fixture 60
+  # The comment wins over a stale _test_meta row.
+  make_registered_db "${FIX}0000000000d3" "$parent/removed-worktree"
+  register_test_db "${FIX}0000000000d3" "$repo" fixture 7200
+
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+
+  assert_db_dropped "${FIX}0000000000d1" "gc drops an orphan registered only by its comment"
+  assert_db_kept "${FIX}0000000000d2" "gc keeps a recently used comment-registered orphan"
+  assert_db_kept "${FIX}0000000000d3" "gc prefers the comment over _test_meta"
+}
+
+test_gc_drops_db_whose_first_migration_failed() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local repo db rc=0
+  repo="$(make_git_repo)"
+  db="${FIX}$(worktree_slug_for_path "$repo")"
+  cleanup_dbs+=("$db")
+  # The fixture repository has no Go module, so the migration step fails.
+  (cd "$repo" && "$TEST_DB_SH" ensure >/dev/null 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "  FAIL: ensure unexpectedly succeeded in the fixture repository"
+    return 1
+  fi
+  assert_db_kept "$db" "a failed first migration leaves the database behind"
+  register_test_db "$db" "$repo" fixture 7200
+  rm -rf "$repo"
+
+  "$TEST_DB_SH" gc 2>/dev/null
+  assert_db_dropped "$db" "gc drops the database of a removed worktree whose migration failed"
+}
+
+test_gc_drops_db_of_replaced_worktree() {
+  # shellcheck source=lib.sh
+  source "$SCRIPT_DIR/lib.sh"
+  local repo parent own
+  repo="$(make_git_repo)"
+  parent="$(new_parent_dir)"
+  own="${FIX}$(worktree_slug_for_path "$repo")"
+  make_registered_db "${FIX}0000000000b1" "$repo" $((8 * 86400))
+  make_registered_db "${FIX}0000000000b4" "$repo" 86400
+  make_registered_db "$own" "$repo" $((8 * 86400))
+
+  (cd "$parent" && "$TEST_DB_SH" gc 2>/dev/null)
+
+  assert_db_dropped "${FIX}0000000000b1" "gc drops a week-old DB whose path holds another worktree"
+  assert_db_kept "${FIX}0000000000b4" "gc keeps a recently used DB whose path holds another worktree"
+  assert_db_kept "$own" "gc keeps a week-old DB of the worktree at its path"
 }
 
 test_gc_drops_db_with_timescaledb_scheduler() {
@@ -535,6 +623,15 @@ SQL
     [ "$n" = "0" ] || break
     sleep 0.2
   done
+  if [ "$n" = "0" ]; then
+    local workers max
+    workers="$(source "$SCRIPT_DIR/lib.sh"; psql_admin -c "SELECT count(*) FROM pg_stat_activity WHERE backend_type LIKE 'TimescaleDB%'")"
+    max="$(source "$SCRIPT_DIR/lib.sh"; psql_admin -c "SHOW timescaledb.max_background_workers")"
+    if [ "$workers" -ge "$max" ]; then
+      echo "  PASS: all $max TimescaleDB background workers are busy; nothing to check"
+      return 0
+    fi
+  fi
   assert_eq "$n" "1" "a TimescaleDB scheduler runs for the fixture DB"
 
   "$TEST_DB_SH" gc 2>/dev/null
@@ -709,6 +806,9 @@ run_test test_gc_keeps_current_worktree_db
 run_test test_gc_keeps_busy_db
 run_test test_gc_keeps_locked_worktree_db
 run_test test_gc_follows_moved_worktree
+run_test test_gc_uses_database_comment_registration
+run_test test_gc_drops_db_whose_first_migration_failed
+run_test test_gc_drops_db_of_replaced_worktree
 run_test test_gc_drops_db_with_timescaledb_scheduler
 run_test test_gc_races_with_connecting_client
 run_test test_gc_outside_git_repository

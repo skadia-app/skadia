@@ -117,6 +117,29 @@ cmd_with_worktree_db_lock() {
   "$@"
 }
 
+# register_test_db records the worktree path, branch, and last use in the
+# database comment. gc reads it from the admin database without connecting to
+# the test database, so a database whose first migration failed (and that
+# therefore has no _test_meta) can still be collected. idle_seconds backdates
+# the last use (tests only).
+register_test_db() {
+  local db="$1" path="$2" branch="$3" idle="${4:-0}"
+  [[ "$idle" =~ ^[0-9]{1,10}$ ]] || idle=0
+  case "$path" in
+    *$'\n'*|*$'\t'*)
+      echo "test_db.sh: worktree path contains a newline or tab; $db stays unregistered" >&2
+      return 0 ;;
+  esac
+  psql_admin --set=db="$db" --set=path="$path" --set=branch="$branch" \
+    --set=idle="$idle" >/dev/null <<'SQL'
+SELECT format('COMMENT ON DATABASE %I IS %L', :'db',
+  E'skadia-test-db v1\nlast_used_epoch='
+  || (floor(extract(epoch FROM now())) - :idle)::bigint
+  || E'\nbranch=' || translate(:'branch', E'\n\t', '  ')
+  || E'\nworktree_path=' || :'path') \gexec
+SQL
+}
+
 cmd_ensure_locked() {
   local db fingerprint repo_root branch
   db="$(worktree_db_name)"
@@ -142,6 +165,7 @@ UPDATE _test_meta
 SET worktree_path = :'repo_root', branch = :'branch', last_used_at = now()
 WHERE id = 1;
 SQL
+    register_test_db "$db" "$repo_root" "$branch"
     echo "test_db.sh: $db is current (fingerprint=$fingerprint)" >&2
     return 0
   fi
@@ -159,6 +183,7 @@ SQL
   psql_admin --set=db="$db" --set=owner="$SKADIA_TEST_PG_USER" <<'SQL'
 CREATE DATABASE :"db" OWNER :"owner";
 SQL
+  register_test_db "$db" "$repo_root" "$branch"
 
 	(
 		cd "$repo_root/services/api" || exit
@@ -181,6 +206,7 @@ CREATE TABLE _test_meta (
 INSERT INTO _test_meta (worktree_path, branch, migrations_fingerprint)
 VALUES (:'repo_root', :'branch', :'fingerprint');
 SQL
+  register_test_db "$db" "$repo_root" "$branch"
 }
 
 cmd_ensure() {
@@ -225,6 +251,9 @@ SQL
 : "${SKADIA_TEST_DB_AUTO_GC_INTERVAL:=3600}"
 # gc never drops a database that was used more recently than this.
 TEST_DB_GC_MIN_IDLE_SECONDS=3600
+# A database whose recorded path now holds a different worktree (removed and
+# recreated at the same path) is dropped after this much idle time.
+TEST_DB_GC_REPLACED_IDLE_SECONDS=604800
 
 TEST_DB_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -330,9 +359,26 @@ locked_worktree_paths() {
 }
 
 # gc_registration prints "<worktree_path>\t<idle_seconds>" for a database
-# registered by this script, or nothing.
+# registered by this script, or nothing. The database comment written by
+# register_test_db takes precedence; databases created before it existed are
+# read from their _test_meta table.
 gc_registration() {
-  local db="$1"
+  local db="$1" reg
+  reg="$(psql_admin --set=db="$db" 2>/dev/null <<'SQL'
+SELECT substring(c FROM E'\nworktree_path=([^\n\t]*)$') || E'\t'
+  || (floor(extract(epoch FROM now()))
+      - substring(c FROM E'\nlast_used_epoch=([0-9]{1,12})\n')::bigint)::bigint
+FROM (
+  SELECT shobj_description(oid, 'pg_database') AS c
+  FROM pg_database WHERE datname = :'db'
+) d
+WHERE c LIKE E'skadia-test-db v1\n%';
+SQL
+)" || reg=""
+  if [ -n "$reg" ]; then
+    printf '%s\n' "$reg"
+    return 0
+  fi
   PGPASSWORD="$SKADIA_TEST_PG_PASSWORD" psql \
     -h "$SKADIA_TEST_PG_HOST" -p "$SKADIA_TEST_PG_PORT" \
     -U "$SKADIA_TEST_PG_USER" -d "$db" \
@@ -403,7 +449,7 @@ SELECT datname FROM pg_database WHERE datname ~ :'re' ORDER BY datname;
 SQL
 )" || return 1
 
-  local db reg path idle state rc
+  local db reg path idle state rc reason path_slug
   while IFS= read -r db; do
     [ -n "$db" ] || continue
     if [ "$db" = "$current_db" ]; then
@@ -417,8 +463,18 @@ SQL
       continue
     fi
     state="$(registered_worktree_state "$path")"
+    reason="worktree $path gone"
     case "$state" in
-      present) continue ;;
+      present)
+        # The path holds a worktree, but maybe not the one this database
+        # belongs to: the name carries the slug of its worktree.
+        path_slug="$(worktree_slug_for_path "$path" 2>/dev/null)" || continue
+        if [ -z "$path_slug" ] || [ "${db#"$prefix_re"}" = "$path_slug" ] \
+            || [ "$idle" -lt "$TEST_DB_GC_REPLACED_IDLE_SECONDS" ]; then
+          continue
+        fi
+        reason="$path now holds another worktree"
+        ;;
       invalid)
         [ "$log_keep" -eq 0 ] || echo "$prefix $db: $path exists but is not a Git worktree - leaving alone" >&2
         continue ;;
@@ -437,7 +493,7 @@ SQL
     rc=0
     gc_drop_database "$db" || rc=$?
     case "$rc" in
-      0) echo "$prefix dropped $db (worktree $path gone)" >&2 ;;
+      0) echo "$prefix dropped $db ($reason)" >&2 ;;
       2) [ "$log_keep" -eq 0 ] || echo "$prefix $db is in use - leaving alone" >&2 ;;
       *) echo "$prefix could not drop $db" >&2; failures=$((failures + 1)) ;;
     esac
