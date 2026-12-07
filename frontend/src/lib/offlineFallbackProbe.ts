@@ -8,6 +8,11 @@ export const EXTERNAL_BASE_PROBE_TIMEOUT_MS = 3000
 export const EXTERNAL_BASE_REPROBE_INTERVAL_MS = 60_000
 /** Minimum spacing between re-probes of one host, whatever triggers them. */
 export const EXTERNAL_BASE_REPROBE_MIN_GAP_MS = 10_000
+/**
+ * Interval at which a reachable host that a mounted map still uses is checked
+ * again, so a connection lost mid-session moves maps to the offline layer.
+ */
+export const EXTERNAL_BASE_RECHECK_INTERVAL_MS = 60_000
 
 export interface ExternalProbeTarget {
   url: string
@@ -97,6 +102,9 @@ interface HostProbeEntry {
 }
 
 const hostEntries = new Map<string, HostProbeEntry>()
+/** Number of mounted maps per host that currently use an external base layer. */
+const watchCounts = new Map<string, number>()
+let recheckTimer: ReturnType<typeof setInterval> | null = null
 let fallbackToastShown = false
 const listeners = new Set<() => void>()
 
@@ -220,12 +228,61 @@ function retryAllUnreachable(): void {
   }
 }
 
+/**
+ * Probes a reachable host that a map still uses again (rate-limited like
+ * retries). An unreachable host already has its own background retry.
+ */
+function recheckReachableHost(originKey: string): void {
+  const entry = hostEntries.get(originKey)
+  if (!entry || entry.status !== 'reachable' || entry.promise) return
+  if (Date.now() - entry.lastAttemptAt < EXTERNAL_BASE_REPROBE_MIN_GAP_MS) return
+  void runProbe(entry)
+}
+
+function recheckWatchedHosts(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  for (const origin of watchCounts.keys()) {
+    recheckReachableHost(origin)
+  }
+}
+
+/**
+ * Registers a mounted map that uses an external base layer from this host.
+ * While at least one map watches a host, its reachability is rechecked every
+ * EXTERNAL_BASE_RECHECK_INTERVAL_MS (skipped while the page is hidden) and
+ * when the browser reports going offline. Returns an idempotent unwatch.
+ */
+export function watchExternalBaseHost(originKey: string): () => void {
+  watchCounts.set(originKey, (watchCounts.get(originKey) ?? 0) + 1)
+  if (recheckTimer === null) {
+    recheckTimer = setInterval(recheckWatchedHosts, EXTERNAL_BASE_RECHECK_INTERVAL_MS)
+  }
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    const remaining = (watchCounts.get(originKey) ?? 1) - 1
+    if (remaining > 0) {
+      watchCounts.set(originKey, remaining)
+    } else {
+      watchCounts.delete(originKey)
+    }
+    if (watchCounts.size === 0 && recheckTimer !== null) {
+      clearInterval(recheckTimer)
+      recheckTimer = null
+    }
+  }
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('online', retryAllUnreachable)
+  window.addEventListener('offline', recheckWatchedHosts)
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') retryAllUnreachable()
+    if (document.visibilityState !== 'visible') return
+    retryAllUnreachable()
+    recheckWatchedHosts()
   })
 }
 
@@ -235,6 +292,11 @@ export function resetOfflineFallbackProbeForTests(): void {
     if (entry.retryTimer !== null) clearTimeout(entry.retryTimer)
   }
   hostEntries.clear()
+  watchCounts.clear()
+  if (recheckTimer !== null) {
+    clearInterval(recheckTimer)
+    recheckTimer = null
+  }
   fallbackToastShown = false
   listeners.clear()
 }

@@ -19,6 +19,7 @@ import {
   resolveExternalProbeTarget,
   retryExternalBaseProbe,
   subscribeExternalBaseProbe,
+  watchExternalBaseHost,
 } from '@/lib/offlineFallbackProbe'
 import { useTheme } from '@/lib/theme'
 import { useOptionalToast } from '@/lib/toast'
@@ -109,6 +110,13 @@ function useResolveBaseMapStyle(
       void probeExternalBaseLayer(candidateLayer)
     }
   }, [shouldProbe, candidateLayer, probeStatus])
+
+  // While this map uses an external layer, keep checking its host so a
+  // connection lost mid-session moves the map to the offline layer.
+  useEffect(() => {
+    if (!shouldProbe || !probeOrigin) return
+    return watchExternalBaseHost(probeOrigin)
+  }, [shouldProbe, probeOrigin])
 
   // Explicitly picking a layer whose host was unreachable checks the host
   // again (rate-limited in the probe module) instead of keeping the session

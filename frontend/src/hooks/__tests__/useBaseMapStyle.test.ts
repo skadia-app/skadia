@@ -2,7 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MapLayer } from '@/api/mapLayers'
 import { MAP_DEFAULTS_STORAGE_KEY } from '@/lib/mapDefaults'
-import { resetOfflineFallbackProbeForTests } from '@/lib/offlineFallbackProbe'
+import { EXTERNAL_BASE_RECHECK_INTERVAL_MS, resetOfflineFallbackProbeForTests } from '@/lib/offlineFallbackProbe'
 
 const useMapLayersMock = vi.fn()
 const useMapLayersMergedMock = vi.fn()
@@ -248,6 +248,48 @@ describe('useBaseMapStyle', () => {
     expect(result.current.isFallbackActive).toBe(false)
     expect(addToastMock).not.toHaveBeenCalled()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves a mounted map to offline when the external host is lost mid-session', async () => {
+    const offlineLayer = makeLayer('offline', {
+      id: 3,
+      source_kind: 'protomaps_offline',
+      url_template: undefined,
+      requires_capability: 'offline_map',
+    })
+    let online = true
+    const fetchMock = vi.fn(async () => {
+      if (!online) throw new TypeError('Failed to fetch')
+      return new Response('', { status: 200, headers: { 'content-type': 'image/png' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    useMapLayersMock.mockReturnValue({
+      isLoading: false,
+      capabilitiesLoading: false,
+      base: [osmLayer, offlineLayer],
+      overlay: [],
+      disabled: [],
+      raw: [osmLayer, offlineLayer],
+      systemVisibility: {},
+    })
+    useCapabilitiesMock.mockReturnValue({ data: { offline_map: true }, isLoading: false })
+
+    // Fake timers before mounting, so the recheck interval the hook starts is controllable.
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const { result } = renderHook(() => useBaseMapStyle({ selectedKey: 'osm' }))
+      await waitFor(() => expect(result.current.layer?.key).toBe('osm'))
+
+      online = false
+      await vi.advanceTimersByTimeAsync(EXTERNAL_BASE_RECHECK_INTERVAL_MS)
+      await waitFor(() => {
+        expect(result.current.layer?.key).toBe('offline')
+        expect(result.current.isFallbackActive).toBe(true)
+      })
+      expect(addToastMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('falls back to offline for the session, toasts once across maps, and never mutates localStorage', async () => {
