@@ -305,3 +305,57 @@ func containsAt(s, substr string) bool {
 	}
 	return false
 }
+
+func TestRankLocalResultsMergesStreetsAndPlacesBySimilarity(t *testing.T) {
+	near := func(m float64) *float64 { return &m }
+	results := []Result{
+		{Name: "Example Lane", Type: "street", Similarity: 0.6},
+		{Name: "Upper Example Road", Type: "street", Similarity: 0.5, DistanceM: near(200)},
+		{Name: "Example Road", Type: "street", Similarity: 0.5, DistanceM: near(100)},
+		{Name: "Example", Type: "street", Similarity: 1},
+		{Name: "Exampleton", Type: "settlement", Similarity: 0.7},
+		{Name: "Example", Type: "settlement", Similarity: 1},
+		{Name: "Example Peak", Type: "summit", Similarity: 0.5},
+	}
+
+	got := rankLocalResults(results, 5)
+
+	want := []string{
+		"Example/settlement", // exact place beats exact street on a tie
+		"Example/street",
+		"Exampleton/settlement",
+		"Example Lane/street",
+		"Example Peak/summit", // place before streets on a tie
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d, want %d: %#v", len(got), len(want), got)
+	}
+	for i, r := range got {
+		if key := r.Name + "/" + r.Type; key != want[i] {
+			t.Fatalf("result %d = %s, want %s (all: %#v)", i, key, want[i], got)
+		}
+	}
+
+	// Streets with the same similarity keep the nearer one first.
+	tied := rankLocalResults([]Result{
+		{Name: "Far", Type: "street", Similarity: 0.5, DistanceM: near(900)},
+		{Name: "Near", Type: "street", Similarity: 0.5, DistanceM: near(10)},
+	}, 5)
+	if tied[0].Name != "Near" {
+		t.Fatalf("tie order = %#v, want nearer street first", tied)
+	}
+
+	// With a reference point similarity still ranks first: a near street with
+	// lower similarity follows a place with higher similarity.
+	withNear := rankLocalResults([]Result{
+		{Name: "Near Street", Type: "street", Similarity: 0.45, DistanceM: near(5)},
+		{Name: "Far Place", Type: "settlement", Similarity: 0.5},
+	}, 5)
+	if withNear[0].Name != "Far Place" {
+		t.Fatalf("near order = %#v, want higher similarity first", withNear)
+	}
+
+	if got := rankLocalResults(nil, 5); len(got) != 0 {
+		t.Fatalf("empty input = %#v, want empty", got)
+	}
+}
