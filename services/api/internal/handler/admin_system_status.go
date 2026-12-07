@@ -121,12 +121,11 @@ func (h *Handler) collectAdminSystemStatus(ctx context.Context) systemstatus.Sys
 
 func (h *Handler) capabilitiesForStatus(ctx context.Context) capabilities.Capabilities {
 	if h == nil || h.Config == nil {
-		return capabilities.BuildFromRuntime(capabilities.DetectInput{}, capabilities.RuntimeProbeState{})
+		caps := capabilities.BuildFromRuntime(capabilities.DetectInput{}, capabilities.RuntimeProbeState{})
+		h.applyLoadedRouter(&caps)
+		return caps
 	}
-	if h.DB == nil {
-		return capabilities.Detect(ctx, nil, h.detectInputForGate())
-	}
-	return capabilities.Detect(ctx, h.DB.Pool, h.detectInputForGate())
+	return h.RuntimeCapabilities(ctx)
 }
 
 func (h *Handler) collectAPIComponent(ctx context.Context) systemstatus.ComponentStatus {

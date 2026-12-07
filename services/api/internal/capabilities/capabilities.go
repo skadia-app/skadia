@@ -293,6 +293,32 @@ func (c *Capabilities) ApplyLegacyBooleans() {
 	c.PhotoEmbeddingStorageAccess = c.FeatureEnabled(KeyPhotoEmbeddingStorageAccess)
 }
 
+// loadedRouterFeatureKeys are the features a loaded unified router provides
+// on its own, independent of the runtime artifact probes.
+var loadedRouterFeatureKeys = []string{
+	KeyBadRouter,
+	KeyRouting,
+	KeyRoutingTiles,
+	KeyIsochrone,
+	KeyRouteSuggestion,
+}
+
+// ApplyLoadedRouter marks the routing features that a loaded unified router
+// provides as available, as long as the deployment profile configures them,
+// and re-derives the legacy booleans. Call it only on a private copy, such as
+// the result of Detect.
+func (c *Capabilities) ApplyLoadedRouter() {
+	for _, key := range loadedRouterFeatureKeys {
+		state, ok := c.Features[key]
+		if ok && state.Configured {
+			state.Available = true
+			state.Reason = ""
+			c.Features[key] = state
+		}
+	}
+	c.ApplyLegacyBooleans()
+}
+
 func (c Capabilities) FeatureEnabled(key string) bool {
 	state, ok := c.Features[key]
 	return ok && state.Configured && state.Available
