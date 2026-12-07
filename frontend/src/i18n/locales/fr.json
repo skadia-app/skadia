@@ -7434,7 +7434,8 @@
       "omitted": "Omis",
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}} %)",
       "hops_one": "{{count}} étape",
-      "hops_other": "{{count}} étapes"
+      "hops_other": "{{count}} étapes",
+      "totalTokens": "Total : {{total}} tok"
     },
     "confirm": {
       "remainingAnnouncement": "Encore {{count}} secondes",
@@ -7462,8 +7463,25 @@
         },
         "tag": "Tag",
         "gear": "Gear",
-        "name": "Nom"
-      }
+        "name": "Nom",
+        "externalRead": {
+          "purpose": "Objet",
+          "provider": "Fournisseur",
+          "query": "Recherche",
+          "coordinates": "Coordonnées",
+          "time": "Heure",
+          "purposes": {
+            "live_weather": "Météo en direct",
+            "external_geocoding": "Recherche de lieu externe"
+          },
+          "summaries": {
+            "live_weather": "Récupérer la météo en direct via un service externe ?",
+            "external_geocoding": "Rechercher le lieu via un service externe ?",
+            "default": "Exécuter la requête externe ?"
+          }
+        }
+      },
+      "confirmedDone": "Confirmé"
     },
     "toolCard": {
       "preview": "Aperçu",

@@ -17,10 +17,52 @@ function generateId(): string {
 }
 
 function chatMessageToStream(msg: ChatMessage): StreamMessage {
+  const meta = msg.metadata
+  const toolCalls = Array.isArray(msg.tool_calls)
+    ? msg.tool_calls.map(tc => ({
+        id: tc.id,
+        tool: tc.tool,
+        args: tc.args != null ? (typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args, null, 2)) : undefined,
+        result: tc.result,
+      }))
+    : undefined
+  const loadedTools =
+    meta?.loaded_tools && Array.isArray(meta.loaded_tools.names)
+      ? {
+          names: meta.loaded_tools.names,
+          reason: meta.loaded_tools.reason,
+          intent: meta.loaded_tools.intent,
+          expansionLevel: meta.loaded_tools.expansion_level,
+          omittedTools: normalizeOmittedTools(meta.loaded_tools.omitted_tools),
+        }
+      : undefined
+  const confirmations =
+    meta?.confirmations && Array.isArray(meta.confirmations) && meta.confirmations.length > 0
+      ? meta.confirmations.map(c => ({
+          toolCallID: c.tool_call_id,
+          tool: c.tool,
+          summary: c.summary,
+          preview: c.preview,
+          expiresAtISO: c.expires_at_iso ?? '',
+          sessionID: msg.session_id,
+          status: c.status,
+          reason: c.reason,
+          readOnly: true,
+        }))
+      : undefined
+
   return {
     id: msg.id,
     role: msg.role === 'assistant' ? 'assistant' : 'user',
     content: msg.content,
+    ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(loadedTools ? { loadedTools } : {}),
+    ...(confirmations ? { confirmations } : {}),
+    ...(meta?.usage ? { usage: meta.usage } : {}),
+    ...(meta?.context_usage ? { contextUsage: meta.context_usage } : {}),
+    ...(meta?.hops != null ? { hops: meta.hops } : {}),
+    ...(meta?.context_window ? { contextWindow: meta.context_window } : {}),
+    ...(msg.is_error ? { isError: true } : {}),
   }
 }
 
@@ -327,6 +369,7 @@ export default function ChatPage() {
               omitted_tools?: Array<string | { name: string; reason?: string }>
               expansion_level?: number
               usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+              context_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               hops?: number
               context_window?: number
             }
@@ -459,7 +502,12 @@ export default function ChatPage() {
                             : t('chatPage.inline.declinedWithReason', { reason: evt.reason ?? 'user' }),
                         confirmRequest: {
                           ...msg.confirmRequest,
-                          status: evt.type === 'chat.tool_confirmed' ? 'confirmed' : 'declined',
+                          status:
+                            evt.type === 'chat.tool_confirmed'
+                              ? 'confirmed'
+                              : evt.reason === 'timeout'
+                                ? 'expired'
+                                : 'declined',
                           reason: evt.reason,
                         },
                       }
@@ -495,6 +543,7 @@ export default function ChatPage() {
                           ...m,
                           isStreaming: false,
                           ...(evt.usage ? { usage: evt.usage } : {}),
+                          ...(evt.context_usage ? { contextUsage: evt.context_usage } : {}),
                           ...(evt.hops != null ? { hops: evt.hops } : {}),
                           ...(evt.context_window ? { contextWindow: evt.context_window } : {}),
                         }
@@ -507,7 +556,6 @@ export default function ChatPage() {
               case 'chat.error':
                 {
                   const errorMessage = evt.error ?? t('chatPage.inline.unknownError')
-                  const inlineError = `${t('chatPage.inline.errorHeading')}\n\n${errorMessage}`
                   setThinking(null)
                   addToast({
                     type: 'error',
@@ -518,8 +566,8 @@ export default function ChatPage() {
                   updateStreamMessages(prev =>
                     prev.map(m => {
                       if (m.id !== assistantId) return m
-                      const content = m.content.trim() ? `${m.content}\n\n${inlineError}` : inlineError
-                      return { ...m, isStreaming: false, content }
+                      const content = m.content.trim() ? `${m.content}\n\n${errorMessage}` : errorMessage
+                      return { ...m, isStreaming: false, isError: true, content }
                     }),
                   )
                   setIsStreaming(false)

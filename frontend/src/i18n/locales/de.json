@@ -7434,7 +7434,8 @@
       "omitted": "Ausgelassen",
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} Hop",
-      "hops_other": "{{count}} Hops"
+      "hops_other": "{{count}} Hops",
+      "totalTokens": "Gesamt: {{total}} tok"
     },
     "confirm": {
       "remainingAnnouncement": "Noch {{count}} Sekunden",
@@ -7462,8 +7463,25 @@
         },
         "tag": "Tag",
         "gear": "Gear",
-        "name": "Name"
-      }
+        "name": "Name",
+        "externalRead": {
+          "purpose": "Zweck",
+          "provider": "Anbieter",
+          "query": "Suche",
+          "coordinates": "Koordinaten",
+          "time": "Zeitpunkt",
+          "purposes": {
+            "live_weather": "Live-Wetterabfrage",
+            "external_geocoding": "Externe Ortssuche"
+          },
+          "summaries": {
+            "live_weather": "Live-Wetter über externen Dienst abrufen?",
+            "external_geocoding": "Ort über externen Dienst suchen?",
+            "default": "Externe Abfrage ausführen?"
+          }
+        }
+      },
+      "confirmedDone": "Bestätigt"
     },
     "toolCard": {
       "preview": "Vorschau",
