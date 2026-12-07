@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import TrackMap from '../TrackMap'
 import type { StreamPoint } from '@/api/types'
@@ -27,6 +27,7 @@ const mapMocks = vi.hoisted(() => {
     remove = vi.fn()
     isStyleLoaded = vi.fn(() => false)
     hasImage = vi.fn(() => false)
+    setMissingStyleImageResolver = vi.fn()
     addImage = vi.fn()
     fitBounds = vi.fn()
     setStyle = vi.fn(() => {
@@ -355,5 +356,71 @@ describe('TrackMap chart zoom coupling', () => {
     expect(map.layers.has('track-line')).toBe(true)
     expect(map.layers.has('highlight-line')).toBe(true)
     expect(map.layers.has('activity-track-summary-pois-layer')).toBe(true)
+  })
+
+  it('keeps hidden summits hidden after a base style switch and uses the shared marker images', async () => {
+    await i18n.changeLanguage('en')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    mapMocks.instances.length = 0
+    const summaryPois = [
+      {
+        id: 'poi-1',
+        category: 'pass' as const,
+        name: 'Synthetic Pass',
+        lat: 47.1,
+        lng: 11.1,
+        trackPos: null,
+        distM: 1000,
+        eleM: 2000,
+      },
+    ]
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <TrackMap
+          streams={streams}
+          hoverIndex={null}
+          sportColor="#f97316"
+          sportType="running"
+          hasGps
+          zoomRange={null}
+          onMaximize={vi.fn()}
+          highlightedPois={summaryPois}
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view())
+    const map = mapMocks.instances[0]
+    expect(map.setMissingStyleImageResolver).toHaveBeenCalledWith(expect.any(Function))
+
+    await act(async () => {
+      map.trigger('load')
+    })
+    const summitLayer = map.addLayer.mock.calls
+      .map(call => call[0] as { id: string; layout?: Record<string, unknown> })
+      .find(layer => layer.id === 'activity-track-summary-summits-layer')
+    expect(JSON.stringify(summitLayer?.layout?.['icon-image'])).toContain('pass-visited')
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Hide summits'))
+    })
+    expect(map.setLayoutProperty).toHaveBeenLastCalledWith('activity-track-summary-summits-layer', 'visibility', 'none')
+
+    mapMocks.baseStyleState.styleKey = 'offline:light:en'
+    mapMocks.baseStyleState.style = { version: 8, sources: {}, layers: [] }
+    await act(async () => {
+      rerender(view())
+    })
+    expect(map.setStyle).toHaveBeenCalledTimes(1)
+    map.setLayoutProperty.mockClear()
+
+    await act(async () => {
+      map.trigger('style.load')
+    })
+    expect(map.layers.has('activity-track-summary-summits-layer')).toBe(true)
+    const visibilityCalls = map.setLayoutProperty.mock.calls.filter(
+      call => call[0] === 'activity-track-summary-summits-layer' && call[1] === 'visibility',
+    )
+    expect(visibilityCalls.at(-1)?.[2]).toBe('none')
   })
 })

@@ -65,6 +65,8 @@ function mapLayerLabels(t: TFunction) {
     fieldEnabled: t('mapLayersAdmin.fields.enabled'),
     fieldRequiresCap: t('mapLayersAdmin.fields.requiresCapability'),
     fieldCapNone: t('mapLayersAdmin.fields.capabilityNone'),
+    fieldLabelsPeaks: t('mapLayers.labelsPeaks.label'),
+    fieldLabelsPeaksHint: t('mapLayers.labelsPeaks.hint'),
     loading: t('mapLayersAdmin.loading'),
     systemDeleteDisabled: t('mapLayersAdmin.systemDeleteDisabled'),
     requiresCapabilityTitle: (capability: string | null | undefined) =>
@@ -88,6 +90,7 @@ interface LayerFormState {
   default_opacity_pct: string // 0–100, converted on submit
   enabled: boolean
   requires_capability: string // empty = none
+  labels_peaks: boolean
 }
 
 function emptyForm(): LayerFormState {
@@ -103,6 +106,7 @@ function emptyForm(): LayerFormState {
     default_opacity_pct: '100',
     enabled: true,
     requires_capability: '',
+    labels_peaks: false,
   }
 }
 
@@ -119,6 +123,7 @@ function layerToForm(l: MapLayer): LayerFormState {
     default_opacity_pct: String(l.default_opacity ?? 100),
     enabled: l.enabled,
     requires_capability: l.requires_capability ?? '',
+    labels_peaks: l.labels_peaks ?? false,
   }
 }
 
@@ -135,6 +140,7 @@ function formToBody(f: LayerFormState): Partial<MapLayer> {
     default_opacity: Number(f.default_opacity_pct),
     enabled: f.enabled,
     requires_capability: f.requires_capability || undefined,
+    labels_peaks: f.labels_peaks,
   }
   if (f.source_kind === 'raster_tiles') {
     body.url_template = urlTemplate || undefined
@@ -183,6 +189,7 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
         if (form.enabled !== original.enabled) patch.enabled = full.enabled
         if (form.requires_capability !== original.requires_capability)
           patch.requires_capability = full.requires_capability
+        if (form.labels_peaks !== original.labels_peaks) patch.labels_peaks = full.labels_peaks
 
         // URL fields require the If-Match header on change
         const urlChanged =
@@ -411,6 +418,25 @@ function LayerModal({ layer, capabilityKeys, labels, onClose, onSaved }: LayerMo
             ))}
           </select>
         </div>
+
+        {/* Base map writes its own summit names (not evaluated for the offline map) */}
+        {form.role === 'base' && form.source_kind !== 'protomaps_offline' && (
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={form.labels_peaks}
+                onChange={e => patch({ labels_peaks: e.target.checked })}
+                aria-describedby="layer-modal-labels-peaks-hint"
+                className="h-4 w-4 rounded border-neutral-300 accent-accent-DEFAULT"
+              />
+              <span className="text-sm text-neutral-700 dark:text-neutral-300">{labels.fieldLabelsPeaks}</span>
+            </label>
+            <p id="layer-modal-labels-peaks-hint" className="text-xs text-neutral-400 dark:text-neutral-500">
+              {labels.fieldLabelsPeaksHint}
+            </p>
+          </div>
+        )}
 
         {/* Enabled */}
         <label className="flex items-center gap-2 cursor-pointer">

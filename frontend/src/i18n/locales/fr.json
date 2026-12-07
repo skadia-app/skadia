@@ -281,6 +281,12 @@
       "description": "Vérifier, associer ou rejeter les fichiers importés nécessitant une intervention manuelle."
     }
   },
+  "mapLayers": {
+    "labelsPeaks": {
+      "label": "La carte de base affiche les noms des sommets",
+      "hint": "Coche cette case si cette carte de base affiche elle-même les noms des sommets. Skadia n’écrit alors les noms des sommets que là où c’est utile."
+    }
+  },
   "mapLayersAdmin": {
     "title": "Layers de carte (admin)",
     "description": "Layers de tuiles système : ordre, visibilité, URL et capacités.",

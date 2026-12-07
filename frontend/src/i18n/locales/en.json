@@ -281,6 +281,12 @@
       "description": "Review, assign, or discard imported files that need manual follow-up."
     }
   },
+  "mapLayers": {
+    "labelsPeaks": {
+      "label": "Base map shows summit names",
+      "hint": "Tick this if this base map shows summit names itself. Skadia then writes summit names only where needed."
+    }
+  },
   "mapLayersAdmin": {
     "title": "Map layers (admin)",
     "description": "System-wide tile layers: order, visibility, URL, and capabilities.",
