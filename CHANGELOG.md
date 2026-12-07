@@ -6,8 +6,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ## 2026-12-07
 
+### Added
+
+- The map of a multisport activity shows the summits and passes of all its disciplines, with the same markers, names and details on click as the map of a single activity. A button on the map hides them, and hovering a discipline in the list fades the summits of the other disciplines (#234).
+
 ### Fixed
 
+- The map of a multisport activity shows its map attribution only once (#234).
 - Missing indexes on the map data tables are rebuilt automatically: the server checks them in the background after start and once a day and rebuilds missing ones without blocking the map data. Before, indexes lost during an import of map data or a repair of a damaged table stayed missing, so searches such as the street search became very slow (#233).
 - Repairing a damaged map data table keeps its column defaults, constraints, indexes, sequences and access rights, so later imports keep assigning way numbers (#233).
 - Hiding summits on an activity map or its fullscreen view keeps them hidden after switching the base map (#230).
