@@ -132,25 +132,3 @@ func FilterStreamsByWindow(points []model.StreamPoint, from, to time.Time) []mod
 	}
 	return result
 }
-
-// FilterStreamsAfter returns points with time >= cutoff.
-func FilterStreamsAfter(points []model.StreamPoint, cutoff time.Time) []model.StreamPoint {
-	var result []model.StreamPoint
-	for _, p := range points {
-		if !p.Time.Before(cutoff) {
-			result = append(result, p)
-		}
-	}
-	return result
-}
-
-// FilterStreamsBefore returns points with time <= cutoff.
-func FilterStreamsBefore(points []model.StreamPoint, cutoff time.Time) []model.StreamPoint {
-	var result []model.StreamPoint
-	for _, p := range points {
-		if !p.Time.After(cutoff) {
-			result = append(result, p)
-		}
-	}
-	return result
-}
