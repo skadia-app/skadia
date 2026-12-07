@@ -911,14 +911,14 @@ func (h *Handler) ExportActivity(w http.ResponseWriter, r *http.Request) {
 	case "original":
 		exportOriginal(h, w, r, activity)
 	case "gpx":
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
 		}
 		exportGPX(w, activity, streams)
 	case "tcx":
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
@@ -932,7 +932,7 @@ func (h *Handler) ExportActivity(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		streams, err := h.DB.GetActivityStreams(r.Context(), id)
+		streams, _, err := h.DB.GetEffectiveStreamPoints(r.Context(), id)
 		if err != nil {
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
 			return
@@ -1038,6 +1038,8 @@ type gpxPowerExt struct {
 	Power *int16 `xml:"power,omitempty"`
 }
 
+// GPX carries no per-point distance or speed; the effective layer changes it
+// only through the window for derived activities.
 func exportGPX(w http.ResponseWriter, activity *model.Activity, streams []model.StreamPoint) {
 	name := "Activity"
 	if activity.Title != nil && *activity.Title != "" {
@@ -1461,7 +1463,7 @@ func exportMultiSessionFIT(
 
 	actualSessions := 0
 	for _, child := range children {
-		streams, err := db.GetActivityStreams(ctx, child.ID)
+		streams, _, err := db.GetEffectiveStreamPoints(ctx, child.ID)
 		if err != nil {
 			slog.Warn("multi-session FIT: child streams not found", "child_id", child.ID, "error", err)
 			continue
