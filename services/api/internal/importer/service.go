@@ -202,7 +202,7 @@ func (s *Service) schedulePostImportHook(_ context.Context, userID string) {
 //     Group A (sequential): InsertStreams → InsertTrack → InsertHeatmapData
 //     Group C (parallel): RR-Intervals, Sensors+Devices, Laps, Splits, SplitSummaries,
 //     Lengths, ClimbPro, TimeInZones, Events, Sets, Jumps, HrData, SegmentLaps
-//     Group D (parallel): UpdateActivityFileInfo + S3 Meta Upload
+//     Group D (parallel): original file info + S3 Meta Upload
 //  3. DeveloperFieldDefs, Workout + Link, Stream-Enrichment, NATS Events, Shadow FS, Segment-Matching
 func (s *Service) PostProcess(
 	ctx context.Context,
@@ -497,18 +497,20 @@ func (s *Service) PostProcess(
 		// Multisport children must NOT get file_id — only the parent owns the file.
 		isChild := activity != nil && activity.ParentID != nil
 		if s.ShadowFS != nil && fileID != "" && !isChild {
-			if _, execErr := s.DB.Pool.Exec(gCtx,
-				`UPDATE activities SET file_id = $1 WHERE id = $2`,
-				fileID, activityID,
-			); execErr != nil {
-				slog.Error("set file_id failed", "error", execErr)
+			// Link the stored original together with its format and filename,
+			// so these columns describe the file the caller just stored.
+			if err := s.DB.LinkActivityOriginalFile(gCtx, activityID, fileID, format, filename); err != nil {
+				slog.Error("set file_id failed", "error", err)
 			}
 		}
 
-		// Legacy S3 file info (kept until full migration to ShadowFS)
+		// No new original was stored for this data (duplicate enrich/replace,
+		// or no ShadowFS). Record format/filename only for activities without a
+		// stored original: an existing file_id keeps describing the previously
+		// stored file, and relabeling it with the incoming format would make a
+		// later reprocess parse that file with the wrong parser.
 		if fileID == "" {
-			// Update format/filename even without ShadowFS.
-			if err := s.DB.UpdateActivityFileInfo(gCtx, activityID, format, filename); err != nil {
+			if err := s.DB.UpdateActivityFileInfoWithoutStoredFile(gCtx, activityID, format, filename); err != nil {
 				slog.Error("update file info failed", "error", err)
 			}
 		}

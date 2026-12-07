@@ -30,6 +30,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 	"github.com/skadia-app/skadia/services/api/internal/runningform"
@@ -506,6 +507,14 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 	rc.Close()
 	if err != nil {
 		return nil, nil, fmt.Errorf("read ShadowFS entry %s: %w", info.FileID, err)
+	}
+	// The stored label can disagree with the stored bytes (older imports
+	// relabeled activities without replacing their original). Parse what the
+	// file actually is.
+	if resolved, corrected := importutil.ResolveStoredFileFormat(info.FileFormat, fileBytes); corrected {
+		slog.Warn("reprocess: stored file format label does not match file content",
+			"activity_id", activityID, "label", info.FileFormat, "content", resolved)
+		info.FileFormat = resolved
 	}
 	return info, fileBytes, nil
 }
