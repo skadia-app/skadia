@@ -122,26 +122,18 @@ func ReadSchemaVersionStatus(ctx context.Context, q schemaVersionQuerier) (Schem
 	return SchemaVersionStatus{Version: current, Dirty: dirty}, nil
 }
 
-// Run reads the current schema version from schema_migrations and applies
-// all embedded *.up.sql files with a higher version number, each inside
-// its own transaction. It creates the schema_migrations table if missing.
-func Run(ctx context.Context, pool *pgxpool.Pool) error {
-	current, err := CurrentVersion(ctx, pool)
-	if err != nil {
-		return err
-	}
+type embeddedMigration struct {
+	version int64
+	name    string
+}
 
-	// List and sort embedded migration files
+// embeddedMigrations lists the embedded *.up.sql files sorted by version.
+func embeddedMigrations() ([]embeddedMigration, error) {
 	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
-		return fmt.Errorf("read embedded migrations: %w", err)
+		return nil, fmt.Errorf("read embedded migrations: %w", err)
 	}
-
-	type migration struct {
-		version int64
-		name    string
-	}
-	var pending []migration
+	var all []embeddedMigration
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasSuffix(name, ".up.sql") {
@@ -156,11 +148,62 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 		if err != nil {
 			continue
 		}
-		if v > current {
-			pending = append(pending, migration{version: v, name: name})
+		all = append(all, embeddedMigration{version: v, name: name})
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].version < all[j].version })
+	return all, nil
+}
+
+// LatestEmbeddedVersion returns the highest migration version embedded in
+// this binary, or 0 when there is none.
+func LatestEmbeddedVersion() (int64, error) {
+	all, err := embeddedMigrations()
+	if err != nil || len(all) == 0 {
+		return 0, err
+	}
+	return all[len(all)-1].version, nil
+}
+
+// RequireCurrentSchema returns an error unless the schema visible to q is
+// exactly at the latest embedded migration version. It only reads, so
+// maintenance commands can verify the schema without migrating it.
+func RequireCurrentSchema(ctx context.Context, q schemaVersionQuerier) error {
+	current, err := ReadSchemaVersion(ctx, q)
+	if err != nil {
+		return err
+	}
+	latest, err := LatestEmbeddedVersion()
+	if err != nil {
+		return err
+	}
+	switch {
+	case current < latest:
+		return fmt.Errorf("database schema is at version %d but this binary expects %d: apply the pending migrations first (start the API with this binary)", current, latest)
+	case current > latest:
+		return fmt.Errorf("database schema is at version %d, newer than this binary (%d): use a matching binary", current, latest)
+	}
+	return nil
+}
+
+// Run reads the current schema version from schema_migrations and applies
+// all embedded *.up.sql files with a higher version number, each inside
+// its own transaction. It creates the schema_migrations table if missing.
+func Run(ctx context.Context, pool *pgxpool.Pool) error {
+	current, err := CurrentVersion(ctx, pool)
+	if err != nil {
+		return err
+	}
+
+	all, err := embeddedMigrations()
+	if err != nil {
+		return err
+	}
+	var pending []embeddedMigration
+	for _, m := range all {
+		if m.version > current {
+			pending = append(pending, m)
 		}
 	}
-	sort.Slice(pending, func(i, j int) bool { return pending[i].version < pending[j].version })
 
 	// L49: Warn about gaps in migration numbering (may indicate missing files).
 	if len(pending) > 0 {

@@ -78,3 +78,23 @@ func TestReadSchemaVersionWrapsDirtyStatusAsError(t *testing.T) {
 		t.Fatal("ReadSchemaVersion should still reject dirty state")
 	}
 }
+
+func TestRequireCurrentSchema(t *testing.T) {
+	latest, err := LatestEmbeddedVersion()
+	if err != nil || latest == 0 {
+		t.Fatalf("LatestEmbeddedVersion = %d, %v", latest, err)
+	}
+	ctx := context.Background()
+	if err := RequireCurrentSchema(ctx, fakeSchemaQuerier{version: latest}); err != nil {
+		t.Fatalf("current schema rejected: %v", err)
+	}
+	if err := RequireCurrentSchema(ctx, fakeSchemaQuerier{version: latest - 1}); err == nil || !strings.Contains(err.Error(), "apply the pending migrations") {
+		t.Fatalf("outdated schema error = %v", err)
+	}
+	if err := RequireCurrentSchema(ctx, fakeSchemaQuerier{version: latest + 1}); err == nil || !strings.Contains(err.Error(), "newer than this binary") {
+		t.Fatalf("newer schema error = %v", err)
+	}
+	if err := RequireCurrentSchema(ctx, fakeSchemaQuerier{version: latest, dirty: true}); err == nil {
+		t.Fatal("dirty schema accepted")
+	}
+}
