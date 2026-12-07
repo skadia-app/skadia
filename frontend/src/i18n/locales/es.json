@@ -7434,7 +7434,8 @@
       "omitted": "Omitidas",
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} paso",
-      "hops_other": "{{count}} pasos"
+      "hops_other": "{{count}} pasos",
+      "totalTokens": "Total: {{total}} tok"
     },
     "confirm": {
       "remainingAnnouncement": "Quedan {{count}} segundos",
@@ -7462,8 +7463,25 @@
         },
         "tag": "Tag",
         "gear": "Gear",
-        "name": "Nombre"
-      }
+        "name": "Nombre",
+        "externalRead": {
+          "purpose": "Propósito",
+          "provider": "Proveedor",
+          "query": "Búsqueda",
+          "coordinates": "Coordenadas",
+          "time": "Hora",
+          "purposes": {
+            "live_weather": "Consulta meteorológica en vivo",
+            "external_geocoding": "Búsqueda externa de lugares"
+          },
+          "summaries": {
+            "live_weather": "¿Obtener el tiempo en vivo de un servicio externo?",
+            "external_geocoding": "¿Buscar el lugar mediante un servicio externo?",
+            "default": "¿Ejecutar consulta externa?"
+          }
+        }
+      },
+      "confirmedDone": "Confirmado"
     },
     "toolCard": {
       "preview": "Vista previa",

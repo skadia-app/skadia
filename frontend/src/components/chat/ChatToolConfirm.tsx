@@ -16,6 +16,7 @@ export interface ToolConfirmRequest {
   sessionID: string
   status?: 'pending' | 'confirmed' | 'declined' | 'expired'
   reason?: string
+  readOnly?: boolean
 }
 
 interface ChatToolConfirmProps {
@@ -25,23 +26,32 @@ interface ChatToolConfirmProps {
 }
 
 export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: ChatToolConfirmProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { formatDistance } = useUnitFormatters()
+  const locale = i18n.language || 'de'
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const [announcement, setAnnouncement] = useState('')
   const [error, setError] = useState('')
   const [localStatus, setLocalStatus] = useState<ToolConfirmRequest['status']>()
-  const expiresAt = useMemo(() => new Date(request.expiresAtISO).getTime(), [request.expiresAtISO])
+  const isReadOnly = Boolean(request.readOnly)
+  const expiresAt = useMemo(
+    () => (request.expiresAtISO ? new Date(request.expiresAtISO).getTime() : Number.NaN),
+    [request.expiresAtISO],
+  )
   const effectiveStatus =
     request.status && request.status !== 'pending' ? request.status : (localStatus ?? request.status)
-  const remainingMs = Math.max(0, expiresAt - now)
+  const remainingMs = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - now) : 0
   const remainingSeconds = Math.ceil(remainingMs / 1000)
-  const expired = remainingMs <= 0 || effectiveStatus === 'expired'
-  const disabled = busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
+  const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
+  const disabled = isReadOnly || busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
+  const displaySummary = useMemo(
+    () => formatConfirmSummary(request.summary, request.preview, t),
+    [request.preview, request.summary, t],
+  )
   const previewText = useMemo(
-    () => formatPreview(request.preview, t, formatDistance),
-    [formatDistance, request.preview, t],
+    () => formatPreview(request.preview, t, formatDistance, locale),
+    [formatDistance, locale, request.preview, t],
   )
 
   useEffect(() => {
@@ -50,15 +60,17 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   }, [request.toolCallID])
 
   useEffect(() => {
+    if (isReadOnly || effectiveStatus !== 'pending' || expired) return
     const id = window.setInterval(() => setNow(Date.now()), 250)
     return () => window.clearInterval(id)
-  }, [])
+  }, [isReadOnly, effectiveStatus, expired])
 
   useEffect(() => {
+    if (isReadOnly || effectiveStatus !== 'pending' || expired) return
     if (remainingSeconds === 60 || remainingSeconds === 30 || remainingSeconds === 10) {
       setAnnouncement(t('chatPage.confirm.remainingAnnouncement', { count: remainingSeconds }))
     }
-  }, [remainingSeconds, t])
+  }, [isReadOnly, effectiveStatus, expired, remainingSeconds, t])
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Escape' || disabled) return
@@ -92,9 +104,9 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
 
   return (
     <div
-      role="alertdialog"
-      aria-labelledby={`confirm-${request.toolCallID}`}
-      onKeyDown={handleKeyDown}
+      role={isReadOnly ? undefined : 'alertdialog'}
+      aria-labelledby={isReadOnly ? undefined : `confirm-${request.toolCallID}`}
+      onKeyDown={isReadOnly ? undefined : handleKeyDown}
       className={cn(
         'my-2 rounded-lg border p-3 text-sm',
         disabled
@@ -103,7 +115,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
       )}
     >
       <div id={`confirm-${request.toolCallID}`} className="font-medium">
-        {request.summary}
+        {displaySummary}
       </div>
       <div className="mt-1 font-mono text-[11px] text-neutral-500">{request.tool}</div>
       {previewText && (
@@ -121,52 +133,117 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
       )}
       {effectiveStatus === 'confirmed' && (
         <div className="mt-2 text-xs text-emerald-700 dark:text-emerald-300">
-          {t('chatPage.confirm.confirmedRunning')}
+          {isReadOnly ? t('chatPage.confirm.confirmedDone') : t('chatPage.confirm.confirmedRunning')}
         </div>
       )}
       {effectiveStatus === 'declined' && (
         <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.declined')}</div>
       )}
-      <div className="mt-3 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => void submit(true)}
-          className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-600 px-3 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Check className="h-3.5 w-3.5" />
-          {t('chatPage.confirm.confirm')}
-        </button>
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => void submit(false)}
-          className="inline-flex h-8 items-center gap-1 rounded-md border border-neutral-300 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700"
-        >
-          <X className="h-3.5 w-3.5" />
-          {t('chatPage.confirm.cancel')}
-        </button>
-        <span className="ml-auto text-xs text-neutral-500">
-          {expired ? t('chatPage.confirm.expired') : t('chatPage.confirm.remainingShort', { count: remainingSeconds })}
-        </span>
-      </div>
-      <div aria-live="polite" className="sr-only">
-        {announcement}
-      </div>
+      {isReadOnly && effectiveStatus === 'expired' && (
+        <div className="mt-2 text-xs text-neutral-500">{t('chatPage.confirm.expired')}</div>
+      )}
+      {!isReadOnly && (
+        <>
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void submit(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-md bg-emerald-600 px-3 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t('chatPage.confirm.confirm')}
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void submit(false)}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-neutral-300 px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700"
+            >
+              <X className="h-3.5 w-3.5" />
+              {t('chatPage.confirm.cancel')}
+            </button>
+            {effectiveStatus !== 'confirmed' && effectiveStatus !== 'declined' && (
+              <span className="ml-auto text-xs text-neutral-500">
+                {expired
+                  ? t('chatPage.confirm.expired')
+                  : t('chatPage.confirm.remainingShort', { count: remainingSeconds })}
+              </span>
+            )}
+          </div>
+          <div aria-live="polite" className="sr-only">
+            {announcement}
+          </div>
+        </>
+      )}
     </div>
   )
+}
+
+function formatConfirmSummary(summary: string, preview: unknown, t: TFunction): string {
+  if (isRecord(preview) && textValue(preview.kind) === 'external_read') {
+    const purpose = textValue(preview.purpose)
+    if (purpose === 'live_weather') {
+      return t('chatPage.confirm.preview.externalRead.summaries.live_weather')
+    }
+    if (purpose === 'external_geocoding') {
+      return t('chatPage.confirm.preview.externalRead.summaries.external_geocoding')
+    }
+    return t('chatPage.confirm.preview.externalRead.summaries.default')
+  }
+  return summary
+}
+
+function formatLocalizedTimestamp(raw: string, locale: string): string {
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return raw
+  return parsed.toLocaleString(locale)
 }
 
 function formatPreview(
   preview: unknown,
   t: TFunction,
   formatDistance: (meters: number | null | undefined) => string,
+  locale: string,
 ): string {
   if (preview == null) return ''
   if (typeof preview === 'string') return preview
   if (isRecord(preview)) {
     const lines: string[] = []
     const kind = textValue(preview.kind)
+    if (kind === 'external_read') {
+      const purpose = textValue(preview.purpose)
+      if (purpose) {
+        const purposeLabel = formatExternalReadPurpose(purpose, t)
+        lines.push(`${t('chatPage.confirm.preview.externalRead.purpose')}: ${purposeLabel}`)
+      }
+      const provider = textValue(preview.provider)
+      if (provider) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.provider')}: ${provider}`)
+      }
+      const query = textValue(preview.query)
+      if (query) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.query')}: ${query}`)
+      }
+      if (typeof preview.lat === 'number' && typeof preview.lng === 'number') {
+        lines.push(
+          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.lat.toFixed(4)}, ${preview.lng.toFixed(4)}`,
+        )
+      } else if (
+        isRecord(preview.near) &&
+        typeof preview.near.lat === 'number' &&
+        typeof preview.near.lng === 'number'
+      ) {
+        lines.push(
+          `${t('chatPage.confirm.preview.externalRead.coordinates')}: ${preview.near.lat.toFixed(4)}, ${preview.near.lng.toFixed(4)}`,
+        )
+      }
+      const timeStr = textValue(preview.time)
+      if (timeStr) {
+        lines.push(`${t('chatPage.confirm.preview.externalRead.time')}: ${formatLocalizedTimestamp(timeStr, locale)}`)
+      }
+      if (lines.length > 0) return lines.join('\n')
+    }
     const count = preview.activity_count ?? preview.count ?? preview.affected_count
     if (kind) lines.push(`${t('chatPage.confirm.preview.type')}: ${kind}`)
     if (typeof count === 'number') lines.push(`${t('chatPage.confirm.preview.affectedActivities')}: ${count}`)
@@ -213,6 +290,12 @@ function formatMode(mode: string, t: TFunction): string {
   if (mode === 'remove') return t('chatPage.confirm.preview.mode.remove')
   if (mode === 'add') return t('chatPage.confirm.preview.mode.add')
   return mode
+}
+
+function formatExternalReadPurpose(purpose: string, t: TFunction): string {
+  if (purpose === 'live_weather') return t('chatPage.confirm.preview.externalRead.purposes.live_weather')
+  if (purpose === 'external_geocoding') return t('chatPage.confirm.preview.externalRead.purposes.external_geocoding')
+  return purpose
 }
 
 function errorMessage(err: unknown, t: TFunction): string {

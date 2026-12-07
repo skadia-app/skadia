@@ -23,8 +23,11 @@ export interface StreamMessage {
   loadedTools?: LoadedToolsDiagnostics
   toolCalls?: Array<{ id?: string; tool: string; args?: string; result?: string }>
   confirmRequest?: ToolConfirmRequest
+  confirmations?: ToolConfirmRequest[]
   isStreaming?: boolean
+  isError?: boolean
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  contextUsage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
   hops?: number
   contextWindow?: number
 }
@@ -63,7 +66,9 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
               'max-w-[80%] rounded-xl px-4 py-2 text-sm',
               msg.role === 'user'
                 ? 'bg-accent-DEFAULT text-white'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100',
+                : msg.isError
+                  ? 'border border-red-200 bg-red-50/70 text-neutral-900 dark:border-red-900/70 dark:bg-red-950/20 dark:text-neutral-100'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100',
             )}
           >
             {msg.loadedTools &&
@@ -146,6 +151,14 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
             {msg.toolCalls?.map((tc, i) => (
               <ToolCallCard key={tc.id ?? i} toolName={tc.tool} args={tc.args} result={tc.result} />
             ))}
+            {msg.confirmations?.map((confirm, idx) => (
+              <ChatToolConfirm
+                key={confirm.toolCallID || idx}
+                request={confirm}
+                onConfirmed={() => undefined}
+                onDeclined={() => undefined}
+              />
+            ))}
             {msg.confirmRequest && (
               <ChatToolConfirm
                 request={msg.confirmRequest}
@@ -155,6 +168,13 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
             )}
             {msg.role === 'assistant' ? (
               <>
+                {msg.isError &&
+                  !msg.content.trimStart().startsWith(t('chatPage.inline.errorHeading')) &&
+                  !msg.content.trimStart().startsWith('(Fehler)') && (
+                    <div className="mb-1 text-xs font-medium text-red-700 dark:text-red-300">
+                      {t('chatPage.inline.errorHeading')}
+                    </div>
+                  )}
                 <div className="prose prose-sm dark:prose-invert max-w-none">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                   {msg.isStreaming && (
@@ -162,22 +182,36 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                   )}
                 </div>
                 {!msg.isStreaming &&
-                  msg.usage &&
+                  (msg.contextUsage ?? msg.usage) &&
                   (() => {
-                    const ctx = msg.contextWindow ?? 32768
-                    const used = msg.usage.prompt_tokens + msg.usage.completion_tokens
-                    const pct = Math.min(100, Math.round((used / ctx) * 100))
+                    const ctx = msg.contextWindow && msg.contextWindow > 0 ? msg.contextWindow : 32768
+                    const ctxUsage = msg.contextUsage ?? msg.usage!
+                    const ctxUsed = ctxUsage.prompt_tokens + ctxUsage.completion_tokens || ctxUsage.total_tokens
+                    const pct = Math.min(100, Math.round((ctxUsed / ctx) * 100))
+                    const showTotal =
+                      (msg.hops ?? 0) > 0 &&
+                      msg.contextUsage != null &&
+                      msg.usage != null &&
+                      msg.usage.total_tokens > ctxUsed
                     return (
-                      <div className="mt-1 pt-1 border-t border-neutral-200 dark:border-neutral-700 text-[10px] text-neutral-400 dark:text-neutral-500 font-mono tabular-nums flex items-center gap-2">
+                      <div className="mt-1 pt-1 border-t border-neutral-200 dark:border-neutral-700 text-[10px] text-neutral-400 dark:text-neutral-500 font-mono tabular-nums flex items-center gap-2 flex-wrap">
                         <span>
                           {t('chatPage.messages.tokenUsage', {
-                            used: used.toLocaleString(locale),
+                            used: ctxUsed.toLocaleString(locale),
                             total: ctx.toLocaleString(locale),
                             percent: pct,
                           })}
                         </span>
                         {msg.hops != null && msg.hops > 0 && (
                           <span>&middot; {t('chatPage.messages.hops', { count: msg.hops })}</span>
+                        )}
+                        {showTotal && msg.usage && (
+                          <span>
+                            &middot;{' '}
+                            {t('chatPage.messages.totalTokens', {
+                              total: msg.usage.total_tokens.toLocaleString(locale),
+                            })}
+                          </span>
                         )}
                         <div className="flex-1 h-1 rounded-full bg-neutral-200 dark:bg-neutral-700 max-w-[80px]">
                           <div
