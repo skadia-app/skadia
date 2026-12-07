@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var validActivitySorts = map[string]string{
@@ -240,7 +239,7 @@ func executeQueryActivities(ctx context.Context, deps *Deps, userID string, raw 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +259,7 @@ func executeAggregateStats(ctx context.Context, deps *Deps, userID string, raw j
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +284,7 @@ func executeAggregateTimeSeries(ctx context.Context, deps *Deps, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +310,7 @@ func executeQueryRecords(ctx context.Context, deps *Deps, userID string, raw jso
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +360,7 @@ func executeGetActivityDetail(ctx context.Context, deps *Deps, userID string, ra
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +582,7 @@ func queryPeriodStats(ctx context.Context, deps *Deps, userID, start, end string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -591,19 +590,6 @@ func queryPeriodStats(ctx context.Context, deps *Deps, userID, start, end string
 		return map[string]any{}, nil
 	}
 	return rows[0], nil
-}
-
-func queryRows(ctx context.Context, deps *Deps, sql string, args ...any) ([]map[string]any, error) {
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return collectToolRows(rows)
 }
 
 func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {
@@ -621,24 +607,6 @@ func collectToolRows(rows pgx.Rows) ([]map[string]any, error) {
 		result = append(result, row)
 	}
 	return result, rows.Err()
-}
-
-func readonlyPool(deps *Deps) (*pgxpool.Pool, error) {
-	if deps == nil {
-		return nil, fmt.Errorf("tool deps are required")
-	}
-	if deps.DB != nil {
-		if deps.DB.Pool != nil {
-			return deps.DB.Pool, nil
-		}
-		if deps.DB.ReadonlyPool != nil {
-			return deps.DB.ReadonlyPool, nil
-		}
-	}
-	if deps.Readonly != nil {
-		return deps.Readonly, nil
-	}
-	return nil, fmt.Errorf("readonly database pool is required")
 }
 
 func (a queryActivitiesArgs) days() int {

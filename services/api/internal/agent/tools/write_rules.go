@@ -628,13 +628,13 @@ func validateKnownAutomationActionsArray(raw json.RawMessage, surface string) er
 }
 
 func automationRuleTagNames(ctx context.Context, deps *Deps, userID string) (map[string]string, error) {
-	tags, err := deps.DB.ListTags(ctx, userID)
+	rows, err := queryRowsForUser(ctx, deps, userID, `SELECT id::text AS id, name FROM tags WHERE user_id = $1`, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list tags: %w", err)
 	}
-	names := make(map[string]string, len(tags))
-	for _, tag := range tags {
-		names[tag.ID] = tag.Name
+	names := make(map[string]string, len(rows))
+	for _, row := range rows {
+		names[stringValue(row["id"])] = stringValue(row["name"])
 	}
 	return names, nil
 }

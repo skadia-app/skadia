@@ -1839,11 +1839,69 @@ func (db *DB) refreshGroupsAfterActivityDelete(userID string, deletedIDs []strin
 }
 
 func (db *DB) ActivityOwnedBy(ctx context.Context, activityID, userID string) (bool, error) {
+	return activityOwnedBy(ctx, db.Pool, activityID, userID)
+}
+
+func (db *DB) ActivityOwnedByTx(ctx context.Context, tx pgx.Tx, activityID, userID string) (bool, error) {
+	return activityOwnedBy(ctx, tx, activityID, userID)
+}
+
+type dbQueryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// withOptionalSavepoint isolates best-effort metadata lookups in a PostgreSQL
+// SAVEPOINT when q is a pgx.Tx so a permission/missing-schema failure cannot
+// leave the enclosing transaction in an aborted state (SQLSTATE 25P02).
+// Context cancellation and unexpected DB errors are propagated to the caller.
+func withOptionalSavepoint(ctx context.Context, q dbQueryer, fn func(dbQueryer) error) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var runErr error
+	if tx, ok := q.(pgx.Tx); ok {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if err := fn(sp); err != nil {
+			_ = sp.Rollback(ctx)
+			runErr = err
+		} else {
+			return sp.Commit(ctx)
+		}
+	} else {
+		runErr = fn(q)
+	}
+	if runErr == nil || errors.Is(runErr, pgx.ErrNoRows) {
+		return nil
+	}
+	if isOptionalMetadataIgnorableErr(runErr) {
+		return nil
+	}
+	return runErr
+}
+
+func isOptionalMetadataIgnorableErr(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "42501", // insufficient_privilege
+			"42P01", // undefined_table
+			"42703": // undefined_column
+			return true
+		}
+	}
+	return false
+}
+
+func activityOwnedBy(ctx context.Context, q dbQueryer, activityID, userID string) (bool, error) {
 	if strings.TrimSpace(userID) == "" {
 		return false, fmt.Errorf("userID must not be empty")
 	}
 	var owned bool
-	if err := db.Pool.QueryRow(ctx,
+	if err := q.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM activities WHERE id = $1 AND user_id = $2)`,
 		activityID, userID,
 	).Scan(&owned); err != nil {

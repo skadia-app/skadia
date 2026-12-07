@@ -2856,7 +2856,17 @@ func (db *DB) findDefaultGearForActivity(ctx context.Context, userID string, act
 
 // GetActivityAsMap returns an activity as a map for rule evaluation.
 func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[string]any, error) {
-	row := db.Pool.QueryRow(ctx, `
+	return getActivityAsMap(ctx, db.Pool, activityID)
+}
+
+// GetActivityAsMapTx returns an activity as a map inside an existing transaction
+// (e.g. a readonly RLS-scoped transaction).
+func (db *DB) GetActivityAsMapTx(ctx context.Context, tx pgx.Tx, activityID string) (map[string]any, error) {
+	return getActivityAsMap(ctx, tx, activityID)
+}
+
+func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[string]any, error) {
+	row := q.QueryRow(ctx, `
 		SELECT
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
 			a.is_indoor, a.is_electric, a.is_virtual, a.has_gps, a.visibility, a.hide_map, a.is_round_trip,
@@ -3187,18 +3197,30 @@ func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[stri
 	}
 	// KEIN start_end_distance_m Key wenn Koordinaten fehlen → Rundtour-Rule matched nicht
 
-	segEfforts, err := db.getSegmentEffortsForActivity(ctx, activityID)
-	if err == nil && len(segEfforts) > 0 {
-		m["segment_efforts"] = segEfforts
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		segEfforts, err := getSegmentEffortsForActivityQ(ctx, sq, activityID)
+		if err != nil {
+			return err
+		}
+		if len(segEfforts) > 0 {
+			m["segment_efforts"] = segEfforts
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 
 	// recording_device_id + device metadata
 	var recDeviceID, recDevProductName, recDevManufacturer *string
-	_ = db.Pool.QueryRow(ctx, `
-		SELECT a.recording_device_id::TEXT, d.product_name, d.manufacturer
-		FROM activities a
-		LEFT JOIN devices d ON d.id = a.recording_device_id
-		WHERE a.id = $1`, activityID).Scan(&recDeviceID, &recDevProductName, &recDevManufacturer)
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		return sq.QueryRow(ctx, `
+			SELECT a.recording_device_id::TEXT, d.product_name, d.manufacturer
+			FROM activities a
+			LEFT JOIN devices d ON d.id = a.recording_device_id
+			WHERE a.id = $1`, activityID).Scan(&recDeviceID, &recDevProductName, &recDevManufacturer)
+	}); err != nil {
+		return nil, err
+	}
 	if recDeviceID != nil {
 		m["recording_device_id"] = *recDeviceID
 	}
@@ -3207,17 +3229,23 @@ func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[stri
 
 	// has_sensor_type — aggregated sensor types from activity_sensors
 	var sensorTypes []string
-	sensorTypeRows, sensorTypeErr := db.Pool.Query(ctx, `
-		SELECT DISTINCT unnest(all_device_types)
-		FROM activity_sensors WHERE activity_id = $1`, activityID)
-	if sensorTypeErr == nil {
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		sensorTypeRows, err := sq.Query(ctx, `
+			SELECT DISTINCT unnest(all_device_types)
+			FROM activity_sensors WHERE activity_id = $1`, activityID)
+		if err != nil {
+			return err
+		}
+		defer sensorTypeRows.Close()
 		for sensorTypeRows.Next() {
 			var t string
 			if sensorTypeRows.Scan(&t) == nil {
 				sensorTypes = append(sensorTypes, t)
 			}
 		}
-		sensorTypeRows.Close()
+		return sensorTypeRows.Err()
+	}); err != nil {
+		return nil, err
 	}
 	if len(sensorTypes) > 0 {
 		m["has_sensor_type"] = sensorTypes
@@ -3225,17 +3253,23 @@ func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[stri
 
 	// sensor_device_ids — linked device UUIDs from activity_sensors
 	var sensorDeviceIDs []string
-	sensorDeviceRows, sensorDeviceErr := db.Pool.Query(ctx, `
-		SELECT DISTINCT device_id::TEXT
-		FROM activity_sensors WHERE activity_id = $1 AND device_id IS NOT NULL`, activityID)
-	if sensorDeviceErr == nil {
+	if err := withOptionalSavepoint(ctx, q, func(sq dbQueryer) error {
+		sensorDeviceRows, err := sq.Query(ctx, `
+			SELECT DISTINCT device_id::TEXT
+			FROM activity_sensors WHERE activity_id = $1 AND device_id IS NOT NULL`, activityID)
+		if err != nil {
+			return err
+		}
+		defer sensorDeviceRows.Close()
 		for sensorDeviceRows.Next() {
 			var id string
 			if sensorDeviceRows.Scan(&id) == nil {
 				sensorDeviceIDs = append(sensorDeviceIDs, id)
 			}
 		}
-		sensorDeviceRows.Close()
+		return sensorDeviceRows.Err()
+	}); err != nil {
+		return nil, err
 	}
 	if len(sensorDeviceIDs) > 0 {
 		m["sensor_device_ids"] = sensorDeviceIDs
@@ -3304,7 +3338,11 @@ func (db *DB) GetActivityAsMap(ctx context.Context, activityID string) (map[stri
 }
 
 func (db *DB) getSegmentEffortsForActivity(ctx context.Context, activityID string) ([]map[string]any, error) {
-	rows, err := db.Pool.Query(ctx, `
+	return getSegmentEffortsForActivityQ(ctx, db.Pool, activityID)
+}
+
+func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID string) ([]map[string]any, error) {
+	rows, err := q.Query(ctx, `
 		SELECT
 			se.segment_id::text,
 			se.elapsed_time_s,

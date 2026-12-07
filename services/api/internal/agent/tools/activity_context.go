@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -799,20 +798,7 @@ func timeFromAny(value any) (time.Time, bool) {
 }
 
 func queryActivityContextRows(ctx context.Context, deps *Deps, userID, sql string, args ...any) ([]map[string]any, error) {
-	if deps != nil && deps.DB != nil {
-		var out []map[string]any
-		err := deps.DB.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, sql, args...)
-			if err != nil {
-				return err
-			}
-			defer rows.Close()
-			out, err = collectToolRows(rows)
-			return err
-		})
-		return out, err
-	}
-	return queryRows(ctx, deps, sql, args...)
+	return queryRowsForUser(ctx, deps, userID, sql, args...)
 }
 
 func terrainSummaryStatus(rows []map[string]any) string {

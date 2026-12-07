@@ -143,10 +143,7 @@ func executeQueryGeoFeatures(ctx context.Context, deps *Deps, userID string, raw
 	var totalCount int64
 	var rows []map[string]any
 	var grouped []map[string]any
-	if deps == nil || deps.DB == nil {
-		return nil, fmt.Errorf("database is required")
-	}
-	if err := deps.DB.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, countSQL, params...).Scan(&totalCount); err != nil {
 			return err
 		}
