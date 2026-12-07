@@ -240,6 +240,18 @@ func SystemRuleDisplayKeysBySystemType(systemType string) (labelKey, description
 	return "", "", false
 }
 
+// SystemRuleSpecByType returns the canonical SystemRuleSpec for a default-seeded
+// system rule type. On-demand types (commute_auto) and unknown types report
+// ok == false.
+func SystemRuleSpecByType(systemType string) (SystemRuleSpec, bool) {
+	for _, r := range SystemRules {
+		if r.SystemType == systemType {
+			return r, true
+		}
+	}
+	return SystemRuleSpec{}, false
+}
+
 // EnsureSystemArtifacts is idempotent. Safe to call multiple times per user.
 // Respects user deactivation: never sets is_active back to true on existing
 // rules. Runs unconditionally (no version gate) — the gate sits in the batch

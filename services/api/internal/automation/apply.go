@@ -162,7 +162,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 						anyBranchMatched = true
 						var branchActions []rules.Action
 						if err2 := json.Unmarshal(br.Actions, &branchActions); err2 == nil {
-							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap)
+							applyChanges(ctx, db, activityID, userID, rule, branchActions, actMap, triggerEvent)
 						}
 						break // first matching branch wins
 					}
@@ -187,7 +187,7 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 		matched := EvaluateRule(rule, actMap)
 
 		if matched {
-			applyChanges(ctx, db, activityID, userID, rule, actions, actMap)
+			applyChanges(ctx, db, activityID, userID, rule, actions, actMap, triggerEvent)
 			if err := db.IncrementRuleApplied(ctx, rule.ID, userID); err != nil {
 				slog.Warn("increment rule applied", "rule_id", rule.ID, "error", err)
 			}
@@ -196,21 +196,9 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 				break
 			}
 		} else if rule.IsSystem {
-			// Retraction: system rules reset tags/fields when conditions no longer match
-			changes := rules.Apply(actions)
-			for _, change := range changes {
-				switch change.Field {
-				case "add_tag":
-					tagID, _ := change.Value.(string)
-					if tagID != "" {
-						db.ApplyRuleChange(ctx, activityID, "remove_tag", tagID)
-					}
-				default:
-					if defVal, ok := systemRuleRetractionDefault(change.Field); ok {
-						db.ApplyRuleChange(ctx, activityID, change.Field, defVal)
-					}
-				}
-			}
+			// Retraction: system rules reset their canonical tag/fields when
+			// conditions no longer match.
+			retractSystemRule(ctx, db, activityID, userID, rule)
 		}
 		// User rules: no match → do nothing (no retraction)
 	}
@@ -233,6 +221,57 @@ func ApplyRulesToActivity(ctx context.Context, db *database.DB, activityID, user
 	}
 
 	return nil
+}
+
+// retractSystemRule undoes a default-seeded system rule on an activity that no
+// longer matches. Only the canonical SystemRuleSpec (never the stored,
+// user-editable rule.Actions) drives what is retracted, so a system rule can
+// never be used to strip arbitrary tags. Tag retraction removes only
+// rule/system/enrichment-provenance junctions; manual assignments stay, and
+// boolean fields are not reset while the canonical tag is manually assigned.
+// Unknown or on-demand system types are not retracted (fail closed).
+func retractSystemRule(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule) {
+	if rule.SystemType == nil {
+		return
+	}
+	spec, ok := SystemRuleSpecByType(*rule.SystemType)
+	if !ok {
+		return
+	}
+	canonicalTagID, err := db.GetSystemTagID(ctx, userID, spec.TagName)
+	if err != nil {
+		slog.Warn("system rule retraction: canonical tag not found", "rule_id", rule.ID, "tag", spec.TagName, "error", err)
+		canonicalTagID = ""
+	}
+	if canonicalTagID != "" {
+		if err := db.ApplyRuleChange(ctx, userID, activityID, "remove_tag_retract", canonicalTagID); err != nil {
+			slog.Warn("system rule retraction: remove tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+		}
+	}
+	for _, action := range spec.Actions {
+		if action["action"] != "set_field" {
+			continue
+		}
+		params, _ := action["params"].(map[string]any)
+		field, _ := params["field"].(string)
+		defVal, ok := systemRuleRetractionDefault(field)
+		if !ok {
+			continue
+		}
+		if canonicalTagID != "" {
+			manual, err := db.ActivityHasManualTag(ctx, userID, activityID, canonicalTagID)
+			if err != nil {
+				slog.Warn("system rule retraction: check manual tag", "activity_id", activityID, "rule_id", rule.ID, "error", err)
+				continue
+			}
+			if manual {
+				continue
+			}
+		}
+		if err := db.ApplyRuleChange(ctx, userID, activityID, field, defVal); err != nil {
+			slog.Warn("system rule retraction: reset field", "activity_id", activityID, "rule_id", rule.ID, "field", field, "error", err)
+		}
+	}
 }
 
 func systemRuleRetractionDefault(field string) (any, bool) {
@@ -310,7 +349,10 @@ var reToken = regexp.MustCompile(`\{([^}]+)\}`)
 //
 // applyChanges applies a set of rule actions to an activity, handling
 // template resolution, notifications, webhooks, and DB changes.
-func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any) {
+//
+// Webhooks only fire for import/enrichment triggers; bulk or manual apply
+// (triggerEvent "" or "on_manual_apply") never fans out webhook deliveries.
+func applyChanges(ctx context.Context, db *database.DB, activityID, userID string, rule model.AutomationRule, ruleActions []rules.Action, actMap map[string]any, triggerEvent string) {
 	for _, change := range rules.Apply(ruleActions) {
 		val := change.Value
 		if change.Field == "set_name_template" {
@@ -331,6 +373,10 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 			continue
 		}
 		if change.Field == "webhook" {
+			if triggerEvent == "" || triggerEvent == "on_manual_apply" {
+				slog.Debug("webhook skipped for bulk/manual apply", "rule_id", rule.ID, "trigger_event", triggerEvent)
+				continue
+			}
 			sendWebhookChange(userID, activityID, rule, change)
 			continue
 		}
@@ -349,7 +395,7 @@ func applyChanges(ctx context.Context, db *database.DB, activityID, userID strin
 				slog.Warn("clear rule warning", "rule_id", rule.ID, "error", err)
 			}
 		}
-		if err := db.ApplyRuleChange(ctx, activityID, change.Field, val); err != nil {
+		if err := db.ApplyRuleChange(ctx, userID, activityID, change.Field, val); err != nil {
 			slog.Warn("apply rule change", "activity_id", activityID, "rule_id", rule.ID, "field", change.Field, "error", err)
 		}
 	}

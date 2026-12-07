@@ -57,7 +57,7 @@ func TestApplyRuleChangeSportTupleUpdatesSportAndSubTypeAtomically(t *testing.T)
 	db, userID := ruleChangeTestDB(t)
 	activityID := insertRuleChangeActivity(t, db, userID, false)
 
-	if err := db.ApplyRuleChange(context.Background(), activityID, "sport_tuple", rules.SportTupleChange{
+	if err := db.ApplyRuleChange(context.Background(), userID, activityID, "sport_tuple", rules.SportTupleChange{
 		SportType: "running",
 		SubType:   "",
 	}); err != nil {
@@ -83,7 +83,7 @@ func TestApplyRuleChangeSportTupleManualGuardSkipsBothFields(t *testing.T) {
 	db, userID := ruleChangeTestDB(t)
 	activityID := insertRuleChangeActivity(t, db, userID, true)
 
-	if err := db.ApplyRuleChange(context.Background(), activityID, "sport_tuple", rules.SportTupleChange{
+	if err := db.ApplyRuleChange(context.Background(), userID, activityID, "sport_tuple", rules.SportTupleChange{
 		SportType: "running",
 		SubType:   "",
 	}); err != nil {
@@ -106,7 +106,7 @@ func TestApplyRuleChangeElectricUpdatesActivityFlag(t *testing.T) {
 	db, userID := ruleChangeTestDB(t)
 	activityID := insertRuleChangeActivity(t, db, userID, false)
 
-	if err := db.ApplyRuleChange(context.Background(), activityID, "is_electric", true); err != nil {
+	if err := db.ApplyRuleChange(context.Background(), userID, activityID, "is_electric", true); err != nil {
 		t.Fatalf("ApplyRuleChange is_electric: %v", err)
 	}
 
