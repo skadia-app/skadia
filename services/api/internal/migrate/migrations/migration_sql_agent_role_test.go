@@ -20,6 +20,8 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		"activity_detected_laps", "activity_climbs", "activity_geo_tags", "activity_stops",
 		"activity_rr_intervals", "activity_photos", "activity_gear_assignments",
 		"activity_weather", "activity_enrichments", "activity_sensors",
+		// Granted by the activity_value_decisions_sql_agent_access migration.
+		"activity_value_decisions",
 		"health_snapshots", "health_sleep", "health_weight_entries", "health_daily_summary",
 		"gear", "gear_components", "gear_service_events", "gear_service_intervals",
 		"segments", "segment_efforts", "pmc_daily", "user_daily_features",
@@ -109,7 +111,7 @@ func TestMigration_SQLAgentRole_PrivilegesRLSAndRoundTrip(t *testing.T) {
 		t.Fatalf("skadia_sql_agent SELECT privileges mismatch: extra=%v missing=%v", extra, missing)
 	}
 
-	// Verify RLS enabled + explicit skadia_sql_agent policy on all 33 non-OSM tables.
+	// Verify RLS enabled + explicit skadia_sql_agent policy on all non-OSM tables.
 	for _, tbl := range expectedRLS {
 		if !rlsEnabled[tbl] {
 			t.Errorf("RLS not enabled on %s", tbl)
