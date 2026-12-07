@@ -3200,7 +3200,8 @@
       "noMatchesSingle": "No activities would be affected by this rule.",
       "oneMatch": "1 activity would be affected.",
       "matchCount": "{{count}} activities would be affected.",
-      "truncated": " (Preview shows the first 50 matches.)"
+      "truncated": " (Preview shows the first 50 matches.)",
+      "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked."
     },
     "deleteDialog": {
       "title": "Delete rule?",

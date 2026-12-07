@@ -3200,7 +3200,8 @@
       "noMatchesSingle": "Aucune activité ne serait affectée par cette règle.",
       "oneMatch": "1 activité serait affectée.",
       "matchCount": "{{count}} activités seraient affectées.",
-      "truncated": " (L'aperçu affiche les 50 premiers résultats.)"
+      "truncated": " (L'aperçu affiche les 50 premiers résultats.)",
+      "scanCapped": "Seules les {{scanned}} activités les plus récentes sur {{total}} ont été vérifiées."
     },
     "deleteDialog": {
       "title": "Supprimer la règle ?",

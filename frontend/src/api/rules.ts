@@ -46,6 +46,9 @@ export interface DryRunAllResult {
   matches: DryRunAllMatch[]
   total_matches: number
   truncated: boolean
+  scanned_activities?: number
+  total_activities?: number
+  scan_capped?: boolean
 }
 
 export interface DryRunSingleMatch {
@@ -57,6 +60,9 @@ export interface DryRunSingleResult {
   matches: DryRunSingleMatch[]
   total_matches: number
   truncated: boolean
+  scanned_activities?: number
+  total_activities?: number
+  scan_capped?: boolean
 }
 
 export async function dryRunAllRules(): Promise<DryRunAllResult> {
