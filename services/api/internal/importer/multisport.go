@@ -50,12 +50,9 @@ func (s *Service) ProcessMultisport(
 		// Parent already exists (re-import of same file)
 		result.ParentID = parentID
 		result.ParentCreated = false
-		// Link file_id on parent when ShadowFS is in use
+		// Link the stored original (with its format and filename) on the parent when ShadowFS is in use
 		if s.ShadowFS != nil && fileID != "" {
-			if _, execErr := s.DB.Pool.Exec(ctx,
-				`UPDATE activities SET file_id = $1 WHERE id = $2`,
-				fileID, result.ParentID,
-			); execErr != nil {
+			if execErr := s.DB.LinkActivityOriginalFile(ctx, result.ParentID, fileID, format, filename); execErr != nil {
 				slog.Warn("multisport: set parent file_id failed", "parent", result.ParentID, "err", execErr)
 			}
 		}
@@ -74,12 +71,9 @@ func (s *Service) ProcessMultisport(
 		}
 		result.ParentID = parent.ID
 		result.ParentCreated = true
-		// Link file_id on parent when ShadowFS is in use
+		// Link the stored original (with its format and filename) on the parent when ShadowFS is in use
 		if s.ShadowFS != nil && fileID != "" {
-			if _, execErr := s.DB.Pool.Exec(ctx,
-				`UPDATE activities SET file_id = $1 WHERE id = $2`,
-				fileID, result.ParentID,
-			); execErr != nil {
+			if execErr := s.DB.LinkActivityOriginalFile(ctx, result.ParentID, fileID, format, filename); execErr != nil {
 				slog.Warn("multisport: set parent file_id failed", "parent", result.ParentID, "err", execErr)
 			}
 		}
