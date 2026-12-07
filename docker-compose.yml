@@ -14,6 +14,12 @@ services:
     # shared_buffers (checkpoint). Default (10s) causes SIGKILL mid-checkpoint.
     # See: docs/operations/POSTGRES_INTEGRITY.md
     stop_grace_period: 120s
+    # A minimal init process runs as PID 1 and forwards the stop signal to
+    # PostgreSQL. Without it the postmaster is PID 1 and adopts processes left
+    # behind by `exec` sessions (for example a background job of a shell that
+    # already exited); when such a process is killed, the postmaster treats it
+    # as a crashed child, terminates all connections and runs crash recovery.
+    init: true
     mem_limit: ${POSTGRES_MEM_LIMIT:-8g}
     volumes:
       - ${SKADIA_DATA_ROOT:-./data}/postgres:/home/postgres/pgdata${SKADIA_VOLUME_OPTS_RW_PRIVATE-:Z}
