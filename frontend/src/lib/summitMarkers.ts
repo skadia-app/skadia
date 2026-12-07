@@ -4,8 +4,7 @@
 // style images through the map's missing-image resolver, which MapLibre
 // awaits before it answers a tile's image request (the `styleimagemissing`
 // event fires only after that answer, too late for the requesting tile). The
-// resolver is kept across full and diffing setStyle; the summit collection map
-// renders the same paths as DOM SVG markers.
+// resolver is kept across full and diffing setStyle.
 import type * as maplibregl from 'maplibre-gl'
 
 export type SummitMarkerKind = 'summit' | 'pass'
@@ -20,7 +19,7 @@ export interface SummitMarkerPart {
 
 export const SUMMIT_MARKER_VIEWBOX = 24
 
-/** Base fill of the marker shapes (visited summits, activity-independent DOM markers). */
+/** Base fill of the marker shapes (visited summits, summits on a track, the summit collection map). */
 export const SUMMIT_MARKER_FILL = '#475569'
 /** Fill of summits the user has not visited (main map overlay, activity-bound maps). */
 export const SUMMIT_MARKER_UNVISITED_FILL = '#94a3b8'
@@ -51,37 +50,15 @@ export function summitMarkerParts(kind: SummitMarkerKind, fill: string): SummitM
   ]
 }
 
-/** Standalone SVG markup of a marker (DOM markers). */
-export function summitMarkerSvg(
-  kind: SummitMarkerKind,
-  options: { fill: string; size: number; opacity?: number },
-): string {
-  const opacity = options.opacity != null && options.opacity < 1 ? ` opacity="${options.opacity}"` : ''
-  const paths = summitMarkerParts(kind, options.fill)
-    .map(p => {
-      const attrs = [
-        `d="${p.d}"`,
-        `fill="${p.fill ?? 'none'}"`,
-        p.stroke ? `stroke="${p.stroke}" stroke-width="${p.strokeWidth ?? 1}"` : '',
-        'stroke-linejoin="round" stroke-linecap="round"',
-      ]
-        .filter(Boolean)
-        .join(' ')
-      return `<path ${attrs}/>`
-    })
-    .join('')
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${options.size}" height="${options.size}" ` +
-    `viewBox="0 0 ${SUMMIT_MARKER_VIEWBOX} ${SUMMIT_MARKER_VIEWBOX}"${opacity}>${paths}</svg>`
-  )
-}
-
 // ── MapLibre style images ─────────────────────────────────────────────────────
 
 export const SUMMIT_IMAGE_UNVISITED = 'summit-unvisited'
 export const SUMMIT_IMAGE_VISITED = 'summit-visited'
 export const PASS_IMAGE_UNVISITED = 'pass-unvisited'
 export const PASS_IMAGE_VISITED = 'pass-visited'
+/** Selected entry on the summit collection map (orange fill). */
+export const SUMMIT_IMAGE_SELECTED = 'summit-selected'
+export const PASS_IMAGE_SELECTED = 'pass-selected'
 
 interface MarkerImageDef {
   kind: SummitMarkerKind
@@ -102,6 +79,8 @@ const MARKER_IMAGES: Record<string, MarkerImageDef> = {
     opacity: SUMMIT_MARKER_UNVISITED_OPACITY,
   },
   [PASS_IMAGE_VISITED]: { kind: 'pass', fill: SUMMIT_MARKER_FILL, opacity: 1 },
+  [SUMMIT_IMAGE_SELECTED]: { kind: 'summit', fill: SUMMIT_MARKER_SELECTED_FILL, opacity: 1 },
+  [PASS_IMAGE_SELECTED]: { kind: 'pass', fill: SUMMIT_MARKER_SELECTED_FILL, opacity: 1 },
 }
 
 export const SUMMIT_MARKER_IMAGE_IDS: readonly string[] = Object.keys(MARKER_IMAGES)

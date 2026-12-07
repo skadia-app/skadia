@@ -22,6 +22,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The summit collection map groups nearby summits and passes into a circle with their number at lower zoom levels; a click on a group zooms in, and from zoom 11 every summit shows on its own. The selected summit stays visible in orange at every zoom (#232).
 - Summits and passes look the same on every map: a dark triangle for summits and a diamond for passes and saddles. On the main map, summits you have visited show from zoom 7 and stand out from the lighter, smaller other summits, which show from zoom 12 (#230).
 - Summit names and elevations appear only where the base map does not show them itself, such as on satellite images, so names no longer appear twice; visited summits keep their name below zoom 12 on every base map. A new option in the map layer settings marks base maps that show summit names themselves (#230).
 - The countries an activity visits and the country of its start, end and manual location are determined much faster, so imports and the country backfill no longer keep the database busy for up to seconds per activity; the results stay the same. A lookup index for country boundaries fills automatically after the update and after each OSM import (#206).

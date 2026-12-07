@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from 'react'
+import { useRef, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import * as maplibregl from '@/lib/maplibre'
@@ -6,9 +6,9 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { type SummitVisit } from '@/api/summits'
 import SummitActivityList from './SummitActivityList'
-import { ELEV_CLASSES, isSameSummit, summitKind, type ElevClass } from './summitConstants'
+import { ELEV_CLASSES, summitKind, type ElevClass } from './summitConstants'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { createSummitMarker, type SummitMarker } from './markerUtils'
+import { attachSummitClusterLayers, type SummitClusterLayers } from './summitClusterLayers'
 import { useSummitCollection } from '@/hooks/useSummitCollection'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
 import { elevationInputUnit, elevationToDisplayValue, type UnitFormatOptions } from '@/lib/units'
@@ -45,7 +45,7 @@ export default function SummitMapFullscreen({
   const { options, formatElevation } = useUnitFormatters()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const markersRef = useRef<SummitMarker[]>([])
+  const clusterLayersRef = useRef<SummitClusterLayers | null>(null)
 
   const [elevClass, setElevClass] = useState<ElevClass>(initialElevClass ?? ELEV_CLASSES[0])
   const [countryFilter, setCountryFilter] = useState(initialCountry ?? '')
@@ -65,7 +65,14 @@ export default function SummitMapFullscreen({
   })
   const summitCount = entries.filter(s => summitKind(s) === 'summit').length
   const passCount = entries.length - summitCount
-  const displaySummits = showPasses ? entries : entries.filter(s => summitKind(s) === 'summit')
+  const displaySummits = useMemo(
+    () => (showPasses ? entries : entries.filter(s => summitKind(s) === 'summit')),
+    [entries, showPasses],
+  )
+  const displaySummitsRef = useRef(displaySummits)
+  const selectedSummitRef = useRef(selectedSummit)
+  displaySummitsRef.current = displaySummits
+  selectedSummitRef.current = selectedSummit
   const selectedKind = selectedSummit ? summitKind(selectedSummit) : 'summit'
 
   const { style: mapStyle, styleKey } = useBaseMapStyle()
@@ -89,8 +96,13 @@ export default function SummitMapFullscreen({
       transformRequest: mapRequestTransform,
     })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
+    const clusterLayers = attachSummitClusterLayers(map, setSelectedSummit)
+    clusterLayers.setSummits(displaySummitsRef.current, selectedSummitRef.current)
+    clusterLayersRef.current = clusterLayers
     mapRef.current = map
     return () => {
+      clusterLayers.destroy()
+      clusterLayersRef.current = null
       map.remove()
       mapRef.current = null
     }
@@ -105,35 +117,10 @@ export default function SummitMapFullscreen({
     map.setStyle(mapStyle)
   }, [mapStyle, styleKey])
 
-  // Update markers when filters change
+  // Update the drawn entries when filters or the selection change
   useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const update = () => {
-      markersRef.current.forEach(m => {
-        m.abort()
-        m.marker.remove()
-      })
-      markersRef.current = displaySummits
-        .filter(s => s.lat != null && s.lng != null)
-        .map(s => {
-          const isSelected = isSameSummit(selectedSummit, s)
-          const { marker, abort } = createSummitMarker(isSelected, () => setSelectedSummit(s), summitKind(s))
-          marker.setLngLat([s.lng!, s.lat!]).addTo(map)
-          return { marker, abort }
-        })
-    }
-    if (map.loaded()) {
-      update()
-    } else {
-      map.on('load', update)
-    }
-    map.on('style.load', update)
-    return () => {
-      map.off('load', update)
-      map.off('style.load', update)
-    }
-  }, [displaySummits, selectedSummit, hasStyle])
+    clusterLayersRef.current?.setSummits(displaySummits, selectedSummit)
+  }, [displaySummits, selectedSummit])
 
   // Center the map on the selected summit
   useEffect(() => {

@@ -179,7 +179,7 @@ function SummitCollectionContent({ defaultView = 'list' }: SummitCollectionPageP
     return summits.reduce((best, s) => ((s.elevation_m ?? 0) > (best.elevation_m ?? 0) ? s : best))
   }, [summits])
 
-  // Stable reference prevents SummitMap from recreating markers on every render.
+  // Picking a summit on the embedded map opens it in the fullscreen map.
   const handleSelectSummit = useCallback((s: SummitVisit) => {
     setSelectedSummit(s)
     setIsFullscreen(true)
