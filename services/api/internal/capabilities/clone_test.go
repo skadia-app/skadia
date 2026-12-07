@@ -124,3 +124,28 @@ func TestCloneCoversAllReferenceFields(t *testing.T) {
 		t.Fatal("Capabilities.Features must stay a map of FeatureState values for maps.Clone to be a deep copy")
 	}
 }
+
+// TestDetectCachesPoolAndNoPoolResultsSeparately guards against a detection
+// without database probes (which reports DEM and surface data as missing)
+// being served to callers that do probe the database.
+func TestDetectCachesPoolAndNoPoolResultsSeparately(t *testing.T) {
+	InvalidateCache()
+	t.Cleanup(InvalidateCache)
+	input := DetectInput{DeploymentProfile: "full"}.normalized()
+	if detectCacheKey(input, true) == detectCacheKey(input, false) {
+		t.Fatal("cache key does not distinguish detection with and without database probes")
+	}
+
+	_ = Detect(context.Background(), nil, input)
+
+	cacheMu.Lock()
+	_, noPool := cache[detectCacheKey(input, false)]
+	_, withPool := cache[detectCacheKey(input, true)]
+	cacheMu.Unlock()
+	if !noPool {
+		t.Fatal("detection without a pool was not cached under its own key")
+	}
+	if withPool {
+		t.Fatal("detection without a pool populated the cache entry used by pool-backed callers")
+	}
+}

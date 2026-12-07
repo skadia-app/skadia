@@ -324,13 +324,21 @@ func InvalidateCache() {
 	cacheMu.Unlock()
 }
 
+// detectCacheKey extends the input key with whether database probes run.
+// A result detected without a pool reports every database-backed feature as
+// missing, so it must never be served to callers that probe the database.
+func detectCacheKey(input DetectInput, dbProbes bool) string {
+	return input.CacheKey() + "\x1edb_probes=" + strconvFormatBool(dbProbes)
+}
+
 // Detect returns the capabilities for input, served from a short-lived
 // process-wide cache. Every result is a private deep copy: callers may mutate
 // it (for example to apply request-local overrides) without affecting the
-// cached entry or other goroutines.
+// cached entry or other goroutines. Results detected with and without a
+// database pool are cached separately.
 func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabilities {
 	input = input.normalized()
-	key := input.CacheKey()
+	key := detectCacheKey(input, pool != nil)
 	cacheMu.Lock()
 	if cached, ok := cache[key]; ok && time.Now().Before(cached.expires) {
 		caps := cached.caps.Clone()
