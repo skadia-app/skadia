@@ -448,10 +448,12 @@ func TestMigration_SummitsMvt_LiveMVT(t *testing.T) {
 	assertPOIs("malformed user", poisFor(z, tileX, tileY, `{"user_id":"not-a-uuid"}`), noVisitsWant)
 	assertPOIs("blank user", poisFor(z, tileX, tileY, `{"user_id":"  "}`), noVisitsWant)
 
-	// The summit layer starts at zoom 10; lower zooms return an empty tile.
+	// The function as re-created by this migration's up.sql above serves
+	// nothing below zoom 10. A later migration serves the user's visited POIs
+	// from zoom 7 (TestMigration_SummitsMvtVisitedLowZoom_TwoUsers).
 	lowX, lowY := lonLatToTile(10.0112, 47.0112, 9)
 	if got := poisFor(9, lowX, lowY, `{"user_id":"`+visitorID+`"}`); len(got) != 0 {
-		t.Fatalf("z9: expected an empty tile, got %v", got)
+		t.Fatalf("z9 (initial definition): expected an empty tile, got %v", got)
 	}
 	midX, midY := lonLatToTile(10.0112, 47.0112, 10)
 	if got := poisFor(10, midX, midY, `{"user_id":"`+visitorID+`"}`); len(got) == 0 {

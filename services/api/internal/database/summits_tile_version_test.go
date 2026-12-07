@@ -2,8 +2,10 @@ package database
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
@@ -66,8 +68,8 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	empty := version(userID)
 	// Tiles cached under a token from before a content change must not be
 	// reused: every token carries the current content version.
-	if !strings.HasPrefix(empty, summitTileContentVersion+"-") {
-		t.Fatalf("version %q does not start with content version %q", empty, summitTileContentVersion)
+	if !strings.HasPrefix(empty, "v3-") {
+		t.Fatalf("version %q does not start with content version v3", empty)
 	}
 	if again := version(userID); again != empty {
 		t.Fatalf("version changed without data change: %q -> %q", empty, again)
@@ -100,5 +102,28 @@ func TestGetSummitTileVersionTracksSummitAndPassTags(t *testing.T) {
 	}
 	if got := version(userID); got == withPass {
 		t.Fatalf("version did not change after removing a tag: %q", got)
+	}
+}
+
+// TestSummitTileVersionTokenIsV3 pins the content version in the token.
+// Tiles cached in browsers before the low-zoom visited summits (zoom 7 to 9)
+// were served are empty at those zooms; the v3 prefix makes the map request
+// them again.
+func TestSummitTileVersionTokenIsV3(t *testing.T) {
+	for _, tc := range []struct {
+		count  int64
+		newest time.Time
+	}{
+		{0, time.Unix(0, 0).UTC()},
+		{42, time.Date(2026, 1, 2, 3, 4, 5, 6000, time.UTC)},
+	} {
+		token := summitTileVersionToken(tc.count, tc.newest)
+		if !strings.HasPrefix(token, "v3-") {
+			t.Fatalf("token %q does not start with v3-", token)
+		}
+		want := "v3-" + strconv.FormatInt(tc.count, 10) + "-" + strconv.FormatInt(tc.newest.UnixMicro(), 10)
+		if token != want {
+			t.Fatalf("token = %q, want %q", token, want)
+		}
 	}
 }
