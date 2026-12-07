@@ -171,6 +171,12 @@ type StreamEnrichmentSettings struct {
 	// does not enqueue the stream-only recompute
 	// (database.TotalsOptions.DerivedFollows).
 	DerivedFollows bool
+
+	// Bulk marks a run over many activities (a batch job or CLI): the
+	// totals re-evaluation after lift detection is a batch call
+	// (database.TotalsOptions.Bulk), whose follow-up steps send no push or
+	// e-mail notifications.
+	Bulk bool
 }
 
 // StreamSettingsFromModel converts a model.EnrichmentSettings into the smaller
@@ -287,7 +293,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				return fmt.Errorf("stream enrichment module lifts: %w", err)
 			}
 		}
-		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.SkipGearRefresh, settings.DerivedFollows)
+		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.Bulk, settings.DerivedFollows)
 	} else {
 		slog.Debug("stream enrichment module disabled, skipping",
 			"module", "lifts",

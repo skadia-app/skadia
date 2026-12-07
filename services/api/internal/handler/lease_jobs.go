@@ -34,12 +34,15 @@ const (
 
 // leaseJobRunFunc runs a claimed job until it is finished, its lease is
 // lost (database.ErrLeaseLost) or ctx ends.
-type leaseJobRunFunc func(ctx context.Context, db *database.DB, job *database.LeaseJob, workerID string, ttl time.Duration) error
+type leaseJobRunFunc func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error
 
 // leaseJobHandlers maps the lease job types to their workers.
 var leaseJobHandlers = map[string]leaseJobRunFunc{
-	database.JobTypeValueCheck: func(ctx context.Context, db *database.DB, job *database.LeaseJob, workerID string, ttl time.Duration) error {
-		return db.RunValueCheckJob(ctx, job, workerID, ttl)
+	database.JobTypeValueCheck: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.DB.RunValueCheckJob(ctx, job, workerID, ttl)
+	},
+	database.JobTypeStreamRecompute: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runStreamRecomputeJob(ctx, job, workerID, ttl)
 	},
 }
 
@@ -52,6 +55,7 @@ func leaseJobTypes() []string {
 }
 
 type leaseJobRunner struct {
+	h  *Handler
 	db *database.DB
 	// process identifies this API process; each claim gets its own worker
 	// id below it, so a job re-claimed by the same process after its lease
@@ -66,13 +70,14 @@ var (
 	leaseRunner     *leaseJobRunner
 )
 
-func newLeaseJobRunner(db *database.DB) *leaseJobRunner {
+func newLeaseJobRunner(h *Handler) *leaseJobRunner {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "api"
 	}
 	return &leaseJobRunner{
-		db:      db,
+		h:       h,
+		db:      h.DB,
 		process: host + "/" + uuid.NewString(),
 		slots:   make(chan struct{}, leaseJobConcurrency),
 		kick:    make(chan struct{}, 1),
@@ -82,8 +87,10 @@ func newLeaseJobRunner(db *database.DB) *leaseJobRunner {
 // StartLeaseJobRunner starts this process's lease job runner once.
 func (h *Handler) StartLeaseJobRunner() {
 	leaseRunnerOnce.Do(func() {
-		r := newLeaseJobRunner(h.DB)
+		r := newLeaseJobRunner(h)
 		leaseRunner = r
+		h.DB.SetDerivedRecomputeWake(func(string) { r.wake() })
+		h.DB.SetValueTotalsChangedHook(h.refreshActivityMetaCompanion)
 		shutdown.Go("lease-job-runner", r.loop)
 	})
 }
@@ -117,6 +124,7 @@ func (r *leaseJobRunner) loop(ctx context.Context) {
 	t := time.NewTicker(leaseJobTick)
 	defer t.Stop()
 	for {
+		r.ensureJobs(ctx)
 		r.claimAll(ctx)
 		select {
 		case <-ctx.Done():
@@ -124,6 +132,23 @@ func (r *leaseJobRunner) loop(ctx context.Context) {
 		case <-t.C:
 		case <-r.kick:
 		}
+	}
+}
+
+// ensureJobs inserts the stream_recompute jobs that pending queue rows
+// lack (a crash between commit and job insert, or a lost race with a
+// completing job), so every tick restores correctness without relying on
+// the in-process wake-up.
+func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
+	n, err := r.db.EnsureDerivedRecomputeJobs(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("lease jobs: stream recompute sweep failed", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		slog.Info("lease jobs: stream recompute jobs restored", "count", n)
 	}
 }
 
@@ -154,7 +179,7 @@ func (r *leaseJobRunner) claimAll(ctx context.Context) {
 
 func (r *leaseJobRunner) run(ctx context.Context, job *database.LeaseJob, workerID string) {
 	run := leaseJobHandlers[job.JobType]
-	err := run(ctx, r.db, job, workerID, leaseJobTTL)
+	err := run(ctx, r.h, job, workerID, leaseJobTTL)
 	switch {
 	case err == nil:
 	case errors.Is(err, database.ErrLeaseLost):

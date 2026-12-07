@@ -12,6 +12,30 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
 
+// SetValueTotalsChangedHook installs the function called after the commit of
+// every background re-check (the value_check job, the detached re-apply)
+// that changed the governed totals of an activity (nil removes it). It lets
+// the caller refresh what lives outside the database, such as the .meta
+// companion file. Dry runs never call it.
+func (db *DB) SetValueTotalsChangedHook(fn func(ctx context.Context, userID, activityID string)) {
+	if fn == nil {
+		db.valueTotalsChanged.Store(nil)
+		return
+	}
+	db.valueTotalsChanged.Store(&fn)
+}
+
+// notifyValueTotalsChanged calls the hook when the change altered governed
+// totals.
+func (db *DB) notifyValueTotalsChanged(ctx context.Context, ch TotalsChange) {
+	if !ch.EffectiveChanged {
+		return
+	}
+	if fn := db.valueTotalsChanged.Load(); fn != nil {
+		(*fn)(ctx, ch.UserID, ch.ActivityID)
+	}
+}
+
 // valueReapplyTimeout bounds one detached batch of re-evaluations.
 const valueReapplyTimeout = 10 * time.Minute
 
@@ -37,6 +61,9 @@ func (db *DB) ReapplyActivityTotals(ctx context.Context, activityIDs []string) i
 		}
 		seen[id] = struct{}{}
 		ch, err := db.ApplyActivityTotals(ctx, id, TotalsOptions{})
+		// The transaction committed even when a follow-up step failed
+		// (ch is then set), so the hook runs before the error is handled.
+		db.notifyValueTotalsChanged(ctx, ch)
 		if err != nil {
 			slog.Warn("re-check activity totals failed", "activity_id", id, "error", err)
 			continue

@@ -604,7 +604,7 @@ func TestValueCheckJob_TransientBudgetExhaustedFails(t *testing.T) {
 	setValueCheckFault(t, func(string) error {
 		return &net.OpError{Op: "read", Err: errors.New("connection reset")}
 	})
-	for attempt := 1; attempt <= valueCheckJobMaxRetries+1; attempt++ {
+	for attempt := 1; attempt <= leaseJobMaxRetries+1; attempt++ {
 		e.expireLease(id)
 		j := e.claim("w-"+strconv.Itoa(attempt), time.Minute)
 		if j == nil {
@@ -614,7 +614,7 @@ func TestValueCheckJob_TransientBudgetExhaustedFails(t *testing.T) {
 			t.Fatalf("attempt %d: %v", attempt, err)
 		}
 		r := e.jobRow(id)
-		if attempt <= valueCheckJobMaxRetries {
+		if attempt <= leaseJobMaxRetries {
 			if r.Status != "running" || LeaseJobRetries(r.Metadata) != attempt {
 				t.Fatalf("attempt %d: %+v retries %d", attempt, r, LeaseJobRetries(r.Metadata))
 			}

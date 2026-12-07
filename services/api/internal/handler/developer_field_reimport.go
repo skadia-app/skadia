@@ -284,8 +284,18 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 // recomputeReimportedTSS recomputes the stored TSS of an activity whose
 // "Power" developer field changed, with the inputs the importer uses.
 func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.DeveloperFieldReimportCandidate) {
+	if _, err := h.recomputeActivityTSS(ctx, c.UserID, c.ActivityID); err != nil {
+		slog.Warn("developer field reimport: TSS recompute failed", "activity_id", c.ActivityID, "error", err)
+	}
+}
+
+// recomputeActivityTSS recomputes the stored TSS of the user's activity from
+// its stored session values (the inputs the importer uses) and its
+// effective streams, and returns the activity's start. It does nothing
+// without a PMC service.
+func (h *Handler) recomputeActivityTSS(ctx context.Context, userID, activityID string) (time.Time, error) {
 	if h.PMC == nil {
-		return
+		return time.Time{}, nil
 	}
 	var (
 		sportID, subSportID        *int16
@@ -295,10 +305,9 @@ func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.Develop
 	)
 	if err := h.DB.Pool.QueryRow(ctx, `
 		SELECT fit_sport_id, fit_sub_sport_id, moving_time_s, avg_power_w, avg_heart_rate, distance_m, started_at
-		FROM activities WHERE id = $1 AND user_id = $2`, c.ActivityID, c.UserID).Scan(
+		FROM activities WHERE id = $1 AND user_id = $2`, activityID, userID).Scan(
 		&sportID, &subSportID, &movingTimeS, &avgPower, &avgHR, &distanceM, &startedAt); err != nil {
-		slog.Warn("developer field reimport: load TSS inputs failed", "activity_id", c.ActivityID, "error", err)
-		return
+		return time.Time{}, fmt.Errorf("load TSS inputs: %w", err)
 	}
 	var sport, sub int16
 	if sportID != nil {
@@ -311,10 +320,11 @@ func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.Develop
 	if movingTimeS != nil {
 		moving = *movingTimeS
 	}
-	if err := h.PMC.ComputeActivityTSS(ctx, c.UserID, c.ActivityID, sport, sub, moving,
+	if err := h.PMC.ComputeActivityTSS(ctx, userID, activityID, sport, sub, moving,
 		avgPower, avgHR, distanceM, startedAt); err != nil {
-		slog.Warn("developer field reimport: TSS recompute failed", "activity_id", c.ActivityID, "error", err)
+		return startedAt, fmt.Errorf("compute TSS: %w", err)
 	}
+	return startedAt, nil
 }
 
 // classifyOriginalFileError maps an error from loadOriginalActivityFile.

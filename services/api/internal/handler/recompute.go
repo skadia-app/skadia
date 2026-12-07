@@ -1657,6 +1657,8 @@ func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activit
 			streamSettings = enrichment.StreamSettingsFromModel(userSettings)
 		}
 		streamSettings.SkipGearRefresh = true
+		// The stream dedup job runs over many activities.
+		streamSettings.Bulk = true
 		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
 		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)

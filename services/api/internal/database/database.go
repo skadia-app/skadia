@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,13 @@ type DB struct {
 	// syncMetrics holds Prometheus instruments for WithSystemModifierTagSyncSuspended.
 	// Nil means "use the package default". Tests inject an isolated registry.
 	syncMetrics *systemModifierTagSyncMetrics
+	// derivedRecomputeWake wakes this process's lease job runner after a
+	// stream_recompute job was enqueued (SetDerivedRecomputeWake); nil
+	// until the runner starts.
+	derivedRecomputeWake atomic.Pointer[func(userID string)]
+	// valueTotalsChanged runs after a background re-check changed the
+	// governed totals of an activity (SetValueTotalsChangedHook).
+	valueTotalsChanged atomic.Pointer[func(ctx context.Context, userID, activityID string)]
 }
 
 func New(ctx context.Context, databaseURL string) (*DB, error) {
