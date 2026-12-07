@@ -629,6 +629,8 @@ func main() {
 				os.Exit(1)
 			}
 		}
+	} else {
+		slog.Warn("READONLY_DATABASE_URL is not configured; agent read tools will fall back to the owner database pool without skadia_readonly RLS enforcement, and SQL/preview tools will be unavailable")
 	}
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
 		slog.Error("failed to canonicalize parent_type values", "error", err)
@@ -892,6 +894,7 @@ func main() {
 	}
 
 	confirmMgr := agent.NewConfirmationManager(5 * time.Minute)
+	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
 		EncryptionKey: cfg.LLMEncryptionKey,
 		ContextWindow: cfg.LLMContextWindow,

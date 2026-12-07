@@ -209,10 +209,9 @@ func aiBrokerStatusForResolveError(err error) string {
 	if err == nil {
 		return "configured"
 	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "not configured") ||
-		strings.Contains(msg, "not passed") ||
-		strings.Contains(msg, "incomplete") {
+	if errors.Is(err, agent.ErrLLMRoleDisabled) ||
+		errors.Is(err, agent.ErrLLMRoleNotApproved) ||
+		errors.Is(err, agent.ErrLLMRoleIncomplete) {
 		return "not_configured"
 	}
 	return "unavailable"

@@ -37,7 +37,9 @@ type ConfirmationManager struct {
 	resolved   map[string]resolvedConfirm
 	ttl        time.Duration
 	gcInterval time.Duration
-	gcOnce     sync.Once
+	gcStarted  atomic.Bool
+	stopCh     chan struct{}
+	closeOnce  sync.Once
 }
 
 type resolvedConfirm struct {
@@ -63,7 +65,41 @@ func NewConfirmationManager(ttl time.Duration) *ConfirmationManager {
 		resolved:   make(map[string]resolvedConfirm),
 		ttl:        ttl,
 		gcInterval: gcInterval,
+		stopCh:     make(chan struct{}),
 	}
+}
+
+// RunGC runs the expiry sweep loop until ctx is canceled or Close is called.
+// Call this once from application lifecycle management (e.g. shutdown.Go) so
+// GC is never tied to an individual HTTP request context.
+func (m *ConfirmationManager) RunGC(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if m.gcStarted.CompareAndSwap(false, true) {
+		m.gcLoop(ctx)
+		return
+	}
+	select {
+	case <-ctx.Done():
+		m.Close()
+	case <-m.stopCh:
+	}
+}
+
+// Close stops the background expiry sweep loop if it was started.
+func (m *ConfirmationManager) Close() {
+	if m == nil {
+		return
+	}
+	m.closeOnce.Do(func() {
+		if m.stopCh != nil {
+			close(m.stopCh)
+		}
+	})
 }
 
 func (m *ConfirmationManager) Register(ctx context.Context, p *PendingConfirm) (<-chan ConfirmResponse, error) {
@@ -92,7 +128,13 @@ func (m *ConfirmationManager) Register(ctx context.Context, p *PendingConfirm) (
 	}
 	m.mu.Unlock()
 
-	m.gcOnce.Do(func() { go m.gcLoop(ctx) })
+	// Never bind the singleton GC loop to a per-request ctx: if RunGC has not
+	// been started by the application lifecycle, fall back to a manager-scoped
+	// loop stoppable via Close(). CompareAndSwap never blocks if RunGC is
+	// already running.
+	if m.gcStarted.CompareAndSwap(false, true) {
+		go m.gcLoop(context.Background())
+	}
 	return p.respCh, nil
 }
 
@@ -266,6 +308,8 @@ func (m *ConfirmationManager) gcLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-m.stopCh:
 			return
 		case now := <-ticker.C:
 			m.resolveExpired(now)
