@@ -830,6 +830,9 @@ func (e *Engine) doInsert(
 		if !ok {
 			continue
 		}
+		if val == nil && nullFallsBackToDefault(spec.Name, col, targetCols) {
+			continue
+		}
 		colParts = append(colParts, pgx.Identifier{col}.Sanitize())
 		if geometryCols[col] {
 			if val == nil {
@@ -886,6 +889,32 @@ func (e *Engine) doInsert(
 // ---------------------------------------------------------------------------
 // Helper functions
 // ---------------------------------------------------------------------------
+
+// nullDefaultColumns lists columns that became NOT NULL with a default after
+// older exports were written. Those exports may carry an explicit NULL, which
+// the target now rejects; omitting the column lets the default apply instead.
+//
+// This is deliberately an explicit list rather than every NOT NULL + default
+// column: some tables (e.g. segment_versions eligibility_* snapshot columns)
+// have BEFORE INSERT triggers that derive a value from other rows when the
+// incoming value is NULL, and substituting the column default would bypass
+// that derivation. The activities flags below have no such NULL-specific
+// derivation: sync_system_flags_and_tags coalesces is_indoor to false before
+// OR-ing in the 'Indoor' tag, so the default yields the same result.
+var nullDefaultColumns = map[string]map[string]bool{
+	"activities": {"is_indoor": true, "hide_map": true, "is_round_trip": true},
+}
+
+// nullFallsBackToDefault reports whether a NULL export value for table.col
+// should be omitted from the INSERT so the target column default applies. The
+// target metadata must confirm the column is NOT NULL and has a default.
+func nullFallsBackToDefault(table, col string, targetCols []targetColumn) bool {
+	if !nullDefaultColumns[table][col] {
+		return false
+	}
+	target, ok := targetColumnByName(targetCols, col)
+	return ok && !target.IsNullable && target.HasDefault
+}
 
 // convertValue coerces val into a type that pgx can bind directly.
 // Maps and slices are JSON-marshalled to []byte so pgx sends them as JSONB.
