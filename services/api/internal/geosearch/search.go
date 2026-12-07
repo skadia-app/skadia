@@ -1,10 +1,12 @@
 package geosearch
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -332,10 +334,48 @@ func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (
 		rows.Close()
 	}
 
+	if opts.Type == "all" {
+		// Each query returns up to Limit rows; merge both into one ranking so
+		// an exact place is not listed behind fuzzy street matches and the
+		// response honours Limit.
+		return rankLocalResults(results, opts.Limit), nil
+	}
 	if results == nil {
 		results = []Result{}
 	}
 	return results, nil
+}
+
+// rankLocalResults orders street and place matches by similarity (highest
+// first) and returns at most limit results. On equal similarity places come
+// before streets, and of two streets the nearer one comes first when the
+// search had a reference point. With a reference point the street query
+// still picks the nearest matches, but within the merged list similarity
+// ranks first and distance only breaks ties (places carry no distance).
+func rankLocalResults(results []Result, limit int) []Result {
+	ranked := slices.Clone(results)
+	slices.SortStableFunc(ranked, func(a, b Result) int {
+		if c := cmp.Compare(b.Similarity, a.Similarity); c != 0 {
+			return c
+		}
+		if aStreet, bStreet := a.Type == "street", b.Type == "street"; aStreet != bStreet {
+			if aStreet {
+				return 1
+			}
+			return -1
+		}
+		if a.DistanceM != nil && b.DistanceM != nil {
+			return cmp.Compare(*a.DistanceM, *b.DistanceM)
+		}
+		return 0
+	})
+	if limit > 0 && len(ranked) > limit {
+		ranked = ranked[:limit]
+	}
+	if ranked == nil {
+		ranked = []Result{}
+	}
+	return ranked
 }
 
 func buildStreetSearchQuery(opts SearchOptions) (string, []any, error) {
