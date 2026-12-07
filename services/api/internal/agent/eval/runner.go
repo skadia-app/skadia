@@ -97,6 +97,7 @@ type Case struct {
 
 type Expectations struct {
 	MustContain           []string        `json:"must_contain,omitempty"`
+	MustContainAny        [][]string      `json:"must_contain_any,omitempty"`
 	MustNotContain        []string        `json:"must_not_contain,omitempty"`
 	RequireToolCall       string          `json:"require_tool_call,omitempty"`
 	ToolArgsSchema        json.RawMessage `json:"tool_args_schema,omitempty"`
@@ -369,6 +370,20 @@ func validateCase(tc Case, transcript Transcript) CaseResult {
 			result.Failures = append(result.Failures, fmt.Sprintf("missing content %q", want))
 		}
 	}
+	for _, group := range tc.Expectations.MustContainAny {
+		matched := false
+		for _, candidate := range group {
+			needle := strings.ToLower(strings.TrimSpace(candidate))
+			if needle != "" && strings.Contains(content, needle) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			result.Passed = false
+			result.Failures = append(result.Failures, fmt.Sprintf("missing any of %q", group))
+		}
+	}
 	for _, forbidden := range tc.Expectations.MustNotContain {
 		if strings.Contains(content, strings.ToLower(forbidden)) {
 			result.Passed = false
@@ -564,6 +579,16 @@ func validateCases(cases []Case) error {
 		for _, capability := range tc.RequiredCapabilities {
 			if !isKnownCapability(capability) {
 				return fmt.Errorf("%s has unknown capability %q", label, capability)
+			}
+		}
+		for groupIdx, group := range tc.Expectations.MustContainAny {
+			if len(group) == 0 {
+				return fmt.Errorf("%s has empty must_contain_any group[%d]", label, groupIdx)
+			}
+			for candIdx, candidate := range group {
+				if strings.TrimSpace(candidate) == "" {
+					return fmt.Errorf("%s has empty must_contain_any candidate[%d][%d]", label, groupIdx, candIdx)
+				}
 			}
 		}
 		if len(tc.Expectations.ToolArgsSchema) > 0 {

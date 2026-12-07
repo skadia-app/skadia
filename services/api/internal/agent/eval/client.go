@@ -71,6 +71,12 @@ func (c WireClient) RunCase(ctx context.Context, candidate Candidate, tc Case) (
 			Arguments: call.Args,
 		})
 	}
+	// Normalize OpenAI-compatible servers that stream valid tool calls but end
+	// with finish_reason="stop" or empty. Never promote truncated/filtered
+	// responses ("length" / "content_filter") to "tool_calls".
+	if len(out.ToolCalls) > 0 && (out.FinishReason == "" || out.FinishReason == "stop") {
+		out.FinishReason = "tool_calls"
+	}
 	return out, stream.Err()
 }
 

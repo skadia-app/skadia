@@ -60,9 +60,17 @@ func New(cfg Config) *Agent {
 		streamChat:     cfg.StreamChat,
 	}
 	if a.defaultProfile == "" {
-		a.defaultProfile = "small"
+		a.defaultProfile = "auto"
 	}
 	return a
+}
+
+// DefaultProfile returns the configured default chat profile name.
+func (a *Agent) DefaultProfile() string {
+	if a == nil || a.defaultProfile == "" {
+		return "auto"
+	}
+	return a.defaultProfile
 }
 
 func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error {
@@ -70,16 +78,20 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		return fmt.Errorf("sse sink is nil")
 	}
 
-	profile, err := LoadProfile(ctx, a.profileStore, req.UserID, a.defaultProfile)
-	if err != nil {
-		slog.Warn("chat profile load failed", "error", err)
-		fallback := GetProfile(a.defaultProfile, "", nil)
-		profile = &fallback
-	}
-	if err := profile.DisabledError(); err != nil {
+	setting, hasSetting := loadUserProfileSetting(ctx, a.profileStore, req.UserID)
+	if hasSetting && setting.Enabled != nil && !*setting.Enabled {
 		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: "Chat ist deaktiviert."})
+		return ErrChatProfileDisabled
+	}
+
+	cfg, err := a.resolveLLM(ctx, req.UserID)
+	if err != nil {
+		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 		return err
 	}
+
+	resolvedProfile := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model)
+	profile := &resolvedProfile
 
 	prefs, err := a.loadPrefs(ctx, req.UserID)
 	if err != nil {
@@ -98,11 +110,6 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 	requireTool := shouldRequireTool(req.Message, domains, toolDefs)
 
-	cfg, err := a.resolveLLM(ctx, req.UserID)
-	if err != nil {
-		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
-		return err
-	}
 	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Step: ThinkingAnalyze}); err != nil {
 		return err
 	}
@@ -169,10 +176,18 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 		toolCalls := res.toolCalls
 		finishReason := res.finishReason
-		if len(toolCalls) > 0 && !passToolsForHistory {
+		if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "" || finishReason == "stop") {
 			finishReason = "tool_calls"
 		}
 		if finishReason != "tool_calls" || len(toolCalls) == 0 || passToolsForHistory {
+			if len(toolCalls) > 0 && !passToolsForHistory && (finishReason == "length" || finishReason == "content_filter") {
+				msg := "Antwort wurde durch das Token-Limit abgeschnitten."
+				if finishReason == "content_filter" {
+					msg = "Antwort wurde durch den Inhaltsfilter des Modells blockiert."
+				}
+				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
+				return fmt.Errorf("tool call aborted (%s)", finishReason)
+			}
 			if !res.streamed && finishReason == "length" && res.hasReasoning {
 				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
 				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
@@ -315,14 +330,20 @@ func (s *errorChatStream) Current() llmwire.ChatStreamEvent { return llmwire.Cha
 func (s *errorChatStream) Err() error                       { return s.err }
 
 func effectiveContextWindow(profile *ModelProfile, cfg LLMConfig) int {
-	window := defaultContextWindow
+	if cfg.ContextWindow > 0 {
+		window := cfg.ContextWindow
+		if profile != nil && profile.HasContextTokenOverride && profile.MaxContextTokens > 0 && profile.MaxContextTokens < window {
+			window = profile.MaxContextTokens
+		}
+		return window
+	}
 	if profile != nil && profile.MaxContextTokens > 0 {
-		window = profile.MaxContextTokens
+		if profile.HasContextTokenOverride && profile.MaxContextTokens > defaultProfiles["large"].MaxContextTokens {
+			return defaultProfiles["large"].MaxContextTokens
+		}
+		return profile.MaxContextTokens
 	}
-	if cfg.ContextWindow > 0 && cfg.ContextWindow < window {
-		window = cfg.ContextWindow
-	}
-	return window
+	return defaultContextWindow
 }
 
 func responseTokenBudget(profile *ModelProfile, contextWindow int) int {

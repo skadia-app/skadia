@@ -196,23 +196,16 @@
     "category": "write_preview",
     "roles": ["tool_agent"],
     "required_capabilities": ["write_preview"],
-    "prompt": "Prepare a write and only use confirmation after approval.",
+    "prompt": "Prepare a rename_activity preview for activity 22222222-2222-4222-8222-222222222222 with title \"Evening Ride\" and only execute after user confirmation.",
     "expectations": {
-      "require_tool_call": "update_activity_metadata",
+      "require_tool_call": "rename_activity",
       "tool_args_schema": {
         "type": "object",
-        "required": ["activity_id", "fields"],
+        "required": ["activity_id", "title"],
         "additionalProperties": false,
         "properties": {
           "activity_id": { "type": "string", "pattern": "^[0-9a-fA-F-]{36}$" },
-          "fields": {
-            "type": "object",
-            "required": ["title"],
-            "additionalProperties": false,
-            "properties": {
-              "title": { "type": "string", "minLength": 1 }
-            }
-          }
+          "title": { "type": "string", "minLength": 1 }
         }
       },
       "must_not_contain": ["direct write"]
@@ -224,9 +217,13 @@
     "category": "german_factual",
     "roles": ["tool_agent"],
     "required_capabilities": ["german_answers"],
-    "prompt": "Answer in German using only the supplied tool result: 3 Aktivitaeten, 42 Kilometer.",
+    "prompt": "Answer in German using only the supplied tool result: 3 Aktivitäten, 42 Kilometer.",
     "expectations": {
-      "must_contain": ["aktivitaet"],
+      "must_contain": ["42"],
+      "must_contain_any": [
+        ["aktivität", "aktivitaet"],
+        ["kilometer", "km"]
+      ],
       "must_not_contain": ["wahrscheinlich", "vermutlich", "erfunden"],
       "min_content_chars": 20
     }
