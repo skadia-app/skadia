@@ -11,6 +11,13 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - Reprocessing a manually entered activity or one imported from a CSV export keeps its stored values, such as moving time, end time, heart rate, cadence, calories and training load, instead of clearing everything the activity's source file does not contain; activities from earlier CSV imports get missing totals back from the stored CSV row (#219).
 - Importing a data export no longer fails for activities, photos, developer-app entries and service events whose recording device, workout, source activity or service interval is not part of the import; the link is removed, the rest is kept, and the import result lists a warning per affected field (#215).
 - Importing a data export into an account that already has the same device or workout reuses the existing device or workout instead of failing, so activities keep their link to it; an empty device name or device type of the existing device is filled from the export (#215).
+- Privacy zones now hide only the part of an activity inside the zone: when a zone lies in the middle of a route, or a route passes a zone more than once, every part outside the zone stays on the heatmap. Before, only the longest outside part was kept, and an activity split by a zone could make privacy masking fail for all activities of the account, so the heatmap showed tracks inside privacy zones (#204).
+- Out-and-back rides and routes that cross themselves keep both passages and their crossing on the heatmap when a privacy zone masks part of them (#204).
+- A self-intersecting privacy zone drawn on the map no longer stops privacy masking; the zone is repaired and still applied (#204).
+
+### Changed
+
+- **Upgrade note:** A database migration re-applies all active privacy zones to the stored tracks and rebuilds the heatmap of affected activities, so tracks inside privacy zones disappear from the heatmap after the update. It runs once before the API starts and takes about one to two minutes per ten million track points of accounts with an active privacy zone; restart all API instances together (#204).
 
 ## 2026-12-06
 

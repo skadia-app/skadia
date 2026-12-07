@@ -290,31 +290,11 @@ func insertHeatmapRebuildTx(ctx context.Context, tx pgx.Tx, activityID string, i
 	// Step 1: Shared track decomposition into temp table.
 	_, err := tx.Exec(ctx, `
 		CREATE TEMP TABLE _heatmap_rebuild ON COMMIT DROP AS
-		WITH pts AS (
-			SELECT (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).path[1] AS idx,
-			       (ST_DumpPoints(COALESCE(t.track_public, t.track_full))).geom  AS pt
-			FROM activity_tracks t
-			WHERE t.activity_id = $1
-			  AND t.track_full IS NOT NULL
-		),
-		with_dist AS (
-			SELECT idx, pt,
-				COALESCE(
-					ST_Distance(pt::geography, LAG(pt) OVER (ORDER BY idx)::geography),
-					0
-				) AS prev_dist
-			FROM pts
-		),
-		grouped AS (
-			SELECT idx, pt,
-				SUM(CASE WHEN prev_dist > 2000 THEN 1 ELSE 0 END)
-					OVER (ORDER BY idx) AS grp
-			FROM with_dist
-		)
-		SELECT grp, ST_MakeLine(pt ORDER BY idx) AS geom
-		FROM grouped
-		GROUP BY grp
-		HAVING COUNT(*) >= 2`,
+		SELECT l.geom
+		FROM activity_tracks t
+		CROSS JOIN LATERAL skadia_heatmap_track_lines(COALESCE(t.track_public, t.track_full)) AS l(geom)
+		WHERE t.activity_id = $1
+		  AND t.track_full IS NOT NULL`,
 		activityID,
 	)
 	if err != nil {
