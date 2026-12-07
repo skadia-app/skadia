@@ -6742,6 +6742,8 @@
         "resetTitle": "Restablecer valores predeterminados",
         "hint": "Los perfiles controlan el comportamiento del agente, no la calidad del modelo. Cambia a \"Personalizado\" para ajustar valores individuales.",
         "options": {
+          "auto": "Automático",
+          "autoResolved": "Automático ({{preset}})",
           "tiny": "Compacto",
           "small": "Standard",
           "medium": "Robusto",
@@ -6772,7 +6774,11 @@
         }
       },
       "responseHint": "Elige un valor más alto cuando el agente deba producir reglas más largas, sugerencias estructuradas o resúmenes detallados de herramientas.",
-      "customHint": "Todos los parámetros se pueden configurar libremente. Los cambios se aplican a nuevas sesiones de chat."
+      "customHint": "Todos los parámetros se pueden configurar libremente. Los cambios se aplican a nuevas sesiones de chat.",
+      "maxTools": "Máx. herramientas por solicitud",
+      "maxContextTokensPlaceholder": "Ventana de contexto del modelo ({{tokens}})",
+      "maxContextTokensPlaceholderDefault": "Ventana de contexto del modelo",
+      "maxContextTokensHint": "Déjalo vacío para usar automáticamente la ventana de contexto configurada del modelo. En modo \"Personalizado\" puedes fijar opcionalmente un límite inferior."
     },
     "chatWriteToolSettings": {
       "title": "Permisos del agente de IA",
@@ -7039,6 +7045,18 @@
       "fallbackTitle": "Actividad",
       "activityCount_one": "{{count}} actividad",
       "activityCount_other": "{{count}} actividades"
+    },
+    "userLLMModel": {
+      "title": "Modelo de chat personal",
+      "description": "Elige un modelo alternativo aprobado por el administrador para tu asistente de chat.",
+      "modelLabel": "Modelo de chat",
+      "systemDefault": "Predeterminado del sistema ({{model}})",
+      "staleWarning": "Tu modelo seleccionado anteriormente \"{{model}}\" ya no está aprobado. Actualmente se utiliza automáticamente el predeterminado del sistema ({{defaultModel}}).",
+      "resetToDefault": "Restablecer al predeterminado del sistema",
+      "toasts": {
+        "saved": "Modelo de chat guardado",
+        "saveFailed": "No se pudo guardar el modelo de chat"
+      }
     }
   },
   "adminUsers": {
@@ -7299,7 +7317,7 @@
       "selectModel": "Seleccionar modelo",
       "contextWindow": "Ventana de contexto",
       "contextWindowPlaceholder": "p. ej. 32768",
-      "contextWindowHint": "Vacío = valor predeterminado del modelo. Valor en tokens.",
+      "contextWindowHint": "Vacío = valor predeterminado configurado del sistema. Para modelos locales pequeños, introduce la ventana de contexto real del modelo.",
       "apiKey": "Clave API",
       "provider": "Proveedor"
     },
@@ -7345,6 +7363,23 @@
       "mistral": "Mistral AI",
       "deepseek": "DeepSeek",
       "customOpenai": "Custom compatible con OpenAI"
+    },
+    "alternateModels": {
+      "title": "Modelos alternativos aprobados para usuarios",
+      "description": "Evalúa modelos adicionales del agente de chat en el mismo endpoint para que los usuarios puedan seleccionarlos en sus ajustes de IA.",
+      "empty": "Todavía no hay modelos alternativos aprobados.",
+      "statusApproved": "Aprobado",
+      "statusFailed": "Fallido",
+      "statusStale": "Desactualizado",
+      "remove": "Eliminar",
+      "inputLabel": "Modelo alternativo",
+      "inputPlaceholder": "Introduce el nombre del modelo o elige de la lista",
+      "evalButton": "Evaluar y aprobar modelo alternativo",
+      "saveFirst": "Guarda primero los cambios de conexión pendientes.",
+      "sameAsPrimary": "El modelo alternativo debe ser distinto del modelo principal.",
+      "evalPassed": "El modelo alternativo \"{{model}}\" superó la evaluación y está aprobado para usuarios.",
+      "evalFailed": "La evaluación de \"{{model}}\" falló.",
+      "evalFailedWithCases": "La evaluación de \"{{model}}\" falló ({{cases}})."
     }
   },
   "chatPage": {

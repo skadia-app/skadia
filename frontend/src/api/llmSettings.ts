@@ -13,7 +13,16 @@ export interface LLMSystemConfig {
   capability_flags: string[]
   eval_status: 'untested' | 'passed' | 'failed' | 'waived'
   eval_report: Record<string, unknown>
+  approved_override_models?: string[]
   updated_at: string
+}
+
+export interface UserLLMRoleOption {
+  role: string
+  default_model: string
+  selected_model?: string | null
+  selected_model_valid: boolean
+  approved_models: string[]
 }
 
 export interface LLMModelInfo {
@@ -37,6 +46,8 @@ export interface LLMTestResult {
 
 export interface LLMEvalResult {
   status: 'untested' | 'passed' | 'failed' | 'waived'
+  completed?: boolean
+  error?: string
   failed_cases?: string[]
 }
 
@@ -102,9 +113,29 @@ export async function testLLMConnection(params: {
   })
 }
 
-export async function runLLMEval(role: string): Promise<LLMEvalResult> {
+export async function runLLMEval(role: string, modelName?: string): Promise<LLMEvalResult> {
+  const trimmed = modelName?.trim()
   return apiClient<LLMEvalResult>(`/admin/llm-config/${role}/eval?flush=1`, {
     method: 'POST',
+    ...(trimmed ? { body: { model_name: trimmed } } : {}),
+  })
+}
+
+export async function deleteLLMModelEval(role: string, modelName: string): Promise<void> {
+  const qs = new URLSearchParams({ model_name: modelName }).toString()
+  return apiClient<void>(`/admin/llm-config/${role}/model-evals?${qs}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function fetchUserLLMOptions(): Promise<UserLLMRoleOption[]> {
+  return apiClient<UserLLMRoleOption[]>('/user/llm-config/options')
+}
+
+export async function saveUserLLMConfig(role: string, modelName: string | null): Promise<{ status: string }> {
+  return apiClient<{ status: string }>('/user/llm-config', {
+    method: 'PATCH',
+    body: { role, model_name: modelName },
   })
 }
 

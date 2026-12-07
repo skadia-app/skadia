@@ -6742,6 +6742,8 @@
         "resetTitle": "Reset to preset defaults",
         "hint": "Presets control agent behavior, not model quality. Switch to \"Custom\" for individual tuning.",
         "options": {
+          "auto": "Automatic",
+          "autoResolved": "Automatic ({{preset}})",
           "tiny": "Compact",
           "small": "Standard",
           "medium": "Robust",
@@ -6772,7 +6774,11 @@
         }
       },
       "responseHint": "Choose a higher value when the agent should produce longer rules, structured suggestions, or detailed tool summaries.",
-      "customHint": "All parameters are freely configurable. Changes apply to new chat sessions."
+      "customHint": "All parameters are freely configurable. Changes apply to new chat sessions.",
+      "maxTools": "Max. tools per request",
+      "maxContextTokensPlaceholder": "Model context window ({{tokens}})",
+      "maxContextTokensPlaceholderDefault": "Model context window",
+      "maxContextTokensHint": "Leave empty to automatically use the configured model context window. In \"Custom\" mode you can optionally set a lower cap."
     },
     "chatWriteToolSettings": {
       "title": "AI agent permissions",
@@ -7039,6 +7045,18 @@
       "fallbackTitle": "Activity",
       "activityCount_one": "{{count}} activity",
       "activityCount_other": "{{count}} activities"
+    },
+    "userLLMModel": {
+      "title": "Personal chat model",
+      "description": "Choose an administrator-approved alternative model for your chat assistant.",
+      "modelLabel": "Chat model",
+      "systemDefault": "System default ({{model}})",
+      "staleWarning": "Your previously selected model \"{{model}}\" is no longer approved. The system default ({{defaultModel}}) is currently being used automatically.",
+      "resetToDefault": "Reset to system default",
+      "toasts": {
+        "saved": "Chat model saved",
+        "saveFailed": "Could not save chat model"
+      }
     }
   },
   "adminUsers": {
@@ -7299,7 +7317,7 @@
       "selectModel": "Select model",
       "contextWindow": "Context window",
       "contextWindowPlaceholder": "e.g. 32768",
-      "contextWindowHint": "Empty = model default. Value in tokens.",
+      "contextWindowHint": "Empty = configured system default. For smaller local models, enter the model's real context window.",
       "apiKey": "API key",
       "provider": "Provider"
     },
@@ -7345,6 +7363,23 @@
       "mistral": "Mistral AI",
       "deepseek": "DeepSeek",
       "customOpenai": "Custom OpenAI-compatible"
+    },
+    "alternateModels": {
+      "title": "Approved alternative models for users",
+      "description": "Evaluate additional chat agent models on the same endpoint so users can choose them in their AI settings.",
+      "empty": "No alternative models approved yet.",
+      "statusApproved": "Approved",
+      "statusFailed": "Failed",
+      "statusStale": "Outdated",
+      "remove": "Remove",
+      "inputLabel": "Alternative model",
+      "inputPlaceholder": "Enter model name or pick from list",
+      "evalButton": "Evaluate & approve alternative model",
+      "saveFirst": "Save pending connection changes first.",
+      "sameAsPrimary": "The alternative model must differ from the primary model.",
+      "evalPassed": "Alternative model \"{{model}}\" passed and is now approved for users.",
+      "evalFailed": "Evaluation for \"{{model}}\" failed.",
+      "evalFailedWithCases": "Evaluation for \"{{model}}\" failed ({{cases}})."
     }
   },
   "chatPage": {

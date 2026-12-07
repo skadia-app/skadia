@@ -4,7 +4,14 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import LLMSettingsPage from './LLMSettingsPage'
-import { fetchLLMModels, runLLMEval, saveLLMRole, testLLMConnection, waiveLLMEval } from '@/api/llmSettings'
+import {
+  deleteLLMModelEval,
+  fetchLLMModels,
+  runLLMEval,
+  saveLLMRole,
+  testLLMConnection,
+  waiveLLMEval,
+} from '@/api/llmSettings'
 import { i18n } from '@/i18n/i18n'
 
 const mockState = vi.hoisted(() => ({
@@ -39,6 +46,7 @@ vi.mock('@/api/llmSettings', () => ({
   fetchOllamaModels: vi.fn(),
   testLLMConnection: vi.fn(),
   runLLMEval: vi.fn(),
+  deleteLLMModelEval: vi.fn(),
   waiveLLMEval: vi.fn(),
 }))
 
@@ -594,5 +602,53 @@ describe('LLMSettingsPage', () => {
       model_name: 'claude-model',
       api_key: undefined,
     })
+  })
+
+  it('evaluates and removes alternate models only for tool_agent', async () => {
+    vi.mocked(runLLMEval).mockResolvedValueOnce({ status: 'passed' })
+    vi.mocked(deleteLLMModelEval).mockResolvedValueOnce(undefined)
+    mockState.configs = [
+      {
+        role: 'tool_agent',
+        backend_type: 'openai',
+        api_base: 'https://api.example/v1',
+        model_name: 'primary-model',
+        enabled: true,
+        has_api_key: true,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['tool_calls'],
+        eval_status: 'passed',
+        approved_override_models: ['existing-alt'],
+        eval_report: {},
+      },
+      {
+        role: 'vision',
+        backend_type: 'openai',
+        api_base: 'https://vision.example/v1',
+        model_name: 'vision-model',
+        enabled: true,
+        has_api_key: false,
+        updated_at: '2026-05-12T00:00:00Z',
+        capability_flags: ['vision'],
+        eval_status: 'passed',
+        eval_report: {},
+      },
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    // Separate roles active automatically since vision uses a different endpoint.
+    const toggles = await screen.findAllByRole('button', { name: /Freigegebene Alternativmodelle für Nutzer/ })
+    expect(toggles).toHaveLength(1)
+
+    await user.click(toggles[0])
+    expect(screen.getByText('existing-alt')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Alternativmodell'), 'new-alt')
+    await user.click(screen.getByRole('button', { name: 'Alternativmodell evaluieren & freigeben' }))
+    expect(runLLMEval).toHaveBeenCalledWith('tool_agent', 'new-alt')
+
+    await user.click(screen.getByRole('button', { name: 'Entfernen' }))
+    expect(deleteLLMModelEval).toHaveBeenCalledWith('tool_agent', 'existing-alt')
   })
 })

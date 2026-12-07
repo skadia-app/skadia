@@ -29,6 +29,7 @@ import { useToast } from '@/lib/toast'
 import FileSchemaSettings from '@/components/FileSchemaSettings'
 import LLMSettingsPage from './LLMSettingsPage'
 import ChatProfileSettings from '@/components/ChatProfileSettings'
+import UserLLMModelSettings from '@/components/UserLLMModelSettings'
 import ChatWriteToolSettings from '@/components/ChatWriteToolSettings'
 import { WeatherSettings } from '@/components/WeatherSettings'
 import AccountSettingsTab from '@/pages/settings/AccountSettingsTab'
@@ -1141,6 +1142,7 @@ export default function SettingsPage() {
           {isAdmin && <LLMSettingsPage />}
           {isAdmin && featureConfigured(capabilities, 'ml_service') && <MLServiceSection />}
           <NotificationSettingsSection />
+          <UserLLMModelSettings />
           <ChatProfileSettings />
           <ChatWriteToolSettings />
         </div>

@@ -18,10 +18,7 @@ interface ChatProfile {
   tool_result_limit: number
 
   // Schema & SQL
-  schema_mode: 'filtered' | 'full'
   enable_sql_agent: boolean
-  sql_complexity: 'simple' | 'moderate' | 'advanced'
-  max_sql_retries: number
 
   // Prompt & Context
   few_shot_count: number
@@ -30,39 +27,48 @@ interface ChatProfile {
   history_messages: number
 
   temperature: number
-  top_k: number
+  top_p?: number
   presence_penalty: number
   max_response_tokens: number
 }
 
-type ProfilePreset = 'tiny' | 'small' | 'medium' | 'large' | 'custom'
-
-type BackendProfilePreset = Exclude<ProfilePreset, 'custom'>
+type ConcreteProfilePreset = 'tiny' | 'small' | 'medium' | 'large'
+type ProfilePreset = 'auto' | ConcreteProfilePreset | 'custom'
+type BackendDefaultProfile = 'auto' | ConcreteProfilePreset
 
 interface ChatUserSetting {
   enabled: boolean
-  model: string
+  model?: string
   base_profile: ProfilePreset
   overrides: Partial<ChatProfile>
 }
 
 interface ChatProfileDefaults {
-  default_profile: BackendProfilePreset
-  presets: Record<BackendProfilePreset, ChatProfile>
+  default_profile: BackendDefaultProfile
+  auto_resolved_profile?: ConcreteProfilePreset
+  active_context_window?: number
+  presets: Record<ConcreteProfilePreset, ChatProfile>
 }
 
 const DEFAULT_SETTING: ChatUserSetting = {
   enabled: true,
-  model: '',
-  base_profile: 'small',
+  base_profile: 'auto',
   overrides: {},
 }
 
 const CONTEXT_WINDOW_MIN = 1024
 const CONTEXT_WINDOW_MAX = 2000000
 
-function resolveProfile(setting: ChatUserSetting, presets: ChatProfileDefaults['presets']): ChatProfile {
-  const base = setting.base_profile === 'custom' ? presets.small : presets[setting.base_profile]
+function resolveBasePresetKey(baseProfile: ProfilePreset, autoResolved?: ConcreteProfilePreset): ConcreteProfilePreset {
+  if (baseProfile === 'auto' || baseProfile === 'custom') {
+    return autoResolved ?? 'small'
+  }
+  return baseProfile
+}
+
+function resolveProfile(setting: ChatUserSetting, defaults: ChatProfileDefaults): ChatProfile {
+  const baseKey = resolveBasePresetKey(setting.base_profile, defaults.auto_resolved_profile)
+  const base = defaults.presets[baseKey] ?? defaults.presets.small
   return { ...base, ...setting.overrides }
 }
 
@@ -181,9 +187,11 @@ function SelectRow<T extends string>({
   )
 }
 
-function NumberRow({
+function OptionalNumberRow({
   label,
   value,
+  placeholder,
+  hint,
   min,
   max,
   step = 1,
@@ -191,33 +199,44 @@ function NumberRow({
   disabled,
 }: {
   label: string
-  value: number
+  value: number | undefined
+  placeholder?: string
+  hint?: string
   min: number
   max: number
   step?: number
-  onChange: (v: number) => void
+  onChange: (v: number | undefined) => void
   disabled: boolean
 }) {
   const id = useId()
   return (
-    <div className="flex items-center justify-between gap-4">
-      <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
-        {label}
-      </label>
-      <input
-        id={id}
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={disabled}
-        onChange={e => {
-          const next = Number(e.target.value)
-          if (Number.isFinite(next)) onChange(next)
-        }}
-        className="w-36 text-sm font-mono rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed"
-      />
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-4">
+        <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
+          {label}
+        </label>
+        <input
+          id={id}
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={value ?? ''}
+          placeholder={placeholder}
+          disabled={disabled}
+          onChange={e => {
+            const raw = e.target.value.trim()
+            if (raw === '') {
+              onChange(undefined)
+              return
+            }
+            const next = Number(raw)
+            if (Number.isFinite(next)) onChange(next)
+          }}
+          className="w-44 text-sm font-mono rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed"
+        />
+      </div>
+      {hint && <p className="text-xs text-neutral-500 dark:text-neutral-400">{hint}</p>}
     </div>
   )
 }
@@ -302,18 +321,26 @@ export default function ChatProfileSettings() {
     queryFn: () => fetchJSON<ChatProfileDefaults>('/api/v1/settings/ml/chat-profile-defaults'),
   })
 
-  // Extract chat_profile from the flat user settings map
+  // Extract and defensively normalize chat_profile from the flat user settings map
   const fallbackSetting: ChatUserSetting = {
     ...DEFAULT_SETTING,
     base_profile: profileDefaults?.default_profile ?? DEFAULT_SETTING.base_profile,
   }
-  const savedSetting: ChatUserSetting = (allUserSettings?.['chat_profile'] as ChatUserSetting) ?? fallbackSetting
+  const rawSaved = allUserSettings?.['chat_profile'] as Partial<ChatUserSetting> | undefined
+  const savedSetting: ChatUserSetting = rawSaved
+    ? {
+        enabled: typeof rawSaved.enabled === 'boolean' ? rawSaved.enabled : fallbackSetting.enabled,
+        model: rawSaved.model,
+        base_profile: rawSaved.base_profile || fallbackSetting.base_profile,
+        overrides: rawSaved.overrides && typeof rawSaved.overrides === 'object' ? rawSaved.overrides : {},
+      }
+    : fallbackSetting
 
   const [local, setLocal] = useState<ChatUserSetting | null>(null)
   const setting = local ?? savedSetting
 
   const isCustom = setting.base_profile === 'custom'
-  const profile = profileDefaults ? resolveProfile(setting, profileDefaults.presets) : null
+  const profile = profileDefaults ? resolveProfile(setting, profileDefaults) : null
 
   function patchSetting(patch: Partial<ChatUserSetting>) {
     setLocal(prev => ({ ...(prev ?? savedSetting), ...patch }))
@@ -322,9 +349,13 @@ export default function ChatProfileSettings() {
   function patchProfile(patch: Partial<ChatProfile>) {
     setLocal(prev => {
       const current = prev ?? savedSetting
+      const nextOverrides: Partial<ChatProfile> = { ...current.overrides, ...patch }
+      if ('max_context_tokens' in patch && patch.max_context_tokens === undefined) {
+        delete nextOverrides.max_context_tokens
+      }
       return {
         ...current,
-        overrides: { ...current.overrides, ...patch },
+        overrides: nextOverrides,
       }
     })
   }
@@ -332,8 +363,11 @@ export default function ChatProfileSettings() {
   function handlePresetChange(preset: ProfilePreset) {
     if (!profile) return
     if (preset === 'custom') {
-      // Switch to custom — keep current values as overrides
-      patchSetting({ base_profile: 'custom', overrides: profile })
+      // Switch to custom — copy current preset values except max_context_tokens so
+      // no unintended context cap is created unless explicitly entered by the user.
+      const { max_context_tokens: _unused, ...customOverrides } = profile
+      void _unused
+      patchSetting({ base_profile: 'custom', overrides: customOverrides })
     } else {
       // Switch to preset — clear overrides
       patchSetting({ base_profile: preset, overrides: {} })
@@ -459,13 +493,20 @@ export default function ChatProfileSettings() {
               onChange={e => handlePresetChange(e.target.value as ProfilePreset)}
               className="text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1"
             >
+              <option value="auto">
+                {profileDefaults.auto_resolved_profile
+                  ? t('components.chatProfile.profile.options.autoResolved', {
+                      preset: t(`components.chatProfile.profile.options.${profileDefaults.auto_resolved_profile}`),
+                    })
+                  : t('components.chatProfile.profile.options.auto')}
+              </option>
               <option value="tiny">{t('components.chatProfile.profile.options.tiny')}</option>
               <option value="small">{t('components.chatProfile.profile.options.small')}</option>
               <option value="medium">{t('components.chatProfile.profile.options.medium')}</option>
               <option value="large">{t('components.chatProfile.profile.options.large')}</option>
               <option value="custom">{t('components.chatProfile.profile.options.custom')}</option>
             </select>
-            {!isCustom && setting.base_profile in profileDefaults.presets && (
+            {!isCustom && (setting.base_profile === 'auto' || setting.base_profile in profileDefaults.presets) && (
               <button
                 type="button"
                 onClick={handleResetToPreset}
@@ -492,6 +533,14 @@ export default function ChatProfileSettings() {
           description={t('components.chatProfile.semanticRouting.description')}
           value={profile.use_router}
           onChange={v => patchProfile({ use_router: v })}
+          disabled={!isCustom}
+        />
+        <SliderRow
+          label={t('components.chatProfile.maxTools')}
+          value={profile.max_tools}
+          min={1}
+          max={30}
+          onChange={v => patchProfile({ max_tools: v })}
           disabled={!isCustom}
         />
         <SliderRow
@@ -544,9 +593,21 @@ export default function ChatProfileSettings() {
           onChange={v => patchProfile({ system_prompt_mode: v })}
           disabled={!isCustom}
         />
-        <NumberRow
+        <OptionalNumberRow
           label={t('components.chatProfile.maxContextTokens')}
-          value={profile.max_context_tokens}
+          value={
+            isCustom
+              ? setting.overrides.max_context_tokens
+              : (profileDefaults.active_context_window ?? profile.max_context_tokens)
+          }
+          placeholder={
+            profileDefaults.active_context_window
+              ? t('components.chatProfile.maxContextTokensPlaceholder', {
+                  tokens: profileDefaults.active_context_window,
+                })
+              : t('components.chatProfile.maxContextTokensPlaceholderDefault')
+          }
+          hint={t('components.chatProfile.maxContextTokensHint')}
           min={CONTEXT_WINDOW_MIN}
           max={CONTEXT_WINDOW_MAX}
           step={1024}
