@@ -17,6 +17,12 @@ import type { StreamPoint } from '@/api/types'
 import Toggle from '@/components/Toggle'
 import { sportLabel } from '@/lib/sportTaxonomy'
 import { displayActivityTitle } from '@/lib/activityTitle'
+import {
+  draftTrimIndices,
+  isTrimOutsideSplitError,
+  type SplitWindow,
+  splitWindowIndexBounds,
+} from '@/lib/editorDraftTrim'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -36,6 +42,8 @@ interface EditSidecar {
   created_at: string
   updated_at: string
   edits: Edit[]
+  /** Part of the recording the activity covers after its splits (response only). */
+  split_window?: SplitWindow
 }
 
 interface DetectSpikesResponse {
@@ -244,7 +252,11 @@ export default function ActivityEditorPage() {
     enabled: !!id,
   })
 
-  const { data: sidecar, refetch: refetchSidecar } = useQuery({
+  const {
+    data: sidecar,
+    refetch: refetchSidecar,
+    isPending: sidecarPending,
+  } = useQuery({
     queryKey: ['activity-edits', id],
     queryFn: () => getEdits(id!),
     enabled: !!id,
@@ -279,15 +291,36 @@ export default function ActivityEditorPage() {
       .map(s => ({ lat: s.lat!, lng: s.lng!, time: s.time }))
   }, [displayGPSOutlierTimestamps, streams, trackGeoJSON])
 
-  // trimEnd auf letzen Index setzen wenn Track das erste Mal geladen wird
+  // The editor shows the whole recording; the trim sliders stay inside the
+  // part the activity covers after its splits.
+  const gpsPoints = useMemo(() => streams.filter(s => s.lat != null && s.lng != null), [streams])
+  const trimBounds = useMemo(
+    () => splitWindowIndexBounds(sidecar?.split_window, gpsPoints),
+    [sidecar?.split_window, gpsPoints],
+  )
+  const setTrimStartBounded = useCallback(
+    (idx: number) => setTrimStart(Math.min(Math.max(idx, trimBounds.min), trimBounds.max)),
+    [trimBounds],
+  )
+  const setTrimEndBounded = useCallback(
+    (idx: number) => setTrimEnd(Math.min(Math.max(idx, trimBounds.min), trimBounds.max)),
+    [trimBounds],
+  )
+  const draftHasTrim = useMemo(() => draftTrimIndices(sidecar?.edits ?? [], gpsPoints) !== null, [sidecar, gpsPoints])
+
+  // Initialise the trim sliders once track and draft are loaded: from the
+  // draft's trim (applied or not), otherwise the whole track, both within
+  // the split window.
   const didInitTrim = useRef(false)
   useEffect(() => {
-    if (!trackGeoJSON || didInitTrim.current) return
+    if (!trackGeoJSON || sidecarPending || didInitTrim.current) return
     const maxIdx = trackGeoJSON.coordinates.length - 1
-    setTrimEnd(maxIdx)
+    const draft = draftTrimIndices(sidecar?.edits ?? [], gpsPoints)
+    setTrimStartBounded(draft?.start ?? 0)
+    setTrimEndBounded(draft?.end ?? maxIdx)
     setSplitIndex(Math.floor(maxIdx / 2))
     didInitTrim.current = true
-  }, [trackGeoJSON])
+  }, [trackGeoJSON, sidecarPending, sidecar, gpsPoints, setTrimStartBounded, setTrimEndBounded])
 
   // Scroll to split section if ?section=split and switch to split mode
   const didScrollToSplit = useRef(false)
@@ -304,15 +337,15 @@ export default function ActivityEditorPage() {
   const handleTrackClick = useCallback(
     (index: number) => {
       if (activeMapSelect === 'start') {
-        setTrimStart(index)
+        setTrimStartBounded(index)
       } else if (activeMapSelect === 'end') {
-        setTrimEnd(index)
+        setTrimEndBounded(index)
       } else if (activeMapSelect === 'split') {
         setSplitIndex(index)
       }
       setActiveMapSelect(null)
     },
-    [activeMapSelect],
+    [activeMapSelect, setTrimStartBounded, setTrimEndBounded],
   )
 
   // ── Build spike set from sidecar (for chart markers if already saved)
@@ -400,8 +433,12 @@ export default function ActivityEditorPage() {
       queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
       await refetchSidecar()
       showStatus(t('activityEditor.status.applied'), 5000)
-    } catch {
-      showStatus(t('activityEditor.status.applyFailed'))
+    } catch (err) {
+      showStatus(
+        t(
+          isTrimOutsideSplitError(err) ? 'activityEditor.status.trimOutsideSplit' : 'activityEditor.status.applyFailed',
+        ),
+      )
     } finally {
       setIsApplying(false)
     }
@@ -416,11 +453,16 @@ export default function ActivityEditorPage() {
       setDetectedSpikes([])
       setDetectedGPSOutliers([])
       setShowPreview(false)
-      // Reset trim to full track
-      setTrimStart(0)
-      if (trackGeoJSON) setTrimEnd(trackGeoJSON.coordinates.length - 1)
-      didInitTrim.current = false
+      // Reset trim to full track (within the split window)
+      setTrimStartBounded(0)
+      if (trackGeoJSON) setTrimEndBounded(trackGeoJSON.coordinates.length - 1)
+      // Re-initialise the sliders only from the emptied draft.
       await refetchSidecar()
+      didInitTrim.current = false
+      // Discarding a trim rebuilds the activity's values from the whole recording.
+      queryClient.invalidateQueries({ queryKey: ['activity', id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-streams', id] })
+      queryClient.invalidateQueries({ queryKey: ['activity-track', id] })
       showStatus(t('activityEditor.status.resetDone'))
     } catch {
       showStatus(t('activityEditor.status.resetFailed'))
@@ -591,8 +633,9 @@ export default function ActivityEditorPage() {
             totalPoints={trackGeoJSON.coordinates.length}
             trimStart={trimStart}
             trimEnd={trimEnd}
-            onTrimStartChange={setTrimStart}
-            onTrimEndChange={setTrimEnd}
+            onTrimStartChange={setTrimStartBounded}
+            onTrimEndChange={setTrimEndBounded}
+            draftHasTrim={draftHasTrim}
             splitIndex={splitIndex}
             onSplitIndexChange={setSplitIndex}
             onSetFromMap={which => setActiveMapSelect(prev => (prev === which ? null : which))}

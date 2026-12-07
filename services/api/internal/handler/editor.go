@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -57,27 +58,52 @@ func (h *Handler) GetActivityEdits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if rawData == nil {
-		// No sidecar stored — return empty sidecar.
-		empty := &editor.EditSidecar{
-			Version:    1,
-			ActivityID: activityID,
-			CreatedAt:  time.Now(),
-			UpdatedAt:  time.Now(),
-			Edits:      []editor.Edit{},
+	resp := editDraftResponse{EditSidecar: editor.EditSidecar{
+		Version:    1,
+		ActivityID: activityID,
+		CreatedAt:  time.Now(),
+		UpdatedAt:  time.Now(),
+		Edits:      []editor.Edit{},
+	}}
+	if rawData != nil {
+		if err := json.Unmarshal(rawData, &resp.EditSidecar); err != nil {
+			slog.Error("editor: unmarshal sidecar failed", "id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to parse edit sidecar", r.URL.Path)
+			return
 		}
-		httputil.WriteJSON(w, http.StatusOK, empty)
-		return
 	}
 
-	var sidecar editor.EditSidecar
-	if err := json.Unmarshal(rawData, &sidecar); err != nil {
-		slog.Error("editor: unmarshal sidecar failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to parse edit sidecar", r.URL.Path)
+	edits, err := h.DB.ListActivityWindowEdits(r.Context(), activityID, userID)
+	if err != nil {
+		slog.Error("editor: list window edits failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity edits", r.URL.Path)
 		return
 	}
+	split, err := splitWindow(edits)
+	if err != nil {
+		slog.Error("editor: resolve split window failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve activity splits", r.URL.Path)
+		return
+	}
+	if split.From != nil || split.To != nil {
+		resp.SplitWindow = &editTimeRange{From: split.From, To: split.To}
+	}
 
-	httputil.WriteJSON(w, http.StatusOK, &sidecar)
+	httputil.WriteJSON(w, http.StatusOK, &resp)
+}
+
+// editDraftResponse is the edit draft with the part of the recording the
+// activity covers after its splits (split_window, absent without a split):
+// the editor shows the whole recording and keeps its trim inside that part.
+type editDraftResponse struct {
+	editor.EditSidecar
+	SplitWindow *editTimeRange `json:"split_window,omitempty"`
+}
+
+// editTimeRange is a time range with open (absent) bounds.
+type editTimeRange struct {
+	From *time.Time `json:"from,omitempty"`
+	To   *time.Time `json:"to,omitempty"`
 }
 
 // PutActivityEdits saves the edit sidecar for an activity to S3.
@@ -437,21 +463,25 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Trigger a full recompute from original file (re-parse, re-insert streams)
-	if err := h.reprocessActivity(r.Context(), activityID, userID, nil, 0, false, nil); err != nil {
-		slog.Error("editor: apply recompute failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Recompute Error", err.Error(), r.URL.Path)
-		return
-	}
-
-	// 3. Apply sidecar edits to the freshly inserted streams
+	// 2.-4. Trim from the draft, full recompute from the original file,
+	// smoothing edits on the fresh streams.
+	var draft *editor.EditSidecar
 	if hasSidecar {
-		if err := h.applySidecarEdits(r.Context(), activityID, userID, &sidecar); err != nil {
+		draft = &sidecar
+	}
+	if err := h.applyEditDraft(r.Context(), activityID, userID, draft, nil); err != nil {
+		var trimErr *draftTrimError
+		switch {
+		case errors.As(err, &trimErr):
+			writeTrimError(w, r, activityID, trimErr.err)
+		case errors.Is(err, errDraftRecompute):
+			slog.Error("editor: apply recompute failed", "id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Recompute Error", err.Error(), r.URL.Path)
+		default:
 			slog.Error("editor: apply sidecar edits failed", "id", activityID, "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Apply Error", err.Error(), r.URL.Path)
-			return
 		}
-		h.refreshActivityFilePathBestEffort(r.Context(), userID, activityID, "")
+		return
 	}
 
 	// Mark edits as applied
@@ -471,6 +501,59 @@ func (h *Handler) ApplyActivityEdits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, updated)
+}
+
+// draftTrimError wraps a failed trim of the edit draft, so the apply step
+// answers it like the trim endpoint.
+type draftTrimError struct{ err error }
+
+func (e *draftTrimError) Error() string { return "trim from edit draft: " + e.err.Error() }
+func (e *draftTrimError) Unwrap() error { return e.err }
+
+// errDraftRecompute marks a failed recompute in applyEditDraft.
+var errDraftRecompute = errors.New("recompute from original file failed")
+
+// applyEditDraft applies an edit draft (nil: no draft) to an activity:
+//
+//  1. The draft is the source of the activity's trim: its trim entries
+//     (trim_start, trim_end, crop; editor.DraftTrim) replace the recorded
+//     trims through recordTrim (trimReplace), the trim endpoint's path. The
+//     draft holds absolute times of the whole recording the editor shows; a
+//     bound it leaves open is the edge of the split window, so moving a bound
+//     outward widens the trim again, but never past a split. A draft without
+//     trim entries removes the recorded trims. Applying the same draft again
+//     selects the same points and records nothing. Without a draft (no edit
+//     file) the recorded trims stay.
+//  2. The activity is recomputed from its original file with scope (nil:
+//     everything, as the editor uses it). The recompute replays the trim.
+//  3. Smoothing edits are applied to the fresh streams; the values they
+//     change are recomputed over the trimmed window.
+func (h *Handler) applyEditDraft(ctx context.Context, activityID, userID string, draft *editor.EditSidecar, scope map[string]bool) error {
+	if draft != nil {
+		points, err := h.DB.GetStreamPoints(ctx, activityID)
+		if err != nil {
+			return fmt.Errorf("load streams: %w", err)
+		}
+		start, end, _, err := editor.DraftTrim(draft.Edits, points)
+		if err != nil {
+			return &draftTrimError{err: fmt.Errorf("%w: %v", errDraftTrimInvalid, err)}
+		}
+		if _, err := h.recordTrim(ctx, activityID, userID, start, end, trimReplace); err != nil {
+			return &draftTrimError{err: err}
+		}
+	}
+
+	if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
+		return fmt.Errorf("%w: %w", errDraftRecompute, err)
+	}
+
+	if draft != nil {
+		if err := h.applySidecarEdits(ctx, activityID, userID, draft); err != nil {
+			return err
+		}
+		h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
+	}
+	return nil
 }
 
 // applySidecarEdits reads the activity streams, applies edits from the sidecar,
@@ -496,8 +579,8 @@ func (h *Handler) applySidecarEdits(ctx context.Context, activityID, userID stri
 		}
 	}
 
-	// Build a sidecar with only smoothing edits (not trim/crop which change
-	// slice boundaries and are handled differently)
+	// Build a sidecar with only smoothing edits: trim and crop entries are
+	// recorded as a trim before the recompute (applyEditDraft)
 	hasGPS := false
 	hasHR := false
 	smoothEdits := make([]editor.Edit, 0, len(sidecar.Edits))

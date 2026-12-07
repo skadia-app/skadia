@@ -8401,6 +8401,7 @@
       "saveFailed": "Save failed.",
       "applied": "Edits applied and metrics recomputed.",
       "applyFailed": "Apply failed.",
+      "trimOutsideSplit": "The trim reaches past the split. Choose a start and end within this part of the activity.",
       "resetDone": "Edits reset.",
       "resetFailed": "Reset failed.",
       "gpsOutliersDetected": "{{count}} GPS outliers detected (max {{maxSpeed}} m/s for {{sport}})",
