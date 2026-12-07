@@ -948,7 +948,7 @@ func main() {
 		Preferences:    agentPrefs,
 		Skills:         agentSkills,
 		Tools:          agenttools.NewAgentToolRuntime(toolRegistry, toolDeps, toolEnvelope),
-		DefaultProfile: "small",
+		DefaultProfile: "auto",
 	})
 
 	h := &handler.Handler{

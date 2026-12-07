@@ -1,15 +1,19 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
+	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
@@ -95,20 +99,126 @@ func validateMLUserSetting(key string, body any) error {
 	if !ok {
 		return fmt.Errorf("chat_profile must be an object")
 	}
-	overrides, ok := record["overrides"].(map[string]any)
-	if !ok {
+	if rawEnabled, exists := record["enabled"]; exists {
+		if _, ok := rawEnabled.(bool); !ok {
+			return fmt.Errorf("enabled must be a boolean")
+		}
+	}
+	if rawBase, exists := record["base_profile"]; exists {
+		base, ok := rawBase.(string)
+		if !ok {
+			return fmt.Errorf("base_profile must be a string")
+		}
+		switch base {
+		case "", "auto", "tiny", "small", "medium", "large", "custom":
+		default:
+			return fmt.Errorf("invalid base_profile %q", base)
+		}
+	}
+	rawOverrides, hasOverrides := record["overrides"]
+	if !hasOverrides || rawOverrides == nil {
 		return nil
 	}
-	raw, ok := overrides["max_context_tokens"]
+	overrides, ok := rawOverrides.(map[string]any)
 	if !ok {
+		return fmt.Errorf("overrides must be an object")
+	}
+
+	validateIntRange := func(field string, minVal, maxVal int) error {
+		raw, exists := overrides[field]
+		if !exists {
+			return nil
+		}
+		value, ok := jsonNumberAsInt(raw)
+		if !ok {
+			return fmt.Errorf("%s must be an integer", field)
+		}
+		if value < minVal || value > maxVal {
+			return fmt.Errorf("%s must be between %d and %d", field, minVal, maxVal)
+		}
 		return nil
 	}
-	value, ok := jsonNumberAsInt(raw)
-	if !ok {
-		return fmt.Errorf("max_context_tokens must be an integer")
+	validateBoolField := func(field string) error {
+		raw, exists := overrides[field]
+		if !exists {
+			return nil
+		}
+		if _, ok := raw.(bool); !ok {
+			return fmt.Errorf("%s must be a boolean", field)
+		}
+		return nil
 	}
-	if value < model.LLMContextWindowMin || value > model.LLMContextWindowMax {
-		return fmt.Errorf("max_context_tokens must be between %d and %d", model.LLMContextWindowMin, model.LLMContextWindowMax)
+	validateFloatRange := func(field string, minVal, maxVal float64, exclusiveMin bool) error {
+		raw, exists := overrides[field]
+		if !exists {
+			return nil
+		}
+		value, ok := jsonNumberAsFloat(raw)
+		if !ok {
+			return fmt.Errorf("%s must be a number", field)
+		}
+		if exclusiveMin {
+			if value <= minVal || value > maxVal {
+				return fmt.Errorf("%s must be in (%g, %g]", field, minVal, maxVal)
+			}
+		} else if value < minVal || value > maxVal {
+			return fmt.Errorf("%s must be between %g and %g", field, minVal, maxVal)
+		}
+		return nil
+	}
+
+	if raw, exists := overrides["max_context_tokens"]; exists && raw != nil {
+		value, ok := jsonNumberAsInt(raw)
+		if !ok {
+			return fmt.Errorf("max_context_tokens must be an integer")
+		}
+		if value < model.LLMContextWindowMin || value > model.LLMContextWindowMax {
+			return fmt.Errorf("max_context_tokens must be between %d and %d", model.LLMContextWindowMin, model.LLMContextWindowMax)
+		}
+	}
+	if err := validateIntRange("max_tools", 1, 30); err != nil {
+		return err
+	}
+	if err := validateBoolField("use_router"); err != nil {
+		return err
+	}
+	if err := validateIntRange("max_tools_per_turn", 1, 5); err != nil {
+		return err
+	}
+	if err := validateIntRange("tool_result_limit", 3, 50); err != nil {
+		return err
+	}
+	if err := validateBoolField("enable_sql_agent"); err != nil {
+		return err
+	}
+	if err := validateIntRange("few_shot_count", 0, 5); err != nil {
+		return err
+	}
+	if raw, exists := overrides["system_prompt_mode"]; exists {
+		mode, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("system_prompt_mode must be a string")
+		}
+		switch mode {
+		case "compact", "standard", "rich":
+		default:
+			return fmt.Errorf("invalid system_prompt_mode %q", mode)
+		}
+	}
+	if err := validateIntRange("history_messages", 5, 30); err != nil {
+		return err
+	}
+	if err := validateIntRange("max_response_tokens", 500, 16000); err != nil {
+		return err
+	}
+	if err := validateFloatRange("temperature", 0, 2, false); err != nil {
+		return err
+	}
+	if err := validateFloatRange("top_p", 0, 1, true); err != nil {
+		return err
+	}
+	if err := validateFloatRange("presence_penalty", -2, 2, false); err != nil {
+		return err
 	}
 	return nil
 }
@@ -116,10 +226,43 @@ func validateMLUserSetting(key string, body any) error {
 func jsonNumberAsInt(raw any) (int, bool) {
 	switch value := raw.(type) {
 	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return 0, false
+		}
 		asInt := int(value)
 		return asInt, value == float64(asInt)
 	case int:
 		return value, true
+	case int64:
+		return int(value), true
+	case json.Number:
+		n, err := value.Int64()
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func jsonNumberAsFloat(raw any) (float64, bool) {
+	switch value := raw.(type) {
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return 0, false
+		}
+		return value, true
+	case int:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	case json.Number:
+		f, err := value.Float64()
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	default:
 		return 0, false
 	}
@@ -163,7 +306,61 @@ func (h *Handler) GetMLUserSettings(w http.ResponseWriter, r *http.Request) {
 //
 // GET /api/v1/settings/ml/chat-profile-defaults
 func (h *Handler) GetChatProfileDefaults(w http.ResponseWriter, r *http.Request) {
-	httputil.WriteJSON(w, http.StatusOK, agent.ChatProfileDefaults("small"))
+	defaultProfile := "auto"
+	if h.Agent != nil {
+		defaultProfile = h.Agent.DefaultProfile()
+	}
+	defaults := agent.ChatProfileDefaults(defaultProfile)
+	if modelName, contextWindow := h.resolveToolAgentProfileMetadata(r.Context(), middleware.GetUserID(r.Context())); modelName != "" {
+		defaults.AutoResolvedProfile = agent.DetectModelSize(modelName)
+		defaults.ActiveContextWindow = contextWindow
+	}
+	httputil.WriteJSON(w, http.StatusOK, defaults)
+}
+
+// resolveToolAgentProfileMetadata returns the effective tool_agent model name
+// and context window for a user without decrypting any stored API keys.
+func (h *Handler) resolveToolAgentProfileMetadata(ctx context.Context, userID string) (string, *int) {
+	if h.DB == nil {
+		return "", nil
+	}
+	configs, err := h.DB.GetLLMSystemConfig(ctx)
+	if err != nil {
+		return "", nil
+	}
+	var sys *model.LLMSystemConfig
+	for i := range configs {
+		if configs[i].Role == model.LLMRoleToolAgent {
+			sys = &configs[i]
+			break
+		}
+	}
+	if sys == nil || !sys.Enabled || sys.ModelName == nil || sys.APIBase == nil || strings.TrimSpace(*sys.APIBase) == "" {
+		return "", nil
+	}
+	modelName := strings.TrimSpace(*sys.ModelName)
+	if modelName == "" {
+		return "", nil
+	}
+	fallback := h.llmContextWindowFallback()
+	if userID != "" {
+		if userConfigs, err := h.DB.GetLLMUserConfig(ctx, userID); err == nil {
+			for _, uc := range userConfigs {
+				if uc.Role == model.LLMRoleToolAgent && uc.ModelName != nil {
+					override := strings.TrimSpace(*uc.ModelName)
+					if override != "" && sys.AllowsModelOverrideWithFallback(override, fallback) {
+						modelName = override
+					}
+					break
+				}
+			}
+		}
+	}
+	cw := sys.EffectiveContextWindow(fallback)
+	if cw > 0 {
+		return modelName, &cw
+	}
+	return modelName, nil
 }
 
 // validMLUserSettingKeys is the allowlist of accepted user-level ML setting keys.

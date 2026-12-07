@@ -368,6 +368,76 @@ func TestChatHistoryPayloadDropsOnlyCurrentMessage(t *testing.T) {
 	}
 }
 
+func TestSendChatMessageLoadsNewestMessagesBeyond20(t *testing.T) {
+	pool := fusionTestPool(t)
+	userID := insertTestUser(t, pool)
+	h := newTestHandler(t, pool)
+	evalReport := fmt.Sprintf(`{"identity":{"role":"tool_agent","backend_type":"llama_server","api_base_host":"llm.test","model_name":"claude-3-7-sonnet","suite_id":%q,"suite_hash":%q}}`, model.LLMEvalSuiteID, model.LLMEvalSuiteHash)
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.test/v1', 'claude-3-7-sonnet', true, 'passed', $1::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`, evalReport); err != nil {
+		t.Fatalf("seed tool_agent config: %v", err)
+	}
+
+	var seenMessages []llmwire.ChatMessage
+	h.Agent = agent.New(agent.Config{
+		LLMResolver: agent.NewLLMResolver(h.DB, agent.LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "claude-3-7-sonnet", ContextWindow: 64000}),
+		StreamChat: func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+			seenMessages = params.Messages
+			return &handlerFakeStream{events: []llmwire.ChatStreamEvent{{Delta: "OK.", FinishReason: "stop"}}}
+		},
+	})
+	session, err := h.DB.CreateSession(context.Background(), userID)
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// Seed 26 prior messages (13 user/assistant pairs) so >20 messages exist.
+	for i := 1; i <= 13; i++ {
+		if _, err := h.DB.CreateMessage(context.Background(), &model.ChatMessage{
+			SessionID: session.ID,
+			Role:      "user",
+			Content:   fmt.Sprintf("turn-user-%02d", i),
+		}); err != nil {
+			t.Fatalf("seed user msg %d: %v", i, err)
+		}
+		if _, err := h.DB.CreateMessage(context.Background(), &model.ChatMessage{
+			SessionID: session.ID,
+			Role:      "assistant",
+			Content:   fmt.Sprintf("turn-assistant-%02d", i),
+		}); err != nil {
+			t.Fatalf("seed assistant msg %d: %v", i, err)
+		}
+	}
+
+	req := chatPrefsRequest(t, http.MethodPost, "/sessions/"+session.ID+"/send", userID, []byte(`{"message_id":"msg-newest","message":"turn-user-14"}`))
+	w := httptest.NewRecorder()
+	h.ChatRoutes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("send status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	// With large profile (HistoryMessages=30), all 26 prior turns + 1 system + 1 current = 28 messages must reach the LLM.
+	if len(seenMessages) != 28 {
+		t.Fatalf("seenMessages len = %d, want 28 (all 26 recent history messages + system + current)", len(seenMessages))
+	}
+	if seenMessages[len(seenMessages)-2].Content != "turn-assistant-13" {
+		t.Fatalf("last history message = %q, want turn-assistant-13", seenMessages[len(seenMessages)-2].Content)
+	}
+	if seenMessages[len(seenMessages)-1].Content != "turn-user-14" {
+		t.Fatalf("current user message = %q, want turn-user-14", seenMessages[len(seenMessages)-1].Content)
+	}
+}
+
 type handlerAskUserRuntime struct {
 	question string
 }

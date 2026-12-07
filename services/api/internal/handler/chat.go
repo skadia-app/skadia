@@ -275,7 +275,7 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages, err := h.DB.GetMessages(r.Context(), sessionID, 200)
+	messages, err := h.DB.GetRecentMessages(r.Context(), sessionID, 200)
 	if err != nil {
 		slog.Error("get chat messages failed", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to get messages", r.URL.Path)
@@ -371,8 +371,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Load recent history (last 20 messages)
-	history, err := h.DB.GetMessages(r.Context(), sessionID, 20)
+	// Load recent history (newest window; agent trims to profile.HistoryMessages)
+	history, err := h.DB.GetRecentMessages(r.Context(), sessionID, 101)
 	if err != nil {
 		slog.Warn("load chat history failed, continuing without history", "error", err)
 	}

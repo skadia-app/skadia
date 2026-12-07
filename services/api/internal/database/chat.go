@@ -119,6 +119,43 @@ func (db *DB) GetMessages(ctx context.Context, sessionID string, limit int) ([]*
 	return messages, rows.Err()
 }
 
+// GetRecentMessages returns the most recent limit messages for a session,
+// ordered chronologically (oldest-first within the returned window).
+func (db *DB) GetRecentMessages(ctx context.Context, sessionID string, limit int) ([]*model.ChatMessage, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := db.Pool.Query(ctx,
+		`SELECT id, session_id, role, content, tool_calls, sources, created_at
+		 FROM (
+			SELECT id, session_id, role, content, tool_calls, sources, created_at
+			FROM chat_messages
+			WHERE session_id = $1
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2
+		 ) recent
+		 ORDER BY created_at ASC, id ASC`,
+		sessionID, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("get recent chat messages: %w", err)
+	}
+	defer rows.Close()
+
+	var messages []*model.ChatMessage
+	for rows.Next() {
+		var m model.ChatMessage
+		if err := rows.Scan(
+			&m.ID, &m.SessionID, &m.Role, &m.Content,
+			&m.ToolCalls, &m.Sources, &m.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan recent chat message: %w", err)
+		}
+		messages = append(messages, &m)
+	}
+	return messages, rows.Err()
+}
+
 // UpdateSessionTitle sets the title of a chat session.
 func (db *DB) UpdateSessionTitle(ctx context.Context, sessionID, title string) error {
 	_, err := db.Pool.Exec(ctx,

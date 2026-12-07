@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -1269,5 +1270,142 @@ func TestCollectLLMStreamMergesReasoningDetailsArraysAndPreservesReasoningField(
 	var merged []map[string]any
 	if err := json.Unmarshal(res.reasoningDetails, &merged); err != nil || len(merged) != 2 {
 		t.Fatalf("merged reasoningDetails = %s (err=%v), want 2-element array", string(res.reasoningDetails), err)
+	}
+}
+
+func TestEffectiveContextWindowSemantics(t *testing.T) {
+	tiny := GetProfile("tiny", "", nil)
+	large := GetProfile("large", "", nil)
+	customCap := GetProfile("custom", "", map[string]any{"max_context_tokens": 16000})
+	customAboveAdmin := GetProfile("custom", "", map[string]any{"max_context_tokens": 64000})
+	customHuge := GetProfile("custom", "", map[string]any{"max_context_tokens": 500000})
+
+	tests := []struct {
+		name    string
+		profile *ModelProfile
+		cfg     LLMConfig
+		want    int
+	}{
+		{name: "admin authoritative for tiny preset", profile: &tiny, cfg: LLMConfig{ContextWindow: 32000}, want: 32000},
+		{name: "admin authoritative for large preset", profile: &large, cfg: LLMConfig{ContextWindow: 65536}, want: 65536},
+		{name: "custom downward cap respected", profile: &customCap, cfg: LLMConfig{ContextWindow: 32000}, want: 16000},
+		{name: "custom override cannot exceed admin window", profile: &customAboveAdmin, cfg: LLMConfig{ContextWindow: 32000}, want: 32000},
+		{name: "preset fallback when admin window unset", profile: &tiny, cfg: LLMConfig{ContextWindow: 0}, want: 4096},
+		{name: "large fallback when admin window unset", profile: &large, cfg: LLMConfig{ContextWindow: 0}, want: 128000},
+		{name: "custom override bounded when admin window unset", profile: &customHuge, cfg: LLMConfig{ContextWindow: 0}, want: 128000},
+		{name: "default fallback when both nil/zero", profile: nil, cfg: LLMConfig{ContextWindow: 0}, want: defaultContextWindow},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := effectiveContextWindow(tc.profile, tc.cfg); got != tc.want {
+				t.Fatalf("effectiveContextWindow() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentStreamAutoProfileUsesResolvedModelAndDisabledShortCircuits(t *testing.T) {
+	t.Run("disabled profile returns before resolving LLM", func(t *testing.T) {
+		a := New(Config{
+			ProfileStore: fakeProfileStore{value: []byte(`{"enabled":false,"base_profile":"auto"}`)},
+			// Nil LLMResolver would fail if resolveLLM were called first.
+		})
+		sink := &captureSink{}
+		err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "Hallo"}, sink)
+		if !errors.Is(err, ErrChatProfileDisabled) {
+			t.Fatalf("err = %v, want ErrChatProfileDisabled", err)
+		}
+	})
+
+	t.Run("auto profile resolves from LLM model name", func(t *testing.T) {
+		var seenReq llmwire.ChatRequest
+		apiBase := "http://llm.test/v1"
+		modelName := "claude-3-7-sonnet"
+		cw := 64000
+		a := New(Config{
+			LLMResolver: NewLLMResolver(fakeLLMStore{
+				system: []model.LLMSystemConfig{{
+					Role:          model.LLMRoleToolAgent,
+					BackendType:   model.LLMBackendOpenAI,
+					APIBase:       &apiBase,
+					ModelName:     &modelName,
+					ContextWindow: &cw,
+					Enabled:       true,
+					EvalStatus:    model.LLMEvalStatusPassed,
+				}},
+			}, LLMResolverConfig{}),
+			StreamChat: func(_ context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
+				seenReq = params
+				return &fakeStream{events: []llmwire.ChatStreamEvent{{Delta: "Hi", FinishReason: "stop"}}}
+			},
+		})
+		if a.DefaultProfile() != "auto" {
+			t.Fatalf("DefaultProfile() = %q, want auto", a.DefaultProfile())
+		}
+		sink := &captureSink{}
+		if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "Hallo"}, sink); err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		if seenReq.Temperature == nil || *seenReq.Temperature != defaultProfiles["large"].Temperature {
+			t.Fatalf("Temperature = %v, want large preset temperature %v", seenReq.Temperature, defaultProfiles["large"].Temperature)
+		}
+	})
+}
+
+func TestAgentErrorsWhenToolCallTruncatedByLengthOrContentFilter(t *testing.T) {
+	tests := []struct {
+		name        string
+		events      []llmwire.ChatStreamEvent
+		wantErrPart string
+	}{
+		{
+			name: "length without prior text",
+			events: []llmwire.ChatStreamEvent{{
+				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c1", Name: "query_activities", Args: `{"limit":`}},
+				FinishReason: "length",
+			}},
+			wantErrPart: "tool call aborted (length)",
+		},
+		{
+			name: "length after streamed prefix",
+			events: []llmwire.ChatStreamEvent{
+				{Delta: "Ich schaue nach..."},
+				{
+					ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c2", Name: "query_activities", Args: `{"limit":`}},
+					FinishReason: "length",
+				},
+			},
+			wantErrPart: "tool call aborted (length)",
+		},
+		{
+			name: "content_filter with tool call",
+			events: []llmwire.ChatStreamEvent{{
+				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c3", Name: "query_activities", Args: `{}`}},
+				FinishReason: "content_filter",
+			}},
+			wantErrPart: "tool call aborted (content_filter)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &fakeToolRuntime{}
+			a := New(Config{
+				LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{}),
+				Tools:       runtime,
+				StreamChat: func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+					return &fakeStream{events: tc.events}
+				},
+			})
+			sink := &captureSink{}
+			err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "zeige aktivitaeten"}, sink)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrPart) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErrPart)
+			}
+			if len(runtime.calls) != 0 {
+				t.Fatalf("aborted tool call must not be executed, got %d calls", len(runtime.calls))
+			}
+		})
 	}
 }

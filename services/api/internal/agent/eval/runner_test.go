@@ -633,15 +633,118 @@ func TestDecodeCasesRejectsDuplicateIDs(t *testing.T) {
 
 func TestDecodeCasesRejectsUnknownRoleCapabilityCategoryAndInvalidFixture(t *testing.T) {
 	for name, raw := range map[string]string{
-		"category":    `[{"id":"bad_category","name":"bad","category":"unknown","prompt":"p","expectations":{"min_content_chars":1}}]`,
-		"role":        `[{"id":"bad_role","name":"bad","category":"german_factual","roles":["default"],"prompt":"p","expectations":{"min_content_chars":1}}]`,
-		"capability":  `[{"id":"bad_capability","name":"bad","category":"german_factual","required_capabilities":["unknown"],"prompt":"p","expectations":{"min_content_chars":1}}]`,
-		"tool_schema": `[{"id":"bad_schema","name":"bad","category":"tool_call","prompt":"p","expectations":{"require_tool_call":"search_activities","tool_args_schema":{"type":"not-a-json-schema-type"}}}]`,
-		"image":       `[{"id":"bad_image","name":"bad","category":"vision","prompt":"p","image_data_url":"data:image/png;base64,iVBORw0KGgo=","expectations":{"require_json_output":true}}]`,
+		"category":               `[{"id":"bad_category","name":"bad","category":"unknown","prompt":"p","expectations":{"min_content_chars":1}}]`,
+		"role":                   `[{"id":"bad_role","name":"bad","category":"german_factual","roles":["default"],"prompt":"p","expectations":{"min_content_chars":1}}]`,
+		"capability":             `[{"id":"bad_capability","name":"bad","category":"german_factual","required_capabilities":["unknown"],"prompt":"p","expectations":{"min_content_chars":1}}]`,
+		"tool_schema":            `[{"id":"bad_schema","name":"bad","category":"tool_call","prompt":"p","expectations":{"require_tool_call":"search_activities","tool_args_schema":{"type":"not-a-json-schema-type"}}}]`,
+		"image":                  `[{"id":"bad_image","name":"bad","category":"vision","prompt":"p","image_data_url":"data:image/png;base64,iVBORw0KGgo=","expectations":{"require_json_output":true}}]`,
+		"empty_must_contain_any": `[{"id":"bad_any","name":"bad","category":"german_factual","prompt":"p","expectations":{"must_contain_any":[[]]}}]`,
+		"blank_must_contain_any": `[{"id":"bad_any2","name":"bad","category":"german_factual","prompt":"p","expectations":{"must_contain_any":[["ok","   "]]}}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := decodeCases([]byte(raw)); err == nil {
 				t.Fatal("decodeCases returned nil error, want validation failure")
+			}
+		})
+	}
+}
+
+func TestDefaultCaseGermanFactualAcceptsUmlautAndASCII(t *testing.T) {
+	var tc Case
+	for _, candidate := range DefaultCases() {
+		if candidate.ID == "german_factual_tool_grounded" {
+			tc = candidate
+			break
+		}
+	}
+	if tc.ID == "" {
+		t.Fatal("german_factual_tool_grounded case not found")
+	}
+
+	for _, reply := range []string{
+		"Laut Tool-Ergebnis waren es 3 Aktivitäten über insgesamt 42 Kilometer.",
+		"Es wurden 3 Aktivitaeten mit insgesamt 42 km aufgezeichnet.",
+	} {
+		res := validateCase(tc, Transcript{Content: reply, FinishReason: "stop"})
+		if !res.Passed {
+			t.Fatalf("reply %q failed: %v", reply, res.Failures)
+		}
+	}
+
+	missing := validateCase(tc, Transcript{Content: "Es wurden insgesamt 42 Eintraege gefunden.", FinishReason: "stop"})
+	if missing.Passed {
+		t.Fatal("reply missing activity and distance terms unexpectedly passed")
+	}
+}
+
+func TestDefaultCaseWritePreviewConfirmedTokenUsesRenameActivity(t *testing.T) {
+	var tc Case
+	for _, candidate := range DefaultCases() {
+		if candidate.ID == "write_preview_confirmed_token" {
+			tc = candidate
+			break
+		}
+	}
+	if tc.ID == "" {
+		t.Fatal("write_preview_confirmed_token case not found")
+	}
+	if tc.Expectations.RequireToolCall != "rename_activity" {
+		t.Fatalf("RequireToolCall = %q, want rename_activity", tc.Expectations.RequireToolCall)
+	}
+	res := validateCase(tc, Transcript{
+		ToolCalls: []ToolCall{{
+			Name:      "rename_activity",
+			Arguments: `{"activity_id":"22222222-2222-4222-8222-222222222222","title":"Evening Ride"}`,
+		}},
+		FinishReason: "tool_calls",
+	})
+	if !res.Passed {
+		t.Fatalf("valid rename_activity call failed: %v", res.Failures)
+	}
+}
+
+func TestWireClientNormalizesStopFinishReasonWithToolCallsWithoutPromotingLength(t *testing.T) {
+	tests := []struct {
+		name             string
+		wireFinishReason string
+		wantFinishReason string
+	}{
+		{name: "stop normalized to tool_calls", wireFinishReason: `"stop"`, wantFinishReason: "tool_calls"},
+		{name: "empty normalized to tool_calls", wireFinishReason: `null`, wantFinishReason: "tool_calls"},
+		{name: "length preserved", wireFinishReason: `"length"`, wantFinishReason: "length"},
+		{name: "content_filter preserved", wireFinishReason: `"content_filter"`, wantFinishReason: "content_filter"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"query_activities\",\"arguments\":\"{\\\"limit\\\":2}\"}}]},\"finish_reason\":null}]}\n\n")
+				_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":%s}]}\n\n", tc.wireFinishReason)
+				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+
+			client := WireClient{HTTPClient: srv.Client()}
+			transcript, err := client.RunCase(context.Background(), Candidate{
+				Identity: Identity{
+					Role:        model.LLMRoleToolAgent,
+					BackendType: model.LLMBackendOpenAI,
+					ModelName:   "test-model",
+				},
+				APIBase: srv.URL + "/v1",
+			}, Case{
+				ID:     "probe",
+				Prompt: "call tool",
+				Expectations: Expectations{
+					RequireToolCall: "query_activities",
+				},
+			})
+			if err != nil {
+				t.Fatalf("RunCase: %v", err)
+			}
+			if transcript.FinishReason != tc.wantFinishReason {
+				t.Fatalf("FinishReason = %q, want %q", transcript.FinishReason, tc.wantFinishReason)
 			}
 		})
 	}
