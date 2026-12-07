@@ -132,7 +132,6 @@ export const MultisportMap = forwardRef<MultisportMapHandle, Props>(function Mul
     mapRef.current = map
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
     const unregisterSummitImages = registerSummitMarkerImages(map)
 
     let fitDone = false

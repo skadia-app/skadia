@@ -110,7 +110,7 @@ vi.mock('maplibre-gl', () => {
       remove = vi.fn()
     },
     NavigationControl: class {},
-    AttributionControl: class {},
+    AttributionControl: class FakeAttributionControl {},
     LngLatBounds: mapMocks.FakeBounds,
   }
   return { ...api, default: api }
@@ -354,6 +354,18 @@ describe('MultisportMap summits', () => {
     await renderLoaded({ summits: [] })
 
     expect(screen.queryByTitle(i18n.t('trackMap.hideSummits'))).not.toBeInTheDocument()
+  })
+})
+
+describe('MultisportMap controls', () => {
+  it('shows the map attribution once', async () => {
+    const { map } = await renderLoaded()
+
+    expect(map.options.attributionControl).toEqual({ compact: true })
+    const attributionControls = map.addControl.mock.calls.filter(
+      ([control]) => (control as object).constructor.name === 'FakeAttributionControl',
+    )
+    expect(attributionControls).toHaveLength(0)
   })
 })
 
