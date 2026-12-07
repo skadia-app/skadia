@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
@@ -129,18 +130,21 @@ func previewActivitySelection(ctx context.Context, pool *pgxpool.Pool, userID st
 		return nil, err
 	}
 	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	var count int
-	if err := pool.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
-		return nil, fmt.Errorf("count activity selection: %w", err)
-	}
 	sampleSQL := activitySelectionSelectSQL(plan.Conditions, sampleSize)
-	rows, err := pool.Query(ctx, sampleSQL, plan.Params...)
-	if err != nil {
-		return nil, fmt.Errorf("sample activity selection: %w", err)
-	}
-	defer rows.Close()
-	rawSample, err := collectToolRows(rows)
-	if err != nil {
+	var count int
+	var rawSample []map[string]any
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
+			return fmt.Errorf("count activity selection: %w", err)
+		}
+		rows, err := tx.Query(ctx, sampleSQL, plan.Params...)
+		if err != nil {
+			return fmt.Errorf("sample activity selection: %w", err)
+		}
+		defer rows.Close()
+		rawSample, err = collectToolRows(rows)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	sample := make([]map[string]any, 0, len(rawSample))
@@ -163,26 +167,29 @@ func resolveActivitySelectionIDs(ctx context.Context, pool *pgxpool.Pool, userID
 		return nil, err
 	}
 	countSQL := "SELECT COUNT(*) FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ")
-	var count int
-	if err := pool.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
-		return nil, fmt.Errorf("count activity selection: %w", err)
-	}
 	idSQL := "SELECT a.id::text FROM activities a WHERE " + strings.Join(plan.Conditions, " AND ") +
 		fmt.Sprintf(" ORDER BY a.started_at DESC NULLS LAST, a.id LIMIT %d", cap+1)
-	rows, err := pool.Query(ctx, idSQL, plan.Params...)
-	if err != nil {
-		return nil, fmt.Errorf("resolve activity selection: %w", err)
-	}
-	defer rows.Close()
-	ids := make([]string, 0, min(count, cap))
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan activity selection id: %w", err)
+	var count int
+	var ids []string
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, countSQL, plan.Params...).Scan(&count); err != nil {
+			return fmt.Errorf("count activity selection: %w", err)
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
+		rows, err := tx.Query(ctx, idSQL, plan.Params...)
+		if err != nil {
+			return fmt.Errorf("resolve activity selection: %w", err)
+		}
+		defer rows.Close()
+		ids = make([]string, 0, min(count, cap))
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scan activity selection id: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}); err != nil {
 		return nil, err
 	}
 	truncated := len(ids) > cap

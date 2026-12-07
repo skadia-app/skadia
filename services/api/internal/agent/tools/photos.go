@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 )
 
@@ -36,7 +37,7 @@ func SearchPhotosByContentTool() *Tool {
 }
 
 func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string, args json.RawMessage) (any, error) {
-	if deps == nil || deps.DB == nil {
+	if _, err := readonlyPool(deps); err != nil {
 		return nil, fmt.Errorf("search_photos_by_content requires DB")
 	}
 	var req struct {
@@ -57,11 +58,13 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 	}
 
 	var indexedCount int
-	if err := deps.DB.Pool.QueryRow(ctx, `
-		SELECT COUNT(*)
-		FROM activity_photos
-		WHERE user_id = $1 AND clip_embedding IS NOT NULL
-	`, userID).Scan(&indexedCount); err != nil {
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM activity_photos
+			WHERE user_id = $1 AND clip_embedding IS NOT NULL
+		`, userID).Scan(&indexedCount)
+	}); err != nil {
 		return nil, err
 	}
 	if indexedCount == 0 {
@@ -77,48 +80,50 @@ func executeSearchPhotosByContent(ctx context.Context, deps *Deps, userID string
 		return nil, err
 	}
 
-	rows, err := deps.DB.Pool.Query(ctx, `
-		SELECT ap.id::text,
-		       COALESCE(ap.activity_id::text, ''),
-		       COALESCE(ap.file_id::text, ''),
-		       ap.lat,
-		       ap.lng,
-		       ap.taken_at::date,
-		       1 - (ap.clip_embedding <=> $2::vector) AS similarity,
-		       COALESCE(a.title, '') AS activity_title
-		FROM activity_photos ap
-		LEFT JOIN activities a ON a.id = ap.activity_id AND a.user_id = ap.user_id
-		WHERE ap.user_id = $1 AND ap.clip_embedding IS NOT NULL
-		ORDER BY ap.clip_embedding <=> $2::vector
-		LIMIT $3
-	`, userID, vector, req.Limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	photos := make([]map[string]any, 0, req.Limit)
-	for rows.Next() {
-		var id, activityID, fileID, activityTitle string
-		var lat, lng *float64
-		var takenAt *time.Time
-		var similarity float64
-		if err := rows.Scan(&id, &activityID, &fileID, &lat, &lng, &takenAt, &similarity, &activityTitle); err != nil {
-			return nil, err
+	if err := withReadonlyUserTx(ctx, deps, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT ap.id::text,
+			       COALESCE(ap.activity_id::text, ''),
+			       COALESCE(ap.file_id::text, ''),
+			       ap.lat,
+			       ap.lng,
+			       ap.taken_at::date,
+			       1 - (ap.clip_embedding <=> $2::vector) AS similarity,
+			       COALESCE(a.title, '') AS activity_title
+			FROM activity_photos ap
+			LEFT JOIN activities a ON a.id = ap.activity_id AND a.user_id = ap.user_id
+			WHERE ap.user_id = $1 AND ap.clip_embedding IS NOT NULL
+			ORDER BY ap.clip_embedding <=> $2::vector
+			LIMIT $3
+		`, userID, vector, req.Limit)
+		if err != nil {
+			return err
 		}
-		photo := map[string]any{
-			"id":             id,
-			"activity_id":    emptyStringNil(activityID),
-			"file_id":        emptyStringNil(fileID),
-			"lat":            lat,
-			"lng":            lng,
-			"date":           isoDate(takenAt),
-			"similarity":     math.Round(similarity*1000) / 1000,
-			"activity_title": activityTitle,
+		defer rows.Close()
+
+		for rows.Next() {
+			var id, activityID, fileID, activityTitle string
+			var lat, lng *float64
+			var takenAt *time.Time
+			var similarity float64
+			if err := rows.Scan(&id, &activityID, &fileID, &lat, &lng, &takenAt, &similarity, &activityTitle); err != nil {
+				return err
+			}
+			photo := map[string]any{
+				"id":             id,
+				"activity_id":    emptyStringNil(activityID),
+				"file_id":        emptyStringNil(fileID),
+				"lat":            lat,
+				"lng":            lng,
+				"date":           isoDate(takenAt),
+				"similarity":     math.Round(similarity*1000) / 1000,
+				"activity_title": activityTitle,
+			}
+			photos = append(photos, photo)
 		}
-		photos = append(photos, photo)
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"query": req.Query, "photos": photos, "count": len(photos)}, nil

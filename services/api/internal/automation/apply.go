@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/rules"
@@ -373,6 +374,14 @@ func InjectTrackGeofenceResults(ctx context.Context, db *database.DB, activityID
 // activities at once, issuing one DB query per geofence instead of one per activity.
 // actMaps maps activityID → activity map; results are injected in-place.
 func InjectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
+	injectTrackGeofenceResultsBatch(ctx, db, nil, activityIDs, actMaps, allRules)
+}
+
+func InjectTrackGeofenceResultsBatchTx(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
+	injectTrackGeofenceResultsBatch(ctx, db, tx, activityIDs, actMaps, allRules)
+}
+
+func injectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, tx pgx.Tx, activityIDs []string, actMaps map[string]map[string]any, allRules []model.AutomationRule) {
 	type trackGeofence struct {
 		key       string
 		shape     string
@@ -475,16 +484,37 @@ func InjectTrackGeofenceResultsBatch(ctx context.Context, db *database.DB, activ
 	for _, gf := range geofences {
 		var results map[string]bool
 		var err error
-		if strings.HasSuffix(gf.shape, "_dwell") {
-			results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
-		} else if gf.shape == "polygon" {
-			results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.polygon)
+		if tx != nil {
+			sp, spErr := tx.Begin(ctx)
+			if spErr != nil {
+				slog.Warn("batch track geofence savepoint failed", "key", gf.key, "error", spErr)
+				continue
+			}
+			if strings.HasSuffix(gf.shape, "_dwell") {
+				results, err = db.BatchDwellInCircleTx(ctx, sp, activityIDs, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
+			} else if gf.shape == "polygon" {
+				results, err = db.BatchTrackIntersectsPolygonTx(ctx, sp, activityIDs, gf.polygon)
+			} else {
+				results, err = db.BatchTrackIntersectsCircleTx(ctx, sp, activityIDs, gf.lat, gf.lon, gf.radiusM)
+			}
+			if err != nil {
+				_ = sp.Rollback(ctx)
+				slog.Warn("batch track geofence query failed", "key", gf.key, "error", err)
+				continue
+			}
+			_ = sp.Commit(ctx)
 		} else {
-			results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM)
-		}
-		if err != nil {
-			slog.Warn("batch track geofence query failed", "key", gf.key, "error", err)
-			continue
+			if strings.HasSuffix(gf.shape, "_dwell") {
+				results, err = db.BatchDwellInCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM, gf.minDwellS)
+			} else if gf.shape == "polygon" {
+				results, err = db.BatchTrackIntersectsPolygon(ctx, activityIDs, gf.polygon)
+			} else {
+				results, err = db.BatchTrackIntersectsCircle(ctx, activityIDs, gf.lat, gf.lon, gf.radiusM)
+			}
+			if err != nil {
+				slog.Warn("batch track geofence query failed", "key", gf.key, "error", err)
+				continue
+			}
 		}
 		for actID, hit := range results {
 			if actMap, ok := actMaps[actID]; ok {

@@ -322,20 +322,22 @@ func executeGetGearStats(ctx context.Context, deps *Deps, userID string, args js
 		conditions = append(conditions, fmt.Sprintf("type = $%d", len(params)))
 	}
 
-	rows, err := pool.Query(ctx, `
-		SELECT id::text, name, type, brand, model,
-		       ROUND((total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
-		       total_activities, status
-		  FROM gear
-		 WHERE `+strings.Join(conditions, " AND ")+`
-		 ORDER BY total_distance_m DESC`, params...)
-	if err != nil {
-		return nil, fmt.Errorf("get gear stats: %w", err)
-	}
-	defer rows.Close()
-
-	gear, err := scanGearStatRows(rows)
-	if err != nil {
+	var gear []map[string]any
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id::text, name, type, brand, model,
+			       ROUND((total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
+			       total_activities, status
+			  FROM gear
+			 WHERE `+strings.Join(conditions, " AND ")+`
+			 ORDER BY total_distance_m DESC`, params...)
+		if err != nil {
+			return fmt.Errorf("get gear stats: %w", err)
+		}
+		defer rows.Close()
+		gear, err = scanGearStatRows(rows)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"gear": gear}, nil
@@ -359,22 +361,24 @@ func executeGetGearForActivity(ctx context.Context, deps *Deps, userID string, a
 	}
 
 	var row gearStatRow
-	err = pool.QueryRow(ctx, `
-		SELECT g.id::text, g.name, g.type, g.brand, g.model,
-		       ROUND((g.total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
-		       g.total_activities, g.status
-		  FROM gear g
-		  JOIN activity_gear_assignments aga
-		    ON aga.gear_id = g.id
-		   AND aga.role_key = 'primary'
-		   AND aga.user_id = $2
-		  JOIN activities a
-		    ON a.id = aga.activity_id
-		   AND a.user_id = aga.user_id
-		 WHERE a.id = $1
-		   AND a.user_id = $2`,
-		req.ActivityID, userID,
-	).Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status)
+	err = withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT g.id::text, g.name, g.type, g.brand, g.model,
+			       ROUND((g.total_distance_m / 1000.0)::numeric, 0)::double precision AS total_distance_km,
+			       g.total_activities, g.status
+			  FROM gear g
+			  JOIN activity_gear_assignments aga
+			    ON aga.gear_id = g.id
+			   AND aga.role_key = 'primary'
+			   AND aga.user_id = $2
+			  JOIN activities a
+			    ON a.id = aga.activity_id
+			   AND a.user_id = aga.user_id
+			 WHERE a.id = $1
+			   AND a.user_id = $2`,
+			req.ActivityID, userID,
+		).Scan(&row.ID, &row.Name, &row.Type, &row.Brand, &row.Model, &row.TotalDistanceKM, &row.TotalActivities, &row.Status)
+	})
 	if err == nil {
 		return map[string]any{"gear": row.mapValue()}, nil
 	}
@@ -463,20 +467,22 @@ func executeGearList(ctx context.Context, deps *Deps, userID string, args json.R
 		conditions = append(conditions, fmt.Sprintf("type LIKE $%d ESCAPE '\\'", len(params)))
 	}
 
-	rows, err := pool.Query(ctx, `
-		SELECT id::text, name, type, scope, brand, model, status, is_retired,
-		       ROUND((total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
-		       total_activities, total_time_s
-		  FROM gear
-		 WHERE `+strings.Join(conditions, " AND ")+`
-		 ORDER BY total_distance_m DESC`, params...)
-	if err != nil {
-		return nil, fmt.Errorf("gear list: %w", err)
-	}
-	defer rows.Close()
-
-	gear, err := scanGearListRows(rows)
-	if err != nil {
+	var gear []map[string]any
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id::text, name, type, scope, brand, model, status, is_retired,
+			       ROUND((total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
+			       total_activities, total_time_s
+			  FROM gear
+			 WHERE `+strings.Join(conditions, " AND ")+`
+			 ORDER BY total_distance_m DESC`, params...)
+		if err != nil {
+			return fmt.Errorf("gear list: %w", err)
+		}
+		defer rows.Close()
+		gear, err = scanGearListRows(rows)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"gear": gear, "count": len(gear)}, nil
@@ -511,22 +517,24 @@ func executeGearComponentDetail(ctx context.Context, deps *Deps, userID string, 
 		conditions = append(conditions, fmt.Sprintf("gc.type = $%d", len(params)))
 	}
 
-	rows, err := pool.Query(ctx, `
-		SELECT gc.id::text, gc.name, gc.type, gc.brand, gc.model, gc.is_retired, gc.status,
-		       ROUND((gc.total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
-		       gc.total_elevation_gain_m, gc.total_time_s,
-		       gc.installed_at::text, gc.removed_at::text
-		  FROM gear_components gc
-		  JOIN gear g ON g.id = gc.gear_id
-		 WHERE `+strings.Join(conditions, " AND ")+`
-		 ORDER BY gc.name`, params...)
-	if err != nil {
-		return nil, fmt.Errorf("gear component detail: %w", err)
-	}
-	defer rows.Close()
-
-	components, err := scanGearComponentRows(rows)
-	if err != nil {
+	var components []map[string]any
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT gc.id::text, gc.name, gc.type, gc.brand, gc.model, gc.is_retired, gc.status,
+			       ROUND((gc.total_distance_m / 1000.0)::numeric, 1)::double precision AS total_distance_km,
+			       gc.total_elevation_gain_m, gc.total_time_s,
+			       gc.installed_at::text, gc.removed_at::text
+			  FROM gear_components gc
+			  JOIN gear g ON g.id = gc.gear_id
+			 WHERE `+strings.Join(conditions, " AND ")+`
+			 ORDER BY gc.name`, params...)
+		if err != nil {
+			return fmt.Errorf("gear component detail: %w", err)
+		}
+		defer rows.Close()
+		components, err = scanGearComponentRows(rows)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"components": components, "count": len(components)}, nil
@@ -564,37 +572,40 @@ func executeGearServiceEvents(ctx context.Context, deps *Deps, userID string, ar
 		limit = 100
 	}
 
-	var rows pgx.Rows
-	if req.ComponentID != "" {
-		rows, err = pool.Query(ctx, `
-			SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
-			       gc.name AS component_name, gc.type AS component_type
-			  FROM gear_service_events gse
-			  JOIN gear_components gc ON gc.id = gse.component_id
-			  JOIN gear g ON g.id = gc.gear_id
-			 WHERE gse.component_id = $1
-			   AND g.user_id = $2
-			 ORDER BY gse.performed_at `+orderSQL+`
-			 LIMIT $3`, req.ComponentID, userID, limit)
-	} else {
-		rows, err = pool.Query(ctx, `
-			SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
-			       gc.name AS component_name, gc.type AS component_type
-			  FROM gear_service_events gse
-			  JOIN gear_components gc ON gc.id = gse.component_id
-			  JOIN gear g ON g.id = gc.gear_id
-			 WHERE gc.gear_id = $1
-			   AND g.user_id = $2
-			 ORDER BY gse.performed_at `+orderSQL+`
-			 LIMIT $3`, req.GearID, userID, limit)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("gear service events: %w", err)
-	}
-	defer rows.Close()
-
-	events, err := scanGearServiceEventRows(rows)
-	if err != nil {
+	var events []map[string]any
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		var rows pgx.Rows
+		var err error
+		if req.ComponentID != "" {
+			rows, err = tx.Query(ctx, `
+				SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
+				       gc.name AS component_name, gc.type AS component_type
+				  FROM gear_service_events gse
+				  JOIN gear_components gc ON gc.id = gse.component_id
+				  JOIN gear g ON g.id = gc.gear_id
+				 WHERE gse.component_id = $1
+				   AND g.user_id = $2
+				 ORDER BY gse.performed_at `+orderSQL+`
+				 LIMIT $3`, req.ComponentID, userID, limit)
+		} else {
+			rows, err = tx.Query(ctx, `
+				SELECT gse.id::text, gse.performed_at::text, gse.description, gse.notes,
+				       gc.name AS component_name, gc.type AS component_type
+				  FROM gear_service_events gse
+				  JOIN gear_components gc ON gc.id = gse.component_id
+				  JOIN gear g ON g.id = gc.gear_id
+				 WHERE gc.gear_id = $1
+				   AND g.user_id = $2
+				 ORDER BY gse.performed_at `+orderSQL+`
+				 LIMIT $3`, req.GearID, userID, limit)
+		}
+		if err != nil {
+			return fmt.Errorf("gear service events: %w", err)
+		}
+		defer rows.Close()
+		events, err = scanGearServiceEventRows(rows)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return map[string]any{"events": events, "count": len(events)}, nil
@@ -656,12 +667,7 @@ func executeQueryGearMaintenance(ctx context.Context, deps *Deps, userID string,
 		return nil, err
 	}
 	limit := boundedLimit(req.Limit, 20, 50)
-	rows, err := pool.Query(ctx, buildGearMaintenanceSQL(req, limit), buildGearMaintenanceParams(userID, req)...)
-	if err != nil {
-		return nil, fmt.Errorf("query gear maintenance: %w", err)
-	}
-	defer rows.Close()
-	components, err := collectToolRows(rows)
+	components, err := queryRowsFromPoolForUser(ctx, pool, userID, buildGearMaintenanceSQL(req, limit), buildGearMaintenanceParams(userID, req)...)
 	if err != nil {
 		return nil, fmt.Errorf("query gear maintenance: %w", err)
 	}
@@ -813,20 +819,11 @@ func requireReadPool(deps *Deps, toolName string) (*pgxpool.Pool, error) {
 }
 
 func readPool(deps *Deps) *pgxpool.Pool {
-	if deps != nil {
-		if deps.DB != nil {
-			if deps.DB.Pool != nil {
-				return deps.DB.Pool
-			}
-			if deps.DB.ReadonlyPool != nil {
-				return deps.DB.ReadonlyPool
-			}
-		}
-		if deps.Readonly != nil {
-			return deps.Readonly
-		}
+	pool, err := readonlyPool(deps)
+	if err != nil {
+		return nil
 	}
-	return nil
+	return pool
 }
 
 func escapeLikePrefix(value string) string {
@@ -910,51 +907,56 @@ func scanGearListRows(rows pgx.Rows) ([]map[string]any, error) {
 }
 
 func listGearDocumentsForTool(ctx context.Context, pool *pgxpool.Pool, userID, gearID string) ([]map[string]any, error) {
-	rows, err := pool.Query(ctx, `
-		SELECT doc_type, original_filename, document_date::text, document_amount::double precision,
-		       document_currency, extracted_data, processing_status, created_at::date::text AS date
-		  FROM gear_documents
-		 WHERE gear_id = $1
-		   AND user_id = $2
-		 ORDER BY created_at`, gearID, userID)
-	if err != nil {
-		return nil, fmt.Errorf("get gear documents: %w", err)
-	}
-	defer rows.Close()
-
 	docs := []map[string]any{}
-	for rows.Next() {
-		var (
-			docType, originalFilename, processingStatus, createdDate string
-			documentDate, documentCurrency                           *string
-			documentAmount                                           *float64
-			extractedRaw                                             []byte
-		)
-		if err := rows.Scan(&docType, &originalFilename, &documentDate, &documentAmount, &documentCurrency, &extractedRaw, &processingStatus, &createdDate); err != nil {
-			return nil, fmt.Errorf("scan gear document: %w", err)
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT doc_type, original_filename, document_date::text, document_amount::double precision,
+			       document_currency, extracted_data, processing_status, created_at::date::text AS date
+			  FROM gear_documents
+			 WHERE gear_id = $1
+			   AND user_id = $2
+			 ORDER BY created_at`, gearID, userID)
+		if err != nil {
+			return fmt.Errorf("get gear documents: %w", err)
 		}
-		doc := map[string]any{
-			"doc_type":          docType,
-			"original_filename": originalFilename,
-			"document_date":     nullableString(documentDate),
-			"document_amount":   nullableFloat(documentAmount),
-			"document_currency": nullableString(documentCurrency),
-			"processing_status": processingStatus,
-			"date":              createdDate,
-		}
-		if len(extractedRaw) > 0 {
-			var extracted any
-			if err := json.Unmarshal(extractedRaw, &extracted); err != nil {
-				return nil, fmt.Errorf("parse gear document extracted_data: %w", err)
+		defer rows.Close()
+
+		for rows.Next() {
+			var (
+				docType, originalFilename, processingStatus, createdDate string
+				documentDate, documentCurrency                           *string
+				documentAmount                                           *float64
+				extractedRaw                                             []byte
+			)
+			if err := rows.Scan(&docType, &originalFilename, &documentDate, &documentAmount, &documentCurrency, &extractedRaw, &processingStatus, &createdDate); err != nil {
+				return fmt.Errorf("scan gear document: %w", err)
 			}
-			doc["extracted_data"] = extracted
-		} else {
-			doc["extracted_data"] = nil
+			doc := map[string]any{
+				"doc_type":          docType,
+				"original_filename": originalFilename,
+				"document_date":     nullableString(documentDate),
+				"document_amount":   nullableFloat(documentAmount),
+				"document_currency": nullableString(documentCurrency),
+				"processing_status": processingStatus,
+				"date":              createdDate,
+			}
+			if len(extractedRaw) > 0 {
+				var extracted any
+				if err := json.Unmarshal(extractedRaw, &extracted); err != nil {
+					return fmt.Errorf("parse gear document extracted_data: %w", err)
+				}
+				doc["extracted_data"] = extracted
+			} else {
+				doc["extracted_data"] = nil
+			}
+			docs = append(docs, doc)
 		}
-		docs = append(docs, doc)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("get gear documents: %w", err)
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("get gear documents: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return docs, nil
 }

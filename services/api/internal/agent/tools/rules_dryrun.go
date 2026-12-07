@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/skadia-app/skadia/services/api/internal/automation"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -73,7 +75,7 @@ func executeDryRunRule(ctx context.Context, deps *PreviewExecutionDeps, userID s
 	if err != nil {
 		return nil, err
 	}
-	activityIDs, err := listDryRunActivityIDs(ctx, db, userID, in)
+	activityIDs, err := listDryRunActivityIDs(ctx, deps.Readonly, userID, in)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +144,7 @@ func loadDryRunRule(ctx context.Context, db *database.DB, userID string, in dryR
 	if create.TriggerEvent == "" {
 		create.TriggerEvent = "on_import"
 	}
-	fullDeps := &Deps{DB: db}
+	fullDeps := &Deps{DB: db, Readonly: deps.Readonly}
 	normalized, err := decodeCreateAutomationRuleArgs(ctx, fullDeps, userID, mustMarshalRaw(create))
 	if err != nil {
 		return nil, err
@@ -166,7 +168,7 @@ func loadDryRunRule(ctx context.Context, db *database.DB, userID string, in dryR
 	}, nil
 }
 
-func listDryRunActivityIDs(ctx context.Context, db *database.DB, userID string, in dryRunRuleArgs) ([]string, error) {
+func listDryRunActivityIDs(ctx context.Context, pool *pgxpool.Pool, userID string, in dryRunRuleArgs) ([]string, error) {
 	limit := 50
 	if in.SampleSize != nil {
 		limit = *in.SampleSize
@@ -195,21 +197,26 @@ func listDryRunActivityIDs(ctx context.Context, db *database.DB, userID string, 
 	}
 	params = append(params, limit)
 	query := fmt.Sprintf(`SELECT id::text FROM activities WHERE %s ORDER BY started_at DESC NULLS LAST, created_at DESC LIMIT $%d`, strings.Join(where, " AND "), len(params))
-	rows, err := db.Pool.Query(ctx, query, params...)
-	if err != nil {
-		return nil, fmt.Errorf("list dry-run activity ids: %w", err)
-	}
-	defer rows.Close()
 	ids := make([]string, 0, limit)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan dry-run activity id: %w", err)
+	if err := withReadonlyPoolUserTx(ctx, pool, userID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query, params...)
+		if err != nil {
+			return fmt.Errorf("list dry-run activity ids: %w", err)
 		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list dry-run activity ids: %w", err)
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("scan dry-run activity id: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("list dry-run activity ids: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return ids, nil
 }

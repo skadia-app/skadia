@@ -127,7 +127,7 @@ func executeResolveEntity(ctx context.Context, deps *Deps, userID string, raw js
 	default:
 		return nil, fmt.Errorf("unsupported entity_type: %s", args.EntityType)
 	}
-	rows, err := queryRows(ctx, deps, sql, params...)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,7 @@ func executeFindGear(ctx context.Context, deps *Deps, userID string, raw json.Ra
 		  AND ($4::boolean OR COALESCE(is_retired, false) = false)
 		ORDER BY is_retired ASC, name ASC
 		LIMIT $5`
-	rows, err := queryRows(ctx, deps, sql, userID, "%"+strings.TrimSpace(args.Query)+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, "%"+strings.TrimSpace(args.Query)+"%", strings.TrimSpace(args.Type), args.IncludeRetired, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func executeGetBackgroundJobStatus(ctx context.Context, deps *Deps, userID strin
 		       progress_current, progress_total, started_at, finished_at, error
 		FROM background_jobs
 		WHERE user_id = $1 AND id = $2`
-	rows, err := queryRows(ctx, deps, sql, userID, args.JobID)
+	rows, err := queryRowsForUser(ctx, deps, userID, sql, userID, args.JobID)
 	if err != nil {
 		return nil, err
 	}

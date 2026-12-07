@@ -63,7 +63,7 @@ func querySegments(ctx context.Context, pool *pgxpool.Pool, userID string, args 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := queryRowsFromPool(ctx, pool, sql, params...)
+	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, sql, params...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func queryRecentSegmentEfforts(ctx context.Context, pool *pgxpool.Pool, userID s
 		IsCommute:     criteria.IsCommute,
 		InLeaderboard: args.inLeaderboard(),
 	})
-	rows, err := queryRowsFromPool(ctx, pool, `SELECT se.segment_id::text AS segment_id, se.started_at::date AS date, se.elapsed_time_s, se.avg_heart_rate
+	rows, err := queryRowsFromPoolForUser(ctx, pool, userID, `SELECT se.segment_id::text AS segment_id, se.started_at::date AS date, se.elapsed_time_s, se.avg_heart_rate
 		FROM segment_efforts se
 		JOIN activities a ON a.id = se.activity_id AND a.user_id = se.user_id
 		WHERE `+strings.Join(conditions, " AND ")+`
