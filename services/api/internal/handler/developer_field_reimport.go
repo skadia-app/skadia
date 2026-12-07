@@ -16,6 +16,7 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/activityutil"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -84,6 +85,12 @@ type developerFieldReimportResult struct {
 	Rewritten    int  // stream rows whose developer fields were read again
 	Unmatched    int  // unmarked rows with developer fields but no file point at the same time
 	PowerChanged bool // the "Power" developer field changed (TSS input)
+	// Consolidated: the stored stream holds rows sharing a timestamp (or a
+	// backward step), so the write-back's lossless consolidation can merge
+	// rows and change the per-point check input; the totals are
+	// re-evaluated. The rewrite itself changes no position, altitude,
+	// speed or distance.
+	Consolidated bool
 }
 
 // developerFieldReimportStats counts the outcome of a pass.
@@ -207,6 +214,12 @@ func (h *Handler) runDeveloperFieldReimport(ctx context.Context, filter database
 			}
 			if len(users) == 0 || users[len(users)-1] != c.UserID {
 				users = append(users, c.UserID) // candidates are ordered by user
+			}
+			if res.Consolidated {
+				if _, err := h.DB.ApplyActivityTotals(ctx, c.ActivityID, database.TotalsOptions{ExistingOnly: true, Bulk: true}); err != nil {
+					slog.Warn("developer field reimport: apply totals failed",
+						"activity_id", c.ActivityID, "user_id", c.UserID, "error", err)
+				}
 			}
 			if res.PowerChanged {
 				h.recomputeReimportedTSS(ctx, c)
@@ -414,6 +427,7 @@ func (h *Handler) reimportActivityDeveloperFields(ctx context.Context, c databas
 		if res.Rewritten == 0 {
 			return false, nil
 		}
+		res.Consolidated = !activityutil.IsStrictlyMonotonicUnique(streams)
 		if _, err := tx.Exec(ctx, `
 			UPDATE activities SET
 				suunto_vo2max          = COALESCE($3, suunto_vo2max),

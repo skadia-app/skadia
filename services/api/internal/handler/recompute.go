@@ -1155,12 +1155,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	}
 
 	// Lift detection above rewrote the lift segments the check reads;
-	// re-evaluate before the automation rules, which read the totals.
-	if doLifts && data.HasGPS {
-		if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{}); err != nil {
-			slog.Warn("reprocess: apply totals after lift detection failed (non-fatal)", "id", activityID, "error", err)
-		}
-	}
+	// RunStreamEnrichment re-evaluated the totals right after it, before the
+	// automation rules below read them.
 
 	if doStage1 || doGeo {
 		if err := h.DB.RefreshActivityVisitedCountries(ctx, activityID); err != nil {
@@ -1262,6 +1258,11 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 				slog.Error("reprocess: update smoothed speeds failed", "id", activityID, "error", err)
 			} else {
 				slog.Info("reprocess: speed smoothing applied", "activity_id", activityID, "window", smoothWindow)
+				// The stored speed is a check input; the decisions must
+				// match the rewritten stream.
+				if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: skipAnalyticsEvent}); err != nil {
+					slog.Warn("reprocess: apply totals after speed smoothing failed (non-fatal)", "id", activityID, "error", err)
+				}
 			}
 		}
 	}
@@ -1587,8 +1588,8 @@ func recomputeWorkerCount() int {
 	return 4
 }
 
-// recomputeBestEffortsAndRunningForm loads an activity's stored stream once
-// and recomputes Best Efforts and/or Running Form from it.
+// recomputeBestEffortsAndRunningForm loads an activity's effective stream
+// once and recomputes Best Efforts and/or Running Form from it.
 func (h *Handler) recomputeBestEffortsAndRunningForm(
 	ctx context.Context,
 	activityID, sportType string,
@@ -1602,7 +1603,9 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 	}
 
 	var errs []error
-	sharedStream, sharedStreamErr := h.DB.GetStreamPoints(ctx, activityID)
+	// Effective per-point distance (best efforts); running form reads no
+	// governed column and shares the load.
+	sharedStream, _, sharedStreamErr := h.DB.GetEffectiveStreamPoints(ctx, activityID)
 	if sharedStreamErr != nil {
 		slog.Error("reprocess: get stream points failed", "id", activityID, "error", sharedStreamErr)
 		errs = append(errs, fmt.Errorf("load streams: %w", sharedStreamErr))
@@ -1649,30 +1652,32 @@ func (h *Handler) recomputeBestEffortsAndRunningForm(
 // recomputeDerivedFromStoredStreams recomputes only the derived consumers that
 // read directly from activity_streams (Best Efforts, GPS Stream Enrichment,
 // and Running Form). It intentionally does NOT recalculate session summary
-// metrics (distance_m, avg/max speed, avg/max heart rate) and does NOT rebuild
-// activity_tracks or heatmap data.
+// metrics from the stream (the governed totals are re-evaluated only through
+// the lift step of RunStreamEnrichment; callers that rewrote the stream
+// re-evaluate them before) and does NOT rebuild activity_tracks or heatmap
+// data.
 //
 // Callers MUST invoke this outside WithActivityStreamsLock so no nested
 // transaction or lock re-entry occurs.
 func (h *Handler) recomputeDerivedFromStoredStreams(ctx context.Context, activityID, userID, sportType string, hasGPS bool) error {
 	var errs []error
+	// Stream enrichment first: its lift detection re-evaluates the totals,
+	// which the best efforts below read through the effective stream.
+	if hasGPS {
+		streamSettings := enrichment.AllStreamEnabled()
+		if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
+			streamSettings = enrichment.StreamSettingsFromModel(userSettings)
+		}
+		streamSettings.SkipGearRefresh = true
+		streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
+		if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
+			slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
+			errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
+		}
+	}
+
 	if err := h.recomputeBestEffortsAndRunningForm(ctx, activityID, sportType, true, true); err != nil {
 		errs = append(errs, err)
-	}
-
-	if !hasGPS {
-		return errors.Join(errs...)
-	}
-
-	streamSettings := enrichment.AllStreamEnabled()
-	if userSettings, err := h.DB.GetEnrichmentSettings(ctx, userID); err == nil && userSettings != nil {
-		streamSettings = enrichment.StreamSettingsFromModel(userSettings)
-	}
-	streamSettings.SkipGearRefresh = true
-	streamSettings.ForceDisableOSMSnap = h.featureNotAvailableReasonWithContext(ctx, capabilities.KeyOSMLiftSnap) != ""
-	if err := enrichment.RunStreamEnrichment(ctx, h.DB, userID, activityID, streamSettings); err != nil {
-		slog.Warn("stream dedup: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
-		errs = append(errs, fmt.Errorf("stream enrichment: %w", err))
 	}
 	return errors.Join(errs...)
 }

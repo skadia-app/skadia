@@ -130,6 +130,12 @@ type TotalsOptions struct {
 	// Bulk marks a call from a batch run over many activities; it is
 	// carried into TotalsChange.Bulk.
 	Bulk bool
+	// ExistingOnly re-evaluates only an activity that already has decision
+	// rows: without rows the call does nothing (zero TotalsChange, nil
+	// error), so the file values and their origins are never established
+	// from the effective columns. Callers use it after a change of a check
+	// input (stream rewrite, lift detection); it cannot carry File.
+	ExistingOnly bool
 }
 
 // UserDecision is an explicit choice of the effective source of a metric.
@@ -221,6 +227,25 @@ func (db *DB) AfterTotalsChange(ctx context.Context, ch TotalsChange) error {
 // AggregateParentMetrics owns their totals. Call AfterTotalsChange after
 // the commit.
 func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID string, opt TotalsOptions) (TotalsChange, error) {
+	if opt.ExistingOnly {
+		if opt.File != nil {
+			return TotalsChange{}, errors.New("apply activity totals: ExistingOnly cannot carry file values")
+		}
+		// Lock order as below: the stream lock first. Every writer of
+		// decision rows holds it, so the answer stays valid for this tx.
+		if err := LockActivityStreamsTx(ctx, tx, activityID); err != nil {
+			return TotalsChange{}, err
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM activity_value_decisions WHERE activity_id = $1)`,
+			activityID).Scan(&exists); err != nil {
+			return TotalsChange{}, fmt.Errorf("apply activity totals: check decision rows: %w", err)
+		}
+		if !exists {
+			return TotalsChange{}, nil
+		}
+	}
 	ch := TotalsChange{ActivityID: activityID, Bulk: opt.Bulk}
 	p, err := prepareActivityTotalsTx(ctx, tx, activityID, opt, prepareWrite)
 	if err != nil {
