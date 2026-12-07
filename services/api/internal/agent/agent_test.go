@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -322,7 +324,7 @@ func TestToolPlanExpansionUsesStructuredNeeds(t *testing.T) {
 			{Name: "query_weather_at_point_time", Reason: "profile_tool_limit"},
 		},
 	}
-	expanded, defs := agent.expandToolPlanAfterResults(plan, &ChatPreferences{}, runtime.Definitions(plan.Tools, nil), []conversationMessage{{
+	expanded, defs := agent.expandToolPlanAfterResults(plan, &ChatPreferences{}, false, runtime.Definitions(plan.Tools, nil), []conversationMessage{{
 		Role:    "tool",
 		Content: `{"status":"insufficient_capability","needs":["coverage","routing_profiles"]}`,
 	}})
@@ -1407,5 +1409,137 @@ func TestAgentErrorsWhenToolCallTruncatedByLengthOrContentFilter(t *testing.T) {
 				t.Fatalf("aborted tool call must not be executed, got %d calls", len(runtime.calls))
 			}
 		})
+	}
+}
+
+func TestCollectLLMStreamDeduplicatesCumulativeStreamingUsageChunks(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{Delta: "Part 1", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 10, TotalTokens: 1010}},
+		{Delta: " Part 2", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 25, TotalTokens: 1025}},
+		{FinishReason: "stop", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 40, TotalTokens: 1040}},
+	}}
+	var totalUsage TokenUsage
+	res, err := collectLLMStream("msg-usage", stream, &captureSink{}, &totalUsage)
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if res.usage.PromptTokens != 1000 || res.usage.CompletionTokens != 40 || res.usage.TotalTokens != 1040 {
+		t.Fatalf("hop usage = %+v, want {1000 40 1040}", res.usage)
+	}
+	if totalUsage != res.usage {
+		t.Fatalf("total usage = %+v, want %+v", totalUsage, res.usage)
+	}
+}
+
+func TestAgentStreamEmitsCumulativeUsageAndLastHopContextUsage(t *testing.T) {
+	hop := 0
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"count":1}`}}
+	a := New(Config{
+		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{}),
+		Tools:       runtime,
+		StreamChat: func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+			hop++
+			if hop == 1 {
+				return &fakeStream{events: []llmwire.ChatStreamEvent{{
+					ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "tc-1", Name: "query_activities", Args: `{}`}},
+					FinishReason: "tool_calls",
+					Usage:        &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 100, TotalTokens: 1100},
+				}}}
+			}
+			return &fakeStream{events: []llmwire.ChatStreamEvent{{
+				Delta:        "Fertig.",
+				FinishReason: "stop",
+				Usage:        &llmwire.ChatUsage{PromptTokens: 1500, CompletionTokens: 200, TotalTokens: 1700},
+			}}}
+		},
+	})
+	sink := &captureSink{}
+	if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "zeige aktivitaeten"}, sink); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	var done *SSEEvent
+	for i := range sink.events {
+		if sink.events[i].Type == EventDone {
+			done = &sink.events[i]
+		}
+	}
+	if done == nil || done.Usage == nil || done.ContextUsage == nil {
+		t.Fatalf("done event missing usage/context_usage: %#v", done)
+	}
+	if done.Usage.TotalTokens != 2800 || done.Usage.PromptTokens != 2500 || done.Usage.CompletionTokens != 300 {
+		t.Fatalf("done.Usage = %+v, want {2500 300 2800}", done.Usage)
+	}
+	if done.ContextUsage.TotalTokens != 1700 || done.ContextUsage.PromptTokens != 1500 || done.ContextUsage.CompletionTokens != 200 {
+		t.Fatalf("done.ContextUsage = %+v, want {1500 200 1700}", done.ContextUsage)
+	}
+}
+
+func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
+	conv := buildConversation("sys", []ChatHistoryMessage{
+		{Role: "user", Content: "first question"},
+		{Role: "user", Content: "second question after filtered error"},
+		{Role: "assistant", Content: "reply a"},
+		{Role: "assistant", Content: "reply b"},
+		{Role: "user", Content: "third question"},
+	}, "current question", 10)
+	if len(conv) != 7 {
+		t.Fatalf("len(conv) = %d, want 7 (uncoalesced for context trimming): %#v", len(conv), conv)
+	}
+
+	msgs := toLLMMessages(conv)
+	if len(msgs) != 4 {
+		t.Fatalf("len(msgs) = %d, want 4: %#v", len(msgs), msgs)
+	}
+	if msgs[0].Role != "system" || msgs[1].Role != "user" || msgs[2].Role != "assistant" || msgs[3].Role != "user" {
+		t.Fatalf("roles did not alternate: %#v", msgs)
+	}
+	if msgs[1].Content != "first question\n\nsecond question after filtered error" {
+		t.Fatalf("coalesced user[1] = %q", msgs[1].Content)
+	}
+	if msgs[2].Content != "reply a\n\nreply b" {
+		t.Fatalf("coalesced assistant[2] = %q", msgs[2].Content)
+	}
+	if msgs[3].Content != "third question\n\ncurrent question" {
+		t.Fatalf("coalesced user[3] = %q", msgs[3].Content)
+	}
+
+	// Verify serialized Anthropic Messages request receives strictly alternating roles.
+	var captured struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&captured)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+	client := llmwire.NewAnthropicMessagesClient(srv.URL+"/v1", "sk-test", srv.Client())
+	if _, err := client.Complete(context.Background(), llmwire.ChatRequest{
+		Model:    "claude-test",
+		Messages: msgs,
+	}); err != nil {
+		t.Fatalf("Anthropic Complete: %v", err)
+	}
+	if len(captured.Messages) != 3 {
+		t.Fatalf("Anthropic messages len = %d, want 3: %+v", len(captured.Messages), captured.Messages)
+	}
+	if captured.Messages[0].Role != "user" || captured.Messages[1].Role != "assistant" || captured.Messages[2].Role != "user" {
+		t.Fatalf("Anthropic messages roles not alternating: %+v", captured.Messages)
+	}
+}
+
+func TestSafeToolErrorSummaryRedactsInternalErrors(t *testing.T) {
+	rawDBErr := errors.New(`pq: SQLSTATE 42P01 relation "secret_table" does not exist`)
+	got := safeToolErrorSummary(rawDBErr)
+	if strings.Contains(got, "SQLSTATE") || strings.Contains(got, "secret_table") {
+		t.Fatalf("safeToolErrorSummary leaked internal DB error: %q", got)
+	}
+	if got != "Error: tool execution failed" {
+		t.Fatalf("safeToolErrorSummary = %q, want generic safe message", got)
+	}
+	if got := safeToolErrorSummary(context.DeadlineExceeded); got != "Error: tool execution timed out" {
+		t.Fatalf("timeout summary = %q", got)
 	}
 }

@@ -104,10 +104,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	activeSkills := a.skillsForDomains(domains)
 	systemPrompt := AssembleSystemPrompt(*profile, activeSkills, time.Now())
 	toolNames := toolPlan.Tools
-	toolDefs := []llmwire.ToolDefinition(nil)
-	if a.tools != nil {
-		toolDefs = a.tools.Definitions(toolNames, prefs)
-	}
+	toolDefs := a.toolDefinitions(toolNames, prefs, req.IsAdmin)
 	requireTool := shouldRequireTool(req.Message, domains, toolDefs)
 
 	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Step: ThinkingAnalyze}); err != nil {
@@ -138,6 +135,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	var usage TokenUsage
+	var lastHopUsage TokenUsage
 	hasStreamedContent := false
 	hops := 0
 	for hops < defaultMaxHops {
@@ -173,6 +171,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		if err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
+		}
+		if res.usage.TotalTokens > 0 {
+			lastHopUsage = res.usage
 		}
 		toolCalls := res.toolCalls
 		finishReason := res.finishReason
@@ -215,8 +216,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		})
 		for _, call := range toolCalls {
 			resultText, stop, execErr := a.executeToolCall(ctx, req, call, sink, activeTools, toolPlan.Intent)
-			if execErr != nil {
-				resultText = "Error: " + execErr.Error()
+			if execErr != nil && resultText == "" {
+				resultText = safeToolErrorSummary(execErr)
 			}
 			if stop {
 				return nil
@@ -229,7 +230,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			})
 		}
 
-		if expandedPlan, expandedDefs := a.expandToolPlanAfterResults(toolPlan, prefs, toolDefs, messages); len(expandedDefs) > len(toolDefs) {
+		if expandedPlan, expandedDefs := a.expandToolPlanAfterResults(toolPlan, prefs, req.IsAdmin, toolDefs, messages); len(expandedDefs) > len(toolDefs) {
 			toolPlan = expandedPlan
 			toolDefs = expandedDefs
 			if err := sink.Send(toolLoadedEvent(req.MessageID, toolDefs, toolPlan)); err != nil {
@@ -273,16 +274,24 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		if res, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
-		} else if !res.streamed && res.finishReason == "length" && res.hasReasoning {
-			msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
-			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
-			return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+		} else {
+			if res.usage.TotalTokens > 0 {
+				lastHopUsage = res.usage
+			}
+			if !res.streamed && res.finishReason == "length" && res.hasReasoning {
+				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
+				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
+				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+			}
 		}
 	}
 
 	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, ContextWindow: contextWindow}
 	if usage.TotalTokens > 0 {
 		done.Usage = &usage
+	}
+	if lastHopUsage.TotalTokens > 0 {
+		done.ContextUsage = &lastHopUsage
 	}
 	return sink.Send(done)
 }
@@ -620,6 +629,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		AllowedTools: allowedTools,
 		EnforceTools: true,
 		WriteIntent:  intent.WriteRequested,
+		IsAdmin:      req.IsAdmin,
 	}, sink)
 	if result.AskUser {
 		question := result.Question
@@ -634,12 +644,38 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		resultText = marshalResult(result.Result)
 	}
 	if err != nil {
-		resultText = "Error: " + err.Error()
+		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
+		resultText = safeToolErrorSummary(err)
 	}
 	if sendErr := sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500)}); sendErr != nil {
 		return "", false, sendErr
 	}
 	return resultText, false, err
+}
+
+func safeToolErrorSummary(err error) string {
+	if err == nil {
+		return "Error: tool execution failed"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "Error: tool execution timed out"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "Error: tool execution cancelled"
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "not available for this turn"):
+		return "Error: tool is not available for this turn"
+	case strings.Contains(lower, "unknown tool"):
+		return "Error: unknown tool"
+	case strings.Contains(lower, "admin"), strings.Contains(lower, "forbidden"), strings.Contains(lower, "permission"):
+		return "Error: insufficient permissions"
+	case strings.Contains(lower, "invalid"), strings.Contains(lower, "validation"), strings.Contains(lower, "schema"):
+		return "Error: invalid tool arguments"
+	default:
+		return "Error: tool execution failed"
+	}
 }
 
 func toolDefinitionNames(tools []llmwire.ToolDefinition) []string {
@@ -650,7 +686,19 @@ func toolDefinitionNames(tools []llmwire.ToolDefinition) []string {
 	return out
 }
 
-func (a *Agent) expandToolPlanAfterResults(plan ToolPlan, prefs *ChatPreferences, currentDefs []llmwire.ToolDefinition, messages []conversationMessage) (ToolPlan, []llmwire.ToolDefinition) {
+func (a *Agent) toolDefinitions(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
+	if a.tools == nil {
+		return nil
+	}
+	if adminAware, ok := a.tools.(interface {
+		DefinitionsForUser(filter []string, prefs *ChatPreferences, isAdmin bool) []llmwire.ToolDefinition
+	}); ok {
+		return adminAware.DefinitionsForUser(filter, prefs, isAdmin)
+	}
+	return a.tools.Definitions(filter, prefs)
+}
+
+func (a *Agent) expandToolPlanAfterResults(plan ToolPlan, prefs *ChatPreferences, isAdmin bool, currentDefs []llmwire.ToolDefinition, messages []conversationMessage) (ToolPlan, []llmwire.ToolDefinition) {
 	if a.tools == nil {
 		return plan, currentDefs
 	}
@@ -672,7 +720,7 @@ func (a *Agent) expandToolPlanAfterResults(plan ToolPlan, prefs *ChatPreferences
 	next.RequiredTools = appendUniqueToolNames(next.RequiredTools, candidates...)
 	next.Tools = appendUniqueToolNames(next.Tools, candidates...)
 	next.OmittedTools = removeToolOmissions(next.OmittedTools, candidates)
-	defs := a.tools.Definitions(next.Tools, prefs)
+	defs := a.toolDefinitions(next.Tools, prefs, isAdmin)
 	if len(defs) <= len(currentDefs) {
 		return plan, currentDefs
 	}
@@ -894,6 +942,9 @@ func buildConversation(systemPrompt string, history []ChatHistoryMessage, messag
 	for len(history) > 0 && history[0].Role != "user" {
 		history = history[1:]
 	}
+	// Keep history turns separate until wire serialization (toLLMMessages) so
+	// trimConversationToContext can drop oldest turns individually without ever
+	// discarding the active user message.
 	for _, item := range history {
 		if item.Content == "" || (item.Role != "user" && item.Role != "assistant") {
 			continue
@@ -906,6 +957,17 @@ func buildConversation(systemPrompt string, history []ChatHistoryMessage, messag
 
 func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 	out := make([]llmwire.ChatMessage, 0, len(messages))
+	// Coalesce consecutive same-role text-only messages (e.g. after filtering out
+	// persisted error replies) at wire-serialization time so strict chat templates
+	// (llama-server --jinja, Mistral, Gemma, DeepSeek, Anthropic) always see
+	// alternating roles while trimConversationToContext can still drop old turns.
+	appendText := func(role, content string) {
+		if len(out) > 0 && out[len(out)-1].Role == role && len(out[len(out)-1].ToolCalls) == 0 {
+			out[len(out)-1].Content += "\n\n" + content
+			return
+		}
+		out = append(out, llmwire.ChatMessage{Role: role, Content: content})
+	}
 	for _, msg := range messages {
 		switch msg.Role {
 		case "system":
@@ -920,7 +982,7 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 					ReasoningDetails: msg.ReasoningDetails,
 				})
 			} else {
-				out = append(out, llmwire.ChatMessage{Role: "assistant", Content: msg.Content})
+				appendText("assistant", msg.Content)
 			}
 		case "tool":
 			out = append(out, llmwire.ChatMessage{
@@ -930,7 +992,7 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 				IsError:    msg.IsError,
 			})
 		default:
-			out = append(out, llmwire.ChatMessage{Role: "user", Content: msg.Content})
+			appendText("user", msg.Content)
 		}
 	}
 	return out
@@ -959,6 +1021,7 @@ type collectedStreamResult struct {
 	reasoningDetails json.RawMessage
 	finishReason     string
 	streamed         bool
+	usage            TokenUsage
 }
 
 func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) (collectedStreamResult, error) {
@@ -971,6 +1034,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 	suppressMarkup := false
 	streamed := false
 	finishReason := ""
+	var hopUsage TokenUsage
 
 	emitVisible := func(chunk string) error {
 		if chunk == "" {
@@ -990,6 +1054,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			reasoningDetails: reasoningDetails,
 			finishReason:     finishReason,
 			streamed:         streamed,
+			usage:            hopUsage,
 		}
 	}
 
@@ -998,10 +1063,28 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 		if event.Error != nil {
 			return buildResult(nil), fmt.Errorf("%s", event.Error.Message)
 		}
-		if event.Usage != nil && event.Usage.TotalTokens > 0 && usage != nil {
-			usage.PromptTokens += event.Usage.PromptTokens
-			usage.CompletionTokens += event.Usage.CompletionTokens
-			usage.TotalTokens += event.Usage.TotalTokens
+		if event.Usage != nil {
+			// Providers may emit cumulative usage on every streaming chunk or split
+			// prompt/completion counts across start/delta events; track the per-hop
+			// high-water mark and add to the cumulative turn total once at end.
+			evTotal := event.Usage.TotalTokens
+			if evTotal == 0 && (event.Usage.PromptTokens > 0 || event.Usage.CompletionTokens > 0) {
+				evTotal = event.Usage.PromptTokens + event.Usage.CompletionTokens
+			}
+			if evTotal > 0 {
+				if event.Usage.PromptTokens > hopUsage.PromptTokens {
+					hopUsage.PromptTokens = event.Usage.PromptTokens
+				}
+				if event.Usage.CompletionTokens > hopUsage.CompletionTokens {
+					hopUsage.CompletionTokens = event.Usage.CompletionTokens
+				}
+				if evTotal > hopUsage.TotalTokens {
+					hopUsage.TotalTokens = evTotal
+				}
+				if sum := hopUsage.PromptTokens + hopUsage.CompletionTokens; sum > hopUsage.TotalTokens {
+					hopUsage.TotalTokens = sum
+				}
+			}
 		}
 		if event.FinishReason != "" {
 			finishReason = event.FinishReason
@@ -1070,6 +1153,11 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			Args:         slot.Args,
 			ExtraContent: slot.ExtraContent,
 		})
+	}
+	if usage != nil && hopUsage.TotalTokens > 0 {
+		usage.PromptTokens += hopUsage.PromptTokens
+		usage.CompletionTokens += hopUsage.CompletionTokens
+		usage.TotalTokens += hopUsage.TotalTokens
 	}
 	return buildResult(calls), nil
 }

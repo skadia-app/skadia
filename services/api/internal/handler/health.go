@@ -112,6 +112,10 @@ type Handler struct {
 	fusionQueueMu       sync.Mutex
 	fusionQueueTimers   map[string]*time.Timer
 	fusionQueueClosed   bool
+
+	// Per-handler zero-value-safe fallback rate limiter for chat endpoints when
+	// DB rate limiting is unavailable (e.g. transient DB error or non-UUID test user).
+	chatFallbackRL chatRateLimiter
 }
 
 type HandlerConfig struct {
