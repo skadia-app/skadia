@@ -15,6 +15,7 @@ import (
 	"github.com/muktihari/fit/profile/mesgdef"
 	"github.com/muktihari/fit/profile/typedef"
 
+	"github.com/skadia-app/skadia/services/api/internal/fitimport"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -177,5 +178,89 @@ func TestGeneratedExportsOfFileActivityAreStored(t *testing.T) {
 		if !bytes.Equal(want.Bytes(), e.exportReq(id, format).Body.Bytes()) {
 			t.Fatalf("%s export of a file activity differs from the raw-stream golden", format)
 		}
+	}
+}
+
+// strictDecodeExportFIT decodes with header and file CRC verification (the
+// import parser skips the checksum) and returns the records' timestamps and
+// distances in file order.
+func strictDecodeExportFIT(t *testing.T, b []byte) (ts []int64, dist []float64, sessionDist []float64) {
+	t.Helper()
+	dec := decoder.New(bytes.NewReader(b))
+	if !dec.Next() {
+		t.Fatal("no FIT sequence in export")
+	}
+	fit, err := dec.Decode()
+	if err != nil {
+		t.Fatalf("strict decode (header/file CRC): %v", err)
+	}
+	if dec.Next() {
+		t.Fatal("trailing data after the FIT sequence")
+	}
+	for i := range fit.Messages {
+		switch fit.Messages[i].Num {
+		case typedef.MesgNumRecord:
+			r := mesgdef.NewRecord(&fit.Messages[i])
+			ts = append(ts, r.Timestamp.Unix())
+			dist = append(dist, r.DistanceScaled())
+		case typedef.MesgNumSession:
+			sessionDist = append(sessionDist, float64(mesgdef.NewSession(&fit.Messages[i]).TotalDistance)/100)
+		}
+	}
+	return ts, dist, sessionDist
+}
+
+func assertFITRoundTrip(t *testing.T, b []byte, wantRecords int, wantDist float64) {
+	t.Helper()
+	ts, dist, sess := strictDecodeExportFIT(t, b)
+	if len(ts) != wantRecords {
+		t.Fatalf("records %d, want %d", len(ts), wantRecords)
+	}
+	for i := 1; i < len(ts); i++ {
+		if ts[i] <= ts[i-1] || dist[i] < dist[i-1] {
+			t.Fatalf("record %d: time %d/%d, distance %v/%v not increasing", i, ts[i-1], ts[i], dist[i-1], dist[i])
+		}
+	}
+	if len(sess) != 1 || math.Abs(sess[0]-dist[len(dist)-1]) > 0.02 || math.Abs(sess[0]-wantDist) > 0.02 {
+		t.Fatalf("session distance %v, last record %v, activities.distance_m %v", sess, dist[len(dist)-1], wantDist)
+	}
+}
+
+func TestGeneratedFITRoundTrip(t *testing.T) {
+	e := newRVTEnv(t)
+	e.setSwitch(true)
+	_, total := rvtTrack()
+	id, _ := e.activity(rvtFITScaled(t, rvtRound(total*0.5), 0.5))
+	act, err := e.h.DB.GetActivity(e.ctx, id)
+	if err != nil || act == nil || act.DistanceM == nil || act.ElapsedTimeS == nil {
+		t.Fatalf("load activity: %v", err)
+	}
+	eff, _, err := e.h.DB.GetEffectiveStreamPoints(e.ctx, id)
+	if err != nil {
+		t.Fatalf("effective points: %v", err)
+	}
+
+	single := e.exportReq(id, "fit").Body.Bytes()
+	assertFITRoundTrip(t, single, len(eff), *act.DistanceM)
+
+	re, err := fitimport.ParseFIT(bytes.NewReader(single), "export.fit")
+	if err != nil {
+		t.Fatalf("re-import: %v", err)
+	}
+	if math.Abs(re.DistanceM-*act.DistanceM) > 0.02 || re.ElapsedTimeS != *act.ElapsedTimeS {
+		t.Fatalf("re-import distance %v / elapsed %d, want %v / %d", re.DistanceM, re.ElapsedTimeS, *act.DistanceM, *act.ElapsedTimeS)
+	}
+
+	parent := uuid.NewString()
+	e.exec(`INSERT INTO activities (id, user_id, sport_type, started_at) VALUES ($1, $2, 'multisport', $3)`, parent, e.userID, rvtStart)
+	e.exec(`UPDATE activities SET parent_id = $1 WHERE id = $2`, parent, id)
+	multi := e.exportReq(parent, "fit").Body.Bytes()
+	assertFITRoundTrip(t, multi, len(eff), *act.DistanceM)
+	parsed, err := fitimport.ParseMultiSessionFIT(multi, "export.fit")
+	if err != nil || len(parsed) == 0 {
+		t.Fatalf("multisport re-import: %v", err)
+	}
+	if math.Abs(parsed[0].DistanceM-*act.DistanceM) > 0.02 || parsed[0].ElapsedTimeS != *act.ElapsedTimeS {
+		t.Fatalf("multisport re-import distance %v / elapsed %d, want %v / %d", parsed[0].DistanceM, parsed[0].ElapsedTimeS, *act.DistanceM, *act.ElapsedTimeS)
 	}
 }
