@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -73,25 +74,36 @@ func (h *Handler) ExportActivitiesZip(w http.ResponseWriter, r *http.Request) {
 
 	const maxZipEntryBytes = 500 << 20 // 500 MB per file
 
+	// Only activities owned by the caller are ever recorded here.
+	var skipped []zipSkipped
+
 	addToZip := func(activity *model.Activity) {
 		fileBytes, filename, err := h.exportActivityBytes(r.Context(), activity, body.Format)
 		if err != nil {
+			reason := zipSkipExportFailed
+			if errors.Is(err, errNoOriginalFile) {
+				reason = zipSkipNoOriginal
+			}
 			slog.Warn("export-zip: export failed, skipping",
 				"id", activity.ID, "format", body.Format, "error", err)
+			skipped = append(skipped, newZipSkipped(activity, reason))
 			return
 		}
 		if int64(len(fileBytes)) > maxZipEntryBytes {
 			slog.Warn("export-zip: file exceeds 500 MB limit, skipping",
 				"id", activity.ID, "size", len(fileBytes))
+			skipped = append(skipped, newZipSkipped(activity, zipSkipTooLarge))
 			return
 		}
 		f, err := zw.Create(filename)
 		if err != nil {
 			slog.Error("export-zip: zip create entry failed", "error", err)
+			skipped = append(skipped, newZipSkipped(activity, zipSkipExportFailed))
 			return
 		}
 		if _, err := f.Write(fileBytes); err != nil {
 			slog.Error("export-zip: zip write failed", "error", err)
+			skipped = append(skipped, newZipSkipped(activity, zipSkipExportFailed))
 		}
 	}
 
@@ -111,6 +123,7 @@ func (h *Handler) ExportActivitiesZip(w http.ResponseWriter, r *http.Request) {
 			children, cerr := h.DB.GetChildActivities(r.Context(), activity.ID)
 			if cerr != nil || len(children) == 0 {
 				slog.Warn("export-zip: multisport has no children, skipping", "id", id)
+				skipped = append(skipped, newZipSkipped(activity, zipSkipNoChildren))
 				continue
 			}
 			for i := range children {
@@ -120,6 +133,19 @@ func (h *Handler) ExportActivitiesZip(w http.ResponseWriter, r *http.Request) {
 		}
 
 		addToZip(activity)
+	}
+
+	if len(skipped) > 0 {
+		var list strings.Builder
+		list.WriteString("Activities left out of this export (date | title or id | reason):\n")
+		for _, sk := range skipped {
+			fmt.Fprintf(&list, "%s | %s | %s\n", sk.date, sk.label, sk.reason)
+		}
+		if f, err := zw.Create("missing.txt"); err != nil {
+			slog.Error("export-zip: zip create missing.txt failed", "error", err)
+		} else if _, err := f.Write([]byte(list.String())); err != nil {
+			slog.Error("export-zip: zip write missing.txt failed", "error", err)
+		}
 	}
 
 	if err := zw.Close(); err != nil {
@@ -134,10 +160,33 @@ func (h *Handler) ExportActivitiesZip(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition",
 		fmt.Sprintf(`attachment; filename="%s"`, zipFilename))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", buf.Len()))
+	w.Header().Set(zipSkippedCountHeader, strconv.Itoa(len(skipped)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(buf.Bytes()); err != nil { // L67: log write errors
 		slog.Warn("export-zip: write response failed", "error", err)
 	}
+}
+
+// Reason tokens of the activities a ZIP export leaves out (missing.txt).
+const (
+	zipSkipNoOriginal     = "no_original_file"
+	zipSkipExportFailed   = "export_failed"
+	zipSkipTooLarge       = "exceeds_size_limit"
+	zipSkipNoChildren     = "multisport_without_children"
+	zipSkippedCountHeader = "X-Export-Skipped-Count"
+)
+
+type zipSkipped struct {
+	date, label, reason string
+}
+
+func newZipSkipped(a *model.Activity, reason string) zipSkipped {
+	label := a.ID
+	if a.Title != nil && strings.TrimSpace(*a.Title) != "" {
+		label = *a.Title
+	}
+	label = strings.Join(strings.Fields(label), " ")
+	return zipSkipped{date: a.StartedAt.Format("2006-01-02"), label: label, reason: reason}
 }
 
 // exportActivityBytes returns the file content and filename for a single activity
@@ -159,7 +208,7 @@ func (h *Handler) exportActivityBytes(ctx context.Context, activity *model.Activ
 			}
 		}
 		if activity.FileID == nil || *activity.FileID == "" {
-			return nil, "", fmt.Errorf("no original file stored")
+			return nil, "", errNoOriginalFile
 		}
 
 		// Read original file from ShadowFS.
