@@ -3150,6 +3150,7 @@
       "branchActionSurface": "Branch-Aktion",
       "incompleteAction": "{{surface}} \"{{label}}\" ist unvollständig: {{missing}}",
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
+      "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
       "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}"
     },
     "errors": {

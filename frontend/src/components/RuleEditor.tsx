@@ -917,9 +917,33 @@ function findDuplicateSportTupleGroup(groups: RuleConditionGroup[]): number | nu
   return null
 }
 
+function isFiniteRuleNumber(v: unknown): boolean {
+  if (typeof v === 'number') return Number.isFinite(v)
+  if (typeof v === 'string') return v.trim() !== '' && Number.isFinite(Number(v))
+  return false
+}
+
+const NUMERIC_CONDITION_OPS = ['gt', 'lt', 'gte', 'lte', 'between']
+
+function hasValidNumericConditionValue(condition: RuleCondition): boolean {
+  if (condition.op === 'between') {
+    if (typeof condition.value !== 'string') return false
+    const parts = condition.value.split(',')
+    return parts.length === 2 && parts.every(isFiniteRuleNumber)
+  }
+  return isFiniteRuleNumber(condition.value)
+}
+
 function validateConditionGroupsForSubmit(groups: RuleConditionGroup[], t: TFunction) {
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
     for (const condition of groups[groupIndex].conditions) {
+      if (condition.op !== 'is_null' && condition.op !== 'is_not_null') {
+        const isNumeric =
+          findFieldDef(condition.field)?.inputType === 'number' || NUMERIC_CONDITION_OPS.includes(condition.op)
+        if (isNumeric && !hasValidNumericConditionValue(condition)) {
+          throw new Error(t('ruleEditor.validation.numericConditionValueRequired', { index: groupIndex + 1 }))
+        }
+      }
       if (!RULE_TRAIT_CONDITION_FIELD_KEYS.has(condition.field)) continue
       if (!Array.isArray(condition.value) || condition.value.length === 0) {
         throw new Error(t('ruleEditor.validation.taxonomyConditionValueRequired', { index: groupIndex + 1 }))
@@ -2725,12 +2749,15 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
     if (!name.trim() || totalConditions === 0 || actions.length === 0) return
     setActionError(null)
     let normalizedActions: RuleAction[]
-    let normalizedBranches: RuleBranch[] | undefined
+    let normalizedBranches: RuleBranch[] | null
     try {
       validateRuleActionsForSubmit(actions, t, language)
       normalizedActions = normaliseActions(actions)
       const normalizedGroups = groups.map(normaliseSportTupleConditionGroup)
       validateConditionGroupsForSubmit(normalizedGroups, t)
+      for (const b of branches) {
+        validateConditionGroupsForSubmit(b.condition_groups.map(normaliseSportTupleConditionGroup), t)
+      }
       const duplicateGroup = findDuplicateSportTupleGroup(normalizedGroups)
       if (duplicateGroup !== null) {
         throw new Error(t('ruleEditor.validation.duplicateSportSelection', { index: duplicateGroup + 1 }))
@@ -2748,7 +2775,7 @@ export default function RuleEditor({ rule, initialData, onSave, onCancel, isSavi
                 })(),
               })),
             ]
-          : undefined
+          : null
       const flat = flattenGroups(normalizedGroups)
       onSave({
         name: name.trim(),
