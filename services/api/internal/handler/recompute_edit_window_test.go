@@ -14,30 +14,45 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 )
 
-// editWindowShadowFS adds the edit-sidecar writes of the trim and split
-// operations to the in-memory original-file store.
+// editWindowShadowFS adds the edit-sidecar writes of the editor, trim and
+// split operations to the in-memory original-file store, with the
+// user_files row the activity's sidecar_file_id points at.
 type editWindowShadowFS struct {
 	sportFlowShadowFS
+	pool *pgxpool.Pool
 }
 
-func (m editWindowShadowFS) Put(_ context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
+func (m editWindowShadowFS) Put(ctx context.Context, entry shadowfs.FileEntry, data io.Reader) (shadowfs.FileRecord, error) {
 	raw, err := io.ReadAll(data)
 	if err != nil {
 		return shadowfs.FileRecord{}, err
 	}
 	id := uuid.NewString()
+	if _, err := m.pool.Exec(ctx, `
+		INSERT INTO user_files
+			(id, user_id, file_type, storage_backend, storage_path, content_type, file_name,
+			 size_bytes, has_sidecar, is_renaming, status, parent_type, parent_id)
+		VALUES ($1, $2, $3, 'local', $4, $5, $6, $7, false, false, 'active', $8, $9)`,
+		id, entry.UserID, entry.FileType, "/synthetic/"+id, entry.ContentType, entry.FileName,
+		len(raw), entry.ParentType, entry.ParentID); err != nil {
+		return shadowfs.FileRecord{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.blobs[id] = raw
 	return shadowfs.FileRecord{ID: id, UserID: entry.UserID, FileType: entry.FileType}, nil
 }
 
-func (m editWindowShadowFS) Delete(_ context.Context, _, fileID string) error {
+func (m editWindowShadowFS) Delete(ctx context.Context, _, fileID string) error {
+	if _, err := m.pool.Exec(ctx, `DELETE FROM user_files WHERE id = $1`, fileID); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.blobs, fileID)
@@ -47,7 +62,7 @@ func (m editWindowShadowFS) Delete(_ context.Context, _, fileID string) error {
 func newEditWindowFixture(t *testing.T) sportFlowFixture {
 	t.Helper()
 	f := newSportFlowFixture(t)
-	f.h.ShadowFS = editWindowShadowFS{f.fs}
+	f.h.ShadowFS = editWindowShadowFS{sportFlowShadowFS: f.fs, pool: f.pool}
 	return f
 }
 

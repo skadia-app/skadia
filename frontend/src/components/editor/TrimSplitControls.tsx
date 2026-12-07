@@ -31,6 +31,8 @@ interface TrimSplitControlsProps {
   activeMapSelect: 'start' | 'end' | 'split' | null
   /** Called after saving trim edits */
   onTrimSaved?: () => void
+  /** The saved draft holds a trim: saving the whole range removes it. */
+  draftHasTrim?: boolean
   /** Called when mode changes (trim/split) so parent can sync map visualization */
   onModeChange?: (mode: Mode) => void
   sectionRef?: React.RefObject<HTMLDivElement | null>
@@ -167,6 +169,7 @@ export function TrimSplitControls({
   onSetFromMap,
   activeMapSelect,
   onTrimSaved,
+  draftHasTrim = false,
   onModeChange,
   sectionRef,
   initialMode,
@@ -449,7 +452,7 @@ export function TrimSplitControls({
           </div>
 
           {/* Save trim */}
-          {trimActive && onTrimSaved && (
+          {(trimActive || draftHasTrim) && onTrimSaved && (
             <div className="flex justify-end pt-1">
               <SaveTrimButton
                 activityId={activity.id}

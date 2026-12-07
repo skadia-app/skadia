@@ -8401,6 +8401,7 @@
       "saveFailed": "Speichern fehlgeschlagen.",
       "applied": "Edits angewendet und Metriken neu berechnet.",
       "applyFailed": "Anwenden fehlgeschlagen.",
+      "trimOutsideSplit": "Der Zuschnitt reicht über die Aufteilung hinaus. Wähle Anfang und Ende innerhalb dieses Teils der Aktivität.",
       "resetDone": "Edits zurückgesetzt.",
       "resetFailed": "Zurücksetzen fehlgeschlagen.",
       "gpsOutliersDetected": "{{count}} GPS-Ausreißer erkannt (Max. {{maxSpeed}} m/s für {{sport}})",
