@@ -228,7 +228,20 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	// user-id under details.user_id. This avoids FK violations when the failure
 	// happens AFTER `DELETE FROM users` (the user row is gone but the audit
 	// insert would otherwise FK-violate).
+	//
+	// The phase-2 transaction runs on conn as well, so a job status write on
+	// conn while it is open would become part of it: it fails once the
+	// transaction is aborted, and the deferred rollback discards it otherwise.
+	// rollbackPhase2Tx ends that transaction first.
+	var phase2Tx pgx.Tx
+	rollbackPhase2Tx := func() {
+		if phase2Tx != nil {
+			_ = phase2Tx.Rollback(ctx)
+			phase2Tx = nil
+		}
+	}
 	recordPurgeFailure := func(phase, errMsg string) {
+		rollbackPhase2Tx()
 		if _, err := conn.Exec(ctx, `UPDATE background_jobs SET status = 'failed', error = $2, finished_at = NOW()
 			WHERE id = $1`, purgeJobID, errMsg); err != nil {
 			slog.Error("GDPR: recordPurgeFailure update failed", "user_id", userID, "error", err)
@@ -368,6 +381,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		return fmt.Errorf("GDPR begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	phase2Tx = tx
 
 	// DELETE FROM users cascades to activities and from there, per chunk, to
 	// activity_streams. Those cascade statements run once per activity and
@@ -389,6 +403,7 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 		// Skipped is NOT a failure — the user revoked their deletion. The
 		// user still exists at this point, so we can keep the FK on user_id
 		// intact for the audit event.
+		rollbackPhase2Tx()
 		if _, err := conn.Exec(ctx,
 			`UPDATE background_jobs SET status = 'completed', error = 'skipped: user not marked for deletion', finished_at = NOW()
 			 WHERE id = $1`, purgeJobID); err != nil {
