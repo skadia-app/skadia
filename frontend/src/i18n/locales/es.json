@@ -6796,6 +6796,8 @@
         "label": "El agente de IA puede sugerir cambios",
         "description": "Las herramientas activadas muestran una vista previa antes de cada cambio y requieren tu confirmación explícita."
       },
+      "selectAll": "Seleccionar todo",
+      "deselectAll": "Deseleccionar todo",
       "groups": {
         "gear": "Gear",
         "activities": "Actividades",

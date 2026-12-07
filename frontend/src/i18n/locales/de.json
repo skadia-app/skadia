@@ -6796,6 +6796,8 @@
         "label": "AI-Agent darf Änderungen vorschlagen",
         "description": "Aktivierte Werkzeuge zeigen vor jeder Änderung eine Vorschau und erfordern deine ausdrückliche Bestätigung."
       },
+      "selectAll": "Alle auswählen",
+      "deselectAll": "Alle abwählen",
       "groups": {
         "gear": "Gear",
         "activities": "Aktivitäten",

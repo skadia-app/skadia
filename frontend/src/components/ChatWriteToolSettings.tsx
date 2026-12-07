@@ -36,32 +36,6 @@ export const WRITE_TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
-    titleKey: 'components.chatWriteToolSettings.groups.activities',
-    tools: [
-      { id: 'update_activity_metadata', labelKey: 'components.chatWriteToolSettings.tools.update_activity_metadata' },
-      { id: 'rename_activity', labelKey: 'components.chatWriteToolSettings.tools.rename_activity' },
-      { id: 'tag_activity', labelKey: 'components.chatWriteToolSettings.tools.tag_activity' },
-      { id: 'bulk_tag_activities', labelKey: 'components.chatWriteToolSettings.tools.bulk_tag_activities' },
-      {
-        id: 'start_recompute_activities',
-        labelKey: 'components.chatWriteToolSettings.tools.start_recompute_activities',
-      },
-    ],
-  },
-  {
-    titleKey: 'components.chatWriteToolSettings.groups.health',
-    tools: [{ id: 'record_health_metric', labelKey: 'components.chatWriteToolSettings.tools.record_health_metric' }],
-  },
-  {
-    titleKey: 'components.chatWriteToolSettings.groups.tags',
-    tools: [
-      { id: 'create_tag', labelKey: 'components.chatWriteToolSettings.tools.create_tag' },
-      { id: 'update_tag', labelKey: 'components.chatWriteToolSettings.tools.update_tag' },
-      { id: 'delete_tag', labelKey: 'components.chatWriteToolSettings.tools.delete_tag' },
-      { id: 'merge_tags', labelKey: 'components.chatWriteToolSettings.tools.merge_tags' },
-    ],
-  },
-  {
     titleKey: 'components.chatWriteToolSettings.groups.automation',
     tools: [
       { id: 'create_automation_rule', labelKey: 'components.chatWriteToolSettings.tools.create_automation_rule' },
@@ -76,6 +50,28 @@ export const WRITE_TOOL_GROUPS: ToolGroup[] = [
     ],
   },
   {
+    titleKey: 'components.chatWriteToolSettings.groups.activities',
+    tools: [
+      { id: 'update_activity_metadata', labelKey: 'components.chatWriteToolSettings.tools.update_activity_metadata' },
+      { id: 'rename_activity', labelKey: 'components.chatWriteToolSettings.tools.rename_activity' },
+      { id: 'tag_activity', labelKey: 'components.chatWriteToolSettings.tools.tag_activity' },
+      { id: 'bulk_tag_activities', labelKey: 'components.chatWriteToolSettings.tools.bulk_tag_activities' },
+      {
+        id: 'start_recompute_activities',
+        labelKey: 'components.chatWriteToolSettings.tools.start_recompute_activities',
+      },
+    ],
+  },
+  {
+    titleKey: 'components.chatWriteToolSettings.groups.tags',
+    tools: [
+      { id: 'create_tag', labelKey: 'components.chatWriteToolSettings.tools.create_tag' },
+      { id: 'update_tag', labelKey: 'components.chatWriteToolSettings.tools.update_tag' },
+      { id: 'delete_tag', labelKey: 'components.chatWriteToolSettings.tools.delete_tag' },
+      { id: 'merge_tags', labelKey: 'components.chatWriteToolSettings.tools.merge_tags' },
+    ],
+  },
+  {
     titleKey: 'components.chatWriteToolSettings.groups.routes',
     tools: [
       { id: 'save_planned_route', labelKey: 'components.chatWriteToolSettings.tools.save_planned_route' },
@@ -85,6 +81,10 @@ export const WRITE_TOOL_GROUPS: ToolGroup[] = [
         requiredCapability: 'badrouter',
       },
     ],
+  },
+  {
+    titleKey: 'components.chatWriteToolSettings.groups.health',
+    tools: [{ id: 'record_health_metric', labelKey: 'components.chatWriteToolSettings.tools.record_health_metric' }],
   },
 ]
 
@@ -148,6 +148,15 @@ export default function ChatWriteToolSettings() {
     patchDraft({ chat_allowed_write_tools: Array.from(next) })
   }
 
+  const setGroupToolsAllowed = (toolIDs: string[], checked: boolean) => {
+    const next = new Set(prefs.chat_allowed_write_tools)
+    for (const id of toolIDs) {
+      if (checked) next.add(id)
+      else next.delete(id)
+    }
+    patchDraft({ chat_allowed_write_tools: Array.from(next) })
+  }
+
   const capabilitiesKnown = capabilities !== undefined
   const controlsDisabled =
     isLoading || mutation.isPending || !preferencesLoaded || capabilitiesLoading || !capabilitiesKnown
@@ -208,34 +217,71 @@ export default function ChatWriteToolSettings() {
         </div>
       </div>
 
-      <div className={writeToolsDisabled ? 'opacity-60' : undefined}>
-        <div className="grid gap-4 md:grid-cols-2">
-          {visibleToolGroups.map(group => (
-            <fieldset key={group.titleKey} className="space-y-2">
-              <legend className="text-sm font-medium text-neutral-800 dark:text-neutral-200">
-                {t(group.titleKey)}
-              </legend>
-              <div className="space-y-1.5">
-                {group.tools.map(tool => (
-                  <label
-                    key={tool.id}
-                    className="flex items-center gap-2 text-sm text-neutral-700 dark:text-neutral-300"
+      {visibleToolGroups.length > 0 && (
+        <div
+          className={`rounded-lg border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden transition-opacity ${
+            writeToolsDisabled ? 'opacity-60' : ''
+          }`}
+        >
+          {visibleToolGroups.map(group => {
+            const groupIDs = group.tools.map(tool => tool.id)
+            const activeCount = groupIDs.filter(id => allowedSet.has(id)).length
+            const allSelected = activeCount === groupIDs.length
+            const groupTitle = t(group.titleKey)
+            const toggleLabel = allSelected
+              ? t('components.chatWriteToolSettings.deselectAll')
+              : t('components.chatWriteToolSettings.selectAll')
+            return (
+              <fieldset key={group.titleKey} className="p-4">
+                <legend className="sr-only">{groupTitle}</legend>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div
+                    aria-hidden="true"
+                    className="flex items-center gap-2 text-sm font-medium text-neutral-900 dark:text-neutral-100"
                   >
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 rounded border-neutral-300 text-accent-DEFAULT focus:ring-accent-DEFAULT disabled:cursor-not-allowed"
-                      checked={allowedSet.has(tool.id)}
+                    <span>{groupTitle}</span>
+                    <span className="text-xs font-normal tabular-nums text-neutral-500 dark:text-neutral-400">
+                      {activeCount}/{groupIDs.length}
+                    </span>
+                  </div>
+                  {groupIDs.length > 1 && (
+                    <button
+                      type="button"
                       disabled={writeToolsDisabled}
-                      onChange={e => setToolAllowed(tool.id, e.target.checked)}
-                    />
-                    <span>{t(tool.labelKey)}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
+                      aria-label={`${toggleLabel}: ${groupTitle}`}
+                      onClick={() => setGroupToolsAllowed(groupIDs, !allSelected)}
+                      className="text-xs font-medium text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                    >
+                      {toggleLabel}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2">
+                  {group.tools.map(tool => (
+                    <label
+                      key={tool.id}
+                      className={`flex items-center gap-2.5 text-sm text-neutral-700 dark:text-neutral-300 ${
+                        writeToolsDisabled
+                          ? 'cursor-not-allowed'
+                          : 'cursor-pointer hover:text-neutral-950 dark:hover:text-neutral-100 transition-colors'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 shrink-0 rounded border-neutral-300 accent-accent-DEFAULT focus:ring-accent-DEFAULT disabled:cursor-not-allowed"
+                        checked={allowedSet.has(tool.id)}
+                        disabled={writeToolsDisabled}
+                        onChange={e => setToolAllowed(tool.id, e.target.checked)}
+                      />
+                      <span className="leading-snug">{t(tool.labelKey)}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )
+          })}
         </div>
-      </div>
+      )}
 
       <div className="flex items-center justify-end gap-3 border-t border-neutral-100 dark:border-neutral-800 pt-4">
         {isDirty && (

@@ -6796,6 +6796,8 @@
         "label": "L’agente AI può suggerire modifiche",
         "description": "Gli strumenti attivi mostrano un’anteprima prima di ogni modifica e richiedono la tua conferma esplicita."
       },
+      "selectAll": "Seleziona tutto",
+      "deselectAll": "Deseleziona tutto",
       "groups": {
         "gear": "Gear",
         "activities": "Attività",
