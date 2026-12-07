@@ -477,14 +477,27 @@ func TestContiguousRecordingEnd_PauseWithContinuingDistance(t *testing.T) {
 		{"limit bounds the walk after a pause", pause, at(600), at(2000), 8000, at(1800)},
 		{"limit inside the pause", pause, at(600), at(1500), 8000, at(600)},
 		{"helper: distance decrease after the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, 0}, pt{2100, 2000}), at(600), time.Time{}, 8000, at(600)},
-		{"distance jump across the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4101}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(600)},
-		{"advance within the allowance", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4100}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(2100)},
+		// 1200 s gap: allowance 1200 s × 0.5 m/s = 600 m.
+		{"distance jump across the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4601}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(600)},
+		{"advance at the speed allowance", points(pt{0, 0}, pt{600, 4000}, pt{1800, 4600}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(2100)},
+		{"slow drift over a 45 min pause", points(pt{0, 0}, pt{600, 4000}, pt{600 + 2700, 4273}, pt{3600, 6000}), at(600), time.Time{}, 8000, at(3600)},
+		{"fast advance over a 45 min pause", points(pt{0, 0}, pt{600, 4000}, pt{600 + 2700, 5400}, pt{3600, 6000}), at(600), time.Time{}, 8000, at(600)},
+		// 30 min pause: 1800 s × 0.5 m/s = 900 m, below the cap.
+		{"advance at the speed limit of a 30 min pause", points(pt{0, 0}, pt{600, 4000}, pt{600 + 1800, 4900}, pt{2500, 4950}), at(600), time.Time{}, 8000, at(2500)},
+		{"advance beyond the speed limit of a 30 min pause", points(pt{0, 0}, pt{600, 4000}, pt{600 + 1800, 4901}, pt{2500, 4950}), at(600), time.Time{}, 8000, at(600)},
+		{"3.6 h rest with slight drift", points(pt{0, 0}, pt{600, 4000}, pt{600 + 12960, 4120}, pt{13860, 6000}), at(600), time.Time{}, 8000, at(13860)},
+		// 3 h rest: 10800 s × 0.5 m/s exceeds the 1000 m cap.
+		{"advance at the cap of a long rest", points(pt{0, 0}, pt{600, 4000}, pt{600 + 10800, 5000}, pt{11700, 6000}), at(600), time.Time{}, 8000, at(11700)},
+		{"advance beyond the cap of a long rest", points(pt{0, 0}, pt{600, 4000}, pt{600 + 10800, 5001}, pt{11700, 6000}), at(600), time.Time{}, 8000, at(600)},
+		// Total 8000 m, tolerance 80 m: the point after the gap may not pass 8080 m.
+		{"point after the gap within the total", points(pt{0, 0}, pt{600, 7500}, pt{3000, 8050}), at(600), time.Time{}, 8000, at(3000)},
+		{"point after the gap beyond the total", points(pt{0, 0}, pt{600, 7500}, pt{3000, 8100}), at(600), time.Time{}, 8000, at(600)},
 		{"helper: no distance after the gap", points(pt{0, 0}, pt{600, 4000}, pt{1800, noDist}, pt{2100, 6000}), at(600), time.Time{}, 8000, at(600)},
-		// The distance after the gap lies within the advance bound of 0, so
+		// The distance after the gap (50 m) would pass every other check, so
 		// only the missing distance before the gap stops the walk.
 		{"helper: no distance before the gap", points(pt{0, noDist}, pt{600, noDist}, pt{1800, 50}, pt{2100, 2000}), at(600), time.Time{}, 8000, at(600)},
-		{"pause longer than the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 3*3600 + 1, 4000}), at(600), time.Time{}, 8000, at(600)},
-		{"pause at the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 3*3600, 4000}), at(600), time.Time{}, 8000, at(600 + 3*3600)},
+		{"pause longer than the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 6*3600 + 1, 4000}), at(600), time.Time{}, 8000, at(600)},
+		{"pause at the bound", points(pt{0, 0}, pt{600, 4000}, pt{600 + 6*3600, 4000}), at(600), time.Time{}, 8000, at(600 + 6*3600)},
 		{"far-future point beyond the pause bound", points(pt{0, 0}, pt{600, 7980}, pt{259200, 7980}), at(600), time.Time{}, 8000, at(600)},
 		// Within the pause bound only the reached total stops the walk.
 		{"point within the pause bound after the total", points(pt{0, 0}, pt{600, 7980}, pt{4200, 7980}), at(600), time.Time{}, 8000, at(600)},

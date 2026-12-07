@@ -231,17 +231,24 @@ func CalcRecordingTime(points []model.StreamPoint) int {
 
 // Bounds for a pause that continues the recording (see pauseContinuesRecording).
 const (
-	// pauseMaxDistanceAdvanceM is how far the cumulative distance may advance
-	// across a pause. A paused device does not move, so the first record after
-	// the pause carries about the distance of the last one before it; the
-	// allowance covers the metres between those two records (records written
-	// every few seconds while moving). A larger advance is a jump, not a pause.
-	pauseMaxDistanceAdvanceM = 100.0
+	// pauseMaxAdvanceSpeedMS bounds how far the cumulative distance may
+	// advance across a pause, scaled with the length of the gap. A paused
+	// device barely moves: the allowance covers the metres between the last
+	// record before and the first after the pause, a wearer standing around or
+	// crossing a square, and drift on a weak GPS fix. 0.5 m/s is well below
+	// walking pace; a gap that advanced faster is treated as a jump and ends
+	// the recording (a dropout while walking or riding is therefore still cut
+	// off). As every bridged gap exceeds the recording-gap threshold, the
+	// allowance is at least 150 m.
+	pauseMaxAdvanceSpeedMS = 0.5
+	// pauseMaxAdvanceM caps the allowance for long rests: a rest of several
+	// hours does not cover kilometres.
+	pauseMaxAdvanceM = 1000.0
 	// pauseMaxDurationS bounds a pause inside one recording (rest or meal
 	// stop). Longer gaps are treated as separate recordings or clock jumps.
 	// A shorter clock jump whose following records keep counting the
 	// distance below the total is bridged like a pause.
-	pauseMaxDurationS = 3 * 3600.0
+	pauseMaxDurationS = 6 * 3600.0
 	// totalDistanceToleranceFrac / totalDistanceToleranceMinM: the recording
 	// counts as having reached the total distance when it is within this
 	// tolerance of it. Device totals and the cumulative record distance differ
@@ -253,9 +260,10 @@ const (
 // pauseContinuesRecording reports whether a gap longer than the recording-gap
 // threshold is a pause inside the recording rather than its end. That holds
 // when the record after the gap continues the cumulative distance (at least
-// the distance reached so far and at most pauseMaxDistanceAdvanceM more), the
-// distance reached so far is still below the total distance of the activity
-// (minus the tolerance), and the gap is at most pauseMaxDurationS. reached is
+// the distance reached so far, at most min(gapS * pauseMaxAdvanceSpeedMS,
+// pauseMaxAdvanceM) more, and not beyond the total distance plus the
+// tolerance), the distance reached so far is still below the total distance
+// of the activity (minus the tolerance), and the gap is at most pauseMaxDurationS. reached is
 // the highest cumulative distance before the gap (hasReached false when no
 // record before it carried one), next the distance of the record after the
 // gap, totalDistanceM the activity's total distance (0 = unknown).
@@ -263,11 +271,11 @@ func pauseContinuesRecording(reached float64, hasReached bool, next *float64, ga
 	if totalDistanceM <= 0 || !hasReached || next == nil || gapS > pauseMaxDurationS {
 		return false
 	}
-	if *next < reached || *next > reached+pauseMaxDistanceAdvanceM {
+	if *next < reached || *next > reached+min(gapS*pauseMaxAdvanceSpeedMS, pauseMaxAdvanceM) {
 		return false
 	}
 	tolerance := max(totalDistanceM*totalDistanceToleranceFrac, totalDistanceToleranceMinM)
-	return reached < totalDistanceM-tolerance
+	return reached < totalDistanceM-tolerance && *next <= totalDistanceM+tolerance
 }
 
 // ContiguousRecordingEnd returns the latest point time reachable from from
@@ -280,7 +288,7 @@ func pauseContinuesRecording(reached float64, hasReached bool, next *float64, ga
 // totalDistanceM (see pauseContinuesRecording). With totalDistanceM 0
 // (unknown) every longer gap ends the walk, as does a point after the gap
 // without distance or with a distance below the one reached or more than
-// pauseMaxDistanceAdvanceM above it.
+// the advance allowance above it (see pauseContinuesRecording).
 //
 // Those distance checks act on the points as given. Streams that already ran
 // through FixDistanceResets and FillMissingDistanceAndSpeed (the FIT import
