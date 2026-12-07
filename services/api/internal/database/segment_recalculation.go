@@ -258,7 +258,7 @@ func segmentRecalculationReasonClass(reason string) string {
 	return normalized
 }
 
-const seedSegmentRecalculationActivitiesSQL = `
+var seedSegmentRecalculationActivitiesSQL = `
 WITH eligible_activity AS (
     SELECT a.id,
            a.user_id,
@@ -300,8 +300,8 @@ candidate_activity AS (
      AND cep.match_allowed = true
     WHERE at.track_full IS NOT NULL
       AND sv.track IS NOT NULL
-      AND at.track_full && ST_Expand(sv.track, 0.002)
-      AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)
+      AND ` + segmentVersionsNearSQL("at.track_full", "$2") + `
+      AND ` + segmentTracksNearSQL("at.track_full", "sv.track") + `
 
     UNION
 

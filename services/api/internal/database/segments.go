@@ -117,6 +117,74 @@ func segmentTypeFilterIncludesLift(segmentType, segmentTypes string) bool {
 	return false
 }
 
+// Segment proximity: an activity track and a segment track match when they
+// pass within segmentNearDistanceM of each other (geodesic distance).
+//
+// The geodesic check alone cannot use a GiST index (the indexes are on the
+// geometry columns, not on geography casts), so the queries first narrow the
+// rows with bounding boxes: segmentNearBoxSQL grows a geometry's box by at
+// least segmentNearDistanceM in every direction, so a geometry within that
+// distance always overlaps it. North-south the margin is 0.001 degrees (at
+// least 110 m); east-west it is 0.001/cos(latitude) degrees at the box's
+// highest absolute latitude plus the north-south margin, with the latitude
+// capped at 89.99 degrees. A grown box that reaches past longitude +-180 is
+// also tested shifted by 360 degrees, so tracks on opposite sides of the
+// antimeridian still overlap one of the two boxes.
+const segmentNearDistanceM = 100
+
+// segmentNearBoxSQL returns the grown box of the geometry or box expression
+// expr. The expression is repeated; pass a column or a precomputed value.
+func segmentNearBoxSQL(expr string) string {
+	return fmt.Sprintf(`ST_Expand(%[1]s,
+			0.001 / cos(radians(LEAST(GREATEST(abs(ST_YMin(%[1]s)), abs(ST_YMax(%[1]s))) + 0.001, 89.99))),
+			0.001)`, expr)
+}
+
+// segmentNearWrappedBoxSQL returns the geometry box shifted by 360 degrees
+// toward the other side of the antimeridian when it reaches past longitude
+// +-180, and the box unchanged otherwise. The expression is repeated; pass a
+// column or a precomputed value.
+func segmentNearWrappedBoxSQL(box string) string {
+	return fmt.Sprintf(`ST_Translate(%[1]s,
+			CASE WHEN ST_XMax(%[1]s) > 180 THEN -360 WHEN ST_XMin(%[1]s) < -180 THEN 360 ELSE 0 END, 0)`, box)
+}
+
+// segmentNearBoxesSQL returns the box test of the geometry a against the grown
+// box and its antimeridian-wrapped copy. Both operands are index-usable.
+func segmentNearBoxesSQL(a, box, wrappedBox string) string {
+	return fmt.Sprintf(`(%[1]s && %[2]s OR %[1]s && %[3]s)`, a, box, wrappedBox)
+}
+
+// segmentTracksNearSQL returns the exact proximity predicate between the
+// tracks a and b, preceded by the cheap box test of a against b's grown box.
+// b's box is computed per row, so b should be the smaller track. The result
+// contains no '%' and may be concatenated into fmt format strings.
+func segmentTracksNearSQL(a, b string) string {
+	box := segmentNearBoxSQL(b)
+	return segmentNearBoxesSQL(a, box, segmentNearWrappedBoxSQL(box)) +
+		fmt.Sprintf(`
+		  AND ST_DWithin(%[1]s::geography, %[2]s::geography, %[3]d)`, b, a, segmentNearDistanceM)
+}
+
+// segmentVersionsNearSQL returns the box test of the geometry column col
+// against the grown box around every stored track of the segment
+// segmentIDExpr. The boxes do not depend on the outer row, so the test probes
+// the column's track index before the per-version check.
+func segmentVersionsNearSQL(col, segmentIDExpr string) string {
+	return segmentExtentNearSQL(col, fmt.Sprintf(`SELECT ST_Extent(track) AS e FROM segment_versions
+			      WHERE segment_id = %s AND track IS NOT NULL`, segmentIDExpr))
+}
+
+// segmentExtentNearSQL returns the box test of col against the grown box of
+// the extent e returned by extentQuery, and its antimeridian-wrapped copy.
+func segmentExtentNearSQL(col, extentQuery string) string {
+	from := fmt.Sprintf(`FROM (SELECT ST_SetSRID(%s::geometry, 4326) AS box
+			FROM (%s) ext) b`, segmentNearBoxSQL("ext.e"), extentQuery)
+	return segmentNearBoxesSQL(col,
+		"(SELECT b.box "+from+")",
+		"(SELECT "+segmentNearWrappedBoxSQL("b.box")+" "+from+")")
+}
+
 func activeCourseGPSV1VersionLateral(joinKind, segmentIDExpr, atExpr, selectList string) string {
 	return fmt.Sprintf(`
 		%s LATERAL (
@@ -2446,17 +2514,32 @@ type CheckpointCandidateSegment struct {
 	Controls []model.CheckpointControl
 }
 
-// GetSpatialCandidateSegments returns segments within 50m of the activity track,
-// filtered by the course eligibility projection. Uses ST_DWithin with GIST
-// index for fast spatial pre-filtering after indexed eligibility lookup.
+// GetSpatialCandidateSegments returns segments whose active version passes
+// within segmentNearDistanceM of the activity track, filtered by the course
+// eligibility projection. The activity's grown box is computed once and
+// probes the segment track index; the exact geodesic check runs only on
+// segments whose box overlaps it.
 func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userID, activityTraitBucketKey string, activityDate time.Time) ([]CandidateSegment, error) {
 	query := `
+		WITH near AS MATERIALIZED (
+			SELECT g.track_full, g.box, ` + segmentNearWrappedBoxSQL("g.box") + ` AS wrapped_box
+			FROM (
+				SELECT at.track_full, ` + segmentNearBoxSQL("at.track_full") + ` AS box
+				FROM activity_tracks at
+				WHERE at.activity_id = $1 AND at.track_full IS NOT NULL
+			) g
+		), near_segment AS MATERIALIZED (
+			SELECT DISTINCT v.segment_id
+			FROM near JOIN segment_versions v
+			  ON ` + segmentNearBoxesSQL("v.track", "near.box", "near.wrapped_box") + `
+		)
 		SELECT s.id, sv.id, s.sport_group, COALESCE(s.distance_m, 0),
 		       s.segment_type, COALESCE(s.segment_type_meta, '{}'),
 		       ST_AsBinary(sv.track), s.bidirectional,
 		       cep.activity_trait_bucket_key, cep.rank_allowed,
 		       cep.completion_allowed, cep.source_hash
-		FROM segments s
+		FROM near_segment ns
+		JOIN segments s ON s.id = ns.segment_id
 		` + activeCourseGPSV1VersionLateral("JOIN", "s.id", "$4", "id, track") + `
 		JOIN target_course_eligibility_projection cep
 		  ON cep.target_kind = 'segment'
@@ -2464,11 +2547,11 @@ func (db *DB) GetSpatialCandidateSegments(ctx context.Context, activityID, userI
 		 AND cep.target_version_id = sv.id
 		 AND cep.activity_trait_bucket_key = $3
 		 AND cep.match_allowed = true
-		JOIN activity_tracks at ON at.activity_id = $1
+		CROSS JOIN near
 		WHERE ` + visibleSegmentExportSQL("s", "$2") + `
-		  AND at.track_full IS NOT NULL
 		  AND sv.track IS NOT NULL
-		  AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)`
+		  AND ` + segmentNearBoxesSQL("sv.track", "near.box", "near.wrapped_box") + `
+		  AND ST_DWithin(near.track_full::geography, sv.track::geography, ` + fmt.Sprint(segmentNearDistanceM) + `)`
 	rows, err := db.Pool.Query(ctx, query, activityID, userID, activityTraitBucketKey, activityDate)
 	if err != nil {
 		return nil, fmt.Errorf("get spatial candidate segments: %w", err)
@@ -3021,7 +3104,8 @@ func (db *DB) ListActivityIDsForSegmentBackfill(ctx context.Context, userID, seg
 			WHERE a.user_id = $1
 			  AND at.track_full IS NOT NULL
 			  AND sv.track IS NOT NULL
-			  AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)
+			  AND `+segmentVersionsNearSQL("at.track_full", "$2")+`
+			  AND `+segmentTracksNearSQL("at.track_full", "sv.track")+`
 			ORDER BY a.started_at, at.activity_id`,
 		activeCourseGPSV1VersionLateral("JOIN", "$2", "a.started_at", "track"),
 	)
@@ -3061,7 +3145,8 @@ func (db *DB) ListActivityIDsForSegmentRecompute(ctx context.Context, userID, se
 			WHERE a.user_id = $1
 			  AND at.track_full IS NOT NULL
 			  AND sv.track IS NOT NULL
-			  AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)
+			  AND `+segmentVersionsNearSQL("at.track_full", "$2")+`
+			  AND `+segmentTracksNearSQL("at.track_full", "sv.track")+`
 
 			UNION
 
@@ -3093,7 +3178,8 @@ func (db *DB) ListAllActivityIDsForSegmentBackfill(ctx context.Context, segmentI
 			%s
 			WHERE at.track_full IS NOT NULL
 			  AND sv.track IS NOT NULL
-			  AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)
+			  AND `+segmentVersionsNearSQL("at.track_full", "$1")+`
+			  AND `+segmentTracksNearSQL("at.track_full", "sv.track")+`
 			ORDER BY a.started_at, at.activity_id`,
 		activeCourseGPSV1VersionLateral("JOIN", "$1", "a.started_at", "track"),
 	)
@@ -3128,7 +3214,8 @@ func (db *DB) ListAllActivityIDsForSegmentRecompute(ctx context.Context, segment
 			%s
 			WHERE at.track_full IS NOT NULL
 			  AND sv.track IS NOT NULL
-			  AND ST_DWithin(at.track_full::geography, sv.track::geography, 100)
+			  AND `+segmentVersionsNearSQL("at.track_full", "$1")+`
+			  AND `+segmentTracksNearSQL("at.track_full", "sv.track")+`
 
 			UNION
 
