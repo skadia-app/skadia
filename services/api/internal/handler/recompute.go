@@ -485,9 +485,16 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 // errNoOriginalFile reports that an activity has no stored original file.
 var errNoOriginalFile = errors.New("no original file stored")
 
+// errMultisportParentOriginal reports that an activity is a multisport
+// parent. Its stored original holds every session; re-parsing it as one
+// activity would overwrite the parent with whole-file data, so it is only
+// reprocessed through its children.
+var errMultisportParentOriginal = errors.New("multisport parent original is not re-parsed as one activity")
+
 // loadOriginalActivityFile returns the reprocess info of an activity and the
 // bytes of its original file, read from ShadowFS under the activity owner's
-// user ID. errNoOriginalFile is wrapped when the activity has no file_id.
+// user ID. errNoOriginalFile is wrapped when the activity has no file_id,
+// errMultisportParentOriginal when it is a multisport parent.
 func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID string) (*database.ReprocessInfo, []byte, error) {
 	info, err := h.DB.GetActivityReprocessInfo(ctx, activityID)
 	if err != nil {
@@ -495,6 +502,9 @@ func (h *Handler) loadOriginalActivityFile(ctx context.Context, activityID strin
 	}
 	if info == nil || info.FileID == "" {
 		return nil, nil, fmt.Errorf("%w for activity %s", errNoOriginalFile, activityID)
+	}
+	if info.SportType == "multisport" {
+		return nil, nil, fmt.Errorf("%w (activity %s)", errMultisportParentOriginal, activityID)
 	}
 	if h.ShadowFS == nil {
 		return nil, nil, fmt.Errorf("no storage available; cannot reprocess activity %s", activityID)

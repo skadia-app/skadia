@@ -308,7 +308,7 @@ func (h *Handler) recomputeReimportedTSS(ctx context.Context, c database.Develop
 func classifyOriginalFileError(err error) *reimportError {
 	var noSuchKey *s3types.NoSuchKey
 	switch {
-	case errors.Is(err, errNoOriginalFile):
+	case errors.Is(err, errNoOriginalFile), errors.Is(err, errMultisportParentOriginal):
 		return permanentReimportError(reimportReasonNoFile, err)
 	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, os.ErrNotExist),
 		errors.Is(err, shadowfs.ErrNotFound), errors.As(err, &noSuchKey):
