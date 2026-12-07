@@ -1444,8 +1444,8 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 
 // keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
 // from the activity row, so the .meta companion shows the same values the
-// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them
-// in SQL).
+// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them:
+// in SQL for its own columns, as kept file values for the governed totals).
 //
 // A zero value in the sidecar means "absent", not "zero": sidecar numbers are
 // written with omitempty, and older sidecars omit fields added later. A
