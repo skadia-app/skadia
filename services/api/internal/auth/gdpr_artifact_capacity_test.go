@@ -488,3 +488,97 @@ func (w inflatingCommitWriter) Commit(ctx context.Context) (gdprartifacts.Object
 	ref.SizeBytes = w.inflateTo
 	return ref, nil
 }
+
+// expiredImportArtifactJobForTest stages an import artifact for a finished
+// data_import job whose last update is older than the 25-hour sweep window
+// and reserves capacity for it. It returns the job id, the staging store and
+// the staged object.
+func expiredImportArtifactJobForTest(t *testing.T, ctx context.Context, pool *pgxpool.Pool, userID string) (string, *recordingArtifactStore, gdprartifacts.ObjectRef) {
+	t.Helper()
+	store, artifact, _ := stageSingleImportArtifactForTest(t, ctx, userID, minimalImportZip(t), false)
+	jobID := artifact.Objects[0].JobID
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM background_jobs WHERE id = $1`, jobID)
+	})
+	if _, err := pool.Exec(ctx, `
+		UPDATE background_jobs
+		SET status = 'completed', finished_at = NOW() - INTERVAL '26 hours', updated_at = NOW() - INTERVAL '26 hours'
+		WHERE id = $1`, jobID); err != nil {
+		t.Fatalf("finish import job: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO gdpr_artifact_reservations (job_id, user_id, backend, kind, reserved_bytes, committed_bytes, expires_at)
+		VALUES ($1, $2, 'local', 'import', 4096, 4096, NOW() - INTERVAL '1 hour')`,
+		jobID, userID); err != nil {
+		t.Fatalf("insert import reservation: %v", err)
+	}
+	return jobID, store, artifact.Objects[0]
+}
+
+func importArtifactCleanupState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, jobID string) (hasArtifact, hasExpiredAt, released bool, updatedAt time.Time) {
+	t.Helper()
+	if err := pool.QueryRow(ctx, `
+		SELECT j.metadata ? 'artifact', j.metadata ? 'artifact_expired_at', r.released_at IS NOT NULL, j.updated_at
+		FROM background_jobs j
+		JOIN gdpr_artifact_reservations r ON r.job_id = j.id
+		WHERE j.id = $1`, jobID).Scan(&hasArtifact, &hasExpiredAt, &released, &updatedAt); err != nil {
+		t.Fatalf("query import cleanup state: %v", err)
+	}
+	return hasArtifact, hasExpiredAt, released, updatedAt
+}
+
+func TestExpiredImportArtifactCleanupDropsArtifactMetadata(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	userID := createArtifactExportUser(t, pool)
+	jobID, store, ref := expiredImportArtifactJobForTest(t, ctx, pool, userID)
+	_, _, _, updatedBefore := importArtifactCleanupState(t, ctx, pool, jobID)
+
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	h.cleanupStaleImportJobs(ctx)
+
+	hasArtifact, hasExpiredAt, released, updatedAfter := importArtifactCleanupState(t, ctx, pool, jobID)
+	if hasArtifact || !hasExpiredAt || !released {
+		t.Fatalf("after cleanup artifact=%v artifact_expired_at=%v released=%v, want false/true/true", hasArtifact, hasExpiredAt, released)
+	}
+	if !updatedAfter.Equal(updatedBefore) {
+		t.Fatalf("updated_at changed from %s to %s", updatedBefore, updatedAfter)
+	}
+	if _, err := store.Open(ctx, ref, nil); err == nil {
+		t.Fatal("expired import artifact is still readable after cleanup")
+	}
+
+	// The job no longer carries an artifact, so the next sweep skips it.
+	var selected bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM background_jobs
+			WHERE id = $1 AND job_type = 'data_import'
+			  AND status IN ('completed','failed')
+			  AND metadata ? 'artifact'
+			  AND updated_at < NOW() - INTERVAL '25 hours')`, jobID).Scan(&selected); err != nil {
+		t.Fatalf("check sweep selection: %v", err)
+	}
+	if selected {
+		t.Fatal("cleaned job would be selected by the next expired-artifact sweep")
+	}
+}
+
+func TestExpiredImportArtifactCleanupKeepsMetadataWhenDeleteFails(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Open(t)
+	userID := createArtifactExportUser(t, pool)
+	jobID, store, ref := expiredImportArtifactJobForTest(t, ctx, pool, userID)
+	store.failDeletePrefix = true
+
+	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
+	h.cleanupStaleImportJobs(ctx)
+
+	hasArtifact, hasExpiredAt, released, _ := importArtifactCleanupState(t, ctx, pool, jobID)
+	if !hasArtifact || hasExpiredAt || released {
+		t.Fatalf("after failed delete artifact=%v artifact_expired_at=%v released=%v, want true/false/false", hasArtifact, hasExpiredAt, released)
+	}
+	if _, err := store.Open(ctx, ref, nil); err != nil {
+		t.Fatalf("staged artifact vanished although its delete failed: %v", err)
+	}
+}

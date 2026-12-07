@@ -212,7 +212,21 @@ func (h *Handler) cleanupStaleImportJobs(ctx context.Context) {
 				slog.Warn("data import cleanup: delete expired import artifacts failed", "job_id", e.id, "error", err)
 				continue
 			}
-			_ = h.releaseGDPRArtifactCapacity(ctx, e.id, e.userID, 0)
+			if err := h.releaseGDPRArtifactCapacity(ctx, e.id, e.userID, 0); err != nil {
+				slog.Warn("data import cleanup: release expired import reservation failed", "job_id", e.id, "error", err)
+				continue
+			}
+			// The staged objects are gone: drop the artifact reference so this
+			// sweep does not revisit the job and finished-job retention can
+			// expire it. updated_at stays unchanged, as for expired exports.
+			if _, err := pool.Exec(ctx, `
+				UPDATE background_jobs
+				SET metadata = (metadata - 'artifact')
+				        || jsonb_build_object('artifact_expired_at', to_jsonb(NOW())),
+				    updated_at = updated_at
+				WHERE id = $1 AND job_type = 'data_import'`, e.id); err != nil {
+				slog.Warn("data import cleanup: clear expired import artifact metadata failed", "job_id", e.id, "error", err)
+			}
 		}
 	}
 
