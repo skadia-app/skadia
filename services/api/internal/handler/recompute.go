@@ -36,6 +36,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/strava"
 	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 )
 
@@ -608,12 +609,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		if parseErr != nil {
 			return fmt.Errorf("parse %s JSON: %w", info.FileFormat, parseErr)
 		}
+		strava.RecoverSidecarTotalsFromSourceFields(mf)
 		data = activityDataFromManualSidecar(mf)
 		existing, getErr := h.DB.GetActivity(ctx, activityID)
 		if getErr != nil {
-			return fmt.Errorf("read existing activity before sidecar reprocess: %w", getErr)
+			slog.Warn("reprocess: read existing activity before sidecar title update failed", "id", activityID, "error", getErr)
 		}
-		keepStoredTotalsAbsentFromSidecar(data, existing)
 		enrichFields := manualSidecarEnrichmentFields(mf, existing)
 		if len(enrichFields) > 0 {
 			if eErr := h.DB.UpdateEnrichmentFields(ctx, activityID, enrichFields); eErr != nil {
@@ -851,7 +852,10 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	if doMetrics || doSportType {
 		var metricsErr error
 		if fromSidecar {
-			metricsErr = h.DB.UpdateSidecarActivityMetrics(ctx, activityID, data, !skipSport)
+			metricsErr = h.DB.UpdateSidecarActivityMetrics(ctx, activityID, data, database.SidecarMetricsOptions{
+				IncludeSportAndModifiers: !skipSport,
+				ManualEntry:              info.FileFormat == "manual",
+			})
 		} else if skipSport {
 			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
 		} else {
@@ -870,6 +874,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	activity, actErr := h.DB.GetActivity(ctx, activityID)
 	if actErr != nil {
 		slog.Error("reprocess: get activity for meta failed", "id", activityID, "error", actErr)
+	}
+	if fromSidecar {
+		keepStoredTotalsAbsentFromSidecar(finalData, activity)
 	}
 	if h.ShadowFS != nil && activity != nil && activity.FileID != nil && *activity.FileID != "" {
 		sidecar.WriteMetaCompanion(ctx, h.ShadowFS, h.DB, userID, activityID, *activity.FileID, finalData, activity)
@@ -1344,9 +1351,14 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 }
 
 // keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
-// (older sidecars omit moving time, elevation loss, speeds, heart rate, ...) from the stored
-// activity, so the metrics rewrite does not clear them. A zero sidecar value
-// means "absent": sidecar totals are written with omitempty.
+// from the activity row, so the .meta companion shows the same values the
+// metrics rewrite left in the columns (UpdateSidecarActivityMetrics keeps them
+// in SQL).
+//
+// A zero value in the sidecar means "absent", not "zero": sidecar numbers are
+// written with omitempty, and older sidecars omit fields added later. A
+// reprocess therefore resets only the totals the sidecar carries and cannot
+// reset an omitted total to a legitimate zero.
 func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model.Activity) {
 	if data == nil || existing == nil {
 		return

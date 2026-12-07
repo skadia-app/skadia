@@ -10,24 +10,45 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func TestSidecarMetricsUpdateOnlyTouchesSidecarColumns(t *testing.T) {
-	data := &model.ActivityData{SportType: "cycling", StartedAt: time.Now().UTC(), MovingTimeS: 10}
-	query, args := buildSidecarMetricsUpdateSQL("id-1", data, true)
-	for _, col := range []string{"total_cycles", "tss", "has_gps", "start_location", "source_device", "is_manual_entry", "workout_id"} {
+// The sidecar UPDATE must contain every column listed here; a column that
+// silently drops out of the builder fails this test.
+var wantSidecarColumns = []string{
+	"parsed_sport_type", "parsed_sub_type", "started_at", "source", "ended_at", "elapsed_time_s",
+	"moving_time_s", "distance_m", "elevation_gain_m", "elevation_loss_m", "max_elevation_m",
+	"min_elevation_m", "avg_speed_ms", "max_speed_ms", "avg_heart_rate", "max_heart_rate",
+	"avg_cadence", "total_calories", "avg_temperature_c",
+}
+
+var wantSidecarSportColumns = []string{
+	"sport_type", "sub_type", "fit_sport_id", "fit_sub_sport_id",
+	"is_indoor", "is_electric", "is_virtual", "is_commute",
+}
+
+func TestSidecarMetricsUpdateContainsEveryAllowedColumn(t *testing.T) {
+	data := &model.ActivityData{SportType: "cycling", StartedAt: time.Now().UTC()}
+	query, args := buildSidecarMetricsUpdateSQL("id-1", data, SidecarMetricsOptions{IncludeSportAndModifiers: true, ManualEntry: true})
+	for _, col := range append(append([]string{}, wantSidecarColumns...), wantSidecarSportColumns...) {
+		if !strings.Contains(query, ", "+col+" = ") && !strings.Contains(query, "SET "+col+" = ") {
+			t.Errorf("sidecar update misses column %s: %s", col, query)
+		}
+	}
+	for _, col := range []string{"tss", "has_gps", "start_location", "source_device", "workout_feel", "total_cycles"} {
 		if strings.Contains(query, col+" =") {
 			t.Errorf("sidecar update writes %s", col)
 		}
 	}
-	for _, col := range []string{"moving_time_s =", "avg_heart_rate =", "sport_type =", "is_indoor ="} {
-		if !strings.Contains(query, col) {
-			t.Errorf("sidecar update misses %s", col)
+	if !strings.Contains(query, "is_manual_entry = true") {
+		t.Error("manual entry flag not written")
+	}
+	if strings.Contains(query, "$"+strconv.Itoa(len(args)+1)) || !strings.Contains(query, "$"+strconv.Itoa(len(args))) {
+		t.Errorf("placeholders do not match %d args: %s", len(args), query)
+	}
+
+	query, _ = buildSidecarMetricsUpdateSQL("id-1", data, SidecarMetricsOptions{})
+	for _, col := range wantSidecarSportColumns {
+		if strings.Contains(query, ", "+col+" = ") {
+			t.Errorf("metrics-only sidecar update writes %s", col)
 		}
-	}
-	if args[0] != "id-1" {
-		t.Fatalf("$1 = %v", args[0])
-	}
-	if strings.Contains(query, "$"+strconv.Itoa(len(args)+1)) {
-		t.Fatalf("placeholder beyond %d args: %s", len(args), query)
 	}
 }
 
@@ -35,14 +56,16 @@ func TestUpdateSidecarActivityMetricsKeepsColumnsWithoutSidecarData(t *testing.T
 	db, _, activityID := activityMetricsTestSetup(t)
 	ctx := context.Background()
 	if _, err := db.Pool.Exec(ctx, `UPDATE activities SET tss = 55, total_cycles = 7, has_gps = true,
-		source_device = 'dev', is_manual_entry = true, avg_heart_rate = 120 WHERE id = $1`, activityID); err != nil {
+		source_device = 'dev', is_manual_entry = false, avg_heart_rate = 120, moving_time_s = 900,
+		fit_sport_id = 3, elapsed_time_s = 1800 WHERE id = $1`, activityID); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now().UTC().Truncate(time.Second)
 	data := &model.ActivityData{
-		SportType: "running", StartedAt: time.Now().UTC().Truncate(time.Second),
-		MovingTimeS: 1700, AvgHeartRate: 130,
+		SportType: "running", StartedAt: started, AvgHeartRate: 130,
 	}
-	if err := db.UpdateSidecarActivityMetrics(ctx, activityID, data, true); err != nil {
+	opts := SidecarMetricsOptions{IncludeSportAndModifiers: true, ManualEntry: true}
+	if err := db.UpdateSidecarActivityMetrics(ctx, activityID, data, opts); err != nil {
 		t.Fatalf("UpdateSidecarActivityMetrics: %v", err)
 	}
 	var tss float64
@@ -50,15 +73,24 @@ func TestUpdateSidecarActivityMetricsKeepsColumnsWithoutSidecarData(t *testing.T
 	var gps, manual bool
 	var dev *string
 	var hr float64
-	var moving int
-	if err := db.Pool.QueryRow(ctx, `SELECT tss, total_cycles, has_gps, source_device, is_manual_entry, avg_heart_rate, moving_time_s
-		FROM activities WHERE id = $1`, activityID).Scan(&tss, &cycles, &gps, &dev, &manual, &hr, &moving); err != nil {
+	var moving, elapsed int
+	var fitSport *int16
+	var ended *time.Time
+	if err := db.Pool.QueryRow(ctx, `SELECT tss, total_cycles, has_gps, source_device, is_manual_entry, avg_heart_rate,
+		moving_time_s, elapsed_time_s, fit_sport_id, ended_at FROM activities WHERE id = $1`, activityID).
+		Scan(&tss, &cycles, &gps, &dev, &manual, &hr, &moving, &elapsed, &fitSport, &ended); err != nil {
 		t.Fatal(err)
 	}
-	if tss != 55 || cycles == nil || *cycles != 7 || !gps || dev == nil || *dev != "dev" || !manual {
-		t.Fatalf("columns outside the sidecar were rewritten: tss=%v cycles=%v gps=%v dev=%v manual=%v", tss, cycles, gps, dev, manual)
+	if tss != 55 || cycles == nil || *cycles != 7 || !gps || dev == nil || *dev != "dev" {
+		t.Fatalf("columns outside the sidecar were rewritten: tss=%v cycles=%v gps=%v dev=%v", tss, cycles, gps, dev)
 	}
-	if hr != 130 || moving != 1700 {
-		t.Fatalf("sidecar columns not written: hr=%v moving=%d", hr, moving)
+	if hr != 130 || moving != 900 || elapsed != 1800 || ended == nil {
+		t.Fatalf("sidecar/keep columns wrong: hr=%v moving=%d elapsed=%d ended=%v", hr, moving, elapsed, ended)
+	}
+	if !manual {
+		t.Fatal("manual entry flag not restored")
+	}
+	if fitSport != nil {
+		t.Fatalf("fit_sport_id = %v, want NULL after sport rewrite", *fitSport)
 	}
 }

@@ -7,6 +7,10 @@ import (
 
 // ManualActivityFile is the S3-stored source file for manual activities and
 // Strava CSV-only imports.
+// ManualActivityFile is the JSON source file of manual entries and CSV-import
+// activities. Numeric totals are written with omitempty and a zero value
+// means "not carried", never a recorded zero: reprocessing leaves the stored
+// value of such a field untouched.
 type ManualActivityFile struct {
 	SchemaVersion  int               `json:"schema_version"`
 	SkadiaID       string            `json:"skadia_id,omitempty"`

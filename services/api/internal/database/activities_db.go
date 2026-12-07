@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -2561,15 +2560,6 @@ func (db *DB) UpdateActivityMetricsWithSportAndModifiers(ctx context.Context, ac
 // system modifier flags (is_indoor, is_electric, is_virtual, is_commute) are
 // omitted from the SET list — see UpdateActivityParserMetrics for context.
 func buildActivityMetricsUpdateSQL(activityID string, data *model.ActivityData, includeSportAndModifiers bool) (string, []any) {
-	sets, args := buildActivityMetricsSets(activityID, data, includeSportAndModifiers)
-	return joinActivityMetricsUpdate(sets), args
-}
-
-func joinActivityMetricsUpdate(sets []string) string {
-	return fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", "))
-}
-
-func buildActivityMetricsSets(activityID string, data *model.ActivityData, includeSportAndModifiers bool) ([]string, []any) {
 	args := []any{activityID} // $1
 	argIdx := 2
 
@@ -2999,80 +2989,8 @@ func buildActivityMetricsSets(activityID string, data *model.ActivityData, inclu
 	// Always reset enrichment and timestamp
 	sets = append(sets, "enrichment_status = 'pending'")
 
-	return sets, args
-}
-
-// sidecarMetricColumns are the columns a manual or CSV-import sidecar can
-// carry. Metrics rewritten from such a sidecar touch only these; every other
-// column (FIT-derived metrics, training load, locations, source device, ...)
-// keeps its stored value because the sidecar has no data for it.
-var sidecarMetricColumns = map[string]bool{
-	"parsed_sport_type": true, "parsed_sub_type": true, "sport_type": true, "sub_type": true,
-	"started_at": true, "ended_at": true, "elapsed_time_s": true, "moving_time_s": true,
-	"distance_m": true, "elevation_gain_m": true, "elevation_loss_m": true,
-	"max_elevation_m": true, "min_elevation_m": true, "avg_speed_ms": true, "max_speed_ms": true,
-	"avg_heart_rate": true, "max_heart_rate": true, "avg_cadence": true, "total_calories": true,
-	"avg_temperature_c": true, "source": true,
-	"is_indoor": true, "is_electric": true, "is_virtual": true, "is_commute": true,
-	"enrichment_status": true,
-}
-
-var sqlPlaceholderRE = regexp.MustCompile(`\$(\d+)`)
-
-// restrictMetricsSets keeps only the SET clauses of allowed columns and
-// renumbers their placeholders to match the filtered argument list.
-func restrictMetricsSets(sets []string, args []any, allowed map[string]bool) ([]string, []any) {
-	newArgs := []any{args[0]}
-	newNum := map[string]int{"1": 1}
-	var kept []string
-	for _, set := range sets {
-		col, _, ok := strings.Cut(set, " = ")
-		if !ok || !allowed[col] {
-			continue
-		}
-		kept = append(kept, sqlPlaceholderRE.ReplaceAllStringFunc(set, func(m string) string {
-			old := m[1:]
-			n, seen := newNum[old]
-			if !seen {
-				oldIdx, _ := strconv.Atoi(old)
-				newArgs = append(newArgs, args[oldIdx-1])
-				n = len(newArgs)
-				newNum[old] = n
-			}
-			return "$" + strconv.Itoa(n)
-		}))
-	}
-	return kept, newArgs
-}
-
-func buildSidecarMetricsUpdateSQL(activityID string, data *model.ActivityData, includeSportAndModifiers bool) (string, []any) {
-	sets, args := buildActivityMetricsSets(activityID, data, includeSportAndModifiers)
-	sets, args = restrictMetricsSets(sets, args, sidecarMetricColumns)
-	return joinActivityMetricsUpdate(sets), args
-}
-
-// UpdateSidecarActivityMetrics is the metrics rewrite for activities rebuilt
-// from a manual or CSV-import sidecar. It writes only sidecarMetricColumns.
-// includeSportAndModifiers has the same meaning as for
-// UpdateActivityMetricsWithSportAndModifiers.
-func (db *DB) UpdateSidecarActivityMetrics(ctx context.Context, activityID string, data *model.ActivityData, includeSportAndModifiers bool) error {
-	query, args := buildSidecarMetricsUpdateSQL(activityID, data, includeSportAndModifiers)
-	if !includeSportAndModifiers {
-		if _, err := db.Pool.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("update sidecar activity metrics: %w", err)
-		}
-		return db.refreshGearUsageForActivity(ctx, activityID)
-	}
-	err := db.WithSystemModifierTagSyncSuspended(ctx, "metrics_sport_modifiers", []string{activityID}, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, query, args...); err != nil {
-			return fmt.Errorf("update sidecar activity metrics (with modifiers): %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("update sidecar activity metrics with sport and modifiers: %w", err)
-	}
-	return db.refreshGearUsageForActivity(ctx, activityID)
+	query := fmt.Sprintf("UPDATE activities SET %s WHERE id = $1", strings.Join(sets, ", "))
+	return query, args
 }
 
 // ReprocessFilter defines optional filters for batch reprocessing.
