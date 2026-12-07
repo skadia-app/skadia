@@ -656,7 +656,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// Serialize destructive child-table rewrites (streams, track, sensors, laps)
 	// against concurrent importer PostProcess runs using the outer per-activity
 	// postprocess lock (strictly outer -> inner before activity_streams).
-	if doStreams || doSensors || doDetails {
+	// The metric columns take it too: trim and split hold it while they
+	// rewrite the activity's window, so the edits read below are current.
+	if doStreams || doSensors || doDetails || doMetrics || doSportType {
 		unlockPostProcess, lockErr := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
 		if lockErr != nil {
 			return fmt.Errorf("acquire postprocess lock: %w", lockErr)
@@ -672,6 +674,18 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// sport keeps the stored sport) and derive moving time with the tuple
 	// the activity carries after this reprocess.
 	activitySport, activitySubType := prepareReprocessSport(data, info, !skipSport, doMetrics || doSportType)
+
+	// 3c. Keep the window the user trimmed or split the activity to: the
+	// parse covers the whole original file, while the metric columns, the
+	// heatmap start time, Stage 1 and the .meta companion must see the edited
+	// activity (heatmap lines and track stay whole, like the stored streams).
+	// A sidecar carries no streams to window; its values are the entered
+	// totals.
+	if !fromSidecar {
+		if err := h.keepStoredEditWindow(ctx, activityID, info.UserID, data, activitySport, activitySubType); err != nil {
+			return fmt.Errorf("keep edit window: %w", err)
+		}
+	}
 
 	// 4. Replace streams and track together: one transaction under the
 	// activity's stream lock, so a failure keeps both as stored.
