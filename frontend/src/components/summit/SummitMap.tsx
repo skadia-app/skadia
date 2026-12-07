@@ -5,40 +5,7 @@ import { mapRequestTransform } from '@/lib/mapRequestTransform'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { SummitVisit } from '@/api/summits'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { createSummitMarker, type SummitMarker } from './markerUtils'
-import { isSameSummit, summitKind } from './summitConstants'
-
-function addMarkers(
-  map: maplibregl.Map,
-  summits: SummitVisit[],
-  selectedSummit: SummitVisit | null | undefined,
-  onSelect: (summit: SummitVisit) => void,
-): SummitMarker[] {
-  return summits.map(s => {
-    const isSelected = isSameSummit(selectedSummit, s)
-    const { marker, abort } = createSummitMarker(isSelected, () => onSelect(s), summitKind(s))
-    marker.setLngLat([s.lng!, s.lat!]).addTo(map)
-    return { marker, abort }
-  })
-}
-
-function removeMarkers(markers: SummitMarker[]) {
-  markers.forEach(m => {
-    m.abort()
-    m.marker.remove()
-  })
-}
-
-function replaceMarkers(
-  map: maplibregl.Map,
-  previous: SummitMarker[],
-  summits: SummitVisit[],
-  selectedSummit: SummitVisit | null | undefined,
-  onSelect: (summit: SummitVisit) => void,
-): SummitMarker[] {
-  removeMarkers(previous)
-  return addMarkers(map, summits, selectedSummit, onSelect)
-}
+import { attachSummitClusterLayers, summitsWithCoords, type SummitClusterLayers } from './summitClusterLayers'
 
 interface SummitMapProps {
   summits: SummitVisit[]
@@ -51,7 +18,7 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
   const { t } = useTranslation()
   const mapContainer = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
-  const markersRef = useRef<SummitMarker[]>([])
+  const clusterLayersRef = useRef<SummitClusterLayers | null>(null)
 
   const { style: mapStyle, styleKey } = useBaseMapStyle()
   const mapStyleRef = useRef(mapStyle)
@@ -73,14 +40,14 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     const el = mapContainer.current
     if (!el || mapRef.current || !hasStyle) return
 
-    const summitsWithCoords = summits.filter(s => s.lat != null && s.lng != null)
+    const initialWithCoords = summitsWithCoords(summits)
     let map: maplibregl.Map | null = null
     let disposed = false
 
     let center: [number, number] = [11.4, 47.3]
-    if (summitsWithCoords.length > 0) {
-      const lats = summitsWithCoords.map(s => s.lat!)
-      const lngs = summitsWithCoords.map(s => s.lng!)
+    if (initialWithCoords.length > 0) {
+      const lats = initialWithCoords.map(s => s.lat!)
+      const lngs = initialWithCoords.map(s => s.lng!)
       center = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2]
     }
 
@@ -99,34 +66,22 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
 
       map.addControl(new maplibregl.NavigationControl(), 'top-right')
 
-      let fitDone = false
-      const syncMarkers = () => {
-        if (!map) return
-        const currentWithCoords = summitsRef.current.filter(s => s.lat != null && s.lng != null)
-        markersRef.current = replaceMarkers(
-          map,
-          markersRef.current,
-          currentWithCoords,
-          selectedSummitRef.current,
-          onSelectSummitRef.current,
-        )
-        if (!fitDone) {
-          if (currentWithCoords.length > 1) {
-            const bounds = new maplibregl.LngLatBounds()
-            currentWithCoords.forEach(s => bounds.extend([s.lng!, s.lat!]))
-            map.fitBounds(bounds, { padding: 60, maxZoom: 13 })
-          } else if (currentWithCoords.length === 1) {
-            map.setCenter([currentWithCoords[0].lng!, currentWithCoords[0].lat!])
-            map.setZoom(12)
-          }
-          fitDone = true
-        }
-      }
+      const clusterLayers = attachSummitClusterLayers(map, summit => onSelectSummitRef.current(summit))
+      clusterLayers.setSummits(summitsRef.current, selectedSummitRef.current)
+      clusterLayersRef.current = clusterLayers
 
-      map.on('style.load', syncMarkers)
       map.on('load', () => {
-        map?.resize()
-        syncMarkers()
+        if (!map) return
+        map.resize()
+        const currentWithCoords = summitsWithCoords(summitsRef.current)
+        if (currentWithCoords.length > 1) {
+          const bounds = new maplibregl.LngLatBounds()
+          currentWithCoords.forEach(s => bounds.extend([s.lng!, s.lat!]))
+          map.fitBounds(bounds, { padding: 60, maxZoom: 13 })
+        } else if (currentWithCoords.length === 1) {
+          map.setCenter([currentWithCoords[0].lng!, currentWithCoords[0].lat!])
+          map.setZoom(12)
+        }
       })
 
       mapRef.current = map
@@ -145,8 +100,8 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     return () => {
       disposed = true
       resizeObserver.disconnect()
-      removeMarkers(markersRef.current)
-      markersRef.current = []
+      clusterLayersRef.current?.destroy()
+      clusterLayersRef.current = null
       map?.remove()
       mapRef.current = null
     }
@@ -161,18 +116,10 @@ export default function SummitMap({ summits, selectedSummit, onSelectSummit, onM
     map.setStyle(mapStyle)
   }, [mapStyle, styleKey])
 
-  // Update markers when summits or selection changes
+  // Update the drawn entries when summits or the selection change
   useEffect(() => {
-    if (!mapRef.current) return
-    const summitsWithCoords = summits.filter(s => s.lat != null && s.lng != null)
-    markersRef.current = replaceMarkers(
-      mapRef.current,
-      markersRef.current,
-      summitsWithCoords,
-      selectedSummit,
-      onSelectSummit,
-    )
-  }, [summits, selectedSummit, onSelectSummit])
+    clusterLayersRef.current?.setSummits(summits, selectedSummit)
+  }, [summits, selectedSummit])
 
   // Fly to selected summit
   useEffect(() => {
