@@ -897,8 +897,24 @@ func main() {
 		importSvc.PhotoEmbedPublisher = pub
 	}
 
-	confirmMgr := agent.NewConfirmationManager(5 * time.Minute)
+	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
+	shutdown.Go("agent-rate-limit-gc", func(ctx context.Context) {
+		ticker := time.NewTicker(1 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := db.CleanupExpiredAgentRateLimits(ctx); err != nil {
+					if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+						slog.Warn("agent_rate_limits: hourly cleanup failed", "error", err)
+					}
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	})
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
 		EncryptionKey:  cfg.LLMEncryptionKey,
 		ContextWindow:  cfg.LLMContextWindow,
