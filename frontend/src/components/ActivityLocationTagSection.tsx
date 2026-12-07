@@ -12,20 +12,7 @@ import { getTagBadgeStyle } from '@/lib/tagUtils'
 import { useToast } from '@/lib/toast'
 import ColorPicker from '@/components/ColorPicker'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
-import { apiFetch } from '@/lib/auth'
-
-interface GeoSearchResult {
-  name: string
-  type: string
-  subtype?: string
-  lat: number
-  lng: number
-  source?: string
-}
-
-interface GeoSearchResponse {
-  results: GeoSearchResult[]
-}
+import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
 
 // ---------------------------------------------------------------------------
 // Inline geocoder — emits a coordinate callback on selection
@@ -38,93 +25,44 @@ interface GeoSearchInlineProps {
 
 function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
   const { t } = useTranslation()
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState<GeoSearchResult[]>([])
-  const [isOpen, setIsOpen] = useState(false)
-  const [isLoading, setIsLoading] = useState(false)
-  const [activeIndex, setActiveIndex] = useState(-1)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
+  const { query, results, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
+    usePlaceSearch()
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false)
+        setOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
-
-  const searchPlaces = useCallback(async (q: string) => {
-    if (q.length < 3) {
-      setResults([])
-      setIsOpen(false)
-      return
-    }
-    abortRef.current?.abort()
-    abortRef.current = new AbortController()
-    setIsLoading(true)
-    try {
-      const params = new URLSearchParams({
-        q,
-        type: 'all',
-        limit: '5',
-        sources: 'local',
-      })
-      const resp = await apiFetch(`/api/v1/geo/search?${params.toString()}`, {
-        signal: abortRef.current.signal,
-      })
-      if (!resp.ok) throw new Error(`Geosearch: ${resp.status}`)
-      const data = (await resp.json()) as GeoSearchResponse
-      const next = data.results ?? []
-      setResults(next)
-      setIsOpen(next.length > 0)
-      setActiveIndex(-1)
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return
-      console.error('Geocoding error:', err)
-      setResults([])
-      setIsOpen(false)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [])
+  }, [setOpen])
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value
-    setQuery(value)
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    if (value.length < 3) {
-      setResults([])
-      setIsOpen(false)
-      return
-    }
-    debounceRef.current = setTimeout(() => searchPlaces(value), 500)
+    changeQuery(e.target.value)
   }
 
-  const handleSelect = (result: GeoSearchResult) => {
+  const handleSelect = (result: PlaceSearchResult) => {
     const lat = result.lat
     const lng = result.lng
     mapRef.current?.flyTo({ center: [lng, lat], zoom: 15, duration: 1000 })
-    setQuery(result.name)
-    setIsOpen(false)
+    choose(result)
     onSelect?.(lat, lng, result.name)
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
-      setIsOpen(false)
+      dismiss()
       return
     }
     if (!isOpen || results.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIndex(prev => (prev < results.length - 1 ? prev + 1 : 0))
+      moveActive(1)
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActiveIndex(prev => (prev > 0 ? prev - 1 : results.length - 1))
+      moveActive(-1)
     } else if (e.key === 'Enter' && activeIndex >= 0) {
       e.preventDefault()
       handleSelect(results[activeIndex])
@@ -140,23 +78,19 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onFocus={() => {
-            if (results.length > 0) setIsOpen(true)
+            if (results.length > 0) setOpen(true)
           }}
           placeholder={t('activityLocationTags.searchPlacePlaceholder')}
           className="w-full px-3 py-1.5 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
         {isLoading && (
-          <div className="absolute right-2 top-1/2 -translate-y-1/2">
+          <div className="absolute right-8 top-1/2 -translate-y-1/2">
             <div className="w-4 h-4 border-2 border-neutral-300 border-t-orange-500 rounded-full animate-spin" />
           </div>
         )}
-        {query && !isLoading && (
+        {query && (
           <button
-            onClick={() => {
-              setQuery('')
-              setResults([])
-              setIsOpen(false)
-            }}
+            onClick={clear}
             className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200 cursor-pointer"
             aria-label={t('activityLocationTags.clearSearch')}
           >
