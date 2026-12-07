@@ -106,14 +106,29 @@ func parseChatStreamEvent(raw []byte) (ChatStreamEvent, error) {
 		return event, nil
 	}
 	choice := chunk.Choices[0]
-	event.Delta = choice.Delta.Content
+	event.Delta = extractJSONContentText(choice.Delta.Content)
+	if choice.Delta.ReasoningContent != "" {
+		event.ReasoningDelta = choice.Delta.ReasoningContent
+		event.ReasoningField = "reasoning_content"
+	} else if choice.Delta.Reasoning != "" {
+		event.ReasoningDelta = choice.Delta.Reasoning
+		event.ReasoningField = "reasoning"
+	}
+	if len(choice.Delta.ReasoningDetails) > 0 && string(choice.Delta.ReasoningDetails) != "null" {
+		event.ReasoningDetails = append(json.RawMessage(nil), choice.Delta.ReasoningDetails...)
+	}
 	event.FinishReason = choice.FinishReason
 	for _, tc := range choice.Delta.ToolCalls {
+		var extra json.RawMessage
+		if len(tc.ExtraContent) > 0 && string(tc.ExtraContent) != "null" {
+			extra = append(json.RawMessage(nil), tc.ExtraContent...)
+		}
 		event.ToolCalls = append(event.ToolCalls, ToolCallDelta{
-			Index: tc.Index,
-			ID:    tc.ID,
-			Name:  tc.Function.Name,
-			Args:  tc.Function.Arguments,
+			Index:        tc.Index,
+			ID:           tc.ID,
+			Name:         tc.Function.Name,
+			Args:         tc.Function.Arguments,
+			ExtraContent: extra,
 		})
 	}
 	return event, nil
@@ -122,11 +137,15 @@ func parseChatStreamEvent(raw []byte) (ChatStreamEvent, error) {
 type chatCompletionChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content   string `json:"content"`
-			ToolCalls []struct {
-				Index    int64  `json:"index"`
-				ID       string `json:"id"`
-				Function struct {
+			Content          json.RawMessage `json:"content"`
+			ReasoningContent string          `json:"reasoning_content"`
+			Reasoning        string          `json:"reasoning"`
+			ReasoningDetails json.RawMessage `json:"reasoning_details"`
+			ToolCalls        []struct {
+				Index        int64           `json:"index"`
+				ID           string          `json:"id"`
+				ExtraContent json.RawMessage `json:"extra_content"`
+				Function     struct {
 					Name      string `json:"name"`
 					Arguments string `json:"arguments"`
 				} `json:"function"`

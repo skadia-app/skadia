@@ -1,15 +1,28 @@
 package agent
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
-func NewLLMClient(cfg LLMConfig) *llmwire.ChatCompletionsClient {
-	return llmwire.NewChatCompletionsClient(
+// NewLLMClient constructs an SSRF-protected ProviderClient matching cfg.BackendType.
+func NewLLMClient(cfg LLMConfig) (llmwire.ProviderClient, error) {
+	return newLLMClientWithHTTP(cfg, llmwire.NewSSRFProtectedHTTPClientWithPolicy(10*time.Minute, cfg.EndpointPolicy))
+}
+
+func newLLMClientWithHTTP(cfg LLMConfig, httpClient *http.Client) (llmwire.ProviderClient, error) {
+	backendType := strings.TrimSpace(cfg.BackendType)
+	if backendType == "" {
+		backendType = model.LLMBackendOpenAI
+	}
+	return llmwire.NewProviderClient(
+		backendType,
 		cfg.BaseURL,
 		cfg.APIKey,
-		llmwire.NewSSRFProtectedHTTPClient(10*time.Minute, nil),
+		httpClient,
 	)
 }

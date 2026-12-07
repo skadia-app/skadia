@@ -6,15 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"gopkg.in/yaml.v3"
 
 	agenteval "github.com/skadia-app/skadia/services/api/internal/agent/eval"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
@@ -34,6 +32,8 @@ func (h *Handler) GetLLMConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // PutLLMConfigRole saves the configuration for a model role.
+// Enabled roles become immediately usable while eval_status stays honestly
+// "untested" after config changes until an explicit eval is run.
 func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	role := chi.URLParam(r, "role")
 	if !model.IsValidLLMRole(role) {
@@ -53,11 +53,7 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if update.APIKeyState == model.LLMAPIKeyStateSet {
-		encryptionKey := ""
-		if h.Config != nil {
-			encryptionKey = h.Config.LLMEncryptionKey
-		}
-		enc, err := crypto.Encrypt(strings.TrimSpace(*update.APIKey), encryptionKey)
+		enc, err := crypto.Encrypt(strings.TrimSpace(*update.APIKey), h.llmEncryptionKey())
 		if err != nil {
 			slog.Error("failed to encrypt API key", "error", err)
 			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to encrypt API key", r.URL.Path)
@@ -70,56 +66,10 @@ func (h *Handler) PutLLMConfigRole(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save LLM config", r.URL.Path)
 		return
 	}
-	if update.Enabled {
-		if err := h.markLLMRoleAdminConfigured(r.Context(), role, "Admin configured direct LLM backend"); err != nil {
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to activate LLM config", r.URL.Path)
-			return
-		}
-	}
-
-	if err := h.regenerateLiteLLMConfig(r.Context()); err != nil {
-		slog.Warn("failed to regenerate LiteLLM config", "error", err)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":                "saved",
-			"warning":               "optional LiteLLM config could not be regenerated: " + err.Error(),
-			"litellm_config_stale":  true,
-			"litellm_pending_apply": false,
-		})
-		return
-	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"status":                "saved",
-		"litellm_pending_apply": h.liteLLMConfigWritesNeedApply(),
+		"status": "saved",
 	})
-}
-
-func (h *Handler) markLLMRoleAdminConfigured(ctx context.Context, role, reason string) error {
-	configs, err := h.DB.GetLLMSystemConfig(ctx)
-	if err != nil {
-		return fmt.Errorf("get LLM config after save: %w", err)
-	}
-	var current *model.LLMSystemConfig
-	for i := range configs {
-		if configs[i].Role == role {
-			current = &configs[i]
-			break
-		}
-	}
-	if current == nil || !current.Enabled {
-		return nil
-	}
-	identity, ok := current.CurrentEvalIdentityWithFallback(h.llmContextWindowFallback())
-	if !ok {
-		return nil
-	}
-	report := map[string]any{
-		"status":       model.LLMEvalStatusWaived,
-		"identity":     identity,
-		"admin_reason": reason,
-		"waived_at":    time.Now().UTC().Format(time.RFC3339),
-	}
-	return h.DB.UpdateLLMEvalResult(ctx, role, model.LLMEvalStatusWaived, report)
 }
 
 func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, role string, update *model.LLMSystemConfigUpdate) error {
@@ -151,6 +101,7 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, role string,
 		return fmt.Errorf("disabled LLM role must not store an api_key")
 	}
 
+	policy := h.llmEndpointPolicy()
 	if update.BackendType == model.LLMBackendDisabled {
 		update.APIBase = nil
 		update.ModelName = nil
@@ -162,7 +113,7 @@ func (h *Handler) prepareLLMSystemConfigUpdate(ctx context.Context, role string,
 		if update.APIBase == nil {
 			return fmt.Errorf("api_base is required")
 		}
-		normalized, err := model.NormalizeLLMAPIBase(update.BackendType, *update.APIBase)
+		normalized, err := model.ValidateLLMAPIBaseWithPolicy(ctx, update.BackendType, *update.APIBase, policy)
 		if err != nil {
 			return err
 		}
@@ -199,20 +150,22 @@ func updateCarriesOldKeyAcrossProviderBase(ctx context.Context, h *Handler, role
 	if err != nil {
 		return false, fmt.Errorf("get current LLM config before key-state validation: %w", err)
 	}
+	policy := h.llmEndpointPolicy()
 	for _, current := range configs {
 		if current.Role != role || !current.HasAPIKey {
 			continue
 		}
-		return current.BackendType != update.BackendType || normalizedAPIBaseString(current.BackendType, current.APIBase) != normalizedAPIBaseString(update.BackendType, update.APIBase), nil
+		return current.BackendType != update.BackendType ||
+			normalizedAPIBaseString(current.BackendType, current.APIBase, policy) != normalizedAPIBaseString(update.BackendType, update.APIBase, policy), nil
 	}
 	return false, nil
 }
 
-func normalizedAPIBaseString(backendType string, apiBase *string) string {
+func normalizedAPIBaseString(backendType string, apiBase *string, policy *model.LLMEndpointPolicy) string {
 	if apiBase == nil {
 		return ""
 	}
-	normalized, err := model.NormalizeLLMAPIBase(backendType, *apiBase)
+	normalized, err := model.NormalizeLLMAPIBaseWithPolicy(backendType, *apiBase, policy)
 	if err != nil {
 		return strings.TrimSpace(*apiBase)
 	}
@@ -220,13 +173,70 @@ func normalizedAPIBaseString(backendType string, apiBase *string) string {
 }
 
 func (h *Handler) llmContextWindowFallback() int {
-	if h.Config == nil {
+	if h == nil || h.Config == nil {
 		return 0
 	}
 	return h.Config.LLMContextWindow
 }
 
-// PatchLLMConfigEvalWaiver records an explicit admin waiver for a role eval gate.
+func (h *Handler) llmEncryptionKey() string {
+	if h == nil || h.Config == nil {
+		return ""
+	}
+	return h.Config.LLMEncryptionKey
+}
+
+func (h *Handler) llmEndpointPolicy() *model.LLMEndpointPolicy {
+	if h == nil || h.Config == nil {
+		return nil
+	}
+	return h.Config.LLMEndpointPolicy
+}
+
+// resolveAdminLLMKey returns a provided plaintext key or, when empty and a
+// valid role is supplied on a POST admin endpoint, decrypts the stored key ONLY
+// if both backend_type and canonical api_base match the stored configuration.
+func (h *Handler) resolveAdminLLMKey(ctx context.Context, role, backendType, normalizedAPIBase string, providedKey *string) (string, error) {
+	if providedKey != nil && strings.TrimSpace(*providedKey) != "" {
+		return strings.TrimSpace(*providedKey), nil
+	}
+	role = strings.TrimSpace(role)
+	if role == "" || !model.IsValidLLMRole(role) || h.DB == nil {
+		return "", nil
+	}
+	configs, err := h.DB.GetLLMSystemConfig(ctx)
+	if err != nil {
+		return "", fmt.Errorf("get stored LLM config: %w", err)
+	}
+	policy := h.llmEndpointPolicy()
+	for _, cfg := range configs {
+		if cfg.Role != role || !cfg.HasAPIKey {
+			continue
+		}
+		if cfg.BackendType != backendType {
+			return "", nil
+		}
+		if normalizedAPIBaseString(cfg.BackendType, cfg.APIBase, policy) != normalizedAPIBase {
+			return "", nil
+		}
+		enc, err := h.DB.GetLLMAPIKeyEnc(ctx, role)
+		if err != nil {
+			return "", fmt.Errorf("get stored LLM api key: %w", err)
+		}
+		if strings.TrimSpace(enc) == "" {
+			return "", nil
+		}
+		dec, err := crypto.Decrypt(enc, h.llmEncryptionKey())
+		if err != nil {
+			return "", fmt.Errorf("decrypt stored LLM api key: %w", err)
+		}
+		return dec, nil
+	}
+	return "", nil
+}
+
+// PatchLLMConfigEvalWaiver records an explicit admin acknowledgment for a role
+// whose eval failed, preserving the failed eval report details.
 func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Request) {
 	role := chi.URLParam(r, "role")
 	if !model.IsValidLLMRole(role) {
@@ -261,34 +271,28 @@ func (h *Handler) PatchLLMConfigEvalWaiver(w http.ResponseWriter, r *http.Reques
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "role is not configured", r.URL.Path)
 		return
 	}
+	if current.EvalStatus != model.LLMEvalStatusFailed {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "eval waiver is only applicable after a failed eval", r.URL.Path)
+		return
+	}
 	identity, ok := current.CurrentEvalIdentityWithFallback(h.llmContextWindowFallback())
 	if !ok {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "role configuration is incomplete", r.URL.Path)
 		return
 	}
-	report := map[string]any{
-		"status":       model.LLMEvalStatusWaived,
-		"identity":     identity,
-		"admin_reason": reason,
-		"waived_at":    time.Now().UTC().Format(time.RFC3339),
-	}
+	report := make(map[string]any, len(current.EvalReport)+4)
+	maps.Copy(report, current.EvalReport)
+	report["status"] = model.LLMEvalStatusWaived
+	report["identity"] = identity
+	report["admin_reason"] = reason
+	report["waived_at"] = time.Now().UTC().Format(time.RFC3339)
+
 	if err := h.DB.UpdateLLMEvalResult(r.Context(), role, model.LLMEvalStatusWaived, report); err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to save eval waiver", r.URL.Path)
 		return
 	}
-	if err := h.regenerateLiteLLMConfig(r.Context()); err != nil {
-		slog.Warn("failed to regenerate LiteLLM config after eval waiver", "error", err)
-		httputil.WriteJSON(w, http.StatusOK, map[string]any{
-			"status":                "waived",
-			"warning":               "optional LiteLLM config could not be regenerated: " + err.Error(),
-			"litellm_config_stale":  true,
-			"litellm_pending_apply": false,
-		})
-		return
-	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
-		"status":                "waived",
-		"litellm_pending_apply": h.liteLLMConfigWritesNeedApply(),
+		"status": "waived",
 	})
 }
 
@@ -312,14 +316,14 @@ func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
 		modelNameOverride = strings.TrimSpace(req.ModelName)
 	}
 	headersFlushed := flushLongEvalHeaders(w, r)
-	key := ""
-	if h.Config != nil {
-		key = h.Config.LLMEncryptionKey
-	}
-	runner := agenteval.NewRunner(h.DB, agenteval.WireClient{HTTPClient: llmwire.NewSSRFProtectedHTTPClient(60*time.Second, nil)}, agenteval.RunnerOptions{
-		EncryptionKey:         key,
+	policy := h.llmEndpointPolicy()
+	httpClient := llmwire.NewSSRFProtectedHTTPClientWithPolicy(60*time.Second, policy)
+	defer httpClient.CloseIdleConnections()
+	runner := agenteval.NewRunner(h.DB, agenteval.WireClient{HTTPClient: httpClient}, agenteval.RunnerOptions{
+		EncryptionKey:         h.llmEncryptionKey(),
 		ModelNameOverride:     modelNameOverride,
 		ContextWindowFallback: h.llmContextWindowFallback(),
+		EndpointPolicy:        policy,
 	})
 	report, err := runner.Run(r.Context(), role)
 	if err != nil {
@@ -334,31 +338,6 @@ func (h *Handler) PostLLMConfigEval(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", err.Error(), r.URL.Path)
 		return
 	}
-	if err := h.regenerateLiteLLMConfig(r.Context()); err != nil {
-		slog.Warn("failed to regenerate LiteLLM config after eval", "error", err)
-		response := map[string]any{
-			"status":                report.Status,
-			"identity":              report.Identity,
-			"suite_id":              report.SuiteID,
-			"suite_hash":            report.SuiteHash,
-			"suite_case_count":      report.SuiteCaseCount,
-			"completed":             report.Completed,
-			"started_at":            report.StartedAt,
-			"completed_at":          report.CompletedAt,
-			"cases":                 report.Cases,
-			"failed_cases":          report.FailedCases,
-			"warning":               "optional LiteLLM config could not be regenerated: " + err.Error(),
-			"litellm_config_stale":  true,
-			"litellm_pending_apply": false,
-		}
-		if headersFlushed {
-			writeLongEvalJSON(w, response)
-		} else {
-			httputil.WriteJSON(w, http.StatusOK, response)
-		}
-		return
-	}
-	report.LiteLLMPendingApply = h.liteLLMConfigWritesNeedApply()
 	if headersFlushed {
 		writeLongEvalJSON(w, report)
 	} else {
@@ -387,79 +366,111 @@ func writeLongEvalJSON(w http.ResponseWriter, data any) {
 	}
 }
 
-// GetLLMModels returns available models for a backend (only Ollama supports auto-discovery).
+// GetLLMModels returns available models for a backend without stored-key reuse
+// (unauthenticated local/public discovery; use POST /admin/llm-config/models
+// for authenticated cloud discovery or stored-key fallback).
 func (h *Handler) GetLLMModels(w http.ResponseWriter, r *http.Request) {
-	backend := r.URL.Query().Get("backend")
-	apiBase := r.URL.Query().Get("api_base")
-	if apiBase == "" {
+	backend := strings.TrimSpace(r.URL.Query().Get("backend"))
+	apiBase := strings.TrimSpace(r.URL.Query().Get("api_base"))
+	if backend == "" {
+		backend = model.LLMBackendOllama
+	}
+	if apiBase == "" && backend == model.LLMBackendOllama {
 		apiBase = "http://ollama:11434"
 	}
-
-	if backend != model.LLMBackendOllama {
-		httputil.WriteJSON(w, http.StatusOK, []model.OllamaModel{})
+	if !model.IsValidLLMBackendType(backend) || !model.IsDirectLLMBackendType(backend) {
+		httputil.WriteJSON(w, http.StatusOK, []model.LLMModelInfo{})
 		return
 	}
 
-	normalized, err := model.NormalizeLLMAPIBase(model.LLMBackendOllama, apiBase)
+	policy := h.llmEndpointPolicy()
+	normalized, err := model.NormalizeLLMAPIBaseWithPolicy(backend, apiBase, policy)
 	if err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	discoveryBase := strings.TrimSuffix(normalized, "/v1")
 
-	// Query Ollama /api/tags
-	client := llmwire.NewSSRFProtectedHTTPClient(10*time.Second, nil)
+	client := llmwire.NewSSRFProtectedHTTPClientWithPolicy(15*time.Second, policy)
 	defer client.CloseIdleConnections()
-	ollamaReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, discoveryBase+"/api/tags", nil)
+	provider, err := llmwire.NewProviderClient(backend, normalized, "", client)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid Ollama URL", r.URL.Path)
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
 		return
 	}
-	resp, err := client.Do(ollamaReq)
+	models, err := provider.ListModels(r.Context())
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", "failed to reach Ollama: "+err.Error(), r.URL.Path)
+		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", err.Error(), r.URL.Path)
 		return
-	}
-	defer resp.Body.Close()
-
-	var ollamaResp struct {
-		Models []struct {
-			Name       string `json:"name"`
-			ModifiedAt string `json:"modified_at"`
-			Size       int64  `json:"size"`
-		} `json:"models"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&ollamaResp); err != nil {
-		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", "failed to parse Ollama response", r.URL.Path)
-		return
-	}
-
-	models := make([]model.OllamaModel, 0, len(ollamaResp.Models))
-	for _, m := range ollamaResp.Models {
-		models = append(models, model.OllamaModel{
-			Name:       m.Name,
-			ModifiedAt: m.ModifiedAt,
-			Size:       m.Size,
-		})
 	}
 	httputil.WriteJSON(w, http.StatusOK, models)
 }
 
-// TestLLMConnection tests connectivity to an LLM backend.
+// PostLLMModels discovers available models for any direct LLM backend (Ollama,
+// llama-server, OpenAI-compatible, or Anthropic), optionally reusing the stored
+// encrypted key when role + backend_type + canonical api_base match.
+func (h *Handler) PostLLMModels(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Role        string  `json:"role,omitempty"`
+		BackendType string  `json:"backend_type"`
+		APIBase     string  `json:"api_base"`
+		APIKey      *string `json:"api_key,omitempty"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
+		return
+	}
+	req.BackendType = strings.TrimSpace(req.BackendType)
+	if !model.IsValidLLMBackendType(req.BackendType) || !model.IsDirectLLMBackendType(req.BackendType) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid backend_type", r.URL.Path)
+		return
+	}
+
+	policy := h.llmEndpointPolicy()
+	normalized, err := model.NormalizeLLMAPIBaseWithPolicy(req.BackendType, req.APIBase, policy)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
+
+	apiKey, err := h.resolveAdminLLMKey(r.Context(), req.Role, req.BackendType, normalized, req.APIKey)
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve LLM API key", r.URL.Path)
+		return
+	}
+
+	client := llmwire.NewSSRFProtectedHTTPClientWithPolicy(15*time.Second, policy)
+	defer client.CloseIdleConnections()
+	provider, err := llmwire.NewProviderClient(req.BackendType, normalized, apiKey, client)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
+		return
+	}
+	models, err := provider.ListModels(r.Context())
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadGateway, "Bad Gateway", err.Error(), r.URL.Path)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, models)
+}
+
+// TestLLMConnection tests connectivity to an LLM backend, optionally reusing
+// the stored encrypted key when role + backend_type + canonical api_base match.
 func (h *Handler) TestLLMConnection(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Role        string  `json:"role,omitempty"`
 		BackendType string  `json:"backend_type"`
 		APIBase     string  `json:"api_base"`
 		ModelName   string  `json:"model_name"`
 		APIKey      *string `json:"api_key,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON", r.URL.Path)
 		return
 	}
 
 	start := time.Now()
 	result := model.LLMTestResult{}
+	req.BackendType = strings.TrimSpace(req.BackendType)
 
 	if !model.IsValidLLMBackendType(req.BackendType) || !model.IsDirectLLMBackendType(req.BackendType) {
 		result.MessageCode = "unknown_backend_type"
@@ -468,7 +479,8 @@ func (h *Handler) TestLLMConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	testAPIBase, err := model.NormalizeLLMAPIBase(req.BackendType, req.APIBase)
+	policy := h.llmEndpointPolicy()
+	testAPIBase, err := model.NormalizeLLMAPIBaseWithPolicy(req.BackendType, req.APIBase, policy)
 	if err != nil {
 		result.MessageCode = "invalid_url"
 		result.Message = err.Error()
@@ -480,37 +492,29 @@ func (h *Handler) TestLLMConnection(w http.ResponseWriter, r *http.Request) {
 		result.WarningCode = "localhost_rewritten_for_container"
 	}
 
-	switch req.BackendType {
-	case model.LLMBackendOllama, model.LLMBackendLlamaServer, model.LLMBackendOpenAI:
-		client := llmwire.NewSSRFProtectedHTTPClient(10*time.Second, nil)
-		defer client.CloseIdleConnections()
-		testReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, testAPIBase+"/models", nil)
-		if err != nil {
-			result.MessageCode = "invalid_url"
-			result.Message = err.Error()
-			break
-		}
-		if req.APIKey != nil {
-			testReq.Header.Set("Authorization", "Bearer "+*req.APIKey)
-		}
-		resp, err := client.Do(testReq)
-		if err != nil {
-			result.MessageCode = "connection_failed"
-			result.Message = err.Error()
-		} else {
-			resp.Body.Close()
-			result.Success = resp.StatusCode < 400
-			if result.Success {
-				result.MessageCode = "api_reachable"
-			} else {
-				result.MessageCode = "api_responded_with_status"
-			}
-			result.Message = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
-	default:
-		result.MessageCode = "unknown_backend_type"
+	apiKey, err := h.resolveAdminLLMKey(r.Context(), req.Role, req.BackendType, testAPIBase, req.APIKey)
+	if err != nil {
+		result.MessageCode = "connection_failed"
+		result.Message = "failed to resolve stored API key"
+		result.LatencyMs = time.Since(start).Milliseconds()
+		httputil.WriteJSON(w, http.StatusOK, result)
+		return
 	}
 
+	client := llmwire.NewSSRFProtectedHTTPClientWithPolicy(10*time.Second, policy)
+	defer client.CloseIdleConnections()
+	provider, err := llmwire.NewProviderClient(req.BackendType, testAPIBase, apiKey, client)
+	if err != nil {
+		result.MessageCode = "unknown_backend_type"
+		result.LatencyMs = time.Since(start).Milliseconds()
+		httputil.WriteJSON(w, http.StatusOK, result)
+		return
+	}
+
+	check, _ := provider.CheckConnection(r.Context())
+	result.Success = check.Success
+	result.MessageCode = check.MessageCode
+	result.Message = check.Message
 	result.LatencyMs = time.Since(start).Milliseconds()
 	httputil.WriteJSON(w, http.StatusOK, result)
 }
@@ -547,7 +551,7 @@ func (h *Handler) PatchLLMUserConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		contextWindowFallback := h.llmContextWindowFallback()
-		if system == nil || !system.EvalGatePassedWithFallback(contextWindowFallback) || !system.AllowsModelOverrideWithFallback(*req.ModelName, contextWindowFallback) {
+		if system == nil || !system.Enabled || !system.AllowsModelOverrideWithFallback(*req.ModelName, contextWindowFallback) {
 			httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "model override is not released for this role", r.URL.Path)
 			return
 		}
@@ -573,99 +577,6 @@ func (h *Handler) GetLLMUserConfig(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, configs)
 }
 
-type liteLLMModelEntry struct {
-	ModelName     string            `yaml:"model_name"`
-	LiteLLMParams map[string]string `yaml:"litellm_params"`
-}
-
-type liteLLMConfigFile struct {
-	ModelList       []liteLLMModelEntry `yaml:"model_list"`
-	LiteLLMSettings map[string]any      `yaml:"litellm_settings"`
-}
-
-func (h *Handler) regenerateLiteLLMConfig(ctx context.Context) error {
-	if h.Config == nil {
-		return nil
-	}
-	configPath := h.Config.LiteLLMConfigPath
-	if configPath == "" {
-		return nil
-	}
-
-	configs, err := h.DB.GetLLMSystemConfig(ctx)
-	if err != nil {
-		return fmt.Errorf("get LLM config: %w", err)
-	}
-
-	entries := make([]liteLLMModelEntry, 0, len(configs))
-	for _, c := range configs {
-		if !c.EvalGatePassedWithFallback(h.llmContextWindowFallback()) || c.ModelName == nil || c.APIBase == nil {
-			continue
-		}
-		// LiteLLM provider prefix
-		var litellmModel string
-		switch c.BackendType {
-		case model.LLMBackendOllama:
-			litellmModel = "ollama/" + *c.ModelName
-		case model.LLMBackendLlamaServer, model.LLMBackendOpenAI:
-			litellmModel = "openai/" + *c.ModelName
-		default:
-			return fmt.Errorf("unsupported LiteLLM backend_type %q for role %s", c.BackendType, c.Role)
-		}
-		apiBase, err := model.NormalizeLLMAPIBase(c.BackendType, *c.APIBase)
-		if err != nil {
-			return fmt.Errorf("normalize LiteLLM api_base for role %s: %w", c.Role, err)
-		}
-
-		// For backends without a real API key (llama_server, ollama),
-		// LiteLLM still requires api_key to be set — use "none" as dummy.
-		apiKey := "none"
-		if c.HasAPIKey {
-			enc, err := h.DB.GetLLMAPIKeyEnc(ctx, c.Role)
-			if err != nil {
-				return fmt.Errorf("get LiteLLM api key for role %s: %w", c.Role, err)
-			}
-			if enc != "" {
-				dec, err := crypto.Decrypt(enc, h.Config.LLMEncryptionKey)
-				if err != nil {
-					return fmt.Errorf("decrypt LiteLLM api key for role %s: %w", c.Role, err)
-				}
-				apiKey = dec
-			}
-		}
-
-		entries = append(entries, liteLLMModelEntry{
-			ModelName: "skadia-" + c.Role,
-			LiteLLMParams: map[string]string{
-				"model":    litellmModel,
-				"api_base": apiBase,
-				"api_key":  apiKey,
-			},
-		})
-	}
-
-	raw, err := yaml.Marshal(liteLLMConfigFile{
-		ModelList: entries,
-		LiteLLMSettings: map[string]any{
-			"drop_params":     true,
-			"request_timeout": 120,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("render LiteLLM config: %w", err)
-	}
-	var decoded liteLLMConfigFile
-	if err := yaml.Unmarshal(raw, &decoded); err != nil {
-		return fmt.Errorf("validate LiteLLM config: %w", err)
-	}
-
-	return writeFileAtomic(configPath, raw, 0600)
-}
-
-func llmBackendHostBlocked(host string) bool {
-	return model.LLMBackendHostBlocked(host)
-}
-
 func llmAPIBaseHostWasRewrittenForContainer(raw, normalized string) bool {
 	before, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -675,40 +586,10 @@ func llmAPIBaseHostWasRewrittenForContainer(raw, normalized string) bool {
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(before.Hostname()) {
+	switch model.NormalizeLLMHostname(before.Hostname()) {
 	case "localhost", "127.0.0.1", "::1":
 		return strings.EqualFold(after.Hostname(), "host.containers.internal")
 	default:
 		return false
 	}
-}
-
-func writeFileAtomic(path string, raw []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	base := filepath.Base(path)
-	tmp, err := os.CreateTemp(dir, "."+base+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (h *Handler) liteLLMConfigWritesNeedApply() bool {
-	return h != nil && h.Config != nil && strings.TrimSpace(h.Config.LiteLLMConfigPath) != ""
 }

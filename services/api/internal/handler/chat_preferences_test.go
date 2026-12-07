@@ -252,6 +252,7 @@ func TestSendChatMessageUsesGoAgentAndPersistsAssistant(t *testing.T) {
 			backend_type = EXCLUDED.backend_type,
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report
@@ -303,6 +304,7 @@ func TestSendChatMessagePersistsUserQuestionAsAssistantContext(t *testing.T) {
 			backend_type = EXCLUDED.backend_type,
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
+			api_key_enc = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report

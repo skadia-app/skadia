@@ -152,7 +152,7 @@ func TestLLMResolverUsesFallbackContextWindowWhenRoleUnset(t *testing.T) {
 	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: modelName, BackendType: "llama_server", ContextWindow: 8000})
 }
 
-func TestLLMResolverRejectsStaleContextWindowIdentity(t *testing.T) {
+func TestLLMResolverAllowsEnabledRoleRegardlessOfStaleEvalIdentity(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	modelName := "system-model"
 	contextWindow := 16000
@@ -164,17 +164,18 @@ func TestLLMResolverRejectsStaleContextWindowIdentity(t *testing.T) {
 			ModelName:     &modelName,
 			ContextWindow: &contextWindow,
 			Enabled:       true,
-			EvalStatus:    model.LLMEvalStatusPassed,
-			EvalReport:    evalIdentityReportWithContext("tool_agent", "llama_server", "system.example", modelName, 8000),
+			EvalStatus:    model.LLMEvalStatusUntested,
 		}},
 	}, LLMResolverConfig{
 		EncryptionKey: testLLMKey,
 		ContextWindow: 8000,
 	})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want stale context window eval identity error")
+	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
+	if err != nil {
+		t.Fatalf("Resolve failed for enabled untested role: %v", err)
 	}
+	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: modelName, BackendType: "llama_server", ContextWindow: contextWindow})
 }
 
 func TestLLMResolverAcceptsLegacyDefaultContextWindowIdentityWhenRoleContextUnset(t *testing.T) {
@@ -202,27 +203,34 @@ func TestLLMResolverAcceptsLegacyDefaultContextWindowIdentityWhenRoleContextUnse
 	}
 }
 
-func TestLLMResolverRejectsLegacyIdentityWhenFallbackContextWindowChanged(t *testing.T) {
-	apiBase := "http://system.example/v1"
-	modelName := "system-model"
+func TestLLMResolverResolvesAnthropicBackend(t *testing.T) {
+	enc, err := crypto.Encrypt("sk-ant-secret", testLLMKey)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	apiBase := "https://api.anthropic.com/v1"
+	modelName := "claude-model"
 	resolver := NewLLMResolver(fakeLLMStore{
 		system: []model.LLMSystemConfig{{
 			Role:        "tool_agent",
-			BackendType: "llama_server",
+			BackendType: model.LLMBackendAnthropic,
 			APIBase:     &apiBase,
 			ModelName:   &modelName,
+			HasAPIKey:   true,
 			Enabled:     true,
-			EvalStatus:  model.LLMEvalStatusPassed,
-			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "system.example", modelName),
+			EvalStatus:  model.LLMEvalStatusUntested,
 		}},
+		keys: map[string]string{"tool_agent": enc},
 	}, LLMResolverConfig{
 		EncryptionKey: testLLMKey,
 		ContextWindow: 16000,
 	})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want stale context window eval identity error")
+	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
+	if err != nil {
+		t.Fatalf("Resolve Anthropic: %v", err)
 	}
+	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, APIKey: "sk-ant-secret", Model: modelName, BackendType: model.LLMBackendAnthropic, ContextWindow: 16000})
 }
 
 func TestLLMResolverFailsClosedWhenMarkedAPIKeyCannotBeLoaded(t *testing.T) {
@@ -270,22 +278,25 @@ func TestLLMResolverNormalizesOllamaRuntimeBaseToOpenAICompatibleV1(t *testing.T
 	}
 }
 
-func TestLLMResolverRejectsEvalFailedSystemRoleConfig(t *testing.T) {
+func TestLLMResolverAllowsEnabledRoleWithFailedEvalStatus(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
 	resolver := NewLLMResolver(fakeLLMStore{
 		system: []model.LLMSystemConfig{{
-			Role:       "tool_agent",
-			APIBase:    &apiBase,
-			ModelName:  &systemModel,
-			Enabled:    true,
-			EvalStatus: model.LLMEvalStatusFailed,
+			Role:        "tool_agent",
+			BackendType: "llama_server",
+			APIBase:     &apiBase,
+			ModelName:   &systemModel,
+			Enabled:     true,
+			EvalStatus:  model.LLMEvalStatusFailed,
 		}},
 	}, LLMResolverConfig{EncryptionKey: testLLMKey})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want eval gate error")
+	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
+	if err != nil {
+		t.Fatalf("Resolve failed for enabled role with failed eval: %v", err)
 	}
+	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: systemModel, BackendType: "llama_server"})
 }
 
 func TestLLMResolverAcceptsWaivedSystemRoleWithAdminReason(t *testing.T) {
@@ -312,7 +323,7 @@ func TestLLMResolverAcceptsWaivedSystemRoleWithAdminReason(t *testing.T) {
 	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: systemModel, BackendType: "llama_server"})
 }
 
-func TestLLMResolverRejectsWaivedSystemRoleWithoutAdminReason(t *testing.T) {
+func TestLLMResolverRejectsIncompleteBackendType(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
 	resolver := NewLLMResolver(fakeLLMStore{
@@ -321,13 +332,12 @@ func TestLLMResolverRejectsWaivedSystemRoleWithoutAdminReason(t *testing.T) {
 			APIBase:    &apiBase,
 			ModelName:  &systemModel,
 			Enabled:    true,
-			EvalStatus: model.LLMEvalStatusWaived,
-			EvalReport: map[string]any{},
+			EvalStatus: model.LLMEvalStatusUntested,
 		}},
 	}, LLMResolverConfig{EncryptionKey: testLLMKey})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want waiver reason error")
+	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); !errors.Is(err, ErrLLMRoleIncomplete) {
+		t.Fatalf("Resolve err = %v, want ErrLLMRoleIncomplete", err)
 	}
 }
 
@@ -415,9 +425,10 @@ func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *tes
 	}
 }
 
-func TestLLMResolverRejectsStaleEvalIdentity(t *testing.T) {
+func TestLLMResolverRejectsUnevaluatedUserOverrideEvenWhenSystemRoleEnabled(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
+	overrideModel := "other-model"
 	resolver := NewLLMResolver(fakeLLMStore{
 		system: []model.LLMSystemConfig{{
 			Role:        "tool_agent",
@@ -425,13 +436,17 @@ func TestLLMResolverRejectsStaleEvalIdentity(t *testing.T) {
 			APIBase:     &apiBase,
 			ModelName:   &systemModel,
 			Enabled:     true,
-			EvalStatus:  model.LLMEvalStatusPassed,
-			EvalReport:  evalIdentityReport("tool_agent", "llama_server", "old.example", systemModel),
+			EvalStatus:  model.LLMEvalStatusUntested,
+		}},
+		user: []model.LLMUserConfig{{
+			UserID:    "user-1",
+			Role:      "tool_agent",
+			ModelName: &overrideModel,
 		}},
 	}, LLMResolverConfig{EncryptionKey: testLLMKey})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want stale eval identity error")
+	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); !errors.Is(err, ErrLLMRoleNotApproved) {
+		t.Fatalf("Resolve err = %v, want ErrLLMRoleNotApproved for unevaluated override", err)
 	}
 }
 

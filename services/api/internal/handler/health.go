@@ -18,6 +18,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/pmc"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -65,7 +66,7 @@ type Handler struct {
 	ShadowFS           shadowfs.ShadowFS            // nil when not yet initialized
 	ShadowFSConfig     *shadowfs.ShadowFSConfig     // nil when shadow FS is not configured
 	WatcherManager     *shadowfs.WatcherManager     // nil when per-user hotfolder is not configured
-	Config             *HandlerConfig               // LLM/LiteLLM configuration
+	Config             *HandlerConfig               // Handler configuration
 	ImportService      *importer.Service            // shared post-processing pipeline
 	AIBrokerHTTPClient *http.Client                 // optional test override; production uses SSRF-protected client
 	GraphManager       *routing.GraphManager        // nil when routing graph is not configured
@@ -120,13 +121,9 @@ type HandlerConfig struct {
 	APIReplicaCount             int
 	SharedStorage               string
 	StorageMode                 string
-	LiteLLMConfigPath           string
-	LiteLLMInternalURL          string
 	LLMEncryptionKey            string
-	LLMBaseURL                  string
-	LLMAPIKey                   string
-	LLMModel                    string
 	LLMContextWindow            int
+	LLMEndpointPolicy           *model.LLMEndpointPolicy
 	MLServiceURL                string        // e.g. http://ml:8000
 	MLCallbackSecret            string        // ML_CALLBACK_SECRET env var
 	MLLLMBrokerToken            string        // ML_LLM_BROKER_TOKEN or ML_CALLBACK_SECRET fallback

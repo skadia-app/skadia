@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/model"
 )
 
 const (
@@ -61,12 +61,6 @@ func New(cfg Config) *Agent {
 	}
 	if a.defaultProfile == "" {
 		a.defaultProfile = "small"
-	}
-	if a.streamChat == nil {
-		a.streamChat = func(ctx context.Context, cfg LLMConfig, params llmwire.ChatRequest) ChatStream {
-			client := NewLLMClient(cfg)
-			return client.Stream(ctx, params)
-		}
 	}
 	return a
 }
@@ -120,13 +114,30 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		resultLimit = 1000
 	}
 
+	streamHop := a.streamChat
+	if streamHop == nil {
+		httpClient := llmwire.NewSSRFProtectedHTTPClientWithPolicy(10*time.Minute, cfg.EndpointPolicy)
+		defer httpClient.CloseIdleConnections()
+		client, clientErr := newLLMClientWithHTTP(cfg, httpClient)
+		if clientErr != nil {
+			streamHop = func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+				return &errorChatStream{err: clientErr}
+			}
+		} else {
+			streamHop = func(callCtx context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
+				return client.Stream(callCtx, params)
+			}
+		}
+	}
+
 	var usage TokenUsage
 	hasStreamedContent := false
 	hops := 0
 	for hops < defaultMaxHops {
 		allowTools := len(toolDefs) > 0 && hops < defaultMaxHops-1
+		passToolsForHistory := !allowTools && len(toolDefs) > 0 && cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages)
 		activeTools := []llmwire.ToolDefinition(nil)
-		if allowTools {
+		if allowTools || passToolsForHistory {
 			activeTools = toolDefs
 		}
 		fit, ok := fitChatRequest(messages, activeTools, profile, contextWindow, toolPlan.RequiredTools)
@@ -142,20 +153,32 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				return err
 			}
 		}
-		requireToolNow := requireTool && hops == 0 && len(activeTools) > 0
-		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, requireToolNow, fit.MaxTokens)
-		stream := a.streamChat(ctx, cfg, params)
+		toolChoice := ""
+		if passToolsForHistory && len(activeTools) > 0 {
+			toolChoice = "none"
+		} else if requireTool && hops == 0 && len(activeTools) > 0 {
+			toolChoice = "required"
+		}
+		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, toolChoice, fit.MaxTokens)
+		stream := streamHop(ctx, cfg, params)
 
-		toolCalls, assistantContent, finishReason, streamed, err := collectLLMStream(req.MessageID, stream, sink, &usage)
+		res, err := collectLLMStream(req.MessageID, stream, sink, &usage)
 		if err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
 		}
-		if len(toolCalls) > 0 {
+		toolCalls := res.toolCalls
+		finishReason := res.finishReason
+		if len(toolCalls) > 0 && !passToolsForHistory {
 			finishReason = "tool_calls"
 		}
-		if finishReason != "tool_calls" || len(toolCalls) == 0 {
-			hasStreamedContent = hasStreamedContent || streamed
+		if finishReason != "tool_calls" || len(toolCalls) == 0 || passToolsForHistory {
+			if !res.streamed && finishReason == "length" && res.hasReasoning {
+				msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
+				_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
+				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
+			}
+			hasStreamedContent = hasStreamedContent || res.streamed
 			break
 		}
 
@@ -168,11 +191,17 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			toolCalls = toolCalls[:maxCalls]
 		}
 
-		messages = append(messages, conversationMessage{Role: "assistant", Content: assistantContent, ToolCalls: toolCalls})
+		messages = append(messages, conversationMessage{
+			Role:             "assistant",
+			Content:          res.content,
+			ToolCalls:        toolCalls,
+			ReasoningContent: res.reasoningContent,
+			ReasoningDetails: res.reasoningDetails,
+		})
 		for _, call := range toolCalls {
-			resultText, stop, err := a.executeToolCall(ctx, req, call, sink, activeTools, toolPlan.Intent)
-			if err != nil {
-				resultText = "Error: " + err.Error()
+			resultText, stop, execErr := a.executeToolCall(ctx, req, call, sink, activeTools, toolPlan.Intent)
+			if execErr != nil {
+				resultText = "Error: " + execErr.Error()
 			}
 			if stop {
 				return nil
@@ -181,6 +210,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				Role:       "tool",
 				Content:    truncate(resultText, resultLimit),
 				ToolCallID: call.ID,
+				IsError:    execErr != nil,
 			})
 		}
 
@@ -208,19 +238,30 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			Role: "user",
 			Content: "Du hast Tool-Ergebnisse erhalten aber noch keine Antwort gegeben. " +
 				"Fasse die Ergebnisse jetzt knapp und sachlich zusammen. Wenn keine Daten gefunden wurden, sag das kurz.",
+			IsSummaryPrompt: true,
 		})
-		fit, ok := fitChatRequest(messages, nil, profile, contextWindow, nil)
+		var summaryTools []llmwire.ToolDefinition
+		summaryToolChoice := ""
+		if len(toolDefs) > 0 && cfg.BackendType == model.LLMBackendAnthropic && conversationHasToolHistory(messages) {
+			summaryTools = toolDefs
+			summaryToolChoice = "none"
+		}
+		fit, ok := fitChatRequest(messages, summaryTools, profile, contextWindow, nil)
 		if !ok {
 			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
 			return fmt.Errorf("chat request exceeds configured context window")
 		}
 		messages = fit.Messages
-		params := a.chatParams(cfg, profile, messages, nil, false, false, fit.MaxTokens)
-		stream := a.streamChat(ctx, cfg, params)
-		if _, _, _, _, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
+		params := a.chatParams(cfg, profile, messages, fit.Tools, len(fit.Tools) > 0, summaryToolChoice, fit.MaxTokens)
+		stream := streamHop(ctx, cfg, params)
+		if res, err := collectLLMStream(req.MessageID, stream, sink, &usage); err != nil {
 			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: chatUnavailableMessage(err)})
 			return err
+		} else if !res.streamed && res.finishReason == "length" && res.hasReasoning {
+			msg := "Antwort wurde während der Denkphase durch das Token-Limit abgeschnitten."
+			_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: msg})
+			return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
 		}
 	}
 
@@ -231,7 +272,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	return sink.Send(done)
 }
 
-func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conversationMessage, tools []llmwire.ToolDefinition, allowTools bool, requireTool bool, maxTokens int) llmwire.ChatRequest {
+func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conversationMessage, tools []llmwire.ToolDefinition, allowTools bool, toolChoice string, maxTokens int) llmwire.ChatRequest {
 	if maxTokens <= 0 {
 		maxTokens = profile.MaxResponseTokens
 	}
@@ -240,19 +281,38 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 		Messages:                 toLLMMessages(messages),
 		Temperature:              floatPtr(profile.Temperature),
 		TopP:                     floatPtr(profile.TopP),
-		PresencePenalty:          floatPtr(profile.PresencePenalty),
 		MaxTokens:                intPtr(maxTokens),
 		IncludeUsage:             cfg.SupportsStreamingUsage(),
-		DisableParallelToolCalls: allowTools && cfg.SupportsParallelToolControl(),
+		DisableParallelToolCalls: allowTools && toolChoice != "none" && cfg.SupportsParallelToolControl(),
 	}
-	if allowTools {
+	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
+		params.PresencePenalty = floatPtr(profile.PresencePenalty)
+	}
+	if allowTools && len(tools) > 0 {
 		params.Tools = tools
-		if requireTool {
-			params.ToolChoice = "required"
+		if toolChoice != "" {
+			params.ToolChoice = toolChoice
 		}
 	}
 	return params
 }
+
+func conversationHasToolHistory(messages []conversationMessage) bool {
+	for _, msg := range messages {
+		if msg.Role == "tool" || len(msg.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+type errorChatStream struct {
+	err error
+}
+
+func (s *errorChatStream) Next() bool                       { return false }
+func (s *errorChatStream) Current() llmwire.ChatStreamEvent { return llmwire.ChatStreamEvent{} }
+func (s *errorChatStream) Err() error                       { return s.err }
 
 func effectiveContextWindow(profile *ModelProfile, cfg LLMConfig) int {
 	window := defaultContextWindow
@@ -294,6 +354,7 @@ func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefiniti
 	if contextWindow <= 0 {
 		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 	}
+	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
 	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
 	tools = trimToolsToContext(messages, tools, maxTokens, contextWindow, requiredTools)
 	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
@@ -319,11 +380,13 @@ func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.
 	if contextWindow <= 0 || estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
 		return messages
 	}
+	const minKeepRunes = 200
+	const suffix = "...[gekürzt]"
 	out := append([]conversationMessage(nil), messages...)
 	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
 		longest := -1
 		for idx, msg := range out {
-			if msg.Role == "tool" && len(msg.Content) > 200 && (longest == -1 || len(msg.Content) > len(out[longest].Content)) {
+			if msg.Role == "tool" && len(msg.Content) > minKeepRunes+len(suffix) && (longest == -1 || len(msg.Content) > len(out[longest].Content)) {
 				longest = idx
 			}
 		}
@@ -331,17 +394,35 @@ func shrinkToolResultsToContext(messages []conversationMessage, tools []llmwire.
 			return out
 		}
 		excessTokens := estimatedRequestTokens(out, tools, maxTokens) - contextWindow
-		cutBytes := excessTokens*3 + 200
+		cutBytes := excessTokens*3 + minKeepRunes
 		nextLen := len(out[longest].Content) - cutBytes
-		if nextLen < 200 {
-			nextLen = 200
+		if nextLen < minKeepRunes {
+			nextLen = minKeepRunes
 		}
 		if nextLen >= len(out[longest].Content) {
 			nextLen = len(out[longest].Content) / 2
 		}
-		out[longest].Content = truncate(out[longest].Content, nextLen) + "...[gekürzt]"
+		nextContent := truncate(out[longest].Content, nextLen) + suffix
+		if len(nextContent) >= len(out[longest].Content) {
+			return out
+		}
+		out[longest].Content = nextContent
 	}
 	return out
+}
+
+func currentUserAnchorIndex(messages []conversationMessage) int {
+	for i := len(messages) - 1; i >= 1; i-- {
+		if messages[i].Role == "user" && !messages[i].IsSummaryPrompt {
+			return i
+		}
+	}
+	for i := len(messages) - 1; i >= 1; i-- {
+		if messages[i].Role == "user" {
+			return i
+		}
+	}
+	return -1
 }
 
 func trimConversationToContext(messages []conversationMessage, tools []llmwire.ToolDefinition, maxTokens int, contextWindow int) []conversationMessage {
@@ -349,8 +430,39 @@ func trimConversationToContext(messages []conversationMessage, tools []llmwire.T
 		return messages
 	}
 	out := append([]conversationMessage(nil), messages...)
-	for len(out) > 2 && estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
-		out = append(out[:1], out[2:]...)
+	for estimatedRequestTokens(out, tools, maxTokens) > contextWindow {
+		anchorIdx := currentUserAnchorIndex(out)
+		if anchorIdx <= 1 {
+			break
+		}
+		// Remove oldest history message before the current user question atomically
+		// with any paired tool results so we never leave orphaned role="tool"
+		// messages or discard the active user turn.
+		dropEnd := 2
+		if out[1].Role == "assistant" && len(out[1].ToolCalls) > 0 {
+			for dropEnd < anchorIdx && out[dropEnd].Role == "tool" {
+				dropEnd++
+			}
+		} else if out[1].Role == "tool" {
+			for dropEnd < anchorIdx && out[dropEnd].Role == "tool" {
+				dropEnd++
+			}
+		}
+		out = append(out[:1], out[dropEnd:]...)
+		// Keep conversation starting with a user message right after system prompt.
+		for {
+			anchorIdx = currentUserAnchorIndex(out)
+			if anchorIdx <= 1 || out[1].Role == "user" {
+				break
+			}
+			nextEnd := 2
+			if out[1].Role == "assistant" && len(out[1].ToolCalls) > 0 {
+				for nextEnd < anchorIdx && out[nextEnd].Role == "tool" {
+					nextEnd++
+				}
+			}
+			out = append(out[:1], out[nextEnd:]...)
+		}
 	}
 	return out
 }
@@ -728,17 +840,22 @@ func (a *Agent) skillsForDomains(domains []string) []*Skill {
 }
 
 type conversationMessage struct {
-	Role       string
-	Content    string
-	ToolCallID string
-	ToolCalls  []pendingToolCall
+	Role             string
+	Content          string
+	ToolCallID       string
+	ToolCalls        []pendingToolCall
+	IsError          bool
+	IsSummaryPrompt  bool
+	ReasoningContent string
+	ReasoningDetails json.RawMessage
 }
 
 type pendingToolCall struct {
-	Index int64
-	ID    string
-	Name  string
-	Args  string
+	Index        int64
+	ID           string
+	Name         string
+	Args         string
+	ExtraContent json.RawMessage
 }
 
 func buildConversation(systemPrompt string, history []ChatHistoryMessage, message string, limit int) []conversationMessage {
@@ -748,6 +865,10 @@ func buildConversation(systemPrompt string, history []ChatHistoryMessage, messag
 	msgs := []conversationMessage{{Role: "system", Content: systemPrompt}}
 	if len(history) > limit {
 		history = history[len(history)-limit:]
+	}
+	// Ensure conversation history after the system prompt begins with a user turn.
+	for len(history) > 0 && history[0].Role != "user" {
+		history = history[1:]
 	}
 	for _, item := range history {
 		if item.Content == "" || (item.Role != "user" && item.Role != "assistant") {
@@ -767,12 +888,23 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 			out = append(out, llmwire.ChatMessage{Role: "system", Content: msg.Content})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
-				out = append(out, llmwire.ChatMessage{Role: "assistant", Content: msg.Content, ToolCalls: toLLMToolCalls(msg.ToolCalls)})
+				out = append(out, llmwire.ChatMessage{
+					Role:             "assistant",
+					Content:          msg.Content,
+					ToolCalls:        toLLMToolCalls(msg.ToolCalls),
+					ReasoningContent: msg.ReasoningContent,
+					ReasoningDetails: msg.ReasoningDetails,
+				})
 			} else {
 				out = append(out, llmwire.ChatMessage{Role: "assistant", Content: msg.Content})
 			}
 		case "tool":
-			out = append(out, llmwire.ChatMessage{Role: "tool", Content: msg.Content, ToolCallID: msg.ToolCallID})
+			out = append(out, llmwire.ChatMessage{
+				Role:       "tool",
+				Content:    msg.Content,
+				ToolCallID: msg.ToolCallID,
+				IsError:    msg.IsError,
+			})
 		default:
 			out = append(out, llmwire.ChatMessage{Role: "user", Content: msg.Content})
 		}
@@ -783,18 +915,34 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 func toLLMToolCalls(calls []pendingToolCall) []llmwire.ChatToolCall {
 	out := make([]llmwire.ChatToolCall, 0, len(calls))
 	for _, call := range calls {
-		out = append(out, llmwire.ChatToolCall{ID: call.ID, Name: call.Name, Args: call.Args})
+		out = append(out, llmwire.ChatToolCall{
+			ID:           call.ID,
+			Name:         call.Name,
+			Args:         call.Args,
+			ExtraContent: call.ExtraContent,
+		})
 	}
 	return out
 }
 
 var rawToolMarkupMarkers = []string{"<tool_call>", "<function="}
 
-func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) ([]pendingToolCall, string, string, bool, error) {
-	slots := make([]*pendingToolCall, 0)
-	byIndex := map[int64]*pendingToolCall{}
-	byID := map[string]*pendingToolCall{}
+type collectedStreamResult struct {
+	toolCalls        []pendingToolCall
+	content          string
+	reasoningContent string
+	hasReasoning     bool
+	reasoningDetails json.RawMessage
+	finishReason     string
+	streamed         bool
+}
+
+func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *TokenUsage) (collectedStreamResult, error) {
+	acc := llmwire.NewToolCallAccumulator(0)
 	visibleContent := strings.Builder{}
+	reasoningContent := strings.Builder{}
+	var reasoningDetails json.RawMessage
+	emittedReasoning := false
 	pendingText := ""
 	suppressMarkup := false
 	streamed := false
@@ -809,10 +957,22 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 		return sink.Send(SSEEvent{Type: EventChunk, ID: messageID, Delta: chunk})
 	}
 
+	buildResult := func(calls []pendingToolCall) collectedStreamResult {
+		return collectedStreamResult{
+			toolCalls:        calls,
+			content:          visibleContent.String(),
+			reasoningContent: reasoningContent.String(),
+			hasReasoning:     emittedReasoning,
+			reasoningDetails: reasoningDetails,
+			finishReason:     finishReason,
+			streamed:         streamed,
+		}
+	}
+
 	for stream.Next() {
 		event := stream.Current()
 		if event.Error != nil {
-			return nil, visibleContent.String(), finishReason, streamed, fmt.Errorf("%s", event.Error.Message)
+			return buildResult(nil), fmt.Errorf("%s", event.Error.Message)
 		}
 		if event.Usage != nil && event.Usage.TotalTokens > 0 && usage != nil {
 			usage.PromptTokens += event.Usage.PromptTokens
@@ -822,24 +982,33 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 		if event.FinishReason != "" {
 			finishReason = event.FinishReason
 		}
-		for _, tc := range event.ToolCalls {
-			entry := resolveToolCallSlot(tc, &slots, byIndex, byID)
-			if tc.Name != "" {
-				if entry.Name == "" {
-					entry.Name = tc.Name
-				} else if entry.Name != tc.Name {
-					// Some providers repeat the complete tool name on every delta;
-					// ignore exact duplicates while still concatenating streamed chunks.
-					entry.Name += tc.Name
+		if event.ReasoningDelta != "" {
+			// Only echo back reasoning_content when the provider emitted that
+			// specific field (e.g. DeepSeek); avoid fabricating reasoning_content
+			// from providers that stream under "reasoning" (Groq/OpenRouter/Ollama).
+			if event.ReasoningField == "" || event.ReasoningField == "reasoning_content" {
+				reasoningContent.WriteString(event.ReasoningDelta)
+			}
+			if !emittedReasoning {
+				emittedReasoning = true
+				if err := sink.Send(SSEEvent{Type: EventThinking, ID: messageID, Step: ThinkingReasoning}); err != nil {
+					return buildResult(nil), err
 				}
 			}
-			entry.Args += tc.Args
+		}
+		if len(event.ReasoningDetails) > 0 && string(event.ReasoningDetails) != "null" {
+			reasoningDetails = mergeReasoningDetails(reasoningDetails, event.ReasoningDetails)
+		}
+		for _, tc := range event.ToolCalls {
+			if err := acc.Add(tc); err != nil {
+				return buildResult(nil), err
+			}
 		}
 		if event.Delta != "" && !suppressMarkup {
 			pendingText += event.Delta
 			if idx := firstMarkerIndex(pendingText, rawToolMarkupMarkers); idx >= 0 {
 				if err := emitVisible(pendingText[:idx]); err != nil {
-					return nil, visibleContent.String(), finishReason, streamed, err
+					return buildResult(nil), err
 				}
 				pendingText = ""
 				suppressMarkup = true
@@ -849,48 +1018,54 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 			flushLen := len(pendingText) - holdback
 			if flushLen > 0 {
 				if err := emitVisible(pendingText[:flushLen]); err != nil {
-					return nil, visibleContent.String(), finishReason, streamed, err
+					return buildResult(nil), err
 				}
 				pendingText = pendingText[flushLen:]
 			}
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return nil, visibleContent.String(), finishReason, streamed, err
+		return buildResult(nil), err
 	}
 	if pendingText != "" && !suppressMarkup {
 		if err := emitVisible(pendingText); err != nil {
-			return nil, visibleContent.String(), finishReason, streamed, err
+			return buildResult(nil), err
 		}
 	}
-	calls := finalizedToolCalls(slots)
-	return calls, visibleContent.String(), finishReason, streamed, nil
+	rawCalls := acc.Finalize()
+	calls := make([]pendingToolCall, 0, len(rawCalls))
+	for _, slot := range rawCalls {
+		callID := slot.ID
+		if callID == "" {
+			callID = uuid.NewString()
+		}
+		calls = append(calls, pendingToolCall{
+			Index:        slot.Index,
+			ID:           callID,
+			Name:         slot.Name,
+			Args:         slot.Args,
+			ExtraContent: slot.ExtraContent,
+		})
+	}
+	return buildResult(calls), nil
 }
 
-func resolveToolCallSlot(tc llmwire.ToolCallDelta, slots *[]*pendingToolCall, byIndex map[int64]*pendingToolCall, byID map[string]*pendingToolCall) *pendingToolCall {
-	if tc.ID != "" {
-		if existing := byID[tc.ID]; existing != nil {
-			byIndex[tc.Index] = existing
-			return existing
-		}
-		if existing := byIndex[tc.Index]; existing != nil && existing.ID == "" {
-			existing.ID = tc.ID
-			byID[tc.ID] = existing
-			return existing
-		}
-		entry := &pendingToolCall{Index: tc.Index, ID: tc.ID}
-		*slots = append(*slots, entry)
-		byIndex[tc.Index] = entry
-		byID[tc.ID] = entry
-		return entry
+// mergeReasoningDetails merges streamed reasoning_details payloads. When both
+// existing and incoming values are JSON arrays (e.g. OpenRouter streaming
+// reasoning blocks across chunks), their elements are concatenated in order.
+func mergeReasoningDetails(existing, incoming json.RawMessage) json.RawMessage {
+	if len(existing) == 0 {
+		return append(json.RawMessage(nil), incoming...)
 	}
-	if existing := byIndex[tc.Index]; existing != nil {
-		return existing
+	var prevArr []json.RawMessage
+	var nextArr []json.RawMessage
+	if json.Unmarshal(existing, &prevArr) == nil && json.Unmarshal(incoming, &nextArr) == nil {
+		combined := append(prevArr, nextArr...)
+		if raw, err := json.Marshal(combined); err == nil {
+			return raw
+		}
 	}
-	entry := &pendingToolCall{Index: tc.Index}
-	*slots = append(*slots, entry)
-	byIndex[tc.Index] = entry
-	return entry
+	return append(json.RawMessage(nil), incoming...)
 }
 
 func firstMarkerIndex(text string, markers []string) int {
@@ -915,24 +1090,6 @@ func trailingMarkerPrefixLen(text string, markers []string) int {
 		}
 	}
 	return best
-}
-
-func finalizedToolCalls(slots []*pendingToolCall) []pendingToolCall {
-	if len(slots) == 0 {
-		return nil
-	}
-	ordered := make([]*pendingToolCall, len(slots))
-	copy(ordered, slots)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Index < ordered[j].Index })
-	out := make([]pendingToolCall, 0, len(ordered))
-	for _, slot := range ordered {
-		call := *slot
-		if call.ID == "" {
-			call.ID = uuid.NewString()
-		}
-		out = append(out, call)
-	}
-	return out
 }
 
 func floatPtr(value float64) *float64 {

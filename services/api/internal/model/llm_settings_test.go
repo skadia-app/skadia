@@ -1,6 +1,12 @@
 package model
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+)
 
 func TestAllowsModelOverrideRequiresMatchingAPIBaseHost(t *testing.T) {
 	apiBase := "https://llm-a.example.test/v1"
@@ -291,18 +297,293 @@ func TestNormalizeLLMAPIBaseRejectsLocalhostOnUnexpectedPort(t *testing.T) {
 }
 
 func TestNormalizeLLMAPIBaseRejectsUnsupportedDirectBackend(t *testing.T) {
-	if _, err := NormalizeLLMAPIBase("anthropic", "https://api.anthropic.com/v1"); err == nil {
-		t.Fatal("NormalizeLLMAPIBase accepted anthropic without a direct OpenAI-compatible adapter")
+	if _, err := NormalizeLLMAPIBase("bedrock", "https://bedrock.example.test/v1"); err == nil {
+		t.Fatal("NormalizeLLMAPIBase accepted unknown direct backend")
 	}
 }
 
-func TestNormalizeLLMAPIBaseRejectsRecursiveLiteLLMGateway(t *testing.T) {
-	for _, raw := range []string{
+func TestNormalizeLLMAPIBaseAcceptsAnthropicAndModernProviderPaths(t *testing.T) {
+	cases := []struct {
+		backend string
+		raw     string
+		want    string
+	}{
+		{LLMBackendAnthropic, "https://api.anthropic.com", "https://api.anthropic.com/v1"},
+		{LLMBackendAnthropic, "https://API.ANTHROPIC.COM:443/v1/", "https://api.anthropic.com/v1"},
+		{LLMBackendOpenAI, "https://generativelanguage.googleapis.com/v1beta/openai/", "https://generativelanguage.googleapis.com/v1beta/openai"},
+		{LLMBackendOpenAI, "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1"},
+		{LLMBackendOpenAI, "https://api.groq.com/openai/v1/", "https://api.groq.com/openai/v1"},
+		{LLMBackendOpenAI, "https://api.deepseek.com", "https://api.deepseek.com/v1"},
+		{LLMBackendOpenAI, "https://llm.example.test/proxy/team/v1/", "https://llm.example.test/proxy/team/v1"},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeLLMAPIBase(tc.backend, tc.raw)
+		if err != nil {
+			t.Fatalf("NormalizeLLMAPIBase(%q, %q) error: %v", tc.backend, tc.raw, err)
+		}
+		if got != tc.want {
+			t.Fatalf("NormalizeLLMAPIBase(%q, %q) = %q, want %q", tc.backend, tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestNormalizeLLMAPIBaseRejectsUnsafePathsAndUserinfo(t *testing.T) {
+	bad := []string{
+		"https://user:pass@llm.example.test/v1",
+		"https://api.openai.com/v1/../secret",
+		"https://api.openai.com/v1/%2e%2e/secret",
+		"https://api.openai.com/v1//chat",
+		"https://api.openai.com/v1?key=abc",
+		"https://api.openai.com/v1#frag",
+		"https://api.openai.com/v1\\evil",
+	}
+	for _, raw := range bad {
+		if _, err := NormalizeLLMAPIBase(LLMBackendOpenAI, raw); err == nil {
+			t.Fatalf("NormalizeLLMAPIBase accepted unsafe URL %q", raw)
+		}
+	}
+}
+
+func TestNormalizeLLMAPIBaseBlocksIPv4MappedIPv6HexAndSpecialRanges(t *testing.T) {
+	blocked := []string{
+		"http://[::ffff:a9fe:a9fe]/v1",
+		"http://[::ffff:7f00:1]/v1",
+		"http://[::ffff:a00:1]/v1",
+		"http://[::ffff:169.254.169.254]/v1",
+		"http://[64:ff9b::a9fe:a9fe]/v1",
+		"http://[2002:a9fe:a9fe::1]/v1",
+		"http://169.254.169.254/v1",
+		"http://100.64.0.1/v1",
+		"http://198.18.0.1/v1",
+		"http://192.0.0.1/v1",
+		"http://240.0.0.1/v1",
 		"http://litellm:4000/v1",
 		"http://host.containers.internal:4000/v1",
-	} {
+		"http://postgres:5432/v1",
+		"http://skadia-postgres-1:5432/v1",
+		"http://nats-box:4222/v1",
+		"http://proxy:80/v1",
+		"http://tiles:3000/v1",
+	}
+	for _, raw := range blocked {
 		if _, err := NormalizeLLMAPIBase(LLMBackendOpenAI, raw); err == nil {
-			t.Fatalf("NormalizeLLMAPIBase accepted recursive gateway base %q", raw)
+			t.Fatalf("NormalizeLLMAPIBase accepted blocked SSRF target %q", raw)
 		}
+	}
+}
+
+func TestLLMEndpointPolicyAllowlistAndValidation(t *testing.T) {
+	policy, err := ParseLLMEndpointAllowlist("host.containers.internal:8181,192.168.1.50:11434,10.0.10.0/24:8000,gpu-box.lan=10.0.20.0/24:8080,[fd00:10::/64]:9000")
+	if err != nil {
+		t.Fatalf("ParseLLMEndpointAllowlist: %v", err)
+	}
+
+	allowed := []struct {
+		backend string
+		raw     string
+	}{
+		{LLMBackendLlamaServer, "http://localhost:8181/v1"},
+		{LLMBackendOpenAI, "http://host.containers.internal:8181/v1"},
+		{LLMBackendOllama, "http://192.168.1.50:11434/v1"},
+		{LLMBackendOpenAI, "http://10.0.10.42:8000/v1"},
+		{LLMBackendAnthropic, "http://[fd00:10::5]:9000/v1"},
+	}
+	for _, tc := range allowed {
+		if _, err := NormalizeLLMAPIBaseWithPolicy(tc.backend, tc.raw, policy); err != nil {
+			t.Fatalf("expected %q to be allowed by policy, got %v", tc.raw, err)
+		}
+	}
+
+	// Wrong port on allowlisted IP must still be blocked.
+	if _, err := NormalizeLLMAPIBaseWithPolicy(LLMBackendOpenAI, "http://192.168.1.50:8080/v1", policy); err == nil {
+		t.Fatal("expected non-allowlisted port on 192.168.1.50 to be blocked")
+	}
+
+	// Invalid allowlist entries must fail fast.
+	invalidEntries := []string{
+		"192.168.1.50",           // missing port
+		"0.0.0.0/0:8000",         // /0 wildcard
+		"169.254.0.0/16:80",      // link-local/metadata
+		"169.254.169.254:80",     // metadata
+		"127.0.0.0/8:8000",       // loopback
+		"localhost:8000",         // loopback hostname
+		"postgres:5432",          // internal Skadia service
+		"skadia-postgres-1:5432", // compose container name
+		"nats-box:4222",          // internal service
+		"*.lan:8000",             // wildcard hostname
+		"[fe80::/10]:8000",       // IPv6 link-local
+		"[fd00::1%eth0]:8000",    // zone ID
+		"192.168.1.50:99999",     // port out of range
+	}
+	for _, entry := range invalidEntries {
+		if _, err := ParseLLMEndpointAllowlist(entry); err == nil {
+			t.Fatalf("ParseLLMEndpointAllowlist(%q) succeeded, want error", entry)
+		}
+	}
+}
+
+func TestEvalIdentityIncludesAPIBasePath(t *testing.T) {
+	baseA := "https://proxy.example.test/ollama/v1"
+	baseB := "https://proxy.example.test/vllm/v1"
+	modelName := "shared-model"
+	cfg := LLMSystemConfig{
+		Role:        LLMRoleToolAgent,
+		BackendType: LLMBackendOpenAI,
+		APIBase:     &baseB,
+		ModelName:   &modelName,
+		Enabled:     true,
+		EvalStatus:  LLMEvalStatusPassed,
+		EvalReport: map[string]any{
+			"identity": map[string]any{
+				"role":          LLMRoleToolAgent,
+				"backend_type":  LLMBackendOpenAI,
+				"api_base_host": "proxy.example.test",
+				"api_base_path": "/ollama/v1",
+				"model_name":    modelName,
+				"suite_id":      LLMEvalSuiteID,
+				"suite_hash":    LLMEvalSuiteHash,
+			},
+			"model_evals": []any{
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role":          LLMRoleToolAgent,
+						"backend_type":  LLMBackendOpenAI,
+						"api_base_host": "proxy.example.test",
+						"api_base_path": "/ollama/v1",
+						"model_name":    "override-model",
+						"suite_id":      LLMEvalSuiteID,
+						"suite_hash":    LLMEvalSuiteHash,
+					},
+				},
+			},
+		},
+	}
+
+	if cfg.EvalGatePassed() {
+		t.Fatal("EvalGatePassed accepted report from different api_base_path on same host")
+	}
+	if cfg.AllowsModelOverride("override-model") {
+		t.Fatal("AllowsModelOverride accepted model_evals entry from different api_base_path on same host")
+	}
+	cfg.APIBase = &baseA
+	if !cfg.EvalGatePassed() {
+		t.Fatal("EvalGatePassed rejected matching api_base_path")
+	}
+	if !cfg.AllowsModelOverride("override-model") {
+		t.Fatal("AllowsModelOverride rejected matching api_base_path")
+	}
+}
+
+func TestAllowsModelOverrideAllowsActiveUntestedSystemModelWhenEnabled(t *testing.T) {
+	base := "https://api.anthropic.com/v1"
+	modelName := "claude-model"
+	cfg := LLMSystemConfig{
+		Role:        LLMRoleToolAgent,
+		BackendType: LLMBackendAnthropic,
+		APIBase:     &base,
+		ModelName:   &modelName,
+		Enabled:     true,
+		EvalStatus:  LLMEvalStatusUntested,
+		EvalReport:  map[string]any{},
+	}
+	if !cfg.AllowsModelOverride(modelName) {
+		t.Fatal("AllowsModelOverride rejected active enabled system model when untested")
+	}
+	if cfg.AllowsModelOverride("other-model") {
+		t.Fatal("AllowsModelOverride accepted unevaluated alternate model")
+	}
+}
+
+func TestLLMEndpointPolicyEvaluateDial_HostPinnedCIDR_OwnIP_PodmanLinkLocal(t *testing.T) {
+	policy, err := ParseLLMEndpointAllowlist("gpu.lan=192.168.1.0/24:8000,gpu6.lan=[fd00:1::/64]:8000,100.64.0.0/10:8000")
+	if err != nil {
+		t.Fatalf("ParseLLMEndpointAllowlist: %v", err)
+	}
+	policy.ownIPs = map[netip.Addr]struct{}{
+		netip.MustParseAddr("192.168.1.99"): {},
+		netip.MustParseAddr("10.89.0.15"):   {},
+	}
+
+	ctx := context.Background()
+
+	// Pinned IPv4 CIDR allows inside, rejects outside & own container IP.
+	if ip, err := policy.EvaluateDial(ctx, "gpu.lan", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"192.168.1.50"}, nil
+	}); err != nil || ip != "192.168.1.50" {
+		t.Fatalf("gpu.lan inside CIDR = (%q, %v), want 192.168.1.50", ip, err)
+	}
+	if _, err := policy.EvaluateDial(ctx, "gpu.lan", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"192.168.2.50"}, nil
+	}); !errors.Is(err, ErrLLMEndpointBlocked) {
+		t.Fatalf("gpu.lan outside CIDR err = %v, want ErrLLMEndpointBlocked", err)
+	}
+	if _, err := policy.EvaluateDial(ctx, "gpu.lan", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"192.168.1.99"}, nil
+	}); !errors.Is(err, ErrLLMEndpointBlocked) {
+		t.Fatalf("gpu.lan resolving to own container IP err = %v, want ErrLLMEndpointBlocked", err)
+	}
+
+	// Pinned IPv6 CIDR (host=[ipv6/n]:port) parses & enforces CIDR.
+	if ip, err := policy.EvaluateDial(ctx, "gpu6.lan", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"fd00:1::42"}, nil
+	}); err != nil || ip != "fd00:1::42" {
+		t.Fatalf("gpu6.lan inside IPv6 CIDR = (%q, %v), want fd00:1::42", ip, err)
+	}
+
+	// Rootless Podman host.containers.internal resolves to 169.254.1.2 (allowed),
+	// while metadata 169.254.169.254, loopback 127.0.0.1, and own IP are blocked.
+	if ip, err := policy.EvaluateDial(ctx, "host.containers.internal", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"169.254.1.2"}, nil
+	}); err != nil || ip != "169.254.1.2" {
+		t.Fatalf("host.containers.internal 169.254.1.2 = (%q, %v), want allowed", ip, err)
+	}
+	for _, bad := range []string{"169.254.169.254", "127.0.0.1", "10.89.0.15", "100.100.100.200", "::ffff:0:169.254.169.254"} {
+		if _, err := policy.EvaluateDial(ctx, "host.containers.internal", "8000", func(context.Context, string) ([]string, error) {
+			return []string{bad}, nil
+		}); !errors.Is(err, ErrLLMEndpointBlocked) {
+			t.Fatalf("host.containers.internal -> %s err = %v, want ErrLLMEndpointBlocked", bad, err)
+		}
+	}
+
+	// Cloud metadata 100.100.100.200 is hard-blocked even when 100.64.0.0/10 is allowlisted.
+	if policy.AllowsIPPort(netip.MustParseAddr("100.100.100.200"), 8000) {
+		t.Fatal("AllowsIPPort permitted hard-blocked metadata IP 100.100.100.200")
+	}
+	// Embedded loopback inside NAT64 must be rejected under allowlist host too.
+	if _, err := policy.EvaluateDial(ctx, "gpu.lan", "8000", func(context.Context, string) ([]string, error) {
+		return []string{"64:ff9b::127.0.0.1"}, nil
+	}); !errors.Is(err, ErrLLMEndpointBlocked) {
+		t.Fatalf("NAT64 loopback err = %v, want ErrLLMEndpointBlocked", err)
+	}
+}
+
+func TestNormalizeAndValidateLLMAPIBase_DefaultPortRoundTripForceQueryAndDNSFailure(t *testing.T) {
+	policy, err := ParseLLMEndpointAllowlist("host.containers.internal:80")
+	if err != nil {
+		t.Fatalf("ParseLLMEndpointAllowlist: %v", err)
+	}
+	normalized, err := NormalizeLLMAPIBaseWithPolicy(LLMBackendOpenAI, "http://host.containers.internal:80/v1", policy)
+	if err != nil {
+		t.Fatalf("initial normalize failed: %v", err)
+	}
+	// Re-normalizing the persisted canonical URL (without :80) must still succeed.
+	if _, err := NormalizeLLMAPIBaseWithPolicy(LLMBackendOpenAI, normalized, policy); err != nil {
+		t.Fatalf("re-normalize of canonical URL %q failed: %v", normalized, err)
+	}
+	// Without allowlist, default port 80 on ollama/host.containers.internal stays blocked.
+	if _, err := NormalizeLLMAPIBaseWithPolicy(LLMBackendOpenAI, "http://host.containers.internal/v1", nil); err == nil {
+		t.Fatal("expected host.containers.internal without allowlist to be blocked")
+	}
+	// Empty trailing query '?' (ForceQuery) must be rejected.
+	if _, err := NormalizeLLMAPIBaseWithPolicy(LLMBackendOpenAI, "https://api.openai.com/v1?", nil); err == nil {
+		t.Fatal("expected trailing ? (ForceQuery) to be rejected")
+	}
+	// Save-time DNS failure must return an error.
+	failingPolicy := (&LLMEndpointPolicy{}).WithLookupHost(func(context.Context, string) ([]string, error) {
+		return nil, errors.New("no such host")
+	})
+	if _, err := ValidateLLMAPIBaseWithPolicy(context.Background(), LLMBackendOpenAI, "https://nonexistent.example.invalid/v1", failingPolicy); err == nil || !strings.Contains(err.Error(), "cannot resolve api_base host") {
+		t.Fatalf("ValidateLLMAPIBaseWithPolicy DNS error = %v, want cannot resolve api_base host", err)
 	}
 }

@@ -298,6 +298,7 @@ func mountAPIRoutes(
 				r.Patch("/llm-config/{role}/eval-waiver", h.PatchLLMConfigEvalWaiver)
 				r.Post("/llm-config/{role}/eval", h.PostLLMConfigEval)
 				r.Get("/llm-config/models", h.GetLLMModels)
+				r.Post("/llm-config/models", h.PostLLMModels)
 				r.Post("/llm-config/test", h.TestLLMConnection)
 
 				// ML System Settings (nightly job toggles etc.)
