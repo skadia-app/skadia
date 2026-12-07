@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -42,6 +43,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/handler"
 	analyticshandler "github.com/skadia-app/skadia/services/api/internal/handler/analytics"
 	"github.com/skadia-app/skadia/services/api/internal/importer"
+	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/migrate"
 	mlpkg "github.com/skadia-app/skadia/services/api/internal/ml"
@@ -236,6 +238,77 @@ func main() {
 
 		if err := shadowfs.RunRepairRegistry(ctx, db.Pool, localBE, s3BE, store.BucketFor); err != nil {
 			fmt.Fprintf(os.Stderr, "repair-registry: FAILED: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// ── repair-activity-formats subcommand ─────────────────────────────────────
+	// Usage: api repair-activity-formats [-dry-run] [-user=<uuid>]
+	// Sets original_file_format of activities with a stored original to the
+	// format recognised in the file content where the two differ. Idempotent.
+	// It never migrates: the schema must already be current. Reprocess the
+	// relabeled activities afterwards so their data is re-parsed. Exits 1 when
+	// any stored original could not be read.
+	if len(os.Args) > 1 && os.Args[1] == "repair-activity-formats" {
+		fs := flag.NewFlagSet("repair-activity-formats", flag.ExitOnError)
+		dryRun := fs.Bool("dry-run", false, "Report affected activities without changing them")
+		userFlag := fs.String("user", "", "Limit the repair to one user ID (default: all users)")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: flag parse error: %v\n", err)
+			os.Exit(1)
+		}
+		userID := ""
+		if *userFlag != "" {
+			parsed, err := uuid.Parse(*userFlag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "repair-activity-formats: -user must be a UUID: %v\n", err)
+				os.Exit(1)
+			}
+			userID = parsed.String()
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: config load failed: %v\n", err)
+			os.Exit(1)
+		}
+		ctx := context.Background()
+		db, err := database.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: database connect failed: %v\n", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		if err := migrate.RequireCurrentSchema(ctx, db.Pool); err != nil {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: %v\n", err)
+			os.Exit(1)
+		}
+
+		var localBE, s3BE shadowfs.StorageBackend
+		if cfg.LibraryBasePath != "" {
+			localBE = shadowfs.NewLocalBackend(cfg.LibraryBasePath)
+		}
+		if cfg.S3Endpoint != "" {
+			s3BE = shadowfs.NewS3Backend(cfg.S3Endpoint, cfg.S3AccessKey, cfg.S3SecretKey,
+				cfg.S3Bucket, cfg.S3Region, cfg.S3ForcePathStyle)
+		}
+		store := shadowfs.NewUnifiedShadowFS(db.Pool, localBE, s3BE, cfg.StorageBackend,
+			cfg.LibraryBasePath, shadowfs.NewSchemaRenderer(), nil,
+			cfg.LibraryKeepVersions, cfg.MaxUserStorageBytes,
+			cfg.S3Bucket, cfg.S3BucketActivity, cfg.S3BucketMedia)
+
+		stats, err := importutil.RepairActivityFileFormats(ctx, db.Pool, store, userID, *dryRun)
+		fmt.Fprintf(os.Stderr, "repair-activity-formats: checked=%d relabeled=%d unreadable=%d dry_run=%t\n",
+			stats.Checked, stats.Repaired, stats.Errors, *dryRun)
+		for transition, n := range stats.Relabels {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats:   %s: %d\n", transition, n)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: FAILED: %v\n", err)
+			os.Exit(1)
+		}
+		if stats.Errors > 0 {
+			fmt.Fprintf(os.Stderr, "repair-activity-formats: %d stored originals could not be read; see the log\n", stats.Errors)
 			os.Exit(1)
 		}
 		os.Exit(0)
