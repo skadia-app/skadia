@@ -138,6 +138,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"activity_time_in_zone":                          Derived, // FIT-zone data, cascades from activities
 	"activity_tracks":                                Derived,
 	"activity_value_check_cache":                     Derived, // regenerable plausibility check results
+	"activity_derived_recompute_queue":               Derived, // pending recompute markers, regenerable
 	"analytics_cache":                                Derived,
 	"enrichment_errors":                              Derived,
 	"fusion_candidates":                              Derived,
