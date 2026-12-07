@@ -548,8 +548,10 @@ func (s *Service) PostProcess(
 	// steps below read them. The stream enrichment re-evaluates them after
 	// its lift detection (lift segments are a check input) and before stops,
 	// ascents and intervals read the effective stream. Runs without GPS too;
-	// the check's eligibility decides.
-	if _, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: FileTotals(data)}); err != nil {
+	// the check's eligibility decides. The steps below compute every
+	// derived result on the effective stream, so neither call enqueues the
+	// stream-only recompute (DerivedFollows).
+	if _, err := s.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{File: FileTotals(data), DerivedFollows: true}); err != nil {
 		slog.Warn("postprocess: apply activity totals failed (non-fatal)", "activity_id", activityID, "error", err)
 	}
 
@@ -563,6 +565,7 @@ func (s *Service) PostProcess(
 		} else {
 			streamSettings = enrichment.StreamSettingsFromModel(s)
 		}
+		streamSettings.DerivedFollows = true
 		if err := enrichment.RunStreamEnrichment(ctx, s.DB, userID, activityID, streamSettings); err != nil {
 			slog.Warn("postprocess: stream enrichment failed (non-fatal)", "activity_id", activityID, "error", err)
 		}

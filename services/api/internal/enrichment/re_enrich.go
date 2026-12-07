@@ -159,7 +159,7 @@ func reEnrichActivity(ctx context.Context, db *database.DB, userID, activityID s
 				if err := enrichStreamLiftsCore(ctx, db, userID, activityID, stream, false, false, liftSettings); err != nil {
 					slog.Warn("re-enrich: lifts failed", "activity_id", activityID, "error", err)
 				}
-				reevaluateTotalsAfterLifts(ctx, db, activityID, true)
+				reevaluateTotalsAfterLifts(ctx, db, activityID, true, false)
 			}
 		}
 

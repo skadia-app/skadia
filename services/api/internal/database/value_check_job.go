@@ -19,6 +19,11 @@ import (
 // only on request; nothing starts it after a deploy.
 const JobTypeValueCheck = "value_check"
 
+// JobTypeStreamRecompute is the lease job that drains a user's rows of
+// activity_derived_recompute_queue: it recomputes the results derived from
+// the effective stream of each queued activity without re-parsing.
+const JobTypeStreamRecompute = "stream_recompute"
+
 // valueCheckJobBatch is the number of activities read per batch.
 const valueCheckJobBatch = 50
 

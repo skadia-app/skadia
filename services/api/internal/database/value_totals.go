@@ -136,6 +136,11 @@ type TotalsOptions struct {
 	// from the effective columns. Callers use it after a change of a check
 	// input (stream rewrite, lift detection); it cannot carry File.
 	ExistingOnly bool
+	// DerivedFollows: the caller recomputes every result derived from the
+	// effective stream itself right after the call (the importer's
+	// post-processing), so an effective change does not enqueue the
+	// stream-only recompute.
+	DerivedFollows bool
 }
 
 // UserDecision is an explicit choice of the effective source of a metric.
@@ -170,6 +175,10 @@ type TotalsChange struct {
 	// hints shown by this call compared with the stored rows (nil for a
 	// multisport parent).
 	Decisions map[valuecheck.Metric]ValueCheckMetricCounts
+	// RecomputeQueued: the effective change enqueued the stream-only
+	// recompute of the activity's derived results in the same transaction
+	// (activity_derived_recompute_queue).
+	RecomputeQueued bool
 }
 
 // ApplyActivityTotals runs ApplyActivityTotalsTx in its own transaction
@@ -268,6 +277,16 @@ func (db *DB) ApplyActivityTotalsTx(ctx context.Context, tx pgx.Tx, activityID s
 	ch.Metrics = changedMetrics(st.Columns, plan.Columns)
 	ch.EffectiveChanged = len(ch.Metrics) > 0
 	ch.Decisions = decisionCounts(st, plan)
+	// Every governed metric feeds derived results (distance and speeds
+	// everything, moving time the load, elevation the grades), so any
+	// effective change enqueues the recompute, in tx: the pending work
+	// commits or rolls back with the change.
+	if ch.EffectiveChanged && !opt.DerivedFollows {
+		if err := enqueueDerivedRecomputeTx(ctx, tx, activityID, p.Act.UserID, opt.Bulk); err != nil {
+			return ch, err
+		}
+		ch.RecomputeQueued = true
+	}
 	return ch, nil
 }
 

@@ -129,9 +129,13 @@ func int16PtrToFloat(v *int16) *float64 {
 // after lift detection: lift segments are a check input, and
 // the stops, ascents and intervals modules read the effective stream that
 // follows the decisions. Activities without decision rows are left alone
-// (ExistingOnly). Errors are logged; the enrichment continues.
-func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID string, bulk bool) {
-	if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{ExistingOnly: true, Bulk: bulk}); err != nil {
+// (ExistingOnly). derivedFollows is TotalsOptions.DerivedFollows: the
+// caller recomputes the derived results itself afterwards. Errors are
+// logged; the enrichment continues.
+func reevaluateTotalsAfterLifts(ctx context.Context, db *database.DB, activityID string, bulk, derivedFollows bool) {
+	if _, err := db.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
+		ExistingOnly: true, Bulk: bulk, DerivedFollows: derivedFollows,
+	}); err != nil {
 		slog.Warn("stream enrichment: apply totals after lift detection failed",
 			"activity_id", activityID, "error", err)
 	}
@@ -160,6 +164,13 @@ type StreamEnrichmentSettings struct {
 	// module error instead of only logging it. Keep false for import-time
 	// best-effort enrichment; set true for user-visible single-module jobs.
 	FailOnModuleError bool
+
+	// DerivedFollows: the caller recomputes every result derived from the
+	// effective stream right after the enrichment (the importer's
+	// post-processing), so the totals re-evaluation after lift detection
+	// does not enqueue the stream-only recompute
+	// (database.TotalsOptions.DerivedFollows).
+	DerivedFollows bool
 }
 
 // StreamSettingsFromModel converts a model.EnrichmentSettings into the smaller
@@ -276,7 +287,7 @@ func RunStreamEnrichment(ctx context.Context, db *database.DB, userID, activityI
 				return fmt.Errorf("stream enrichment module lifts: %w", err)
 			}
 		}
-		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.SkipGearRefresh)
+		reevaluateTotalsAfterLifts(ctx, db, activityID, settings.SkipGearRefresh, settings.DerivedFollows)
 	} else {
 		slog.Debug("stream enrichment module disabled, skipping",
 			"module", "lifts",
