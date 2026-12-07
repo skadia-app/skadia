@@ -39,4 +39,8 @@ const (
 	// boundary index at a time (session-level lock, held by the osm package,
 	// which defines the value because it cannot import this package).
 	LockCountryBoundaryIndex int64 = osm.CountryBoundaryIndexLockKey
+
+	// LockBackgroundJobRetention lets only one API instance at a time run
+	// the finished background job cleanup (session-level pg_try_advisory_lock).
+	LockBackgroundJobRetention int64 = 0x6669747069705f06
 )

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -1167,6 +1168,54 @@ func main() {
 		}
 	})
 
+	// Finished background jobs retention: first run after a random delay so
+	// replicas started together do not all run it at once, then daily. Each
+	// run takes a cluster-wide advisory lock; a replica that finds it held
+	// skips that run.
+	jobRetention := database.BackgroundJobRetention{
+		Days:       cfg.BackgroundJobRetentionDays,
+		ReportDays: cfg.BackgroundJobReportRetentionDays,
+	}
+	if jobRetention.Days == 0 && jobRetention.ReportDays == 0 {
+		slog.Info("background job retention disabled")
+	} else {
+		shutdown.Go("background-job-retention", func(ctx context.Context) {
+			run := func() {
+				deleted, ran, err := db.RunBackgroundJobRetention(ctx, jobRetention)
+				if err != nil {
+					if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+						slog.Error("background job retention cleanup failed", "deleted", deleted, "error", err)
+					}
+					return
+				}
+				if !ran {
+					slog.Info("background job retention cleanup skipped: running on another instance")
+					return
+				}
+				slog.Info("background job retention cleanup", "deleted", deleted,
+					"retention_days", jobRetention.Days, "report_retention_days", jobRetention.ReportDays)
+			}
+			firstRun := time.NewTimer(rand.N(backgroundJobRetentionStartJitter))
+			defer firstRun.Stop()
+			select {
+			case <-firstRun.C:
+				run()
+			case <-ctx.Done():
+				return
+			}
+			ticker := time.NewTicker(24 * time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					run()
+				case <-ctx.Done():
+					return
+				}
+			}
+		})
+	}
+
 	// ShadowFS reconciliation (daily, graceful shutdown)
 	if cfg.LibraryBasePath != "" {
 		reconcileRenderer := shadowfs.NewSchemaRenderer()
@@ -1511,6 +1560,10 @@ func parseDuration(s string, defaultVal time.Duration) time.Duration {
 	}
 	return d
 }
+
+// backgroundJobRetentionStartJitter bounds the random delay before the first
+// finished-job cleanup after startup.
+const backgroundJobRetentionStartJitter = 10 * time.Minute
 
 func apiWriteTimeout() time.Duration {
 	return 10 * time.Minute

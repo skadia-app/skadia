@@ -144,7 +144,29 @@ type Config struct {
 	// trusted for source-path-based imports (Garmin, Strava). Colon-separated.
 	// Example: IMPORT_ALLOWED_DIRS=/home/user/exports:/mnt/imports
 	ImportAllowedDirs []string
+
+	// BackgroundJobRetentionDays is how long finished background jobs are
+	// kept before the periodic cleanup deletes them; 0 disables it.
+	// Env: BACKGROUND_JOB_RETENTION_DAYS (default 30, 0..36500).
+	BackgroundJobRetentionDays int
+	// BackgroundJobReportRetentionDays is the same for finished jobs whose
+	// row is an admin report or purge record (see
+	// database.BackgroundJobReportTypes); 0 keeps them forever.
+	// Env: BACKGROUND_JOB_REPORT_RETENTION_DAYS (default 365, 0..36500).
+	BackgroundJobReportRetentionDays int
 }
+
+const (
+	// DefaultBackgroundJobRetentionDays is the retention for finished
+	// background jobs when BACKGROUND_JOB_RETENTION_DAYS is unset.
+	DefaultBackgroundJobRetentionDays = 30
+	// DefaultBackgroundJobReportRetentionDays is the retention for finished
+	// report jobs when BACKGROUND_JOB_REPORT_RETENTION_DAYS is unset.
+	DefaultBackgroundJobReportRetentionDays = 365
+	// MaxBackgroundJobRetentionDays (100 years) bounds both retention
+	// settings so the cutoff stays a valid timestamp.
+	MaxBackgroundJobRetentionDays = 36500
+)
 
 func Load() (*Config, error) {
 	cfg := &Config{
@@ -338,6 +360,16 @@ func Load() (*Config, error) {
 	default:
 		return nil, fmt.Errorf("SKADIA_SHARED_STORAGE must be 'true', 'false', or 'unknown', got %q", cfg.SharedStorage)
 	}
+	retentionDays, err := parseRetentionDays("BACKGROUND_JOB_RETENTION_DAYS", DefaultBackgroundJobRetentionDays)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BackgroundJobRetentionDays = retentionDays
+	reportRetentionDays, err := parseRetentionDays("BACKGROUND_JOB_REPORT_RETENTION_DAYS", DefaultBackgroundJobReportRetentionDays)
+	if err != nil {
+		return nil, err
+	}
+	cfg.BackgroundJobReportRetentionDays = reportRetentionDays
 	if strings.TrimSpace(os.Getenv("SKADIA_REPLICA_COUNT")) != "" && cfg.APIReplicaCount < 1 {
 		return nil, fmt.Errorf("SKADIA_REPLICA_COUNT must be >= 1, got %d", cfg.APIReplicaCount)
 	}
@@ -672,6 +704,21 @@ func parseIntDefault(s string, defaultVal int) int {
 		return defaultVal
 	}
 	return v
+}
+
+// parseRetentionDays reads a retention period in whole days from env var
+// key: unset means def, 0 disables the cleanup, and values outside
+// 0..MaxBackgroundJobRetentionDays are rejected.
+func parseRetentionDays(key string, def int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def, nil
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 || days > MaxBackgroundJobRetentionDays {
+		return 0, fmt.Errorf("%s must be a whole number of days from 0 (disabled) to %d, got %q", key, MaxBackgroundJobRetentionDays, raw)
+	}
+	return days, nil
 }
 
 func parseInt64Default(s string, defaultVal int64) int64 {
