@@ -29,6 +29,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Changed
 
+- The bundled database no longer sends the daily TimescaleDB usage report to the extension's vendor. Installations with their own PostgreSQL setup can switch it off with `timescaledb.telemetry_level = off`. **Upgrade note:** the first `./scripts/compose.sh up -d` after the update recreates and restarts the database container (#236).
 - Administrators can check and rebuild the map data indexes with `api ensure-osm-indexes`, and switch the automatic background check off with `SKADIA_OSM_INDEX_MAINTENANCE=off`. On a database that lost indexes, the first check after the upgrade rebuilds them, which takes some time and disk activity on large tables (#233).
 - The summit collection map groups nearby summits and passes into a circle with their number at lower zoom levels; a click on a group zooms in, and from zoom 11 every summit shows on its own. The selected summit stays visible in orange at every zoom (#232).
 - Summits and passes look the same on every map: a dark triangle for summits and a diamond for passes and saddles. On the main map, summits you have visited show from zoom 7 and stand out from the lighter, smaller other summits, which show from zoom 12 (#230).

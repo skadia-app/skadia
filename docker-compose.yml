@@ -36,6 +36,10 @@ services:
     # Keep shared_buffers/checkpoints bounded on btrfs. The timescaledb-ha auto-tune
     # default can allocate roughly RAM/4, which is too large for the self-hosted
     # multi-container target and extends crash recovery/checkpoint blast radius.
+    #
+    # The image enables the TimescaleDB telemetry job (a daily usage report to
+    # the extension vendor); switched off so the database sends no report.
+    # The job stays scheduled but sends nothing.
     command: >
       postgres
       -c max_connections=${POSTGRES_MAX_CONNECTIONS:-200}
@@ -51,6 +55,7 @@ services:
       -c archive_mode=${POSTGRES_ARCHIVE_MODE:-off}
       -c wal_level=${POSTGRES_WAL_LEVEL:-minimal}
       -c max_wal_senders=${POSTGRES_MAX_WAL_SENDERS:-0}
+      -c timescaledb.telemetry_level=off
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U skadia"]
       interval: 5s
