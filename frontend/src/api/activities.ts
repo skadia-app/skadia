@@ -346,10 +346,16 @@ export async function fetchActivityEvents(id: string, limit = 500): Promise<Acti
  * Downloads multiple activities as a ZIP archive.
  * @param ids     Activity IDs to export (empty = all activities of the user)
  * @param format  'original' | 'gpx' | 'tcx' | 'fit'
+ * @returns number of activities left out of the ZIP (listed in its missing.txt)
  */
-export async function downloadActivitiesZip(ids: string[], format: ExportFormat = 'original'): Promise<void> {
-  const { blob, filename } = await apiDownload('/activities/export-zip', { method: 'POST', body: { ids, format } })
+export async function downloadActivitiesZip(ids: string[], format: ExportFormat = 'original'): Promise<number> {
+  const { blob, filename, headers } = await apiDownload('/activities/export-zip', {
+    method: 'POST',
+    body: { ids, format },
+  })
   triggerBlobDownload(blob, filename ?? 'skadia-export.zip')
+  const skipped = Number.parseInt(headers.get('X-Export-Skipped-Count') ?? '0', 10)
+  return Number.isFinite(skipped) && skipped > 0 ? skipped : 0
 }
 
 export async function ungroupActivity(id: string): Promise<void> {

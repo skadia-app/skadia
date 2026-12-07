@@ -363,6 +363,9 @@
   "activities": {
     "export": {
       "label": "Export",
+      "originalFilesZip": "Original files (ZIP)",
+      "skippedWarning_one": "{{count}} activity was not exported (no original file or not exportable). Details are in missing.txt inside the ZIP.",
+      "skippedWarning_other": "{{count}} activities were not exported (no original file or not exportable). Details are in missing.txt inside the ZIP.",
       "originalFiles": "original files",
       "loading": "Loading...",
       "download": "Download",
