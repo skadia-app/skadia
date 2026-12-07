@@ -36,6 +36,8 @@ var compressedDMLGuardAllowlist = map[string]string{
 	"internal/database/dev_user.go:reconcileDevUserDisabledSQL": "deletes the dev user only when no table " +
 		"references it, once per server start, so the cascade never reaches stream rows and never runs " +
 		"often enough on one connection to move to a generic plan",
+	"internal/database/testdb/compressed.go:insertUser": "test fixture cleanup; sets plan_cache_mode and the " +
+		"decompression limit with SET LOCAL itself because testdb cannot import package database",
 }
 
 // findUnguardedCompressedDML returns one entry per scope in file whose string
