@@ -281,3 +281,61 @@ type StreamResponse struct {
 	// not part of the API response.
 	DeveloperFieldsFormat int `json:"-"`
 }
+
+// EffectiveStreamSources says which per-point values the effective stream
+// layer derives for one activity. It is plain data so bulk callers can load
+// it once per run and pass it along.
+type EffectiveStreamSources struct {
+	ActivityID string
+	StartedAt  time.Time
+	EndedAt    *time.Time
+	// DistanceSource is the effective distance source: "file", "gps" or
+	// "group". A decision that does not apply (fallback, mirror not set)
+	// is "file".
+	DistanceSource string
+	// DistanceAppliedM is the applied value of the distance decision (the
+	// group target, and the reference of the gps stale test).
+	DistanceAppliedM *float64
+	// AlgorithmVersion is the algorithm version of the distance decision;
+	// 0 without one.
+	AlgorithmVersion int
+	// ElevationDEM marks stored altitude rewritten from the elevation
+	// model (activities.elevation_source = 'dem').
+	ElevationDEM bool
+	// MirrorStale marks a distance_source mirror that says computed while
+	// no applicable distance decision backs it; the file distance applies.
+	MirrorStale bool
+	// PointCountHint is the expected number of stream rows (a slice
+	// capacity hint); 0 when unknown.
+	PointCountHint int
+}
+
+// DerivesDistance reports whether the distance (and with it the speed) is
+// derived per point.
+func (s EffectiveStreamSources) DerivesDistance() bool {
+	return s.DistanceSource == "gps" || s.DistanceSource == "group"
+}
+
+// DerivesGrade reports whether the grade is derived per point: the distance
+// is not the file value, or the altitude is from the elevation model.
+func (s EffectiveStreamSources) DerivesGrade() bool {
+	return s.DerivesDistance() || s.ElevationDEM
+}
+
+// Derives reports whether any per-point value is derived; otherwise the
+// stored rows apply unchanged.
+func (s EffectiveStreamSources) Derives() bool { return s.DerivesGrade() }
+
+// DerivedFields lists the stream fields the effective layer replaces or
+// drops: distance, speed, grade and the device grade-adjusted speed when
+// the distance is derived; the grade alone for elevation-model altitude;
+// nil otherwise.
+func (s EffectiveStreamSources) DerivedFields() []string {
+	switch {
+	case s.DerivesDistance():
+		return []string{"distance_m", "speed_ms", "grade_pct", "gap_speed_ms"}
+	case s.ElevationDEM:
+		return []string{"grade_pct"}
+	}
+	return nil
+}
