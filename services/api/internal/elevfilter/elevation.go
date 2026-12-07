@@ -181,6 +181,29 @@ func HysteresisGainLoss(smoothed []float64, threshold float64) (gain, loss float
 	return
 }
 
+// hysteresisCumulative writes the running totals of HysteresisGainLoss into
+// gain and loss (len(smoothed) each): the same deadband walk, summed in the
+// same order, so the last entries equal HysteresisGainLoss exactly. A change
+// is counted at the sample where it crosses the threshold.
+func hysteresisCumulative(smoothed []float64, threshold float64, gain, loss []float64) {
+	if len(smoothed) == 0 {
+		return
+	}
+	var g, l float64
+	refAlt := smoothed[0]
+	for i := 1; i < len(smoothed); i++ {
+		delta := smoothed[i] - refAlt
+		if delta > threshold {
+			g += delta
+			refAlt = smoothed[i]
+		} else if delta < -threshold {
+			l -= delta
+			refAlt = smoothed[i]
+		}
+		gain[i], loss[i] = g, l
+	}
+}
+
 // sgFilter applies a Savitzky-Golay filter with arbitrary odd window and polynomial order.
 // It computes the center-point coefficient vector once and applies it with edge reflection.
 func sgFilter(data []float64, window, polyOrder int) []float64 {

@@ -76,6 +76,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/database/developer_field_reimport.go:ListDeveloperFieldReimportCandidates": {consumerNA, "developer fields only"},
 	"internal/database/developer_fields.go:GetDeveloperFieldsForActivity":                {consumerNA, "developer fields only"},
 	"internal/database/dive_db.go:GetDivePo2Stats":                                       {consumerNA, "dive pO2 and depth only"},
+	"internal/database/effective_details.go:effectiveDetailWindowSQL":                    {consumerEffective, "device laps, splits and segment laps adjusted to the effective values on read"},
 	"internal/database/effective_streams.go:GetEffectiveGPSStream":                       {consumerEffective, "effective loader; file-only activities delegate to the raw GPS loader"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPoints":                    {consumerEffective, "effective loader"},
 	"internal/database/effective_streams.go:GetEffectiveStreamPointsLightweight":         {consumerEffective, "effective loader; file-only activities delegate to the raw lightweight loader"},

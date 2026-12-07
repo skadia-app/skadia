@@ -42,13 +42,14 @@ type RangeTotal struct {
 //   - Distance: D(t) is CumulativeM of the last point with time ≤ t (for
 //     rows sharing a second, the last row in loader order, i.e. the
 //     largest cumulative value), 0 before the first point. The range
-//     distance is D(End) − D(Start). For ranges that tile [first point,
-//     last point] the distances telescope to max(CumulativeM) minus D at
-//     the first point (0 unless rows of the first second already add
-//     distance), up to the rounding of the float64 differences. Ranges are
-//     used as given, without clipping to the activity window (the loader
-//     already windows). Not derived when CumulativeM is not aligned to
-//     in.Points.
+//     distance is D(End) − D(Start), where a range starting at or before
+//     the first point starts at 0: rows of the first second can already
+//     add distance, and that belongs to the range covering the start. For
+//     ranges that tile [first point, last point] the distances therefore
+//     telescope to max(CumulativeM), up to the rounding of the float64
+//     differences. Ranges are used as given, without clipping to the
+//     activity window (the loader already windows). Not derived when
+//     CumulativeM is not aligned to in.Points.
 //   - Max speed: the maximum of SpeedMS over the points with
 //     Start ≤ time ≤ End; nil when none of them has a speed.
 //   - Moving time: the counted intervals of RecordingMovingTime clipped to
@@ -58,11 +59,12 @@ type RangeTotal struct {
 //     Ranges that partition the activity window sum to the recording
 //     moving time (exactly for whole-second timestamps). Nil for every
 //     range when RecordingMovingTime is unavailable.
-//   - Elevation: GainM and LossM of DeriveElevation on the input restricted
-//     to the range (Start/End = range, same Paused and Lifts). The filter
-//     runs per range and nothing is scaled, so the range sums are close to
-//     the activity's gain and loss but not equal. Nil when the range has
-//     fewer than two altitude samples.
+//   - Elevation: the same telescoping over the running gain and loss of
+//     the whole activity (ElevationCumulative: the filter of DeriveElevation
+//     run once, not per range), with the same start rule. Ranges that tile
+//     the activity sum to GainM and LossM of DeriveElevation; a range
+//     without a sample gets 0. Nil for every range when DeriveElevation is
+//     unavailable (fewer than two altitude samples).
 //
 // A range whose End is before its Start derives nothing. The result is
 // deterministic; in.Points is not modified.
@@ -75,11 +77,12 @@ func RangeTotals(in Input, opt RangeOptions, ranges []TimeRange) []RangeTotal {
 
 	var prefixMax []float64
 	if opt.CumulativeM != nil && len(opt.CumulativeM) == len(in.Points) {
-		prefixMax = make([]float64, len(in.Points))
-		m := 0.0
-		for k := range prefixMax {
-			m = max(m, opt.CumulativeM[ord.at(k)])
-			prefixMax[k] = m
+		prefixMax = ord.prefixMax(opt.CumulativeM)
+	}
+	var gainMax, lossMax []float64
+	if opt.Elevation {
+		if g, l, ok := ElevationCumulative(in); ok {
+			gainMax, lossMax = ord.prefixMax(g), ord.prefixMax(l)
 		}
 	}
 	speeds := opt.SpeedMS
@@ -98,7 +101,7 @@ func RangeTotals(in Input, opt RangeOptions, ranges []TimeRange) []RangeTotal {
 		lo, hi := ord.lower(in.Points, rg.Start), ord.upper(in.Points, rg.End)
 		t := &out[r]
 		if prefixMax != nil {
-			d := ord.cumulativeAt(in.Points, prefixMax, rg.End) - ord.cumulativeAt(in.Points, prefixMax, rg.Start)
+			d := ord.rangeDiff(in.Points, prefixMax, rg)
 			t.DistanceM = &d
 		}
 		if speeds != nil {
@@ -115,19 +118,9 @@ func RangeTotals(in Input, opt RangeOptions, ranges []TimeRange) []RangeTotal {
 		if mov != nil {
 			t.MovingS = mov.seconds(rg)
 		}
-		if opt.Elevation {
-			sub := in
-			sub.Start, sub.End = rg.Start, rg.End
-			if ord.idx == nil {
-				// Time-ordered points: the range is the contiguous run
-				// [lo, hi), which holds every row of its boundary seconds,
-				// so normalise and the altitude runs see the same samples.
-				sub.Points = in.Points[lo:hi]
-			}
-			if er := DeriveElevation(sub, opt.AltitudeIsDEM); er.Available {
-				g, l := er.GainM, er.LossM
-				t.GainM, t.LossM = &g, &l
-			}
+		if gainMax != nil {
+			g, l := ord.rangeDiff(in.Points, gainMax, rg), ord.rangeDiff(in.Points, lossMax, rg)
+			t.GainM, t.LossM = &g, &l
 		}
 	}
 	return out
@@ -174,6 +167,28 @@ func (o timeOrder) lower(pts []model.StreamPoint, t time.Time) int {
 // upper returns the first position whose time is after t.
 func (o timeOrder) upper(pts []model.StreamPoint, t time.Time) int {
 	return sort.Search(len(pts), func(k int) bool { return pts[o.at(k)].Time.After(t) })
+}
+
+// prefixMax returns the running maximum of vals (aligned to the points) in
+// time order: entry k is the largest value of the first k+1 points.
+func (o timeOrder) prefixMax(vals []float64) []float64 {
+	out := make([]float64, len(vals))
+	m := 0.0
+	for k := range out {
+		m = max(m, vals[o.at(k)])
+		out[k] = m
+	}
+	return out
+}
+
+// rangeDiff is D(End) − D(Start) over prefixMax, with D(Start) = 0 for a
+// range starting at or before the first point.
+func (o timeOrder) rangeDiff(pts []model.StreamPoint, prefixMax []float64, rg TimeRange) float64 {
+	end := o.cumulativeAt(pts, prefixMax, rg.End)
+	if len(pts) == 0 || !rg.Start.After(pts[o.at(0)].Time) {
+		return end
+	}
+	return end - o.cumulativeAt(pts, prefixMax, rg.Start)
 }
 
 // cumulativeAt is D(t): the largest cumulative value of the points with

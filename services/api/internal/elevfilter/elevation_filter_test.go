@@ -1,6 +1,7 @@
 package elevfilter
 
 import (
+	"math"
 	"testing"
 )
 
@@ -73,5 +74,27 @@ func BenchmarkFilterElevationGainLoss(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		FilterElevationGainLoss(elevations, distances, 5.0)
+	}
+}
+
+func TestFilterElevationGainLossCumulativeMatchesTotal(t *testing.T) {
+	n := 2000
+	alts, dists := make([]float64, n), make([]float64, n)
+	for i := range n {
+		dists[i] = float64(i) * 1.3
+		alts[i] = 500 + 120*math.Sin(float64(i)/180) + 0.8*math.Sin(float64(i)*1.7)
+	}
+	g, l := FilterElevationGainLoss(alts, dists, 1.3)
+	cg, cl := FilterElevationGainLossCumulative(alts, dists, 1.3)
+	if cg[n-1] != g || cl[n-1] != l {
+		t.Fatalf("cumulative %v/%v, total %v/%v", cg[n-1], cl[n-1], g, l)
+	}
+	for i := 1; i < n; i++ {
+		if cg[i] < cg[i-1] || cl[i] < cl[i-1] {
+			t.Fatalf("running totals decrease at %d", i)
+		}
+	}
+	if g0, l0 := FilterElevationGainLossCumulative([]float64{1}, nil, 0); len(g0) != 1 || g0[0] != 0 || l0[0] != 0 {
+		t.Fatalf("one sample: %v %v", g0, l0)
 	}
 }
