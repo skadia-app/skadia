@@ -173,7 +173,6 @@ LICENSE_OVERRIDES = {
     "neurokit2": "MIT",
     "tsfel": "BSD License classifier; exact BSD variant not declared in PyPI metadata",
     "ruptures": "BSD-2-Clause",
-    "sqlglot": "MIT",
     "python-json-logger": "BSD-2-Clause",
     "torch": "BSD-3-Clause",
     "transformers": "Apache-2.0",
