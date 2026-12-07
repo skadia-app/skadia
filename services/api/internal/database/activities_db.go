@@ -753,16 +753,39 @@ func (db *DB) InsertSensors(ctx context.Context, activityID string, sensors []mo
 	return nil
 }
 
-func (db *DB) UpdateActivityFileInfo(ctx context.Context, id, format, filename string) error {
+// UpdateActivityFileInfoWithoutStoredFile records the original format and
+// filename of an activity that has no stored original file. Activities with a
+// file_id are left unchanged: their format and filename describe that stored
+// file and must not be overwritten by data that was not stored.
+func (db *DB) UpdateActivityFileInfoWithoutStoredFile(ctx context.Context, id, format, filename string) error {
 	_, err := db.Pool.Exec(ctx, `
 		UPDATE activities SET
 			original_file_format = $2,
 			original_filename = $3
-		WHERE id = $1`,
+		WHERE id = $1 AND file_id IS NULL`,
 		id, format, filename,
 	)
 	if err != nil {
 		return fmt.Errorf("update file info: %w", err)
+	}
+	return nil
+}
+
+// LinkActivityOriginalFile points an activity at its stored original file and
+// records that file's format and filename in the same statement, so the three
+// columns are written together. An empty format or filename keeps the stored
+// value.
+func (db *DB) LinkActivityOriginalFile(ctx context.Context, id, fileID, format, filename string) error {
+	_, err := db.Pool.Exec(ctx, `
+		UPDATE activities SET
+			file_id = $2,
+			original_file_format = COALESCE(NULLIF($3, ''), original_file_format),
+			original_filename = COALESCE(NULLIF($4, ''), original_filename)
+		WHERE id = $1`,
+		id, fileID, format, filename,
+	)
+	if err != nil {
+		return fmt.Errorf("link original file: %w", err)
 	}
 	return nil
 }
