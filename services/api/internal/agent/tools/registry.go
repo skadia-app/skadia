@@ -425,11 +425,11 @@ func capabilityAreaForToolName(name string) string {
 	switch {
 	case name == "get_agent_capability_manifest":
 		return "capabilities"
-	case strings.Contains(name, "route") || strings.Contains(name, "routing") || strings.Contains(name, "weather") || strings.Contains(name, "coverage") || name == "geocode_place" || name == "resolve_user_location":
+	case strings.Contains(name, "route") || strings.Contains(name, "routing") || strings.Contains(name, "weather") || strings.Contains(name, "coverage") || name == "geocode_place" || name == "resolve_user_location" || name == "get_isochrone":
 		return "routing"
 	case strings.Contains(name, "segment"):
 		return "segments"
-	case strings.Contains(name, "gear") || strings.Contains(name, "maintenance"):
+	case strings.Contains(name, "gear") || strings.Contains(name, "maintenance") || name == "create_chain_rotation":
 		return "gear"
 	case strings.Contains(name, "document") || strings.Contains(name, "photo"):
 		return "documents_photos"
@@ -439,7 +439,7 @@ func capabilityAreaForToolName(name string) string {
 		return "automation_tags"
 	case strings.Contains(name, "geo") || strings.Contains(name, "poi") || strings.Contains(name, "trail") || strings.Contains(name, "terrain"):
 		return "geo"
-	case strings.Contains(name, "activity") || strings.Contains(name, "activities") || strings.Contains(name, "record") || strings.Contains(name, "period") || strings.Contains(name, "stats") || strings.Contains(name, "time_series"):
+	case strings.Contains(name, "activity") || strings.Contains(name, "activities") || strings.Contains(name, "record") || strings.Contains(name, "period") || strings.Contains(name, "stats") || strings.Contains(name, "time_series") || name == "get_background_job_status":
 		return "activities"
 	default:
 		return "other"

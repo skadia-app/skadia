@@ -231,4 +231,29 @@ describe('ChatWriteToolSettings', () => {
       'tag_activity',
     ])
   })
+
+  it('shows create_routing_profile_variant only when badrouter capability is available', async () => {
+    mocks.capabilities = {
+      features: {
+        document_ml: { configured: true, available: true },
+        badrouter: { configured: false, available: false, reason: 'core_profile' },
+      },
+    }
+
+    const { unmount } = renderSettings()
+    await waitForLoadedAllowList()
+    expect(screen.queryByLabelText('Routing-Profilvariante erstellen')).not.toBeInTheDocument()
+    unmount()
+
+    mocks.capabilities = {
+      features: {
+        document_ml: { configured: true, available: true },
+        badrouter: { configured: true, available: true },
+      },
+    }
+
+    renderSettings()
+    await waitForLoadedAllowList()
+    expect(screen.getByLabelText('Routing-Profilvariante erstellen')).toBeInTheDocument()
+  })
 })

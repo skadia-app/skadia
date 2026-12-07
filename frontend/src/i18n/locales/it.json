@@ -6825,7 +6825,8 @@
         "enable_automation_rule": "Attiva regola",
         "disable_automation_rule": "Disattiva regola",
         "apply_automation_rule_retroactively": "Applica regola retroattivamente",
-        "save_planned_route": "Salva route pianificata"
+        "save_planned_route": "Salva route pianificata",
+        "create_routing_profile_variant": "Crea variante del profilo di routing"
       }
     },
     "mapFullscreen": {
