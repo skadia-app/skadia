@@ -644,7 +644,7 @@ done < <(git diff --cached --name-only --diff-filter=AM 2>/dev/null)
 # ---- Check 8: new local-only/private tracked paths ---------------------------
 # Local scratch and generated memory paths must not enter the public repository.
 PRIVATE_PATH_ADDS=$(git diff --cached --name-only --diff-filter=AR 2>/dev/null \
-    | grep -E '^(\.private/|\.superpowers/|\.claude/|memory/|ideas/)' || true)
+    | grep -E '^(\.private/|\.superpowers/|\.claude/|memory/|ideas/)|(^|/)\.private/' || true)
 if [ -n "$PRIVATE_PATH_ADDS" ] && [ "${SKADIA_ALLOW_PRIVATE_PATH_ADDS:-0}" != "1" ]; then
     sample=$(printf '%s\n' "$PRIVATE_PATH_ADDS" | head -5 | tr '\n' ', ' | sed 's/, $//')
     WARNINGS+=("PRIVATE-PATH-ADD: new or renamed local-only/private tracked path(s): $sample. Keep local scratch and generated memory out of the public repo, or set SKADIA_ALLOW_PRIVATE_PATH_ADDS=1 only for an explicitly requested exception.")
@@ -761,7 +761,7 @@ fi
 # Optional, command-v guarded. Lints .sh files plus the hook itself if
 # staged. Install via `brew install shellcheck` or distro package.
 STAGED_SHELL=$(git diff --cached --name-only --diff-filter=AM 2>/dev/null \
-    | grep -E '\.sh$|^\.githooks/(pre-commit|commit-msg|public-content-guard|[^/]+\.sh)$' || true)
+    | grep -E '\.sh$|^\.githooks/(pre-commit|commit-msg|public-content-guard|post-checkout|[^/]+\.sh)$' || true)
 if [ -n "$STAGED_SHELL" ] && command -v shellcheck >/dev/null 2>&1; then
     SC_OUT=$(printf '%s\n' "$STAGED_SHELL" \
         | xargs -r shellcheck --color=never --severity=warning 2>&1)
