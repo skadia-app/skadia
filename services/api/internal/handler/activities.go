@@ -459,7 +459,7 @@ func (h *Handler) UpdateActivity(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
-			stream, err := h.DB.GetStreamPoints(ctx, actID)
+			stream, _, err := h.DB.GetEffectiveStreamPoints(ctx, actID)
 			if err != nil {
 				slog.Warn("update activity: get stream points for best efforts failed", "id", actID, "error", err)
 				return

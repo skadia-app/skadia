@@ -851,7 +851,7 @@ func (h *Handler) postCommitFusionCleanup(ctx context.Context, p fusionFinalizeP
 			if err != nil {
 				slog.Warn("fusion-merge: get best effort info failed", "id", p.merged.ID, "error", err)
 			} else if info != nil {
-				stream, err := h.DB.GetStreamPoints(cleanupCtx, p.merged.ID)
+				stream, _, err := h.DB.GetEffectiveStreamPoints(cleanupCtx, p.merged.ID)
 				if err != nil {
 					slog.Warn("fusion-merge: get stream points for best efforts failed", "id", p.merged.ID, "error", err)
 				} else if _, err := h.BestEfforts.ComputeForActivity(cleanupCtx, *info, stream); err != nil {
@@ -3004,7 +3004,7 @@ func (h *Handler) RevertFusion(w http.ResponseWriter, r *http.Request) {
 					if info == nil {
 						return
 					}
-					stream, err := h.DB.GetStreamPoints(jobCtx, targetID)
+					stream, _, err := h.DB.GetEffectiveStreamPoints(jobCtx, targetID)
 					if err != nil {
 						slog.Warn("revert-fusion: get stream points failed", "id", targetID, "error", err)
 						return
