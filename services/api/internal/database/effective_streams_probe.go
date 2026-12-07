@@ -36,31 +36,10 @@ type EffectiveStreamProbe struct {
 // only, so a READ ONLY transaction works.
 func ProbeEffectiveStream(ctx context.Context, q Querier, activityID string, distance valuecheck.Source, appliedM *float64, elevationDEM bool) (EffectiveStreamProbe, error) {
 	var out EffectiveStreamProbe
-	src := model.EffectiveStreamSources{
-		ActivityID:       activityID,
-		DistanceSource:   string(distance),
-		DistanceAppliedM: appliedM,
-		AlgorithmVersion: valuecheck.AlgorithmVersion,
-		ElevationDEM:     elevationDEM,
+	src, err := probeStreamSources(ctx, q, activityID, distance, appliedM, elevationDEM)
+	if err != nil {
+		return out, err
 	}
-	var pointCount *int
-	if err := q.QueryRow(ctx, `
-		SELECT a.started_at, a.ended_at, t.point_count
-		FROM activities a
-		LEFT JOIN activity_tracks t ON t.activity_id = a.id
-		WHERE a.id = $1`, activityID).Scan(&src.StartedAt, &src.EndedAt, &pointCount); err != nil {
-		return out, fmt.Errorf("probe effective stream sources: %w", err)
-	}
-	windowS := int64(-1)
-	if src.EndedAt != nil {
-		windowS = max(0, int64(src.EndedAt.Sub(src.StartedAt)/time.Second))
-	}
-	pc := 0
-	if pointCount != nil {
-		pc = *pointCount
-	}
-	src.PointCountHint = streamCapacityHint(pc, windowS)
-
 	if err := q.QueryRow(ctx, `
 		SELECT count(*) FROM activity_streams
 		WHERE activity_id = $1 AND (time < $2 OR ($3::timestamptz IS NOT NULL AND time > $3))`,
@@ -110,4 +89,35 @@ func ProbeEffectiveStream(ctx context.Context, q Querier, activityID string, dis
 		}
 	}
 	return out, nil
+}
+
+// probeStreamSources returns the effective stream sources of one activity
+// for the given distance source, applied value and elevation-model flag,
+// as a decision of the current algorithm version.
+func probeStreamSources(ctx context.Context, q Querier, activityID string, distance valuecheck.Source, appliedM *float64, elevationDEM bool) (model.EffectiveStreamSources, error) {
+	src := model.EffectiveStreamSources{
+		ActivityID:       activityID,
+		DistanceSource:   string(distance),
+		DistanceAppliedM: appliedM,
+		AlgorithmVersion: valuecheck.AlgorithmVersion,
+		ElevationDEM:     elevationDEM,
+	}
+	var pointCount *int
+	if err := q.QueryRow(ctx, `
+		SELECT a.started_at, a.ended_at, t.point_count
+		FROM activities a
+		LEFT JOIN activity_tracks t ON t.activity_id = a.id
+		WHERE a.id = $1`, activityID).Scan(&src.StartedAt, &src.EndedAt, &pointCount); err != nil {
+		return src, fmt.Errorf("probe effective stream sources: %w", err)
+	}
+	windowS := int64(-1)
+	if src.EndedAt != nil {
+		windowS = max(0, int64(src.EndedAt.Sub(src.StartedAt)/time.Second))
+	}
+	pc := 0
+	if pointCount != nil {
+		pc = *pointCount
+	}
+	src.PointCountHint = streamCapacityHint(pc, windowS)
+	return src, nil
 }
