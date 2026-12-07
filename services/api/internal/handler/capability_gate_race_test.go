@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
 )
 
 // TestDetectCapabilitiesForGateConcurrent exercises the capability gate from
@@ -56,4 +57,37 @@ func TestDetectCapabilitiesForGateConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// TestRuntimeCapabilitiesAgreeAcrossGateAndStatus checks that the capability
+// gate, system status and the exported runtime view report the same routing
+// availability when a unified router is loaded.
+func TestRuntimeCapabilitiesAgreeAcrossGateAndStatus(t *testing.T) {
+	setup := newTestRoutingHandler(t)
+	h := setup.Handler
+	capabilities.InvalidateCache()
+	t.Cleanup(capabilities.InvalidateCache)
+	ctx := context.Background()
+
+	gate := h.detectCapabilitiesForGate(ctx)
+	status := h.capabilitiesForStatus(ctx)
+	runtime := h.RuntimeCapabilities(ctx)
+	for _, key := range []string{
+		capabilities.KeyBadRouter,
+		capabilities.KeyRouting,
+		capabilities.KeyRoutingTiles,
+		capabilities.KeyIsochrone,
+		capabilities.KeyRouteSuggestion,
+	} {
+		if status.Features[key] != gate.Features[key] || runtime.Features[key] != gate.Features[key] {
+			t.Fatalf("%q disagrees: gate=%+v status=%+v runtime=%+v", key, gate.Features[key], status.Features[key], runtime.Features[key])
+		}
+	}
+	if !status.Features[capabilities.KeyBadRouter].Available {
+		t.Fatalf("status %q = %+v, want available via loaded router", capabilities.KeyBadRouter, status.Features[capabilities.KeyBadRouter])
+	}
+	matrix := systemstatus.FeatureMatrixFromCapabilities(status)
+	if got := matrix[capabilities.KeyBadRouter].State; got != systemstatus.StatusOK {
+		t.Fatalf("feature matrix %q state = %q, want %q", capabilities.KeyBadRouter, got, systemstatus.StatusOK)
+	}
 }

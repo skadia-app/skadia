@@ -149,3 +149,35 @@ func TestDetectCachesPoolAndNoPoolResultsSeparately(t *testing.T) {
 		t.Fatal("detection without a pool populated the cache entry used by pool-backed callers")
 	}
 }
+
+func TestApplyLoadedRouterMarksConfiguredRoutingFeaturesAvailable(t *testing.T) {
+	full := BuildFromRuntime(DetectInput{DeploymentProfile: "full"}, RuntimeProbeState{})
+	if full.FeatureEnabled(KeyBadRouter) || full.BadRouter {
+		t.Fatalf("fixture: %q unexpectedly available before override", KeyBadRouter)
+	}
+	full.ApplyLoadedRouter()
+	for _, key := range loadedRouterFeatureKeys {
+		state := full.Features[key]
+		if !state.Configured {
+			continue
+		}
+		if !state.Available || state.Reason != "" {
+			t.Fatalf("%q = %+v after override, want available without reason", key, state)
+		}
+	}
+	if !full.BadRouter || !full.Routing {
+		t.Fatalf("legacy booleans not re-derived: badrouter=%v routing=%v", full.BadRouter, full.Routing)
+	}
+
+	core := BuildFromRuntime(DetectInput{DeploymentProfile: "core"}, RuntimeProbeState{})
+	before := maps.Clone(core.Features)
+	core.ApplyLoadedRouter()
+	for _, key := range loadedRouterFeatureKeys {
+		if before[key].Configured {
+			continue
+		}
+		if core.Features[key] != before[key] {
+			t.Fatalf("unconfigured %q changed by override: %+v -> %+v", key, before[key], core.Features[key])
+		}
+	}
+}

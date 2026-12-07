@@ -85,6 +85,14 @@ func (h *Handler) featureNotAvailableReasonWithContext(ctx context.Context, key 
 	return capabilities.ReasonMissingArtifacts
 }
 
+// RuntimeCapabilities returns the capabilities this API process can serve:
+// runtime detection plus the routing features provided by a loaded unified
+// router. The capability gate, the capabilities endpoint, system status and
+// the agent tool runtime all use this view so they agree.
+func (h *Handler) RuntimeCapabilities(ctx context.Context) capabilities.Capabilities {
+	return h.detectCapabilitiesForGate(ctx)
+}
+
 func (h *Handler) detectCapabilitiesForGate(ctx context.Context) capabilities.Capabilities {
 	var pool *pgxpool.Pool
 	if h != nil && h.DB != nil {
@@ -92,24 +100,17 @@ func (h *Handler) detectCapabilitiesForGate(ctx context.Context) capabilities.Ca
 	}
 	input := h.detectInputForGate()
 	caps := capabilities.Detect(ctx, pool, input)
-	if h != nil && h.GraphManager != nil && h.GraphManager.UnifiedRouter() != nil {
-		for _, key := range []string{
-			capabilities.KeyBadRouter,
-			capabilities.KeyRouting,
-			capabilities.KeyRoutingTiles,
-			capabilities.KeyIsochrone,
-			capabilities.KeyRouteSuggestion,
-		} {
-			state, ok := caps.Features[key]
-			if ok && state.Configured {
-				state.Available = true
-				state.Reason = ""
-				caps.Features[key] = state
-			}
-		}
-		caps.ApplyLegacyBooleans()
-	}
+	h.applyLoadedRouter(&caps)
 	return caps
+}
+
+// applyLoadedRouter marks routing features available when this process has a
+// unified router loaded. caps must be a private copy, as returned by
+// capabilities.Detect.
+func (h *Handler) applyLoadedRouter(caps *capabilities.Capabilities) {
+	if h != nil && h.GraphManager != nil && h.GraphManager.UnifiedRouter() != nil {
+		caps.ApplyLoadedRouter()
+	}
 }
 
 func (h *Handler) detectInputForGate() capabilities.DetectInput {
