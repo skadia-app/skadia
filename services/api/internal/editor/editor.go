@@ -7,7 +7,7 @@ import (
 )
 
 // MetricsFromStreams recalculates summary metrics from a slice of stream points.
-// Used after a trim operation to update the activity row without re-parsing the file.
+// WindowMetrics builds the values of a trim or split window on it.
 func MetricsFromStreams(points []model.StreamPoint) StreamMetrics {
 	if len(points) == 0 {
 		return StreamMetrics{}
