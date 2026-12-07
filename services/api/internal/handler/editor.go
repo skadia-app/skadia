@@ -612,12 +612,19 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 }
 
 // recalcActivityMetricsFromStreams reloads streams from DB and recalculates
-// distance, speed, max_speed, avg_hr, max_hr for the activity.
+// distance, speed, max_speed, avg_hr, max_hr for the activity, over the
+// window its trims and splits leave (the stored streams keep the whole
+// recording).
 func (h *Handler) recalcActivityMetricsFromStreams(ctx context.Context, activityID, userID string) error {
 	points, err := h.DB.GetStreamPoints(ctx, activityID)
 	if err != nil {
 		return fmt.Errorf("get stream points: %w", err)
 	}
+	window, err := h.currentEditWindow(ctx, activityID, userID)
+	if err != nil {
+		return fmt.Errorf("resolve edit window: %w", err)
+	}
+	points = window.Filter(points)
 	if len(points) == 0 {
 		return nil
 	}

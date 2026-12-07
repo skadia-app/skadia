@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -39,6 +40,11 @@ import (
 // The original streams are not deleted; the activity metadata is updated to
 // reflect the new time window and recalculated metrics.
 //
+// The bounds must lie inside the activity's current window (its stored trims
+// and splits): a trim only narrows. The window values come from
+// editor.WindowMetrics, the same derivation a reprocess replays, and the
+// metric update and the audit record are written together.
+//
 // POST /api/v1/activities/{id}/trim
 // Body: { "trim_start": "RFC3339", "trim_end": "RFC3339" }
 func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
@@ -47,9 +53,10 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	activityID := chi.URLParam(r, "id")
+	ctx := r.Context()
 
 	// Ownership check.
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
+	activity, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil {
 		slog.Error("trim: get activity failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
@@ -70,6 +77,28 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.TrimStart == nil && req.TrimEnd == nil {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "at least one of trim_start or trim_end is required", r.URL.Path)
+		return
+	}
+
+	// Serialize against a reprocess and other edits of this activity, then
+	// read the activity and its window again under the lock.
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		slog.Error("trim: acquire activity lock failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	defer unlock()
+	activity, err = h.DB.GetActivity(ctx, activityID)
+	if err != nil || activity == nil {
+		slog.Error("trim: reload activity failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	}
+	current, err := h.currentEditWindow(ctx, activityID, userID)
+	if err != nil {
+		slog.Error("trim: resolve current window failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve the activity's edits", r.URL.Path)
 		return
 	}
 
@@ -100,9 +129,13 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim_start must be before trim_end", r.URL.Path)
 		return
 	}
+	if (current.From != nil && trimStart.Before(*current.From)) || (current.To != nil && trimEnd.After(*current.To)) {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "trim bounds must lie inside the activity's current time range", r.URL.Path)
+		return
+	}
 
 	// Load stream data to recalculate metrics.
-	streams, err := h.DB.GetStreamPoints(r.Context(), activityID)
+	streams, err := h.DB.GetStreamPoints(ctx, activityID)
 	if err != nil {
 		slog.Error("trim: get streams failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
@@ -110,32 +143,39 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Filter to the trimmed window and recalculate metrics.
-	trimmed := editor.FilterStreamsByWindow(streams, trimStart, trimEnd)
-	metrics := editor.MetricsFromStreams(trimmed)
+	totals, err := editor.WindowMetrics(editor.Window{From: &trimStart, To: &trimEnd}.Filter(streams),
+		activity.SportType, derefString(activity.SubType))
+	if errors.Is(err, editor.ErrWindowTooFewPoints) {
+		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "trim window holds fewer than 2 stream points", r.URL.Path)
+		return
+	}
+	if err != nil {
+		slog.Error("trim: window metrics failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to compute trim metrics", r.URL.Path)
+		return
+	}
 
-	// Persist updated metrics to the activities table.
-	if err := h.applyTrimMetrics(r.Context(), activityID, metrics); err != nil {
+	// Persist the metrics and the audit record together: a reprocess replays
+	// the window from the audit record.
+	editData, _ := json.Marshal(map[string]any{
+		"trim_start": trimStart.Format(time.RFC3339Nano),
+		"trim_end":   trimEnd.Format(time.RFC3339Nano),
+	})
+	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+		if err := applyWindowTotals(ctx, tx, activityID, totals); err != nil {
+			return err
+		}
+		return insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditTrim, editData)
+	})
+	if err != nil {
 		slog.Error("trim: update metrics failed", "id", activityID, "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update activity metrics", r.URL.Path)
 		return
 	}
-	h.refreshActivityFilePathBestEffort(r.Context(), userID, activityID, "")
-
-	// Record in activity_edits audit log.
-	editData, _ := json.Marshal(map[string]any{
-		"trim_start": trimStart.Format(time.RFC3339),
-		"trim_end":   trimEnd.Format(time.RFC3339),
-	})
-	if _, execErr := h.DB.Pool.Exec(r.Context(),
-		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
-		 VALUES ($1, $2, 'trim', $3)`,
-		activityID, userID, editData,
-	); execErr != nil {
-		slog.Warn("trim: failed to insert audit record", "id", activityID, "error", execErr)
-	}
+	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
 
 	// Append trim edits to the S3 sidecar.
-	h.appendSidecarEdits(r.Context(), userID, activityID, []editor.Edit{
+	h.appendSidecarEdits(ctx, userID, activityID, []editor.Edit{
 		{
 			Type:      "trim_start",
 			Timestamp: req.TrimStart,
@@ -147,7 +187,7 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 	})
 
 	// Return updated activity.
-	updated, err := h.DB.GetActivity(r.Context(), activityID)
+	updated, err := h.DB.GetActivity(ctx, activityID)
 	if err != nil || updated == nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to reload activity", r.URL.Path)
 		return
@@ -155,16 +195,12 @@ func (h *Handler) TrimActivity(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, updated)
 }
 
-// applyTrimMetrics updates activities table with recalculated values from trim.
-func (h *Handler) applyTrimMetrics(ctx context.Context, activityID string, m editor.StreamMetrics) error {
-	endedAt := m.EndedAt
-	elapsed := m.ElapsedS
-	moving := m.MovingS
-	dist := m.DistanceM
-	avgSpd := m.AvgSpeedMS
-	maxSpd := m.MaxSpeedMS
-
-	_, err := h.DB.Pool.Exec(ctx,
+// applyWindowTotals writes the values of an edit window to the activity row.
+// A value the window points cannot provide (distance, speed, heart rate,
+// power, cadence, temperature) keeps the stored value; a zero moving time and
+// a window without positions are stored as no value.
+func applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, m editor.WindowTotals) error {
+	_, err := tx.Exec(ctx,
 		`UPDATE activities SET
 			started_at      = $2,
 			ended_at        = $3,
@@ -179,24 +215,45 @@ func (h *Handler) applyTrimMetrics(ctx context.Context, activityID string, m edi
 			max_power_w     = COALESCE($12, max_power_w),
 			avg_cadence     = COALESCE($13, avg_cadence),
 			avg_temperature_c = COALESCE($14, avg_temperature_c),
+			start_location  = CASE WHEN $15::float8 IS NULL THEN NULL
+			                       ELSE ST_SetSRID(ST_MakePoint($16::float8, $15::float8), 4326) END,
+			end_location    = CASE WHEN $17::float8 IS NULL THEN NULL
+			                       ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
 			has_edits       = true
 		WHERE id = $1`,
 		activityID,
 		m.StartedAt,
-		endedAt,
-		elapsed,
-		moving,
-		dist,
-		avgSpd,
-		maxSpd,
+		m.EndedAt,
+		m.ElapsedS,
+		nilIfZero(m.MovingS),
+		m.DistanceM,
+		m.AvgSpeedMS,
+		m.MaxSpeedMS,
 		m.AvgHR,
 		m.MaxHR,
 		m.AvgPW,
 		m.MaxPW,
 		m.AvgCad,
 		m.AvgTemp,
+		m.StartLat, m.StartLng,
+		m.EndLat, m.EndLng,
 	)
-	return err
+	if err != nil {
+		return fmt.Errorf("update window metrics: %w", err)
+	}
+	return nil
+}
+
+// insertWindowEdit records a trim or split in the activity_edits audit log.
+func insertWindowEdit(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
+		 VALUES ($1, $2, $3, $4)`,
+		activityID, userID, editType, editData,
+	); err != nil {
+		return fmt.Errorf("insert %s audit record: %w", editType, err)
+	}
+	return nil
 }
 
 // currentEditWindow returns the window the activity covers after its stored
@@ -251,6 +308,23 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Serialize against a reprocess and other edits of this activity, then
+	// read the activity again under the lock.
+	ctx := r.Context()
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		slog.Error("split: acquire activity lock failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	defer unlock()
+	activity, err = h.DB.GetActivity(ctx, activityID)
+	if err != nil || activity == nil {
+		slog.Error("split: reload activity failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	}
+
 	// Idempotency guard: check whether a split at this exact timestamp has already
 	// been applied to this activity. Prevents double-splits on retried requests.
 	{
@@ -298,25 +372,17 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	part1Streams := editor.Window{From: current.From, To: &splitAt}.Filter(streams)
 	part2Streams := editor.Window{From: &splitAt, To: current.To}.Filter(streams)
 
-	if len(part1Streams) < 2 {
+	subType := derefString(activity.SubType)
+	metrics1, err := editor.WindowMetrics(part1Streams, activity.SportType, subType)
+	if err != nil {
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "split point too close to activity start (fewer than 2 stream points in part 1)", r.URL.Path)
 		return
 	}
-	if len(part2Streams) < 2 {
+	metrics2, err := editor.WindowMetrics(part2Streams, activity.SportType, subType)
+	if err != nil {
 		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "split point too close to activity end (fewer than 2 stream points in part 2)", r.URL.Path)
 		return
 	}
-
-	metrics1 := editor.MetricsFromStreams(part1Streams)
-	metrics2 := editor.MetricsFromStreams(part2Streams)
-
-	// Update the original activity to reflect part 1.
-	if err := h.applyTrimMetrics(r.Context(), activityID, metrics1); err != nil {
-		slog.Error("split: update part1 metrics failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to update activity metrics", r.URL.Path)
-		return
-	}
-	h.refreshActivityFilePathBestEffort(r.Context(), userID, activityID, "")
 
 	// Determine suffix for the new activity title.
 	origTitle := "(Teil 2)"
@@ -324,9 +390,25 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		origTitle = *activity.Title + " (Teil 2)"
 	}
 
-	// Create the new activity for part 2 by copying the original's properties.
+	// Update the original activity to part 1, create the activity for part 2
+	// by copying the original's properties, and record both audit rows in one
+	// transaction: a reprocess replays each part's window from its row.
 	newID := uuid.New().String()
-	_, err = h.DB.Pool.Exec(r.Context(), `
+	editData, _ := json.Marshal(map[string]any{
+		"split_at":        req.SplitAt,
+		"new_activity_id": newID,
+		"part":            1,
+	})
+	editData2, _ := json.Marshal(map[string]any{
+		"split_at":             req.SplitAt,
+		"original_activity_id": activityID,
+		"part":                 2,
+	})
+	err = pgx.BeginFunc(ctx, h.DB.Pool, func(tx pgx.Tx) error {
+		if err := applyWindowTotals(ctx, tx, activityID, metrics1); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id,
 			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
@@ -343,6 +425,7 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			avg_heart_rate, max_heart_rate,
 			avg_power_w, max_power_w,
 			avg_cadence, avg_temperature_c,
+			start_location, end_location,
 			has_edits
 		)
 		SELECT
@@ -361,50 +444,44 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			$11, $12,
 			$13, $14,
 			$15, $16,
+			CASE WHEN $17::float8 IS NULL THEN NULL
+			     ELSE ST_SetSRID(ST_MakePoint($18::float8, $17::float8), 4326) END,
+			CASE WHEN $19::float8 IS NULL THEN NULL
+			     ELSE ST_SetSRID(ST_MakePoint($20::float8, $19::float8), 4326) END,
 			true
 		FROM activities WHERE id = $1`,
-		activityID, newID, origTitle,
-		metrics2.StartedAt,
-		func() any {
-			if metrics2.EndedAt.IsZero() {
-				return nil
-			}
-			return metrics2.EndedAt
-		}(),
-		metrics2.ElapsedS,
-		metrics2.MovingS,
-		func() any {
-			if metrics2.DistanceM == 0 {
-				return nil
-			}
-			return metrics2.DistanceM
-		}(),
-		func() any {
-			if metrics2.AvgSpeedMS == 0 {
-				return nil
-			}
-			return metrics2.AvgSpeedMS
-		}(),
-		func() any {
-			if metrics2.MaxSpeedMS == 0 {
-				return nil
-			}
-			return metrics2.MaxSpeedMS
-		}(),
-		metrics2.AvgHR, metrics2.MaxHR,
-		metrics2.AvgPW, metrics2.MaxPW,
-		metrics2.AvgCad, metrics2.AvgTemp,
-	)
+			activityID, newID, origTitle,
+			metrics2.StartedAt,
+			metrics2.EndedAt,
+			metrics2.ElapsedS,
+			nilIfZero(metrics2.MovingS),
+			nilIfZero(metrics2.DistanceM),
+			nilIfZero(metrics2.AvgSpeedMS),
+			nilIfZero(metrics2.MaxSpeedMS),
+			metrics2.AvgHR, metrics2.MaxHR,
+			metrics2.AvgPW, metrics2.MaxPW,
+			metrics2.AvgCad, metrics2.AvgTemp,
+			metrics2.StartLat, metrics2.StartLng,
+			metrics2.EndLat, metrics2.EndLng,
+		); err != nil {
+			return fmt.Errorf("create split activity: %w", err)
+		}
+		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditSplit, editData); err != nil {
+			return err
+		}
+		return insertWindowEdit(ctx, tx, newID, userID, editor.AuditEditSplit, editData2)
+	})
 	if err != nil {
-		slog.Error("split: create new activity failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to create split activity", r.URL.Path)
+		slog.Error("split: write parts failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to split activity", r.URL.Path)
 		return
 	}
+	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
 
 	// Mirror the source activity's primary gear assignment onto the new activity.
 	// Best-effort: split should not fail if no gear was assigned. Source value
 	// 'split' is informational; the row remains semantically a primary assignment.
-	if _, err := h.DB.Pool.Exec(r.Context(), `
+	if _, err := h.DB.Pool.Exec(ctx, `
 		INSERT INTO activity_gear_assignments
 			(id, user_id, activity_id, gear_id, role_key, source, quantity)
 		SELECT gen_random_uuid(), aga.user_id, $2::uuid, aga.gear_id, 'primary', 'split', 1
@@ -416,7 +493,7 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Copy part2 streams to the new activity.
-	if err := h.DB.InsertStreams(r.Context(), newID, part2Streams); err != nil {
+	if err := h.DB.InsertStreams(ctx, newID, part2Streams); err != nil {
 		slog.Error("split: insert streams for new activity failed", "new_id", newID, "error", err)
 		// Best-effort: don't fail the entire operation but log it.
 	}
@@ -429,41 +506,13 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(trackPts) >= 2 {
-		if err := h.DB.InsertTrack(r.Context(), newID, trackPts); err != nil {
+		if err := h.DB.InsertTrack(ctx, newID, trackPts); err != nil {
 			slog.Warn("split: insert track for new activity failed", "new_id", newID, "error", err)
 		}
 	}
 
-	// Record split edit for original activity.
-	editData, _ := json.Marshal(map[string]any{
-		"split_at":        req.SplitAt,
-		"new_activity_id": newID,
-		"part":            1,
-	})
-	if _, execErr := h.DB.Pool.Exec(r.Context(),
-		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
-		 VALUES ($1, $2, 'split', $3)`,
-		activityID, userID, editData,
-	); execErr != nil {
-		slog.Warn("split: failed to insert audit record for part1", "id", activityID, "error", execErr)
-	}
-
-	// Record split edit for new activity.
-	editData2, _ := json.Marshal(map[string]any{
-		"split_at":             req.SplitAt,
-		"original_activity_id": activityID,
-		"part":                 2,
-	})
-	if _, execErr := h.DB.Pool.Exec(r.Context(),
-		`INSERT INTO activity_edits (activity_id, user_id, edit_type, edit_data)
-		 VALUES ($1, $2, 'split', $3)`,
-		newID, userID, editData2,
-	); execErr != nil {
-		slog.Warn("split: failed to insert audit record for part2", "new_id", newID, "error", execErr)
-	}
-
 	splitAtStr := req.SplitAt
-	h.appendSidecarEdits(r.Context(), userID, activityID, []editor.Edit{
+	h.appendSidecarEdits(ctx, userID, activityID, []editor.Edit{
 		{Type: "trim_end", Timestamp: &splitAtStr},
 	})
 
@@ -471,6 +520,15 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 		"activity_id":     activityID,
 		"new_activity_id": newID,
 	})
+}
+
+// nilIfZero returns nil for a zero value, for columns that store no value
+// instead of zero.
+func nilIfZero[T int | float64](v T) any {
+	if v == 0 {
+		return nil
+	}
+	return v
 }
 
 // mergeStreamFields copies the specified stream columns from the source activity's
