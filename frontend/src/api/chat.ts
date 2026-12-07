@@ -7,13 +7,55 @@ export interface ChatSession {
   updated_at: string
 }
 
+export interface ChatTokenUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+
+export interface PersistedToolCall {
+  id?: string
+  tool: string
+  args?: unknown
+  result?: string
+}
+
+export interface PersistedLoadedTools {
+  names: string[]
+  reason?: string
+  intent?: string
+  expansion_level?: number
+  omitted_tools?: Array<{ name: string; reason?: string }>
+}
+
+export interface PersistedConfirmation {
+  tool_call_id: string
+  tool: string
+  summary: string
+  preview?: unknown
+  expires_at_iso?: string
+  status: 'confirmed' | 'declined' | 'expired'
+  reason?: string
+}
+
+export interface PersistedChatMetadata {
+  loaded_tools?: PersistedLoadedTools
+  confirmations?: PersistedConfirmation[]
+  usage?: ChatTokenUsage
+  context_usage?: ChatTokenUsage
+  hops?: number
+  context_window?: number
+}
+
 export interface ChatMessage {
   id: string
   session_id: string
   role: 'user' | 'assistant' | 'tool'
   content: string
-  tool_calls?: unknown
+  tool_calls?: PersistedToolCall[]
   sources?: string[]
+  metadata?: PersistedChatMetadata
+  is_error?: boolean
   created_at: string
 }
 

@@ -3,11 +3,13 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -36,6 +38,95 @@ func TestPutMLUserSettingAcceptsValidChatProfileContextWindow(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+}
+
+func TestValidateMLUserSettingChatProfileBoundsAndLegacyTolerance(t *testing.T) {
+	validCases := []string{
+		`{"enabled":true,"base_profile":"auto","overrides":{}}`,
+		`{"enabled":true,"base_profile":"custom","overrides":{"max_context_tokens":null,"max_tools":12,"max_tools_per_turn":4,"tool_result_limit":20,"few_shot_count":0,"system_prompt_mode":"standard","history_messages":30,"max_response_tokens":16000,"temperature":0.5,"top_p":0.9,"presence_penalty":-0.5,"use_router":true,"enable_sql_agent":true,"top_k":40,"schema_mode":"filtered","sql_complexity":"simple","max_sql_retries":1,"reasoning_mode":"free"}}`,
+	}
+	for _, raw := range validCases {
+		var body any
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if err := validateMLUserSetting("chat_profile", body); err != nil {
+			t.Fatalf("validateMLUserSetting(%s) = %v, want nil", raw, err)
+		}
+	}
+
+	invalidCases := []string{
+		`{"enabled":"yes"}`,
+		`{"base_profile":"ultra"}`,
+		`{"overrides":"not-an-object"}`,
+		`{"overrides":{"max_tools":0}}`,
+		`{"overrides":{"max_tools":31}}`,
+		`{"overrides":{"max_tools_per_turn":6}}`,
+		`{"overrides":{"tool_result_limit":2}}`,
+		`{"overrides":{"few_shot_count":-1}}`,
+		`{"overrides":{"system_prompt_mode":"verbose"}}`,
+		`{"overrides":{"history_messages":4}}`,
+		`{"overrides":{"history_messages":31}}`,
+		`{"overrides":{"max_response_tokens":400}}`,
+		`{"overrides":{"temperature":2.5}}`,
+		`{"overrides":{"top_p":0}}`,
+		`{"overrides":{"presence_penalty":3}}`,
+		`{"overrides":{"use_router":"true"}}`,
+	}
+	for _, raw := range invalidCases {
+		var body any
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if err := validateMLUserSetting("chat_profile", body); err == nil {
+			t.Fatalf("validateMLUserSetting(%s) = nil, want error", raw)
+		}
+	}
+}
+
+func TestGetChatProfileDefaultsReturnsAutoMetadataWithoutKeyDecrypt(t *testing.T) {
+	pool := fusionTestPool(t)
+	h := newTestHandler(t, pool)
+	userID := insertTestUser(t, pool)
+
+	// Seed tool_agent with ciphertext that cannot be decrypted (no encryption key configured)
+	// to prove GetChatProfileDefaults never decrypts API keys.
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, api_key_enc, context_window, enabled, eval_status)
+		VALUES ('tool_agent', 'openai_compat', 'https://api.example.test/v1', 'mistral-22b', 'not-valid-ciphertext', 32768, true, 'passed')
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			api_key_enc = EXCLUDED.api_key_enc,
+			context_window = EXCLUDED.context_window,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status
+	`); err != nil {
+		t.Fatalf("seed tool_agent: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/settings/ml/chat-profile-defaults", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, userID))
+	rec := httptest.NewRecorder()
+	h.GetChatProfileDefaults(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	var got agent.ProfileDefaults
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.DefaultProfile != "auto" {
+		t.Fatalf("default_profile = %q, want auto", got.DefaultProfile)
+	}
+	if got.AutoResolvedProfile != "medium" {
+		t.Fatalf("auto_resolved_profile = %q, want medium", got.AutoResolvedProfile)
+	}
+	if got.ActiveContextWindow == nil || *got.ActiveContextWindow != 32768 {
+		t.Fatalf("active_context_window = %v, want 32768", got.ActiveContextWindow)
 	}
 }
 

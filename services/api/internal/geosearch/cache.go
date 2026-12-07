@@ -1,6 +1,7 @@
 package geosearch
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -169,4 +170,22 @@ func quotaKey(userID string) string {
 		return "anonymous"
 	}
 	return userID
+}
+
+type limiterQuotaAdapter struct {
+	limiter *Limiter
+}
+
+// NewLimiterQuotaAdapter adapts an in-memory *Limiter to the context-aware
+// QuotaLimiter interface. A nil *Limiter reports QuotaStatusUnlimited.
+func NewLimiterQuotaAdapter(l *Limiter) QuotaLimiter {
+	return limiterQuotaAdapter{limiter: l}
+}
+
+func (a limiterQuotaAdapter) Check(_ context.Context, userID string) QuotaState {
+	return a.limiter.Check(userID)
+}
+
+func (a limiterQuotaAdapter) Allow(_ context.Context, userID string) QuotaState {
+	return a.limiter.Allow(userID)
 }

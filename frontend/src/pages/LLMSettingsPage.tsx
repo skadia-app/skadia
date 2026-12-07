@@ -9,6 +9,7 @@ import {
   fetchLLMModels,
   testLLMConnection,
   runLLMEval,
+  deleteLLMModelEval,
   waiveLLMEval,
   type LLMBackendType,
   type LLMModelInfo,
@@ -392,6 +393,12 @@ export default function LLMSettingsPage() {
   const separateRoles = separateRolesOverride ?? hasActiveSeparateConfig
   const sharedRoleNames = roles.map(config => config.role)
 
+  const handleConfigChange = () => {
+    qc.invalidateQueries({ queryKey: ['llm-config'] })
+    qc.invalidateQueries({ queryKey: ['user-llm-options'] })
+    qc.invalidateQueries({ queryKey: ['ml-user-settings', 'chat-profile-defaults'] })
+  }
+
   return (
     <div className="space-y-6">
       <div>
@@ -423,23 +430,247 @@ export default function LLMSettingsPage() {
             roles={roles}
             primaryConfig={primaryRole}
             roleNames={sharedRoleNames}
-            onSave={() => qc.invalidateQueries({ queryKey: ['llm-config'] })}
+            onSave={handleConfigChange}
           />
         ) : (
           roles.map(config => {
             const role = config.role
-            return (
-              <LLMRoleCard
-                key={role}
-                role={role}
-                config={config}
-                onSave={() => qc.invalidateQueries({ queryKey: ['llm-config'] })}
-              />
-            )
+            return <LLMRoleCard key={role} role={role} config={config} onSave={handleConfigChange} />
           })
         )}
       </div>
       <OcrPromptsSection />
+    </div>
+  )
+}
+
+interface AlternateModelEntry {
+  modelName: string
+  state: 'approved' | 'failed' | 'stale'
+}
+
+function collectAlternateModelEntries(config: LLMSystemConfig | undefined): AlternateModelEntry[] {
+  if (!config) return []
+  const savedPrimary = (config.model_name ?? '').trim()
+  const approvedSet = new Set((config.approved_override_models ?? []).map(m => m.trim()).filter(Boolean))
+  const byName = new Map<string, AlternateModelEntry>()
+  for (const name of approvedSet) {
+    byName.set(name, { modelName: name, state: 'approved' })
+  }
+  const rawList = Array.isArray(config.eval_report?.model_evals)
+    ? (config.eval_report.model_evals as Record<string, unknown>[])
+    : []
+  for (const item of rawList) {
+    const identity =
+      item && typeof item.identity === 'object' && item.identity !== null
+        ? (item.identity as Record<string, unknown>)
+        : undefined
+    const rawName =
+      (typeof item?.model_name === 'string' && item.model_name.trim()) ||
+      (typeof identity?.model_name === 'string' && identity.model_name.trim()) ||
+      ''
+    if (!rawName || rawName === savedPrimary || approvedSet.has(rawName)) {
+      continue
+    }
+    const status = typeof item?.status === 'string' ? item.status : ''
+    // Later entries in model_evals supersede earlier ones for the same model name.
+    byName.set(rawName, {
+      modelName: rawName,
+      state: status === 'failed' ? 'failed' : 'stale',
+    })
+  }
+  return Array.from(byName.values()).sort((a, b) => a.modelName.localeCompare(b.modelName))
+}
+
+function ToolAgentAlternateModelsSection({
+  config,
+  primaryModel,
+  discoveredModels,
+  enabled,
+  isDirty,
+  onChanged,
+}: {
+  config: LLMSystemConfig | undefined
+  primaryModel: string
+  discoveredModels: LLMModelInfo[]
+  enabled: boolean
+  isDirty: boolean
+  onChanged: () => void
+}) {
+  const { t } = useTranslation()
+  const inputID = useId()
+  const datalistID = useId()
+  const [open, setOpen] = useState(false)
+  const [candidate, setCandidate] = useState('')
+  const [isRunning, setIsRunning] = useState(false)
+  const [deletingModel, setDeletingModel] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null)
+
+  const entries = collectAlternateModelEntries(config)
+  const approvedCount = entries.filter(e => e.state === 'approved').length
+  const trimmedCandidate = candidate.trim()
+  const sameAsPrimary = trimmedCandidate !== '' && trimmedCandidate === primaryModel.trim()
+  const candidateSuggestions = discoveredModels.filter(
+    m => m.name.trim() !== '' && m.name.trim() !== primaryModel.trim(),
+  )
+  const canEvaluate = enabled && !isDirty && trimmedCandidate !== '' && !sameAsPrimary && !isRunning
+
+  const handleEvaluateAlternate = async () => {
+    if (!canEvaluate) return
+    setIsRunning(true)
+    setFeedback(null)
+    try {
+      const res = await runLLMEval('tool_agent', trimmedCandidate)
+      if (res.error) {
+        setFeedback({ ok: false, message: res.error })
+      } else if (res.status === 'passed') {
+        setFeedback({
+          ok: true,
+          message: t('llmSettings.alternateModels.evalPassed', { model: trimmedCandidate }),
+        })
+        setCandidate('')
+      } else {
+        const failed = res.failed_cases?.join(', ')
+        setFeedback({
+          ok: false,
+          message: failed
+            ? t('llmSettings.alternateModels.evalFailedWithCases', { model: trimmedCandidate, cases: failed })
+            : t('llmSettings.alternateModels.evalFailed', { model: trimmedCandidate }),
+        })
+      }
+      onChanged()
+    } catch (err) {
+      setFeedback({ ok: false, message: mutationErrorMessage(err, t) })
+    } finally {
+      setIsRunning(false)
+    }
+  }
+
+  const handleDeleteAlternate = async (modelName: string) => {
+    setDeletingModel(modelName)
+    setFeedback(null)
+    try {
+      await deleteLLMModelEval('tool_agent', modelName)
+      onChanged()
+    } catch (err) {
+      setFeedback({ ok: false, message: mutationErrorMessage(err, t) })
+    } finally {
+      setDeletingModel(null)
+    }
+  }
+
+  return (
+    <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800/60">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        className="w-full flex items-center justify-between py-1 text-left text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer transition-colors"
+      >
+        <span className="flex items-center gap-2">
+          <span>{t('llmSettings.alternateModels.title')}</span>
+          {approvedCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 font-mono text-[11px]">
+              {approvedCount}
+            </span>
+          )}
+        </span>
+        <span className="text-neutral-400">{open ? '−' : '+'}</span>
+      </button>
+
+      {open && (
+        <div className="mt-2 space-y-3">
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('llmSettings.alternateModels.description')}
+          </p>
+
+          {entries.length === 0 ? (
+            <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">
+              {t('llmSettings.alternateModels.empty')}
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {entries.map(entry => (
+                <li
+                  key={entry.modelName}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-neutral-200 dark:border-neutral-700 px-3 py-1.5 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-mono text-neutral-800 dark:text-neutral-200 truncate">{entry.modelName}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[11px] whitespace-nowrap ${
+                        entry.state === 'approved'
+                          ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300'
+                          : entry.state === 'failed'
+                            ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'
+                      }`}
+                    >
+                      {entry.state === 'approved'
+                        ? t('llmSettings.alternateModels.statusApproved')
+                        : entry.state === 'failed'
+                          ? t('llmSettings.alternateModels.statusFailed')
+                          : t('llmSettings.alternateModels.statusStale')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAlternate(entry.modelName)}
+                    disabled={deletingModel === entry.modelName}
+                    className="cursor-pointer text-xs text-neutral-500 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {t('llmSettings.alternateModels.remove')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <label htmlFor={inputID} className="sr-only">
+              {t('llmSettings.alternateModels.inputLabel')}
+            </label>
+            <input
+              id={inputID}
+              type="text"
+              list={candidateSuggestions.length > 0 ? datalistID : undefined}
+              value={candidate}
+              onChange={e => setCandidate(e.target.value)}
+              placeholder={t('llmSettings.alternateModels.inputPlaceholder')}
+              className="flex-1 min-w-[12rem] rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-1.5 text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
+            />
+            {candidateSuggestions.length > 0 && (
+              <datalist id={datalistID}>
+                {candidateSuggestions.map(m => (
+                  <option key={m.name} value={m.name} />
+                ))}
+              </datalist>
+            )}
+            <button
+              type="button"
+              onClick={handleEvaluateAlternate}
+              disabled={!canEvaluate}
+              className="cursor-pointer px-3 py-1.5 text-xs font-medium rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+            >
+              {isRunning ? t('llmSettings.actions.evaluating') : t('llmSettings.alternateModels.evalButton')}
+            </button>
+          </div>
+
+          {isDirty && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">{t('llmSettings.alternateModels.saveFirst')}</p>
+          )}
+          {sameAsPrimary && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              {t('llmSettings.alternateModels.sameAsPrimary')}
+            </p>
+          )}
+          {feedback && (
+            <p className={`text-xs ${feedback.ok ? 'text-green-600 dark:text-green-400' : 'text-rose-500'}`}>
+              {feedback.message}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -658,7 +889,11 @@ function LLMSharedConfigCard({
           ? t('llmSettings.eval.allActivePassed')
           : t('llmSettings.eval.failedSummary', {
               summary: failed
-                .map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`)
+                .map(item =>
+                  item.result.error
+                    ? `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)} (${item.result.error})`
+                    : `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`,
+                )
                 .join(', '),
             }),
       )
@@ -1022,6 +1257,17 @@ function LLMSharedConfigCard({
             )}
           </div>
           {evalDisabledReason && <p className="text-xs text-amber-600 dark:text-amber-400">{evalDisabledReason}</p>}
+
+          {enabledByRole['tool_agent'] && roleConfigsByName.get('tool_agent') && (
+            <ToolAgentAlternateModelsSection
+              config={roleConfigsByName.get('tool_agent')}
+              primaryModel={modelName}
+              discoveredModels={discoveredModels}
+              enabled={Boolean(enabledByRole['tool_agent'])}
+              isDirty={isDirty}
+              onChanged={onSave}
+            />
+          )}
         </div>
       )}
 
@@ -1227,7 +1473,11 @@ function LLMRoleCard({
         setEvalResult(
           t('llmSettings.eval.failedSummary', {
             summary: failed
-              .map(item => `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`)
+              .map(item =>
+                item.result.error
+                  ? `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)} (${item.result.error})`
+                  : `${getRoleLabel(item.roleName, t)} ${evalStatusLabel(item.result.status, t)}`,
+              )
               .join(', '),
           }),
         )
@@ -1670,6 +1920,16 @@ function LLMRoleCard({
                 <p className="text-xs text-amber-600 dark:text-amber-400">{waiverDisabledReason}</p>
               )}
             </div>
+          )}
+          {!isSharedCard && role === 'tool_agent' && (
+            <ToolAgentAlternateModelsSection
+              config={config}
+              primaryModel={modelName}
+              discoveredModels={discoveredModels}
+              enabled={enabled}
+              isDirty={isDirty}
+              onChanged={onSave}
+            />
           )}
         </div>
       )}

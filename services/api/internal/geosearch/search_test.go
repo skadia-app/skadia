@@ -250,6 +250,80 @@ func TestSearchServiceExternalProviderErrorReturnsUnreachable(t *testing.T) {
 	}
 }
 
+func TestSearchServiceManualConfirmConfirmedExecutesAndPreservesCacheFirstQuota(t *testing.T) {
+	provider := &recordingForwardProvider{results: []Result{{
+		Name:   "Confirmed Place",
+		Type:   "place",
+		Lat:    47.1,
+		Lng:    11.4,
+		Source: SourceExternal,
+	}}}
+	svc := NewService(ServiceConfig{
+		Local:        emptyLocalSearcher{},
+		External:     provider,
+		Policy:       ExternalPolicyManualConfirm,
+		Cache:        NewCache(time.Minute),
+		QuotaLimiter: NewLimiterQuotaAdapter(NewLimiter(1, time.Hour, fixedClock())),
+	})
+
+	opts := SearchOptions{
+		Query:            "Confirmed Place",
+		Type:             "all",
+		Limit:            5,
+		UserID:           "user-a",
+		IncludeExternal:  true,
+		ConsentConfirmed: true,
+	}
+	first, err := svc.Search(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("first Search returned error: %v", err)
+	}
+	if first.ExternalStatus != ExternalStatusAvailable || provider.calls != 1 {
+		t.Fatalf("first = (%q, calls=%d), want available/1", first.ExternalStatus, provider.calls)
+	}
+	if first.Quota == nil || !first.Quota.Used || first.Quota.Remaining != 0 {
+		t.Fatalf("first quota = %#v, want used with remaining=0", first.Quota)
+	}
+
+	// Second call hits cache without burning quota even though remaining=0.
+	second, err := svc.Search(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("second Search returned error: %v", err)
+	}
+	if second.ExternalStatus != ExternalStatusCached || provider.calls != 1 {
+		t.Fatalf("second = (%q, calls=%d), want cached/1", second.ExternalStatus, provider.calls)
+	}
+	if second.Quota == nil || second.Quota.Used {
+		t.Fatalf("second quota = %#v, want cache hit without quota use", second.Quota)
+	}
+}
+
+func TestSearchServiceManualConfirmUnconfiguredReturnsUnconfigured(t *testing.T) {
+	svc := NewService(ServiceConfig{
+		Local:  emptyLocalSearcher{},
+		Policy: ExternalPolicyManualConfirm,
+		Cache:  NewCache(time.Minute),
+		Quota:  NewLimiter(10, time.Hour, fixedClock()),
+	})
+
+	res, err := svc.Search(context.Background(), SearchOptions{
+		Query:           "generic query",
+		Type:            "all",
+		Limit:           5,
+		UserID:          "user-a",
+		IncludeExternal: true,
+	})
+	if err != nil {
+		t.Fatalf("Search returned error: %v", err)
+	}
+	if res.ExternalStatus != ExternalStatusUnconfigured {
+		t.Fatalf("ExternalStatus = %q, want %q", res.ExternalStatus, ExternalStatusUnconfigured)
+	}
+	if res.ConsentRequest != nil {
+		t.Fatalf("ConsentRequest = %#v, want nil when unconfigured", res.ConsentRequest)
+	}
+}
+
 type emptyLocalSearcher struct{}
 
 func (emptyLocalSearcher) SearchLocal(context.Context, SearchOptions) ([]Result, error) {

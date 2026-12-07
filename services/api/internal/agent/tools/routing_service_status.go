@@ -36,10 +36,10 @@ func executeGetAgentServiceStatus(ctx context.Context, deps *Deps, userID string
 		"difficulty_support":    difficultySupportStatus(args.ProfileKey),
 	}
 	if serviceSet["geocoding"] {
-		result["geocoding"] = geocodingStatus(deps, userID)
+		result["geocoding"] = geocodingStatus(ctx, deps, userID)
 	}
 	if serviceSet["weather"] {
-		result["weather"] = weatherStatus()
+		result["weather"] = weatherStatus(ctx, deps, userID)
 	}
 	if serviceSet["routing"] {
 		result["routing"] = routingStatus(ctx, deps)
@@ -69,21 +69,29 @@ func selectedStatusServices(values []string) map[string]bool {
 	return out
 }
 
-func geocodingStatus(deps *Deps, userID string) map[string]any {
+func geocodingStatus(ctx context.Context, deps *Deps, userID string) map[string]any {
 	localStatus := "unavailable"
 	if geocodePlaceQueryer(deps) != nil {
 		localStatus = "available"
 	}
 	externalStatus := "disabled"
-	if geocodePlacePolicy(deps) == "allowed" {
+	consentStatus := "policy_owned_by_tool"
+	switch geocodePlacePolicy(deps) {
+	case geosearch.ExternalPolicyAllowed:
 		externalStatus = "unconfigured"
 		if geocodePlaceExternal(deps) != nil {
 			externalStatus = "configured"
 		}
+	case geosearch.ExternalPolicyManualConfirm:
+		externalStatus = "unconfigured"
+		if geocodePlaceExternal(deps) != nil {
+			externalStatus = "manual_confirm"
+			consentStatus = "interactive_confirmation"
+		}
 	}
-	quota := geocodePlaceQuota(deps).Check(userID)
+	quota := geocodePlaceQuota(deps).Check(ctx, userID)
 	status := "unavailable"
-	if localStatus == "available" || externalStatus == "configured" {
+	if localStatus == "available" || externalStatus == "configured" || externalStatus == "manual_confirm" {
 		status = "ok"
 	}
 	if quota.Status == geosearch.QuotaStatusRateLimited {
@@ -97,15 +105,16 @@ func geocodingStatus(deps *Deps, userID string) map[string]any {
 		"local_search_status":          "available_when_osm_imported",
 		"external_status":              externalStatus,
 		"privacy_policy":               string(geocodePlacePolicy(deps)),
-		"external_read_consent_status": "policy_owned_by_tool",
+		"external_read_consent_status": consentStatus,
 		"rate_limit":                   geosearchQuotaStatusMap(quota),
 		"next_action":                  geocodingNextAction(localStatus, externalStatus, quota),
 	}
 }
 
-func weatherStatus() map[string]any {
+func weatherStatus(ctx context.Context, deps *Deps, userID string) map[string]any {
 	cfg := liveWeatherConfigFromEnv()
 	liveStatus := "disabled"
+	consentStatus := "policy_owned_by_tool"
 	switch cfg.Policy {
 	case "allowed":
 		liveStatus = "unconfigured"
@@ -113,12 +122,16 @@ func weatherStatus() map[string]any {
 			liveStatus = "configured"
 		}
 	case "manual_confirm":
-		liveStatus = "manual_confirmation_not_supported"
+		liveStatus = "unconfigured"
+		if cfg.ProviderEnabled {
+			liveStatus = "manual_confirm"
+			consentStatus = "interactive_confirmation"
+		}
 	case "blocked":
 		liveStatus = "skipped_by_privacy_policy"
 	}
 	status := "degraded"
-	if liveStatus == "configured" {
+	if liveStatus == "configured" || liveStatus == "manual_confirm" {
 		status = "ok"
 	}
 	missing := weatherStatusMissing(cfg, liveStatus)
@@ -130,9 +143,9 @@ func weatherStatus() map[string]any {
 		"stored_read_status":           "available_for_owned_activity_weather",
 		"live_status":                  liveStatus,
 		"privacy_policy":               cfg.Policy,
-		"external_read_consent_status": "policy_owned_by_tool",
+		"external_read_consent_status": consentStatus,
 		"missing":                      missing,
-		"rate_limit":                   liveWeatherStatusRateLimit(cfg),
+		"rate_limit":                   liveWeatherStatusRateLimit(ctx, deps, userID, cfg),
 		"user_message":                 weatherStatusUserMessage(status, liveStatus),
 	}
 }
@@ -147,11 +160,17 @@ func geosearchQuotaStatusMap(quota geosearch.QuotaState) map[string]any {
 	}
 }
 
-func liveWeatherStatusRateLimit(cfg liveWeatherConfig) map[string]any {
+func liveWeatherStatusRateLimit(ctx context.Context, deps *Deps, userID string, cfg liveWeatherConfig) map[string]any {
 	if cfg.LimitPerHour <= 0 {
 		return map[string]any{"status": "unlimited", "limit_per_hour": nil, "remaining": nil, "reset_at": nil}
 	}
-	return map[string]any{"status": "available", "limit_per_hour": cfg.LimitPerHour, "remaining": cfg.LimitPerHour, "reset_at": nil}
+	peek := peekLiveWeatherQuota(ctx, deps, userID, cfg, time.Now().UTC())
+	return map[string]any{
+		"status":         peek["status"],
+		"limit_per_hour": peek["limit_per_hour"],
+		"remaining":      peek["remaining"],
+		"reset_at":       peek["reset_at"],
+	}
 }
 
 func geocodingCapabilities(localStatus, externalStatus string) []string {
@@ -159,7 +178,7 @@ func geocodingCapabilities(localStatus, externalStatus string) []string {
 	if localStatus == "available" {
 		out = append(out, "local_place_search")
 	}
-	if externalStatus == "configured" {
+	if externalStatus == "configured" || externalStatus == "manual_confirm" {
 		out = append(out, "external_place_search")
 	}
 	return out
@@ -169,7 +188,7 @@ func geocodingNextAction(localStatus, externalStatus string, quota geosearch.Quo
 	if quota.Status == geosearch.QuotaStatusRateLimited {
 		return "report_external_place_search_rate_limit"
 	}
-	if localStatus == "available" || externalStatus == "configured" {
+	if localStatus == "available" || externalStatus == "configured" || externalStatus == "manual_confirm" {
 		return "run_user_local_then_external_place_lookup_before_asking_for_coordinates"
 	}
 	if externalStatus == "unconfigured" {
@@ -197,6 +216,9 @@ func weatherStatusMissing(cfg liveWeatherConfig, liveStatus string) []string {
 }
 
 func weatherStatusUserMessage(status, liveStatus string) string {
+	if liveStatus == "manual_confirm" {
+		return "Live-Wetterabfragen sind mit manueller Bestaetigung verfuegbar; gespeicherte Aktivitaets-Wetterdaten bleiben lokal verfuegbar."
+	}
 	if status == "ok" {
 		return "Wetterabfragen fuer Orte und Zeitpunkte sind konfiguriert; gespeicherte Aktivitaets-Wetterdaten bleiben lokal verfuegbar."
 	}

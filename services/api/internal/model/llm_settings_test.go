@@ -587,3 +587,94 @@ func TestNormalizeAndValidateLLMAPIBase_DefaultPortRoundTripForceQueryAndDNSFail
 		t.Fatalf("ValidateLLMAPIBaseWithPolicy DNS error = %v, want cannot resolve api_base host", err)
 	}
 }
+
+func TestApprovedOverrideModelsWithFallbackFiltersDedupsAndSorts(t *testing.T) {
+	apiBase := "https://llm.example.test/v1"
+	defaultModel := "primary-model"
+	cw := 32000
+	cfg := LLMSystemConfig{
+		Role:          LLMRoleToolAgent,
+		BackendType:   LLMBackendOpenAI,
+		APIBase:       &apiBase,
+		ModelName:     &defaultModel,
+		ContextWindow: &cw,
+		Enabled:       true,
+		EvalReport: map[string]any{
+			"model_evals": []any{
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "zeta-model", "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "alpha-model", "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+				// Duplicate of alpha-model -> deduped
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "alpha-model", "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+				// Matches default model -> excluded
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": defaultModel, "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+				// Failed -> excluded
+				map[string]any{
+					"status": LLMEvalStatusFailed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "failed-model", "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+				// Stale suite hash -> excluded
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "stale-suite-model", "context_window": float64(32000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": "old-hash",
+					},
+				},
+				// Wrong context window -> excluded
+				map[string]any{
+					"status": LLMEvalStatusPassed,
+					"identity": map[string]any{
+						"role": LLMRoleToolAgent, "backend_type": LLMBackendOpenAI,
+						"api_base_host": "llm.example.test", "api_base_path": "/v1",
+						"model_name": "wrong-cw-model", "context_window": float64(8000),
+						"suite_id": LLMEvalSuiteID, "suite_hash": LLMEvalSuiteHash,
+					},
+				},
+			},
+		},
+	}
+
+	got := cfg.ApprovedOverrideModelsWithFallback(8000)
+	if len(got) != 2 || got[0] != "alpha-model" || got[1] != "zeta-model" {
+		t.Fatalf("ApprovedOverrideModelsWithFallback = %#v, want [alpha-model zeta-model]", got)
+	}
+}

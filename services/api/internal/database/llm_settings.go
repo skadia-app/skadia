@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -91,15 +93,20 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 			     ELSE llm_system_config.eval_status
 			   END,
 		   eval_report = CASE
+		     WHEN NOT EXCLUDED.enabled OR $8 IN ('set', 'clear')
+		       THEN '{}'::jsonb
 		     WHEN llm_system_config.backend_type IS DISTINCT FROM EXCLUDED.backend_type
-			       OR llm_system_config.api_base IS DISTINCT FROM EXCLUDED.api_base
-			       OR llm_system_config.model_name IS DISTINCT FROM EXCLUDED.model_name
-				       OR ($9::boolean AND llm_system_config.context_window IS DISTINCT FROM EXCLUDED.context_window)
-			       OR llm_system_config.enabled IS DISTINCT FROM EXCLUDED.enabled
-			       OR $8 IN ('set', 'clear')
-			     THEN '{}'::jsonb
-			     ELSE llm_system_config.eval_report
-			   END,
+		       OR llm_system_config.api_base IS DISTINCT FROM EXCLUDED.api_base
+		       OR llm_system_config.model_name IS DISTINCT FROM EXCLUDED.model_name
+		       OR ($9::boolean AND llm_system_config.context_window IS DISTINCT FROM EXCLUDED.context_window)
+		       OR llm_system_config.enabled IS DISTINCT FROM EXCLUDED.enabled
+		     THEN CASE
+		       WHEN COALESCE(llm_system_config.eval_report, '{}'::jsonb) ? 'model_evals'
+		         THEN jsonb_build_object('model_evals', llm_system_config.eval_report->'model_evals')
+		       ELSE '{}'::jsonb
+		     END
+		     ELSE llm_system_config.eval_report
+		   END,
 			   backend_type = EXCLUDED.backend_type,
 			   api_base = EXCLUDED.api_base,
 			   model_name = EXCLUDED.model_name,
@@ -119,30 +126,88 @@ func (db *DB) UpsertLLMSystemConfig(ctx context.Context, role string, update mod
 }
 
 func (db *DB) UpdateLLMEvalResult(ctx context.Context, role, status string, report any) error {
+	return db.updateLLMEvalResultLocked(ctx, role, "", status, report)
+}
+
+// UpdateLLMEvalWaiver records an admin waiver under FOR UPDATE only while
+// eval_status is still "failed" and the role identity still matches.
+func (db *DB) UpdateLLMEvalWaiver(ctx context.Context, role string, report any) error {
+	return db.updateLLMEvalResultLocked(ctx, role, model.LLMEvalStatusFailed, model.LLMEvalStatusWaived, report)
+}
+
+func (db *DB) updateLLMEvalResultLocked(ctx context.Context, role, expectedStatus, status string, report any) error {
 	raw, err := json.Marshal(report)
 	if err != nil {
 		return err
 	}
-	tag, err := db.Pool.Exec(ctx,
-		`UPDATE llm_system_config
-		 SET eval_status = $2,
-		     eval_report = CASE
-		       WHEN ($3::jsonb ? 'model_evals') OR NOT (COALESCE(eval_report, '{}'::jsonb) ? 'model_evals')
-		         THEN $3::jsonb
-		       ELSE jsonb_set($3::jsonb, '{model_evals}', eval_report->'model_evals', true)
-		     END,
-		     updated_at = NOW()
-		 WHERE role = $1
-		   AND (($3::jsonb #>> '{identity,backend_type}') IS NULL OR backend_type = ($3::jsonb #>> '{identity,backend_type}'))
-		   AND (($3::jsonb #>> '{identity,model_name}') IS NULL OR model_name = ($3::jsonb #>> '{identity,model_name}'))`,
-		role, status, string(raw))
+	var nextReport map[string]any
+	if err := json.Unmarshal(raw, &nextReport); err != nil {
+		return err
+	}
+	if nextReport == nil {
+		nextReport = map[string]any{}
+	}
+
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var currentBackendType string
+	var currentModelName *string
+	var currentEvalStatus string
+	var existingRaw []byte
+	err = tx.QueryRow(ctx,
+		`SELECT backend_type, model_name, eval_status, eval_report
+		 FROM llm_system_config
+		 WHERE role = $1
+		 FOR UPDATE`,
+		role,
+	).Scan(&currentBackendType, &currentModelName, &currentEvalStatus, &existingRaw)
+	if err != nil {
+		return err
+	}
+
+	if expectedStatus != "" && currentEvalStatus != expectedStatus {
 		return pgx.ErrNoRows
 	}
-	return nil
+
+	// Preserve optimistic concurrency guard against concurrent config changes.
+	if idBackend := evalReportNestedString(nextReport, "backend_type"); idBackend != "" && idBackend != currentBackendType {
+		return pgx.ErrNoRows
+	}
+	if idModel := evalReportNestedString(nextReport, "model_name"); idModel != "" {
+		if currentModelName == nil || strings.TrimSpace(*currentModelName) != idModel {
+			return pgx.ErrNoRows
+		}
+	}
+
+	if _, hasModelEvals := nextReport["model_evals"]; !hasModelEvals && len(existingRaw) > 0 {
+		var existingReport map[string]any
+		if err := json.Unmarshal(existingRaw, &existingReport); err != nil {
+			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+		}
+		if existingModelEvals, ok := existingReport["model_evals"]; ok {
+			nextReport["model_evals"] = existingModelEvals
+		}
+	}
+
+	merged, err := json.Marshal(nextReport)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE llm_system_config
+		 SET eval_status = $2,
+		     eval_report = $3::jsonb,
+		     updated_at = NOW()
+		 WHERE role = $1`,
+		role, status, string(merged),
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (db *DB) UpdateLLMModelEvalResult(ctx context.Context, role string, report any) error {
@@ -150,44 +215,209 @@ func (db *DB) UpdateLLMModelEvalResult(ctx context.Context, role string, report 
 	if err != nil {
 		return err
 	}
-	tag, err := db.Pool.Exec(ctx,
-		`WITH filtered AS (
-		   SELECT COALESCE(jsonb_agg(existing.item) FILTER (WHERE existing.item IS NOT NULL), '[]'::jsonb) AS model_evals
-		   FROM llm_system_config AS cfg
-		   LEFT JOIN LATERAL jsonb_array_elements(COALESCE(cfg.eval_report->'model_evals', '[]'::jsonb)) AS existing(item) ON true
-		   WHERE cfg.role = $1
-		     AND (
-		       existing.item IS NULL
-		       OR NOT (
-		         COALESCE(existing.item->>'role', existing.item #>> '{identity,role}') = ($2::jsonb #>> '{identity,role}')
-		         AND COALESCE(existing.item->>'backend_type', existing.item #>> '{identity,backend_type}') = ($2::jsonb #>> '{identity,backend_type}')
-		         AND COALESCE(existing.item->>'api_base_host', existing.item #>> '{identity,api_base_host}') = ($2::jsonb #>> '{identity,api_base_host}')
-		         AND COALESCE(existing.item->>'api_base_path', existing.item #>> '{identity,api_base_path}', '/v1') = COALESCE($2::jsonb #>> '{identity,api_base_path}', '/v1')
-		         AND COALESCE(existing.item->>'model_name', existing.item #>> '{identity,model_name}') = ($2::jsonb #>> '{identity,model_name}')
-		         AND COALESCE(existing.item->>'context_window', existing.item #>> '{identity,context_window}', '0') = COALESCE($2::jsonb #>> '{identity,context_window}', '0')
-		         AND COALESCE(existing.item->>'suite_id', existing.item #>> '{identity,suite_id}') = ($2::jsonb #>> '{identity,suite_id}')
-		         AND COALESCE(existing.item->>'suite_hash', existing.item #>> '{identity,suite_hash}') = ($2::jsonb #>> '{identity,suite_hash}')
-		       )
-		     )
-		 )
-		 UPDATE llm_system_config
-		 SET eval_report = jsonb_set(
-		       COALESCE(eval_report, '{}'::jsonb),
-		       '{model_evals}',
-		       filtered.model_evals || jsonb_build_array($2::jsonb),
-		       true
-		     ),
-		     updated_at = NOW()
-		 FROM filtered
-		 WHERE role = $1`,
-		role, string(raw))
+	var incoming map[string]any
+	if err := json.Unmarshal(raw, &incoming); err != nil {
+		return err
+	}
+
+	tx, err := db.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var existingRaw []byte
+	if err := tx.QueryRow(ctx,
+		`SELECT eval_report FROM llm_system_config WHERE role = $1 FOR UPDATE`,
+		role,
+	).Scan(&existingRaw); err != nil {
+		return err
 	}
-	return nil
+
+	reportDoc := map[string]any{}
+	if len(existingRaw) > 0 {
+		if err := json.Unmarshal(existingRaw, &reportDoc); err != nil {
+			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+		}
+		if reportDoc == nil {
+			reportDoc = map[string]any{}
+		}
+	}
+
+	incomingKey := modelEvalIdentityKey(incoming)
+	var kept []any
+	if existingItems, ok := reportDoc["model_evals"].([]any); ok {
+		kept = make([]any, 0, len(existingItems)+1)
+		for _, item := range existingItems {
+			rec, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if modelEvalIdentityKey(rec) == incomingKey {
+				continue
+			}
+			kept = append(kept, rec)
+		}
+	}
+	kept = append(kept, incoming)
+	reportDoc["model_evals"] = kept
+
+	merged, err := json.Marshal(reportDoc)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE llm_system_config
+		 SET eval_report = $2::jsonb,
+		     updated_at = NOW()
+		 WHERE role = $1`,
+		role, string(merged),
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (db *DB) DeleteLLMModelEvalResult(ctx context.Context, role, modelName string) error {
+	target := strings.TrimSpace(modelName)
+	if target == "" {
+		return fmt.Errorf("model_name is required")
+	}
+
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var existingRaw []byte
+	if err := tx.QueryRow(ctx,
+		`SELECT eval_report FROM llm_system_config WHERE role = $1 FOR UPDATE`,
+		role,
+	).Scan(&existingRaw); err != nil {
+		return err
+	}
+
+	reportDoc := map[string]any{}
+	if len(existingRaw) > 0 {
+		if err := json.Unmarshal(existingRaw, &reportDoc); err != nil {
+			return fmt.Errorf("unmarshal existing eval_report: %w", err)
+		}
+		if reportDoc == nil {
+			reportDoc = map[string]any{}
+		}
+	}
+
+	existingItems, ok := reportDoc["model_evals"].([]any)
+	if !ok {
+		return tx.Commit(ctx)
+	}
+	kept := make([]any, 0, len(existingItems))
+	for _, item := range existingItems {
+		rec, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if modelEvalFieldString(rec, "model_name") == target {
+			continue
+		}
+		kept = append(kept, rec)
+	}
+	reportDoc["model_evals"] = kept
+
+	merged, err := json.Marshal(reportDoc)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE llm_system_config
+		 SET eval_report = $2::jsonb,
+		     updated_at = NOW()
+		 WHERE role = $1`,
+		role, string(merged),
+	); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+type modelEvalKey struct {
+	role          string
+	backendType   string
+	apiBaseHost   string
+	apiBasePath   string
+	modelName     string
+	contextWindow string
+	suiteID       string
+	suiteHash     string
+}
+
+func modelEvalIdentityKey(rec map[string]any) modelEvalKey {
+	apiBasePath := modelEvalFieldString(rec, "api_base_path")
+	if apiBasePath == "" {
+		apiBasePath = "/v1"
+	}
+	cw := modelEvalFieldIntString(rec, "context_window")
+	return modelEvalKey{
+		role:          modelEvalFieldString(rec, "role"),
+		backendType:   modelEvalFieldString(rec, "backend_type"),
+		apiBaseHost:   modelEvalFieldString(rec, "api_base_host"),
+		apiBasePath:   apiBasePath,
+		modelName:     modelEvalFieldString(rec, "model_name"),
+		contextWindow: cw,
+		suiteID:       modelEvalFieldString(rec, "suite_id"),
+		suiteHash:     modelEvalFieldString(rec, "suite_hash"),
+	}
+}
+
+func evalReportNestedString(rec map[string]any, key string) string {
+	identity, ok := rec["identity"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	if s, ok := identity[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+func modelEvalFieldString(rec map[string]any, key string) string {
+	if s, ok := rec[key].(string); ok && strings.TrimSpace(s) != "" {
+		return strings.TrimSpace(s)
+	}
+	return evalReportNestedString(rec, key)
+}
+
+func modelEvalFieldIntString(rec map[string]any, key string) string {
+	if val, ok := rec[key]; ok {
+		if s := anyIntToString(val); s != "" {
+			return s
+		}
+	}
+	if identity, ok := rec["identity"].(map[string]any); ok {
+		if val, ok := identity[key]; ok {
+			if s := anyIntToString(val); s != "" {
+				return s
+			}
+		}
+	}
+	return "0"
+}
+
+func anyIntToString(val any) string {
+	switch v := val.(type) {
+	case float64:
+		return strconv.Itoa(int(v))
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case string:
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func (db *DB) GetLLMUserConfig(ctx context.Context, userID string) ([]model.LLMUserConfig, error) {

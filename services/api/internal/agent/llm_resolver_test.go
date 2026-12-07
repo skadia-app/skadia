@@ -373,7 +373,7 @@ func TestLLMResolverUserModelOverrideRequiresEvaluatedTuple(t *testing.T) {
 	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: userModel, BackendType: "llama_server"})
 }
 
-func TestLLMResolverRejectsUnevaluatedUserModelOverride(t *testing.T) {
+func TestLLMResolverFallsBackOnUnevaluatedUserModelOverride(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
 	userModel := "user-model"
@@ -394,9 +394,11 @@ func TestLLMResolverRejectsUnevaluatedUserModelOverride(t *testing.T) {
 		}},
 	}, LLMResolverConfig{EncryptionKey: testLLMKey})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); err == nil {
-		t.Fatal("Resolve returned nil error, want unevaluated override error")
+	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
+	if err != nil {
+		t.Fatalf("Resolve err = %v, want graceful fallback to system default", err)
 	}
+	assertLLMConfig(t, got, LLMConfig{BaseURL: apiBase, Model: systemModel, BackendType: "llama_server"})
 }
 
 func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *testing.T) {
@@ -425,7 +427,7 @@ func TestLLMResolverErrorsWhenEncryptedSystemKeyNeedsMissingEncryptionKey(t *tes
 	}
 }
 
-func TestLLMResolverRejectsUnevaluatedUserOverrideEvenWhenSystemRoleEnabled(t *testing.T) {
+func TestLLMResolverFallsBackToSystemDefaultOnUnevaluatedUserOverride(t *testing.T) {
 	apiBase := "http://system.example/v1"
 	systemModel := "system-model"
 	overrideModel := "other-model"
@@ -445,8 +447,12 @@ func TestLLMResolverRejectsUnevaluatedUserOverrideEvenWhenSystemRoleEnabled(t *t
 		}},
 	}, LLMResolverConfig{EncryptionKey: testLLMKey})
 
-	if _, err := resolver.Resolve(context.Background(), "user-1", "tool_agent"); !errors.Is(err, ErrLLMRoleNotApproved) {
-		t.Fatalf("Resolve err = %v, want ErrLLMRoleNotApproved for unevaluated override", err)
+	got, err := resolver.Resolve(context.Background(), "user-1", "tool_agent")
+	if err != nil {
+		t.Fatalf("Resolve err = %v, want graceful fallback to system default", err)
+	}
+	if got.Model != systemModel {
+		t.Fatalf("resolved model = %q, want system default %q", got.Model, systemModel)
 	}
 }
 

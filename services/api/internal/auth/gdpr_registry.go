@@ -162,6 +162,8 @@ var GDPRRegistry = map[string]TableCategory{
 	// System — security/transient; not exported
 	// -------------------------------------------------------------------------
 	"agent_audit_log":            System, // user_id SET NULL by design; args scrubbed on user deletion
+	"agent_confirmations":        System, // transient confirmation coordination; ON DELETE CASCADE on users(id)
+	"agent_rate_limits":          System, // transient per-user agent rate-limit counters; ON DELETE CASCADE on users(id)
 	"api_idempotency_keys":       System, // transient 24h dedup state; ON DELETE CASCADE on users(id)
 	"auth_audit_log":             System, // user_id SET NULL by design
 	"auth_codes":                 System,

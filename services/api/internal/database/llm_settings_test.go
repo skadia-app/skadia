@@ -3,8 +3,10 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
 	"github.com/skadia-app/skadia/services/api/internal/model"
 )
@@ -352,5 +354,174 @@ func TestUpsertLLMSystemConfigClearsAPIKeyExplicitly(t *testing.T) {
 	}
 	if status != model.LLMEvalStatusUntested {
 		t.Fatalf("eval status = %q, want reset to untested after key clear", status)
+	}
+}
+
+func TestDeleteLLMModelEvalResultRemovesMatchingAndHandlesEmptyReport(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'system-model', true, 'passed', '{}'::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = '{}'::jsonb
+	`); err != nil {
+		t.Fatalf("seed empty eval_report: %v", err)
+	}
+
+	// Deleting from an empty eval_report (no model_evals key) must not error.
+	if err := db.DeleteLLMModelEvalResult(ctx, model.LLMRoleToolAgent, "missing-model"); err != nil {
+		t.Fatalf("DeleteLLMModelEvalResult on empty report: %v", err)
+	}
+
+	// Add two alternate models and delete one.
+	for _, m := range []string{"alt-a", "alt-b"} {
+		if err := db.UpdateLLMModelEvalResult(ctx, model.LLMRoleToolAgent, map[string]any{
+			"status": model.LLMEvalStatusPassed,
+			"identity": map[string]any{
+				"role":          model.LLMRoleToolAgent,
+				"backend_type":  model.LLMBackendLlamaServer,
+				"api_base_host": "llm.example",
+				"model_name":    m,
+				"suite_id":      model.LLMEvalSuiteID,
+				"suite_hash":    model.LLMEvalSuiteHash,
+			},
+		}); err != nil {
+			t.Fatalf("UpdateLLMModelEvalResult(%s): %v", m, err)
+		}
+	}
+
+	if err := db.DeleteLLMModelEvalResult(ctx, model.LLMRoleToolAgent, "alt-a"); err != nil {
+		t.Fatalf("DeleteLLMModelEvalResult(alt-a): %v", err)
+	}
+
+	configs, err := db.GetLLMSystemConfig(ctx)
+	if err != nil {
+		t.Fatalf("GetLLMSystemConfig: %v", err)
+	}
+	var cfg *model.LLMSystemConfig
+	for i := range configs {
+		if configs[i].Role == model.LLMRoleToolAgent {
+			cfg = &configs[i]
+			break
+		}
+	}
+	if cfg == nil {
+		t.Fatal("tool_agent missing")
+	}
+	items, ok := cfg.EvalReport["model_evals"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatalf("model_evals = %#v, want 1 remaining item", cfg.EvalReport["model_evals"])
+	}
+	if got := modelEvalFieldString(items[0].(map[string]any), "model_name"); got != "alt-b" {
+		t.Fatalf("remaining model_name = %q, want alt-b", got)
+	}
+}
+
+func TestUpdateLLMEvalResultGuardsAndWaiverStatusCheck(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO llm_system_config (role, backend_type, api_base, model_name, enabled, eval_status, eval_report)
+		VALUES ('tool_agent', 'llama_server', 'http://llm.example/v1', 'primary-model', true, 'failed', '{"model_evals":[{"status":"passed","identity":{"role":"tool_agent","backend_type":"llama_server","api_base_host":"llm.example","model_name":"alt-keep"}}]}'::jsonb)
+		ON CONFLICT (role) DO UPDATE SET
+			backend_type = EXCLUDED.backend_type,
+			api_base = EXCLUDED.api_base,
+			model_name = EXCLUDED.model_name,
+			enabled = EXCLUDED.enabled,
+			eval_status = EXCLUDED.eval_status,
+			eval_report = EXCLUDED.eval_report
+	`); err != nil {
+		t.Fatalf("seed tool_agent: %v", err)
+	}
+
+	// Identity mismatch on model_name must return pgx.ErrNoRows without overwriting.
+	err := db.UpdateLLMEvalResult(ctx, model.LLMRoleToolAgent, model.LLMEvalStatusPassed, map[string]any{
+		"status": model.LLMEvalStatusPassed,
+		"identity": map[string]any{
+			"role":         model.LLMRoleToolAgent,
+			"backend_type": model.LLMBackendLlamaServer,
+			"model_name":   "different-model",
+		},
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("UpdateLLMEvalResult mismatch err = %v, want pgx.ErrNoRows", err)
+	}
+
+	// Waiver succeeds while eval_status == failed and preserves model_evals.
+	if err := db.UpdateLLMEvalWaiver(ctx, model.LLMRoleToolAgent, map[string]any{
+		"status":       model.LLMEvalStatusWaived,
+		"admin_reason": "verified",
+		"identity": map[string]any{
+			"role":         model.LLMRoleToolAgent,
+			"backend_type": model.LLMBackendLlamaServer,
+			"model_name":   "primary-model",
+		},
+	}); err != nil {
+		t.Fatalf("UpdateLLMEvalWaiver: %v", err)
+	}
+
+	// Second waiver attempt when eval_status is no longer failed must fail with pgx.ErrNoRows.
+	err = db.UpdateLLMEvalWaiver(ctx, model.LLMRoleToolAgent, map[string]any{
+		"status":       model.LLMEvalStatusWaived,
+		"admin_reason": "stale waiver",
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second UpdateLLMEvalWaiver err = %v, want pgx.ErrNoRows", err)
+	}
+
+	// Changing primary model preserves model_evals; clearing API key resets everything.
+	apiBase := "http://llm.example/v1"
+	nextPrimary := "primary-v2"
+	if err := db.UpsertLLMSystemConfig(ctx, model.LLMRoleToolAgent, model.LLMSystemConfigUpdate{
+		BackendType: model.LLMBackendLlamaServer,
+		APIBase:     &apiBase,
+		ModelName:   &nextPrimary,
+		APIKeyState: model.LLMAPIKeyStateUnchanged,
+		Enabled:     true,
+	}, nil); err != nil {
+		t.Fatalf("UpsertLLMSystemConfig model change: %v", err)
+	}
+	configs, err := db.GetLLMSystemConfig(ctx)
+	if err != nil {
+		t.Fatalf("GetLLMSystemConfig: %v", err)
+	}
+	var cfg *model.LLMSystemConfig
+	for i := range configs {
+		if configs[i].Role == model.LLMRoleToolAgent {
+			cfg = &configs[i]
+			break
+		}
+	}
+	if cfg == nil {
+		t.Fatal("tool_agent missing")
+	}
+	if items, ok := cfg.EvalReport["model_evals"].([]any); !ok || len(items) != 1 {
+		t.Fatalf("expected model_evals preserved across primary model switch, got %#v", cfg.EvalReport)
+	}
+
+	if err := db.UpsertLLMSystemConfig(ctx, model.LLMRoleToolAgent, model.LLMSystemConfigUpdate{
+		BackendType: model.LLMBackendLlamaServer,
+		APIBase:     &apiBase,
+		ModelName:   &nextPrimary,
+		APIKeyState: model.LLMAPIKeyStateClear,
+		Enabled:     true,
+	}, nil); err != nil {
+		t.Fatalf("UpsertLLMSystemConfig key clear: %v", err)
+	}
+	configs, _ = db.GetLLMSystemConfig(ctx)
+	for i := range configs {
+		if configs[i].Role == model.LLMRoleToolAgent && len(configs[i].EvalReport) != 0 {
+			t.Fatalf("expected eval_report cleared after API key clear, got %#v", configs[i].EvalReport)
+		}
 	}
 }

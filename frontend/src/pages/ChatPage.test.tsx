@@ -382,4 +382,72 @@ describe('ChatPage', () => {
       expect(screen.queryByText('Neues Gear anlegen?')).not.toBeInTheDocument()
     })
   })
+
+  it('rehydrates persisted tool calls, loaded tools, read-only confirmations, error badge, and last-hop context usage', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-user',
+        session_id: 'session-1',
+        role: 'user',
+        content: 'Wie war das Wetter?',
+        created_at: '2026-12-07T10:00:00Z',
+      },
+      {
+        id: 'm-asst',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Es war 14 °C und sonnig.',
+        tool_calls: [{ id: 'tc-1', tool: 'query_weather_at_point_time', args: { lat: 47.1 }, result: '14 C' }],
+        metadata: {
+          loaded_tools: {
+            names: ['query_weather_at_point_time'],
+            intent: 'read.weather',
+          },
+          confirmations: [
+            {
+              tool_call_id: 'tc-1',
+              tool: 'query_weather_at_point_time',
+              summary: 'Live-Wetter abfragen?',
+              preview: { kind: 'external_read', purpose: 'live_weather', provider: 'Open-Meteo' },
+              status: 'confirmed',
+            },
+          ],
+          usage: { prompt_tokens: 3000, completion_tokens: 500, total_tokens: 3500 },
+          context_usage: { prompt_tokens: 1800, completion_tokens: 200, total_tokens: 2000 },
+          hops: 2,
+          context_window: 10000,
+        },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+      {
+        id: 'm-err',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Zeitlimit überschritten.',
+        is_error: true,
+        metadata: {
+          usage: { prompt_tokens: 100, completion_tokens: 0, total_tokens: 100 },
+          context_window: 0,
+        },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('Es war 14 °C und sonnig.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Tools: 1 geladen/i })).toBeInTheDocument()
+    expect(screen.getByText('Live-Wetter über externen Dienst abrufen?')).toBeInTheDocument()
+    // Historical confirmation card must be read-only (no alertdialog, no confirm/cancel buttons).
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /bestätigen/i })).not.toBeInTheDocument()
+    expect(screen.getByText('Bestätigt')).toBeInTheDocument()
+    // Context bar shows last-hop 2.000/10.000 (20%) + secondary Gesamt: 3.500 tok.
+    expect(screen.getByText(/2\.000\/10\.000 tok \(20%\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Gesamt: 3\.500 tok/)).toBeInTheDocument()
+    // Persisted error renders localized error heading cleanly without NaN% on context_window=0.
+    expect(screen.getByText('(Fehler)')).toBeInTheDocument()
+    expect(screen.getByText('Zeitlimit überschritten.')).toBeInTheDocument()
+    expect(screen.queryByText(/NaN%/)).not.toBeInTheDocument()
+  })
 })

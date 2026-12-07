@@ -3,7 +3,10 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -321,7 +324,7 @@ func TestToolPlanExpansionUsesStructuredNeeds(t *testing.T) {
 			{Name: "query_weather_at_point_time", Reason: "profile_tool_limit"},
 		},
 	}
-	expanded, defs := agent.expandToolPlanAfterResults(plan, &ChatPreferences{}, runtime.Definitions(plan.Tools, nil), []conversationMessage{{
+	expanded, defs := agent.expandToolPlanAfterResults(plan, &ChatPreferences{}, false, runtime.Definitions(plan.Tools, nil), []conversationMessage{{
 		Role:    "tool",
 		Content: `{"status":"insufficient_capability","needs":["coverage","routing_profiles"]}`,
 	}})
@@ -1269,5 +1272,274 @@ func TestCollectLLMStreamMergesReasoningDetailsArraysAndPreservesReasoningField(
 	var merged []map[string]any
 	if err := json.Unmarshal(res.reasoningDetails, &merged); err != nil || len(merged) != 2 {
 		t.Fatalf("merged reasoningDetails = %s (err=%v), want 2-element array", string(res.reasoningDetails), err)
+	}
+}
+
+func TestEffectiveContextWindowSemantics(t *testing.T) {
+	tiny := GetProfile("tiny", "", nil)
+	large := GetProfile("large", "", nil)
+	customCap := GetProfile("custom", "", map[string]any{"max_context_tokens": 16000})
+	customAboveAdmin := GetProfile("custom", "", map[string]any{"max_context_tokens": 64000})
+	customHuge := GetProfile("custom", "", map[string]any{"max_context_tokens": 500000})
+
+	tests := []struct {
+		name    string
+		profile *ModelProfile
+		cfg     LLMConfig
+		want    int
+	}{
+		{name: "admin authoritative for tiny preset", profile: &tiny, cfg: LLMConfig{ContextWindow: 32000}, want: 32000},
+		{name: "admin authoritative for large preset", profile: &large, cfg: LLMConfig{ContextWindow: 65536}, want: 65536},
+		{name: "custom downward cap respected", profile: &customCap, cfg: LLMConfig{ContextWindow: 32000}, want: 16000},
+		{name: "custom override cannot exceed admin window", profile: &customAboveAdmin, cfg: LLMConfig{ContextWindow: 32000}, want: 32000},
+		{name: "preset fallback when admin window unset", profile: &tiny, cfg: LLMConfig{ContextWindow: 0}, want: 4096},
+		{name: "large fallback when admin window unset", profile: &large, cfg: LLMConfig{ContextWindow: 0}, want: 128000},
+		{name: "custom override bounded when admin window unset", profile: &customHuge, cfg: LLMConfig{ContextWindow: 0}, want: 128000},
+		{name: "default fallback when both nil/zero", profile: nil, cfg: LLMConfig{ContextWindow: 0}, want: defaultContextWindow},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := effectiveContextWindow(tc.profile, tc.cfg); got != tc.want {
+				t.Fatalf("effectiveContextWindow() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAgentStreamAutoProfileUsesResolvedModelAndDisabledShortCircuits(t *testing.T) {
+	t.Run("disabled profile returns before resolving LLM", func(t *testing.T) {
+		a := New(Config{
+			ProfileStore: fakeProfileStore{value: []byte(`{"enabled":false,"base_profile":"auto"}`)},
+			// Nil LLMResolver would fail if resolveLLM were called first.
+		})
+		sink := &captureSink{}
+		err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "Hallo"}, sink)
+		if !errors.Is(err, ErrChatProfileDisabled) {
+			t.Fatalf("err = %v, want ErrChatProfileDisabled", err)
+		}
+	})
+
+	t.Run("auto profile resolves from LLM model name", func(t *testing.T) {
+		var seenReq llmwire.ChatRequest
+		apiBase := "http://llm.test/v1"
+		modelName := "claude-3-7-sonnet"
+		cw := 64000
+		a := New(Config{
+			LLMResolver: NewLLMResolver(fakeLLMStore{
+				system: []model.LLMSystemConfig{{
+					Role:          model.LLMRoleToolAgent,
+					BackendType:   model.LLMBackendOpenAI,
+					APIBase:       &apiBase,
+					ModelName:     &modelName,
+					ContextWindow: &cw,
+					Enabled:       true,
+					EvalStatus:    model.LLMEvalStatusPassed,
+				}},
+			}, LLMResolverConfig{}),
+			StreamChat: func(_ context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
+				seenReq = params
+				return &fakeStream{events: []llmwire.ChatStreamEvent{{Delta: "Hi", FinishReason: "stop"}}}
+			},
+		})
+		if a.DefaultProfile() != "auto" {
+			t.Fatalf("DefaultProfile() = %q, want auto", a.DefaultProfile())
+		}
+		sink := &captureSink{}
+		if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "Hallo"}, sink); err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		if seenReq.Temperature == nil || *seenReq.Temperature != defaultProfiles["large"].Temperature {
+			t.Fatalf("Temperature = %v, want large preset temperature %v", seenReq.Temperature, defaultProfiles["large"].Temperature)
+		}
+	})
+}
+
+func TestAgentErrorsWhenToolCallTruncatedByLengthOrContentFilter(t *testing.T) {
+	tests := []struct {
+		name        string
+		events      []llmwire.ChatStreamEvent
+		wantErrPart string
+	}{
+		{
+			name: "length without prior text",
+			events: []llmwire.ChatStreamEvent{{
+				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c1", Name: "query_activities", Args: `{"limit":`}},
+				FinishReason: "length",
+			}},
+			wantErrPart: "tool call aborted (length)",
+		},
+		{
+			name: "length after streamed prefix",
+			events: []llmwire.ChatStreamEvent{
+				{Delta: "Ich schaue nach..."},
+				{
+					ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c2", Name: "query_activities", Args: `{"limit":`}},
+					FinishReason: "length",
+				},
+			},
+			wantErrPart: "tool call aborted (length)",
+		},
+		{
+			name: "content_filter with tool call",
+			events: []llmwire.ChatStreamEvent{{
+				ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "c3", Name: "query_activities", Args: `{}`}},
+				FinishReason: "content_filter",
+			}},
+			wantErrPart: "tool call aborted (content_filter)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := &fakeToolRuntime{}
+			a := New(Config{
+				LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{}),
+				Tools:       runtime,
+				StreamChat: func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+					return &fakeStream{events: tc.events}
+				},
+			})
+			sink := &captureSink{}
+			err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "zeige aktivitaeten"}, sink)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrPart) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErrPart)
+			}
+			if len(runtime.calls) != 0 {
+				t.Fatalf("aborted tool call must not be executed, got %d calls", len(runtime.calls))
+			}
+		})
+	}
+}
+
+func TestCollectLLMStreamDeduplicatesCumulativeStreamingUsageChunks(t *testing.T) {
+	stream := &fakeStream{events: []llmwire.ChatStreamEvent{
+		{Delta: "Part 1", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 10, TotalTokens: 1010}},
+		{Delta: " Part 2", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 25, TotalTokens: 1025}},
+		{FinishReason: "stop", Usage: &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 40, TotalTokens: 1040}},
+	}}
+	var totalUsage TokenUsage
+	res, err := collectLLMStream("msg-usage", stream, &captureSink{}, &totalUsage)
+	if err != nil {
+		t.Fatalf("collectLLMStream: %v", err)
+	}
+	if res.usage.PromptTokens != 1000 || res.usage.CompletionTokens != 40 || res.usage.TotalTokens != 1040 {
+		t.Fatalf("hop usage = %+v, want {1000 40 1040}", res.usage)
+	}
+	if totalUsage != res.usage {
+		t.Fatalf("total usage = %+v, want %+v", totalUsage, res.usage)
+	}
+}
+
+func TestAgentStreamEmitsCumulativeUsageAndLastHopContextUsage(t *testing.T) {
+	hop := 0
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"count":1}`}}
+	a := New(Config{
+		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{}),
+		Tools:       runtime,
+		StreamChat: func(context.Context, LLMConfig, llmwire.ChatRequest) ChatStream {
+			hop++
+			if hop == 1 {
+				return &fakeStream{events: []llmwire.ChatStreamEvent{{
+					ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "tc-1", Name: "query_activities", Args: `{}`}},
+					FinishReason: "tool_calls",
+					Usage:        &llmwire.ChatUsage{PromptTokens: 1000, CompletionTokens: 100, TotalTokens: 1100},
+				}}}
+			}
+			return &fakeStream{events: []llmwire.ChatStreamEvent{{
+				Delta:        "Fertig.",
+				FinishReason: "stop",
+				Usage:        &llmwire.ChatUsage{PromptTokens: 1500, CompletionTokens: 200, TotalTokens: 1700},
+			}}}
+		},
+	})
+	sink := &captureSink{}
+	if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", MessageID: "m1", Message: "zeige aktivitaeten"}, sink); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	var done *SSEEvent
+	for i := range sink.events {
+		if sink.events[i].Type == EventDone {
+			done = &sink.events[i]
+		}
+	}
+	if done == nil || done.Usage == nil || done.ContextUsage == nil {
+		t.Fatalf("done event missing usage/context_usage: %#v", done)
+	}
+	if done.Usage.TotalTokens != 2800 || done.Usage.PromptTokens != 2500 || done.Usage.CompletionTokens != 300 {
+		t.Fatalf("done.Usage = %+v, want {2500 300 2800}", done.Usage)
+	}
+	if done.ContextUsage.TotalTokens != 1700 || done.ContextUsage.PromptTokens != 1500 || done.ContextUsage.CompletionTokens != 200 {
+		t.Fatalf("done.ContextUsage = %+v, want {1500 200 1700}", done.ContextUsage)
+	}
+}
+
+func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
+	conv := buildConversation("sys", []ChatHistoryMessage{
+		{Role: "user", Content: "first question"},
+		{Role: "user", Content: "second question after filtered error"},
+		{Role: "assistant", Content: "reply a"},
+		{Role: "assistant", Content: "reply b"},
+		{Role: "user", Content: "third question"},
+	}, "current question", 10)
+	if len(conv) != 7 {
+		t.Fatalf("len(conv) = %d, want 7 (uncoalesced for context trimming): %#v", len(conv), conv)
+	}
+
+	msgs := toLLMMessages(conv)
+	if len(msgs) != 4 {
+		t.Fatalf("len(msgs) = %d, want 4: %#v", len(msgs), msgs)
+	}
+	if msgs[0].Role != "system" || msgs[1].Role != "user" || msgs[2].Role != "assistant" || msgs[3].Role != "user" {
+		t.Fatalf("roles did not alternate: %#v", msgs)
+	}
+	if msgs[1].Content != "first question\n\nsecond question after filtered error" {
+		t.Fatalf("coalesced user[1] = %q", msgs[1].Content)
+	}
+	if msgs[2].Content != "reply a\n\nreply b" {
+		t.Fatalf("coalesced assistant[2] = %q", msgs[2].Content)
+	}
+	if msgs[3].Content != "third question\n\ncurrent question" {
+		t.Fatalf("coalesced user[3] = %q", msgs[3].Content)
+	}
+
+	// Verify serialized Anthropic Messages request receives strictly alternating roles.
+	var captured struct {
+		Messages []struct {
+			Role string `json:"role"`
+		} `json:"messages"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&captured)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+	client := llmwire.NewAnthropicMessagesClient(srv.URL+"/v1", "sk-test", srv.Client())
+	if _, err := client.Complete(context.Background(), llmwire.ChatRequest{
+		Model:    "claude-test",
+		Messages: msgs,
+	}); err != nil {
+		t.Fatalf("Anthropic Complete: %v", err)
+	}
+	if len(captured.Messages) != 3 {
+		t.Fatalf("Anthropic messages len = %d, want 3: %+v", len(captured.Messages), captured.Messages)
+	}
+	if captured.Messages[0].Role != "user" || captured.Messages[1].Role != "assistant" || captured.Messages[2].Role != "user" {
+		t.Fatalf("Anthropic messages roles not alternating: %+v", captured.Messages)
+	}
+}
+
+func TestSafeToolErrorSummaryRedactsInternalErrors(t *testing.T) {
+	rawDBErr := errors.New(`pq: SQLSTATE 42P01 relation "secret_table" does not exist`)
+	got := safeToolErrorSummary(rawDBErr)
+	if strings.Contains(got, "SQLSTATE") || strings.Contains(got, "secret_table") {
+		t.Fatalf("safeToolErrorSummary leaked internal DB error: %q", got)
+	}
+	if got != "Error: tool execution failed" {
+		t.Fatalf("safeToolErrorSummary = %q, want generic safe message", got)
+	}
+	if got := safeToolErrorSummary(context.DeadlineExceeded); got != "Error: tool execution timed out" {
+		t.Fatalf("timeout summary = %q", got)
 	}
 }

@@ -32,6 +32,62 @@ type ExternalReadConsentRequest struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// errExternalReadConfirmNeeded is an internal sentinel returned by read tools
+// during Pass 1 when an external lookup requires interactive user confirmation
+// via ConfirmationManager + SSE. Tools return this ONLY when
+// hasInteractiveExternalConfirm(ctx) is true.
+type errExternalReadConfirmNeeded struct {
+	ToolName string
+	Purpose  string
+	Summary  string
+	Preview  map[string]any
+}
+
+func (e *errExternalReadConfirmNeeded) Error() string {
+	return "external read requires user confirmation: " + e.Purpose
+}
+
+type interactiveExternalConfirmCtxKey struct{}
+
+type externalReadApproval struct {
+	ToolName string
+	Purpose  string
+}
+
+type externalReadApprovalCtxKey struct{}
+
+func withInteractiveExternalConfirm(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveExternalConfirmCtxKey{}, true)
+}
+
+func hasInteractiveExternalConfirm(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(interactiveExternalConfirmCtxKey{}).(bool)
+	return v
+}
+
+func withExternalReadApproval(ctx context.Context, toolName, purpose string) context.Context {
+	return context.WithValue(ctx, externalReadApprovalCtxKey{}, externalReadApproval{
+		ToolName: toolName,
+		Purpose:  purpose,
+	})
+}
+
+func hasExternalReadApproval(ctx context.Context, toolName, purpose string) bool {
+	if ctx == nil {
+		return false
+	}
+	approval, ok := ctx.Value(externalReadApprovalCtxKey{}).(externalReadApproval)
+	if !ok {
+		return false
+	}
+	return approval.ToolName == toolName && (purpose == "" || approval.Purpose == purpose)
+}
+
+// ExternalReadConsentManager is the non-SSE single-process fallback for
+// declarative Tool.ExternalRead policies when no interactive SSE sink is present.
 type ExternalReadConsentManager struct {
 	mu      sync.Mutex
 	ttl     time.Duration
@@ -113,6 +169,7 @@ func (m *ExternalReadConsentManager) Consume(ctx context.Context, req agentExter
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneExpiredLocked()
 	entry := m.entries[token]
 	if entry == nil || entry.used || !entry.confirmed || m.now().After(entry.request.ExpiresAt) {
 		return false
@@ -135,7 +192,7 @@ func (m *ExternalReadConsentManager) Consume(ctx context.Context, req agentExter
 func (m *ExternalReadConsentManager) pruneExpiredLocked() {
 	now := m.now()
 	for token, entry := range m.entries {
-		if now.After(entry.request.ExpiresAt) {
+		if entry == nil || entry.used || now.After(entry.request.ExpiresAt) {
 			delete(m.entries, token)
 		}
 	}

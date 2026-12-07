@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
@@ -382,10 +384,10 @@ func (h *Handler) SearchAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	policy := h.geoSearchExternalPolicy(r.Context(), opts.UserID, opts.IncludeExternal)
 	svc := geosearch.NewService(geosearch.ServiceConfig{
-		Local:  local,
-		Policy: policy,
-		Cache:  geoSearchCache,
-		Quota:  geoSearchLimiter,
+		Local:        local,
+		Policy:       policy,
+		Cache:        geoSearchCache,
+		QuotaLimiter: h.geoSearchQuotaLimiter(),
 	})
 	result, err := svc.Search(r.Context(), opts)
 	if err != nil {
@@ -393,6 +395,68 @@ func (h *Handler) SearchAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) geoSearchQuotaLimiter() geosearch.QuotaLimiter {
+	if h != nil && h.DB != nil && h.DB.Pool != nil {
+		return handlerDBGeosearchQuotaLimiter{db: h.DB, limit: 60, window: time.Hour, fallback: geoSearchLimiter}
+	}
+	return geosearch.NewLimiterQuotaAdapter(geoSearchLimiter)
+}
+
+type handlerDBGeosearchQuotaLimiter struct {
+	db       *database.DB
+	limit    int
+	window   time.Duration
+	fallback *geosearch.Limiter
+}
+
+func (l handlerDBGeosearchQuotaLimiter) Check(ctx context.Context, userID string) geosearch.QuotaState {
+	if l.db != nil && l.db.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := l.db.PeekAgentRateLimit(ctx, userID, "geosearch:external", l.window, l.limit)
+			if err == nil {
+				status := geosearch.QuotaStatusAvailable
+				if !res.Allowed {
+					status = geosearch.QuotaStatusRateLimited
+				}
+				return geosearch.QuotaState{
+					Status:       status,
+					LimitPerHour: res.Limit,
+					Remaining:    res.Remaining,
+					ResetAt:      res.ResetAt,
+				}
+			}
+			slog.Warn("ui geosearch quota peek DB failed; falling back to in-memory limiter", "error", err)
+		}
+	}
+	return l.fallback.Check(userID)
+}
+
+func (l handlerDBGeosearchQuotaLimiter) Allow(ctx context.Context, userID string) geosearch.QuotaState {
+	if ctx != nil && ctx.Err() != nil {
+		return geosearch.QuotaState{Status: geosearch.QuotaStatusRateLimited, LimitPerHour: l.limit}
+	}
+	if l.db != nil && l.db.Pool != nil {
+		if _, err := uuid.Parse(userID); err == nil {
+			res, err := l.db.AllowAgentRateLimit(ctx, userID, "geosearch:external", l.window, l.limit)
+			if err == nil {
+				status := geosearch.QuotaStatusAvailable
+				if !res.Allowed {
+					status = geosearch.QuotaStatusRateLimited
+				}
+				return geosearch.QuotaState{
+					Status:       status,
+					LimitPerHour: res.Limit,
+					Remaining:    res.Remaining,
+					ResetAt:      res.ResetAt,
+					Used:         res.Allowed,
+				}
+			}
+			slog.Warn("ui geosearch quota allow DB failed; falling back to in-memory limiter", "error", err)
+		}
+	}
+	return l.fallback.Allow(userID)
 }
 
 func geoSearchIncludesExternal(r *http.Request) bool {
