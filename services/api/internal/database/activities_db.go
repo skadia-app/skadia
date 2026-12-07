@@ -646,7 +646,7 @@ func (db *DB) UpdateStreamSpeeds(ctx context.Context, activityID string, streams
 		return nil
 	}
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := PrepareStreamUpdateTx(ctx, tx); err != nil {
+		if err := ConfigureStreamUpdateTx(ctx, tx); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -1761,8 +1761,8 @@ func (db *DB) DeleteActivity(ctx context.Context, userID, id string) error {
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	// Custom plans keep the cascade to activity_streams a direct delete of the
-	// activity's compressed batches (see ForceCustomPlanTx).
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
+	// activity's compressed batches (see forceCustomPlanTx).
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return fmt.Errorf("delete activity: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, []string{id})
@@ -1791,7 +1791,7 @@ func (db *DB) DeleteMultisportParent(ctx context.Context, userID, parentID strin
 	defer tx.Rollback(ctx) //nolint:errcheck
 	// The parent has no stream rows, but the cascade still runs per chunk of
 	// activity_streams; custom plans keep it from decompressing them.
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return fmt.Errorf("delete multisport parent: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
@@ -1865,7 +1865,7 @@ func (db *DB) DeleteActivities(ctx context.Context, userID string, ids []string)
 		return 0, fmt.Errorf("delete activities: begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return 0, fmt.Errorf("delete activities: %w", err)
 	}
 	groupFlags := snapshotRecordingGroupFlagsBestEffort(ctx, tx, userID, ids)
@@ -2479,7 +2479,7 @@ func (db *DB) DeleteStreams(ctx context.Context, activityID string) error {
 
 // DeleteStreamsTx removes all stream points for an activity within a
 // caller-managed transaction holding the activity's stream lock. The caller
-// must have called ForceCustomPlanTx on tx.
+// must have called forceCustomPlanTx on tx.
 func (db *DB) DeleteStreamsTx(ctx context.Context, tx pgx.Tx, activityID string) error {
 	return deleteStreams(ctx, tx, activityID)
 }

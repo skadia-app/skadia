@@ -97,7 +97,7 @@ func insertCompressedTestUser(t *testing.T, ctx context.Context, pool *pgxpool.P
 			return
 		}
 		defer tx.Rollback(cleanupCtx) //nolint:errcheck
-		if ForceCustomPlanTx(cleanupCtx, tx) != nil {
+		if forceCustomPlanTx(cleanupCtx, tx) != nil {
 			return
 		}
 		if _, err := tx.Exec(cleanupCtx, `DELETE FROM users WHERE id = $1`, id); err != nil {

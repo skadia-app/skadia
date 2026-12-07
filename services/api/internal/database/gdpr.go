@@ -270,18 +270,18 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	// on an already-empty table is a no-op).
 	var phase1Errors []string
 
-	// Each delete runs in its own transaction with custom plans: the statements
-	// are prepared on this pooled connection, and a generic plan would make
-	// TimescaleDB decompress every compressed chunk of activity_streams or
-	// health_monitoring_samples instead of deleting this user's batches (see
-	// ForceCustomPlanTx). Deletes keep the default decompression limit.
+	// Each delete runs in its own transaction configured by
+	// configureAccountPurgeTx: the statements are prepared on this pooled
+	// connection, and a generic plan would make TimescaleDB decompress nearly
+	// every compressed chunk of activity_streams or health_monitoring_samples
+	// instead of deleting this user's batches (see forceCustomPlanTx).
 	execDelete := func(sql string, args ...any) error {
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback(ctx) //nolint:errcheck
-		if err := ForceCustomPlanTx(ctx, tx); err != nil {
+		if err := configureAccountPurgeTx(ctx, tx); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, sql, args...); err != nil {
@@ -384,11 +384,12 @@ func (db *DB) DeleteUserData(ctx context.Context, userID string, storageCleanup 
 	phase2Tx = tx
 
 	// DELETE FROM users cascades to activities and from there, per chunk, to
-	// activity_streams. Those cascade statements run once per activity and
-	// switch to a generic plan after five runs, which would decompress every
-	// compressed chunk (see ForceCustomPlanTx).
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
-		recordPurgeFailure("phase2_plan_cache_mode", err.Error())
+	// activity_streams (and to health_monitoring_samples). Those cascade
+	// statements run once per activity and may move to a generic plan after
+	// five runs, which would decompress nearly every compressed chunk (see
+	// forceCustomPlanTx).
+	if err := configureAccountPurgeTx(ctx, tx); err != nil {
+		recordPurgeFailure("phase2_tx_settings", err.Error())
 		return fmt.Errorf("GDPR: %w", err)
 	}
 

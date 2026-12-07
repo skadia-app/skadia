@@ -80,45 +80,69 @@ func destroyPooledConn(conn *pgxpool.Conn) {
 	conn.Release()
 }
 
-// ForceCustomPlanTx makes every statement of tx plan with its actual parameter
+// forceCustomPlanTx makes every statement of tx plan with its actual parameter
 // values, including the internal statements PostgreSQL runs for ON DELETE
-// CASCADE foreign keys. Use it in every transaction that deletes activities
-// (or users, which cascade to activities) or runs DML on activity_streams.
+// CASCADE foreign keys. Every transaction that deletes activities or users
+// (both cascade into activity_streams, users also into
+// health_monitoring_samples) or runs DML on those tables must call it, or
+// ConfigureStreamUpdateTx / configureAccountPurgeTx which include it.
 //
-// PostgreSQL may switch a prepared statement to a generic plan after five
+// PostgreSQL may move a prepared statement to a generic plan after five
 // executions on one connection. Application statements are prepared per
 // pooled connection, and the cascade from activities to activity_streams is
-// a cached internal statement per chunk. With a generic plan TimescaleDB
-// cannot restrict DML on compressed chunks to the activity_id segment: it
-// decompresses every chunk of the table instead of deleting the activity's
-// compressed batches directly. With custom plans a delete removes the
-// compressed batches without decompressing anything, and an update
-// decompresses only the batches of the activity it changes.
-func ForceCustomPlanTx(ctx context.Context, tx pgx.Tx) error {
+// a cached internal statement per chunk. With a generic plan the segmentby
+// value (activity_id, user_id) is unknown at planning time, so TimescaleDB
+// cannot restrict DML on compressed chunks to that segment: it decompresses
+// the compressed chunks the statement reaches, nearly all of them, instead
+// of deleting the target's compressed batches directly. With custom plans a
+// delete removes the compressed batches without decompressing anything (this
+// relies on timescaledb.enable_compressed_direct_batch_delete, on by default)
+// and an update decompresses only the batches of the activity it changes.
+func forceCustomPlanTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SET LOCAL plan_cache_mode = force_custom_plan`); err != nil {
 		return fmt.Errorf("set plan cache mode: %w", err)
 	}
 	return nil
 }
 
-// PrepareStreamUpdateTx prepares tx for UPDATE statements that change one
-// activity's rows in activity_streams. It forces custom plans (see
-// ForceCustomPlanTx) and lifts TimescaleDB's per-transaction decompression
-// limit: an UPDATE has to decompress the activity's compressed batches, and a
-// long recording can exceed the default limit of 100000 rows. With custom
-// plans the decompression stays bounded to the updated activity.
-//
-// Deletes do not need the lifted limit: with custom plans they remove whole
-// compressed batches without decompressing them, so they keep the default
-// limit as a guard against runaway decompression.
-func PrepareStreamUpdateTx(ctx context.Context, tx pgx.Tx) error {
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
-		return err
-	}
+// liftDecompressionLimitTx lifts TimescaleDB's per-transaction limit on
+// decompressed rows (default 100000) for tx. Only combine it with
+// forceCustomPlanTx, which keeps the decompression bounded to the target.
+func liftDecompressionLimitTx(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
 		return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
 	}
 	return nil
+}
+
+// ConfigureStreamUpdateTx configures tx for UPDATE statements that change one
+// activity's rows in activity_streams. It forces custom plans (see
+// forceCustomPlanTx) and lifts TimescaleDB's per-transaction decompression
+// limit: an UPDATE has to decompress the activity's compressed batches, and a
+// long recording can exceed the default limit of 100000 rows. With custom
+// plans the decompression stays bounded to the updated activity.
+//
+// Deletes of single activities and stream replacements do not lift the
+// limit: with custom plans they remove whole compressed batches without
+// decompressing them, so they keep the default limit as a guard against
+// runaway decompression.
+func ConfigureStreamUpdateTx(ctx context.Context, tx pgx.Tx) error {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
+		return err
+	}
+	return liftDecompressionLimitTx(ctx, tx)
+}
+
+// configureAccountPurgeTx configures a transaction of the account purge. It
+// forces custom plans and, unlike activity deletes, also lifts the
+// decompression limit: erasure must complete even if direct compressed-batch
+// deletes are unavailable, and custom plans keep any decompression bounded
+// to the purged user's batches.
+func configureAccountPurgeTx(ctx context.Context, tx pgx.Tx) error {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
+		return err
+	}
+	return liftDecompressionLimitTx(ctx, tx)
 }
 
 // AcquireActivityPostProcessLock takes a session-scoped PostgreSQL advisory
@@ -325,10 +349,10 @@ func (db *DB) WithActivityStreamsLock(ctx context.Context, activityID string, fn
 
 // DeleteStreamsLocked deletes all stored stream points for activityID inside a
 // transaction holding the activity's stream lock. Custom plans let the delete
-// remove the activity's compressed batches directly (see ForceCustomPlanTx).
+// remove the activity's compressed batches directly (see forceCustomPlanTx).
 func (db *DB) DeleteStreamsLocked(ctx context.Context, activityID string) error {
 	return db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := ForceCustomPlanTx(ctx, tx); err != nil {
+		if err := forceCustomPlanTx(ctx, tx); err != nil {
 			return err
 		}
 		return db.DeleteStreamsTx(ctx, tx, activityID)
@@ -352,7 +376,7 @@ func (db *DB) ReplaceStreamsTx(ctx context.Context, tx pgx.Tx, activityID string
 		}
 		return nil
 	}
-	if err := ForceCustomPlanTx(ctx, tx); err != nil {
+	if err := forceCustomPlanTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := db.DeleteStreamsTx(ctx, tx, activityID); err != nil {

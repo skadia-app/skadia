@@ -556,7 +556,7 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 		return false, nil
 	}
 	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+		if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
 			return err
 		}
 		for _, i := range updates {
@@ -596,7 +596,7 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 		return nil
 	}
 	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+		if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
 			return err
 		}
 		for _, i := range updates {

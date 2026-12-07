@@ -464,7 +464,7 @@ func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID stri
 }
 
 func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID string, fields []string) error {
-	if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+	if err := database.ConfigureStreamUpdateTx(ctx, tx); err != nil {
 		return err
 	}
 
