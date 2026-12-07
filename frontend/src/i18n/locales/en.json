@@ -6796,6 +6796,8 @@
         "label": "AI agent may suggest changes",
         "description": "Enabled tools show a preview before each change and require your explicit confirmation."
       },
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
       "groups": {
         "gear": "Gear",
         "activities": "Activities",
