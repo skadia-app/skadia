@@ -387,11 +387,12 @@ func TestReplaceStreams_EmptyInput(t *testing.T) {
 	}
 }
 
-// TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit verifies that
-// ReplaceStreamsTx overrides timescaledb.max_tuples_decompressed_per_dml_transaction
-// to 0 inside the transaction so deleting large compressed activities cannot
-// hit the default 100k tuple limit.
-func TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit(t *testing.T) {
+// TestReplaceStreamsTx_ForcesCustomPlansKeepsDecompressionLimit verifies that
+// ReplaceStreamsTx forces custom plans inside the transaction, so its delete
+// removes the activity's compressed batches directly, and leaves
+// timescaledb.max_tuples_decompressed_per_dml_transaction at its configured
+// value as a guard against runaway decompression.
+func TestReplaceStreamsTx_ForcesCustomPlansKeepsDecompressionLimit(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
 	db := &DB{Pool: pool}
@@ -403,9 +404,17 @@ func TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit(t *testing.T) {
 		t.Fatalf("InsertStreams: %v", err)
 	}
 
-	var insideLimit string
+	var configuredLimit string
+	if err := pool.QueryRow(ctx, `SHOW timescaledb.max_tuples_decompressed_per_dml_transaction`).Scan(&configuredLimit); err != nil {
+		t.Fatalf("show configured limit: %v", err)
+	}
+
+	var insideLimit, insidePlanMode string
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		if err := db.ReplaceStreamsTx(ctx, tx, activityID, pts); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SHOW plan_cache_mode`).Scan(&insidePlanMode); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, `SHOW timescaledb.max_tuples_decompressed_per_dml_transaction`).Scan(&insideLimit)
@@ -413,8 +422,11 @@ func TestReplaceStreamsTx_SetsTimescaleDMLDecompressionLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WithActivityStreamsLock: %v", err)
 	}
-	if insideLimit != "0" {
-		t.Fatalf("timescaledb.max_tuples_decompressed_per_dml_transaction inside tx = %q, want \"0\"", insideLimit)
+	if insidePlanMode != "force_custom_plan" {
+		t.Fatalf("plan_cache_mode inside tx = %q, want \"force_custom_plan\"", insidePlanMode)
+	}
+	if insideLimit != configuredLimit {
+		t.Fatalf("timescaledb.max_tuples_decompressed_per_dml_transaction inside tx = %q, want configured %q", insideLimit, configuredLimit)
 	}
 }
 

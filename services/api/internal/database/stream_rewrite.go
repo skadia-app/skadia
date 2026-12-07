@@ -80,11 +80,41 @@ func destroyPooledConn(conn *pgxpool.Conn) {
 	conn.Release()
 }
 
-// setUnlimitedDecompressionTx raises TimescaleDB's per-DML-transaction
-// decompression tuple limit to unlimited (0) for the current transaction so
-// DELETE/UPDATE statements touching large compressed activity_streams chunks
-// (including ON DELETE CASCADE from activities) do not hit the 100k default cap.
-func setUnlimitedDecompressionTx(ctx context.Context, tx pgx.Tx) error {
+// ForceCustomPlanTx makes every statement of tx plan with its actual parameter
+// values, including the internal statements PostgreSQL runs for ON DELETE
+// CASCADE foreign keys. Use it in every transaction that deletes activities
+// (or users, which cascade to activities) or runs DML on activity_streams.
+//
+// PostgreSQL may switch a prepared statement to a generic plan after five
+// executions on one connection. Application statements are prepared per
+// pooled connection, and the cascade from activities to activity_streams is
+// a cached internal statement per chunk. With a generic plan TimescaleDB
+// cannot restrict DML on compressed chunks to the activity_id segment: it
+// decompresses every chunk of the table instead of deleting the activity's
+// compressed batches directly. With custom plans a delete removes the
+// compressed batches without decompressing anything, and an update
+// decompresses only the batches of the activity it changes.
+func ForceCustomPlanTx(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SET LOCAL plan_cache_mode = force_custom_plan`); err != nil {
+		return fmt.Errorf("set plan cache mode: %w", err)
+	}
+	return nil
+}
+
+// PrepareStreamUpdateTx prepares tx for UPDATE statements that change one
+// activity's rows in activity_streams. It forces custom plans (see
+// ForceCustomPlanTx) and lifts TimescaleDB's per-transaction decompression
+// limit: an UPDATE has to decompress the activity's compressed batches, and a
+// long recording can exceed the default limit of 100000 rows. With custom
+// plans the decompression stays bounded to the updated activity.
+//
+// Deletes do not need the lifted limit: with custom plans they remove whole
+// compressed batches without decompressing them, so they keep the default
+// limit as a guard against runaway decompression.
+func PrepareStreamUpdateTx(ctx context.Context, tx pgx.Tx) error {
+	if err := ForceCustomPlanTx(ctx, tx); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
 		return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
 	}
@@ -294,12 +324,11 @@ func (db *DB) WithActivityStreamsLock(ctx context.Context, activityID string, fn
 }
 
 // DeleteStreamsLocked deletes all stored stream points for activityID inside a
-// transaction holding the activity's stream lock, overriding the per-DML
-// TimescaleDB decompression limit so large compressed activities can be removed
-// cleanly.
+// transaction holding the activity's stream lock. Custom plans let the delete
+// remove the activity's compressed batches directly (see ForceCustomPlanTx).
 func (db *DB) DeleteStreamsLocked(ctx context.Context, activityID string) error {
 	return db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+		if err := ForceCustomPlanTx(ctx, tx); err != nil {
 			return err
 		}
 		return db.DeleteStreamsTx(ctx, tx, activityID)
@@ -323,7 +352,7 @@ func (db *DB) ReplaceStreamsTx(ctx context.Context, tx pgx.Tx, activityID string
 		}
 		return nil
 	}
-	if err := setUnlimitedDecompressionTx(ctx, tx); err != nil {
+	if err := ForceCustomPlanTx(ctx, tx); err != nil {
 		return err
 	}
 	if err := db.DeleteStreamsTx(ctx, tx, activityID); err != nil {

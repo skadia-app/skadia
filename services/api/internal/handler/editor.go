@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
@@ -555,8 +556,8 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 		return false, nil
 	}
 	err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
-			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+			return err
 		}
 		for _, i := range updates {
 			if _, err := tx.Exec(ctx,
@@ -595,8 +596,8 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 		return nil
 	}
 	return h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
-			return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+		if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+			return err
 		}
 		for _, i := range updates {
 			if _, err := tx.Exec(ctx,

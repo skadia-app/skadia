@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/editor"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -463,8 +464,8 @@ func (h *Handler) mergeStreamFields(ctx context.Context, targetID, sourceID stri
 }
 
 func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID string, fields []string) error {
-	if _, err := tx.Exec(ctx, `SET LOCAL timescaledb.max_tuples_decompressed_per_dml_transaction = 0`); err != nil {
-		return fmt.Errorf("set timescaledb dml decompression limit: %w", err)
+	if err := database.PrepareStreamUpdateTx(ctx, tx); err != nil {
+		return err
 	}
 
 	// Keep lat/lng paired atomically when both are requested so duplicate
