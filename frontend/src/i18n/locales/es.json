@@ -3641,7 +3641,9 @@
       "label": "Export",
       "zipOriginalFiles": "ZIP (archivos originales)",
       "downloadOriginal": "Descargar original",
-      "exportAs": "Exportar como {{format}}"
+      "exportAs": "Exportar como {{format}}",
+      "downloadOriginalFormat": "Archivo original ({{format}})",
+      "exportAsCorrected": "Exportar como {{format}} (con correcciones)"
     },
     "reprocessTitle": "Recalcular actividad",
     "recomputing": "Recalculando...",
