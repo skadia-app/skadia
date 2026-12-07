@@ -15,7 +15,8 @@
 //
 //	# with -plan: derive the effective stream of every activity whose plan
 //	# yields a non-file distance or elevation-model altitude, and compare
-//	# the derived distance and maximum speed with the planned totals:
+//	# the derived distance and maximum speed with the planned totals, and
+//	# the adjusted device-lap distance sum with the planned applied value:
 //	go run ./cmd/valuecheck_calibrate -plan -effective
 //
 // Writes NOTHING to the DB: the connection sets default_transaction_read_only,

@@ -25,6 +25,15 @@ const (
 	effStatusOK      = "ok"
 	effStatusDiff    = "mismatch"
 	effStatusNoValue = "no_value"
+
+	// Lap consistency: device laps that tile the window sum to the derived
+	// total up to float64 rounding, so they agree with the planned applied
+	// value within lapRelTol (relative).
+	lapRelTol          = 1e-6
+	lapStatusOK        = "ok"
+	lapStatusDiff      = "mismatch"
+	lapStatusUntiled   = "untiled"
+	lapStatusUnchanged = "unadjusted"
 )
 
 // effectiveLine is the -effective outcome of one activity: the plan's
@@ -47,6 +56,21 @@ type effectiveLine struct {
 	Stale         bool     `json:"stale"`
 	LoadMS        float64  `json:"load_ms"`
 	DeriveMS      float64  `json:"derive_ms"`
+	// Laps is the device-lap consistency (nil = no distance derived or no
+	// laps).
+	Laps *lapLine `json:"laps,omitempty"`
+}
+
+// lapLine is the device-lap part of an -effective line: the sum of the lap
+// distances after adjustment next to the planned applied value.
+type lapLine struct {
+	Laps         int `json:"laps"`
+	WithoutStart int `json:"without_start"`
+	Ranged       int `json:"ranged"`
+	// SumM is the adjusted lap distance sum (nil = nothing adjusted).
+	SumM *float64 `json:"sum_m,omitempty"`
+	// Uncovered counts the window rows the laps do not tile.
+	Uncovered int `json:"uncovered_rows"`
 }
 
 // planEffective reports whether the plan yields per-point values the
@@ -87,6 +111,15 @@ func probeEffective(ctx context.Context, tx pgx.Tx, id string, p database.ValueT
 	line.Rows, line.OutsideWindow, line.Stale = pr.Rows, pr.OutsideWindow, pr.Stale
 	line.LoadMS = float64(pr.Load.Microseconds()) / 1000
 	line.DeriveMS = float64(pr.Derive.Microseconds()) / 1000
+	if dist != valuecheck.SourceFile {
+		lp, err := database.ProbeEffectiveLaps(ctx, tx, id, dist, line.PlannedM, dem)
+		if err != nil {
+			return nil, err
+		}
+		if lp.Laps > 0 {
+			line.Laps = &lapLine{Laps: lp.Laps, WithoutStart: lp.WithoutStart, Ranged: lp.Ranged, SumM: lp.SumM, Uncovered: lp.Uncovered}
+		}
+	}
 	return line, nil
 }
 
@@ -111,6 +144,23 @@ func (l *effectiveLine) status() string {
 		return effStatusDiff
 	}
 	return effStatusOK
+}
+
+// lapStatus classifies the lap part of a line with laps: unadjusted when
+// no lap distance was adjusted, untiled when the laps leave window rows out
+// or some lap has no range (the sum then differs by design), mismatch when
+// tiling laps miss the planned value by more than lapRelTol, ok otherwise.
+func (l *effectiveLine) lapStatus() string {
+	lp := l.Laps
+	switch {
+	case lp.SumM == nil || l.PlannedM == nil:
+		return lapStatusUnchanged
+	case lp.Uncovered > 0 || lp.Ranged < lp.Laps:
+		return lapStatusUntiled
+	case math.Abs(*lp.SumM-*l.PlannedM) > lapRelTol*math.Abs(*l.PlannedM):
+		return lapStatusDiff
+	}
+	return lapStatusOK
 }
 
 func fmtOpt(v *float64, prec int) string {
@@ -162,4 +212,42 @@ func writeEffectiveReport(w io.Writer, lines []*effectiveLine) {
 		fmt.Fprintf(w, "derivation: %d rows, %.1f ms total, %.2f us/row mean, %.2f us/row max\n",
 			rows, deriveMS, deriveMS*1000/float64(rows), maxUS)
 	}
+	writeLapReport(w, sorted)
+}
+
+// writeLapReport writes the device-lap consistency of the lines with laps
+// (lines sorted by id): the adjusted lap sum against the planned applied
+// value and the derived total, relative to the planned value.
+func writeLapReport(w io.Writer, sorted []*effectiveLine) {
+	var withLaps []*effectiveLine
+	for _, l := range sorted {
+		if l.Laps != nil {
+			withLaps = append(withLaps, l)
+		}
+	}
+	fmt.Fprintf(w, "\n== device lap consistency (%d activities with laps) ==\n", len(withLaps))
+	if len(withLaps) == 0 {
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "id\tdist\tlaps\tno_start\tranged\tuncovered\tplanned_m\tlap_sum_m\tdelta_m\trel_delta\tderived_m\tdelta_derived_m\tstatus\t")
+	counts := map[string]int{}
+	noStart := 0
+	for _, l := range withLaps {
+		st := l.lapStatus()
+		counts[st]++
+		lp := l.Laps
+		noStart += lp.WithoutStart
+		rel := "-"
+		if lp.SumM != nil && l.PlannedM != nil && *l.PlannedM != 0 {
+			rel = fmt.Sprintf("%.1e", (*lp.SumM-*l.PlannedM) / *l.PlannedM)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t\n",
+			l.ID, l.Distance, lp.Laps, lp.WithoutStart, lp.Ranged, lp.Uncovered,
+			fmtOpt(l.PlannedM, 3), fmtOpt(lp.SumM, 3), fmtDelta(l.PlannedM, lp.SumM, 3), rel,
+			fmtOpt(l.DerivedM, 3), fmtDelta(l.DerivedM, lp.SumM, 3), st)
+	}
+	tw.Flush() //nolint:errcheck // report output
+	fmt.Fprintf(w, "lap status: ok=%d mismatch=%d untiled=%d unadjusted=%d; laps without start_time: %d\n",
+		counts[lapStatusOK], counts[lapStatusDiff], counts[lapStatusUntiled], counts[lapStatusUnchanged], noStart)
 }
