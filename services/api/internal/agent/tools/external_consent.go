@@ -35,6 +35,7 @@ type ExternalReadConsentRequest struct {
 type ExternalReadConsentManager struct {
 	mu      sync.Mutex
 	ttl     time.Duration
+	now     func() time.Time
 	entries map[string]*externalReadConsentEntry
 }
 
@@ -53,6 +54,7 @@ func NewExternalReadConsentManager(ttl time.Duration) *ExternalReadConsentManage
 	}
 	return &ExternalReadConsentManager{
 		ttl:     ttl,
+		now:     time.Now,
 		entries: make(map[string]*externalReadConsentEntry),
 	}
 }
@@ -77,10 +79,11 @@ func (m *ExternalReadConsentManager) Request(ctx context.Context, req agentExter
 		Token:     token,
 		ToolName:  req.ToolName,
 		Purpose:   req.Purpose,
-		ExpiresAt: time.Now().Add(ttl).UTC(),
+		ExpiresAt: m.now().Add(ttl).UTC(),
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneExpiredLocked()
 	m.entries[token] = &externalReadConsentEntry{
 		request:   request,
 		userID:    req.UserID,
@@ -97,7 +100,7 @@ func (m *ExternalReadConsentManager) Confirm(userID, token string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry := m.entries[token]
-	if entry == nil || entry.userID != userID || entry.used || time.Now().After(entry.request.ExpiresAt) {
+	if entry == nil || entry.userID != userID || entry.used || m.now().After(entry.request.ExpiresAt) {
 		return false
 	}
 	entry.confirmed = true
@@ -111,7 +114,7 @@ func (m *ExternalReadConsentManager) Consume(ctx context.Context, req agentExter
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry := m.entries[token]
-	if entry == nil || entry.used || !entry.confirmed || time.Now().After(entry.request.ExpiresAt) {
+	if entry == nil || entry.used || !entry.confirmed || m.now().After(entry.request.ExpiresAt) {
 		return false
 	}
 	if entry.userID != req.UserID || entry.sessionID != req.SessionID || entry.request.ToolName != req.ToolName {
@@ -123,6 +126,19 @@ func (m *ExternalReadConsentManager) Consume(ctx context.Context, req agentExter
 	entry.used = true
 	delete(m.entries, token)
 	return true
+}
+
+// pruneExpiredLocked drops requests past their expiry. Requests that are
+// never confirmed or consumed would otherwise stay in memory for the life of
+// the process; every new request sweeps them, so the map only holds
+// requests made within the longest consent TTL.
+func (m *ExternalReadConsentManager) pruneExpiredLocked() {
+	now := m.now()
+	for token, entry := range m.entries {
+		if now.After(entry.request.ExpiresAt) {
+			delete(m.entries, token)
+		}
+	}
 }
 
 type agentExternalReadConsentRequest struct {
