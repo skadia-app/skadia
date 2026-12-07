@@ -3150,6 +3150,8 @@
       "branchActionSurface": "Branch-Aktion",
       "incompleteAction": "{{surface}} \"{{label}}\" ist unvollständig: {{missing}}",
       "taxonomyConditionValueRequired": "Taxonomie-Bedingung braucht mindestens einen Wert in Gruppe {{index}}",
+      "numericConditionValueRequired": "Numerische Bedingung braucht einen gültigen Zahlenwert in Gruppe {{index}}",
+      "numericConditionValueRequiredInBranch": "Numerische Bedingung braucht einen gültigen Zahlenwert im Zweig „Sonst wenn“ {{branch}}, Gruppe {{index}}",
       "duplicateSportSelection": "Sportauswahl enthält Duplikate in Gruppe {{index}}"
     },
     "errors": {
@@ -3198,7 +3200,8 @@
       "noMatchesSingle": "Keine Aktivitäten würden von dieser Regel betroffen.",
       "oneMatch": "1 Aktivität würde betroffen sein.",
       "matchCount": "{{count}} Aktivitäten würden betroffen sein.",
-      "truncated": " (Vorschau zeigt die ersten 50 Treffer.)"
+      "truncated": " (Vorschau zeigt die ersten 50 Treffer.)",
+      "scanCapped": "Nur die neuesten {{scanned}} von {{total}} Aktivitäten wurden geprüft."
     },
     "deleteDialog": {
       "title": "Regel löschen?",

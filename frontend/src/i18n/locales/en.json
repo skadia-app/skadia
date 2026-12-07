@@ -3150,6 +3150,8 @@
       "branchActionSurface": "Branch action",
       "incompleteAction": "{{surface}} \"{{label}}\" is incomplete: {{missing}}",
       "taxonomyConditionValueRequired": "Taxonomy condition needs at least one value in group {{index}}",
+      "numericConditionValueRequired": "Numeric condition needs a valid number in group {{index}}",
+      "numericConditionValueRequiredInBranch": "Numeric condition needs a valid number in “Else if” branch {{branch}}, group {{index}}",
       "duplicateSportSelection": "Sport selection contains duplicates in group {{index}}"
     },
     "errors": {
@@ -3198,7 +3200,8 @@
       "noMatchesSingle": "No activities would be affected by this rule.",
       "oneMatch": "1 activity would be affected.",
       "matchCount": "{{count}} activities would be affected.",
-      "truncated": " (Preview shows the first 50 matches.)"
+      "truncated": " (Preview shows the first 50 matches.)",
+      "scanCapped": "Only the newest {{scanned}} of {{total}} activities were checked."
     },
     "deleteDialog": {
       "title": "Delete rule?",

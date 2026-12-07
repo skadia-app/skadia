@@ -1,6 +1,7 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"reflect"
 	"strings"
 	"time"
 
@@ -1865,13 +1867,29 @@ func (db *DB) createRuleOn(ctx context.Context, q Querier, userID string, create
 	}); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
 	}
+	if err := rules.ValidateConditionValuesJSON(create.Conditions, create.ConditionGroups, create.Branches); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", err)
+	}
+	if err := validateRuleReferences(ctx, q, userID, create.Actions, create.Branches); err != nil {
+		return nil, err
+	}
+	// New rules are always active.
+	if err := enforceActiveWebhookRuleCap(ctx, q, userID, "", create.Actions, create.Branches); err != nil {
+		return nil, err
+	}
+	// Absent, null or empty branches are stored as SQL NULL, never as a JSONB
+	// 'null' scalar.
+	var branchesArg any
+	if model.HasNonEmptyBranches(create.Branches) {
+		branchesArg = create.Branches
+	}
 	var r model.AutomationRule
 	err := q.QueryRow(ctx,
 		`INSERT INTO automation_rules (user_id, name, priority, conditions, conditions_logic, condition_groups, actions, trigger_event, stop_on_match, apply_retroactively, branches)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 RETURNING `+ruleSelectCols,
 		userID, create.Name, create.Priority, create.Conditions, condLogic, create.ConditionGroups, create.Actions,
-		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, create.Branches,
+		triggerEvent, create.StopOnMatch, create.ApplyRetroactive, branchesArg,
 	).Scan(
 		&r.ID, &r.UserID, &r.Name, &r.IsActive, &r.Priority,
 		&r.Conditions, &r.ConditionsLogic, &r.ConditionGroups,
@@ -1911,12 +1929,13 @@ func (db *DB) UpdateRuleTx(ctx context.Context, tx pgx.Tx, id string, userID str
 
 func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID string, update *model.AutomationRuleUpdate) (*model.AutomationRule, error) {
 	// Server-side guard: sync rules are fully read-only.
+	var currentIsActive, isSystem bool
 	var sysType *string
 	var currentConditions, currentConditionGroups, currentActions, currentBranches json.RawMessage
 	if err := q.QueryRow(ctx,
-		`SELECT system_type, conditions, condition_groups, actions, branches FROM automation_rules WHERE id = $1 AND user_id = $2`,
+		`SELECT is_active, is_system, system_type, conditions, condition_groups, actions, branches FROM automation_rules WHERE id = $1 AND user_id = $2`,
 		id, userID,
-	).Scan(&sysType, &currentConditions, &currentConditionGroups, &currentActions, &currentBranches); err != nil {
+	).Scan(&currentIsActive, &isSystem, &sysType, &currentConditions, &currentConditionGroups, &currentActions, &currentBranches); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -1925,6 +1944,8 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if isReadonlySyncRuleType(sysType) {
 		return nil, fmt.Errorf("this system rule is read-only")
 	}
+	branchesSubmitted := update.Branches != nil
+	branchesNonEmpty := model.HasNonEmptyBranches(update.Branches)
 
 	b := newSetBuilder(1)
 
@@ -1958,8 +1979,13 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if update.ApplyRetroactive != nil {
 		b.Set("apply_retroactively", *update.ApplyRetroactive)
 	}
-	if update.Branches != nil {
-		b.Set("branches", update.Branches)
+	if branchesSubmitted {
+		if branchesNonEmpty {
+			b.Set("branches", update.Branches)
+		} else {
+			// "branches": null or [] clears stored branches (SQL NULL).
+			b.Set("branches", nil)
+		}
 	}
 
 	effective := rules.SportTaxonomyRuleJSON{
@@ -1977,11 +2003,65 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	if update.Actions != nil {
 		effective.Actions = *update.Actions
 	}
-	if update.Branches != nil {
-		effective.Branches = update.Branches
+	if branchesSubmitted {
+		if branchesNonEmpty {
+			effective.Branches = update.Branches
+		} else {
+			effective.Branches = nil
+		}
 	}
-	if err := validateAutomationRuleJSON(effective); err != nil {
+	if err := validateSportTaxonomyRuleJSON(effective); err != nil {
 		return nil, fmt.Errorf("validate rule: %w", err)
+	}
+
+	// Content checks cover only the fields present in the request, so a stored
+	// legacy rule that no longer validates can still be deactivated or renamed.
+	var actionsToCheck, branchesToCheck json.RawMessage
+	if update.Actions != nil {
+		actionsToCheck = *update.Actions
+	}
+	if branchesNonEmpty {
+		branchesToCheck = update.Branches
+	}
+	var conditionsToCheck, conditionGroupsToCheck json.RawMessage
+	if update.Conditions != nil {
+		conditionsToCheck = *update.Conditions
+	}
+	if update.ConditionGroups != nil {
+		conditionGroupsToCheck = *update.ConditionGroups
+	}
+	if err := rules.ValidateConditionValuesJSON(conditionsToCheck, conditionGroupsToCheck, branchesToCheck); err != nil {
+		return nil, fmt.Errorf("validate rule: %w", err)
+	}
+	if update.Actions != nil || branchesSubmitted {
+		if err := rules.ValidateRuleActionParamsJSON(actionsToCheck, branchesToCheck); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+		if err := rules.ValidateWebhookActionCount(effective.Actions, effective.Branches); err != nil {
+			return nil, fmt.Errorf("validate rule: %w", err)
+		}
+	}
+	if err := validateRuleReferences(ctx, q, userID, actionsToCheck, branchesToCheck); err != nil {
+		return nil, err
+	}
+	if isSystem {
+		if err := guardSystemRuleActions(ctx, q, userID, sysType, update, currentActions, currentBranches, effective); err != nil {
+			return nil, err
+		}
+	}
+	effectiveIsActive := currentIsActive
+	if update.IsActive != nil {
+		effectiveIsActive = *update.IsActive
+	}
+	// The cap applies only when this update turns the rule into an active
+	// webhook rule that was not counted before (activation of a webhook rule,
+	// or adding a first webhook to an active rule). Users already over the cap
+	// can still rename, reorder or otherwise edit their existing rules.
+	currentCounted := currentIsActive && rules.CountWebhookActions(currentActions, currentBranches) > 0
+	if effectiveIsActive && !currentCounted {
+		if err := enforceActiveWebhookRuleCap(ctx, q, userID, id, effective.Actions, effective.Branches); err != nil {
+			return nil, err
+		}
 	}
 
 	if !b.HasSets() {
@@ -2029,8 +2109,201 @@ func (db *DB) updateRuleOn(ctx context.Context, q Querier, id string, userID str
 	return &r, nil
 }
 
+// validateAutomationRuleJSON is the full stateless save-time check for a
+// complete rule: sport taxonomy plus action params and the per-rule webhook cap.
 func validateAutomationRuleJSON(input rules.SportTaxonomyRuleJSON) error {
+	if err := validateSportTaxonomyRuleJSON(input); err != nil {
+		return err
+	}
+	return rules.ValidateRuleActionParamsJSON(input.Actions, input.Branches)
+}
+
+func validateSportTaxonomyRuleJSON(input rules.SportTaxonomyRuleJSON) error {
 	return rules.MarkSportTaxonomyValidationError(rules.ValidateSportTaxonomyRuleJSON(input))
+}
+
+var (
+	// ErrInvalidRuleReference marks a rule action referencing a tag or gear
+	// that does not exist or belongs to another user.
+	ErrInvalidRuleReference = errors.New("invalid rule reference")
+	// ErrSystemRuleActionsImmutable marks an attempt to change the actions or
+	// branches of an editable system rule.
+	ErrSystemRuleActionsImmutable = errors.New("system rule actions cannot be changed")
+)
+
+// validateRuleReferences checks that every tag_id and gear_id referenced by
+// the given actions and branches belongs to userID.
+func validateRuleReferences(ctx context.Context, q Querier, userID string, actions, branches json.RawMessage) error {
+	tagIDs, gearIDs, err := rules.ExtractReferencedActionIDs(actions, branches)
+	if err != nil {
+		return fmt.Errorf("validate rule: %w", err)
+	}
+	if len(tagIDs) > 0 {
+		var n int
+		if err := q.QueryRow(ctx,
+			`SELECT COUNT(*) FROM tags WHERE user_id = $1 AND id = ANY($2::uuid[])`,
+			userID, tagIDs,
+		).Scan(&n); err != nil {
+			return fmt.Errorf("validate rule tag references: %w", err)
+		}
+		if n != len(tagIDs) {
+			return fmt.Errorf("%w: tag", ErrInvalidRuleReference)
+		}
+	}
+	if len(gearIDs) > 0 {
+		var n int
+		if err := q.QueryRow(ctx,
+			`SELECT COUNT(*) FROM gear WHERE user_id = $1 AND id = ANY($2::uuid[])`,
+			userID, gearIDs,
+		).Scan(&n); err != nil {
+			return fmt.Errorf("validate rule gear references: %w", err)
+		}
+		if n != len(gearIDs) {
+			return fmt.Errorf("%w: gear", ErrInvalidRuleReference)
+		}
+	}
+	return nil
+}
+
+// enforceActiveWebhookRuleCap rejects saving an active rule with webhook
+// actions when the user already has MaxActiveWebhookRulesPerUser other active
+// webhook rules. excludeRuleID is the rule being updated ("" on create). A
+// transaction-scoped advisory lock serialises concurrent saves per user.
+func enforceActiveWebhookRuleCap(ctx context.Context, q Querier, userID, excludeRuleID string, actions, branches json.RawMessage) error {
+	if rules.CountWebhookActions(actions, branches) == 0 {
+		return nil
+	}
+	if _, err := q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('automation_webhook_cap:' || $1::text))`, userID); err != nil {
+		return fmt.Errorf("lock webhook rule cap: %w", err)
+	}
+	var exclude any
+	if excludeRuleID != "" {
+		exclude = excludeRuleID
+	}
+	var count int
+	if err := q.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM automation_rules ar
+		WHERE ar.user_id = $1
+		  AND ar.is_active = true
+		  AND ar.id <> COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+		  AND (
+		    EXISTS (
+		      SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ar.actions) = 'array' THEN ar.actions ELSE '[]'::jsonb END) elem
+		      WHERE elem->>'action' = 'webhook'
+		    )
+		    OR EXISTS (
+		      SELECT 1
+		      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ar.branches) = 'array' THEN ar.branches ELSE '[]'::jsonb END) br,
+		           jsonb_array_elements(CASE WHEN jsonb_typeof(br->'actions') = 'array' THEN br->'actions' ELSE '[]'::jsonb END) elem
+		      WHERE elem->>'action' = 'webhook'
+		    )
+		  )`, userID, exclude).Scan(&count); err != nil {
+		return fmt.Errorf("count active webhook rules: %w", err)
+	}
+	if count >= rules.MaxActiveWebhookRulesPerUser {
+		return fmt.Errorf("%w: max %d active webhook rules per user", rules.ErrWebhookLimitExceeded, rules.MaxActiveWebhookRulesPerUser)
+	}
+	return nil
+}
+
+// guardSystemRuleActions enforces the edit contract of editable system rules:
+// conditions, priority, name and activation may change, actions and branches
+// may not (beyond semantically identical resubmission). The commute rule keeps
+// its user-managed route branches but may only ever tag the user's own
+// "Pendeln" system tag or set the commute flag.
+func guardSystemRuleActions(ctx context.Context, q Querier, userID string, sysType *string, update *model.AutomationRuleUpdate, currentActions, currentBranches json.RawMessage, effective rules.SportTaxonomyRuleJSON) error {
+	if update.Actions == nil && update.Branches == nil {
+		return nil
+	}
+	if sysType != nil && *sysType == "commute_auto" {
+		var pendelTagID string
+		err := q.QueryRow(ctx,
+			`SELECT id::text FROM tags WHERE user_id = $1 AND name = 'Pendeln' AND is_system = true`,
+			userID,
+		).Scan(&pendelTagID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("resolve commute system tag: %w", err)
+		}
+		var lists [][]map[string]any
+		if trimmed := bytes.TrimSpace(effective.Actions); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			var flat []map[string]any
+			if err := json.Unmarshal(trimmed, &flat); err != nil {
+				return fmt.Errorf("%w: undecodable actions", ErrSystemRuleActionsImmutable)
+			}
+			lists = append(lists, flat)
+		}
+		if model.HasNonEmptyBranches(effective.Branches) {
+			var branches []struct {
+				Actions []map[string]any `json:"actions"`
+			}
+			if err := json.Unmarshal(effective.Branches, &branches); err != nil {
+				return fmt.Errorf("%w: undecodable branches", ErrSystemRuleActionsImmutable)
+			}
+			for _, br := range branches {
+				lists = append(lists, br.Actions)
+			}
+		}
+		for _, list := range lists {
+			for _, action := range list {
+				if !isCanonicalCommuteAction(action, pendelTagID) {
+					return fmt.Errorf("%w: the commute rule may only tag activities as commutes", ErrSystemRuleActionsImmutable)
+				}
+			}
+		}
+		return nil
+	}
+	if update.Actions != nil && !jsonActionsEqual(*update.Actions, currentActions) {
+		return fmt.Errorf("%w: actions of system rules are fixed", ErrSystemRuleActionsImmutable)
+	}
+	if update.Branches != nil && !(jsonBranchesEmpty(update.Branches) && jsonBranchesEmpty(currentBranches)) {
+		return fmt.Errorf("%w: system rules cannot have branches", ErrSystemRuleActionsImmutable)
+	}
+	return nil
+}
+
+func isCanonicalCommuteAction(action map[string]any, pendelTagID string) bool {
+	name, _ := action["action"].(string)
+	params, _ := action["params"].(map[string]any)
+	switch name {
+	case "add_tag":
+		tagID, _ := params["tag_id"].(string)
+		return pendelTagID != "" && strings.EqualFold(tagID, pendelTagID)
+	case "set_commute":
+		v, ok := params["commute"].(bool)
+		return ok && v
+	case "set_field":
+		field, _ := params["field"].(string)
+		v, ok := params["value"].(bool)
+		return field == "is_commute" && ok && v
+	default:
+		return false
+	}
+}
+
+// jsonActionsEqual compares two action arrays semantically (whitespace and key
+// order are irrelevant). Absent and null count as an empty array.
+func jsonActionsEqual(a, b json.RawMessage) bool {
+	left, okA := decodeActionsForCompare(a)
+	right, okB := decodeActionsForCompare(b)
+	return okA && okB && reflect.DeepEqual(left, right)
+}
+
+func decodeActionsForCompare(raw json.RawMessage) (any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return []any{}, true
+	}
+	var v any
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return nil, false
+	}
+	return v, true
+}
+
+// jsonBranchesEmpty reports whether raw is absent, "", null or [].
+func jsonBranchesEmpty(raw json.RawMessage) bool {
+	return !model.HasNonEmptyBranches(raw)
 }
 
 func isReadonlySyncRuleType(systemType *string) bool {
@@ -2187,7 +2460,7 @@ func (db *DB) ValidateRuleGearAssignment(ctx context.Context, activityID, userID
 				)
 			), false) AS valid
 		FROM activities a
-		LEFT JOIN gear g ON g.id = $3
+		LEFT JOIN gear g ON g.id = $3 AND g.user_id = a.user_id
 		WHERE a.id = $1 AND a.user_id = $2`,
 		activityID, userID, gearID,
 	).Scan(&gearExists, &valid)
@@ -2793,6 +3066,70 @@ func SetPrimaryGearForActivityIfUnsetTx(ctx context.Context, q Querier, activity
 	return nil
 }
 
+// SetPrimaryGearForActivityRespectingUserTx upserts the rule-driven primary
+// gear for the user's activity without overwriting a manual (source = 'user')
+// assignment. The target gear must belong to the activity owner. changed is
+// true only when a row was inserted or updated; oldGearID is the previous
+// primary gear ("" when none existed).
+func SetPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID, gearID, source string) (changed bool, oldGearID string, err error) {
+	if gearID == "" {
+		return false, "", fmt.Errorf("SetPrimaryGearForActivityRespectingUserTx: gearID must not be empty")
+	}
+	if source == "" {
+		source = "rule"
+	}
+	var existingSource string
+	err = q.QueryRow(ctx, `
+		SELECT gear_id::text, source
+		FROM activity_gear_assignments
+		WHERE activity_id = $1::uuid AND user_id = $2::uuid AND role_key = 'primary'
+		FOR UPDATE`, activityID, userID).Scan(&oldGearID, &existingSource)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		oldGearID = ""
+	case err != nil:
+		return false, "", fmt.Errorf("read primary gear assignment: %w", err)
+	default:
+		if existingSource == "user" || strings.EqualFold(oldGearID, gearID) {
+			return false, oldGearID, nil
+		}
+	}
+	ct, err := q.Exec(ctx, `
+		INSERT INTO activity_gear_assignments
+			(id, user_id, activity_id, gear_id, role_key, source, quantity)
+		SELECT gen_random_uuid(), a.user_id, a.id, $3::uuid, 'primary', $4, 1
+		FROM activities a
+		WHERE a.id = $1::uuid AND a.user_id = $2::uuid
+		  AND EXISTS (SELECT 1 FROM gear g WHERE g.id = $3::uuid AND g.user_id = a.user_id)
+		ON CONFLICT (activity_id) WHERE role_key = 'primary'
+		DO UPDATE SET
+			gear_id    = EXCLUDED.gear_id,
+			source     = EXCLUDED.source,
+			updated_at = now()
+		WHERE activity_gear_assignments.source <> 'user'`,
+		activityID, userID, gearID, source)
+	if err != nil {
+		return false, oldGearID, fmt.Errorf("set primary gear assignment: %w", err)
+	}
+	return ct.RowsAffected() > 0, oldGearID, nil
+}
+
+// ClearPrimaryGearForActivityRespectingUserTx removes a non-manual primary
+// gear assignment of the user's activity. Manual (source = 'user') rows stay.
+func ClearPrimaryGearForActivityRespectingUserTx(ctx context.Context, q Querier, activityID, userID string) (changed bool, oldGearID string, err error) {
+	err = q.QueryRow(ctx, `
+		DELETE FROM activity_gear_assignments
+		WHERE activity_id = $1::uuid AND user_id = $2::uuid AND role_key = 'primary' AND source <> 'user'
+		RETURNING gear_id::text`, activityID, userID).Scan(&oldGearID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", fmt.Errorf("clear primary gear assignment: %w", err)
+	}
+	return true, oldGearID, nil
+}
+
 func (db *DB) AssignGearByRules(ctx context.Context, userID, activityID, sportType string) error {
 	return db.AssignGearByRulesForActivity(ctx, userID, activityID, sportType, "", sport.ModifierValues{})
 }
@@ -2869,7 +3206,7 @@ func getActivityAsMap(ctx context.Context, q dbQueryer, activityID string) (map[
 	row := q.QueryRow(ctx, `
 		SELECT
 			a.sport_type, a.sub_type, a.source, a.intensity, a.title, a.description,
-			a.is_indoor, a.is_electric, a.is_virtual, a.has_gps, a.visibility, a.hide_map, a.is_round_trip,
+			COALESCE(a.is_indoor, false), a.is_electric, a.is_virtual, a.has_gps, a.visibility, COALESCE(a.hide_map, false), COALESCE(a.is_round_trip, false),
 			a.elapsed_time_s, a.moving_time_s,
 			EXTRACT(DOW FROM a.started_at AT TIME ZONE 'UTC')::int AS weekday,
 			EXTRACT(MONTH FROM a.started_at AT TIME ZONE 'UTC')::int AS month,
@@ -3377,88 +3714,35 @@ func getSegmentEffortsForActivityQ(ctx context.Context, q dbQueryer, activityID 
 	return result, nil
 }
 
-// ApplyRuleChange applies a single rule change to an activity.
-func (db *DB) ApplyRuleChange(ctx context.Context, activityID string, field string, value any) error {
+// ApplyRuleChange applies a single rule change to an activity owned by userID.
+// Every write is scoped to (activity id, user_id); tag and gear references are
+// resolved inside the activity owner's tenant only.
+//
+// field "remove_tag_retract" is the system-rule retraction variant of
+// remove_tag: it only deletes rule/system/enrichment-provenance junctions and
+// leaves manually assigned tags untouched.
+func (db *DB) ApplyRuleChange(ctx context.Context, userID, activityID, field string, value any) error {
 	switch field {
 	case "gear_id":
 		gearID, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("gear_id rule change: value must be a UUID string, got %T", value)
 		}
-		if gearID == "" {
-			return ClearPrimaryGearForActivityTx(ctx, db.Pool, activityID)
-		}
-		return SetPrimaryGearForActivityTx(ctx, db.Pool, activityID, gearID, "rule")
+		return db.applyRuleGearChange(ctx, userID, activityID, gearID)
 	case "add_tag":
 		tagID, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("add_tag value must be a tag_id string")
 		}
-		// Note: adding system tags 'Indoor', 'E-Bike', or 'Pendeln' via this path
-		// triggers sync_system_flags_and_tags (migration 000268) which automatically
-		// sets is_indoor, is_electric, or is_commute on the activities row.
-		// This is intentional — the DB trigger keeps boolean flags and tags in sync.
-		// Resolve tag name
-		var tagName string
-		var isSystem bool
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT name, is_system FROM tags WHERE id = $1`, tagID,
-		).Scan(&tagName, &isSystem); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				slog.Warn("add_tag: tag no longer exists, skipping", "tag_id", tagID, "activity_id", activityID)
-				return nil
-			}
-			return fmt.Errorf("add_tag: resolve tag: %w", err)
-		}
-		// System-Tags: respect activity_tag_removals
-		if isSystem {
-			var removed bool
-			_ = db.Pool.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
-				activityID, tagID,
-			).Scan(&removed)
-			if removed {
-				return nil // User explicitly removed this tag — skip
-			}
-		}
-		// Junction table
-		_, _ = db.Pool.Exec(ctx,
-			`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
-			 VALUES ($1, $2, 'rule') ON CONFLICT (activity_id, tag_id) DO NOTHING`,
-			activityID, tagID)
-		// TEXT[] cache
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE activities SET tags = array_append(tags, $1)
-			 WHERE id = $2 AND NOT ($1 = ANY(COALESCE(tags, '{}')))`,
-			tagName, activityID)
-		// activity_count
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1`,
-			tagID)
-		return nil
-	case "remove_tag":
+		return db.applyRuleAddTag(ctx, userID, activityID, tagID)
+	case "remove_tag", "remove_tag_retract":
 		tagID, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("remove_tag value must be a tag_id string")
+			return fmt.Errorf("%s value must be a tag_id string", field)
 		}
-		var tagName string
-		if err := db.Pool.QueryRow(ctx,
-			`SELECT name FROM tags WHERE id = $1`, tagID,
-		).Scan(&tagName); err != nil {
-			return fmt.Errorf("remove_tag: resolve tag: %w", err)
-		}
-		_, _ = db.Pool.Exec(ctx,
-			`DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`,
-			activityID, tagID)
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE activities SET tags = array_remove(tags, $1) WHERE id = $2`,
-			tagName, activityID)
-		_, _ = db.Pool.Exec(ctx,
-			`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1`,
-			tagID)
-		return nil
+		return db.applyRuleRemoveTag(ctx, userID, activityID, tagID, field == "remove_tag_retract")
 	case "visibility":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET visibility = $1 WHERE id = $2`, value, activityID)
+		_, err := db.Pool.Exec(ctx, `UPDATE activities SET visibility = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
 		return err
 	case "sport_type":
 		rawSportType, ok := value.(string)
@@ -3470,67 +3754,61 @@ func (db *DB) ApplyRuleChange(ctx context.Context, activityID string, field stri
 			return err
 		}
 		// Guard: don't override manually set sport types
-		var isManual bool
-		_ = db.Pool.QueryRow(ctx, `SELECT sport_type_is_manual FROM activities WHERE id = $1`, activityID).Scan(&isManual)
-		if isManual {
-			return nil // skip — user corrected this manually
+		isManual, found, err := db.ruleSportTypeIsManual(ctx, userID, activityID)
+		if err != nil || !found || isManual {
+			return err
 		}
-		_, err = db.Pool.Exec(ctx, `UPDATE activities SET sport_type = $1, sub_type = NULL WHERE id = $2`, tuple.SportType, activityID)
+		_, err = db.Pool.Exec(ctx, `UPDATE activities SET sport_type = $1, sub_type = NULL WHERE id = $2 AND user_id = $3`, tuple.SportType, activityID, userID)
 		return err
 	case "sub_type":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET sub_type = $1 WHERE id = $2`, value, activityID)
+		_, err := db.Pool.Exec(ctx, `UPDATE activities SET sub_type = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
 		return err
 	case "sport_tuple":
 		tuple, ok := value.(rules.SportTupleChange)
 		if !ok {
 			return fmt.Errorf("sport_tuple value must be a SportTupleChange")
 		}
-		var isManual bool
-		_ = db.Pool.QueryRow(ctx, `SELECT sport_type_is_manual FROM activities WHERE id = $1`, activityID).Scan(&isManual)
-		if isManual {
-			return nil
+		isManual, found, err := db.ruleSportTypeIsManual(ctx, userID, activityID)
+		if err != nil || !found || isManual {
+			return err
 		}
 		normalized, _, err := sport.NormalizeSelectableSportTuple(tuple.SportType, tuple.SubType)
 		if err != nil {
 			return err
 		}
 		_, err = db.Pool.Exec(ctx,
-			`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3`,
-			normalized.SportType, normalized.SubType, activityID)
+			`UPDATE activities SET sport_type = $1, sub_type = NULLIF($2, '') WHERE id = $3 AND user_id = $4`,
+			normalized.SportType, normalized.SubType, activityID, userID)
 		return err
 	case "intensity":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET intensity = $1 WHERE id = $2`, value, activityID)
+		_, err := db.Pool.Exec(ctx, `UPDATE activities SET intensity = $1 WHERE id = $2 AND user_id = $3`, value, activityID, userID)
 		return err
-	case "is_indoor":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET is_indoor = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "is_electric":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET is_electric = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "is_virtual":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET is_virtual = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "is_commute":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET is_commute = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "is_round_trip":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET is_round_trip = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "exclude_from_stats":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_stats = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "exclude_from_heatmap":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET exclude_from_heatmap = $1 WHERE id = $2`, value, activityID)
-		return err
-	case "hide_map":
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET hide_map = $1 WHERE id = $2`, value, activityID)
+	case "is_indoor", "is_electric", "is_virtual", "is_commute", "is_round_trip",
+		"exclude_from_stats", "exclude_from_heatmap", "hide_map":
+		if _, allowed := rules.AllowedSetFieldBoolColumns[field]; !allowed {
+			return fmt.Errorf("%s rule change: column is not writable by rules", field)
+		}
+		b, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("%s rule change: value must be a bool, got %T", field, value)
+		}
+		_, err := db.Pool.Exec(ctx,
+			`UPDATE activities SET `+pgx.Identifier{field}.Sanitize()+` = $1 WHERE id = $2 AND user_id = $3`,
+			b, activityID, userID)
 		return err
 	case "set_name_template":
 		title, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("set_name_template value must be a resolved string")
 		}
-		_, err := db.Pool.Exec(ctx, `UPDATE activities SET title = $1, title_is_manual = true WHERE id = $2`, title, activityID)
+		// Manual titles always win; rule titles do not mark the title manual so
+		// later template changes still apply.
+		_, err := db.Pool.Exec(ctx, `
+			UPDATE activities
+			SET title = $1
+			WHERE id = $2
+			  AND user_id = $3
+			  AND NOT COALESCE(title_is_manual, false)`, title, activityID, userID)
 		return err
 	case "notify":
 		// Handled upstream in ApplyRulesToActivity (requires userID).
@@ -3545,6 +3823,188 @@ func (db *DB) ApplyRuleChange(ctx context.Context, activityID string, field stri
 	default:
 		return fmt.Errorf("unknown field: %s", field)
 	}
+}
+
+// ruleSportTypeIsManual reports whether the user's activity has a manually
+// set sport type. found is false when the activity does not belong to userID.
+func (db *DB) ruleSportTypeIsManual(ctx context.Context, userID, activityID string) (isManual, found bool, err error) {
+	err = db.Pool.QueryRow(ctx,
+		`SELECT COALESCE(sport_type_is_manual, false) FROM activities WHERE id = $1 AND user_id = $2`,
+		activityID, userID,
+	).Scan(&isManual)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("resolve sport_type_is_manual: %w", err)
+	}
+	return isManual, true, nil
+}
+
+// ruleTagLookupSQL resolves a tag only when it belongs to userID and to the
+// owner of the target activity, so a foreign tag ID is never read or attached.
+const ruleTagLookupSQL = `
+	SELECT t.name, t.is_system
+	FROM tags t
+	JOIN activities a ON a.id = $2 AND a.user_id = t.user_id
+	WHERE t.id = $1 AND t.user_id = $3`
+
+func (db *DB) applyRuleAddTag(ctx context.Context, userID, activityID, tagID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("add_tag: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Note: adding system tags 'Indoor', 'E-Bike', or 'Pendeln' via this path
+	// triggers sync_system_flags_and_tags (migration 000268) which automatically
+	// sets is_indoor, is_electric, or is_commute on the activities row.
+	// This is intentional — the DB trigger keeps boolean flags and tags in sync.
+	var tagName string
+	var isSystem bool
+	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("add_tag: tag not found for activity owner, skipping", "tag_id", tagID, "activity_id", activityID)
+			return nil
+		}
+		return fmt.Errorf("add_tag: resolve tag: %w", err)
+	}
+	// System tags: respect activity_tag_removals
+	if isSystem {
+		var removed bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM activity_tag_removals WHERE activity_id = $1 AND tag_id = $2)`,
+			activityID, tagID,
+		).Scan(&removed); err != nil {
+			return fmt.Errorf("add_tag: check tag removals: %w", err)
+		}
+		if removed {
+			return nil // User explicitly removed this tag — skip
+		}
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO activity_tags (activity_id, tag_id, assigned_by)
+		 VALUES ($1, $2, 'rule') ON CONFLICT (activity_id, tag_id) DO NOTHING`,
+		activityID, tagID); err != nil {
+		return fmt.Errorf("add_tag: insert junction: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE activities SET tags = array_append(tags, $1)
+		 WHERE id = $2 AND user_id = $3 AND NOT ($1 = ANY(COALESCE(tags, '{}')))`,
+		tagName, activityID, userID); err != nil {
+		return fmt.Errorf("add_tag: update tag cache: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
+		tagID, userID); err != nil {
+		return fmt.Errorf("add_tag: update activity_count: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("add_tag: commit: %w", err)
+	}
+	return nil
+}
+
+// applyRuleRemoveTag removes a tag from a user's activity. With retract set
+// only rule/system/enrichment-provenance junctions are deleted, and the tag
+// cache and counter are only touched when a junction was actually removed.
+func (db *DB) applyRuleRemoveTag(ctx context.Context, userID, activityID, tagID string, retract bool) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("remove_tag: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var tagName string
+	var isSystem bool
+	if err := tx.QueryRow(ctx, ruleTagLookupSQL, tagID, activityID, userID).Scan(&tagName, &isSystem); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("remove_tag: resolve tag: %w", err)
+	}
+	deleteSQL := `DELETE FROM activity_tags WHERE activity_id = $1 AND tag_id = $2`
+	if retract {
+		deleteSQL += ` AND assigned_by IN ('rule', 'system', 'enrichment')`
+	}
+	ct, err := tx.Exec(ctx, deleteSQL, activityID, tagID)
+	if err != nil {
+		return fmt.Errorf("remove_tag: delete junction: %w", err)
+	}
+	if retract && ct.RowsAffected() == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE activities SET tags = array_remove(tags, $1) WHERE id = $2 AND user_id = $3`,
+		tagName, activityID, userID); err != nil {
+		return fmt.Errorf("remove_tag: update tag cache: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE tags SET activity_count = (SELECT COUNT(*) FROM activity_tags WHERE tag_id = $1) WHERE id = $1 AND user_id = $2`,
+		tagID, userID); err != nil {
+		return fmt.Errorf("remove_tag: update activity_count: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("remove_tag: commit: %w", err)
+	}
+	return nil
+}
+
+// ActivityHasManualTag reports whether tagID is manually assigned to the
+// user's activity (assigned_by = 'manual').
+func (db *DB) ActivityHasManualTag(ctx context.Context, userID, activityID, tagID string) (bool, error) {
+	var exists bool
+	err := db.Pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM activity_tags at
+			JOIN activities a ON a.id = at.activity_id
+			WHERE at.activity_id = $1 AND at.tag_id = $2 AND a.user_id = $3
+			  AND at.assigned_by = 'manual'
+		)`, activityID, tagID, userID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check manual activity tag: %w", err)
+	}
+	return exists, nil
+}
+
+// applyRuleGearChange sets or clears the rule-driven primary gear. Manual
+// (source = 'user') assignments are never overwritten. Usage stats are
+// refreshed after commit so the pool sees the committed assignment.
+func (db *DB) applyRuleGearChange(ctx context.Context, userID, activityID, gearID string) error {
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("gear_id rule change: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var changed bool
+	var oldGearID string
+	if gearID == "" {
+		changed, oldGearID, err = ClearPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID)
+	} else {
+		changed, oldGearID, err = SetPrimaryGearForActivityRespectingUserTx(ctx, tx, activityID, userID, gearID, "rule")
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("gear_id rule change: commit: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+	if gearID != "" {
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, gearID); err != nil {
+			slog.Warn("rule gear change: refresh new gear stats", "activity_id", activityID, "gear_id", gearID, "error", err)
+		}
+	}
+	if oldGearID != "" && oldGearID != gearID {
+		if err := db.RefreshGearAndDependentUsageStatsOwnerVerified(ctx, oldGearID); err != nil {
+			slog.Warn("rule gear change: refresh previous gear stats", "activity_id", activityID, "gear_id", oldGearID, "error", err)
+		}
+	}
+	return nil
 }
 
 // --- Bike Setups ---

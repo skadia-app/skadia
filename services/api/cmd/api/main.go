@@ -576,6 +576,13 @@ func main() {
 	}
 	auth.ValidateConfig(cfg)
 
+	webhookPolicy, err := automation.ParseWebhookEndpointPolicy(cfg.WebhookAllowedEndpoints)
+	if err != nil {
+		slog.Error("invalid WEBHOOK_ALLOWED_ENDPOINTS — server cannot start", "error", err)
+		os.Exit(1)
+	}
+	automation.SetDefaultWebhookPolicy(webhookPolicy)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
