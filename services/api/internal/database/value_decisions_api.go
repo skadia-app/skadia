@@ -34,7 +34,11 @@ var (
 // current check result. Stale reports that a re-evaluation would change
 // the stored rows or totals (the read path never writes them).
 type ActivityValueCheck struct {
-	Stale            bool                `json:"stale"`
+	Stale bool `json:"stale"`
+	// DerivedFields lists the per-point stream fields the streams API
+	// replaces or drops for this activity (empty when it serves stored
+	// values); the same names as the X-Derived-Fields header.
+	DerivedFields    []string            `json:"derived_fields"`
 	AlgorithmVersion int                 `json:"algorithm_version"`
 	Distance         ActivityValueMetric `json:"distance"`
 	Elevation        ActivityValueMetric `json:"elevation"`
@@ -112,6 +116,14 @@ func (db *DB) GetActivityValueCheck(ctx context.Context, activityID string) (*Ac
 		return nil, nil
 	}
 	out := buildActivityValueCheck(p, time.Now().UTC())
+	srcs, err := LoadEffectiveStreamSources(ctx, tx, []string{activityID})
+	if err != nil {
+		return nil, fmt.Errorf("load stream sources for value check: %w", err)
+	}
+	out.DerivedFields = srcs[activityID].DerivedFields()
+	if out.DerivedFields == nil {
+		out.DerivedFields = []string{}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("commit value check read: %w", err)
 	}
