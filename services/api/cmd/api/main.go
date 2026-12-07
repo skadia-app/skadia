@@ -245,11 +245,12 @@ func main() {
 	}
 
 	// ── ensure-osm-indexes subcommand ──────────────────────────────────────────
-	// Usage: api ensure-osm-indexes
+	// Usage: api ensure-osm-indexes [-print-sql]
 	// Builds the required indexes of the OSM tables that are missing and
 	// rebuilds invalid ones (CREATE INDEX CONCURRENTLY), the same run the API
 	// starts in the background. Idempotent. It never migrates: the schema
-	// must already be current.
+	// must already be current. -print-sql prints the equivalent psql script
+	// (plain CREATE INDEX) without connecting.
 	// Exit codes: 0 done (missing tables or columns do not count as errors),
 	// 75 (EX_TEMPFAIL) try again later (database unreachable, schema not yet
 	// migrated to this binary's version, maintenance lock held, region import
@@ -260,13 +261,18 @@ func main() {
 		const exTempFail = 75
 		fs := flag.NewFlagSet("ensure-osm-indexes", flag.ExitOnError)
 		fs.Usage = func() {
-			fmt.Fprintln(fs.Output(), "Usage: api ensure-osm-indexes")
+			fmt.Fprintln(fs.Output(), "Usage: api ensure-osm-indexes [-print-sql]")
 			fmt.Fprintln(fs.Output(), "Builds missing required OSM indexes. Exit codes: 0 done, 75 try again later (database unreachable, schema not current, lock held, import running), 1 failure.")
 			fs.PrintDefaults()
 		}
+		printSQL := fs.Bool("print-sql", false, "Print the psql script that builds missing indexes and exit")
 		if err := fs.Parse(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "ensure-osm-indexes: flag parse error: %v\n", err)
 			os.Exit(1)
+		}
+		if *printSQL {
+			fmt.Print(osm.RequiredIndexesSQL())
+			os.Exit(0)
 		}
 		cfg, err := config.Load()
 		if err != nil {
