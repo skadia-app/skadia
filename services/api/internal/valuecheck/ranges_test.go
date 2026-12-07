@@ -107,6 +107,20 @@ func TestRangeTotalsDistanceDefinition(t *testing.T) {
 		t.Fatal("same-second rows counted twice")
 	}
 
+	t.Run("rows of the first second add distance", func(t *testing.T) {
+		pts := []model.StreamPoint{{Time: at(0)}, {Time: at(0)}, {Time: at(1)}, {Time: at(2)}}
+		cum := []float64{0, 0.5, 1.5, 2.5}
+		in := Input{Points: pts, Start: at(0), End: at(2)}
+		got := RangeTotals(in, RangeOptions{CumulativeM: cum}, []TimeRange{
+			{Start: at(0), End: at(1)}, {Start: at(1), End: at(2)}, {Start: at(0), End: at(0)},
+		})
+		// A range starting at the first point starts at 0, so the tiling
+		// ranges sum to the total.
+		if *got[0].DistanceM != 1.5 || *got[1].DistanceM != 1 || *got[2].DistanceM != 0.5 {
+			t.Fatalf("distances %v %v %v, want 1.5 1 0.5", *got[0].DistanceM, *got[1].DistanceM, *got[2].DistanceM)
+		}
+	})
+
 	t.Run("misaligned cumulative is not derived", func(t *testing.T) {
 		got := RangeTotals(in, RangeOptions{CumulativeM: cum[:3]}, ranges[:1])
 		if got[0].DistanceM != nil {
@@ -253,44 +267,79 @@ func TestRangeTotalsElevation(t *testing.T) {
 	top := 2500.0 // last climbing sample is at 2499 s
 	in.Paused = []TimeRange{{Start: genTime(top - 60), End: genTime(top + 60)}}
 	whole := DeriveElevation(in, false)
-	ranges := tileRanges(in.Start, in.End, top-30, 3500)
+	// Cuts in the climb, inside the pause, in the descent and between
+	// samples.
+	ranges := tileRanges(in.Start, in.End, 900.5, 1700, top-30, 3100, 3500)
 	got := RangeTotals(in, RangeOptions{Elevation: true}, ranges)
 
-	if g := *got[0].GainM; math.Abs(g-whole.GainM) > 15 || *got[0].LossM > 5 {
-		t.Fatalf("climb range gain/loss = %.1f/%.1f, want ≈ %.1f/0", g, *got[0].LossM, whole.GainM)
+	if g := *got[0].GainM; g <= 0 || *got[0].LossM > 5 {
+		t.Fatalf("climb range gain/loss = %.1f/%.1f", g, *got[0].LossM)
 	}
-	// The range [top-30, 3500] starts inside the pause: its first samples
-	// come after the pause.
+	// One filter run over the whole activity: tiling ranges telescope to
+	// the activity's gain and loss.
 	gain := sumPtr(got, func(r RangeTotal) *float64 { return r.GainM })
 	loss := sumPtr(got, func(r RangeTotal) *float64 { return r.LossM })
-	t.Logf("gain %.2f vs %.2f (Δ %.2f), loss %.2f vs %.2f (Δ %.2f)",
-		gain, whole.GainM, gain-whole.GainM, loss, whole.LossM, loss-whole.LossM)
-	if math.Abs(gain-whole.GainM) > 10 || math.Abs(loss-whole.LossM) > 10 {
-		t.Fatalf("range sums %.1f/%.1f, want ≈ %.1f/%.1f", gain, loss, whole.GainM, whole.LossM)
+	t.Logf("gain %.6f vs %.6f, loss %.6f vs %.6f", gain, whole.GainM, loss, whole.LossM)
+	if math.Abs(gain-whole.GainM) > 1e-9 || math.Abs(loss-whole.LossM) > 1e-9 {
+		t.Fatalf("range sums %v/%v, want %v/%v", gain, loss, whole.GainM, whole.LossM)
+	}
+	for i, r := range got {
+		if *r.GainM < 0 || *r.LossM < 0 {
+			t.Fatalf("range %d gain/loss = %v/%v", i, *r.GainM, *r.LossM)
+		}
 	}
 
-	t.Run("same as DeriveElevation on the full points", func(t *testing.T) {
-		for i, r := range ranges {
-			sub := in
-			sub.Start, sub.End = r.Start, r.End
-			er := DeriveElevation(sub, false)
-			if *got[i].GainM != er.GainM || *got[i].LossM != er.LossM {
-				t.Fatalf("range %d = %v/%v, want %v/%v", i, *got[i].GainM, *got[i].LossM, er.GainM, er.LossM)
-			}
-		}
-	})
-
-	t.Run("fewer than two altitude samples", func(t *testing.T) {
+	t.Run("ranges without samples get 0", func(t *testing.T) {
 		got := RangeTotals(in, RangeOptions{Elevation: true}, []TimeRange{
 			{Start: genTime(100), End: genTime(100)},
 			{Start: genTime(top - 59), End: genTime(top + 59)}, // inside the pause
 		})
 		for i, r := range got {
-			if r.GainM != nil || r.LossM != nil {
-				t.Fatalf("range %d gain/loss = %v/%v, want nil", i, *r.GainM, *r.LossM)
+			if r.GainM == nil || r.LossM == nil || *r.GainM != 0 || *r.LossM != 0 {
+				t.Fatalf("range %d gain/loss = %v/%v, want 0/0", i, r.GainM, r.LossM)
 			}
 		}
 	})
+
+	t.Run("fewer than two altitude samples", func(t *testing.T) {
+		one := genInput(ps[:1])
+		got := RangeTotals(one, RangeOptions{Elevation: true}, []TimeRange{{Start: one.Start, End: one.End}})
+		if got[0].GainM != nil || got[0].LossM != nil {
+			t.Fatalf("gain/loss = %v/%v, want nil", got[0].GainM, got[0].LossM)
+		}
+	})
+}
+
+func TestElevationCumulativeMatchesDeriveElevation(t *testing.T) {
+	ps := genUpDown(500, 300, 200)
+	for _, tc := range []struct {
+		name   string
+		paused bool
+	}{{"plain", false}, {"paused", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := genInput(ps)
+			if tc.paused {
+				in.Paused = []TimeRange{{Start: genTime(2440), End: genTime(2560)}}
+			}
+			whole := DeriveElevation(in, false)
+			g, l, ok := ElevationCumulative(in)
+			if !ok || !whole.Available {
+				t.Fatal("not available")
+			}
+			// The totals are the existing ones, bit for bit.
+			if g[len(g)-1] != whole.GainM || l[len(l)-1] != whole.LossM {
+				t.Fatalf("last %v/%v, DeriveElevation %v/%v", g[len(g)-1], l[len(l)-1], whole.GainM, whole.LossM)
+			}
+			for i := 1; i < len(g); i++ {
+				if g[i] < g[i-1] || l[i] < l[i-1] {
+					t.Fatalf("running totals decrease at %d", i)
+				}
+			}
+		})
+	}
+	if _, _, ok := ElevationCumulative(genInput(ps[:1])); ok {
+		t.Fatal("one sample: available")
+	}
 }
 
 func BenchmarkRangeTotals50k(b *testing.B) {

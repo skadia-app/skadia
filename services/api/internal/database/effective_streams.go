@@ -68,6 +68,69 @@ type EffectiveStreamMeta struct {
 	Stale bool
 }
 
+// effectiveStreamSourcesSelectSQL and effectiveStreamSourcesJoinSQL are the
+// columns and joins of the effective stream sources of activities a
+// (scanned by effectiveStreamSourceRow). Callers append columns after the
+// select list and joins after the join list.
+const (
+	effectiveStreamSourcesSelectSQL = `SELECT a.id::text, a.started_at, a.ended_at, a.distance_source, a.elevation_source,
+		       d.source, d.applied_value, d.algorithm_version, d.reason_code,
+		       t.point_count`
+	effectiveStreamSourcesJoinSQL = `
+		FROM activities a
+		LEFT JOIN activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'distance'
+		LEFT JOIN activity_tracks t ON t.activity_id = a.id`
+)
+
+// effectiveStreamSourceRow holds the scanned columns of
+// effectiveStreamSourcesSelectSQL.
+type effectiveStreamSourceRow struct {
+	s                            model.EffectiveStreamSources
+	distMirror, elevMirror       *string
+	decSource, reason            *string
+	algorithmVersion, pointCount *int
+}
+
+// dest returns the scan destinations of effectiveStreamSourcesSelectSQL.
+func (r *effectiveStreamSourceRow) dest() []any {
+	return []any{&r.s.ActivityID, &r.s.StartedAt, &r.s.EndedAt, &r.distMirror, &r.elevMirror,
+		&r.decSource, &r.s.DistanceAppliedM, &r.algorithmVersion, &r.reason, &r.pointCount}
+}
+
+// sources resolves the scanned columns to the effective stream sources.
+func (r *effectiveStreamSourceRow) sources() model.EffectiveStreamSources {
+	s := r.s
+	s.DistanceSource = string(valuecheck.SourceFile)
+	if strOrEmpty(r.distMirror) == "computed" {
+		src := valuecheck.Source(strOrEmpty(r.decSource))
+		if (src == valuecheck.SourceGPS || src == valuecheck.SourceGroup) && !isValueFallbackReason(strOrEmpty(r.reason)) {
+			s.DistanceSource = string(src)
+		} else {
+			s.MirrorStale = true
+			slog.Debug("effective streams: computed distance without an applicable decision",
+				"activity_id", s.ActivityID, "source", strOrEmpty(r.decSource), "reason_code", strOrEmpty(r.reason))
+		}
+	}
+	if r.algorithmVersion != nil {
+		s.AlgorithmVersion = *r.algorithmVersion
+	}
+	s.ElevationDEM = strOrEmpty(r.elevMirror) == "dem"
+	windowS := int64(-1)
+	if s.EndedAt != nil {
+		if d := s.EndedAt.Sub(s.StartedAt); d > 0 {
+			windowS = int64(d / time.Second)
+		} else {
+			windowS = 0
+		}
+	}
+	pc := 0
+	if r.pointCount != nil {
+		pc = *r.pointCount
+	}
+	s.PointCountHint = streamCapacityHint(pc, windowS)
+	return s
+}
+
 // LoadEffectiveStreamSources loads the effective stream sources of the
 // given activities with one query. Ids without an activity are absent from
 // the map. It does not check ownership; callers load only ids they may
@@ -77,57 +140,18 @@ func LoadEffectiveStreamSources(ctx context.Context, q Querier, activityIDs []st
 	if len(activityIDs) == 0 {
 		return out, nil
 	}
-	rows, err := q.Query(ctx, `
-		SELECT a.id::text, a.started_at, a.ended_at, a.distance_source, a.elevation_source,
-		       d.source, d.applied_value, d.algorithm_version, d.reason_code,
-		       t.point_count
-		FROM activities a
-		LEFT JOIN activity_value_decisions d ON d.activity_id = a.id AND d.metric = 'distance'
-		LEFT JOIN activity_tracks t ON t.activity_id = a.id
+	rows, err := q.Query(ctx, effectiveStreamSourcesSelectSQL+effectiveStreamSourcesJoinSQL+`
 		WHERE a.id = ANY($1::uuid[])`, activityIDs)
 	if err != nil {
 		return nil, fmt.Errorf("effective stream sources query: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var (
-			s                            model.EffectiveStreamSources
-			distMirror, elevMirror       *string
-			decSource, reason            *string
-			algorithmVersion, pointCount *int
-		)
-		if err := rows.Scan(&s.ActivityID, &s.StartedAt, &s.EndedAt, &distMirror, &elevMirror,
-			&decSource, &s.DistanceAppliedM, &algorithmVersion, &reason, &pointCount); err != nil {
+		var r effectiveStreamSourceRow
+		if err := rows.Scan(r.dest()...); err != nil {
 			return nil, fmt.Errorf("effective stream sources scan: %w", err)
 		}
-		s.DistanceSource = string(valuecheck.SourceFile)
-		if strOrEmpty(distMirror) == "computed" {
-			src := valuecheck.Source(strOrEmpty(decSource))
-			if (src == valuecheck.SourceGPS || src == valuecheck.SourceGroup) && !isValueFallbackReason(strOrEmpty(reason)) {
-				s.DistanceSource = string(src)
-			} else {
-				s.MirrorStale = true
-				slog.Debug("effective streams: computed distance without an applicable decision",
-					"activity_id", s.ActivityID, "source", strOrEmpty(decSource), "reason_code", strOrEmpty(reason))
-			}
-		}
-		if algorithmVersion != nil {
-			s.AlgorithmVersion = *algorithmVersion
-		}
-		s.ElevationDEM = strOrEmpty(elevMirror) == "dem"
-		windowS := int64(-1)
-		if s.EndedAt != nil {
-			if d := s.EndedAt.Sub(s.StartedAt); d > 0 {
-				windowS = int64(d / time.Second)
-			} else {
-				windowS = 0
-			}
-		}
-		pc := 0
-		if pointCount != nil {
-			pc = *pointCount
-		}
-		s.PointCountHint = streamCapacityHint(pc, windowS)
+		s := r.sources()
 		out[s.ActivityID] = s
 	}
 	if err := rows.Err(); err != nil {
@@ -186,8 +210,43 @@ type effectiveDerivation struct {
 // grade field skips it). Paused intervals are read only when something is
 // derived.
 func deriveEffectiveWindow(ctx context.Context, q Querier, src model.EffectiveStreamSources, pts []model.StreamPoint, withGrade bool) (effectiveDerivation, error) {
-	res := effectiveDerivation{stale: src.MirrorStale}
 	grade := withGrade && src.DerivesGrade()
+	if !src.DerivesDistance() && !grade {
+		return effectiveDerivation{stale: src.MirrorStale}, nil
+	}
+	in, err := loadEffectiveInput(ctx, q, src, pts)
+	if err != nil {
+		return effectiveDerivation{stale: src.MirrorStale}, err
+	}
+	d, _ := deriveEffectiveInput(src, in, grade)
+	return d, nil
+}
+
+// loadEffectiveInput builds the derivation input of the windowed rows pts:
+// the activity window and its timer pauses (not read without rows).
+func loadEffectiveInput(ctx context.Context, q Querier, src model.EffectiveStreamSources, pts []model.StreamPoint) (valuecheck.Input, error) {
+	in := valuecheck.Input{Points: pts, Start: src.StartedAt}
+	if src.EndedAt != nil {
+		in.End = *src.EndedAt
+	}
+	if len(pts) == 0 {
+		return in, nil
+	}
+	paused, err := loadValueCheckPauses(ctx, q, src.ActivityID, in.End)
+	if err != nil {
+		return in, err
+	}
+	in.Paused = paused
+	return in, nil
+}
+
+// deriveEffectiveInput derives the effective per-point values of in (from
+// loadEffectiveInput) for src; grade derives the grade. It also returns the
+// cleaned distance the derivation used (nil for a file distance or when
+// nothing was derived), so callers deriving more values of the same input
+// do not clean it again.
+func deriveEffectiveInput(src model.EffectiveStreamSources, in valuecheck.Input, grade bool) (effectiveDerivation, *valuecheck.DistanceResult) {
+	res := effectiveDerivation{stale: src.MirrorStale}
 	if !src.DerivesDistance() && !grade {
 		return res, nil
 	}
@@ -212,23 +271,15 @@ func deriveEffectiveWindow(ctx context.Context, q Querier, src model.EffectiveSt
 			opt.GroupTargetM = *src.DistanceAppliedM
 		}
 	}
-	if len(pts) == 0 {
+	if len(in.Points) == 0 {
 		return res, nil
 	}
-	var end time.Time
-	if src.EndedAt != nil {
-		end = *src.EndedAt
-	}
-	paused, err := loadValueCheckPauses(ctx, q, src.ActivityID, end)
-	if err != nil {
-		return res, err
-	}
-	ep := valuecheck.DeriveEffective(valuecheck.Input{Points: pts, Start: src.StartedAt, End: end, Paused: paused}, opt)
+	ep, dist := valuecheck.DeriveEffectiveWithDistance(in, opt)
 	if !ep.OK {
 		res.stale = true
 		slog.Debug("effective streams: distance not derivable, stored values kept",
 			"activity_id", src.ActivityID, "source", src.DistanceSource)
-		return res, nil
+		return res, dist
 	}
 	if opt.Distance == valuecheck.SourceGPS {
 		switch {
@@ -242,7 +293,7 @@ func deriveEffectiveWindow(ctx context.Context, q Querier, src model.EffectiveSt
 		}
 	}
 	res.points, res.apply, res.grade = ep, true, grade
-	return res, nil
+	return res, dist
 }
 
 // meta returns the load description of a derivation.

@@ -24,3 +24,27 @@ func FilterElevationGainLoss(elevations, distances []float64, avgSpeedMS float64
 	threshold := HysteresisThreshold(source)
 	return HysteresisGainLoss(smoothed, threshold)
 }
+
+// FilterElevationGainLossCumulative is FilterElevationGainLoss with the
+// running totals: gain[i] and loss[i] are the gain and loss counted up to
+// and including sample i. The pipeline (smoothing, source detection,
+// hysteresis threshold) is the same, so the last entries equal the result
+// of FilterElevationGainLoss for the same input. Differences of the running
+// totals split the total over ranges of samples without loss or overlap.
+func FilterElevationGainLossCumulative(elevations, distances []float64, avgSpeedMS float64) (gain, loss []float64) {
+	gain, loss = make([]float64, len(elevations)), make([]float64, len(elevations))
+	if len(elevations) < 2 {
+		return gain, loss
+	}
+	if len(distances) == 0 || len(distances) != len(elevations) {
+		distances = make([]float64, len(elevations))
+		for i := range distances {
+			distances[i] = float64(i) * 5.0
+		}
+	}
+	smoothed := SmoothElevation(elevations, distances)
+	source := DetectElevationSource(elevations, distances)
+	threshold := HysteresisThreshold(source)
+	hysteresisCumulative(smoothed, threshold, gain, loss)
+	return gain, loss
+}

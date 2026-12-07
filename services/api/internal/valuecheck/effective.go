@@ -62,9 +62,22 @@ type EffectivePoints struct {
 //
 // The grade is taken over the effective cumulative distance.
 func DeriveEffective(in Input, opt EffectiveOptions) EffectivePoints {
+	out, _ := DeriveEffectiveWithDistance(in, opt)
+	return out
+}
+
+// DeriveEffectiveWithDistance is DeriveEffective that also returns the
+// cleaned distance of a gps or group source: CleanGPSDistance(in,
+// MotionOptionsForInput(in, opt.AltitudeIsDEM)), also when the source is
+// not derivable. It is nil for a file distance. Callers that derive more
+// values of the same input (RangeOptions.Distance) pass it on instead of
+// cleaning again.
+func DeriveEffectiveWithDistance(in Input, opt EffectiveOptions) (EffectivePoints, *DistanceResult) {
 	var out EffectivePoints
+	var dist *DistanceResult
 	if opt.Distance == SourceGPS || opt.Distance == SourceGroup {
 		d := CleanGPSDistance(in, MotionOptionsForInput(in, opt.AltitudeIsDEM))
+		dist = &d
 		cum, base, f := effectiveCumulative(in, d, opt.Distance, opt.GroupTargetM)
 		if cum != nil {
 			out.OK = true
@@ -85,7 +98,7 @@ func DeriveEffective(in Input, opt EffectiveOptions) EffectivePoints {
 			if opt.DeriveGrade {
 				out.GradePct = PointGrades(in, cum)
 			}
-			return out
+			return out, dist
 		}
 	} else {
 		out.OK = true
@@ -95,7 +108,7 @@ func DeriveEffective(in Input, opt EffectiveOptions) EffectivePoints {
 			out.GradePct = PointGrades(in, dev)
 		}
 	}
-	return out
+	return out, dist
 }
 
 // effectiveCumulative returns the cumulative distance of a gps or group

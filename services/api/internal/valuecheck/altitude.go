@@ -175,6 +175,54 @@ func DeriveElevation(in Input, altitudeIsDEM bool) ElevationResult {
 	return res
 }
 
+// ElevationCumulative returns the running gain and loss of DeriveElevation
+// per point, aligned to in.Points: the same runs and the same filter per
+// run, summed in the same order, so the largest values equal GainM and
+// LossM of DeriveElevation exactly. A point without an altitude sample
+// (no altitude, paused, outside the window) carries the value of the
+// previous point in in.Points (0 before the first sample). ok is false
+// when DeriveElevation is unavailable (fewer than two altitude samples).
+// altitudeIsDEM does not change gain or loss (it only sets the quality).
+func ElevationCumulative(in Input) (gainM, lossM []float64, ok bool) {
+	runs := altitudeRuns(in)
+	samples := 0
+	for _, r := range runs {
+		samples += len(r)
+	}
+	if samples < 2 {
+		return nil, nil, false
+	}
+	gainM, lossM = make([]float64, len(in.Points)), make([]float64, len(in.Points))
+	set := make([]bool, len(in.Points))
+	var offG, offL float64
+	for _, r := range runs {
+		if len(r) < 2 {
+			for _, s := range r {
+				gainM[s.idx], lossM[s.idx], set[s.idx] = offG, offL, true
+			}
+			continue
+		}
+		ra, rd := runSeries(r)
+		avg := 0.0
+		if dt := r[len(r)-1].t.Sub(r[0].t).Seconds(); dt > 0 {
+			avg = (rd[len(rd)-1] - rd[0]) / dt
+		}
+		g, l := elevfilter.FilterElevationGainLossCumulative(ra, rd, avg)
+		for k, s := range r {
+			gainM[s.idx], lossM[s.idx], set[s.idx] = offG+g[k], offL+l[k], true
+		}
+		// DeriveElevation adds the run totals: res.GainM += g.
+		offG += g[len(g)-1]
+		offL += l[len(l)-1]
+	}
+	for i := range gainM {
+		if !set[i] && i > 0 {
+			gainM[i], lossM[i] = gainM[i-1], lossM[i-1]
+		}
+	}
+	return gainM, lossM, true
+}
+
 func runSeries(r []altSample) (alts, dists []float64) {
 	alts = make([]float64, len(r))
 	dists = make([]float64, len(r))
