@@ -23,10 +23,6 @@ type getAnalyticsArgs struct {
 	Analysis string `json:"analysis"`
 }
 
-type getHRVTrendArgs struct {
-	Days int `json:"days,omitempty"`
-}
-
 func RegisterHealthTools(reg *Registry) {
 	for _, tool := range HealthTools() {
 		reg.Register(tool)
@@ -58,22 +54,6 @@ func HealthTools() []*Tool {
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeGetAnalytics,
-		},
-		{
-			Name:        "get_hrv_trend",
-			Description: "Legacy alias for get_health_status with aspect hrv.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"days":{"type":"integer","minimum":1,"default":30}},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: true,
-			ExecuteRead: executeGetHRVTrendLegacy,
-		},
-		{
-			Name:        "get_readiness",
-			Description: "Legacy alias for get_health_status with aspect readiness.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-			Permission:  PermissionRead,
-			IsUserOwned: true,
-			ExecuteRead: executeGetReadinessLegacy,
 		},
 	}
 	return append(tools, RecordHealthMetricTool())
@@ -113,41 +93,6 @@ func executeGetAnalytics(ctx context.Context, deps *Deps, userID string, raw jso
 		return nil, err
 	}
 	return getAnalytics(ctx, pool, userID, args)
-}
-
-func executeGetHRVTrendLegacy(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	var args getHRVTrendArgs
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, fmt.Errorf("decode get_hrv_trend args: %w", err)
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	result, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "hrv", Days: args.days()})
-	if err != nil {
-		return nil, err
-	}
-	hrv, _ := result["hrv"].(map[string]any)
-	return map[string]any{"hrv_data": hrv["data"]}, nil
-}
-
-func executeGetReadinessLegacy(ctx context.Context, deps *Deps, userID string, raw json.RawMessage) (any, error) {
-	if len(raw) > 0 {
-		var args map[string]any
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return nil, fmt.Errorf("decode get_readiness args: %w", err)
-		}
-	}
-	pool, err := readonlyPool(deps)
-	if err != nil {
-		return nil, err
-	}
-	result, err := getHealthStatus(ctx, pool, userID, getHealthStatusArgs{Aspect: "readiness", Days: 30})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"readiness": result["readiness"]}, nil
 }
 
 func getHealthStatus(ctx context.Context, pool *pgxpool.Pool, userID string, args getHealthStatusArgs) (map[string]any, error) {
@@ -423,13 +368,6 @@ func (a getHealthStatusArgs) days() int {
 }
 
 func (a getTrainingLoadArgs) days() int {
-	if a.Days <= 0 {
-		return 30
-	}
-	return a.Days
-}
-
-func (a getHRVTrendArgs) days() int {
 	if a.Days <= 0 {
 		return 30
 	}
