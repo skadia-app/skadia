@@ -750,7 +750,8 @@ func withDeadlockRetry(ctx context.Context, name string, fn func() error) error 
 // repairEnrichmentTables attempts auto-repair on tables used by enrichment Phase 2.
 // Called when a XX001 (corrupted page) error is detected.
 // First tries REINDEX on all involved tables (most common: corrupted GIST index).
-// If that doesn't help, falls back to CTAS+TRUNCATE table repair.
+// A table that still cannot be read in full afterwards gets the copy-based
+// table repair (repairCorruptedTable).
 func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 	tables := []string{"osm_ways", "osm_routes", "osm_route_way_members"}
 
@@ -762,8 +763,19 @@ func repairEnrichmentTables(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 	}
 
-	// Step 2: CTAS repair for non-osm_ways tables (osm_ways is too large for CTAS).
+	// Step 2: table repair for the non-osm_ways tables (osm_ways is too
+	// large to copy), only when a full read still fails after the REINDEX.
 	for _, table := range []string{"osm_routes", "osm_route_way_members"} {
+		var rows int64
+		probeErr := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rows)
+		if probeErr == nil {
+			continue
+		}
+		if !isCorruptionError(probeErr) {
+			slog.Warn("enrichment: table probe failed, not repaired", "table", table, "error", probeErr)
+			continue
+		}
+		slog.Warn("enrichment: table still unreadable after REINDEX, repairing", "table", table, "error", probeErr)
 		before, after, err := repairCorruptedTable(ctx, pool, table)
 		if err != nil {
 			slog.Warn("enrichment: table repair failed (non-fatal)", "table", table, "error", err)
