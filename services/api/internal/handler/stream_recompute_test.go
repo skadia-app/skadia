@@ -144,7 +144,7 @@ func (e *rvtEnv) srRows(sql string, args ...any) []string {
 // srSnapshot is the derived state of an activity the recompute owns.
 type srSnapshot struct {
 	BestEfforts, Efforts, Stops, Climbs, Laps []string
-	TSS                                       []string
+	TSS, Intervals                            []string
 }
 
 func (e *rvtEnv) srSnapshot(id string) srSnapshot {
@@ -157,6 +157,8 @@ func (e *rvtEnv) srSnapshot(id string) srSnapshot {
 		Climbs: e.srRows(`SELECT start_distance_m, end_distance_m FROM activity_climbs WHERE activity_id = $1 ORDER BY 1`, id),
 		Laps:   e.srRows(`SELECT lap_number, start_time, end_time FROM activity_detected_laps WHERE activity_id = $1 ORDER BY 1`, id),
 		TSS:    e.srRows(`SELECT computed_tss, tss_method FROM activities WHERE id = $1`, id),
+		Intervals: e.srRows(`SELECT segment_num, start_time, end_time, duration_s, avg_speed_ms, intensity
+			FROM activity_intervals WHERE activity_id = $1 ORDER BY 1`, id),
 	}
 }
 
@@ -169,6 +171,7 @@ func (e *rvtEnv) srPoison(id string) {
 	e.exec(`UPDATE segment_efforts SET avg_speed_ms = -1 WHERE activity_id = $1 AND superseded_at IS NULL`, id)
 	e.exec(`DELETE FROM activity_stops WHERE activity_id = $1`, id)
 	e.exec(`DELETE FROM activity_climbs WHERE activity_id = $1`, id)
+	e.exec(`DELETE FROM activity_intervals WHERE activity_id = $1`, id)
 	if err := e.h.DB.DeleteDetectedLaps(e.ctx, id); err != nil {
 		e.t.Fatal(err)
 	}

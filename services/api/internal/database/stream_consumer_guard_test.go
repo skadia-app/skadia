@@ -26,9 +26,6 @@ const (
 	// consumerNA reads columns that carry no distance, speed or grade, or is
 	// the loader definition itself.
 	consumerNA streamConsumerClass = "n/a"
-	// consumerPhase4 is raw today and tracked for conversion with the
-	// recording-group work.
-	consumerPhase4 streamConsumerClass = "phase4"
 )
 
 type streamConsumer struct {
@@ -291,7 +288,7 @@ func collectStreamConsumers(t *testing.T, root string) map[string]string {
 
 // TestEveryActivityStreamsConsumerIsClassified requires every function that
 // loads activity stream points (or reads activity_streams in SQL) to be
-// classified as raw, effective, n/a or phase4 with a reason. A new consumer
+// classified as raw, effective or n/a with a reason. A new consumer
 // fails until it is classified; a renamed or removed one fails as stale.
 func TestEveryActivityStreamsConsumerIsClassified(t *testing.T) {
 	sites := collectStreamConsumers(t, "../..")
@@ -303,7 +300,7 @@ func TestEveryActivityStreamsConsumerIsClassified(t *testing.T) {
 	for key, pos := range sites {
 		c, ok := streamConsumers[key]
 		if !ok {
-			problems = append(problems, key+" ("+pos+"): unclassified stream consumer; add it to streamConsumers as raw, effective, n/a or phase4 with a reason")
+			problems = append(problems, key+" ("+pos+"): unclassified stream consumer; add it to streamConsumers as raw, effective or n/a with a reason")
 		}
 		_ = c
 	}
@@ -312,7 +309,7 @@ func TestEveryActivityStreamsConsumerIsClassified(t *testing.T) {
 			problems = append(problems, key+": classified consumer no longer exists")
 		}
 		switch c.class {
-		case consumerRaw, consumerEffective, consumerNA, consumerPhase4:
+		case consumerRaw, consumerEffective, consumerNA:
 		default:
 			problems = append(problems, key+": unknown class "+string(c.class))
 		}
