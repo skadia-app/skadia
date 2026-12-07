@@ -8,6 +8,7 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Fixed
 
+- Reprocessing a manually entered activity or one imported from a CSV export keeps its stored values, such as moving time, end time, heart rate, cadence, calories and training load, instead of clearing everything the activity's source file does not contain; activities from earlier CSV imports get missing totals back from the stored CSV row (#219).
 - Importing a data export no longer fails for activities, photos, developer-app entries and service events whose recording device, workout, source activity or service interval is not part of the import; the link is removed, the rest is kept, and the import result lists a warning per affected field (#215).
 - Importing a data export into an account that already has the same device or workout reuses the existing device or workout instead of failing, so activities keep their link to it; an empty device name or device type of the existing device is filled from the export (#215).
 - Privacy zones now hide only the part of an activity inside the zone: when a zone lies in the middle of a route, or a route passes a zone more than once, every part outside the zone stays on the heatmap. Before, only the longest outside part was kept, and an activity split by a zone could make privacy masking fail for all activities of the account, so the heatmap showed tracks inside privacy zones (#204).

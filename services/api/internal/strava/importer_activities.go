@@ -174,6 +174,7 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 
 		// Elevation gain
 		elevGainM, _ := parseGermanFloat(colVal(row, hdr["Höhenzunahme"]))
+		elevLossM, _ := parseGermanFloat(colVal(row, hdr["Höhenunterschied"]))
 		// Max / min elevation
 		maxElevM, hasMaxElev := parseGermanFloat(colVal(row, hdr["Max. Höhe"]))
 		minElevM, hasMinElev := parseGermanFloat(colVal(row, hdr["Min. Höhe"]))
@@ -251,6 +252,9 @@ func (a *ActivitiesImporter) Import(ctx context.Context, params ImportParams) (*
 		}
 		if elevGainM > 0 {
 			data.ElevationGainM = elevGainM
+		}
+		if elevLossM > 0 {
+			data.ElevationLossM = elevLossM
 		}
 		if hasMaxElev {
 			data.MaxElevationM = maxElevM
@@ -612,8 +616,19 @@ func buildStravaCSVSourceFile(userID string, stravaID int64, data *model.Activit
 		Title:          activityName,
 		StartedAt:      data.StartedAt,
 		ElapsedTimeS:   float64(data.ElapsedTimeS),
+		MovingTimeS:    float64(data.MovingTimeS),
 		DistanceM:      data.DistanceM,
 		ElevationGainM: data.ElevationGainM,
+		ElevationLossM: data.ElevationLossM,
+		AvgSpeedMS:     data.AvgSpeedMS,
+		MaxSpeedMS:     data.MaxSpeedMS,
+		MaxElevationM:  data.MaxElevationM,
+		MinElevationM:  data.MinElevationM,
+		AvgHeartRate:   data.AvgHeartRate,
+		MaxHeartRate:   data.MaxHeartRate,
+		AvgCadence:     data.AvgCadence,
+		TotalCalories:  data.TotalCalories,
+		AvgTempC:       data.AvgTemperatureC,
 		IsElectric:     data.IsElectric,
 		IsIndoor:       data.IsIndoor,
 		IsVirtual:      data.IsVirtual,
