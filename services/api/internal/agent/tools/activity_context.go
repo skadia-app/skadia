@@ -65,10 +65,59 @@ type liveWeatherQuotaBucket struct {
 	Count int
 }
 
-var (
-	liveWeatherQuotaMu      sync.Mutex
-	liveWeatherQuotaBuckets = map[string]liveWeatherQuotaBucket{}
-)
+// liveWeatherQuotaLimiter counts live weather lookups per user and UTC hour.
+// Buckets of past hours are dropped once a later hour is seen, so the map
+// holds at most one bucket per user that was active in the current hour. A
+// lookup for an hour before the latest seen hour (clock going backwards)
+// is refused.
+type liveWeatherQuotaLimiter struct {
+	mu         sync.Mutex
+	buckets    map[string]liveWeatherQuotaBucket
+	prunedHour time.Time
+}
+
+func newLiveWeatherQuotaLimiter() *liveWeatherQuotaLimiter {
+	return &liveWeatherQuotaLimiter{buckets: map[string]liveWeatherQuotaBucket{}}
+}
+
+var liveWeatherQuota = newLiveWeatherQuotaLimiter()
+
+// take records one lookup for userID in hour unless limit is reached. It
+// returns the bucket count after the call and whether the lookup was counted.
+func (l *liveWeatherQuotaLimiter) take(userID string, hour time.Time, limit int) (int, bool) {
+	key := userID + "|" + hour.Format(time.RFC3339)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if hour.Before(l.prunedHour) {
+		// That hour's bucket may already be pruned; counting it from zero
+		// again would grant a fresh quota, so treat it as exhausted.
+		return limit, false
+	}
+	if hour.After(l.prunedHour) {
+		for k, b := range l.buckets {
+			if b.Hour.Before(hour) {
+				delete(l.buckets, k)
+			}
+		}
+		l.prunedHour = hour
+	}
+	bucket := l.buckets[key]
+	if !bucket.Hour.Equal(hour) {
+		bucket = liveWeatherQuotaBucket{Hour: hour}
+	}
+	if bucket.Count >= limit {
+		return bucket.Count, false
+	}
+	bucket.Count++
+	l.buckets[key] = bucket
+	return bucket.Count, true
+}
+
+func (l *liveWeatherQuotaLimiter) len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.buckets)
+}
 
 func RegisterActivityContextTools(reg *Registry) {
 	for _, tool := range ActivityContextTools() {
@@ -588,14 +637,8 @@ func consumeLiveWeatherQuota(userID string, cfg liveWeatherConfig, now time.Time
 	}
 
 	hour := now.UTC().Truncate(time.Hour)
-	key := userID + "|" + hour.Format(time.RFC3339)
-	liveWeatherQuotaMu.Lock()
-	defer liveWeatherQuotaMu.Unlock()
-	bucket := liveWeatherQuotaBuckets[key]
-	if !bucket.Hour.Equal(hour) {
-		bucket = liveWeatherQuotaBucket{Hour: hour}
-	}
-	if bucket.Count >= cfg.LimitPerHour {
+	count, ok := liveWeatherQuota.take(userID, hour, cfg.LimitPerHour)
+	if !ok {
 		return map[string]any{
 			"status":          "rate_limited",
 			"limit_per_hour":  cfg.LimitPerHour,
@@ -605,12 +648,10 @@ func consumeLiveWeatherQuota(userID string, cfg liveWeatherConfig, now time.Time
 			"blocking_reason": "rate_limited",
 		}
 	}
-	bucket.Count++
-	liveWeatherQuotaBuckets[key] = bucket
 	return map[string]any{
 		"status":         "available",
 		"limit_per_hour": cfg.LimitPerHour,
-		"remaining":      cfg.LimitPerHour - bucket.Count,
+		"remaining":      cfg.LimitPerHour - count,
 		"reset_at":       resetAt,
 		"consumed":       true,
 	}
