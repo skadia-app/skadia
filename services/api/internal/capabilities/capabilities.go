@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -297,6 +298,14 @@ func (c Capabilities) FeatureEnabled(key string) bool {
 	return ok && state.Configured && state.Available
 }
 
+// Clone returns a deep copy that shares no mutable state with c. Features is
+// the only reference-typed field; FeatureState holds only value fields.
+func (c Capabilities) Clone() Capabilities {
+	out := c
+	out.Features = maps.Clone(c.Features)
+	return out
+}
+
 const cacheTTL = 60 * time.Second
 
 var (
@@ -315,12 +324,16 @@ func InvalidateCache() {
 	cacheMu.Unlock()
 }
 
+// Detect returns the capabilities for input, served from a short-lived
+// process-wide cache. Every result is a private deep copy: callers may mutate
+// it (for example to apply request-local overrides) without affecting the
+// cached entry or other goroutines.
 func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabilities {
 	input = input.normalized()
 	key := input.CacheKey()
 	cacheMu.Lock()
 	if cached, ok := cache[key]; ok && time.Now().Before(cached.expires) {
-		caps := cached.caps
+		caps := cached.caps.Clone()
 		cacheMu.Unlock()
 		return caps
 	}
@@ -330,7 +343,7 @@ func Detect(ctx context.Context, pool *pgxpool.Pool, input DetectInput) Capabili
 	caps := BuildFromRuntime(input, runtime)
 
 	cacheMu.Lock()
-	cache[key] = cachedCapabilities{caps: caps, expires: time.Now().Add(cacheTTL)}
+	cache[key] = cachedCapabilities{caps: caps.Clone(), expires: time.Now().Add(cacheTTL)}
 	cacheMu.Unlock()
 	return caps
 }
