@@ -277,7 +277,8 @@ func (db *DB) GetSummitActivities(ctx context.Context, userID string, osmType st
 // so browsers stop reusing tiles cached before the change.
 //
 // v2: summits are matched by OSM type and id, saddles are passes.
-const summitTileContentVersion = "v2"
+// v3: visited summits and passes are served from zoom 7.
+const summitTileContentVersion = "v3"
 
 // GetSummitTileVersion returns an opaque token that changes whenever the set of
 // summit and pass geo tags on the user's activities changes (a tag is added,
@@ -296,5 +297,11 @@ func (db *DB) GetSummitTileVersion(ctx context.Context, userID string) (string, 
 	if err != nil {
 		return "", fmt.Errorf("summit tile version query: %w", err)
 	}
-	return fmt.Sprintf("%s-%d-%d", summitTileContentVersion, count, newest.UnixMicro()), nil
+	return summitTileVersionToken(count, newest), nil
+}
+
+// summitTileVersionToken builds the token of GetSummitTileVersion from the
+// number of summit and pass tags and the newest tag's creation time.
+func summitTileVersionToken(count int64, newest time.Time) string {
+	return fmt.Sprintf("%s-%d-%d", summitTileContentVersion, count, newest.UnixMicro())
 }

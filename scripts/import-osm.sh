@@ -79,6 +79,7 @@ echo "→ Creating spatial indexes on osm_* tables..."
 psql "$DB_URL" -v ON_ERROR_STOP=1 <<'SQL'
 CREATE INDEX IF NOT EXISTS idx_osm_pois_geom       ON osm_pois       USING gist (geom);
 CREATE INDEX IF NOT EXISTS idx_osm_pois_category   ON osm_pois       (category);
+CREATE INDEX IF NOT EXISTS idx_osm_pois_osm_id     ON osm_pois       (osm_id);
 CREATE INDEX IF NOT EXISTS idx_osm_pois_summit     ON osm_pois       USING gist (geom) WHERE category = 'summit';
 CREATE INDEX IF NOT EXISTS idx_osm_pois_pass       ON osm_pois       USING gist (geom) WHERE category = 'pass';
 CREATE INDEX IF NOT EXISTS idx_osm_pois_settlement ON osm_pois       USING gist (geom) WHERE category = 'settlement';
