@@ -297,9 +297,9 @@ func TestQueryWeatherAtPointTimePolicyAndQuotaStatuses(t *testing.T) {
 		detail string
 	}{
 		{
-			name:   "manual confirmation",
-			cfg:    liveWeatherConfig{Policy: "manual_confirm"},
-			detail: "live_weather_manual_confirmation_not_supported",
+			name:   "manual confirmation without provider enabled",
+			cfg:    liveWeatherConfig{Policy: "manual_confirm", ProviderEnabled: false},
+			detail: "live_weather_unconfigured",
 		},
 		{
 			name:   "privacy blocked",
@@ -322,17 +322,22 @@ func TestQueryWeatherAtPointTimePolicyAndQuotaStatuses(t *testing.T) {
 			}
 		})
 	}
+	// manual_confirm with provider enabled passes policy gate so the interactive
+	// or structured confirmation path can run after resolving the point.
+	if got := liveWeatherPolicyBlockedResponse(liveWeatherConfig{Policy: "manual_confirm", ProviderEnabled: true}, "fetch_only", "dated_place", rateLimit); got != nil {
+		t.Fatalf("expected nil policy block for manual_confirm + provider enabled, got %#v", got)
+	}
 
 	cfg := liveWeatherConfig{Policy: "allowed", ProviderEnabled: true, LimitPerHour: 1}
 	// The process-wide limiter refuses hours before the latest hour it has
 	// seen, so use the current time rather than a fixed past date.
 	now := time.Now().UTC()
 	userID := uuid.NewString()
-	first := consumeLiveWeatherQuota(userID, cfg, now)
+	first := consumeLiveWeatherQuota(context.Background(), nil, userID, cfg, now)
 	if first["status"] != "available" || first["consumed"] != true || first["remaining"] != 0 {
 		t.Fatalf("first quota = %#v, want consumed available with remaining 0", first)
 	}
-	second := consumeLiveWeatherQuota(userID, cfg, now)
+	second := consumeLiveWeatherQuota(context.Background(), nil, userID, cfg, now)
 	if second["status"] != "rate_limited" || second["consumed"] != false || second["blocking_reason"] != "rate_limited" {
 		t.Fatalf("second quota = %#v, want rate_limited without consumption", second)
 	}

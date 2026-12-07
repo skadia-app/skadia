@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -230,6 +231,47 @@ func (r *Registry) Register(t *Tool) {
 	r.tools[t.Name] = t
 }
 
+type adminReadAccessCtxKey struct{}
+
+func withAdminReadAccess(ctx context.Context, isAdmin bool) context.Context {
+	return context.WithValue(ctx, adminReadAccessCtxKey{}, isAdmin)
+}
+
+func hasAdminReadAccess(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(adminReadAccessCtxKey{}).(bool)
+	return v
+}
+
+// requireAdminAccess enforces Tool.RequiresAdmin fail-closed across all tool
+// execution entry points, verifying both the caller's admin flag and (when DB
+// is wired) live users.is_admin state to guard against mid-session demotions.
+func requireAdminAccess(ctx context.Context, deps *Deps, userID string, callerIsAdmin bool, tool *Tool) error {
+	if tool == nil || !tool.RequiresAdmin {
+		return nil
+	}
+	if !callerIsAdmin {
+		return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+	}
+	if deps != nil && deps.DB != nil && deps.DB.Pool != nil {
+		if _, err := uuid.Parse(userID); err != nil {
+			return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+		}
+		var isAdmin bool
+		err := deps.DB.Pool.QueryRow(ctx, `
+			SELECT COALESCE(is_admin, false)
+			FROM users
+			WHERE id = $1::uuid AND is_active = true AND deleted_at IS NULL
+		`, userID).Scan(&isAdmin)
+		if err != nil || !isAdmin {
+			return fmt.Errorf("admin privileges required for tool: %s", tool.Name)
+		}
+	}
+	return nil
+}
+
 func (r *Registry) ExecuteRead(ctx context.Context, deps *Deps, userID, toolName string, args json.RawMessage) (any, error) {
 	t, ok := r.tools[toolName]
 	if !ok {
@@ -240,6 +282,9 @@ func (r *Registry) ExecuteRead(ctx context.Context, deps *Deps, userID, toolName
 	}
 	if t.ExecuteRead == nil {
 		return nil, fmt.Errorf("tool has no read executor: %s", toolName)
+	}
+	if err := requireAdminAccess(ctx, deps, userID, hasAdminReadAccess(ctx), t); err != nil {
+		return nil, err
 	}
 	if err := requireToolCapabilities(ctx, deps, t); err != nil {
 		return nil, err
@@ -260,6 +305,12 @@ func (r *Registry) AddEnabledWriteTools(filter []string, prefs *agent.ChatPrefer
 }
 
 func (r *Registry) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
+	return r.DefinitionsForUser(filter, prefs, false)
+}
+
+// DefinitionsForUser returns visible tool definitions, excluding RequiresAdmin
+// tools unless isAdmin is true.
+func (r *Registry) DefinitionsForUser(filter []string, prefs *agent.ChatPreferences, isAdmin bool) []llmwire.ToolDefinition {
 	filterSet := namesSet(filter)
 	allowedWrites := allowedWriteToolSet(prefs)
 	defs := make([]llmwire.ToolDefinition, 0, len(r.tools))
@@ -275,6 +326,9 @@ func (r *Registry) Definitions(filter []string, prefs *agent.ChatPreferences) []
 		seen[name] = true
 		t := r.tools[name]
 		if t == nil || !nameAllowed(filterSet, name) {
+			continue
+		}
+		if t.RequiresAdmin && !isAdmin {
 			continue
 		}
 		if t.Permission != PermissionRead {
@@ -361,7 +415,7 @@ func (r *Registry) CapabilityManifest() []map[string]any {
 	areas := map[string]*areaEntry{}
 	for _, name := range r.sortedNames() {
 		tool := r.tools[name]
-		if tool == nil || tool.Capability == nil || !tool.Capability.PlannerSelectable {
+		if tool == nil || tool.RequiresAdmin || tool.Capability == nil || !tool.Capability.PlannerSelectable {
 			continue
 		}
 		area := tool.Capability.Area

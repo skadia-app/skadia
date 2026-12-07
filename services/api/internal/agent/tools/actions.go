@@ -31,6 +31,7 @@ type CallerContext struct {
 	Scopes         []string `json:"scopes,omitempty"`
 	RequestID      string   `json:"request_id,omitempty"`
 	HostApprovalID string   `json:"host_approval_id,omitempty"`
+	IsAdmin        bool     `json:"is_admin,omitempty"`
 }
 
 type ConfirmableActionRequest struct {
@@ -73,6 +74,9 @@ type actionDetail struct {
 func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableActionRequest) (*PreparedAction, error) {
 	tool, err := e.writeTool(req.ToolName)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireAdminAccess(ctx, e.Deps, req.UserID, req.Caller.IsAdmin, tool); err != nil {
 		return nil, err
 	}
 	if err := e.writeAllowed(ctx, req.UserID, tool.Name); err != nil {
@@ -319,6 +323,10 @@ func scanActionAuditRow(row pgx.Row) (*database.AgentAuditRow, error) {
 func (e *ExecutionEnvelope) executeConfirmedAuditRow(ctx context.Context, actionID string, req ToolExecutionRequest, row *database.AgentAuditRow, caller CallerContext) (any, error) {
 	tool, err := e.writeTool(row.ToolName)
 	if err != nil {
+		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
+		return nil, err
+	}
+	if err := requireAdminAccess(ctx, e.Deps, row.UserID, caller.IsAdmin, tool); err != nil {
 		_ = e.completePendingActionError(ctx, row, actionID, caller, err)
 		return nil, err
 	}
