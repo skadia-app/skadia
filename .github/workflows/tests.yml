@@ -38,6 +38,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Switch off database telemetry
+        # The image enables the TimescaleDB usage report; a test database
+        # sends none. The setting applies without a restart.
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
+            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
+            -c "SELECT pg_reload_conf()"
+
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA.
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -132,6 +143,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Switch off database telemetry
+        # The image enables the TimescaleDB usage report; a test database
+        # sends none. The setting applies without a restart.
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -e PGPASSWORD=skadia_dev_password "$PG_CONTAINER" \
+            psql -h 127.0.0.1 -U skadia -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET timescaledb.telemetry_level = 'off'" \
+            -c "SELECT pg_reload_conf()"
 
       - name: Set up Go
         # actions/setup-go v7.1.0 - pinned by SHA.
