@@ -63,14 +63,15 @@ type Point struct {
 }
 
 type SearchOptions struct {
-	Query           string
-	Type            string
-	Limit           int
-	Near            *Point
-	UserID          string
-	IncludeExternal bool
-	PrivateInput    bool
-	ConsentToken    string
+	Query            string
+	Type             string
+	Limit            int
+	Near             *Point
+	UserID           string
+	IncludeExternal  bool
+	PrivateInput     bool
+	ConsentToken     string
+	ConsentConfirmed bool
 }
 
 type Result struct {
@@ -114,12 +115,19 @@ type ForwardSearcher interface {
 	ForwardSearch(context.Context, SearchOptions) ([]Result, error)
 }
 
+// QuotaLimiter checks and consumes external geocoding quota.
+type QuotaLimiter interface {
+	Check(ctx context.Context, userID string) QuotaState
+	Allow(ctx context.Context, userID string) QuotaState
+}
+
 type ServiceConfig struct {
-	Local    LocalSearcher
-	External ForwardSearcher
-	Policy   ExternalPolicy
-	Cache    *Cache
-	Quota    *Limiter
+	Local        LocalSearcher
+	External     ForwardSearcher
+	Policy       ExternalPolicy
+	Cache        *Cache
+	Quota        *Limiter
+	QuotaLimiter QuotaLimiter
 }
 
 type Service struct {
@@ -127,7 +135,7 @@ type Service struct {
 	external ForwardSearcher
 	policy   ExternalPolicy
 	cache    *Cache
-	quota    *Limiter
+	quota    QuotaLimiter
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -135,12 +143,16 @@ func NewService(cfg ServiceConfig) *Service {
 	if policy == "" {
 		policy = ExternalPolicyDisabled
 	}
+	quota := cfg.QuotaLimiter
+	if quota == nil {
+		quota = NewLimiterQuotaAdapter(cfg.Quota)
+	}
 	return &Service{
 		local:    cfg.Local,
 		external: cfg.External,
 		policy:   policy,
 		cache:    cfg.Cache,
-		quota:    cfg.Quota,
+		quota:    quota,
 	}
 }
 
@@ -185,23 +197,28 @@ func (s *Service) searchExternal(ctx context.Context, opts SearchOptions) ([]Res
 		}
 		return nil, ExternalStatusDisabled, nil, nil
 	case ExternalPolicyManualConfirm:
-		return nil, ExternalStatusRequiresUserConfirmation, quotaPtr(s.quota.Check(opts.UserID)), &ConsentRequest{Reason: "external_lookup"}
+		if s.external == nil {
+			return nil, ExternalStatusUnconfigured, quotaPtr(s.quota.Check(ctx, opts.UserID)), nil
+		}
+		if !opts.ConsentConfirmed {
+			return nil, ExternalStatusRequiresUserConfirmation, quotaPtr(s.quota.Check(ctx, opts.UserID)), &ConsentRequest{Reason: "external_lookup"}
+		}
 	case ExternalPolicyAllowed:
 	default:
 		return nil, ExternalStatusDisabled, nil, nil
 	}
 
 	if s.external == nil {
-		return nil, ExternalStatusUnconfigured, quotaPtr(s.quota.Check(opts.UserID)), nil
+		return nil, ExternalStatusUnconfigured, quotaPtr(s.quota.Check(ctx, opts.UserID)), nil
 	}
 
 	key := externalCacheKey(opts)
 	if cached, ok := s.cache.get(key); ok {
-		quota := s.quota.Check(opts.UserID)
+		quota := s.quota.Check(ctx, opts.UserID)
 		return cached, ExternalStatusCached, quotaPtr(quota), nil
 	}
 
-	quota := s.quota.Allow(opts.UserID)
+	quota := s.quota.Allow(ctx, opts.UserID)
 	if quota.Status == QuotaStatusRateLimited {
 		return nil, ExternalStatusRateLimited, &quota, nil
 	}
