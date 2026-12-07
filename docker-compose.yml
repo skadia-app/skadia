@@ -40,6 +40,16 @@ services:
     # The image enables the TimescaleDB telemetry job (a daily usage report to
     # the extension vendor); switched off so the database sends no report.
     # The job stays scheduled but sends nothing.
+    #
+    # Every database with the TimescaleDB extension (the app database, the
+    # postgres database and each per-worktree test database) keeps one
+    # background scheduler, and its jobs need more workers. The image default
+    # of 16 runs out with a few test databases (scripts/test_db.sh gc removes
+    # those of deleted worktrees). max_worker_processes must cover these
+    # workers plus max_parallel_workers plus 3; otherwise parallel queries and
+    # TimescaleDB jobs compete for the same slots without an error. The image
+    # tunes max_parallel_workers to the CPU count at initdb, so it is pinned
+    # here to keep the sum fixed (32 + 16 + 3 <= 64; about 10 MB shared memory).
     command: >
       postgres
       -c max_connections=${POSTGRES_MAX_CONNECTIONS:-200}
@@ -56,6 +66,9 @@ services:
       -c wal_level=${POSTGRES_WAL_LEVEL:-minimal}
       -c max_wal_senders=${POSTGRES_MAX_WAL_SENDERS:-0}
       -c timescaledb.telemetry_level=off
+      -c timescaledb.max_background_workers=${POSTGRES_TIMESCALEDB_MAX_BACKGROUND_WORKERS:-32}
+      -c max_worker_processes=${POSTGRES_MAX_WORKER_PROCESSES:-64}
+      -c max_parallel_workers=${POSTGRES_MAX_PARALLEL_WORKERS:-16}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U skadia"]
       interval: 5s
