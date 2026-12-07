@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -45,6 +47,19 @@ type osmBoundaryColumns struct {
 	table        bool
 	countryCode  bool
 	sourceRegion bool
+	// countryIndex reports the tables of the country boundary index
+	// (osm/country_boundary_index.go).
+	countryIndex bool
+	// onStaleCountryIndex, when set, is called when a lookup meets a
+	// country row without a current index row. It is set per call by
+	// withOSMBoundaryColumns, never cached.
+	onStaleCountryIndex func()
+}
+
+func (c osmBoundaryColumns) countryIndexStale() {
+	if c.onStaleCountryIndex != nil {
+		c.onStaleCountryIndex()
+	}
 }
 
 func probeOSMBoundaryColumns(ctx context.Context, q countryQuerier) (osmBoundaryColumns, error) {
@@ -60,9 +75,12 @@ func probeOSMBoundaryColumns(ctx context.Context, q countryQuerier) (osmBoundary
 		           SELECT 1 FROM pg_attribute a
 		           WHERE a.attrelid = r.oid AND a.attname = 'source_region'
 		             AND a.attnum > 0 AND NOT a.attisdropped
-		       )
+		       ),
+		       to_regclass('public.osm_country_boundary_sources') IS NOT NULL
+		   AND to_regclass('public.osm_country_boundary_edges') IS NOT NULL
+		   AND to_regclass('public.osm_country_boundary_cells') IS NOT NULL
 		FROM (SELECT to_regclass('public.osm_boundaries')::oid AS oid) r
-	`).Scan(&c.table, &c.countryCode, &c.sourceRegion)
+	`).Scan(&c.table, &c.countryCode, &c.sourceRegion, &c.countryIndex)
 	if err != nil {
 		return osmBoundaryColumns{}, fmt.Errorf("probe osm_boundaries columns: %w", err)
 	}
@@ -111,13 +129,15 @@ func isSchemaDriftError(err error) bool {
 }
 
 // withOSMBoundaryColumns runs fn with the cached column set and retries once
-// with a fresh probe when the cached set turned out to be stale.
+// with a fresh probe when the cached set turned out to be stale. Lookups that
+// meet country rows without a current index row start a background refresh.
 func withOSMBoundaryColumns[T any](ctx context.Context, db *DB, fn func(osmBoundaryColumns) (T, error)) (T, error) {
 	cols, err := db.osmBoundaryColumns(ctx)
 	if err != nil {
 		var zero T
 		return zero, err
 	}
+	cols.onStaleCountryIndex = db.countryIndexStale
 	out, err := fn(cols)
 	if err == nil || !isSchemaDriftError(err) {
 		return out, err
@@ -127,6 +147,7 @@ func withOSMBoundaryColumns[T any](ctx context.Context, db *DB, fn func(osmBound
 		var zero T
 		return zero, err
 	}
+	cols.onStaleCountryIndex = db.countryIndexStale
 	return fn(cols)
 }
 
@@ -235,18 +256,297 @@ func (db *DB) CountryAtPoint(ctx context.Context, lat, lng float64) (*CountryBou
 	})
 }
 
-// countryAtPoint picks one row when several country boundaries contain the
+// pickCountry chooses one row when several country boundaries contain the
 // point: a row with a derivable code wins over one without, otherwise the
-// lowest osm_id. Several rows occur when the same country was imported from
-// two regions, or in disputed areas where two countries' boundaries overlap;
-// there the choice is deterministic but arbitrary — the boundary data offers
-// no basis to prefer one claim.
+// row with the lowest osm_id. Several rows occur when the same country was
+// imported from two regions, or in disputed areas where two countries'
+// boundaries overlap; there the choice is deterministic but arbitrary — the
+// boundary data offers no basis to prefer one claim. Rows with the same
+// osm_id (one country imported from two regions) come back in no defined
+// order, with or without the index; among them the smaller code, then name,
+// wins, so the result never depends on the row order.
+func pickCountry(matches []countryBoundaryMatch) *CountryBoundary {
+	var (
+		best   *CountryBoundary
+		bestID *int64
+	)
+	for _, m := range matches {
+		if m.name == nil || strings.TrimSpace(*m.name) == "" {
+			continue
+		}
+		c := CountryBoundary{Name: *m.name, Code: m.row.code()}
+		if best == nil || countryBefore(c, m.osmID, *best, bestID) {
+			best, bestID = &c, m.osmID
+		}
+	}
+	return best
+}
+
+func countryBefore(a CountryBoundary, aID *int64, b CountryBoundary, bID *int64) bool {
+	if (a.Code != "") != (b.Code != "") {
+		return a.Code != ""
+	}
+	switch {
+	case aID == nil && bID != nil:
+		return false
+	case aID != nil && bID == nil:
+		return true
+	case aID != nil && *aID != *bID:
+		return *aID < *bID
+	}
+	if a.Code != b.Code {
+		return a.Code < b.Code
+	}
+	return a.Name < b.Name
+}
+
+// Lookups with the country boundary index (osm/country_boundary_index.go).
+//
+// Both lookups select their candidate country rows exactly like the lookups
+// without the index (admin_level = 2 and an overlapping bounding box, found
+// through the GiST index on osm_boundaries.geom) and in the same order. For
+// each candidate the index decides only when its index row belongs to the
+// candidate's visible row version (osm.CountryBoundaryIndexRowCurrentSQL)
+// and the row is not exact_only; every other candidate gets the original test on the whole
+// boundary. Where the index decides, the result equals the original test:
+//
+//   - Cells keep a margin of osm.CountryBoundaryMargin to the boundary, and
+//     the root cell of a boundary extends beyond its box, so a point decided
+//     from the cells (inside cell: inside; in no stored cell: outside) lies
+//     farther than the margin from the boundary, where the floating-point
+//     error of the original point-in-polygon test cannot change its answer.
+//     A point in a boundary cell gets the original ST_Contains.
+//   - The edges hold exactly the segments of the boundary. If a track
+//     intersects an edge, the same PostGIS intersection test on the same
+//     segments is part of the original ST_Intersects, so its answer is true.
+//     If it intersects no edge, the track (one connected line of positive
+//     length) lies entirely inside or entirely outside the boundary, and the
+//     side of its first point decides: an inside cell or no cell decides as
+//     for points; in a boundary cell the original point test decides, or the
+//     original track test when the first point lies within the margin of the
+//     boundary.
+//
+// A lookup that meets a candidate without a current index row, or with a
+// failed one due for a retry, reports it, so a background refresh indexes it.
+
+// countryBoundaryMatch is one country row a lookup matched.
+type countryBoundaryMatch struct {
+	osmID *int64
+	name  *string
+	row   countryBoundaryRow
+}
+
+// countryLookupResult is the outcome of one lookup: the matched country rows
+// in osm_id order, and whether a candidate had no current index row.
+type countryLookupResult struct {
+	matches   []countryBoundaryMatch
+	unindexed bool
+}
+
+// countryIndexRowJoin joins the index row of candidate b, if it is current;
+// clusterID is the SQL expression for the cluster's system identifier.
+func countryIndexRowJoin(clusterID string) string {
+	return `
+		LEFT JOIN public.osm_country_boundary_sources s ON ` + osm.CountryBoundaryIndexRowCurrent(clusterID)
+}
+
+// countryLookupColumns returns the select list of the outer lookup query on
+// subquery x: hit, indexed, osm_id, name, stored code, source region and the
+// Box2D of the whole boundary. The box is read from the index row, which
+// stored it for the same row version (a row whose copy failed has none), or
+// else computed, and only for hits: computing it reads the whole geometry.
+const countryLookupColumns = `x.hit, x.indexed AND NOT x.retry_due, x.osm_id, x.name, x.stored_code, x.source_region,
+		CASE WHEN NOT x.hit THEN 0 WHEN x.min_lon IS NOT NULL THEN x.min_lon ELSE ST_XMin(Box2D(x.geom)) END,
+		CASE WHEN NOT x.hit THEN 0 WHEN x.min_lat IS NOT NULL THEN x.min_lat ELSE ST_YMin(Box2D(x.geom)) END,
+		CASE WHEN NOT x.hit THEN 0 WHEN x.max_lon IS NOT NULL THEN x.max_lon ELSE ST_XMax(Box2D(x.geom)) END,
+		CASE WHEN NOT x.hit THEN 0 WHEN x.max_lat IS NOT NULL THEN x.max_lat ELSE ST_YMax(Box2D(x.geom)) END`
+
+// countryCandidateColumns returns the candidate columns of row b the outer
+// query reads, with NULL for optional columns the table does not have.
+func countryCandidateColumns(cols osmBoundaryColumns) string {
+	storedCode := "NULL::text"
+	if cols.countryCode {
+		storedCode = "b.country_code"
+	}
+	sourceRegion := "NULL::text"
+	if cols.sourceRegion {
+		sourceRegion = "b.source_region"
+	}
+	return `b.osm_id, b.name, b.geom, ` + storedCode + ` AS stored_code, ` + sourceRegion + ` AS source_region,
+		       s.boundary_id IS NOT NULL AS indexed, s.min_lon, s.min_lat, s.max_lon, s.max_lat,
+		       coalesce(s.failed_at < now() - interval '` + strconv.Itoa(int(osm.CountryBoundaryFailureRetry/time.Hour)) + ` hours', false) AS retry_due`
+}
+
+func scanCountryLookup(rows pgx.Rows, err error) (countryLookupResult, error) {
+	var res countryLookupResult
+	if err != nil {
+		return res, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			hit, indexed bool // indexed: a current index row not due for a retry
+			m            countryBoundaryMatch
+		)
+		row, err := scanCountryBoundaryRow(rows, &hit, &indexed, &m.osmID, &m.name)
+		if err != nil {
+			return res, err
+		}
+		if !indexed {
+			res.unindexed = true
+		}
+		if hit {
+			m.row = row
+			res.matches = append(res.matches, m)
+		}
+	}
+	return res, rows.Err()
+}
+
+// countryIndexSavepoint guards the index attempt inside a caller's
+// transaction.
+const countryIndexSavepoint = "skadia_country_index_lookup"
+
+// countryClusterIDKey keeps the cluster's system identifier in the custom
+// data of each connection: reading it costs a read of the control file, and
+// it never changes for the lifetime of a connection. A connection opened
+// after the server was replaced (a restore, an upgrade) reads it anew.
+const countryClusterIDKey = "skadia.country_boundary_cluster_id"
+
+func connClusterID(ctx context.Context, conn *pgx.Conn) (int64, error) {
+	data := conn.PgConn().CustomData()
+	if id, ok := data[countryClusterIDKey].(int64); ok {
+		return id, nil
+	}
+	var id int64
+	if err := conn.QueryRow(ctx, osm.CountryBoundaryClusterIDSQL).Scan(&id); err != nil {
+		return 0, err
+	}
+	data[countryClusterIDKey] = id
+	return id, nil
+}
+
+// tryCountryIndex runs the lookup query that query builds, with the
+// cluster's system identifier as its last parameter. ok = false means the
+// index tables vanished since the column probe.
+//
+// Inside a caller's transaction the query runs in a savepoint, so a failed
+// attempt leaves the transaction usable for the lookup without the index.
+// That costs one round trip more than the lookup without the index: the
+// SAVEPOINT must complete before the query is sent, because the driver
+// prepares a new statement ahead of a batch, and a failed prepare outside
+// the savepoint would abort the caller's transaction. The query and RELEASE
+// then go out together in one pipelined batch; a failed attempt costs one
+// more round trip for ROLLBACK TO SAVEPOINT.
+func tryCountryIndex(ctx context.Context, q countryQuerier, query func(clusterID string) string, args ...any) (out countryLookupResult, ok bool, err error) {
+	param := "$" + strconv.Itoa(len(args)+1) + "::bigint"
+	switch q := q.(type) {
+	case pgx.Tx:
+		out, err = tryCountryIndexInTx(ctx, q, query(param), args)
+	case *pgxpool.Pool:
+		var conn *pgxpool.Conn
+		if conn, err = q.Acquire(ctx); err == nil {
+			var id int64
+			if id, err = connClusterID(ctx, conn.Conn()); err == nil {
+				out, err = scanCountryLookup(conn.Query(ctx, query(param), append(args, id)...))
+			}
+			conn.Release()
+		}
+	default:
+		out, err = scanCountryLookup(q.Query(ctx, query(`(`+osm.CountryBoundaryClusterIDSQL+`)`), args...))
+	}
+	if err != nil {
+		if isSchemaDriftError(err) {
+			return countryLookupResult{}, false, nil
+		}
+		return countryLookupResult{}, false, err
+	}
+	return out, true, nil
+}
+
+func tryCountryIndexInTx(ctx context.Context, tx pgx.Tx, sql string, args []any) (out countryLookupResult, err error) {
+	if _, err := tx.Exec(ctx, `SAVEPOINT `+countryIndexSavepoint); err != nil {
+		return countryLookupResult{}, err
+	}
+	id, err := connClusterID(ctx, tx.Conn())
+	if err == nil {
+		batch := &pgx.Batch{}
+		batch.Queue(sql, append(args, id)...)
+		batch.Queue(`RELEASE SAVEPOINT ` + countryIndexSavepoint)
+		br := tx.SendBatch(ctx, batch)
+		out, err = scanCountryLookup(br.Query())
+		if err == nil {
+			_, err = br.Exec()
+		}
+		if closeErr := br.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		if _, rbErr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT `+countryIndexSavepoint); rbErr != nil {
+			return countryLookupResult{}, fmt.Errorf("%w (rollback to savepoint: %v)", err, rbErr)
+		}
+		if _, rbErr := tx.Exec(ctx, `RELEASE SAVEPOINT `+countryIndexSavepoint); rbErr != nil {
+			return countryLookupResult{}, fmt.Errorf("%w (release savepoint: %v)", err, rbErr)
+		}
+		return countryLookupResult{}, err
+	}
+	return out, nil
+}
+
+// countryAtPoint returns the country boundary whose interior contains the
+// point (ST_Contains semantics: a point on a border lies in neither country).
 func countryAtPoint(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, lat, lng float64) (*CountryBoundary, error) {
+	matches, err := countryAtPointMatches(ctx, q, cols, lat, lng)
+	if err != nil {
+		return nil, err
+	}
+	return pickCountry(matches), nil
+}
+
+// countryAtPointMatches returns every country row whose interior contains
+// the point, in osm_id order.
+func countryAtPointMatches(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, lat, lng float64) ([]countryBoundaryMatch, error) {
 	if !cols.table {
 		return nil, nil
 	}
+	if cols.countryIndex {
+		res, ok, err := tryCountryIndex(ctx, q, func(clusterID string) string {
+			return `
+				SELECT ` + countryLookupColumns + `
+				FROM (
+					SELECT ` + countryCandidateColumns(cols) + `,
+					       CASE
+					           WHEN s.boundary_id IS NULL OR s.exact_only THEN ST_Contains(b.geom, pt.geom)
+					           ELSE CASE (SELECT bool_or(c.inside) FROM public.osm_country_boundary_cells c
+					                      WHERE c.boundary_id = s.boundary_id
+					                        AND c.geom && pt.geom AND ST_Intersects(c.geom, pt.geom))
+					                    WHEN true THEN true
+					                    WHEN false THEN ST_Contains(b.geom, pt.geom)
+					                    ELSE false
+					                END
+					       END AS hit
+					FROM (SELECT ST_SetSRID(ST_MakePoint($1, $2), 4326) AS geom) pt
+					JOIN public.osm_boundaries b ON b.admin_level = 2 AND b.geom && pt.geom
+					` + countryIndexRowJoin(clusterID) + `
+					OFFSET 0
+				) x
+				WHERE x.hit OR NOT x.indexed OR x.retry_due
+				ORDER BY x.osm_id`
+		}, lng, lat)
+		if err != nil {
+			return nil, fmt.Errorf("country at point: %w", err)
+		}
+		if ok {
+			if res.unindexed {
+				cols.countryIndexStale()
+			}
+			return res.matches, nil
+		}
+	}
+
 	rows, err := q.Query(ctx, `
-		SELECT b.name, `+countryBoundaryCodeSelect(cols)+`
+		SELECT b.osm_id, b.name, `+countryBoundaryCodeSelect(cols)+`
 		FROM public.osm_boundaries b
 		WHERE b.admin_level = 2
 		  AND ST_Contains(b.geom, ST_SetSRID(ST_MakePoint($1, $2), 4326))
@@ -257,62 +557,133 @@ func countryAtPoint(ctx context.Context, q countryQuerier, cols osmBoundaryColum
 		return nil, fmt.Errorf("country at point: %w", err)
 	}
 	defer rows.Close()
-
-	var best *CountryBoundary
+	var matches []countryBoundaryMatch
 	for rows.Next() {
-		var name *string
-		row, err := scanCountryBoundaryRow(rows, &name)
+		var m countryBoundaryMatch
+		row, err := scanCountryBoundaryRow(rows, &m.osmID, &m.name)
 		if err != nil {
 			return nil, fmt.Errorf("scan country at point: %w", err)
 		}
-		if name == nil || strings.TrimSpace(*name) == "" {
-			continue
-		}
-		candidate := CountryBoundary{Name: *name, Code: row.code()}
-		if best == nil || (best.Code == "" && candidate.Code != "") {
-			best = &candidate
-		}
+		m.row = row
+		matches = append(matches, m)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("country at point: %w", err)
 	}
-	return best, nil
+	return matches, nil
 }
 
 // trackCountryCodes returns the country codes of all country boundaries the
 // activity's track intersects. Activities without a track, and imports
 // without osm_boundaries, yield an empty result.
 func trackCountryCodes(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) ([]string, error) {
+	matches, err := trackCountryMatches(ctx, q, cols, activityID)
+	if err != nil {
+		return nil, err
+	}
+	var codes []string
+	for _, m := range matches {
+		if code := m.row.code(); code != "" {
+			codes = append(codes, code)
+		}
+	}
+	return normalizeCountryCodes(codes), nil
+}
+
+// trackCountryMatches returns every country row the activity's track
+// intersects, in osm_id order.
+func trackCountryMatches(ctx context.Context, q countryQuerier, cols osmBoundaryColumns, activityID string) ([]countryBoundaryMatch, error) {
 	if !cols.table {
 		return nil, nil
 	}
+	if cols.countryIndex {
+		whole := `ST_Intersects(t.l, b.geom)`
+		res, ok, err := tryCountryIndex(ctx, q, func(clusterID string) string {
+			return `
+				SELECT ` + countryLookupColumns + `
+				FROM (
+					SELECT ` + countryCandidateColumns(cols) + `,
+					       CASE
+					           WHEN s.boundary_id IS NULL OR s.exact_only OR NOT t.simple THEN ` + whole + `
+					           ELSE (
+					               SELECT CASE
+					                   WHEN si.inside THEN true
+					                   WHEN EXISTS (
+					                       SELECT 1 FROM public.osm_country_boundary_edges e
+					                       WHERE e.boundary_id = s.boundary_id
+					                         AND e.geom && t.l AND ST_Intersects(t.l, e.geom))
+					                       THEN true
+					                   WHEN si.inside IS NULL THEN false
+					                   WHEN EXISTS (
+					                       SELECT 1 FROM public.osm_country_boundary_edges e
+					                       WHERE e.boundary_id = s.boundary_id
+					                         AND ST_DWithin(e.geom, t.s0, ` + strconv.FormatFloat(osm.CountryBoundaryMargin, 'g', -1, 64) + `))
+					                       THEN ` + whole + `
+					                   ELSE ST_Intersects(b.geom, t.s0)
+					               END
+					               FROM (
+					                   -- NULL: the first point lies in no cell (outside);
+					                   -- false: in a boundary cell; true: in an inside cell.
+					                   SELECT bool_or(c.inside) AS inside
+					                   FROM public.osm_country_boundary_cells c
+					                   WHERE c.boundary_id = s.boundary_id
+					                     AND c.geom && t.s0 AND ST_Intersects(c.geom, t.s0)
+					               ) si
+					           )
+					       END AS hit
+					FROM (
+						SELECT tr.track_full AS l, ST_StartPoint(tr.track_full) AS s0,
+						       -- One connected line of positive length (a valid line);
+						       -- anything else gets the original test.
+						       coalesce(ST_Length(tr.track_full) > 0, false) AS simple
+						FROM activity_tracks tr
+						WHERE tr.activity_id = $1
+					) t
+					JOIN public.osm_boundaries b ON b.admin_level = 2 AND t.l && b.geom
+					` + countryIndexRowJoin(clusterID) + `
+					OFFSET 0
+				) x
+				WHERE x.hit OR NOT x.indexed OR x.retry_due
+				ORDER BY x.osm_id`
+		}, activityID)
+		if err != nil {
+			return nil, fmt.Errorf("track country codes: %w", err)
+		}
+		if ok {
+			if res.unindexed {
+				cols.countryIndexStale()
+			}
+			return res.matches, nil
+		}
+	}
+
 	rows, err := q.Query(ctx, `
-		SELECT `+countryBoundaryCodeSelect(cols)+`
+		SELECT b.osm_id, b.name, `+countryBoundaryCodeSelect(cols)+`
 		FROM activity_tracks t
 		JOIN public.osm_boundaries b
 		  ON b.admin_level = 2
 		 AND t.track_full && b.geom
 		 AND ST_Intersects(t.track_full, b.geom)
-		WHERE t.activity_id = $1`,
+		WHERE t.activity_id = $1
+		ORDER BY b.osm_id`,
 		activityID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("track country codes: %w", err)
 	}
 	defer rows.Close()
-
-	var codes []string
+	var matches []countryBoundaryMatch
 	for rows.Next() {
-		row, err := scanCountryBoundaryRow(rows)
+		var m countryBoundaryMatch
+		row, err := scanCountryBoundaryRow(rows, &m.osmID, &m.name)
 		if err != nil {
 			return nil, fmt.Errorf("scan track country codes: %w", err)
 		}
-		if code := row.code(); code != "" {
-			codes = append(codes, code)
-		}
+		m.row = row
+		matches = append(matches, m)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("track country codes: %w", err)
 	}
-	return normalizeCountryCodes(codes), nil
+	return matches, nil
 }

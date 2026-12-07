@@ -43,6 +43,13 @@ PUBLIC_DOC_TEXT_PATH_RE='^docs/.*\.(md|mdx)$'
 PUBLIC_PRIVACY_TEXT_PATH_RE='(^CHANGELOG\.md$|^README\.md$|^CONTRIBUTING\.md$|^SECURITY\.md$|(^|.*/)(AGENTS|CLAUDE|GEMINI)\.md$|^docs/documentation/.*\.(md|mdx)$)'
 INTERNAL_DOC_TEXT_PATH_RE='^docs/(plans|research|_internal|archive|superpowers|reviews)/.*\.(md|mdx|txt)$'
 GUARD_FIXTURE_PATH_RE='^(\.githooks/(commit-msg|public-content-guard)|scripts/(commit_msg_guard_internal|public_content_guard_internal)/test\.sh)$'
+# The ignored .private directory must not be referenced from tracked files
+# (code, comments, strings, tests). The match covers that exact directory
+# name; member access such as obj?.private or f().private is not a path.
+# Ignore files and the hooks that enforce this stay exempt. Further
+# local-only names belong in the ignored private patterns file above.
+LOCAL_ONLY_PATH_RE='(^|[^][:alnum:]_.)?!-])\.private([/\\]|$|[^[:alnum:]_.-])'
+LOCAL_ONLY_PATH_ALLOWED_RE='(^|/)\.[[:alnum:]]*ignore$|^\.githooks/(public-content-guard|commit-msg|pre-commit)$'
 TEST_OR_FIXTURE_PATH_RE='(^|/)(testdata|fixtures?)/|_test\.(go|ts|tsx|js|jsx)$|(\.spec|\.test)\.(ts|tsx|js|jsx)$'
 
 is_internal_doc_text_path() {
@@ -191,6 +198,12 @@ scan_line() {
                 WARNINGS+=("local private pattern in ${path}:${line_no}: ${text}")
             fi
         fi
+    fi
+
+    if [ "$current_is_guard_fixture" != true ] \
+        && ! grep -Eq "$LOCAL_ONLY_PATH_ALLOWED_RE" <<<"$path" \
+        && grep -Eiq "$LOCAL_ONLY_PATH_RE" <<<"$text"; then
+        WARNINGS+=("ignored local path in tracked file ${path}:${line_no}: ${text}")
     fi
 
     if [ "$current_is_guard_fixture" != true ] && [ "$current_is_test_or_fixture" != true ]; then

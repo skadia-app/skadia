@@ -43,8 +43,8 @@ func (r LiftRide) Validate() error {
 }
 
 // DetectorConfig holds tunable thresholds for the heuristic Method-B detector.
-// The defaults are calibrated against the LIFT_ERKENNUNG training corpus
-// (9 regions, 13 activities, ski + mtb_downhill).
+// The defaults are calibrated against a user-supplied lift corpus of ski
+// and mtb_downhill activities.
 type DetectorConfig struct {
 	MinSpeedMs           float64 // m/s; default 0.7 — slowest lift class floor (T-bar / drag lift ≈ 0.7 m/s)
 	MaxSpeedMs           float64 // m/s; default 15.0 — aerial tramway ceiling (real max ≈ 12 m/s; 15 gives headroom for GPS haversine over-speed)
