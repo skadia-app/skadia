@@ -229,30 +229,115 @@ func CalcRecordingTime(points []model.StreamPoint) int {
 	return int(math.Round(totalSeconds))
 }
 
+// Bounds for a pause that continues the recording (see pauseContinuesRecording).
+const (
+	// pauseMaxDistanceAdvanceM is how far the cumulative distance may advance
+	// across a pause. A paused device does not move, so the first record after
+	// the pause carries about the distance of the last one before it; the
+	// allowance covers the metres between those two records (records written
+	// every few seconds while moving). A larger advance is a jump, not a pause.
+	pauseMaxDistanceAdvanceM = 100.0
+	// pauseMaxDurationS bounds a pause inside one recording (rest or meal
+	// stop). Longer gaps are treated as separate recordings or clock jumps.
+	// A shorter clock jump whose following records keep counting the
+	// distance below the total is bridged like a pause.
+	pauseMaxDurationS = 3 * 3600.0
+	// totalDistanceToleranceFrac / totalDistanceToleranceMinM: the recording
+	// counts as having reached the total distance when it is within this
+	// tolerance of it. Device totals and the cumulative record distance differ
+	// by a fraction of a percent.
+	totalDistanceToleranceFrac = 0.01
+	totalDistanceToleranceMinM = 50.0
+)
+
+// pauseContinuesRecording reports whether a gap longer than the recording-gap
+// threshold is a pause inside the recording rather than its end. That holds
+// when the record after the gap continues the cumulative distance (at least
+// the distance reached so far and at most pauseMaxDistanceAdvanceM more), the
+// distance reached so far is still below the total distance of the activity
+// (minus the tolerance), and the gap is at most pauseMaxDurationS. reached is
+// the highest cumulative distance before the gap (hasReached false when no
+// record before it carried one), next the distance of the record after the
+// gap, totalDistanceM the activity's total distance (0 = unknown).
+func pauseContinuesRecording(reached float64, hasReached bool, next *float64, gapS, totalDistanceM float64) bool {
+	if totalDistanceM <= 0 || !hasReached || next == nil || gapS > pauseMaxDurationS {
+		return false
+	}
+	if *next < reached || *next > reached+pauseMaxDistanceAdvanceM {
+		return false
+	}
+	tolerance := max(totalDistanceM*totalDistanceToleranceFrac, totalDistanceToleranceMinM)
+	return reached < totalDistanceM-tolerance
+}
+
 // ContiguousRecordingEnd returns the latest point time reachable from from
 // through points that follow each other with gaps of at most the
 // recording-gap threshold (the gap CalcRecordingTime treats as a pause). It
 // lets an activity window grow over records written after the recorded end
-// without jumping to isolated points with a wrong clock. Points without a time
-// and points at or before from are ignored; when limit is non-zero, points
-// after it are not reached. Returns from when no point extends it.
-func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time) time.Time {
-	var after []time.Time
+// without jumping to isolated points with a wrong clock. A longer gap does not
+// end the walk when it is a pause that continues the recording: the cumulative
+// distance resumes where it stopped and the recording has not yet reached
+// totalDistanceM (see pauseContinuesRecording). With totalDistanceM 0
+// (unknown) every longer gap ends the walk, as does a point after the gap
+// without distance or with a distance below the one reached or more than
+// pauseMaxDistanceAdvanceM above it.
+//
+// Those distance checks act on the points as given. Streams that already ran
+// through FixDistanceResets and FillMissingDistanceAndSpeed (the FIT import
+// does both) carry no counter resets and fill missing distances from GPS, so
+// a reset or a GPS-only stretch after the gap looks like a continuing
+// distance there. For such streams the guards against records that do not
+// belong to the recording are the total distance (the walk stops once the
+// recording reached it), the distance advance bound and pauseMaxDurationS.
+// Isolated far-future points come after the total was reached or lie beyond
+// pauseMaxDurationS. A clock jump shorter than pauseMaxDurationS whose
+// following records keep counting the distance below the total is bridged
+// like a pause: its records are part of the recording, only their clock is
+// off.
+//
+// Points without a time and points at or before
+// from are not reached (the latter still set the distance reached at from);
+// when limit is non-zero, points after it are not reached. Returns from when
+// no point extends it.
+func ContiguousRecordingEnd(points []model.StreamPoint, from, limit time.Time, totalDistanceM float64) time.Time {
+	type timedPoint struct {
+		ts   time.Time
+		dist *float64
+	}
+	var (
+		after      []timedPoint
+		reached    float64
+		hasReached bool
+	)
+	reach := func(d *float64) {
+		if d != nil && (!hasReached || *d > reached) {
+			reached, hasReached = *d, true
+		}
+	}
 	for i := range points {
 		ts := points[i].Time
-		if ts.IsZero() || !ts.After(from) || (!limit.IsZero() && ts.After(limit)) {
+		if ts.IsZero() {
 			continue
 		}
-		after = append(after, ts)
+		if !ts.After(from) {
+			reach(points[i].DistanceM)
+			continue
+		}
+		if !limit.IsZero() && ts.After(limit) {
+			continue
+		}
+		after = append(after, timedPoint{ts: ts, dist: points[i].DistanceM})
 	}
-	slices.SortFunc(after, func(a, b time.Time) int { return a.Compare(b) })
+	slices.SortStableFunc(after, func(a, b timedPoint) int { return a.ts.Compare(b.ts) })
 
 	end := from
-	for _, ts := range after {
-		if ts.Sub(end).Seconds() > recordingGapThreshold {
+	for _, p := range after {
+		if gap := p.ts.Sub(end).Seconds(); gap > recordingGapThreshold &&
+			!pauseContinuesRecording(reached, hasReached, p.dist, gap, totalDistanceM) {
 			break
 		}
-		end = ts
+		end = p.ts
+		reach(p.dist)
 	}
 	return end
 }
