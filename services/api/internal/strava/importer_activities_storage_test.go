@@ -137,15 +137,22 @@ func TestStravaCSVOnlyShadowFSWriteHappensAfterSkippedBranch(t *testing.T) {
 
 func TestBuildStravaCSVSourceFileStoresAllTotals(t *testing.T) {
 	data := &model.ActivityData{
-		SportType:      "cycling",
-		StartedAt:      time.Date(2026, 5, 3, 9, 8, 0, 0, time.UTC),
-		ElapsedTimeS:   3661,
-		MovingTimeS:    3500,
-		DistanceM:      12345,
-		ElevationGainM: 321,
-		ElevationLossM: 300,
-		AvgSpeedMS:     3.5,
-		MaxSpeedMS:     9.25,
+		SportType:       "cycling",
+		StartedAt:       time.Date(2026, 5, 3, 9, 8, 0, 0, time.UTC),
+		ElapsedTimeS:    3661,
+		MovingTimeS:     3500,
+		DistanceM:       12345,
+		ElevationGainM:  321,
+		ElevationLossM:  300,
+		AvgSpeedMS:      3.5,
+		MaxSpeedMS:      9.25,
+		MaxElevationM:   900,
+		MinElevationM:   300,
+		AvgHeartRate:    140,
+		MaxHeartRate:    175,
+		AvgCadence:      85,
+		TotalCalories:   640,
+		AvgTemperatureC: 11.5,
 	}
 	file, err := buildStravaCSVSourceFile("user-1", 123, data, "Ride", []string{"Ride", "123"}, map[string]int{"Name": 0, "Activity ID": 1})
 	if err != nil {
@@ -156,7 +163,9 @@ func TestBuildStravaCSVSourceFileStoresAllTotals(t *testing.T) {
 		t.Fatalf("parse sidecar: %v", err)
 	}
 	if mf.ElapsedTimeS != 3661 || mf.MovingTimeS != 3500 || mf.DistanceM != 12345 ||
-		mf.ElevationGainM != 321 || mf.ElevationLossM != 300 || mf.AvgSpeedMS != 3.5 || mf.MaxSpeedMS != 9.25 {
+		mf.ElevationGainM != 321 || mf.ElevationLossM != 300 || mf.AvgSpeedMS != 3.5 || mf.MaxSpeedMS != 9.25 ||
+		mf.MaxElevationM != 900 || mf.MinElevationM != 300 || mf.AvgHeartRate != 140 || mf.MaxHeartRate != 175 ||
+		mf.AvgCadence != 85 || mf.TotalCalories != 640 || mf.AvgTempC != 11.5 {
 		t.Fatalf("sidecar totals not round-tripped: %+v", mf)
 	}
 }

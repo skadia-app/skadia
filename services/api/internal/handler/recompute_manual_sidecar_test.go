@@ -94,3 +94,22 @@ func TestKeepStoredTotalsAbsentFromSidecar(t *testing.T) {
 	}
 	keepStoredTotalsAbsentFromSidecar(data, nil)
 }
+
+func TestKeepStoredTotalsAbsentFromSidecarKeepsHeartRateAndElevationExtremes(t *testing.T) {
+	mf := &sidecar.ManualActivityFile{FileFormat: "strava_csv", SportType: "cycling", AvgHeartRate: 140}
+	data := activityDataFromManualSidecar(mf)
+	maxHR, maxElev, minElev, cad, temp := 170, 900.0, 300.0, 80.0, 12.0
+	cal := 500
+	avgHR := 99.0
+	keepStoredTotalsAbsentFromSidecar(data, &model.Activity{
+		AvgHeartRate: &avgHR, MaxHeartRate: &maxHR, MaxElevationM: &maxElev, MinElevationM: &minElev,
+		AvgCadence: &cad, AvgTemperatureC: &temp, TotalCalories: &cal,
+	})
+	if data.AvgHeartRate != 140 {
+		t.Fatalf("sidecar avg HR overridden: %v", data.AvgHeartRate)
+	}
+	if data.MaxHeartRate != 170 || data.MaxElevationM != 900 || data.MinElevationM != 300 ||
+		data.AvgCadence != 80 || data.AvgTemperatureC != 12 || data.TotalCalories != 500 {
+		t.Fatalf("stored values not kept: %+v", data)
+	}
+}

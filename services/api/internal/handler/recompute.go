@@ -594,6 +594,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 
 	// 3. Re-parse the file.
 	var data *model.ActivityData
+	var fromSidecar bool
 	switch info.FileFormat {
 	case "fit":
 		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
@@ -602,6 +603,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	case "tcx":
 		data, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), info.OriginalFilename)
 	case "manual", "strava_csv":
+		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
 		if parseErr != nil {
 			return fmt.Errorf("parse %s JSON: %w", info.FileFormat, parseErr)
@@ -848,7 +850,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	//     denormalized tag state for the row; resync repairs once at commit.
 	if doMetrics || doSportType {
 		var metricsErr error
-		if skipSport {
+		if fromSidecar {
+			metricsErr = h.DB.UpdateSidecarActivityMetrics(ctx, activityID, data, !skipSport)
+		} else if skipSport {
 			metricsErr = h.DB.UpdateActivityParserMetrics(ctx, activityID, data)
 		} else {
 			metricsErr = h.DB.UpdateActivityMetricsWithSportAndModifiers(ctx, activityID, data)
@@ -1309,22 +1313,29 @@ func reprocessFinalActivityData(data *model.ActivityData, info *database.Reproce
 
 func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.ActivityData {
 	data := &model.ActivityData{
-		FileFormat:     mf.FileFormat,
-		Source:         mf.Source,
-		SportType:      mf.SportType,
-		SubType:        mf.SubType,
-		StartedAt:      mf.StartedAt,
-		ElapsedTimeS:   int(mf.ElapsedTimeS),
-		MovingTimeS:    int(mf.MovingTimeS),
-		DistanceM:      mf.DistanceM,
-		ElevationGainM: mf.ElevationGainM,
-		ElevationLossM: mf.ElevationLossM,
-		AvgSpeedMS:     mf.AvgSpeedMS,
-		MaxSpeedMS:     mf.MaxSpeedMS,
-		IsElectric:     mf.IsElectric,
-		IsIndoor:       mf.IsIndoor,
-		IsVirtual:      mf.IsVirtual,
-		IsCommute:      mf.IsCommute,
+		FileFormat:      mf.FileFormat,
+		Source:          mf.Source,
+		SportType:       mf.SportType,
+		SubType:         mf.SubType,
+		StartedAt:       mf.StartedAt,
+		ElapsedTimeS:    int(mf.ElapsedTimeS),
+		MovingTimeS:     int(mf.MovingTimeS),
+		DistanceM:       mf.DistanceM,
+		ElevationGainM:  mf.ElevationGainM,
+		ElevationLossM:  mf.ElevationLossM,
+		AvgSpeedMS:      mf.AvgSpeedMS,
+		MaxSpeedMS:      mf.MaxSpeedMS,
+		MaxElevationM:   mf.MaxElevationM,
+		MinElevationM:   mf.MinElevationM,
+		AvgHeartRate:    mf.AvgHeartRate,
+		MaxHeartRate:    mf.MaxHeartRate,
+		AvgCadence:      mf.AvgCadence,
+		TotalCalories:   mf.TotalCalories,
+		AvgTemperatureC: mf.AvgTempC,
+		IsElectric:      mf.IsElectric,
+		IsIndoor:        mf.IsIndoor,
+		IsVirtual:       mf.IsVirtual,
+		IsCommute:       mf.IsCommute,
 	}
 	if mf.ElapsedTimeS > 0 {
 		data.EndedAt = mf.StartedAt.Add(time.Duration(mf.ElapsedTimeS) * time.Second)
@@ -1333,7 +1344,7 @@ func activityDataFromManualSidecar(mf *sidecar.ManualActivityFile) *model.Activi
 }
 
 // keepStoredTotalsAbsentFromSidecar fills totals the sidecar does not carry
-// (older sidecars omit moving time, elevation loss and speeds) from the stored
+// (older sidecars omit moving time, elevation loss, speeds, heart rate, ...) from the stored
 // activity, so the metrics rewrite does not clear them. A zero sidecar value
 // means "absent": sidecar totals are written with omitempty.
 func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model.Activity) {
@@ -1360,6 +1371,27 @@ func keepStoredTotalsAbsentFromSidecar(data *model.ActivityData, existing *model
 	}
 	if data.MaxSpeedMS == 0 && existing.MaxSpeedMS != nil {
 		data.MaxSpeedMS = *existing.MaxSpeedMS
+	}
+	if data.MaxElevationM == 0 && existing.MaxElevationM != nil {
+		data.MaxElevationM = *existing.MaxElevationM
+	}
+	if data.MinElevationM == 0 && existing.MinElevationM != nil {
+		data.MinElevationM = *existing.MinElevationM
+	}
+	if data.AvgHeartRate == 0 && existing.AvgHeartRate != nil {
+		data.AvgHeartRate = *existing.AvgHeartRate
+	}
+	if data.MaxHeartRate == 0 && existing.MaxHeartRate != nil {
+		data.MaxHeartRate = *existing.MaxHeartRate
+	}
+	if data.AvgCadence == 0 && existing.AvgCadence != nil {
+		data.AvgCadence = *existing.AvgCadence
+	}
+	if data.TotalCalories == 0 && existing.TotalCalories != nil {
+		data.TotalCalories = *existing.TotalCalories
+	}
+	if data.AvgTemperatureC == 0 && existing.AvgTemperatureC != nil {
+		data.AvgTemperatureC = *existing.AvgTemperatureC
 	}
 }
 
