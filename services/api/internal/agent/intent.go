@@ -44,23 +44,7 @@ type AgentIntent struct {
 	WriteRequested bool
 	IsBulk         bool
 	IsFallback     bool
-	ExpansionLevel int
 	Reason         string
-}
-
-func (intent AgentIntent) DebugLabel() string {
-	parts := []string{string(intent.Operation)}
-	if len(intent.Domains) > 0 {
-		parts = append(parts, strings.Join(intent.Domains, "+"))
-	}
-	if len(intent.Entities) > 0 {
-		entities := make([]string, 0, len(intent.Entities))
-		for _, entity := range intent.Entities {
-			entities = append(entities, string(entity))
-		}
-		parts = append(parts, strings.Join(entities, "+"))
-	}
-	return strings.Join(parts, ":")
 }
 
 func ClassifyAgentIntent(query string, _ *ModelProfile) AgentIntent {

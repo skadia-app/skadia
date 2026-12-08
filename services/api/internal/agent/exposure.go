@@ -819,22 +819,8 @@ func (s *exposureState) loadGroup(names []string) bool {
 // current message, and the language-neutral core read tools.
 func buildPreselection(message string, profile *ModelProfile, previousTurn []string) preselection {
 	p := preselection{PreviousTurn: slices.Clone(previousTurn)}
-	keywordProfile := ModelProfile{}
-	if profile != nil {
-		keywordProfile = *profile
-	}
-	// Keyword scoring always runs; the planner's broad scope is not used.
-	keywordProfile.UseRouter = true
-	intent := ClassifyAgentIntent(message, &keywordProfile)
-	if !intent.IsFallback {
-		required, optional := readToolsForIntent(message, intent, &keywordProfile)
-		p.KeywordReads = appendUniqueToolNames(required, optional...)
-		p.KeywordDomains = slices.Clone(intent.Domains)
-		if intent.WriteRequested {
-			p.KeywordWrites = writeToolCandidatesForIntent(message, intent)
-		}
-	}
-	p.CoreFill = unroutedCoreReadTools(&keywordProfile)
+	p.KeywordReads, p.KeywordWrites, p.KeywordDomains = keywordCandidates(message, profile)
+	p.CoreFill = unroutedCoreReadTools(profile)
 	return p
 }
 

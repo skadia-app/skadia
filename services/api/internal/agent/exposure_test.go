@@ -285,3 +285,13 @@ func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
 		t.Errorf("after switch: mode %s loaded %v", state.mode, state.loaded)
 	}
 }
+
+func TestPreselectionKeepsWriteCandidatesWithoutDomainHit(t *testing.T) {
+	p := buildPreselection("Lösche den Tag Alt", nil, nil)
+	if !slices.Contains(p.KeywordWrites, "delete_tag") {
+		t.Errorf("KeywordWrites = %v, want delete_tag for a write request without a domain word", p.KeywordWrites)
+	}
+	if len(p.CoreFill) == 0 {
+		t.Error("core fill empty")
+	}
+}

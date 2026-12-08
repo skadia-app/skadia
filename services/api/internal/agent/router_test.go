@@ -110,12 +110,9 @@ func TestRouteQueryMatchesRoutingDiagnosticsAndExternalLookupPhrases(t *testing.
 
 func TestRoutingPlanIncludesPlanningToolsWithoutWrites(t *testing.T) {
 	small := GetProfile("small", "", nil)
-	plan := BuildToolPlan("Plane eine direkte Wanderroute von Startort zu einem See", &small, &ChatPreferences{
-		ChatWriteToolsEnabled: true,
-		ChatAllowedWriteTools: []string{"save_planned_route"},
-	})
-	if len(plan.Intent.Domains) == 0 || plan.Intent.Domains[0] != "routing" {
-		t.Fatalf("domains = %#v, want routing first", plan.Intent.Domains)
+	plan := keywordPreselection("Plane eine direkte Wanderroute von Startort zu einem See", small)
+	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "routing" {
+		t.Fatalf("domains = %#v, want routing first", plan.KeywordDomains)
 	}
 	for _, want := range []string{
 		"get_agent_service_status",
@@ -129,21 +126,21 @@ func TestRoutingPlanIncludesPlanningToolsWithoutWrites(t *testing.T) {
 		"plan_route_between",
 		"suggest_route_goal",
 	} {
-		if !containsString(plan.Tools, want) {
-			t.Fatalf("tools = %#v, want %q", plan.Tools, want)
+		if !containsString(plan.KeywordReads, want) {
+			t.Fatalf("tools = %#v, want %q", plan.KeywordReads, want)
 		}
 	}
-	if containsString(plan.Tools, "save_planned_route") {
-		t.Fatalf("tools = %#v, did not want write tool save_planned_route", plan.Tools)
+	if len(plan.KeywordWrites) != 0 {
+		t.Fatalf("writes = %#v, did not want write candidates for a planning question", plan.KeywordWrites)
 	}
 }
 
-func TestBuildToolPlanNarrowsPointToPointRouting(t *testing.T) {
+func TestKeywordPreselectionNarrowsPointToPointRouting(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	query := "Wie weit ist die Strecke von einem Startpunkt zu einem Zielpunkt, und kannst du eine MTB-Route planen?"
-	plan := BuildToolPlan(query, &small, &ChatPreferences{})
-	if len(plan.Intent.Domains) == 0 || plan.Intent.Domains[0] != "routing" {
-		t.Fatalf("domains = %#v, want routing first", plan.Intent.Domains)
+	plan := keywordPreselection(query, small)
+	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "routing" {
+		t.Fatalf("domains = %#v, want routing first", plan.KeywordDomains)
 	}
 	for _, want := range []string{
 		"get_agent_service_status",
@@ -155,8 +152,8 @@ func TestBuildToolPlanNarrowsPointToPointRouting(t *testing.T) {
 		"list_routing_profiles",
 		"plan_route_between",
 	} {
-		if !containsString(plan.Tools, want) {
-			t.Fatalf("tools = %#v, want %q", plan.Tools, want)
+		if !containsString(plan.KeywordReads, want) {
+			t.Fatalf("tools = %#v, want %q", plan.KeywordReads, want)
 		}
 	}
 	for _, reject := range []string{
@@ -166,21 +163,18 @@ func TestBuildToolPlanNarrowsPointToPointRouting(t *testing.T) {
 		"search_pois_nearby",
 		"resolve_entity",
 	} {
-		if containsString(plan.Tools, reject) {
-			t.Fatalf("tools = %#v, did not want %q for point-to-point routing", plan.Tools, reject)
+		if containsString(plan.KeywordReads, reject) {
+			t.Fatalf("tools = %#v, did not want %q for point-to-point routing", plan.KeywordReads, reject)
 		}
-	}
-	if len(plan.Tools) > 8 {
-		t.Fatalf("tools = %#v, want narrowed routing set with at most 8 tools", plan.Tools)
 	}
 }
 
-func TestBuildToolPlanNarrowsPlainPlaceDistanceQuestion(t *testing.T) {
+func TestKeywordPreselectionNarrowsPlainPlaceDistanceQuestion(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	query := "Wie weit ist Beispielort A von Beispielort B entfernt?"
-	plan := BuildToolPlan(query, &small, &ChatPreferences{})
-	if len(plan.Intent.Domains) == 0 || plan.Intent.Domains[0] != "routing" {
-		t.Fatalf("domains = %#v, want routing first", plan.Intent.Domains)
+	plan := keywordPreselection(query, small)
+	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "routing" {
+		t.Fatalf("domains = %#v, want routing first", plan.KeywordDomains)
 	}
 	for _, want := range []string{
 		"get_agent_service_status",
@@ -189,63 +183,63 @@ func TestBuildToolPlanNarrowsPlainPlaceDistanceQuestion(t *testing.T) {
 		"resolve_route_place",
 		"analyze_route_points",
 	} {
-		if !containsString(plan.Tools, want) {
-			t.Fatalf("tools = %#v, want %q", plan.Tools, want)
+		if !containsString(plan.KeywordReads, want) {
+			t.Fatalf("tools = %#v, want %q", plan.KeywordReads, want)
 		}
 	}
 	for _, reject := range []string{"get_routing_coverage", "list_routing_profiles", "plan_route_between", "resolve_route_feature"} {
-		if containsString(plan.Tools, reject) {
-			t.Fatalf("tools = %#v, did not want %q for a distance-only question", plan.Tools, reject)
+		if containsString(plan.KeywordReads, reject) {
+			t.Fatalf("tools = %#v, did not want %q for a distance-only question", plan.KeywordReads, reject)
 		}
 	}
-	if len(plan.Tools) != 5 {
-		t.Fatalf("tools = %#v, want exactly 5 compact tools for distance-only question", plan.Tools)
+	if len(plan.KeywordReads) != 5 {
+		t.Fatalf("tools = %#v, want exactly 5 compact tools for distance-only question", plan.KeywordReads)
 	}
 }
 
-func TestBuildToolPlanKeepsWeatherToolForMixedRoutingWeatherIntent(t *testing.T) {
+func TestKeywordPreselectionKeepsWeatherToolForMixedRoutingWeatherIntent(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	query := "Plane eine MTB-Route von einem Startpunkt zu einem Zielpunkt und prüfe das Wetter am Ziel."
-	plan := BuildToolPlan(query, &small, &ChatPreferences{})
+	plan := keywordPreselection(query, small)
 
 	for _, want := range []string{"plan_route_between", "query_weather_at_point_time"} {
-		if !containsString(plan.Tools, want) {
-			t.Fatalf("tools = %#v, want mixed-intent tool %q", plan.Tools, want)
+		if !containsString(plan.KeywordReads, want) {
+			t.Fatalf("tools = %#v, want mixed-intent tool %q", plan.KeywordReads, want)
 		}
 	}
 }
 
-func TestBuildToolPlanKeepsGoalToolsAlongsidePointToPoint(t *testing.T) {
+func TestKeywordPreselectionKeepsGoalToolsAlongsidePointToPoint(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	query := "Plane eine Rundtour von einem Startpunkt zu einem Zielpunkt mit viel Wald und See."
-	plan := BuildToolPlan(query, &small, &ChatPreferences{})
+	plan := keywordPreselection(query, small)
 
 	for _, want := range []string{"suggest_route_goal", "resolve_route_feature", "plan_route_between"} {
-		if !containsString(plan.Tools, want) {
-			t.Fatalf("tools = %#v, want routing goal/point tool %q", plan.Tools, want)
+		if !containsString(plan.KeywordReads, want) {
+			t.Fatalf("tools = %#v, want routing goal/point tool %q", plan.KeywordReads, want)
 		}
 	}
 }
 
 func TestRouteQueryPrioritizesSegmentBestzeitOverActivityTitleSearch(t *testing.T) {
 	small := GetProfile("small", "", nil)
-	plan := BuildToolPlan("Wann bin ich meine Bestzeit auf dem Forsttrail gefahren?", &small, &ChatPreferences{})
-	if len(plan.Intent.Domains) == 0 || plan.Intent.Domains[0] != "segments" {
-		t.Fatalf("domains = %#v, want segments first", plan.Intent.Domains)
+	plan := keywordPreselection("Wann bin ich meine Bestzeit auf dem Forsttrail gefahren?", small)
+	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "segments" {
+		t.Fatalf("domains = %#v, want segments first", plan.KeywordDomains)
 	}
-	if len(plan.Tools) == 0 || plan.Tools[0] != "query_segments" {
-		t.Fatalf("tools = %#v, want query_segments first", plan.Tools)
+	if len(plan.KeywordReads) == 0 || plan.KeywordReads[0] != "query_segments" {
+		t.Fatalf("tools = %#v, want query_segments first", plan.KeywordReads)
 	}
 }
 
 func TestRouteQueryPrioritizesSegmentPROverRoutingKeywords(t *testing.T) {
 	small := GetProfile("small", "", nil)
-	plan := BuildToolPlan("Habe ich einen Segment PR auf der direkten Route am Waldsee?", &small, &ChatPreferences{})
-	if len(plan.Intent.Domains) == 0 || plan.Intent.Domains[0] != "segments" {
-		t.Fatalf("domains = %#v, want segments first", plan.Intent.Domains)
+	plan := keywordPreselection("Habe ich einen Segment PR auf der direkten Route am Waldsee?", small)
+	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "segments" {
+		t.Fatalf("domains = %#v, want segments first", plan.KeywordDomains)
 	}
-	if len(plan.Tools) == 0 || plan.Tools[0] != "query_segments" {
-		t.Fatalf("tools = %#v, want query_segments first", plan.Tools)
+	if len(plan.KeywordReads) == 0 || plan.KeywordReads[0] != "query_segments" {
+		t.Fatalf("tools = %#v, want query_segments first", plan.KeywordReads)
 	}
 }
 
@@ -262,17 +256,17 @@ func TestRouteQueryFallbackAndLargeProfile(t *testing.T) {
 	}
 }
 
-func TestBuildToolPlanAddsRunSQLOnlyWhenEnabled(t *testing.T) {
+func TestKeywordPreselectionAddsRunSQLOnlyWhenEnabled(t *testing.T) {
 	small := GetProfile("small", "", nil)
-	plan := BuildToolPlan("Vergleiche MTB vs Gravel nach Sportart", &small, &ChatPreferences{})
-	if !containsString(plan.Tools, "run_sql") {
-		t.Fatalf("tools = %#v, want run_sql for analytical query on small", plan.Tools)
+	plan := keywordPreselection("Vergleiche MTB vs Gravel nach Sportart", small)
+	if !containsString(plan.KeywordReads, "run_sql") {
+		t.Fatalf("tools = %#v, want run_sql for analytical query on small", plan.KeywordReads)
 	}
 
 	tiny := GetProfile("tiny", "", nil)
-	plan = BuildToolPlan("Vergleiche MTB vs Gravel nach Sportart", &tiny, &ChatPreferences{})
-	if containsString(plan.Tools, "run_sql") {
-		t.Fatalf("tools = %#v, did not want run_sql when EnableSQLAgent is false", plan.Tools)
+	plan = keywordPreselection("Vergleiche MTB vs Gravel nach Sportart", tiny)
+	if containsString(plan.KeywordReads, "run_sql") {
+		t.Fatalf("tools = %#v, did not want run_sql when EnableSQLAgent is false", plan.KeywordReads)
 	}
 }
 

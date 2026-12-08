@@ -59,9 +59,6 @@ type SSEEvent struct {
 	Mode            string            `json:"mode,omitempty"`
 	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
 	Evicted         []string          `json:"evicted,omitempty"`
-	Intent          string            `json:"intent,omitempty"`
-	ExpansionLevel  *int              `json:"expansion_level,omitempty"`
-	OmittedTools    []ToolOmission    `json:"omitted_tools,omitempty"`
 	Sources         []string          `json:"sources,omitempty"`
 	Hops            int               `json:"hops,omitempty"`
 	ContextWindow   int               `json:"context_window,omitempty"`
@@ -74,11 +71,6 @@ type TokenUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
-}
-
-type ToolOmission struct {
-	Name   string `json:"name"`
-	Reason string `json:"reason,omitempty"`
 }
 
 type ToolRuntime interface {
