@@ -454,8 +454,8 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 
 // sourceSize returns the size a download of the source would have: the file
 // size of a present source, else the remembered remote size while it is
-// younger than a week, else one HEAD request (stored with state known), else
-// the catalogue's estimate.
+// younger than a week, else one HEAD request (remembered on the source's row
+// when it has one), else the catalogue's estimate.
 func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists bool) (planSize, error) {
 	if exists && s.State == SourcePresent && s.SizeBytes != nil {
 		return planSize{bytes: *s.SizeBytes, measured: true}, nil
@@ -471,8 +471,10 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 	}
 	if e.Sizes != nil && url != "" {
 		if n, err := e.Sizes.ContentLength(ctx, url); err == nil && n > 0 {
-			if err := storeKnownSize(ctx, e.DB, id, url, n, now); err != nil {
-				return planSize{}, err
+			if exists {
+				if err := storeKnownSize(ctx, e.DB, id, n, now); err != nil {
+					return planSize{}, err
+				}
 			}
 			return planSize{bytes: n, measured: true}, nil
 		}
@@ -486,15 +488,13 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 	return planSize{}, nil
 }
 
-// storeKnownSize remembers a probed remote size. A present source keeps its
-// file size; only rows that are not on disk take the remote figure.
-func storeKnownSize(ctx context.Context, q Querier, id, url string, n int64, at time.Time) error {
+// storeKnownSize remembers a probed remote size on an existing source row
+// that is not on disk; a present source keeps its file size. A preview never
+// creates a row: the size of a source no area lists yet stays in the plan.
+func storeKnownSize(ctx context.Context, q Querier, id string, n int64, at time.Time) error {
 	if _, err := q.Exec(ctx, `
-		INSERT INTO geo_sources (id, pbf_url, state, size_bytes, size_checked_at, updated_at)
-		VALUES ($1, $2, 'known', $3, $4, now())
-		ON CONFLICT (id) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, size_checked_at = EXCLUDED.size_checked_at,
-		       updated_at = now()
-		 WHERE geo_sources.state <> 'present'`, id, url, n, at); err != nil {
+		UPDATE geo_sources SET size_bytes = $2, size_checked_at = $3, updated_at = now()
+		 WHERE id = $1 AND state <> 'present'`, id, n, at); err != nil {
 		return fmt.Errorf("plan: store size of %s: %w", id, err)
 	}
 	return nil
@@ -901,7 +901,8 @@ func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 // BuildPlan returns, for hypothetical changes, the steps per changed area
 // that the apply run would execute, with estimates, totals per file system,
 // the disk check result and warnings. Nothing is changed except remembered
-// remote source sizes (geo_sources rows in state known).
+// remote sizes on existing source rows that are not on disk (no row is
+// created).
 func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, error) {
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {

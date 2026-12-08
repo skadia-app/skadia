@@ -65,17 +65,27 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if seen.DatabasePersistent != 15*mb || len(seen.Volumes) == 0 {
 		t.Fatalf("checked need = %+v", seen)
 	}
+	// A preview of a hypothetical add writes nothing: no source row, no area.
+	if _, err := GetSource(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("plan created a source row: %v", err)
+	}
+	if _, err := GetArea(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("plan created the area: %v", err)
+	}
+	// An existing row that is not on disk remembers the probed size, which
+	// is then used for a week.
+	if err := EnsureSource(ctx, tx, "liechtenstein", url); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 2 {
+		t.Fatalf("plan with a row: %d calls, %v", sizes.calls, err)
+	}
 	s, err := GetSource(ctx, tx, "liechtenstein")
 	if err != nil || s.State != SourceKnown || s.SizeBytes == nil || *s.SizeBytes != 3*mb || s.SizeCheckedAt == nil {
 		t.Fatalf("stored size = %+v %v", s, err)
 	}
-	// The remembered size is used for a week.
-	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 1 {
-		t.Fatalf("second plan: %d calls, %v", sizes.calls, err)
-	}
-	// Nothing else was written: no area.
-	if _, err := GetArea(ctx, tx, "liechtenstein"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("plan created the area: %v", err)
+	if _, err := BuildPlan(ctx, env, changes); err != nil || sizes.calls != 2 {
+		t.Fatalf("remembered size: %d calls, %v", sizes.calls, err)
 	}
 }
 
