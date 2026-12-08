@@ -134,6 +134,15 @@ describe('getDisabledReason', () => {
     })
   })
 
+  it('has its own text for every code the server sends', () => {
+    // DisabledCode values of the task catalogue (tasks_wiring.go, geodata/definitions.go).
+    for (const code of ['osm_index_maintenance_off', 'job_retention_off', 'geodata_not_adopted']) {
+      expect(getDisabledReason({ disabled_reason_code: code }).text).not.toBe(
+        'Durch die Serverkonfiguration ausgeschaltet.',
+      )
+    }
+  })
+
   it('uses the generic text for server_config and unknown codes', () => {
     expect(getDisabledReason({ disabled_reason_code: 'server_config', disabled_reason: '' }).text).toBe(
       'Durch die Serverkonfiguration ausgeschaltet.',

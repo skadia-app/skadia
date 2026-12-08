@@ -10117,6 +10117,7 @@
     "disabledReasons": {
       "osm_index_maintenance_off": "Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).",
       "job_retention_off": "Durch die Serverkonfiguration ausgeschaltet (beide Aufbewahrungsfristen sind 0).",
+      "geodata_not_adopted": "Wartet, bis die vorhandenen Geodaten übernommen sind. Das geschieht beim Start eines Servers, der die Aufgaben ausführt und alle Geodaten-Verzeichnisse eingebunden hat.",
       "server_config": "Durch die Serverkonfiguration ausgeschaltet.",
       "unknown": "Durch die Serverkonfiguration ausgeschaltet."
     }
