@@ -641,6 +641,11 @@ type EnrichmentSettings struct {
 
 	// Summit detection snap radius in meters (10–150, default 80, Migration 000315).
 	SummitDetectionRadiusM float64 `json:"summit_detection_radius_m"`
+
+	// GeosearchOnlineEnabled lets the place search ask the instance's online
+	// search service when the local map data has no match (house numbers,
+	// postcodes, places outside the imported regions). Off by default.
+	GeosearchOnlineEnabled bool `json:"geosearch_online_enabled"`
 }
 
 // EnabledModules returns the list of enrichment module names that are currently
