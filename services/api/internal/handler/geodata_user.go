@@ -9,8 +9,10 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 )
 
-// AvailableGeodataArea is an area as every signed-in user sees it: no id, no
-// exact bounds, no sizes, paths or errors.
+// AvailableGeodataArea is an area as every signed-in user sees it: no exact
+// bounds, no sizes, paths or errors. The area id itself is not shown; a
+// catalogue area carries its catalogue region (region_id, which equals the
+// area id, and iso) for naming, a rectangle neither.
 type AvailableGeodataArea struct {
 	Label string `json:"label"`
 	Kind  string `json:"kind"`
