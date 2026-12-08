@@ -90,6 +90,13 @@ type ActivityValueMetric struct {
 	// Transition is the metric's pending or failed value transition (null
 	// without one).
 	Transition *ActivityValueTransition `json:"transition"`
+	// SplitPending (true on elevation only) marks the metric's
+	// state as the interim state of a split in one step that is pending or
+	// running (Transition.Split set, state pending): e.g. the dem_unavailable
+	// fallback between restoring the recorded altitude and applying the
+	// elevation model to part 1 again belongs to the split and resolves
+	// with it. Elevation requests are refused (split_in_progress) meanwhile.
+	SplitPending bool `json:"split_pending"`
 	// DEMAvailability (elevation only) says whether the elevation model can
 	// be selected; set by the API handler.
 	DEMAvailability *DEMAvailability `json:"dem_availability,omitempty"`
@@ -136,6 +143,7 @@ func (db *DB) GetActivityValueCheck(ctx context.Context, activityID string) (*Ac
 	}
 	for m, st := range transitions {
 		out.Metric(m).Transition = activityValueTransition(st)
+		out.Metric(m).SplitPending = st.Split != nil && st.State == ValueTransitionPending
 	}
 	if out.DEMFacts, err = GetDEMAvailabilityFacts(ctx, tx, activityID); err != nil {
 		return nil, err
@@ -263,7 +271,8 @@ func valueMetricState(st totalsState, m valuecheck.Metric, row valueRow, res *va
 // decision for one metric at once through ApplyActivityTotals, under the
 // stream lock, cancels the metric's pending or failed transition (the
 // synchronous decision is the user's latest request) and runs
-// AfterTotalsChange. It is the synchronous core: it neither rewrites nor
+// AfterTotalsChange (ErrValueSplitInProgress for elevation while a split in one
+// step is pending). It is the synchronous core: it neither rewrites nor
 // restores stored altitude, so a request that needs either goes through
 // RequestActivityValueDecision. Besides the errors of ApplyActivityTotals
 // (ErrInvalidValueDecision, ErrValueSourceUnavailable,
@@ -273,6 +282,9 @@ func (db *DB) SetActivityValueDecision(ctx context.Context, activityID string, u
 	var ch TotalsChange
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+			return err
+		}
+		if err := requireNoPendingSplitTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
 		if err := CancelValueTransitionTx(ctx, tx, activityID, ud.Metric); err != nil {
@@ -403,6 +415,17 @@ type ActivityValueTransition struct {
 	State       string    `json:"state"`
 	FailedCode  *string   `json:"failed_code"`
 	RequestedAt time.Time `json:"requested_at"`
+	// Split is set while the transition is a split of the activity in one
+	// step (restore the recorded altitude, split, apply the elevation model
+	// to the first part again).
+	Split *ActivityValueTransitionSplit `json:"split,omitempty"`
+}
+
+// ActivityValueTransitionSplit is the split point and the id the second
+// part gets (it exists once the split step ran).
+type ActivityValueTransitionSplit struct {
+	SplitAt       time.Time `json:"split_at"`
+	NewActivityID string    `json:"new_activity_id"`
 }
 
 func activityValueTransition(st ValueTransitionState) *ActivityValueTransition {
@@ -414,6 +437,9 @@ func activityValueTransition(st ValueTransitionState) *ActivityValueTransition {
 	if st.FailedCode != "" {
 		code := st.FailedCode
 		out.FailedCode = &code
+	}
+	if st.Split != nil {
+		out.Split = &ActivityValueTransitionSplit{SplitAt: st.Split.At, NewActivityID: st.Split.NewActivityID}
 	}
 	return out
 }
@@ -555,7 +581,9 @@ type RequestResult struct {
 //     AfterTotalsChange runs.
 //
 // Every branch that does not queue cancels the metric's pending or failed
-// transition: the request is the user's latest. ud.IfVersion is checked
+// transition: the request is the user's latest. An elevation request while
+// a split in one step of the activity is pending or running changes nothing
+// and returns ErrValueSplitInProgress (checked first). ud.IfVersion is checked
 // against the stored version first (ErrValueDecisionVersion), so a stale
 // request queues nothing. ErrValueCheckNotApplicable for a multisport
 // parent, ErrInvalidValueDecision for a source the metric does not take;
@@ -573,6 +601,11 @@ func (db *DB) RequestActivityValueDecision(ctx context.Context, activityID, user
 	err := db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		res = RequestResult{}
 		if err := requireValueCheckTargetTx(ctx, tx, activityID); err != nil {
+			return err
+		}
+		// Before the version check: a pending split is the reason the
+		// request cannot run, whatever the request's version.
+		if err := requireNoPendingSplitTx(ctx, tx, activityID, ud.Metric); err != nil {
 			return err
 		}
 		version, fileUnknown := 0, false

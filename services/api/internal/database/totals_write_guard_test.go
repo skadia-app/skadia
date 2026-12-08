@@ -55,7 +55,7 @@ var totalsWriterExceptions = []totalsWriterException{
 		"a multisport parent holds the sum of its children; the write path leaves parents unchanged (no check)"},
 	{"internal/handler/fusion_merge.go", "createMergedActivity",
 		"initial INSERT of a merged activity as a copy of its metadata source; the merge stores its totals through ApplyActivityTotalsTx in the same transaction"},
-	{"internal/handler/activity_edit_ops.go", "SplitActivity",
+	{"internal/handler/activity_edit_ops.go", "splitActivityTx",
 		"initial INSERT of the second part of a split; both parts get ApplyActivityTotals right after"},
 	{"internal/dataimport/value_decisions_dem.go", "markImportedDEMDecisionsFallbackTx",
 		"data import: turns imported dem decisions into the dem_unavailable fallback and sets the elevation columns to the file values of the same rows, in the transaction that inserts them (the imported streams carry recorded altitude)"},

@@ -33,7 +33,8 @@ import (
 // POST /api/v1/activities/{id}/reset-elevation
 //
 // Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
-// or 200 OK with the value check.
+// or 200 OK with the value check; 409 split_in_progress while a split in one
+// step of the activity is pending or running.
 func (h *Handler) ResetActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
@@ -407,7 +408,9 @@ func (h *Handler) runDEMImportJob(jobID, source string) {
 // with the activity's value_check when the stored altitude already is
 // elevation model altitude (a pending or failed elevation transition is
 // cancelled); 422 dem_unavailable with the reason of
-// value_check.elevation.dem_availability, or for a multisport parent.
+// value_check.elevation.dem_availability, or for a multisport parent; 409
+// split_in_progress while a split in one step of the activity is pending or
+// running.
 func (h *Handler) CorrectActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
