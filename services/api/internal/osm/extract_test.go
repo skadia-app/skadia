@@ -79,6 +79,46 @@ func TestBuildExtractCommandOrder(t *testing.T) {
 	}
 }
 
+// The parts are removed once merged and the merge once filtered: at most two
+// copies of the extract are on disk at any call.
+func TestBuildExtractRemovesIntermediates(t *testing.T) {
+	work, out := t.TempDir(), filepath.Join(t.TempDir(), "area-latest.osm.pbf.tmp")
+	old := runOsmium
+	t.Cleanup(func() { runOsmium = old })
+	var seen [][]string // files in work per call, before the call writes
+	runOsmium = func(_ context.Context, args ...string) error {
+		entries, err := os.ReadDir(work)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		seen = append(seen, names)
+		dst := args[slices.Index(args, "-o")+1]
+		return os.WriteFile(dst, []byte(args[0]), 0o644)
+	}
+	srcs := []ExtractSource{{Path: "/d/country.osm.pbf", CountryBoundaries: true}, {Path: "/d/sub.osm.pbf"}}
+	if err := BuildExtract(context.Background(), work, ExtractBBox{MaxLon: 1, MaxLat: 1}, srcs, out, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Before the merge: the three parts; before the time-filter: the merge
+	// alone.
+	if got := seen[3]; !slices.Equal(got, []string{"country-0.osm.pbf", "part-0.osm.pbf", "part-1.osm.pbf"}) {
+		t.Fatalf("before merge: %v", got)
+	}
+	if got := seen[4]; !slices.Equal(got, []string{"merged.osm.pbf"}) {
+		t.Fatalf("before time-filter: %v", got)
+	}
+	if entries, _ := os.ReadDir(work); len(entries) != 0 {
+		t.Fatalf("left in work dir: %v", entries)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("output: %v", err)
+	}
+}
+
 func TestBuildExtractStopsAtFirstFailure(t *testing.T) {
 	calls := recordOsmium(t, "tags-filter")
 	err := BuildExtract(context.Background(), "/w", ExtractBBox{MaxLon: 1, MaxLat: 1},

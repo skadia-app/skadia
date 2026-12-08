@@ -588,13 +588,16 @@ func TestExtractEstimate(t *testing.T) {
 		t.Fatal("austria not in the catalogue")
 	}
 	q := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: (at.MinLon + at.MaxLon) / 2, MaxLat: (at.MinLat + at.MaxLat) / 2}
-	sizes := map[string]planSize{"austria": {bytes: 800 * mb}}
-	if got := extractEstimate(q, []string{"austria"}, sizes); got < 200*mb-1024 || got > 200*mb {
+	// A country source adds the allowance for its country boundaries.
+	sizes := map[string]planSize{"austria": {bytes: 800 * mb}, "bayern": {bytes: 800 * mb}}
+	if got := extractEstimate(q, []string{"austria"}, sizes); got < 200*mb+startCountryBoundaryBytes-1024 ||
+		got > 200*mb+startCountryBoundaryBytes {
 		t.Fatalf("quarter = %d MB", got/mb)
 	}
-	// At least 10 MB.
-	small := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: at.MinLon + 0.05, MaxLat: at.MinLat + 0.05}
-	if got := extractEstimate(small, []string{"austria"}, sizes); got != minExtractBytes {
+	// At least 10 MB (a subdivision source has no boundary allowance).
+	by := RegionBBoxOf("bayern")
+	small := BBox{MinLon: by.MinLon, MinLat: by.MinLat, MaxLon: by.MinLon + 0.05, MaxLat: by.MinLat + 0.05}
+	if got := extractEstimate(small, []string{"bayern"}, sizes); got != minExtractBytes {
 		t.Fatalf("small = %d", got)
 	}
 	// A source the catalogue does not know counts whole.
@@ -603,8 +606,8 @@ func TestExtractEstimate(t *testing.T) {
 	}
 }
 
-// osm_extract books the rectangle's own file and, transient, the parts
-// before the merge; a file on disk is replaced.
+// osm_extract books the rectangle's own file and, transient, the second copy
+// osm.BuildExtract holds at its peak; a file on disk is replaced.
 func TestPlan_ExtractStep(t *testing.T) {
 	a := Area{ID: "area-0000abcd", Kind: AreaKindBBox, SourceIDs: []string{"austria", "nord-est"}}
 	in := areaInputs{sizes: map[string]planSize{"austria": {bytes: 700 * mb}, "nord-est": {bytes: 380 * mb}},
@@ -620,9 +623,18 @@ func TestPlan_ExtractStep(t *testing.T) {
 	b = &stepBuilder{}
 	b.extractStep(a, in)
 	st, _ = b.plan.Step(StepOSMExtract)
-	if st.Volumes[0].Persistent != 10*mb || st.Volumes[0].Transient != 120*mb || st.secondsMeasured {
+	if st.Volumes[0].Persistent != 10*mb || st.Volumes[0].Transient != 110*mb || st.secondsMeasured {
 		t.Fatalf("replaced extract = %+v", st)
 	}
+	// A larger old file: no negative growth, the whole peak is transient.
+	in.extract.present = 100 * mb
+	b = &stepBuilder{}
+	b.extractStep(a, in)
+	st, _ = b.plan.Step(StepOSMExtract)
+	if st.Volumes[0].Persistent != 0 || st.Volumes[0].Transient != 120*mb {
+		t.Fatalf("smaller new extract = %+v", st)
+	}
+	in.extract.present = 50 * mb
 	// The import of a rectangle reads its own file; a fresh filtered copy
 	// is reused only when nothing was extracted.
 	in.extract.filtered = filteredCopy{exists: true, fresh: true}
