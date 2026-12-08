@@ -662,6 +662,21 @@ func TestGeodataAPI_AvailableAreasForUsers(t *testing.T) {
 		t.Errorf("cells = %+v for bbox %v,%v,%v,%v", li.Cells, r.MinLon, r.MinLat, r.MaxLon, r.MaxLat)
 	}
 
+	// A reimport that is pending and failed keeps the data that is still
+	// served: slovenia stays listed with its map data.
+	e.exec(`UPDATE geo_areas SET desired_rev = desired_rev + 1, requested_ops = '{reimport}',
+		last_error = '{"code":"osm.import.failed","step":"osm_import"}' WHERE id = 'slovenia'`)
+	list = decodeAs[[]AvailableGeodataArea](t, e.do(http.MethodGet, "/api/v1/geodata/areas", ""))
+	if len(list) != 2 || list[1].Label != mustRegion(t, "slovenia").Label || !slices.Equal(list[1].Features, []string{"osm_data"}) {
+		t.Errorf("reimport pending: %+v", list)
+	}
+	// A pending removal of the map data takes it away.
+	e.exec(`UPDATE geo_areas SET requested_ops = '{remove_osm}', last_error = NULL WHERE id = 'slovenia'`)
+	list = decodeAs[[]AvailableGeodataArea](t, e.do(http.MethodGet, "/api/v1/geodata/areas", ""))
+	if len(list) != 1 || list[0].Label != "Liechtenstein" {
+		t.Errorf("removal pending: %+v", list)
+	}
+
 	// Without a user the route answers 401.
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/geodata/areas", nil))

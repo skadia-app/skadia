@@ -58,9 +58,6 @@ var featureSteps = map[geodata.Feature][]geodata.StepID{
 	geodata.FeatureRoutingBadRouter: {geodata.StepRoutingTiles},
 }
 
-// derivedFeatures are built from the map data (derived_generation).
-var derivedFeatures = []geodata.Feature{geodata.FeatureCoverage, geodata.FeatureRoutingBadRouter}
-
 // updateSteps are the steps whose duration is the duration of an update.
 var updateSteps = []geodata.StepID{geodata.StepSourceFetch, geodata.StepOSMImport, geodata.StepOSMEnrich}
 
@@ -145,7 +142,7 @@ func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContin
 	if ids != nil {
 		areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return !slices.Contains(ids, a.ID) })
 	}
-	in, err := g.loadViewInputs(ctx, areas)
+	in, err := g.loadViewInputs(ctx, areas, ids != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +157,10 @@ func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContin
 	return out, nil
 }
 
-func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Area) (areaViewInputs, error) {
+// loadViewInputs reads the shared facts of the views of areas. With subset
+// the cell rows are read for the cells of these areas only (one area after
+// an action), else every row of the kinds.
+func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Area, subset bool) (areaViewInputs, error) {
 	in := areaViewInputs{
 		now:       g.now(),
 		running:   map[string]bool{},
@@ -201,21 +201,54 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 			in.sources[s.ID] = s
 		}
 	}
+	var kindList []geodata.CellKind
 	for _, k := range geodata.AllCellKinds {
-		if !kinds[k] {
-			continue
+		if kinds[k] {
+			kindList = append(kindList, k)
 		}
-		rows, err := geodata.ListArtifacts(ctx, g.DB, k, nil)
-		if err != nil {
-			return in, err
-		}
-		in.artifacts[k] = rows
 	}
+	var forAreas []geodata.Area
+	if subset {
+		forAreas = areas
+	}
+	arts, err := loadAreaArtifacts(ctx, g.DB, kindList, forAreas)
+	if err != nil {
+		return in, err
+	}
+	in.artifacts = arts
 	if kinds[geodata.KindDEMCell] {
 		in.hires = hiresDEMCells(g.Volumes.Dirs)
 	}
 	in.period = g.refreshPeriod(ctx)
 	return in, nil
+}
+
+// loadAreaArtifacts reads the cell rows of kinds, by kind and cell: only
+// the cells of the bboxes of areas, or every row of the kinds for nil areas.
+func loadAreaArtifacts(ctx context.Context, q geodata.Querier, kinds []geodata.CellKind,
+	areas []geodata.Area) (map[geodata.CellKind]map[string]geodata.Artifact, error) {
+	out := make(map[geodata.CellKind]map[string]geodata.Artifact, len(kinds))
+	for _, k := range kinds {
+		var cells []string
+		if areas != nil {
+			cells = []string{}
+			seen := map[string]bool{}
+			for _, a := range areas {
+				for _, c := range geodata.CellIDsFor(k, a.BBox) {
+					if !seen[c] {
+						seen[c] = true
+						cells = append(cells, c)
+					}
+				}
+			}
+		}
+		rows, err := geodata.ListArtifacts(ctx, q, k, cells)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = rows
+	}
+	return out, nil
 }
 
 // runningAreaJobs returns which of the working jobs of areas are running,
@@ -316,12 +349,10 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		AutoUpdate:     a.AutoUpdate,
 		Sources:        []GeodataAreaSource{},
 		FeaturesStatus: map[string]GeodataFeatureStatus{},
-		featureStates:  map[geodata.Feature]GeodataFeatureStatus{},
 		RequestedOps:   []string{},
 		LastError:      a.LastError,
 		NextAttemptAt:  a.NextAttemptAt,
 		ManualRequest:  a.ManualRequestedAt != nil,
-		sourceStamp:    a.OSMSourceTimestamp,
 	}
 	if working {
 		id := *a.WorkingJobID
@@ -353,7 +384,6 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 			outdated = true
 		}
 		v.FeaturesStatus[string(f)] = st
-		v.featureStates[f] = st
 	}
 	if a.HasFeature(geodata.FeatureElevation) {
 		for _, c := range geodata.CellIDsFor(geodata.KindDEMCell, a.BBox) {
@@ -424,7 +454,7 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 		}
 		complete = st.CellsPresent+st.CellsEmpty == st.CellsTotal
 	}
-	derived := slices.Contains(derivedFeatures, f)
+	derived := f.IsDerived()
 	built := a.DerivedGeneration[f]
 	switch {
 	case f == geodata.FeatureOSMData:
