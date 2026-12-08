@@ -221,7 +221,7 @@ func TestBuilderJavaOptsExitOnOutOfMemory(t *testing.T) {
 		env  string
 		want []string
 	}{
-		{"", []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m", exitOnOOM}},
+		{"", []string{"-Xmx4096m", "-Xms512m", "-Xmn256m", exitOnOOM}},
 		{"-Xmx6g -Xms6g", []string{"-Xmx6g", "-Xms6g", exitOnOOM}},
 		{"-Xmx6g -XX:+ExitOnOutOfMemoryError", []string{"-Xmx6g", exitOnOOM}},
 		{"-XX:+ExitOnOutOfMemoryError -Xmx6g -XX:-ExitOnOutOfMemoryError",
