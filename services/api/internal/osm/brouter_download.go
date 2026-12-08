@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -64,14 +65,22 @@ const (
 	CellSkipped    CellOutcome = "skipped" // already present on disk
 	CellNoData     CellOutcome = "no_data" // the server has no file for the cell
 	CellFailed     CellOutcome = "failed"
+	// CellNotModified: a present file was checked with a conditional
+	// request and the server still has the same version.
+	CellNotModified CellOutcome = "not_modified"
 )
 
 // SegmentOutcome is the outcome of one segment cell.
 type SegmentOutcome struct {
 	Tile    string
 	Outcome CellOutcome
-	// Bytes is the size of the file written (downloaded) or found (skipped).
+	// Bytes is the size of the file written (downloaded) or found (skipped,
+	// not modified).
 	Bytes int64
+	// Validator is the server's validator of the file: of the response for
+	// CellDownloaded, the confirmed one for CellNotModified (zero when the
+	// server sent none).
+	Validator httpfetch.Validator
 	// Err is set for CellFailed.
 	Err error
 }
@@ -92,6 +101,16 @@ type SegmentDownloadOptions struct {
 	RetryDelay time.Duration
 	// Progress is called with (cells finished, total). May be nil.
 	Progress func(done, total int)
+	// Check names present tiles to ask the server about with a conditional
+	// request, each with the validator stored for it. A zero validator
+	// sends the file's modification time as If-Modified-Since. The server
+	// answers "not modified" (CellNotModified, the file stays) or sends the
+	// new file, which replaces the old one atomically. Tiles not named here
+	// are skipped when present.
+	Check map[string]httpfetch.Validator
+	// Replace downloads every tile again, also present ones, without a
+	// condition; the new file replaces the old one atomically.
+	Replace bool
 }
 
 // minSegmentBytesWithoutLength is the smallest file accepted when the server
@@ -101,8 +120,10 @@ const minSegmentBytesWithoutLength = 1024
 
 // DownloadSegments downloads the segment files of tiles into outputDir and
 // returns one outcome per tile, in the order of tiles. Present files are
-// skipped. A cell the server does not have (404/410) is CellNoData; every
-// other problem is CellFailed with the error, and the other cells continue.
+// skipped unless opts.Check or opts.Replace asks for them. A cell the server
+// does not have (404/410) is CellNoData (a present file is left in place);
+// every other problem is CellFailed with the error, and the other cells
+// continue. A present file is replaced only by a complete download.
 //
 // The returned error is set only when the run as a whole stopped: the output
 // directory cannot be created, or ctx ended. In the latter case the outcomes
@@ -153,21 +174,12 @@ func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opt
 	}
 	_ = g.Wait()
 
-	var counts [4]int
+	counts := map[CellOutcome]int{}
 	for _, o := range outcomes {
-		switch o.Outcome {
-		case CellDownloaded:
-			counts[0]++
-		case CellSkipped:
-			counts[1]++
-		case CellNoData:
-			counts[2]++
-		default:
-			counts[3]++
-		}
+		counts[o.Outcome]++
 	}
-	slog.Info("brouter download: complete", "downloaded", counts[0], "skipped", counts[1],
-		"no_data", counts[2], "failed", counts[3], "total", total)
+	slog.Info("brouter download: complete", "downloaded", counts[CellDownloaded], "skipped", counts[CellSkipped],
+		"not_modified", counts[CellNotModified], "no_data", counts[CellNoData], "failed", counts[CellFailed], "total", total)
 	if err := ctx.Err(); err != nil {
 		return outcomes, err
 	}
@@ -177,9 +189,18 @@ func DownloadSegments(ctx context.Context, tiles []string, outputDir string, opt
 func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileID, outputDir string) SegmentOutcome {
 	out := SegmentOutcome{Tile: tileID}
 	outPath := filepath.Join(outputDir, tileID+".rd5")
-	if info, err := os.Stat(outPath); err == nil && info.Size() > 0 {
-		out.Outcome, out.Bytes = CellSkipped, info.Size()
-		return out
+	var cond httpfetch.Validator
+	if info, err := os.Stat(outPath); err == nil && info.Size() > 0 && !opts.Replace {
+		v, check := opts.Check[tileID]
+		if !check {
+			out.Outcome, out.Bytes = CellSkipped, info.Size()
+			return out
+		}
+		if v.IsZero() {
+			v.LastModified = info.ModTime().UTC().Format(http.TimeFormat)
+		}
+		cond = v
+		out.Bytes = info.Size()
 	}
 	url := fmt.Sprintf("%s/%s.rd5", opts.BaseURL, tileID)
 	var lastErr error
@@ -194,13 +215,17 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileI
 			case <-t.C:
 			}
 		}
-		n, err := downloadSegmentFile(ctx, opts.Client, url, outPath)
+		n, v, notModified, err := downloadSegmentFile(ctx, opts.Client, url, outPath, cond)
 		if err == nil {
-			out.Outcome, out.Bytes = CellDownloaded, n
+			if notModified {
+				out.Outcome, out.Validator = CellNotModified, v
+				return out
+			}
+			out.Outcome, out.Bytes, out.Validator = CellDownloaded, n, v
 			return out
 		}
 		if httpfetch.IsNotFound(err) {
-			out.Outcome = CellNoData
+			out.Outcome, out.Bytes = CellNoData, 0
 			return out
 		}
 		lastErr = err
@@ -214,40 +239,48 @@ func downloadSegmentCell(ctx context.Context, opts SegmentDownloadOptions, tileI
 }
 
 // downloadSegmentFile writes url to outPath through a temp file and a rename.
-func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, outPath string) (int64, error) {
-	resp, err := client.Get(ctx, url)
+// With a non-zero cond the request is conditional; notModified reports that
+// the server confirmed cond (nothing is written). It returns the bytes
+// written and the validator of the response.
+func downloadSegmentFile(ctx context.Context, client *httpfetch.Client, url, outPath string,
+	cond httpfetch.Validator) (written int64, v httpfetch.Validator, notModified bool, err error) {
+	res, err := client.GetIfChanged(ctx, url, cond)
 	if err != nil {
-		return 0, err
+		return 0, v, false, err
 	}
+	if res.NotModified {
+		return 0, res.Validator, true, nil
+	}
+	resp := res.Response
 	defer resp.Body.Close()
 
 	tmpPath := outPath + ".tmp"
 	f, err := os.Create(tmpPath)
 	if err != nil {
-		return 0, err
+		return 0, v, false, err
 	}
-	written, err := io.Copy(f, resp.Body)
+	written, err = io.Copy(f, resp.Body)
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		os.Remove(tmpPath)
-		return 0, err
+		return 0, v, false, err
 	}
 	// Verify completeness: a partial download (proxy timeout, connection
 	// reset) would leave a truncated file the router cannot read.
 	if resp.ContentLength >= 0 && written != resp.ContentLength {
 		os.Remove(tmpPath)
-		return 0, fmt.Errorf("incomplete download: got %d bytes, expected %d: %s", written, resp.ContentLength, url)
+		return 0, v, false, fmt.Errorf("incomplete download: got %d bytes, expected %d: %s", written, resp.ContentLength, url)
 	}
 	if resp.ContentLength < 0 && written < minSegmentBytesWithoutLength {
 		os.Remove(tmpPath)
-		return 0, fmt.Errorf("download too small (%d bytes) and no length announced: %s", written, url)
+		return 0, v, false, fmt.Errorf("download too small (%d bytes) and no length announced: %s", written, url)
 	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		os.Remove(tmpPath)
-		return 0, err
+		return 0, v, false, err
 	}
-	return written, nil
+	return written, res.Validator, false, nil
 }
