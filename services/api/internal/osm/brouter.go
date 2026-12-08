@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -320,14 +321,24 @@ var osmiumOutput = func(ctx context.Context, args ...string) ([]byte, error) {
 // missing.
 const exitOnOOM = "-XX:+ExitOnOutOfMemoryError"
 
+// defaultBuilderJavaOpts are the JVM options of the builder when
+// BROUTER_JAVA_OPTS is unset. One 5° cell built from several sources needs
+// about 4 GiB of heap; 2 GiB ends in an out-of-memory error. The initial
+// heap stays small: the builder shares the memory limit of the API
+// process, and a JVM started with the maximum as its initial heap fills
+// all of it even for a cell that needs much less (the heap only grows on
+// demand and never shrinks below the initial size). The young generation
+// keeps its fixed size.
+var defaultBuilderJavaOpts = []string{"-Xmx4096m", "-Xms512m", "-Xmn256m"}
+
 // builderJavaOpts returns the JVM options of the builder: BROUTER_JAVA_OPTS
-// (or the default heap) followed by exitOnOOM unless they already turn it
-// on. The JVM takes the last setting of a flag, so an appended exitOnOOM
-// also overrides a "-XX:-ExitOnOutOfMemoryError" in the options.
+// (or defaultBuilderJavaOpts) followed by exitOnOOM unless they already
+// turn it on. The JVM takes the last setting of a flag, so an appended
+// exitOnOOM also overrides a "-XX:-ExitOnOutOfMemoryError" in the options.
 func builderJavaOpts() []string {
 	opts := strings.Fields(os.Getenv("BROUTER_JAVA_OPTS"))
 	if len(opts) == 0 {
-		opts = []string{"-Xmx2048m", "-Xms2048m", "-Xmn256m"}
+		opts = slices.Clone(defaultBuilderJavaOpts)
 	}
 	on := false
 	for _, o := range opts {
