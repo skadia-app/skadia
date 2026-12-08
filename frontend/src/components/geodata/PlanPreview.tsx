@@ -13,9 +13,13 @@ export interface PlanSummary {
   transientBytes: number
   databaseBytes: number
   freeBytes: number
+  /** Space that removal steps give back. */
+  freedBytes: number
   seconds: number | null
   /** At least one figure rests on start values instead of measured ones. */
   rough: boolean
+  /** At least one step runs only when the update brings new data. */
+  conditional: boolean
   stepCount: number
 }
 
@@ -23,11 +27,21 @@ export interface PlanSummary {
 export function summarizePlan(plan: GeoPlan): PlanSummary {
   let persistent = 0
   let transient = 0
+  let freed = 0
   let seconds = 0
   let hasSeconds = false
   let rough = false
+  let conditional = false
   let stepCount = 0
   for (const area of plan.areas) {
+    if (area.steps.length === 0) continue
+    // The area estimate is the figure the time limit and the long-run
+    // warning use; the step figures alone can be far lower.
+    if (Number.isFinite(area.seconds)) {
+      seconds += area.seconds
+      hasSeconds = true
+    }
+    if (area.basis !== 'measured') rough = true
     for (const step of area.steps) {
       stepCount++
       let stepTransient = 0
@@ -36,11 +50,8 @@ export function summarizePlan(plan: GeoPlan): PlanSummary {
         stepTransient += v.transient
       }
       transient = Math.max(transient, stepTransient)
-      if (step.seconds != null) {
-        seconds += step.seconds
-        hasSeconds = true
-      }
-      if (step.basis !== 'measured') rough = true
+      freed += step.freed_bytes ?? 0
+      if (step.conditional) conditional = true
     }
   }
   return {
@@ -49,8 +60,10 @@ export function summarizePlan(plan: GeoPlan): PlanSummary {
     transientBytes: transient,
     databaseBytes: plan.totals.database_bytes,
     freeBytes: plan.totals.filesystems.reduce((sum, fs) => sum + fs.free_bytes, 0),
+    freedBytes: freed,
     seconds: hasSeconds ? seconds : null,
     rough,
+    conditional,
     stepCount,
   }
 }
@@ -105,6 +118,7 @@ export default function PlanPreview({
     )
   }
   if (s.databaseBytes > 0) parts.push(t('geodata.plan.database', { size: formatBytes(s.databaseBytes) }))
+  if (s.freedBytes > 0) parts.push(t('geodata.plan.freed', { size: formatBytes(s.freedBytes) }))
   if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatBytes(s.freeBytes) }))
   if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
 
@@ -119,6 +133,7 @@ export default function PlanPreview({
           <p className="text-neutral-800 dark:text-neutral-200">{parts.join(' · ')}</p>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
             {s.rough ? t('geodata.plan.basisDefault') : t('geodata.plan.basisMeasured')}
+            {s.conditional && ` ${t('geodata.plan.conditionalNote')}`}
           </p>
           {plan.areas
             .filter(a => a.steps.length > 0)
@@ -132,6 +147,9 @@ export default function PlanPreview({
                     <li key={`${step.step}-${i}`}>
                       <span className="font-medium tabular-nums text-neutral-400 dark:text-neutral-500">{i + 1}</span>{' '}
                       {planStepLabel(step.step, step.cells)}
+                      {step.conditional && (
+                        <span className="text-neutral-400 dark:text-neutral-500"> {t('geodata.plan.conditional')}</span>
+                      )}
                     </li>
                   ))}
                 </ol>
@@ -147,12 +165,16 @@ export default function PlanPreview({
           className="flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400"
         >
           <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
-          {t('geodata.plan.notEnoughSpace', {
-            volumes: volumeList(fs.volumes),
-            missing: formatBytes(fs.need_bytes - fs.free_bytes),
-            need: formatBytes(fs.need_bytes),
-            free: formatBytes(fs.free_bytes),
-          })}
+          {(fs.missing_bytes ?? 0) > 0
+            ? t('geodata.plan.notEnoughSpace', {
+                volumes: volumeList(fs.volumes),
+                missing: formatBytes(fs.missing_bytes),
+                free: formatBytes(fs.free_bytes),
+              })
+            : t('geodata.plan.notEnoughSpaceNoAmount', {
+                volumes: volumeList(fs.volumes),
+                free: formatBytes(fs.free_bytes),
+              })}
         </p>
       ))}
 

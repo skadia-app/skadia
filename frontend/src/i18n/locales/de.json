@@ -10338,9 +10338,13 @@
       "duration": "ca. {{duration}}",
       "basisDefault": "Grobe Schätzung",
       "basisMeasured": "Schätzung aus bisherigen Läufen auf diesem Server",
-      "notEnoughSpace": "Nicht genug Platz auf dem Laufwerk für {{volumes}}: es fehlen {{missing}} (benötigt {{need}}, frei {{free}}).",
+      "notEnoughSpace": "Nicht genug Platz auf dem Laufwerk für {{volumes}}: es fehlen {{missing}} (frei {{free}}; gerechnet mit Sicherheitsreserve).",
       "ignoreDisk": "Trotzdem starten (Speicherprüfung überspringen)",
-      "ignoreDiskHint": "Gilt nur für diesen Versuch. Läuft das Laufwerk währenddessen voll, wird der Lauf gestoppt."
+      "ignoreDiskHint": "Gilt nur für diesen Versuch. Läuft das Laufwerk währenddessen voll, wird der Lauf gestoppt.",
+      "notEnoughSpaceNoAmount": "Nicht genug Platz auf dem Laufwerk für {{volumes}} (frei {{free}}; gerechnet mit Sicherheitsreserve).",
+      "freed": "gibt {{size}} frei",
+      "conditional": "(nur wenn neue Daten)",
+      "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung."
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",

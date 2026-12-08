@@ -10338,9 +10338,13 @@
       "duration": "approx. {{duration}}",
       "basisDefault": "Rough estimate",
       "basisMeasured": "Estimate from earlier runs on this server",
-      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (needed {{need}}, free {{free}}).",
+      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (free {{free}}; safety reserve included).",
       "ignoreDisk": "Start anyway (skip the disk space check)",
-      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped."
+      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped.",
+      "notEnoughSpaceNoAmount": "Not enough space on the drive for {{volumes}} (free {{free}}; safety reserve included).",
+      "freed": "frees {{size}}",
+      "conditional": "(only with new data)",
+      "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate."
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",

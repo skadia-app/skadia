@@ -10338,9 +10338,13 @@
       "duration": "circa {{duration}}",
       "basisDefault": "Stima approssimativa",
       "basisMeasured": "Stima basata sulle esecuzioni precedenti su questo server",
-      "notEnoughSpace": "Spazio insufficiente sul disco per {{volumes}}: mancano {{missing}} (necessari {{need}}, liberi {{free}}).",
+      "notEnoughSpace": "Spazio insufficiente sul disco per {{volumes}}: mancano {{missing}} (liberi {{free}}; riserva di sicurezza inclusa).",
       "ignoreDisk": "Avvia comunque (salta il controllo dello spazio su disco)",
-      "ignoreDiskHint": "Vale solo per questo tentativo. Se il disco si riempie nel frattempo, l'esecuzione viene interrotta."
+      "ignoreDiskHint": "Vale solo per questo tentativo. Se il disco si riempie nel frattempo, l'esecuzione viene interrotta.",
+      "notEnoughSpaceNoAmount": "Spazio insufficiente sul disco per {{volumes}} (liberi {{free}}; riserva di sicurezza inclusa).",
+      "freed": "libera {{size}}",
+      "conditional": "(solo con nuovi dati)",
+      "conditionalNote": "I passaggi «solo con nuovi dati» vengono eseguiti solo se l'aggiornamento porta nuovi dati cartografici; i valori sono una stima massima."
     },
     "planWarnings": {
       "long_run": "{{area}}: dura circa {{duration}}. Nel frattempo non viene eseguito nessun altro lavoro sui geodati; un riavvio del server durante l'importazione o l'arricchimento fa ricominciare quel passaggio.",

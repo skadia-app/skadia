@@ -10338,9 +10338,13 @@
       "duration": "env. {{duration}}",
       "basisDefault": "Estimation grossière",
       "basisMeasured": "Estimation tirée des exécutions précédentes sur ce serveur",
-      "notEnoughSpace": "Pas assez d'espace sur le disque pour {{volumes}} : il manque {{missing}} (nécessaire {{need}}, libre {{free}}).",
+      "notEnoughSpace": "Pas assez d'espace sur le disque pour {{volumes}} : il manque {{missing}} (libre {{free}} ; réserve de sécurité comprise).",
       "ignoreDisk": "Démarrer quand même (ignorer la vérification de l'espace disque)",
-      "ignoreDiskHint": "Vaut uniquement pour cette tentative. Si le disque se remplit entre-temps, l'exécution est arrêtée."
+      "ignoreDiskHint": "Vaut uniquement pour cette tentative. Si le disque se remplit entre-temps, l'exécution est arrêtée.",
+      "notEnoughSpaceNoAmount": "Pas assez d'espace sur le disque pour {{volumes}} (libre {{free}} ; réserve de sécurité comprise).",
+      "freed": "libère {{size}}",
+      "conditional": "(seulement si nouvelles données)",
+      "conditionalNote": "Les étapes « seulement si nouvelles données » ne s'exécutent que si la mise à jour apporte de nouvelles données cartographiques ; les chiffres sont une estimation haute."
     },
     "planWarnings": {
       "long_run": "{{area}} : dure environ {{duration}}. Aucun autre travail sur les géodonnées ne s'exécute pendant ce temps ; un redémarrage du serveur pendant l'import ou l'enrichissement fait recommencer cette étape.",

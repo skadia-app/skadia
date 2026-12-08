@@ -135,7 +135,7 @@ describe('AreaTable', () => {
         id: 'region-d',
         label: 'Region D',
         state: 'attention',
-        last_error: { code: 'timeout', params: { limit_hours: 38 } },
+        last_error: { code: 'timeout', params: { limit_seconds: 38 * 3600 } },
       }),
       makeArea({
         id: 'region-e',
