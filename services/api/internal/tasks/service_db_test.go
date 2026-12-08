@@ -324,3 +324,63 @@ func TestService_ContractFields(t *testing.T) {
 	}
 	_, _ = env.pool.Exec(ctx, `UPDATE background_jobs SET status = 'failed' WHERE id = $1::uuid`, runID)
 }
+
+// A retired built-in schedule whose task this server no longer registers
+// (a job type removed in a later version) stays listed and readable, is
+// never claimed, and every change or run request is refused as retired.
+func TestService_RetiredScheduleOfUnregisteredTask(t *testing.T) {
+	env := newEngineTestEnv(t)
+	env.register("kept", func(context.Context, RunContext) error { return nil })
+	gone := env.key("gone")
+	id := env.insertSchedule(gone, Timing{}, dueNow(), gone)
+	if _, err := env.pool.Exec(context.Background(), `UPDATE task_schedules SET retired = true WHERE id = $1::uuid`, id); err != nil {
+		t.Fatal(err)
+	}
+	a := env.engine("a")
+	ctx := context.Background()
+
+	a.claimPass(ctx)
+	if runs := env.runs(id); len(runs) != 0 {
+		t.Fatalf("retired schedule of an unregistered task was claimed: %+v", runs)
+	}
+
+	list, err := a.ListSchedules(ctx, ScopeSystem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed *Schedule
+	for i := range list {
+		if list[i].ID == id {
+			listed = &list[i]
+		}
+	}
+	if listed == nil || !listed.Retired || !listed.Builtin || listed.TimingLocked || listed.Required || listed.TaskKey != gone {
+		t.Fatalf("listed = %+v", listed)
+	}
+	if s, err := a.GetSchedule(ctx, id); err != nil || !s.Retired {
+		t.Fatalf("get = %+v %v", s, err)
+	}
+
+	code := func(err error) string {
+		if te, ok := AsError(err); ok {
+			return te.Code
+		}
+		return ""
+	}
+	f := false
+	if _, err := a.PatchSchedule(ctx, id, PatchScheduleInput{Enabled: &f}); code(err) != ErrCodeRetired {
+		t.Fatalf("patch = %v, want %s", err, ErrCodeRetired)
+	}
+	if _, err := a.AdminRunNow(ctx, id, ""); code(err) != ErrCodeRetired {
+		t.Fatalf("run now = %v, want %s", err, ErrCodeRetired)
+	}
+	if _, err := a.RequestRun(ctx, gone, Manual); code(err) != ErrCodeRetired {
+		t.Fatalf("manual request = %v, want %s", err, ErrCodeRetired)
+	}
+	if _, err := a.RequestRun(ctx, gone, Automatic); err != nil {
+		t.Fatalf("automatic request = %v, want ignored", err)
+	}
+	if s := env.schedule(id); s.RunningJobID != nil || s.RerunRequested {
+		t.Fatalf("schedule after requests = %+v", s)
+	}
+}
