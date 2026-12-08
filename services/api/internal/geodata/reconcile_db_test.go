@@ -625,7 +625,7 @@ type recPlanner map[string]int64
 
 func (p recPlanner) PlanArea(_ context.Context, a Area) (AreaPlan, error) {
 	return AreaPlan{ID: a.ID, Steps: []PlanStep{{
-		Step: string(StepOSMImport), Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Persistent: p[a.ID]}},
+		Step: StepOSMImport, Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Persistent: p[a.ID]}},
 	}}}, nil
 }
 
