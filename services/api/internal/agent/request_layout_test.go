@@ -172,7 +172,8 @@ func TestToolOrderIsStableWithinATurn(t *testing.T) {
 				PreviousTurn: []string{"gear_read_3", "activity_read_5", "activity_read_1"},
 				CoreFill:     []string{"gear_read_0"},
 			})
-			want := []string{MetaToolLoadTools, MetaToolAnswerWithoutTools, "resolve_entity", "gear_read_3", "activity_read_5", "activity_read_1", "gear_read_0"}
+			// update_gear_metadata is the follow-up write tool of the gear area.
+			want := []string{MetaToolLoadTools, MetaToolAnswerWithoutTools, "resolve_entity", "gear_read_3", "activity_read_5", "activity_read_1", "update_gear_metadata", "gear_read_0"}
 			if got := toolDefinitionNames(state.activeDefs()); !slices.Equal(got, want) {
 				t.Fatalf("order %v, want %v", got, want)
 			}
