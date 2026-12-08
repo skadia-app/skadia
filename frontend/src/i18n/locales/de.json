@@ -10336,12 +10336,12 @@
       "locked": "Eine andere Instanz führt diese Arbeit gerade aus.",
       "import_running": "Gerade läuft ein Import von Kartendaten.",
       "schema_outdated": "Die Kartendatenbank hat noch einen älteren Stand.",
-      "lock_busy": "Eine andere Instanz räumt gerade auf.",
-      "unknown": "Nichts zu tun."
+      "lock_busy": "Eine andere Instanz räumt gerade auf."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Durch die Serverkonfiguration ausgeschaltet (Pflege der Kartendaten-Indizes ist aus).",
       "job_retention_off": "Durch die Serverkonfiguration ausgeschaltet (beide Aufbewahrungsfristen sind 0).",
+      "server_config": "Durch die Serverkonfiguration ausgeschaltet.",
       "unknown": "Durch die Serverkonfiguration ausgeschaltet."
     }
   }
