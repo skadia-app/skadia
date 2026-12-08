@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -116,6 +117,56 @@ func CheckPolicyCombination(derivedRebuild, brouterMode string) error {
 	if settings.GeodataPolicyExcluded(derivedRebuild, brouterMode) {
 		return fmt.Errorf("%w: %s %q with %s %q", ErrCombinationNotOffered,
 			DerivedRebuildKey, derivedRebuild, BRouterModeKey, brouterMode)
+	}
+	return nil
+}
+
+// Codes of a refused write of the policy settings (PolicyError).
+const (
+	// CodeValueNotOffered: a value this server does not offer (params
+	// field, value).
+	CodeValueNotOffered = "value_not_offered"
+	// CodeCombinationNotOffered: two values offered on their own but not
+	// together (params derived_rebuild, brouter_mode).
+	CodeCombinationNotOffered = "value_combination_not_offered"
+)
+
+// PolicyError is a write of the policy settings the rules refuse, through
+// any route (settings.RegisterWriteCheck). It wraps settings.ErrValidation,
+// and ErrNotOffered or ErrCombinationNotOffered by its code.
+type PolicyError struct {
+	Code    string
+	Params  map[string]any
+	Message string
+}
+
+func (e *PolicyError) Error() string { return e.Message }
+
+func (e *PolicyError) Unwrap() []error {
+	errs := []error{settings.ErrValidation}
+	switch e.Code {
+	case CodeValueNotOffered:
+		errs = append(errs, ErrNotOffered)
+	case CodeCombinationNotOffered:
+		errs = append(errs, ErrCombinationNotOffered)
+	}
+	return errs
+}
+
+func init() { settings.RegisterWriteCheck(checkPolicyWrite) }
+
+// checkPolicyWrite is the settings write check of the policy: a write that
+// names geodata.derived_rebuild or geodata.brouter_mode must leave a
+// combination offered together (CheckPolicyCombination), judged on the
+// stored values plus the write.
+func checkPolicyWrite(_ context.Context, _ settings.Querier, w settings.Write) error {
+	if !w.Named(DerivedRebuildKey, BRouterModeKey) {
+		return nil
+	}
+	derived, mode := w.After[DerivedRebuildKey], w.After[BRouterModeKey]
+	if err := CheckPolicyCombination(derived, mode); err != nil {
+		return &PolicyError{Code: CodeCombinationNotOffered, Message: err.Error(),
+			Params: map[string]any{"derived_rebuild": derived, "brouter_mode": mode}}
 	}
 	return nil
 }

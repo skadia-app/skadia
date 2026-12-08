@@ -28,14 +28,47 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-// fakeGeodataSettings is an in-memory GeodataSettings.
-type fakeGeodataSettings struct{ values map[string]string }
+// fakeGeodataSettings is an in-memory GeodataSettings. Update applies the
+// registered settings write checks (settings.CheckWrite) in q, as the real
+// store does in its transaction.
+type fakeGeodataSettings struct {
+	values map[string]string
+	q      settings.Querier
+}
 
 func (f *fakeGeodataSettings) Get(key string) settings.CachedSetting {
 	return settings.CachedSetting{Value: f.values[key]}
 }
 
-func (f *fakeGeodataSettings) Put(_ context.Context, updates map[string]*string, _ string) (map[string]string, error) {
+// stored returns the value of key as the store resolves it: the stored
+// value, else the registered default.
+func (f *fakeGeodataSettings) stored(key string) string {
+	if v, ok := f.values[key]; ok {
+		return v
+	}
+	return settings.KeysByKey[key].Default
+}
+
+func (f *fakeGeodataSettings) Update(ctx context.Context, _ string,
+	fn func(cur settings.Current) (map[string]*string, error)) (map[string]string, error) {
+	updates, err := fn(f.stored)
+	if err != nil || len(updates) == 0 {
+		return nil, err
+	}
+	w := settings.Write{Before: map[string]string{}, After: map[string]string{}, Updated: map[string]bool{}}
+	for _, kd := range settings.AllKeys {
+		w.Before[kd.Key], w.After[kd.Key] = f.stored(kd.Key), f.stored(kd.Key)
+	}
+	for k, v := range updates {
+		w.Updated[k] = true
+		w.After[k] = settings.KeysByKey[k].Default
+		if v != nil {
+			w.After[k] = *v
+		}
+	}
+	if err := settings.CheckWrite(ctx, f.q, w); err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for k, v := range updates {
 		if v == nil {
@@ -81,7 +114,7 @@ func newGeoTestEnv(t *testing.T) *geoTestEnv {
 		Routing: filepath.Join(base, "tiles"), Coverage: filepath.Join(base, "coverage"),
 	}
 	e := &geoTestEnv{t: t, tx: tx, notOffered: map[string]bool{}, dirs: dirs,
-		settings: &fakeGeodataSettings{values: map[string]string{}}}
+		settings: &fakeGeodataSettings{values: map[string]string{}, q: tx}}
 	weekly := tasks.Timing{Kind: tasks.KindCalendar, Frequency: tasks.FreqWeekly, Weekday: 1, Time: "03:00"}
 	e.h = &GeodataHandler{
 		DB:         tx,
@@ -708,7 +741,7 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		t.Helper()
 		stored := maps.Clone(e.settings.values)
 		rr := put(body)
-		e.expect(rr, http.StatusUnprocessableEntity, geodataErrCombinationNotOffered)
+		e.expect(rr, http.StatusUnprocessableEntity, geodata.CodeCombinationNotOffered)
 		var me struct {
 			Details map[string]any `json:"details"`
 		}
@@ -734,9 +767,10 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		d.BRouterMode != settings.BRouterModeBuild {
 		t.Errorf("stored combination = %+v", d)
 	}
-	// Its segment mode alone may be sent again; the derived data policy is
-	// then chosen anew.
-	e.expect(put(`{"brouter_mode":"build"}`), http.StatusOK, "")
+	// The rule is judged on the stored values: sending its segment mode
+	// again keeps the stored combination and is refused; choosing the
+	// derived data policy anew is accepted.
+	combination(`{"brouter_mode":"build"}`)
 	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
 
 	// Values not offered: 422 value_not_offered naming the field; nothing
@@ -767,9 +801,9 @@ func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
 		d.BRouterMode != settings.BRouterModeDownload || d.Offered.Excluded == nil || len(d.Offered.Excluded) != 0 {
 		t.Errorf("without capability = %+v", d)
 	}
-	// The stored build reads as download, which with_updates may go with.
-	e.expect(put(`{"derived_rebuild":"with_updates"}`), http.StatusOK, "")
-	e.expect(put(`{"derived_rebuild":"monthly"}`), http.StatusOK, "")
+	// The combination rule is judged on the stored values: with build
+	// stored, with_updates is refused.
+	combination(`{"derived_rebuild":"with_updates"}`)
 	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
 	e.expect(put(`{"brouter_mode":"download"}`), http.StatusOK, "")
 }
