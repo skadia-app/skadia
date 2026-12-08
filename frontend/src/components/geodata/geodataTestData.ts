@@ -1,6 +1,14 @@
 // Synthetic areas and plans for the geodata component tests. The shapes
 // follow the JSON of the geodata handlers (field and param names included).
-import type { GeoArea, GeoCatalogEntry, GeoPlan, GeoPlanArea, GeoPlanFilesystem } from '@/api/geodata'
+import type {
+  GeoArea,
+  GeoCatalogEntry,
+  GeoDefaults,
+  GeoPlan,
+  GeoPlanArea,
+  GeoPlanFilesystem,
+  GeoStorage,
+} from '@/api/geodata'
 
 /**
  * Every plan warning code the backend emits (`geodata.Warn*`), with its params.
@@ -99,6 +107,9 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'no_source',
   'sources_invalid',
 ]
+
+/** Codes of `POST /admin/geodata/cleanup` that refuse a cell (`details.cell`). */
+export const BACKEND_CLEANUP_ERROR_CODES: readonly string[] = ['invalid_cell', 'wrong_kind', 'no_row', 'desired']
 
 export const ALL_CATEGORIES = [
   'summits',
@@ -285,5 +296,76 @@ export const CATALOG: GeoCatalogEntry[] = [
 export function capabilitiesWith(keys: string[]) {
   return {
     features: Object.fromEntries(keys.map(k => [k, { configured: true, available: true }])),
+  }
+}
+
+/**
+ * Body of `GET /admin/geodata/storage` with unassigned cells and intermediate
+ * files, field for field as the handler writes it.
+ */
+export function storageWithCleanup(overrides: Partial<GeoStorage> = {}): GeoStorage {
+  return {
+    filesystems: [
+      { volumes: ['osm', 'dem', 'routing', 'database'], free_bytes: 30 * 1024 ** 3, total_bytes: 500 * 1024 ** 3 },
+    ],
+    kinds: [
+      { kind: 'routing_tile', count: 40, bytes: 4 * 1024 ** 3 },
+      { kind: 'dem_cell', count: 36, bytes: 900 * 1024 ** 2 },
+    ],
+    sources: { count: 2, bytes: 1500 * 1024 ** 2 },
+    extracts: { count: 1, bytes: 80 * 1024 ** 2 },
+    database: { osm_bytes: 5 * 1024 ** 3 },
+    unassigned_osm_rows: 0,
+    adopted: true,
+    unassigned: [
+      {
+        kind: 'routing_tile',
+        groups: [
+          {
+            cells: ['46_10', '46_11', '47_10', '47_11'],
+            bytes: 400 * 1024 ** 2,
+            adopted: true,
+            bbox: { min_lon: 10, min_lat: 46, max_lon: 12, max_lat: 48 },
+          },
+          {
+            // 10 × 4 degrees: larger than a rectangle area may be (25 square degrees).
+            cells: ['50_0', '53_9'],
+            bytes: 2 * 1024 ** 3,
+            adopted: false,
+            bbox: { min_lon: 0, min_lat: 50, max_lon: 10, max_lat: 54 },
+          },
+        ],
+      },
+      {
+        kind: 'dem_cell',
+        groups: [
+          {
+            cells: ['N47E011'],
+            bytes: 25 * 1024 ** 2,
+            adopted: true,
+            bbox: { min_lon: 11, min_lat: 47, max_lon: 12, max_lat: 48 },
+          },
+        ],
+      },
+    ],
+    intermediate: [
+      { kind: 'source', count: 1, bytes: 700 * 1024 ** 2, deletable: true },
+      { kind: 'filtered', count: 0, bytes: 0, deletable: true },
+      { kind: 'part', count: 1, bytes: 10 * 1024 ** 2, deletable: false },
+      { kind: 'dem_source', count: 618, bytes: 20 * 1024 ** 3, deletable: true },
+    ],
+    ...overrides,
+  }
+}
+
+/** Body of `GET /admin/geodata/defaults` with both settings and their offered values. */
+export function defaultsWithPolicy(overrides: Partial<GeoDefaults> = {}): GeoDefaults {
+  return {
+    features: ['osm_data', 'elevation'],
+    auto_update: true,
+    derived_rebuild: 'manual',
+    brouter_mode: 'download',
+    offered: { derived_rebuild: ['manual', 'monthly'], brouter_mode: ['download'] },
+    ...overrides,
   }
 }

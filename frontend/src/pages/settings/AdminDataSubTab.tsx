@@ -1,7 +1,7 @@
 // Admin sub-tab "Daten": the geodata areas of this server with their
 // features and state, the row actions (each checked against its plan), the
 // next scheduled update, free space, and the collapsible sections
-// Statistik, Dienste, Server-Standard, Höhendaten-Details and
+// Statistik, Dienste, Server-Standard, Daten ohne Gebiet, Höhendaten-Details and
 // Experten-Aktionen.
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -15,6 +15,8 @@ import AreaDialog from '@/components/geodata/AreaDialog'
 import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
 import PlanPreview from '@/components/geodata/PlanPreview'
 import StorageSummary from '@/components/geodata/StorageSummary'
+import UnassignedDataPanel from '@/components/geodata/UnassignedDataPanel'
+import DerivedSettingsEditor from '@/components/geodata/DerivedSettingsEditor'
 import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
 import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
 import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
@@ -38,6 +40,7 @@ import {
   GEO_FEATURE_CAPABILITY,
   GEO_FEATURES,
   type GeoArea,
+  type GeoBBox,
   type GeoDefaults,
   type GeoFeature,
   type GeoPlan,
@@ -46,6 +49,7 @@ import {
   deleteGeoArea,
   dependentsOf,
   geodataApiErrorCode,
+  maxBBoxSqDegFrom,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
@@ -134,7 +138,9 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
   const toggle = (f: GeoFeature, checked: boolean) =>
     setDraft({
       ...value,
-      features: checked ? withRequirements([...value.features, f]) : value.features.filter(x => x !== f),
+      features: checked
+        ? withRequirements([...value.features, f], value.brouter_mode)
+        : value.features.filter(x => x !== f),
     })
 
   return (
@@ -142,7 +148,7 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.defaults.description')}</p>
       <ul className="space-y-1">
         {offered.map(f => {
-          const locked = value.features.includes(f) && dependentsOf(f, value.features).length > 0
+          const locked = value.features.includes(f) && dependentsOf(f, value.features, value.brouter_mode).length > 0
           return (
             <li key={f}>
               <label className="flex items-center gap-2 text-sm">
@@ -170,7 +176,8 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
         type="button"
         className={primaryButtonClass}
         disabled={draft === null || save.isPending || value.features.length === 0}
-        onClick={() => save.mutate(value)}
+        // Only this editor's fields: the derived-data settings save on their own.
+        onClick={() => save.mutate({ features: value.features, auto_update: value.auto_update })}
       >
         {t('common.save')}
       </button>
@@ -324,6 +331,12 @@ export default function AdminDataSubTab() {
     queryKey: GEODATA_DEFAULTS_KEY,
     queryFn: fetchGeodataDefaults,
   })
+  const { data: adminSettings } = useQuery({
+    queryKey: ['admin-settings'],
+    queryFn: getAdminSettings,
+    staleTime: 60_000,
+  })
+  const maxSqDeg = maxBBoxSqDegFrom(adminSettings)
   const { data: schedules } = useQuery({
     queryKey: ['admin-task-schedules'],
     queryFn: () => fetchTaskSchedules('system'),
@@ -342,7 +355,9 @@ export default function AdminDataSubTab() {
   const allCategories = areas.find(a => a.categories_all?.length > 0)?.categories_all ?? FALLBACK_CATEGORY_IDS
   const hasOsmData = areas.some(a => a.osm.has_data)
 
-  const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; area: GeoArea } | null>(null)
+  const [dialog, setDialog] = useState<
+    { mode: 'add'; bbox?: GeoBBox; clamped?: boolean } | { mode: 'edit'; area: GeoArea } | null
+  >(null)
   const [pending, setPending] = useState<PendingAction | null>(null)
   const [deleting, setDeleting] = useState<GeoArea | null>(null)
   const [cancelling, setCancelling] = useState<GeoArea | null>(null)
@@ -641,6 +656,18 @@ export default function AdminDataSubTab() {
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />
             <MaxBBoxEditor />
+            <DerivedSettingsEditor defaults={defaults} />
+          </Collapsible>
+        )}
+        {storage && (
+          <Collapsible title={t('geodata.sections.unassigned')}>
+            <UnassignedDataPanel
+              storage={storage}
+              maxSqDeg={maxSqDeg}
+              canCreateArea={canAdd && !defaultsPending && !adoptionPending}
+              actionsDisabled={adoptionPending}
+              onCreateArea={(bbox, clamped) => setDialog({ mode: 'add', bbox, clamped })}
+            />
           </Collapsible>
         )}
         {featureConfigured(caps, 'dem_correction') && (
@@ -649,7 +676,10 @@ export default function AdminDataSubTab() {
           </Collapsible>
         )}
         <Collapsible title={t('geodata.sections.expert')}>
-          <ExpertActionsPanel hasOsmData={hasOsmData} />
+          <ExpertActionsPanel
+            hasOsmData={hasOsmData}
+            segmentBuildModeOffered={defaults?.offered?.brouter_mode?.includes('build') ?? false}
+          />
         </Collapsible>
       </div>
 
@@ -661,6 +691,8 @@ export default function AdminDataSubTab() {
           offered={offered}
           defaults={defaults}
           allCategories={allCategories}
+          initialBBox={dialog.mode === 'add' ? dialog.bbox : undefined}
+          initialBBoxClamped={dialog.mode === 'add' ? dialog.clamped : undefined}
           onClose={() => setDialog(null)}
         />
       )}

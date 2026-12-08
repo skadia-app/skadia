@@ -10187,7 +10187,9 @@
       "empty_one": "({{count}} without data)",
       "empty_other": "({{count}} without data)",
       "failed_one": "({{count}} failed)",
-      "failed_other": "({{count}} failed)"
+      "failed_other": "({{count}} failed)",
+      "outdated_one": "({{count}} outdated)",
+      "outdated_other": "({{count}} outdated)"
     },
     "state": {
       "ok": "up to date",
@@ -10435,7 +10437,8 @@
       "searchResults": "Search results",
       "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
-      "createWarnings": "Notes on the new area"
+      "createWarnings": "Notes on the new area",
+      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed."
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -10621,14 +10624,16 @@
       "sources": "Map files",
       "database": "Map data in the database",
       "countSize_one": "{{count}} · {{size}}",
-      "countSize_other": "{{count}} · {{size}}"
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Rectangle area extracts"
     },
     "sections": {
       "statistics": "Statistics",
       "services": "Services",
       "defaults": "Server standard",
       "elevation": "Elevation details",
-      "expert": "Expert actions"
+      "expert": "Expert actions",
+      "unassigned": "Data without an area"
     },
     "defaults": {
       "description": "Preselection for new areas (\"Everything (server standard)\" in the dialog).",
@@ -10651,12 +10656,6 @@
         "description": "Builds the routing segments from the map files on this server instead of downloading them.",
         "button": "Build",
         "started": "Building the BRouter segments started"
-      },
-      "landmarks": {
-        "title": "Recalculate landmarks",
-        "description": "Recalculates the landmarks of all routing tiles.",
-        "button": "Recalculate",
-        "started": "Landmark calculation started"
       },
       "enrichment": {
         "title": "Repeat the enrichment",
@@ -10707,6 +10706,101 @@
       "title": "Existing geodata is being taken over",
       "message": "Until the existing geodata has been taken over into areas, areas cannot be added or changed. The takeover is started by an instance that runs tasks and has every geodata volume mounted (osm, dem, routing, coverage, brouter). If it takes long, check that such an instance is running."
     },
-    "someFeaturesNotOffered": "Not offered on this server: {{features}}. The server function they need is not set up."
+    "someFeaturesNotOffered": "Not offered on this server: {{features}}. The server function they need is not set up.",
+    "cleanup": {
+      "cellsHeading": "Cells without an area",
+      "cellsIntro": "No area needs this data. You can create an area over it or delete it.",
+      "noCells": "Every cell belongs to an area.",
+      "bbox": "longitude {{w}}° to {{e}}°, latitude {{s}}° to {{n}}°",
+      "cellsMore_one": "{{cells}} and {{count}} more",
+      "cellsMore_other": "{{cells}} and {{count}} more",
+      "groupSummary_one": "{{count}} cell · {{size}}",
+      "groupSummary_other": "{{count}} cells · {{size}}",
+      "adopted": "present before areas were introduced",
+      "tooLarge": "Too large for one area: the dialog opens a reduced section.",
+      "createArea": "Create area here …",
+      "delete": "Delete …",
+      "deleteGroupLabel_one": "Delete {{kind}}: {{count}} cell",
+      "deleteGroupLabel_other": "Delete {{kind}}: {{count}} cells",
+      "intermediateHeading": "Intermediate files",
+      "noIntermediate": "No intermediate files.",
+      "filesSummary_one": "{{count}} file · {{size}}",
+      "filesSummary_other": "{{count}} files · {{size}}",
+      "deleteIntermediateLabel": "Delete {{label}}",
+      "intermediate": {
+        "source": {
+          "label": "Map files without an area",
+          "purpose": "Downloaded map files that no area uses any more. A new area of the same region would use them again."
+        },
+        "filtered": {
+          "label": "Filtered map files",
+          "purpose": "Copies of the map files prepared for the import. A later import recreates them when needed."
+        },
+        "extract": {
+          "label": "Rectangle area extracts",
+          "purpose": "Data of the rectangle areas cut from the map files. They are deleted with their area."
+        },
+        "part": {
+          "label": "Incomplete downloads",
+          "purpose": "Downloads that are running or were aborted. The next run cleans up aborted ones."
+        },
+        "patched": {
+          "label": "Update intermediate states",
+          "purpose": "Created while a map file is updated. The next run cleans up leftovers."
+        },
+        "segment_build": {
+          "label": "Segment build files",
+          "purpose": "Created when this server builds routing segments itself. The next run cleans up leftovers."
+        },
+        "landmark_checkpoint": {
+          "label": "Landmark checkpoints",
+          "purpose": "Let an interrupted landmark calculation continue. The next run cleans up leftovers."
+        },
+        "tile_temp": {
+          "label": "Unfinished routing tiles",
+          "purpose": "Routing tiles whose build was interrupted. The next run cleans them up."
+        },
+        "dem_source": {
+          "label": "Elevation source files",
+          "purpose": "The elevation data was imported into the database from these files. Without them the elevation data cannot be imported into the database again later."
+        }
+      },
+      "cellsTitle": "Delete {{kind}}?",
+      "cellsMessage_one": "{{count}} cell ({{size}}) is deleted in the next run. No area needs it; an area that needs it later downloads or builds it again.",
+      "cellsMessage_other": "{{count}} cells ({{size}}) are deleted in the next run. No area needs them; an area that needs them later downloads or builds them again.",
+      "cellList": "Cells",
+      "elevationWarning": "Elevation correction uses elevation data everywhere, not only in areas. Activities in this section can no longer be corrected with this data afterwards.",
+      "intermediateTitle": "Delete {{label}}?",
+      "intermediateMessage_one": "{{count}} file ({{size}}) is deleted in the next run.",
+      "intermediateMessage_other": "{{count}} files ({{size}}) are deleted in the next run.",
+      "demSourceWarning": "Afterwards the elevation data cannot be imported into the database again without downloading the source files again.",
+      "confirm": "Delete",
+      "requested": "Deletion requested. It happens in the next run.",
+      "errors": {
+        "invalid_cell": "The cell {{cell}} is invalid.",
+        "wrong_kind": "The cell {{cell}} belongs to a different kind of data.",
+        "no_row": "The cell {{cell}} no longer exists. The list is reloaded.",
+        "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
+        "confirm_required": "Deleting must be confirmed."
+      }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Rebuild derived data",
+      "rebuildHint": "When outdated routing and surroundings data is rebuilt. Change the time of the monthly run under Tasks.",
+      "rebuild": {
+        "manual": "Manually only",
+        "monthly": "Monthly",
+        "with_updates": "With every map data update"
+      },
+      "modeLabel": "Routing segments",
+      "mode": {
+        "download": "Download",
+        "build": "Build on this server"
+      },
+      "notOffered": "{{label}} (no longer offered)",
+      "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "saved": "Settings for derived data saved",
+      "saveFailed": "Settings for derived data could not be saved"
+    }
   }
 }

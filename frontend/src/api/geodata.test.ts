@@ -8,12 +8,19 @@ vi.mock('./client', async importOriginal => ({
 }))
 
 import { ApiError } from './client'
+import { defaultsWithPolicy, storageWithCleanup } from '@/components/geodata/geodataTestData'
 import {
   deleteGeoArea,
   dependentsOf,
   fetchGeoAreas,
+  fetchGeodataDefaults,
+  fetchGeodataStorage,
   geodataApiErrorCode,
+  geodataApiErrorDetails,
   planGeodataChanges,
+  putGeodataDefaults,
+  requestGeodataCleanup,
+  requestGeodataIntermediateCleanup,
   requestGeoAreaAction,
   updateGeoArea,
   withRequirements,
@@ -24,6 +31,13 @@ describe('geodata feature rules', () => {
     expect(withRequirements(['routing_badrouter'])).toEqual(['osm_data', 'elevation', 'routing_badrouter', 'coverage'])
     expect(withRequirements(['coverage'])).toEqual(['osm_data', 'coverage'])
     expect(withRequirements(['routing_brouter'])).toEqual(['routing_brouter'])
+  })
+
+  it('makes BRouter routing need map data while segments are built on the server', () => {
+    expect(withRequirements(['routing_brouter'], 'download')).toEqual(['routing_brouter'])
+    expect(withRequirements(['routing_brouter'], 'build')).toEqual(['osm_data', 'routing_brouter'])
+    expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'build')).toEqual(['routing_brouter'])
+    expect(dependentsOf('osm_data', ['osm_data', 'routing_brouter'], 'download')).toEqual([])
   })
 
   it('names the selected features that require one', () => {
@@ -68,5 +82,87 @@ describe('geodata requests', () => {
   it('reads the error code of a rejected call', () => {
     expect(geodataApiErrorCode(new ApiError(422, '{}', { error: 'requirement_missing' }))).toBe('requirement_missing')
     expect(geodataApiErrorCode(new Error('x'))).toBeNull()
+  })
+
+  it('reads the parameters of a refused call from details, else params', () => {
+    const fromDetails = new ApiError(422, '{}', { error: 'desired', details: { cell: '47_11' } })
+    expect(geodataApiErrorCode(fromDetails)).toBe('desired')
+    expect(geodataApiErrorDetails(fromDetails)).toEqual({ cell: '47_11' })
+    const fromParams = new ApiError(422, '{}', { code: 'invalid_cell', params: { cell: '../x' } })
+    expect(geodataApiErrorCode(fromParams)).toBe('invalid_cell')
+    expect(geodataApiErrorDetails(fromParams)).toEqual({ cell: '../x' })
+    expect(geodataApiErrorDetails(new ApiError(422, '{}', { error: 'x' }))).toBeNull()
+  })
+})
+
+describe('geodata storage, cleanup and defaults', () => {
+  beforeEach(() => {
+    apiClient.mockReset()
+  })
+
+  it('reads unassigned groups, intermediate files and extracts of the storage body', async () => {
+    apiClient.mockResolvedValue(storageWithCleanup())
+    const storage = await fetchGeodataStorage()
+    expect(apiClient).toHaveBeenCalledWith('/admin/geodata/storage')
+    expect(storage.extracts).toEqual({ count: 1, bytes: 80 * 1024 ** 2 })
+    expect(storage.unassigned?.[0]).toEqual({
+      kind: 'routing_tile',
+      groups: [
+        expect.objectContaining({
+          cells: ['46_10', '46_11', '47_10', '47_11'],
+          adopted: true,
+          bbox: { min_lon: 10, min_lat: 46, max_lon: 12, max_lat: 48 },
+        }),
+        expect.objectContaining({ adopted: false }),
+      ],
+    })
+    expect(storage.intermediate?.map(i => [i.kind, i.deletable])).toEqual([
+      ['source', true],
+      ['filtered', true],
+      ['part', false],
+      ['dem_source', true],
+    ])
+  })
+
+  it('requests a cleanup of cells with confirmation and returns the requested count', async () => {
+    apiClient.mockResolvedValue({ requested: 4 })
+    expect(await requestGeodataCleanup('routing_tile', ['47_10', '47_11'])).toEqual({ requested: 4 })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/cleanup', {
+      method: 'POST',
+      body: { kind: 'routing_tile', cells: ['47_10', '47_11'], confirm: true },
+    })
+  })
+
+  it('requests the cleanup of one intermediate kind with confirmation', async () => {
+    apiClient.mockResolvedValue(null)
+    await requestGeodataIntermediateCleanup('dem_source')
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/cleanup-intermediate', {
+      method: 'POST',
+      body: { kind: 'dem_source', confirm: true },
+    })
+  })
+
+  it('reads the defaults with both settings and their offered values', async () => {
+    apiClient.mockResolvedValue(defaultsWithPolicy())
+    const d = await fetchGeodataDefaults()
+    expect(apiClient).toHaveBeenCalledWith('/admin/geodata/defaults')
+    expect(d.derived_rebuild).toBe('manual')
+    expect(d.offered).toEqual({ derived_rebuild: ['manual', 'monthly'], brouter_mode: ['download'] })
+  })
+
+  it('saves only the given defaults fields and never sends offered', async () => {
+    apiClient.mockResolvedValue(defaultsWithPolicy({ derived_rebuild: 'monthly' }))
+    await putGeodataDefaults({ derived_rebuild: 'monthly' })
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/defaults', {
+      method: 'PUT',
+      body: { derived_rebuild: 'monthly' },
+    })
+    // A full GET body passed back: `offered` is dropped.
+    const full = { ...defaultsWithPolicy(), features: ['elevation' as const] }
+    await putGeodataDefaults(full)
+    expect(apiClient).toHaveBeenLastCalledWith('/admin/geodata/defaults', {
+      method: 'PUT',
+      body: { features: ['elevation'], auto_update: true, derived_rebuild: 'manual', brouter_mode: 'download' },
+    })
   })
 })

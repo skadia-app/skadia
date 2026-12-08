@@ -10187,7 +10187,9 @@
       "empty_one": "({{count}} ohne Daten)",
       "empty_other": "({{count}} ohne Daten)",
       "failed_one": "({{count}} fehlgeschlagen)",
-      "failed_other": "({{count}} fehlgeschlagen)"
+      "failed_other": "({{count}} fehlgeschlagen)",
+      "outdated_one": "({{count}} veraltet)",
+      "outdated_other": "({{count}} veraltet)"
     },
     "state": {
       "ok": "aktuell",
@@ -10435,7 +10437,8 @@
       "searchResults": "Suchergebnisse",
       "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten.",
-      "createWarnings": "Hinweise zum neuen Gebiet"
+      "createWarnings": "Hinweise zum neuen Gebiet",
+      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",
@@ -10621,14 +10624,16 @@
       "sources": "Kartendateien",
       "database": "Kartendaten in der Datenbank",
       "countSize_one": "{{count}} · {{size}}",
-      "countSize_other": "{{count}} · {{size}}"
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Ausschnitte der Rechteck-Gebiete"
     },
     "sections": {
       "statistics": "Statistik",
       "services": "Dienste",
       "defaults": "Server-Standard",
       "elevation": "Höhendaten-Details",
-      "expert": "Experten-Aktionen"
+      "expert": "Experten-Aktionen",
+      "unassigned": "Daten ohne Gebiet"
     },
     "defaults": {
       "description": "Vorauswahl für neue Gebiete („Alles (Server-Standard)“ im Dialog).",
@@ -10651,12 +10656,6 @@
         "description": "Baut die Routing-Segmente aus den Kartendateien auf diesem Server statt sie herunterzuladen.",
         "button": "Bauen",
         "started": "Bau der BRouter-Segmente gestartet"
-      },
-      "landmarks": {
-        "title": "Landmarken neu berechnen",
-        "description": "Berechnet die Landmarken aller Routing-Kacheln neu.",
-        "button": "Neu berechnen",
-        "started": "Berechnung der Landmarken gestartet"
       },
       "enrichment": {
         "title": "Anreichern wiederholen",
@@ -10707,6 +10706,101 @@
       "title": "Vorhandene Geodaten werden übernommen",
       "message": "Bis die vorhandenen Geodaten in Gebiete übernommen sind, lassen sich Gebiete nicht hinzufügen oder ändern. Die Übernahme startet eine Instanz, die Aufgaben ausführt und alle Geodaten-Laufwerke eingebunden hat (osm, dem, routing, coverage, brouter). Dauert sie an, prüfe, ob eine solche Instanz läuft."
     },
-    "someFeaturesNotOffered": "Nicht angeboten auf diesem Server: {{features}}. Die dafür nötige Server-Funktion ist nicht eingerichtet."
+    "someFeaturesNotOffered": "Nicht angeboten auf diesem Server: {{features}}. Die dafür nötige Server-Funktion ist nicht eingerichtet.",
+    "cleanup": {
+      "cellsHeading": "Zellen ohne Gebiet",
+      "cellsIntro": "Diese Daten braucht kein Gebiet. Du kannst darüber ein Gebiet anlegen oder sie löschen.",
+      "noCells": "Alle Zellen gehören zu einem Gebiet.",
+      "bbox": "{{w}}° bis {{e}}° Länge, {{s}}° bis {{n}}° Breite",
+      "cellsMore_one": "{{cells}} und {{count}} weitere",
+      "cellsMore_other": "{{cells}} und {{count}} weitere",
+      "groupSummary_one": "{{count}} Zelle · {{size}}",
+      "groupSummary_other": "{{count}} Zellen · {{size}}",
+      "adopted": "vor Einführung der Gebiete vorhanden",
+      "tooLarge": "Zu groß für ein Gebiet: Der Dialog öffnet einen verkleinerten Ausschnitt.",
+      "createArea": "Gebiet hier anlegen …",
+      "delete": "Löschen …",
+      "deleteGroupLabel_one": "{{kind}} löschen: {{count}} Zelle",
+      "deleteGroupLabel_other": "{{kind}} löschen: {{count}} Zellen",
+      "intermediateHeading": "Zwischendateien",
+      "noIntermediate": "Keine Zwischendateien vorhanden.",
+      "filesSummary_one": "{{count}} Datei · {{size}}",
+      "filesSummary_other": "{{count}} Dateien · {{size}}",
+      "deleteIntermediateLabel": "{{label}} löschen",
+      "intermediate": {
+        "source": {
+          "label": "Kartendateien ohne Gebiet",
+          "purpose": "Heruntergeladene Kartendateien, die kein Gebiet mehr verwendet. Ein neues Gebiet derselben Region würde sie wieder verwenden."
+        },
+        "filtered": {
+          "label": "Gefilterte Kartendateien",
+          "purpose": "Für den Import vorbereitete Kopien der Kartendateien. Ein späterer Import erzeugt sie bei Bedarf neu."
+        },
+        "extract": {
+          "label": "Ausschnitte der Rechteck-Gebiete",
+          "purpose": "Aus den Kartendateien geschnittene Daten der Rechteck-Gebiete. Sie werden mit ihrem Gebiet gelöscht."
+        },
+        "part": {
+          "label": "Unvollständige Downloads",
+          "purpose": "Downloads, die gerade laufen oder abgebrochen wurden. Der nächste Lauf räumt abgebrochene auf."
+        },
+        "patched": {
+          "label": "Zwischenstände von Updates",
+          "purpose": "Entstehen beim Aktualisieren einer Kartendatei. Der nächste Lauf räumt übrig gebliebene auf."
+        },
+        "segment_build": {
+          "label": "Zwischendateien des Segment-Baus",
+          "purpose": "Entstehen, wenn dieser Server Routing-Segmente selbst baut. Der nächste Lauf räumt übrig gebliebene auf."
+        },
+        "landmark_checkpoint": {
+          "label": "Zwischenstände der Landmarken",
+          "purpose": "Damit eine unterbrochene Berechnung der Landmarken weiterlaufen kann. Der nächste Lauf räumt übrig gebliebene auf."
+        },
+        "tile_temp": {
+          "label": "Unfertige Routing-Kacheln",
+          "purpose": "Routing-Kacheln, deren Bau unterbrochen wurde. Der nächste Lauf räumt sie auf."
+        },
+        "dem_source": {
+          "label": "Quelldateien der Höhendaten",
+          "purpose": "Aus ihnen wurden die Höhendaten in die Datenbank importiert. Ohne sie lassen sich die Höhendaten später nicht erneut in die Datenbank importieren."
+        }
+      },
+      "cellsTitle": "{{kind}} löschen?",
+      "cellsMessage_one": "{{count}} Zelle ({{size}}) wird im nächsten Lauf gelöscht. Kein Gebiet braucht sie; ein Gebiet, das sie später braucht, lädt oder baut sie neu.",
+      "cellsMessage_other": "{{count}} Zellen ({{size}}) werden im nächsten Lauf gelöscht. Kein Gebiet braucht sie; ein Gebiet, das sie später braucht, lädt oder baut sie neu.",
+      "cellList": "Zellen",
+      "elevationWarning": "Die Höhenkorrektur nutzt Höhendaten überall, nicht nur in Gebieten. Aktivitäten in diesem Ausschnitt lassen sich danach nicht mehr mit diesen Daten korrigieren.",
+      "intermediateTitle": "{{label}} löschen?",
+      "intermediateMessage_one": "{{count}} Datei ({{size}}) wird im nächsten Lauf gelöscht.",
+      "intermediateMessage_other": "{{count}} Dateien ({{size}}) werden im nächsten Lauf gelöscht.",
+      "demSourceWarning": "Danach lassen sich die Höhendaten nicht erneut in die Datenbank importieren, ohne die Quelldateien neu herunterzuladen.",
+      "confirm": "Löschen",
+      "requested": "Löschen angefordert. Es geschieht im nächsten Lauf.",
+      "errors": {
+        "invalid_cell": "Die Zelle {{cell}} ist ungültig.",
+        "wrong_kind": "Die Zelle {{cell}} gehört zu einer anderen Art von Daten.",
+        "no_row": "Die Zelle {{cell}} ist nicht mehr vorhanden. Die Liste wird neu geladen.",
+        "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
+        "confirm_required": "Das Löschen muss bestätigt werden."
+      }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Abgeleitete Daten neu bauen",
+      "rebuildHint": "Wann veraltete Routing- und Umgebungsdaten neu gebaut werden. Den Zeitpunkt des monatlichen Laufs änderst du unter Aufgaben.",
+      "rebuild": {
+        "manual": "Nur von Hand",
+        "monthly": "Monatlich",
+        "with_updates": "Mit jedem Update der Kartendaten"
+      },
+      "modeLabel": "Routing-Segmente",
+      "mode": {
+        "download": "Herunterladen",
+        "build": "Auf diesem Server bauen"
+      },
+      "notOffered": "{{label}} (wird nicht mehr angeboten)",
+      "buildWarning": "Heruntergeladene Segmente werden durch hier gebaute ersetzt. Diese enthalten nur die Kartendaten der Gebiete dieses Servers; Routen über deren Grenzen hinaus können fehlen.",
+      "saved": "Einstellungen für abgeleitete Daten gespeichert",
+      "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"
+    }
   }
 }

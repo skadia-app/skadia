@@ -41,6 +41,7 @@ vi.mock('./BBoxPicker', async importOriginal => ({
     <div
       data-testid="bbox-picker"
       data-max={props.maxSqDeg}
+      data-value={JSON.stringify(props.value)}
       data-areas={(props.areas ?? []).map(a => a.label).join('|')}
     >
       <button type="button" onClick={() => props.onChange(SMALL_RECT)}>
@@ -68,7 +69,16 @@ function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>
 }
 
-function renderDialog(props: { mode?: 'add' | 'edit'; area?: GeoArea; offered?: GeoFeature[] } = {}) {
+function renderDialog(
+  props: {
+    mode?: 'add' | 'edit'
+    area?: GeoArea
+    offered?: GeoFeature[]
+    initialBBox?: typeof SMALL_RECT
+    initialBBoxClamped?: boolean
+    brouterMode?: 'download' | 'build'
+  } = {},
+) {
   const onClose = vi.fn()
   render(
     <AreaDialog
@@ -76,8 +86,14 @@ function renderDialog(props: { mode?: 'add' | 'edit'; area?: GeoArea; offered?: 
       area={props.area}
       areas={props.area ? [props.area] : []}
       offered={props.offered ?? ALL}
-      defaults={{ features: ['osm_data', 'elevation', 'routing_brouter', 'coverage'], auto_update: true }}
+      defaults={{
+        features: ['osm_data', 'elevation', 'routing_brouter', 'coverage'],
+        auto_update: true,
+        brouter_mode: props.brouterMode,
+      }}
       allCategories={ALL_CATEGORIES}
+      initialBBox={props.initialBBox}
+      initialBBoxClamped={props.initialBBoxClamped}
       onClose={onClose}
     />,
     { wrapper },
@@ -100,6 +116,22 @@ describe('AreaDialog', () => {
     mocks.update.mockReset()
     mocks.update.mockImplementation(async () => makeArea())
     mocks.addToast.mockReset()
+  })
+
+  it('adds map data to BRouter routing while segments are built on the server', async () => {
+    renderDialog({ brouterMode: 'build' })
+    await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).toBeDisabled()
+    expect(screen.getAllByText(/Wird gebraucht von: .*Routenplanung \(BRouter\)/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps BRouter routing on its own while segments are downloaded', async () => {
+    renderDialog({ brouterMode: 'download' })
+    await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
+    expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
+    expect(checkbox(/^Kartendaten/)).not.toBeChecked()
   })
 
   it('groups countries by continent with collections apart and without entries no longer available', async () => {
@@ -532,6 +564,30 @@ describe('AreaDialog', () => {
         features: ['osm_data', 'elevation'],
         auto_update: true,
       })
+    })
+
+    it('opens on the rectangle tab with a prefilled rectangle and adds it under a name', async () => {
+      const prefill = { min_lon: 10, min_lat: 46, max_lon: 12, max_lat: 47 }
+      mocks.create.mockImplementation(async () => makeArea({ id: 'area-0a1b2c3d', kind: 'bbox', label: 'Alt' }))
+      renderDialog({ initialBBox: prefill })
+      expect(screen.getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+      const picker = screen.getByTestId('bbox-picker')
+      expect(picker).toHaveAttribute('data-value', JSON.stringify(prefill))
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+      await waitFor(() => expect(picker).toHaveAttribute('data-max', '4'))
+      await userEvent.type(screen.getByLabelText('Name'), 'Alt')
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual(
+        expect.objectContaining({ kind: 'bbox', label: 'Alt', bbox: prefill }),
+      )
+    })
+
+    it('says when the prefilled rectangle was cut to the size limit', () => {
+      renderDialog({ initialBBox: SMALL_RECT, initialBBoxClamped: true })
+      expect(screen.getByRole('note')).toHaveTextContent('Der Ausschnitt ist auf die erlaubte Größe verkleinert')
     })
 
     it('shows the warnings of a created rectangle', async () => {

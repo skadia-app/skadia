@@ -10187,7 +10187,9 @@
       "empty_one": "({{count}} senza dati)",
       "empty_other": "({{count}} senza dati)",
       "failed_one": "({{count}} non riuscita)",
-      "failed_other": "({{count}} non riuscite)"
+      "failed_other": "({{count}} non riuscite)",
+      "outdated_one": "({{count}} obsoleta)",
+      "outdated_other": "({{count}} obsolete)"
     },
     "state": {
       "ok": "aggiornata",
@@ -10435,7 +10437,8 @@
       "searchResults": "Risultati della ricerca",
       "groupOther": "Altre",
       "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici.",
-      "createWarnings": "Avvisi sulla nuova zona"
+      "createWarnings": "Avvisi sulla nuova zona",
+      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario."
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",
@@ -10621,14 +10624,16 @@
       "sources": "File cartografici",
       "database": "Dati cartografici nel database",
       "countSize_one": "{{count}} · {{size}}",
-      "countSize_other": "{{count}} · {{size}}"
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Ritagli delle zone rettangolari"
     },
     "sections": {
       "statistics": "Statistiche",
       "services": "Servizi",
       "defaults": "Standard del server",
       "elevation": "Dettagli dei dati altimetrici",
-      "expert": "Azioni per esperti"
+      "expert": "Azioni per esperti",
+      "unassigned": "Dati senza zona"
     },
     "defaults": {
       "description": "Preselezione per le nuove zone («Tutto (standard del server)» nella finestra di dialogo).",
@@ -10651,12 +10656,6 @@
         "description": "Costruisce i segmenti di routing dai file cartografici di questo server invece di scaricarli.",
         "button": "Costruisci",
         "started": "Costruzione dei segmenti BRouter avviata"
-      },
-      "landmarks": {
-        "title": "Ricalcola i punti di riferimento",
-        "description": "Ricalcola i punti di riferimento di tutte le tile di routing.",
-        "button": "Ricalcola",
-        "started": "Calcolo dei punti di riferimento avviato"
       },
       "enrichment": {
         "title": "Ripeti l'arricchimento",
@@ -10707,6 +10706,101 @@
       "title": "Acquisizione dei geodati esistenti",
       "message": "Finché i geodati esistenti non sono stati acquisiti in zone, non è possibile aggiungere o modificare zone. L'acquisizione viene avviata da un'istanza che esegue attività e ha montato tutti i volumi dei geodati (osm, dem, routing, coverage, brouter). Se richiede molto tempo, controlla che una tale istanza sia in esecuzione."
     },
-    "someFeaturesNotOffered": "Non offerto su questo server: {{features}}. La funzione del server necessaria non è configurata."
+    "someFeaturesNotOffered": "Non offerto su questo server: {{features}}. La funzione del server necessaria non è configurata.",
+    "cleanup": {
+      "cellsHeading": "Celle senza zona",
+      "cellsIntro": "Nessuna zona ha bisogno di questi dati. Puoi creare una zona su di essi oppure eliminarli.",
+      "noCells": "Tutte le celle appartengono a una zona.",
+      "bbox": "longitudine da {{w}}° a {{e}}°, latitudine da {{s}}° a {{n}}°",
+      "cellsMore_one": "{{cells}} e {{count}} altra",
+      "cellsMore_other": "{{cells}} e altre {{count}}",
+      "groupSummary_one": "{{count}} cella · {{size}}",
+      "groupSummary_other": "{{count}} celle · {{size}}",
+      "adopted": "presenti prima dell'introduzione delle zone",
+      "tooLarge": "Troppo grande per una zona: la finestra di dialogo apre un ritaglio ridotto.",
+      "createArea": "Crea zona qui …",
+      "delete": "Elimina …",
+      "deleteGroupLabel_one": "Elimina {{kind}}: {{count}} cella",
+      "deleteGroupLabel_other": "Elimina {{kind}}: {{count}} celle",
+      "intermediateHeading": "File intermedi",
+      "noIntermediate": "Nessun file intermedio.",
+      "filesSummary_one": "{{count}} file · {{size}}",
+      "filesSummary_other": "{{count}} file · {{size}}",
+      "deleteIntermediateLabel": "Elimina {{label}}",
+      "intermediate": {
+        "source": {
+          "label": "File cartografici senza zona",
+          "purpose": "File cartografici scaricati che nessuna zona usa più. Una nuova zona della stessa regione li riutilizzerebbe."
+        },
+        "filtered": {
+          "label": "File cartografici filtrati",
+          "purpose": "Copie dei file cartografici preparate per l'importazione. Un'importazione successiva le ricrea se necessario."
+        },
+        "extract": {
+          "label": "Ritagli delle zone rettangolari",
+          "purpose": "Dati delle zone rettangolari ritagliati dai file cartografici. Vengono eliminati insieme alla loro zona."
+        },
+        "part": {
+          "label": "Download incompleti",
+          "purpose": "Download in corso o interrotti. La prossima esecuzione ripulisce quelli interrotti."
+        },
+        "patched": {
+          "label": "Stati intermedi degli aggiornamenti",
+          "purpose": "Si creano durante l'aggiornamento di un file cartografico. La prossima esecuzione ripulisce i residui."
+        },
+        "segment_build": {
+          "label": "File della costruzione dei segmenti",
+          "purpose": "Si creano quando questo server costruisce da sé i segmenti di routing. La prossima esecuzione ripulisce i residui."
+        },
+        "landmark_checkpoint": {
+          "label": "Punti di ripresa dei punti di riferimento",
+          "purpose": "Permettono a un calcolo interrotto dei punti di riferimento di proseguire. La prossima esecuzione ripulisce i residui."
+        },
+        "tile_temp": {
+          "label": "Tile di routing incompleti",
+          "purpose": "Tile di routing la cui costruzione è stata interrotta. La prossima esecuzione li ripulisce."
+        },
+        "dem_source": {
+          "label": "File sorgente dei dati altimetrici",
+          "purpose": "Da questi file i dati altimetrici sono stati importati nel database. Senza di essi non è più possibile importarli di nuovo nel database in seguito."
+        }
+      },
+      "cellsTitle": "Eliminare {{kind}}?",
+      "cellsMessage_one": "{{count}} cella ({{size}}) viene eliminata alla prossima esecuzione. Nessuna zona ne ha bisogno; una zona che ne avrà bisogno in seguito la scaricherà o la ricostruirà.",
+      "cellsMessage_other": "{{count}} celle ({{size}}) vengono eliminate alla prossima esecuzione. Nessuna zona ne ha bisogno; una zona che ne avrà bisogno in seguito le scaricherà o le ricostruirà.",
+      "cellList": "Celle",
+      "elevationWarning": "La correzione altimetrica usa i dati altimetrici ovunque, non solo nelle zone. Le attività in questo ritaglio non potranno più essere corrette con questi dati.",
+      "intermediateTitle": "Eliminare {{label}}?",
+      "intermediateMessage_one": "{{count}} file ({{size}}) viene eliminato alla prossima esecuzione.",
+      "intermediateMessage_other": "{{count}} file ({{size}}) vengono eliminati alla prossima esecuzione.",
+      "demSourceWarning": "In seguito i dati altimetrici non potranno essere importati di nuovo nel database senza scaricare di nuovo i file sorgente.",
+      "confirm": "Elimina",
+      "requested": "Eliminazione richiesta. Avviene alla prossima esecuzione.",
+      "errors": {
+        "invalid_cell": "La cella {{cell}} non è valida.",
+        "wrong_kind": "La cella {{cell}} appartiene a un altro tipo di dati.",
+        "no_row": "La cella {{cell}} non esiste più. L'elenco viene ricaricato.",
+        "desired": "Ora una zona ha bisogno della cella {{cell}}, che quindi non viene eliminata. L'elenco viene ricaricato.",
+        "confirm_required": "L'eliminazione deve essere confermata."
+      }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Ricostruisci i dati derivati",
+      "rebuildHint": "Quando vengono ricostruiti i dati di routing e ambientali obsoleti. Modifica l'orario dell'esecuzione mensile in Attività.",
+      "rebuild": {
+        "manual": "Solo manualmente",
+        "monthly": "Mensilmente",
+        "with_updates": "A ogni aggiornamento dei dati cartografici"
+      },
+      "modeLabel": "Segmenti di routing",
+      "mode": {
+        "download": "Scarica",
+        "build": "Costruisci su questo server"
+      },
+      "notOffered": "{{label}} (non più offerto)",
+      "buildWarning": "I segmenti scaricati vengono sostituiti da segmenti costruiti qui. Questi contengono solo i dati cartografici delle zone di questo server; i percorsi oltre i loro confini possono mancare.",
+      "saved": "Impostazioni dei dati derivati salvate",
+      "saveFailed": "Non è stato possibile salvare le impostazioni dei dati derivati"
+    }
   }
 }
