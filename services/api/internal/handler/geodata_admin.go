@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -365,6 +366,12 @@ func (g *GeodataHandler) ListAreas(w http.ResponseWriter, r *http.Request) {
 
 // writeArea answers with the current view of one area.
 func (g *GeodataHandler) writeArea(w http.ResponseWriter, r *http.Request, status int, id string) {
+	g.writeAreaWith(w, r, status, id, func(v GeodataAreaView) any { return v })
+}
+
+// writeAreaWith is writeArea with the view wrapped by body.
+func (g *GeodataHandler) writeAreaWith(w http.ResponseWriter, r *http.Request, status int, id string,
+	body func(GeodataAreaView) any) {
 	views, err := g.areaViews(r.Context(), []string{id}, true)
 	if err != nil {
 		writeGeodataError(w, r, err)
@@ -375,7 +382,17 @@ func (g *GeodataHandler) writeArea(w http.ResponseWriter, r *http.Request, statu
 		w.WriteHeader(status)
 		return
 	}
-	httputil.WriteJSON(w, status, views[0])
+	httputil.WriteJSON(w, status, body(views[0]))
+}
+
+// createdRectangleView is the 201 body of a new rectangle: the area view
+// and the warnings of its source choice, as the change preview shows them
+// (param area is the new area's id). The choice is made again at creation,
+// so they can differ from the preview's; the stored sources are the view's
+// sources.
+type createdRectangleView struct {
+	GeodataAreaView
+	Warnings []geodata.PlanWarning `json:"warnings"`
 }
 
 // createAreaRequest is the body of POST /areas: a catalogue region
@@ -414,7 +431,8 @@ func (g *GeodataHandler) missingBBox() error {
 // CreateArea adds a catalogue region or a rectangle as an area and requests
 // a run. A rectangle gets a generated id and the sources the source choice
 // picks.
-// POST /api/v1/admin/geodata/areas → 201 Area; 409 id exists or adoption
+// POST /api/v1/admin/geodata/areas → 201 Area (a rectangle's also carries
+// warnings, the source choice's plan warnings); 409 id exists or adoption
 // pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature
 // and category codes).
 func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
@@ -468,22 +486,38 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 		cats = *req.Categories
 	}
 	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck}
-	var a geodata.Area
 	if req.Kind == geodata.AreaKindBBox {
 		if req.BBox == nil {
 			writeGeodataError(w, r, g.missingBBox())
 			return
 		}
-		a, _, err = geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
+		a, choice, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
 			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
 		}, g.maxBBoxSqDeg(), opts)
-	} else {
-		a, err = geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
-			ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
-			Features: fs, Categories: cats, AutoUpdate: autoUpdate,
-			Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
-		}, opts)
+		if err != nil {
+			writeGeodataError(w, r, err)
+			return
+		}
+		warns := make([]geodata.PlanWarning, 0, len(choice.Warnings))
+		for _, cw := range choice.Warnings {
+			params := maps.Clone(cw.Params)
+			if params == nil {
+				params = map[string]any{}
+			}
+			params["area"] = a.ID
+			warns = append(warns, geodata.PlanWarning{Code: cw.Code, Params: params})
+		}
+		g.requestRun(r.Context())
+		g.writeAreaWith(w, r, http.StatusCreated, a.ID, func(v GeodataAreaView) any {
+			return createdRectangleView{GeodataAreaView: v, Warnings: warns}
+		})
+		return
 	}
+	a, err := geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
+		ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
+		Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+	}, opts)
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
@@ -724,6 +758,10 @@ func (g *GeodataHandler) Plan(w http.ResponseWriter, r *http.Request) {
 					writeGeodataError(w, r, err)
 					return
 				}
+			default:
+				httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrInvalidArea,
+					fmt.Sprintf("kind must be %q or %q", geodata.AreaKindCatalog, geodata.AreaKindBBox), nil)
+				return
 			}
 			pc.ID = ""
 			if err := g.checkPlanFeatures(ctx, pc.Area.Features, ""); err != nil {

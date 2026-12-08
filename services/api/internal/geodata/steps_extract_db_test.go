@@ -258,6 +258,58 @@ func TestSteps_ImportOfARectangleReadsTheExtractAndAddsCountryShapes(t *testing.
 	}
 }
 
+// Without the boundaries category a rectangle gets neither the whole country
+// boundaries of its country sources nor catalogue shapes; switching the
+// category on cuts the extract again.
+func TestSteps_RectangleWithoutBoundariesCategory(t *testing.T) {
+	logPath, _ := fakeOsmium(t)
+	e := newStepEnv(t)
+	h := e.h
+	a := e.addRectangle("area-0000e009", "luxembourg", "bayern")
+	h.exec(`UPDATE geo_areas SET categories = '{ways}' WHERE id = $1`, a.ID)
+	a = h.area(a.ID)
+	e.writeFile("luxembourg-latest.osm.pbf", 3000)
+	e.writeFile("bayern-latest.osm.pbf", 5000)
+	if _, err := e.run(StepOSMExtract, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := osmiumCalls(t, logPath), []string{"extract", "extract", "merge", "time-filter"}; !slices.Equal(got, want) {
+		t.Fatalf("osmium calls %v, want %v", got, want)
+	}
+	e.pipe.importFn = func(ctx context.Context, reg osm.Region, _ osm.PipelineConfig) error {
+		insertPOI(t, h.tx, reg.ID, 8_300_009, 6.4, 49.5)
+		return nil
+	}
+	if _, err := e.run(StepOSMImport, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := h.tx.QueryRow(context.Background(),
+		`SELECT count(*) FROM osm_boundaries WHERE source_region = $1`, a.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("shapes without boundaries: %d %v", n, err)
+	}
+
+	// Boundaries switched on after an import without them: the extract is
+	// cut again; switched off, it is not.
+	a.OSMGeneration, a.AppliedRev = 1, 1
+	a.OSMImportedSources = map[string]ImportedSource{"luxembourg": {}, "bayern": {}}
+	srcs := []Source{{ID: "luxembourg", State: SourcePresent}, {ID: "bayern", State: SourcePresent}}
+	state := func(cats, imported []string) WorkState {
+		b := a
+		b.Categories = cats
+		return WorkState{Area: b, Work: Work{Rev: 2}, Sources: srcs, ImportedCategories: imported}
+	}
+	if !HasWork(StepOSMExtract, state([]string{}, []string{"ways"})) {
+		t.Fatal("boundaries switched on: no new cut")
+	}
+	if HasWork(StepOSMExtract, state([]string{"ways"}, []string{})) {
+		t.Fatal("boundaries switched off: new cut")
+	}
+	if HasWork(StepOSMExtract, state([]string{"ways", "forests"}, []string{"ways"})) {
+		t.Fatal("other category change: new cut")
+	}
+}
+
 func TestSteps_ImportRefusesInvalidSources(t *testing.T) {
 	e := newStepEnv(t)
 	h := e.h

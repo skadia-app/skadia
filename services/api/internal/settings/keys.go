@@ -87,13 +87,14 @@ func nonNegativeInt64(key string) func(string) error {
 // in square degrees. The default equals geodata.DefaultMaxBBoxSqDeg (the
 // geodata package imports this one, so it cannot be referenced here; a
 // handler test pins both). The minimum is the smallest rectangle the
-// constraints allow (0.05° × 0.05°), the maximum the whole range of
-// rectangles (360° × 170°).
+// constraints allow (0.05° × 0.05°). The maximum (20° × 20°) keeps the source
+// choice and the extract of one rectangle to a few dozen catalogue files; the
+// whole range of rectangles (360° × 170°) would mean hundreds.
 const (
 	GeodataMaxBBoxSqDegKey     = "geodata.max_bbox_sq_deg"
 	DefaultGeodataMaxBBoxSqDeg = "25"
 	MinGeodataMaxBBoxSqDeg     = 0.0025
-	MaxGeodataMaxBBoxSqDeg     = 61200.0
+	MaxGeodataMaxBBoxSqDeg     = 400.0
 )
 
 // ParseGeodataMaxBBoxSqDeg parses and validates a geodata.max_bbox_sq_deg
