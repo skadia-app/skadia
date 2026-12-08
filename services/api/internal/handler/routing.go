@@ -20,7 +20,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // RoutingGraphStatus returns the current routing status based on tile availability.
@@ -357,12 +357,16 @@ func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
 
 	entityName := "Routing Tiles"
 	// progress_total = 0 initially; updated to tile count after discovery.
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"tile_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
 			"error": "failed to create job",
 		})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "tile_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -375,7 +379,7 @@ func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
 
 	const tileCacheBytes = 4_000_000_000 // 4 GB — consistent with startup default
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		hgtDirs := dem.HGTDirsForConfig(h.Config.DEMDataDir)
 		workers := 2
 		err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, tileCacheBytes,
@@ -383,7 +387,7 @@ func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
 			newTileBuildProgressCallback(h.DB, jobID))
 		if err != nil {
 			slog.Error("tile build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
 		} else {
 			slog.Info("tile build completed", "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -417,9 +421,13 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 	tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
 
 	entityName := "Landmarks"
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "tile_build", nil, &entityName, 0)
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "tile_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "tile_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -429,7 +437,7 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		meta, landmarkErr := routing.RunUnifiedLandmarkPreprocessing(ctx, tileDir,
 			h.DB.Pool, // pass DB pool for crossing queries
 			func(step string, current, total int) {
@@ -437,7 +445,7 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 			})
 		if landmarkErr != nil {
 			slog.Error("landmark rebuild failed", "error", landmarkErr, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, landmarkErr.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, landmarkErr))
 		} else {
 			slog.Info("landmark rebuild completed", "job_id", jobID, "landmarks", meta.LandmarkCount)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -515,12 +523,16 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := "BRouter Segments: " + strings.Join(labels, ", ")
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"brouter_segment_build", nil, &entityName, 100)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
 			"error": "failed to create job",
 		})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "brouter_segment_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -531,7 +543,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		osmDataDir := h.Config.OSMDataDir
 		segmentsDir := h.Config.BRouterSegmentsDir
 
@@ -547,7 +559,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 			DEMDir:      h.Config.DEMDataDir,
 		}, regions, osmDataDir, segmentsDir, reporter); err != nil {
 			slog.Error("BRouter segment build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
 		} else {
 			slog.Info("BRouter segment build completed", "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
@@ -622,10 +634,14 @@ func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request
 	}
 
 	entityName := fmt.Sprintf("BRouter Download: %d Tiles", len(tiles))
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"brouter_segment_download", nil, &entityName, int64(len(tiles)))
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "brouter_segment_download")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -638,7 +654,7 @@ func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request
 
 	segmentsDir := h.Config.BRouterSegmentsDir
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		res, err := osmregions.DownloadBRouterSegments(ctx, tiles, segmentsDir,
 			func(downloaded, total int) {
 				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(downloaded))
@@ -646,7 +662,7 @@ func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request
 		bgCtx := context.Background()
 		if err != nil {
 			slog.Error("brouter download failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, legacyJobErrorText(ctx, err))
 		} else {
 			// Update entity_name with actual counts so notification is informative.
 			summary := fmt.Sprintf("%d heruntergeladen", res.Downloaded)

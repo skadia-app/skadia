@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // GetActivityBestEfforts returns all best effort records for a single activity,
@@ -256,20 +256,20 @@ func (h *Handler) RecalcBestEfforts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	svc := h.BestEfforts
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		err := svc.RecalcAll(ctx, userID, func(progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(progress.Done))
 			if progress.Done == 0 && progress.Total > 0 {
 				_ = h.DB.UpdateBackgroundJobTotal(ctx, jobID, int64(progress.Total))
 			}
 		})
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			slog.Error("RecalcBestEfforts failed", "user_id", userID, "job_id", jobID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
-		} else {
+		} else if err == nil {
 			slog.Info("RecalcBestEfforts completed", "user_id", userID, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
 		}
+		// recalc_best_efforts is resumable: a stopped run keeps its row.
+		h.finishResumedJob(ctx, jobID, err)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]any{
