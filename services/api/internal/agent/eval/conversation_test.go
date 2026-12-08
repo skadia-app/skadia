@@ -104,7 +104,7 @@ func runDeterministicMatrix(t *testing.T) []scenarioOutcome {
 					Prefs:      scenarioPrefs(reg, scenario),
 					IsAdmin:    false,
 					Skills:     skills,
-					Runtime:    newFixtureToolRuntime(reg, suite.ToolResults),
+					Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
 					StreamFor:  scriptedStreamFor(suite),
 				}
 				outcomes = append(outcomes, runScenario(context.Background(), run, scenario, lang))

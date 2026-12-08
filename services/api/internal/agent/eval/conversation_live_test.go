@@ -478,7 +478,7 @@ run:
 						Profile:    profile,
 						Prefs:      scenarioPrefs(reg, scenario),
 						Skills:     skills,
-						Runtime:    newFixtureToolRuntime(reg, suite.ToolResults),
+						Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
 						StreamFor: func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
 							return stream, nil
 						},

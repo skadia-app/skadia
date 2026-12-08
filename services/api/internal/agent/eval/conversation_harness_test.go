@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -33,10 +34,24 @@ type conversationSuite struct {
 }
 
 type conversationScenario struct {
-	ID         string             `json:"id"`
-	Title      string             `json:"title"`
-	WriteTools string             `json:"write_tools"`
-	Turns      []conversationTurn `json:"turns"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	WriteTools string `json:"write_tools"`
+	// ToolResults replaces suite-wide tool results for this scenario, so the
+	// data matches what the scenario asks about.
+	ToolResults map[string]json.RawMessage `json:"tool_results,omitempty"`
+	Turns       []conversationTurn         `json:"turns"`
+}
+
+// resultsFor returns the suite's tool results with the scenario's own results
+// on top.
+func (s conversationSuite) resultsFor(scenario conversationScenario) map[string]json.RawMessage {
+	out := maps.Clone(s.ToolResults)
+	if out == nil {
+		out = map[string]json.RawMessage{}
+	}
+	maps.Copy(out, scenario.ToolResults)
+	return out
 }
 
 type conversationTurn struct {

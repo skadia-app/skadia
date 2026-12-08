@@ -80,7 +80,7 @@
             [{"tool": "find_gear", "args": {"query": "Aero One"}}],
             [{"tool": "gear_component_detail", "args": {"gear_id": "11111111-1111-4111-8111-000000000001"}}]
           ],
-          "expect": {"any_tool": ["find_gear", "gear_list", "gear_summary", "get_gear_stats", "gear_component_detail", "query_gear_maintenance", "resolve_entity"]}
+          "expect": {"any_tool": ["find_gear", "gear_list", "gear_summary", "get_gear_stats", "gear_component_detail", "query_gear_maintenance"]}
         },
         {
           "messages": {
@@ -101,6 +101,12 @@
       "id": "S2",
       "title": "rename by pronoun after an activity list",
       "write_tools": "all",
+      "tool_results": {
+        "resolve_entity": {"status": "ok", "matches": [
+          {"type": "activity", "id": "44444444-4444-4444-8444-000000000001", "name": "Morning Ride"},
+          {"type": "activity", "id": "44444444-4444-4444-8444-000000000003", "name": "Evening Ride"}
+        ]}
+      },
       "turns": [
         {
           "messages": {
@@ -166,7 +172,7 @@
           "script": [
             [{"tool": "get_gear_stats", "args": {}}]
           ],
-          "expect": {"any_tool": ["find_gear", "get_gear_stats", "gear_list", "gear_summary", "resolve_entity"]}
+          "expect": {"any_tool": ["find_gear", "get_gear_stats", "gear_list", "gear_summary"]}
         }
       ]
     },
@@ -216,6 +222,16 @@
       "id": "S7",
       "title": "tag many activities",
       "write_tools": "all",
+      "tool_results": {
+        "query_activities": {"activities": [
+          {"activity_id": "44444444-4444-4444-8444-000000000011", "title": "Spring Ride", "start_time": "2025-04-12T09:00:00Z", "sport_type": "cycling", "distance_km": 61.0},
+          {"activity_id": "44444444-4444-4444-8444-000000000012", "title": "Club Ride", "start_time": "2025-06-21T07:30:00Z", "sport_type": "cycling", "distance_km": 88.4},
+          {"activity_id": "44444444-4444-4444-8444-000000000013", "title": "Autumn Ride", "start_time": "2025-10-04T10:15:00Z", "sport_type": "cycling", "distance_km": 47.2}
+        ]},
+        "resolve_entity": {"status": "ok", "matches": [
+          {"type": "tag", "id": "55555555-5555-4555-8555-000000000001", "name": "Saison-2025"}
+        ]}
+      },
       "turns": [
         {
           "messages": {
