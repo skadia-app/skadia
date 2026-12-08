@@ -1087,7 +1087,11 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
-	hypo, order, err := applyChanges(areas, changes, env.now())
+	rules, err := loadPlanRules(ctx, env.DB, areas, changes)
+	if err != nil {
+		return Plan{}, err
+	}
+	hypo, order, err := applyChanges(areas, changes, env.now(), rules)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -1177,9 +1181,37 @@ func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskChec
 	return out
 }
 
+// planRules is what the admin actions read from the database besides the
+// area row, for the stored areas a preview changes.
+type planRules struct {
+	running   map[string]*Attempt // attempt of the run applying the area
+	ownSource map[string]bool     // a source file of its own is on disk
+}
+
+// loadPlanRules reads the rules for the stored areas named by changes.
+func loadPlanRules(ctx context.Context, q Querier, areas []Area, changes []PlanChange) (planRules, error) {
+	r := planRules{running: map[string]*Attempt{}, ownSource: map[string]bool{}}
+	for _, a := range areas {
+		if !slices.ContainsFunc(changes, func(c PlanChange) bool { return c.Op != ChangeAdd && c.ID == a.ID }) {
+			continue
+		}
+		running, err := runningAttempt(ctx, q, a)
+		if err != nil {
+			return planRules{}, err
+		}
+		if running != nil {
+			r.running[a.ID] = running
+		}
+		if r.ownSource[a.ID], err = ownSourcePresent(ctx, q, a); err != nil {
+			return planRules{}, err
+		}
+	}
+	return r, nil
+}
+
 // applyChanges returns the areas as they would be after the changes, keyed
 // by id, and the ids of the changed areas in the order of their first change.
-func applyChanges(areas []Area, changes []PlanChange, now time.Time) (map[string]Area, []string, error) {
+func applyChanges(areas []Area, changes []PlanChange, now time.Time, rules planRules) (map[string]Area, []string, error) {
 	byID := map[string]Area{}
 	for _, a := range areas {
 		byID[a.ID] = a
@@ -1219,7 +1251,7 @@ func applyChanges(areas []Area, changes []PlanChange, now time.Time) (map[string
 		} else {
 			a, err = get(id)
 			if err == nil {
-				err = applyChange(&a, c, now)
+				err = applyChange(&a, c, now, rules)
 			}
 		}
 		if err != nil {
@@ -1275,10 +1307,11 @@ func hypotheticalNewArea(in *PlanAreaInput) (Area, error) {
 
 // applyChange applies one change to a hypothetical area by the rules of the
 // admin actions (store.go).
-func applyChange(a *Area, c PlanChange, now time.Time) error {
+func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 	if a.HasOp(OpDelete) && c.Op != ChangeRemove && c.Op != ChangeRetry {
 		return ErrAreaDeleting
 	}
+	running := rules.running[a.ID]
 	addOp := func(op Op) { a.RequestedOps = SortOps(append(a.RequestedOps, op)) }
 	switch c.Op {
 	case ChangeUpdate:
@@ -1298,10 +1331,13 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 			}
 			if !SameFeatures(a.Features, fs) {
 				had, wants := a.HasFeature(FeatureOSMData), slices.Contains(fs, FeatureOSMData)
-				if had && !wants {
+				if had && !wants && removeOSMNeeded(*a, running != nil, rules.ownSource[a.ID]) {
 					addOp(OpRemoveOSM)
 				}
 				if wants && !had {
+					if reRequested(running, OpRemoveOSM, false) {
+						return ErrAreaWorking
+					}
 					a.RequestedOps = slices.DeleteFunc(a.RequestedOps, func(op Op) bool { return op == OpRemoveOSM })
 				}
 				a.Features = fs
@@ -1327,6 +1363,9 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 		if !a.HasFeature(FeatureOSMData) {
 			return ErrNoOSMData
 		}
+		if reRequested(running, OpRedownload, c.Op == ChangeRefresh) {
+			return ErrAreaWorking
+		}
 		t := now
 		a.RefreshRequestedAt = &t
 		if c.Op == ChangeRedownload {
@@ -1336,11 +1375,17 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
 			return ErrNothingToBuild
 		}
+		if reRequested(running, OpRebuild, false) {
+			return ErrAreaWorking
+		}
 		addOp(OpRebuild)
 		a.DesiredRev++
 	case ChangeReimport:
 		if !a.HasFeature(FeatureOSMData) {
 			return ErrNoOSMData
+		}
+		if reRequested(running, OpReimport, false) {
+			return ErrAreaWorking
 		}
 		addOp(OpReimport)
 		a.DesiredRev++

@@ -192,6 +192,9 @@ func TestStore_RemoveOSMAndTakeBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	settle(t, tx, "st-osm")
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET osm_generation = 1 WHERE id = 'st-osm'`); err != nil {
+		t.Fatal(err)
+	}
 
 	elevationOnly := []Feature{FeatureElevation}
 	if _, err := PatchArea(ctx, tx, "st-osm", AreaPatch{Features: elevationOnly}, ActionOptions{}); !errors.Is(err, ErrConfirmRequired) {
@@ -219,6 +222,103 @@ func TestStore_RemoveOSMAndTakeBack(t *testing.T) {
 	a, err = PatchArea(ctx, tx, "st-osm", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}}, ActionOptions{})
 	if err != nil || !slices.Equal(a.RequestedOps, []Op{OpReimport}) {
 		t.Fatalf("take back with reimport: %v, %v", a.RequestedOps, err)
+	}
+}
+
+// Taking osm_data from an area that has nothing to delete needs no
+// confirmation and no removal step.
+func TestStore_RemoveOSMWithoutData(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	if _, err := CreateArea(ctx, tx, newTestArea("st-nodata", FeatureOSMData, FeatureElevation), ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureElevation}}, ActionOptions{})
+	if err != nil || len(a.RequestedOps) != 0 || a.HasFeature(FeatureOSMData) {
+		t.Fatalf("never imported: %+v, %v", a, err)
+	}
+	// A source file of its own on disk is deleted: that needs the removal.
+	if _, err := PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}}, ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE geo_sources SET state = 'present', size_bytes = 10 WHERE id = 'st-nodata'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureElevation}}, ActionOptions{}); !errors.Is(err, ErrConfirmRequired) {
+		t.Fatalf("own source on disk = %v", err)
+	}
+	// The same file listed by another area is kept: nothing to delete.
+	other := newTestArea("st-nodata-2", FeatureOSMData)
+	other.Sources = []NewSource{{ID: "st-nodata", PBFURL: "https://example.invalid/st-nodata-latest.osm.pbf"}}
+	if _, err := CreateArea(ctx, tx, other, ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err = PatchArea(ctx, tx, "st-nodata", AreaPatch{Features: []Feature{FeatureElevation}}, ActionOptions{})
+	if err != nil || len(a.RequestedOps) != 0 {
+		t.Fatalf("shared source: %+v, %v", a, err)
+	}
+}
+
+// Requests for work that the running attempt has captured already are
+// refused; other requests stay allowed during a run.
+func TestStore_ReRequestsDuringRun(t *testing.T) {
+	tx := storeTestTx(t)
+	ctx := context.Background()
+	if _, err := CreateArea(ctx, tx, newTestArea("st-rereq", FeatureOSMData, FeatureCoverage), ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, tx, "st-rereq")
+	jobID := uuid.NewString()
+	if _, err := tx.Exec(ctx, `INSERT INTO background_jobs (id, user_id, job_type, status) VALUES ($1, 'system', 'st_geodata_test', 'running')`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	run := func(attempt string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, `UPDATE geo_areas SET working_job_id = $2, attempt = $3::jsonb WHERE id = $1`,
+			"st-rereq", jobID, attempt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`{"rev": 2, "refresh_at": "2026-12-08T10:00:00Z", "ops": ["reimport", "rebuild", "redownload"]}`)
+	for name, fn := range map[string]func(context.Context, DB, string, ActionOptions) (Area, error){
+		"refresh": RequestRefresh, "redownload": RequestRedownload, "rebuild": RequestRebuild, "reimport": RequestReimport,
+	} {
+		if _, err := fn(ctx, tx, "st-rereq", ActionOptions{}); !errors.Is(err, ErrAreaWorking) {
+			t.Errorf("%s during a run holding it = %v", name, err)
+		}
+	}
+	// The preview answers alike.
+	env := PlanEnv{DB: tx, Volumes: Volumes{}, CheckDisk: okCheck}
+	if _, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeReimport, ID: "st-rereq"}}); !errors.Is(err, ErrAreaWorking) {
+		t.Errorf("preview of a re-request = %v", err)
+	}
+
+	// A run that holds none of them lets them through.
+	run(`{"rev": 2}`)
+	for name, fn := range map[string]func(context.Context, DB, string, ActionOptions) (Area, error){
+		"refresh": RequestRefresh, "redownload": RequestRedownload, "rebuild": RequestRebuild, "reimport": RequestReimport,
+	} {
+		if _, err := fn(ctx, tx, "st-rereq", ActionOptions{}); err != nil {
+			t.Errorf("%s during a run without it = %v", name, err)
+		}
+	}
+
+	// Selecting osm_data again while the run removes the map data.
+	settle(t, tx, "st-rereq")
+	if _, err := PatchArea(ctx, tx, "st-rereq", AreaPatch{Features: []Feature{FeatureElevation}, ConfirmRemoveOSM: true},
+		ActionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	run(`{"rev": 3, "ops": ["remove_osm"]}`)
+	if _, err := PatchArea(ctx, tx, "st-rereq", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}}, ActionOptions{}); !errors.Is(err, ErrAreaWorking) {
+		t.Fatalf("re-select during removal = %v", err)
+	}
+	// Once the run ended, the take-back works.
+	if _, err := tx.Exec(ctx, `UPDATE background_jobs SET status = 'completed' WHERE id = $1`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PatchArea(ctx, tx, "st-rereq", AreaPatch{Features: []Feature{FeatureOSMData, FeatureElevation}}, ActionOptions{}); err != nil {
+		t.Fatalf("re-select after the run = %v", err)
 	}
 }
 
