@@ -295,6 +295,14 @@ func (r *Registry) ExecuteRead(ctx context.Context, deps *Deps, userID, toolName
 	return t.ExecuteRead(ctx, deps, userID, args)
 }
 
+// Names returns all registered tool names in sorted order.
+func (r *Registry) Names() []string {
+	if r == nil {
+		return nil
+	}
+	return r.sortedNames()
+}
+
 func (r *Registry) Get(name string) (*Tool, bool) {
 	t, ok := r.tools[name]
 	return t, ok

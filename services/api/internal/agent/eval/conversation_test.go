@@ -1,0 +1,163 @@
+package eval
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/tools"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+// deterministicPresets are the profile presets of the deterministic matrix,
+// each run with its preset's default context window.
+var deterministicPresets = []string{"tiny", "small", "medium", "large"}
+
+func presetContextWindow(t testing.TB, preset string) int {
+	t.Helper()
+	profile, ok := agent.ChatProfileDefaults("auto").Presets[preset]
+	if !ok {
+		t.Fatalf("unknown preset %q", preset)
+	}
+	return profile.MaxContextTokens
+}
+
+func loadHarnessSkills(t testing.TB) map[string]*agent.Skill {
+	t.Helper()
+	skills, err := agent.LoadSkills("")
+	if err != nil {
+		t.Fatalf("load skills: %v", err)
+	}
+	return skills
+}
+
+func TestConversationFixturesAreValid(t *testing.T) {
+	suite := loadConversationSuite(t)
+	reg := newFixtureRegistry()
+	if len(suite.Scenarios) == 0 {
+		t.Fatal("no scenarios")
+	}
+	for name := range suite.ToolResults {
+		if _, ok := reg.Get(name); !ok {
+			t.Errorf("tool_results: unknown tool %q", name)
+		}
+	}
+	seen := map[string]bool{}
+	for _, scenario := range suite.Scenarios {
+		if seen[scenario.ID] {
+			t.Errorf("duplicate scenario id %s", scenario.ID)
+		}
+		seen[scenario.ID] = true
+		if scenario.WriteTools != "all" && scenario.WriteTools != "none" {
+			t.Errorf("%s: write_tools must be all or none, got %q", scenario.ID, scenario.WriteTools)
+		}
+		for idx, turn := range scenario.Turns {
+			for step, calls := range turn.Script {
+				for _, call := range calls {
+					tool, ok := reg.Get(call.Tool)
+					if !ok {
+						t.Errorf("%s turn %d step %d: unknown tool %q", scenario.ID, idx, step, call.Tool)
+						continue
+					}
+					if err := tools.ValidateToolArgs(tool, call.Args); err != nil {
+						t.Errorf("%s turn %d step %d: invalid args for %s: %v", scenario.ID, idx, step, call.Tool, err)
+					}
+				}
+			}
+			names := append([]string(nil), turn.Expect.AnyTool...)
+			for name := range turn.Expect.MinCalls {
+				names = append(names, name)
+			}
+			for _, name := range names {
+				if _, ok := reg.Get(name); !ok {
+					t.Errorf("%s turn %d: expectation names unknown tool %q", scenario.ID, idx, name)
+				}
+			}
+		}
+	}
+}
+
+func scriptedStreamFor(suite conversationSuite) func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
+	return func(turn conversationTurn, language string) (agent.ChatStreamFunc, *scriptedModel) {
+		scripted := newScriptedModel(turn.Script, suite.Answers[language])
+		return scripted.stream, scripted
+	}
+}
+
+// runDeterministicMatrix plays every scenario in every UI language and preset
+// with the scripted model.
+func runDeterministicMatrix(t *testing.T) []scenarioOutcome {
+	t.Helper()
+	suite := loadConversationSuite(t)
+	reg := newFixtureRegistry()
+	skills := loadHarnessSkills(t)
+	outcomes := []scenarioOutcome{}
+	for _, preset := range deterministicPresets {
+		for _, scenario := range suite.Scenarios {
+			for _, lang := range model.SupportedUserLocales {
+				run := harnessRun{
+					Connection: harnessConnection{BackendType: model.LLMBackendOpenAI, BaseURL: "https://llm.example.invalid/v1", ModelName: "scripted-model", ContextWindow: presetContextWindow(t, preset)},
+					Profile:    preset,
+					Prefs:      scenarioPrefs(reg, scenario),
+					IsAdmin:    false,
+					Skills:     skills,
+					Runtime:    newFixtureToolRuntime(reg, suite.ToolResults),
+					StreamFor:  scriptedStreamFor(suite),
+				}
+				outcomes = append(outcomes, runScenario(context.Background(), run, scenario, lang))
+			}
+		}
+	}
+	return outcomes
+}
+
+func TestConversationHarnessRunsAllScenarios(t *testing.T) {
+	outcomes := runDeterministicMatrix(t)
+	suite := loadConversationSuite(t)
+	wantRuns := len(deterministicPresets) * len(suite.Scenarios) * len(model.SupportedUserLocales)
+	if len(outcomes) != wantRuns {
+		t.Fatalf("got %d scenario runs, want %d", len(outcomes), wantRuns)
+	}
+	reached := map[string]int{}
+	total := map[string]int{}
+	noModelCall := map[string]int{}
+	for _, outcome := range outcomes {
+		for _, turn := range outcome.Turns {
+			terminal := false
+			for _, event := range turn.Events {
+				if event.Type == agent.EventDone || event.Type == agent.EventError || event.Type == agent.EventUserQuestion {
+					terminal = true
+				}
+			}
+			if !terminal {
+				t.Errorf("%s/%s/%s turn %d: stream ended without done, error, or question event", outcome.Profile, outcome.Scenario, outcome.Language, turn.Turn)
+			}
+			if len(turn.Requests) == 0 {
+				// Not a harness failure: the agent may reject a request
+				// before the first model call (e.g. context window too small).
+				noModelCall[outcome.Profile+": "+turn.Error]++
+			}
+			key := outcome.Profile + "/" + outcome.Language
+			total[key]++
+			if turn.ScriptDone {
+				reached[key]++
+			}
+		}
+	}
+	keys := make([]string, 0, len(total))
+	for key := range total {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	lines := []string{}
+	for _, key := range keys {
+		lines = append(lines, fmt.Sprintf("%s %d/%d", key, reached[key], total[key]))
+	}
+	t.Logf("scripted turns whose tools were all reachable: %s", strings.Join(lines, ", "))
+	for key, count := range noModelCall {
+		t.Logf("turns without a model call: %d x %s", count, key)
+	}
+}
