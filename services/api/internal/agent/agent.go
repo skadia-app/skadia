@@ -752,8 +752,13 @@ func fitExposedRequest(messages []conversationMessage, exposure *exposureState, 
 	return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 }
 
-// toolCatalog describes the tools visible to the user in this turn.
+// toolCatalog describes the tools visible to the user in this turn, with the
+// tool schemas as the model sees them.
 func (a *Agent) toolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
+	return withModelFacingSchemas(a.registryToolCatalog(ctx, prefs, isAdmin, profile))
+}
+
+func (a *Agent) registryToolCatalog(ctx context.Context, prefs *ChatPreferences, isAdmin bool, profile *ModelProfile) ToolCatalog {
 	req := ToolCatalogRequest{Prefs: prefs, IsAdmin: isAdmin, SQLEnabled: profileAllowsSQL(profile)}
 	if provider, ok := a.tools.(ToolCatalogProvider); ok {
 		return provider.ToolCatalog(ctx, req)
