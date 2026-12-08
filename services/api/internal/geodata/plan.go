@@ -336,8 +336,13 @@ const (
 	startCoverageCellBytes     = 24 * mb // all layers of a cell
 	startSegmentBytes          = 41 * mb
 	// startDBPerSourceByte is the growth of the OSM tables per source byte
-	// of a first import (measured 4.6 to 4.9 with the enrichment).
-	startDBPerSourceByte = 5
+	// of a first import (measured 3.5 to 3.7; 4.6 to 4.9 with the
+	// enrichment, which startDBEnrichPerSourceByte books).
+	startDBPerSourceByte = 4
+	// startDBEnrichPerSourceByte is the growth of the OSM tables per source
+	// byte of the first enrichment of an area, which rewrites its ways
+	// (measured 0.86 and 1.35).
+	startDBEnrichPerSourceByte = 1
 	// startFilteredPerSourceByte is the size of the filtered copy the
 	// import keeps beside a source, per source byte (measured 0.67 and
 	// 0.79).
@@ -385,6 +390,9 @@ type rates struct {
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
 	dbPeakPerByte float64
+	// dbEnrichPerByte is the database growth of a first enrichment per
+	// source byte.
+	dbEnrichPerByte float64
 	// filteredPerByte is the size of the import's filtered copy per source
 	// byte.
 	filteredPerByte float64
@@ -414,7 +422,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	perMB := map[StepID][]float64{}
 	perMBFetch := map[string][]float64{}
 	perCell := map[StepID][]float64{}
-	var dbF, peakF, filteredF []float64
+	var dbF, peakF, filteredF, enrichF []float64
 	for _, a := range areas {
 		for key, st := range a.LastRunStats {
 			step := StepID(key)
@@ -435,6 +443,9 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 				continue
 			}
 			perMB[step] = append(perMB[step], st.Seconds/(float64(st.SourceBytes)/mb))
+			if step == StepOSMEnrich && st.DBBytes > 0 {
+				enrichF = append(enrichF, float64(st.DBBytes)/float64(st.SourceBytes))
+			}
 			if step == StepOSMImport {
 				if st.DBBytes > 0 {
 					dbF = append(dbF, float64(st.DBBytes)/float64(st.SourceBytes))
@@ -460,6 +471,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	r.dbPerByte, _ = median(dbF)
 	r.dbPeakPerByte, _ = median(peakF)
 	r.filteredPerByte, _ = median(filteredF)
+	r.dbEnrichPerByte, _ = median(enrichF)
 
 	// Before the first run of this version the import duration recorded by
 	// the pipeline, scaled by the source size, stands for the import step.
@@ -870,9 +882,7 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 		case StepOSMImport:
 			b.importStep(d.state.Area, in, sourceBytes)
 		case StepOSMEnrich:
-			st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
-			st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
-			b.add(st)
+			b.enrichStep(d.state.Area, sourceBytes)
 		case StepDEMDownload:
 			n := missing(KindDEMCell)
 			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
@@ -997,6 +1007,22 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 	}
 	st.DatabaseTransient = int64(peakF * float64(sourceBytes))
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
+	b.add(st)
+}
+
+// enrichStep estimates osm_enrich: the first enrichment of an area rewrites
+// its ways and grows the tables; a later one replaces rows of a reimport,
+// whose peak the import step books.
+func (b *stepBuilder) enrichStep(a Area, sourceBytes int64) {
+	st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
+	if a.EnrichedGeneration == 0 {
+		f := b.r.dbEnrichPerByte
+		if f <= 0 {
+			f, st.dbMeasured = startDBEnrichPerSourceByte, false
+		}
+		st.DatabasePersistent = int64(f * float64(sourceBytes))
+	}
+	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
 	b.add(st)
 }
 

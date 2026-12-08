@@ -772,6 +772,7 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 			sourceBytes += n
 		}
 	}
+	before := s.databaseSize(ctx)
 	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, osm.EnrichmentOptions{NoGlobalFallback: true},
 		newStepProgress(in.Reporter))
 	if err != nil {
@@ -780,5 +781,13 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		}
 		return StepResult{}, pipelineStepError(err)
 	}
-	return StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}, nil
+	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	// The growth of the first enrichment of an area is the plan's figure;
+	// a later one rewrites the rows of a reimport and says nothing about it.
+	if a.EnrichedGeneration == 0 && before > 0 {
+		if after := s.databaseSize(ctx); after > before {
+			res.Stats.DBBytes = after - before
+		}
+	}
+	return res, nil
 }
