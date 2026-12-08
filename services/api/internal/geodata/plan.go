@@ -177,6 +177,9 @@ const (
 	ChangeRedownload ChangeOp = "redownload"
 	ChangeRebuild    ChangeOp = "rebuild"
 	ChangeReimport   ChangeOp = "reimport"
+	// ChangeRetry previews "Erneut versuchen": the area as stored, with its
+	// pending work (also a pending delete). ErrNothingPending without work.
+	ChangeRetry ChangeOp = "retry"
 )
 
 // PlanChange is one hypothetical change.
@@ -1273,7 +1276,7 @@ func hypotheticalNewArea(in *PlanAreaInput) (Area, error) {
 // applyChange applies one change to a hypothetical area by the rules of the
 // admin actions (store.go).
 func applyChange(a *Area, c PlanChange, now time.Time) error {
-	if a.HasOp(OpDelete) && c.Op != ChangeRemove {
+	if a.HasOp(OpDelete) && c.Op != ChangeRemove && c.Op != ChangeRetry {
 		return ErrAreaDeleting
 	}
 	addOp := func(op Op) { a.RequestedOps = SortOps(append(a.RequestedOps, op)) }
@@ -1341,6 +1344,10 @@ func applyChange(a *Area, c PlanChange, now time.Time) error {
 		}
 		addOp(OpReimport)
 		a.DesiredRev++
+	case ChangeRetry:
+		if !a.Pending() {
+			return ErrNothingPending
+		}
 	default:
 		return fmt.Errorf("%w: change %q", ErrInvalidArea, c.Op)
 	}

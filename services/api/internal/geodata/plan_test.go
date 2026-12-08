@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -332,6 +333,34 @@ func TestPlan_ApplyChanges(t *testing.T) {
 		if _, _, err := applyChanges(areas, bad, now); err == nil {
 			t.Errorf("change %+v accepted", bad[0])
 		}
+	}
+}
+
+func TestPlan_RetryChange(t *testing.T) {
+	now := time.Now()
+	// Nothing pending: nothing to retry.
+	if _, _, err := applyChanges([]Area{adoptedArea(FeatureOSMData)}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now); !errors.Is(err, ErrNothingPending) {
+		t.Fatalf("retry without work = %v", err)
+	}
+	// A failed new area: the preview shows its pending work as stored.
+	failed := newPlanArea(FeatureOSMData, FeatureElevation)
+	failed.LastError = &ErrorInfo{Code: CodeInsufficientDisk}
+	hypo, order, err := applyChanges([]Area{failed}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now)
+	if err != nil || !slices.Equal(order, []string{"tl"}) || hypo["tl"].DesiredRev != 1 {
+		t.Fatalf("retry = %+v %v %v", hypo, order, err)
+	}
+	p, _ := planSteps(hypo["tl"], planTestInputs(false), rates{}, nil)
+	if !p.HasStep(StepSourceFetch) || !p.HasStep(StepDEMDownload) {
+		t.Fatalf("retry steps = %v", stepNames(p))
+	}
+	// A pending delete may be retried, unlike other changes.
+	deleting := adoptedArea(FeatureOSMData)
+	deleting.RequestedOps, deleting.DesiredRev = []Op{OpDelete}, 2
+	if _, _, err := applyChanges([]Area{deleting}, []PlanChange{{Op: ChangeRetry, ID: "tl"}}, now); err != nil {
+		t.Fatalf("retry of a delete = %v", err)
+	}
+	if _, _, err := applyChanges([]Area{deleting}, []PlanChange{{Op: ChangeReimport, ID: "tl"}}, now); !errors.Is(err, ErrAreaDeleting) {
+		t.Fatalf("reimport of a deleting area = %v", err)
 	}
 }
 
