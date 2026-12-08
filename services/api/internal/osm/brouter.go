@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/extproc"
 )
 
 // BRouterPaths holds configurable filesystem paths for BRouter operations.
@@ -161,7 +162,7 @@ func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths,
 		reporter.SetProgress(int64(i * 100 / len(steps)))
 		slog.Info("brouter: running step", "step", s.name, "index", i+1, "total", len(steps))
 
-		cmd := exec.CommandContext(ctx, "java", s.args...)
+		cmd := extproc.Command(ctx, "java", s.args...)
 		cmd.Dir = tmpBase
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -274,7 +275,7 @@ func mergePBFs(ctx context.Context, osmDataDir string, pbfFiles []string) (strin
 	args := append([]string{"merge", "-o", merged, "--overwrite"}, pbfFiles...)
 
 	slog.Info("brouter: merging PBF files", "count", len(pbfFiles), "output", merged)
-	cmd := exec.CommandContext(ctx, "osmium", args...)
+	cmd := extproc.Command(ctx, "osmium", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
