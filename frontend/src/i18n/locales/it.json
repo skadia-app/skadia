@@ -10309,7 +10309,18 @@
       "osm_enrichment_spatial_failed": "Arricchimento dei dati cartografici non riuscito",
       "osm_enrichment_empty_extent": "Arricchimento non possibile: la zona non contiene sentieri o strade",
       "withMessage": "Errore: {{message}}",
-      "unknown": "Errore sconosciuto {{code}}"
+      "unknown": "Errore sconosciuto {{code}}",
+      "step_unavailable": "{{step}} non è disponibile su questo server, perché questa istanza funziona senza la funzione necessaria. Esegui l’aggiornamento su un’istanza che la offre.",
+      "volume_not_configured": "La directory dei dati per {{volume}} non è configurata sul server. Configurala e riprova.",
+      "source_fetch_failed": "Il download o l’aggiornamento del file della mappa non è riuscito. Controlla la connessione a Internet e lo spazio libero su disco, poi riprova.",
+      "cells_failed_one": "Non è stato possibile scaricare 1 cella. Il resto è stato conservato; riprova per scaricare la cella mancante.",
+      "cells_failed_other": "Non è stato possibile scaricare {{count}} celle. Il resto è stato conservato; riprova per scaricare le celle mancanti.",
+      "coverage_build_failed": "La creazione dei dati dell’ambiente non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
+      "coverage_not_loaded": "I riquadri di routing non sono stati creati perché i dati dell’ambiente non sono caricati. Aggiorna prima i dati dell’ambiente, poi crea di nuovo i riquadri di routing.",
+      "routing_tiles_failed": "La creazione dei riquadri di routing non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
+      "routing_rebuild_in_progress": "Su questo server è già in corso la creazione di riquadri di routing. Attendi che termini, poi riprova.",
+      "osm_remove_failed": "La rimozione dei dati della mappa non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
+      "step_failed": "Il passaggio «{{step}}» non è riuscito. I dettagli sono nel log del server."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10534,6 +10545,9 @@
       "empty": "Su questo server non è ancora configurata nessuna zona.",
       "loadError": "Non è stato possibile caricare le zone.",
       "adminHint": "Gestisci le zone e i geodati di questo server in <a>Admin › Dati</a>."
+    },
+    "source_remove": {
+      "file_kept": "Il file della mappa {{source}} non ha potuto essere eliminato ed è rimasto sul server. L’area è stata comunque rimossa. Elimina il file manualmente per liberare spazio."
     }
   }
 }

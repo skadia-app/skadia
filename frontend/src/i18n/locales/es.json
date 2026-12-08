@@ -10309,7 +10309,18 @@
       "osm_enrichment_spatial_failed": "Error al enriquecer los datos cartográficos",
       "osm_enrichment_empty_extent": "No se puede enriquecer: la zona no contiene caminos",
       "withMessage": "Error: {{message}}",
-      "unknown": "Error desconocido {{code}}"
+      "unknown": "Error desconocido {{code}}",
+      "step_unavailable": "{{step}} no está disponible en este servidor, porque esta instancia funciona sin la función necesaria. Ejecuta la actualización en una instancia que la ofrezca.",
+      "volume_not_configured": "El directorio de datos de {{volume}} no está configurado en el servidor. Configúralo y vuelve a intentarlo.",
+      "source_fetch_failed": "Falló la descarga o la actualización del archivo de mapa. Comprueba la conexión a Internet y el espacio libre en disco, y vuelve a intentarlo.",
+      "cells_failed_one": "No se pudo descargar 1 celda. El resto se conservó; vuelve a intentarlo para obtener la celda que falta.",
+      "cells_failed_other": "No se pudieron descargar {{count}} celdas. El resto se conservó; vuelve a intentarlo para obtener las celdas que faltan.",
+      "coverage_build_failed": "Falló la creación de los datos del entorno. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
+      "coverage_not_loaded": "No se crearon los mosaicos de enrutamiento porque los datos del entorno no están cargados. Actualiza primero los datos del entorno y vuelve a crear los mosaicos de enrutamiento.",
+      "routing_tiles_failed": "Falló la creación de los mosaicos de enrutamiento. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
+      "routing_rebuild_in_progress": "En este servidor ya se están creando mosaicos de enrutamiento. Espera a que termine y vuelve a intentarlo.",
+      "osm_remove_failed": "Falló la eliminación de los datos del mapa. Vuelve a intentarlo; si sigue fallando, revisa el registro del servidor.",
+      "step_failed": "El paso «{{step}}» falló. Los detalles están en el registro del servidor."
     },
     "plan": {
       "title": "Qué va a pasar",
@@ -10534,6 +10545,9 @@
       "empty": "Todavía no hay zonas configuradas en este servidor.",
       "loadError": "No se pudieron cargar las zonas.",
       "adminHint": "Gestiona las zonas y los geodatos de este servidor en <a>Admin › Datos</a>."
+    },
+    "source_remove": {
+      "file_kept": "No se pudo eliminar el archivo de mapa {{source}} y se conservó en el servidor. El área se eliminó de todos modos. Elimina el archivo manualmente para liberar espacio."
     }
   }
 }

@@ -10309,7 +10309,18 @@
       "osm_enrichment_spatial_failed": "Enriching the map data failed",
       "osm_enrichment_empty_extent": "Enrichment not possible: the area contains no ways",
       "withMessage": "Error: {{message}}",
-      "unknown": "Unknown error {{code}}"
+      "unknown": "Unknown error {{code}}",
+      "step_unavailable": "{{step}} is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
+      "volume_not_configured": "The data directory for {{volume}} is not set up on the server. Configure it, then try again.",
+      "source_fetch_failed": "Downloading or updating the map file failed. Check the internet connection and the free disk space, then try again.",
+      "cells_failed_one": "1 cell could not be downloaded. The rest was kept; try again to fetch the missing cell.",
+      "cells_failed_other": "{{count}} cells could not be downloaded. The rest was kept; try again to fetch the missing cells.",
+      "coverage_build_failed": "Building the surroundings data failed. Try again; if it keeps failing, check the server log.",
+      "coverage_not_loaded": "The routing tiles were not built because the surroundings data is not loaded. Update the surroundings data first, then build the routing tiles again.",
+      "routing_tiles_failed": "Building the routing tiles failed. Try again; if it keeps failing, check the server log.",
+      "routing_rebuild_in_progress": "Routing tiles are already being built on this server. Wait until that has finished, then try again.",
+      "osm_remove_failed": "Removing the map data failed. Try again; if it keeps failing, check the server log.",
+      "step_failed": "The step “{{step}}” failed. Check the server log for details."
     },
     "plan": {
       "title": "What happens",
@@ -10534,6 +10545,9 @@
       "empty": "No areas are set up on this server yet.",
       "loadError": "The areas could not be loaded.",
       "adminHint": "Manage the areas and geodata of this server under <a>Admin › Data</a>."
+    },
+    "source_remove": {
+      "file_kept": "The map file {{source}} could not be deleted and was kept on the server. The area was removed anyway. Delete the file manually to free the space."
     }
   }
 }
