@@ -522,7 +522,11 @@ func TestEngine_SelfFencing(t *testing.T) {
 func TestEngine_ShutdownBranchAndReclaim(t *testing.T) {
 	env := newEngineTestEnv(t)
 	b := newBlocker(true)
-	def := env.register("sd", b.run, func(d *Definition) { d.Retry = []time.Duration{time.Hour} })
+	since := make(chan time.Time, 4)
+	def := env.register("sd", func(ctx context.Context, rc RunContext) error {
+		since <- rc.ContinuesSince
+		return b.run(ctx, rc)
+	}, func(d *Definition) { d.Retry = []time.Duration{time.Hour} })
 	id := env.insertSchedule(def.Key, Timing{}, dueNow())
 	_, _ = env.pool.Exec(context.Background(), `UPDATE task_schedules SET consecutive_failures = 2, last_status = 'failed' WHERE id = $1::uuid`, id)
 	var notified atomic.Int32
@@ -531,6 +535,9 @@ func TestEngine_ShutdownBranchAndReclaim(t *testing.T) {
 	ctx := context.Background()
 	a.claimPass(ctx)
 	first := b.waitStart(t)
+	if cs := <-since; !cs.IsZero() {
+		t.Fatalf("first run ContinuesSince = %v, want zero", cs)
+	}
 	a.BeginShutdown(ctx)
 	waitFor(t, "shutdown completion", func() bool { st, _, _ := env.jobStatus(first); return st == "failed" })
 	_, errText, _ := env.jobStatus(first)
@@ -560,6 +567,9 @@ func TestEngine_ShutdownBranchAndReclaim(t *testing.T) {
 	cs, _ := time.Parse(time.RFC3339Nano, r[1].meta["continues_since"].(string))
 	if !cs.Equal(r[0].startedAt) {
 		t.Fatalf("continues_since = %v, want %v", cs, r[0].startedAt)
+	}
+	if got := <-since; !got.Equal(r[0].startedAt) {
+		t.Fatalf("RunContext.ContinuesSince = %v, want %v", got, r[0].startedAt)
 	}
 	close(b.release)
 	waitFor(t, "second run done", func() bool { return env.runs(id)[1].status == "completed" })
@@ -655,6 +665,16 @@ func TestEngine_AutomaticRequestDeferredByWindow(t *testing.T) {
 	if got := s.NextRunAt.UTC().Format("15:04"); got != start {
 		t.Fatalf("deferred to %s, want window start %s", got, start)
 	}
+	// Once the window is open, the run of the automatic request carries
+	// triggered_by task.
+	env.set[SettingMaintenanceWindow] = `{"enabled":false,"start":"00:00","end":"06:00"}`
+	_, _ = env.pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = now() - interval '1 second' WHERE id = $1::uuid`, id)
+	a.claimPass(ctx)
+	waitFor(t, "automatic run", func() bool { r := env.runs(id); return len(r) == 1 && r[0].status == "completed" })
+	if r := env.runs(id); r[0].triggeredBy != TriggerTask {
+		t.Fatalf("triggered_by = %q, want %q", r[0].triggeredBy, TriggerTask)
+	}
+	env.set[SettingMaintenanceWindow] = fmt.Sprintf(`{"enabled":true,"start":%q,"end":%q}`, start, end)
 	// A pending manual request is not replaced by an automatic one.
 	if _, err := a.RequestRun(ctx, def.Builtin.Key, Manual); err != nil {
 		t.Fatal(err)
@@ -791,12 +811,19 @@ func TestEngine_RerunAfterFailingRunAndNoSecondRun(t *testing.T) {
 	ctx := context.Background()
 	a.claimPass(ctx)
 	b.waitStart(t)
-	// Due times passing during the run start nothing.
+	// A due time passing during the run starts nothing and stays due. The
+	// completion sets next_run_at to NULL at the claim, so the due time is
+	// set into the past by hand to reach the active-run check of the claim.
+	past := time.Now().Add(-time.Minute)
+	_, _ = env.pool.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2 WHERE id = $1::uuid`, id, past)
 	for range 3 {
 		a.claimPass(ctx)
 	}
 	if n := len(env.runs(id)); n != 1 {
 		t.Fatalf("runs during the run = %d", n)
+	}
+	if s := env.schedule(id); s.NextRunAt == nil || !s.NextRunAt.Equal(past.Truncate(time.Microsecond)) {
+		t.Fatalf("due time during the run = %v, want it left due at %v", s.NextRunAt, past)
 	}
 	res, err := a.RequestRun(ctx, def.Builtin.Key, Manual)
 	if err != nil || res.Status != StatusQueuedAfterCurrent {
@@ -894,6 +921,17 @@ func TestEngine_ResumableTakeover(t *testing.T) {
 	if _, _, w := env.jobStatus(jobID); *w != dead.WorkerID() || resumed.Load() != 0 {
 		t.Fatal("taken over before TakeoverAfter")
 	}
+	// Dead for longer than TakeoverAfter: two reapers take it over once.
+	env.killWorker(dead.WorkerID(), 200*time.Second)
+	var wgLong sync.WaitGroup
+	wgLong.Go(func() { r1.reapJobs(ctx) })
+	wgLong.Go(func() { r2.reapJobs(ctx) })
+	wgLong.Wait()
+	if st, _, w := env.jobStatus(jobID); st != "running" || resumed.Load() != 1 || (*w != r1.WorkerID() && *w != r2.WorkerID()) {
+		t.Fatalf("takeover after TakeoverAfter = %s %v resumed %d", st, w, resumed.Load())
+	}
+	// Put it back on the dead worker for the no-row path below.
+	_, _ = env.pool.Exec(ctx, `UPDATE background_jobs SET worker_id = $2 WHERE id = $1::uuid`, jobID, dead.WorkerID())
 	// A worker that shut down in order (no row) is taken over at once, once.
 	_, _ = env.pool.Exec(ctx, `DELETE FROM task_workers WHERE worker_id = $1`, dead.WorkerID())
 	var wg sync.WaitGroup
@@ -901,7 +939,7 @@ func TestEngine_ResumableTakeover(t *testing.T) {
 	wg.Go(func() { r2.reapJobs(ctx) })
 	wg.Wait()
 	st, _, w := env.jobStatus(jobID)
-	if st != "running" || resumed.Load() != 1 || (*w != r1.WorkerID() && *w != r2.WorkerID()) {
+	if st != "running" || resumed.Load() != 2 || (*w != r1.WorkerID() && *w != r2.WorkerID()) {
 		t.Fatalf("takeover = %s %v resumed %d", st, w, resumed.Load())
 	}
 	// Non-resumable orphans of the dead worker are failed as interrupted.
