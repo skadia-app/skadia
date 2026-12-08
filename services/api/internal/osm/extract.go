@@ -71,9 +71,10 @@ func MergeArgs(inputs []string, out, format string) []string {
 }
 
 // TimeFilterArgs returns the osmium arguments that keep, of every object of
-// in, only the version valid now.
+// in, only the version valid now. in is always a PBF written by a merge; its
+// format is named because a temporary name carries no usable extension.
 func TimeFilterArgs(in, out, format string) []string {
-	return []string{"time-filter", in, "-o", out, "--overwrite", "-f", format}
+	return []string{"time-filter", "-F", osmiumPBF, in, "-o", out, "--overwrite", "-f", format}
 }
 
 // runOsmium runs osmium with args; tests replace it.
