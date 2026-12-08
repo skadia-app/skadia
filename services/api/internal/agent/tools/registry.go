@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -102,6 +103,9 @@ type Tool struct {
 
 	Capability           *ToolCapability
 	RequiredCapabilities []string
+	// Requires lists tools loaded together with this tool (resolved
+	// transitively). Register fills it from toolDependencies when unset.
+	Requires []string
 }
 
 type ToolCapability struct {
@@ -227,6 +231,9 @@ func (r *Registry) Register(t *Tool) {
 	if t.Capability == nil {
 		capability := inferToolCapability(t)
 		t.Capability = &capability
+	}
+	if t.Requires == nil {
+		t.Requires = slices.Clone(toolDependencies[t.Name])
 	}
 	r.tools[t.Name] = t
 }

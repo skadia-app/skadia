@@ -135,6 +135,10 @@ func (r *fixtureToolRuntime) DefinitionsForUser(filter []string, prefs *agent.Ch
 	return r.reg.DefinitionsForUser(filter, prefs, isAdmin)
 }
 
+func (r *fixtureToolRuntime) ToolCatalog(_ context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
+	return r.reg.Catalog(req, nil)
+}
+
 func (r *fixtureToolRuntime) Execute(_ context.Context, req agent.ToolRuntimeRequest, _ agent.SSESink) (agent.ToolRuntimeResult, error) {
 	record := recordedToolCall{Tool: req.ToolName, Args: append(json.RawMessage(nil), req.Args...)}
 	defer func() {
@@ -199,13 +203,14 @@ type modelRequest struct {
 // every tool it names is offered in the request; otherwise the model gives up
 // on the script, records the missing tools, and answers with text.
 type scriptedModel struct {
-	mu       sync.Mutex
-	script   [][]scriptedCall
-	next     int
-	answer   string
-	callSeq  int
-	requests []modelRequest
-	missing  []string
+	mu        sync.Mutex
+	script    [][]scriptedCall
+	next      int
+	answer    string
+	callSeq   int
+	loadCalls int
+	requests  []modelRequest
+	missing   []string
 }
 
 func newScriptedModel(script [][]scriptedCall, answer string) *scriptedModel {
@@ -232,21 +237,38 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 		}
 		if len(missing) == 0 {
 			m.next++
-			deltas := make([]llmwire.ToolCallDelta, 0, len(step))
-			for idx, call := range step {
-				m.callSeq++
-				args := string(call.Args)
-				if strings.TrimSpace(args) == "" {
-					args = "{}"
-				}
-				deltas = append(deltas, llmwire.ToolCallDelta{Index: int64(idx), ID: fmt.Sprintf("call_%d", m.callSeq), Name: call.Tool, Args: args})
+			calls := make([]scriptedCall, 0, len(step))
+			for _, call := range step {
+				calls = append(calls, call)
 			}
-			return &sliceStream{events: []llmwire.ChatStreamEvent{{ToolCalls: deltas, FinishReason: "tool_calls"}}}
+			return m.emitCalls(calls)
+		}
+		// Like a model that reads the tool directory: load what is missing.
+		if slices.Contains(offered, agent.MetaToolLoadTools) && m.loadCalls < 3 {
+			m.loadCalls++
+			args, _ := json.Marshal(map[string]any{"names": missing})
+			return m.emitCalls([]scriptedCall{{Tool: agent.MetaToolLoadTools, Args: args}})
 		}
 		m.missing = append(m.missing, missing...)
 		m.next = len(m.script)
 	}
+	if params.ToolChoice == "required" && slices.Contains(offered, agent.MetaToolAnswerWithoutTools) {
+		return m.emitCalls([]scriptedCall{{Tool: agent.MetaToolAnswerWithoutTools, Args: json.RawMessage(`{}`)}})
+	}
 	return &sliceStream{events: []llmwire.ChatStreamEvent{{Delta: m.answer, FinishReason: "stop"}}}
+}
+
+func (m *scriptedModel) emitCalls(calls []scriptedCall) agent.ChatStream {
+	deltas := make([]llmwire.ToolCallDelta, 0, len(calls))
+	for idx, call := range calls {
+		m.callSeq++
+		args := string(call.Args)
+		if strings.TrimSpace(args) == "" {
+			args = "{}"
+		}
+		deltas = append(deltas, llmwire.ToolCallDelta{Index: int64(idx), ID: fmt.Sprintf("call_%d", m.callSeq), Name: call.Tool, Args: args})
+	}
+	return &sliceStream{events: []llmwire.ChatStreamEvent{{ToolCalls: deltas, FinishReason: "tool_calls"}}}
 }
 
 func (m *scriptedModel) completed() bool {
@@ -426,6 +448,7 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 func runScenario(ctx context.Context, run harnessRun, scenario conversationScenario, language string) scenarioOutcome {
 	outcome := scenarioOutcome{Scenario: scenario.ID, Language: language, Profile: run.Profile, Passed: true}
 	history := []agent.ChatHistoryMessage{}
+	previousTools := []string(nil)
 	for idx, turn := range scenario.Turns {
 		message := turn.Messages[language]
 		stream, scripted := run.StreamFor(turn, language)
@@ -444,6 +467,8 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 			Message:   message,
 			History:   append([]agent.ChatHistoryMessage(nil), history...),
 			IsAdmin:   run.IsAdmin,
+
+			PreviousTurnTools: slices.Clone(previousTools),
 		}, sink)
 		cancel()
 		result := turnOutcome{Turn: idx, Message: message, Calls: run.Runtime.takeCalls(), Events: sink.events, DurationMS: time.Since(started).Milliseconds()}
@@ -477,6 +502,13 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 		}
 		outcome.Turns = append(outcome.Turns, result)
 
+		// Like the chat handler: the tools called in this turn, in call order.
+		previousTools = previousTools[:0]
+		for _, call := range result.Calls {
+			if !slices.Contains(previousTools, call.Tool) {
+				previousTools = append(previousTools, call.Tool)
+			}
+		}
 		history = append(history, agent.ChatHistoryMessage{Role: "user", Content: message})
 		if result.Error == "" && strings.TrimSpace(result.Answer) != "" {
 			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer})

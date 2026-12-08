@@ -101,15 +101,14 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	}
 }
 
-// CheckToolAdmission applies the per-turn admission rules for a tool call
-// before capability, admin, and executor checks. Test runtimes use it so they
-// admit exactly the calls the production runtime admits.
-func CheckToolAdmission(tool *Tool, req agent.ToolRuntimeRequest) error {
+// CheckToolAdmission applies the per-turn admission rule for a tool call
+// before capability, admin, and executor checks: only tools offered or loaded
+// in this turn are executable. Write tools additionally pass the user's write
+// permission check in the executor. Test runtimes use it so they admit
+// exactly the calls the production runtime admits.
+func CheckToolAdmission(_ *Tool, req agent.ToolRuntimeRequest) error {
 	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
 		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
-	}
-	if tool.Permission != PermissionRead && req.EnforceTools && !req.WriteIntent {
-		return fmt.Errorf("write tool is not available for this turn: %s", req.ToolName)
 	}
 	return nil
 }

@@ -15,6 +15,9 @@ type ChatRequest struct {
 	Message   string               `json:"message"`
 	History   []ChatHistoryMessage `json:"history,omitempty"`
 	IsAdmin   bool                 `json:"-"`
+	// PreviousTurnTools lists the tools called in the session's previous
+	// assistant turn; index and domains mode preload them.
+	PreviousTurnTools []string `json:"-"`
 }
 
 type ChatHistoryMessage struct {
@@ -38,28 +41,33 @@ const (
 )
 
 type SSEEvent struct {
-	Type           string          `json:"type"`
-	ID             string          `json:"id"`
-	Step           string          `json:"step,omitempty"`
-	Delta          string          `json:"delta,omitempty"`
-	ToolCallID     string          `json:"tool_call_id,omitempty"`
-	Tool           string          `json:"tool,omitempty"`
-	Tools          []string        `json:"tools,omitempty"`
-	Args           json.RawMessage `json:"args,omitempty"`
-	Summary        string          `json:"summary,omitempty"`
-	Preview        any             `json:"preview,omitempty"`
-	Question       string          `json:"question,omitempty"`
-	ExpiresAt      *time.Time      `json:"expires_at_iso,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Intent         string          `json:"intent,omitempty"`
-	ExpansionLevel *int            `json:"expansion_level,omitempty"`
-	OmittedTools   []ToolOmission  `json:"omitted_tools,omitempty"`
-	Sources        []string        `json:"sources,omitempty"`
-	Hops           int             `json:"hops,omitempty"`
-	ContextWindow  int             `json:"context_window,omitempty"`
-	Usage          *TokenUsage     `json:"usage,omitempty"`
-	ContextUsage   *TokenUsage     `json:"context_usage,omitempty"`
-	Error          string          `json:"error,omitempty"`
+	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	Step       string          `json:"step,omitempty"`
+	Delta      string          `json:"delta,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Tool       string          `json:"tool,omitempty"`
+	Tools      []string        `json:"tools,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	Preview    any             `json:"preview,omitempty"`
+	Question   string          `json:"question,omitempty"`
+	ExpiresAt  *time.Time      `json:"expires_at_iso,omitempty"`
+	Reason     string          `json:"reason,omitempty"`
+	// Mode, PreselectedFrom and Evicted describe the tool offer in
+	// chat.tools_loaded.
+	Mode            string            `json:"mode,omitempty"`
+	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
+	Evicted         []string          `json:"evicted,omitempty"`
+	Intent          string            `json:"intent,omitempty"`
+	ExpansionLevel  *int              `json:"expansion_level,omitempty"`
+	OmittedTools    []ToolOmission    `json:"omitted_tools,omitempty"`
+	Sources         []string          `json:"sources,omitempty"`
+	Hops            int               `json:"hops,omitempty"`
+	ContextWindow   int               `json:"context_window,omitempty"`
+	Usage           *TokenUsage       `json:"usage,omitempty"`
+	ContextUsage    *TokenUsage       `json:"context_usage,omitempty"`
+	Error           string            `json:"error,omitempty"`
 }
 
 type TokenUsage struct {
@@ -88,7 +96,6 @@ type ToolRuntimeRequest struct {
 	Args         json.RawMessage
 	AllowedTools []string
 	EnforceTools bool
-	WriteIntent  bool
 	IsAdmin      bool
 }
 

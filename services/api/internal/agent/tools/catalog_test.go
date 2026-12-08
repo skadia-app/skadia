@@ -1,0 +1,144 @@
+package tools
+
+import (
+	"slices"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+)
+
+func catalogTestRegistry() *Registry {
+	reg := NewRegistry()
+	RegisterAll(reg)
+	return reg
+}
+
+func allWritesEnabled(reg *Registry) *agent.ChatPreferences {
+	prefs := &agent.ChatPreferences{ChatWriteToolsEnabled: true}
+	for _, name := range reg.Names() {
+		if tool, _ := reg.Get(name); tool.Permission != PermissionRead {
+			prefs.ChatAllowedWriteTools = append(prefs.ChatAllowedWriteTools, name)
+		}
+	}
+	return prefs
+}
+
+func TestToolRequiresNameRegisteredTools(t *testing.T) {
+	reg := catalogTestRegistry()
+	for name, deps := range toolDependencies {
+		if _, ok := reg.Get(name); !ok {
+			t.Errorf("toolDependencies names unregistered tool %q", name)
+		}
+		for _, dep := range deps {
+			if _, ok := reg.Get(dep); !ok {
+				t.Errorf("%s requires unregistered tool %q", name, dep)
+			}
+		}
+	}
+	// The workflow dependencies named for bulk writes must hold.
+	want := map[string]string{
+		"bulk_tag_activities":                 "preview_activity_selection",
+		"batch_set_activity_gear":             "preview_activity_selection",
+		"start_recompute_activities":          "preview_activity_selection",
+		"apply_automation_rule_retroactively": "dry_run_rule",
+	}
+	for tool, dep := range want {
+		if !slices.Contains(reg.RequiresClosure(tool), dep) {
+			t.Errorf("%s must require %s", tool, dep)
+		}
+	}
+	if got := reg.RequiresClosure("plan_route_between"); !slices.Contains(got, "get_routing_coverage") || !slices.Contains(got, "get_agent_service_status") {
+		t.Errorf("plan_route_between requires %v", got)
+	}
+}
+
+func TestEveryToolHasCapabilityAreaOrIsException(t *testing.T) {
+	exceptions := []string{"resolve_entity", "run_sql", "get_agent_service_status"}
+	reg := catalogTestRegistry()
+	for _, name := range reg.Names() {
+		tool, _ := reg.Get(name)
+		area := tool.Capability.Area
+		if !slices.Contains(capabilityAreaOrder, area) {
+			t.Errorf("%s has unknown area %q", name, area)
+		}
+		if area == "other" && !slices.Contains(exceptions, name) {
+			t.Errorf("%s falls into area other and is not on the exception list", name)
+		}
+	}
+}
+
+func TestCatalogVisibilityAndReasons(t *testing.T) {
+	reg := catalogTestRegistry()
+
+	none := reg.Catalog(agent.ToolCatalogRequest{Prefs: &agent.ChatPreferences{}, SQLEnabled: true}, nil)
+	writeCount := len(allWritesEnabled(reg).ChatAllowedWriteTools)
+	if none.DisabledWrites != writeCount {
+		t.Errorf("DisabledWrites = %d, want %d", none.DisabledWrites, writeCount)
+	}
+	for _, info := range none.Visible {
+		if info.Write {
+			t.Errorf("write tool %s visible without permission", info.Name)
+		}
+	}
+	if none.Unavailable["update_gear_metadata"] != agent.ToolUnavailableDisabledByUser {
+		t.Errorf("update_gear_metadata reason = %q", none.Unavailable["update_gear_metadata"])
+	}
+
+	all := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true, IsAdmin: true}, nil)
+	if all.DisabledWrites != 0 {
+		t.Errorf("DisabledWrites = %d with all writes enabled", all.DisabledWrites)
+	}
+	if len(all.Visible) != len(reg.Names()) {
+		t.Errorf("visible %d of %d tools for an admin with all writes", len(all.Visible), len(reg.Names()))
+	}
+
+	noSQL := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: false, IsAdmin: true}, nil)
+	for _, info := range noSQL.Visible {
+		if info.Name == "run_sql" {
+			t.Fatal("run_sql visible with the SQL agent disabled")
+		}
+	}
+	if noSQL.Unavailable["run_sql"] != agent.ToolUnavailableDisabledByUser {
+		t.Errorf("run_sql reason = %q", noSQL.Unavailable["run_sql"])
+	}
+
+	capped := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true}, func(tool *Tool) string {
+		if tool.Name == "search_documents" {
+			return "documents_disabled"
+		}
+		return ""
+	})
+	if capped.Unavailable["search_documents"] != agent.ToolUnavailableCapabilityUnavailable {
+		t.Errorf("search_documents reason = %q", capped.Unavailable["search_documents"])
+	}
+	for name, tool := range reg.tools {
+		if tool.RequiresAdmin && capped.Unavailable[name] != agent.ToolUnavailableAdminOnly {
+			t.Errorf("%s reason for non-admin = %q", name, capped.Unavailable[name])
+		}
+	}
+}
+
+func TestAreaSkillsNameKnownAreas(t *testing.T) {
+	for area := range agent.AreaSkills() {
+		if !slices.Contains(capabilityAreaOrder, area) {
+			t.Errorf("skill mapping names unknown area %q", area)
+		}
+	}
+}
+
+func TestToolSummaryIsShortFirstSentence(t *testing.T) {
+	reg := catalogTestRegistry()
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: allWritesEnabled(reg), SQLEnabled: true, IsAdmin: true}, nil)
+	for _, info := range catalog.Visible {
+		if info.Summary == "" {
+			t.Errorf("%s has an empty summary", info.Name)
+		}
+		if n := utf8.RuneCountInString(info.Summary); n > toolSummaryMaxRunes {
+			t.Errorf("%s summary has %d runes", info.Name, n)
+		}
+	}
+	if got := toolSummary("Find gear. Returns IDs."); got != "Find gear." {
+		t.Errorf("toolSummary = %q", got)
+	}
+}

@@ -1,0 +1,886 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+)
+
+// Tool exposure modes. The mode is chosen per turn from the context budget:
+// full offers every visible tool, index offers a tool directory plus
+// load_tools, domains offers an area directory plus load_tools.
+const (
+	ExposureAuto    = "auto"
+	ExposureFull    = "full"
+	ExposureIndex   = "index"
+	ExposureDomains = "domains"
+)
+
+// Meta tools live in the agent loop, not in the registry: they need per-turn
+// state, are not audited, and are not part of the capability manifest.
+const (
+	MetaToolLoadTools          = "load_tools"
+	MetaToolAnswerWithoutTools = "answer_without_tools"
+)
+
+// Sources of a loaded tool, reported in chat.tools_loaded.
+const (
+	ToolSourceCore         = "core"
+	ToolSourcePreviousTurn = "previous_turn"
+	ToolSourceKeywords     = "keywords"
+	ToolSourceLoadTools    = "load_tools"
+)
+
+const (
+	// exposureMinPreloadTokens is P_min: room for the basic kit and a few
+	// preselected definitions in index and domains mode.
+	exposureMinPreloadTokens = 500
+	// exposureReserveFraction and exposureReserveMinTokens define V, the
+	// reserve for history, the question, and tool results.
+	exposureReserveFraction  = 0.20
+	exposureReserveMinTokens = 1000
+	// maxLoadToolsCallsPerTurn bounds load_tools calls in one turn.
+	maxLoadToolsCallsPerTurn = 3
+	// maxMetaStepsPerTurn bounds steps with only meta tool calls; such steps
+	// do not count as a step of the turn.
+	maxMetaStepsPerTurn = maxLoadToolsCallsPerTurn + 1
+)
+
+func isMetaTool(name string) bool {
+	return name == MetaToolLoadTools || name == MetaToolAnswerWithoutTools
+}
+
+// handleMetaCall runs load_tools or answer_without_tools and returns the tool
+// result. isMeta is false for registry tools.
+func (s *exposureState) handleMetaCall(call pendingToolCall) (content string, isMeta bool, isError bool) {
+	switch call.Name {
+	case MetaToolLoadTools:
+		result := s.loadTools(call.Args)
+		return marshalResult(result), true, result.Error != ""
+	case MetaToolAnswerWithoutTools:
+		s.answerWithoutTools = true
+		return `{"status":"ok"}`, true, false
+	default:
+		return "", false, false
+	}
+}
+
+// notLoadedMessage explains why a tool call outside the offer was refused.
+func (s *exposureState) notLoadedMessage(name string) string {
+	if _, ok := s.catalog.lookup(name); ok {
+		return fmt.Sprintf("Error: tool %q is not loaded. Load it with load_tools first.", name)
+	}
+	reason := s.catalog.Unavailable[name]
+	if reason == "" {
+		reason = ToolUnavailableUnknown
+	}
+	return fmt.Sprintf("Error: tool %q is not available (%s).", name, reason)
+}
+
+// areaSkills maps capability areas to the skills that describe them. Areas
+// without a skill (automation_tags, capabilities, other) load only tools.
+var areaSkills = map[string][]string{
+	"activities":       {"activities"},
+	"routing":          {"routing"},
+	"segments":         {"segments"},
+	"gear":             {"gear"},
+	"documents_photos": {"photos"},
+	"health_training":  {"health", "training"},
+	"geo":              {"geo"},
+}
+
+// AreaSkills returns a copy of the area-to-skill mapping.
+func AreaSkills() map[string][]string {
+	out := make(map[string][]string, len(areaSkills))
+	for area, skills := range areaSkills {
+		out[area] = slices.Clone(skills)
+	}
+	return out
+}
+
+// ContextWindowTooSmallError reports that no exposure mode fits the window.
+type ContextWindowTooSmallError struct {
+	Required   int
+	Configured int
+}
+
+func (e *ContextWindowTooSmallError) Error() string {
+	return fmt.Sprintf("context window too small: %d tokens required, %d configured", e.Required, e.Configured)
+}
+
+// exposureState holds the tool offer of one turn.
+type exposureState struct {
+	mode      string
+	requested string
+	reason    string
+
+	catalog ToolCatalog
+	skills  map[string]*Skill
+	profile *ModelProfile
+	window  int
+	// basePrompt is the mode-independent rules part of the system prompt.
+	basePrompt string
+	// forceFirstTool requires a tool call in the first step (index/domains).
+	forceFirstTool bool
+
+	loaded    []string
+	source    map[string]string
+	lastUsed  map[string]int
+	clock     int
+	protected map[string]bool
+	evicted   []string
+	// preloadSkills are skill texts in the system prompt (index/domains).
+	preloadSkills []*Skill
+	// pre is the preselection of this turn, reused when full mode switches
+	// to index mode.
+	pre preselection
+
+	loadCalls          int
+	answerWithoutTools bool
+}
+
+func exposureReserveTokens(window int) int {
+	reserve := int(float64(window) * exposureReserveFraction)
+	if reserve < exposureReserveMinTokens {
+		reserve = exposureReserveMinTokens
+	}
+	return reserve
+}
+
+func normalizeExposureMode(mode string) string {
+	switch mode {
+	case ExposureFull, ExposureIndex, ExposureDomains:
+		return mode
+	default:
+		return ExposureAuto
+	}
+}
+
+// SelectExposure chooses the exposure mode for a turn from the budget
+// equation F(mode) + P + R + V <= W.
+func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *ModelProfile, window int, basePrompt string, forceFirstTool bool) (*exposureState, error) {
+	state := &exposureState{
+		catalog:    catalog,
+		skills:     skills,
+		profile:    profile,
+		window:     window,
+		basePrompt: basePrompt,
+		source:     map[string]string{},
+		lastUsed:   map[string]int{},
+		protected:  map[string]bool{},
+	}
+	requested := ExposureAuto
+	if profile != nil {
+		requested = normalizeExposureMode(profile.ToolExposure)
+	}
+	state.requested = requested
+	if window <= 0 {
+		state.mode = ExposureFull
+		if requested != ExposureAuto {
+			state.mode = requested
+		}
+		state.reason = "no_context_window"
+		state.initKit(forceFirstTool)
+		return state, nil
+	}
+	if requested != ExposureAuto {
+		if state.modeFits(requested, forceFirstTool) {
+			state.mode = requested
+			state.reason = "profile_setting"
+			state.initKit(forceFirstTool)
+			return state, nil
+		}
+		state.reason = "profile_setting_does_not_fit"
+	}
+	for _, mode := range []string{ExposureFull, ExposureIndex, ExposureDomains} {
+		if state.modeFits(mode, forceFirstTool) {
+			state.mode = mode
+			if state.reason == "" {
+				state.reason = "budget"
+			}
+			state.initKit(forceFirstTool)
+			return state, nil
+		}
+	}
+	return nil, &ContextWindowTooSmallError{Required: state.requiredTokens(ExposureDomains, forceFirstTool), Configured: window}
+}
+
+func (s *exposureState) responseTokens() int {
+	return responseTokenBudget(s.profile, s.window)
+}
+
+func (s *exposureState) requiredTokens(mode string, forceFirstTool bool) int {
+	probe := *s
+	probe.mode = mode
+	probe.loaded = nil
+	if mode == ExposureFull {
+		for _, info := range s.catalog.Visible {
+			probe.loaded = append(probe.loaded, info.Name)
+		}
+	}
+	probe.preloadSkills = nil
+	probe.forceFirstTool = forceFirstTool && mode != ExposureFull
+	fixed := estimatedRequestTokens([]conversationMessage{{Role: "system", Content: probe.systemPrompt()}}, probe.activeDefs(), 0)
+	required := fixed + s.responseTokens() + exposureReserveTokens(s.window)
+	if mode != ExposureFull {
+		required += exposureMinPreloadTokens
+	}
+	return required
+}
+
+func (s *exposureState) modeFits(mode string, forceFirstTool bool) bool {
+	return s.requiredTokens(mode, forceFirstTool) <= s.window
+}
+
+// currentTokens is F + P for the current offer (system prompt and tools).
+func (s *exposureState) currentTokens() int {
+	return estimatedRequestTokens([]conversationMessage{{Role: "system", Content: s.systemPrompt()}}, s.activeDefs(), 0)
+}
+
+func (s *exposureState) fits() bool {
+	if s.window <= 0 {
+		return true
+	}
+	return s.currentTokens()+s.responseTokens()+exposureReserveTokens(s.window) <= s.window
+}
+
+func (s *exposureState) maxLoaded() int {
+	if s.profile != nil && s.profile.MaxTools > 0 {
+		return s.profile.MaxTools
+	}
+	return 6
+}
+
+// initKit loads the basic kit: resolve_entity in every mode; in full mode
+// every visible tool.
+func (s *exposureState) initKit(forceFirstTool bool) {
+	s.forceFirstTool = forceFirstTool && s.mode != ExposureFull
+	if s.mode == ExposureFull {
+		for _, info := range s.catalog.Visible {
+			s.add(info.Name, ToolSourceCore)
+		}
+		return
+	}
+	if _, ok := s.catalog.lookup("resolve_entity"); ok {
+		s.add("resolve_entity", ToolSourceCore)
+		s.protected["resolve_entity"] = true
+	}
+}
+
+func (s *exposureState) add(name, source string) {
+	if slices.Contains(s.loaded, name) {
+		return
+	}
+	s.loaded = append(s.loaded, name)
+	s.source[name] = source
+	s.clock++
+	s.lastUsed[name] = s.clock
+}
+
+func (s *exposureState) remove(name string) {
+	s.loaded = slices.DeleteFunc(s.loaded, func(v string) bool { return v == name })
+	delete(s.source, name)
+	delete(s.lastUsed, name)
+}
+
+// group returns name plus its visible Requires, or nil when name is not visible.
+func (s *exposureState) group(name string) []string {
+	info, ok := s.catalog.lookup(name)
+	if !ok {
+		return nil
+	}
+	out := []string{name}
+	for _, dep := range info.Requires {
+		if _, ok := s.catalog.lookup(dep); ok {
+			out = append(out, dep)
+		}
+	}
+	return out
+}
+
+func (s *exposureState) newNames(names []string) []string {
+	out := []string{}
+	for _, name := range names {
+		if !slices.Contains(s.loaded, name) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// tryAddGroup adds a tool group if it fits the budget and max_tools without
+// evicting anything.
+func (s *exposureState) tryAddGroup(names []string, source string) bool {
+	fresh := s.newNames(names)
+	if len(fresh) == 0 {
+		return true
+	}
+	if len(s.loaded)+len(fresh) > s.maxLoaded() {
+		return false
+	}
+	for _, name := range fresh {
+		s.add(name, source)
+	}
+	if s.fits() {
+		return true
+	}
+	for _, name := range fresh {
+		s.remove(name)
+	}
+	return false
+}
+
+func (s *exposureState) tryAddSkill(skill *Skill) bool {
+	if skill == nil || slices.Contains(s.preloadSkills, skill) {
+		return true
+	}
+	s.preloadSkills = append(s.preloadSkills, skill)
+	if s.fits() {
+		return true
+	}
+	s.preloadSkills = s.preloadSkills[:len(s.preloadSkills)-1]
+	return false
+}
+
+// preselection carries the candidates for index and domains mode.
+type preselection struct {
+	PreviousTurn   []string
+	KeywordReads   []string
+	KeywordWrites  []string
+	KeywordDomains []string
+	CoreFill       []string
+}
+
+// preselect loads candidates in order until the budget or max_tools is
+// reached. Write tools come only from the previous turn or a keyword hit.
+func (s *exposureState) preselect(p preselection) {
+	s.pre = p
+	if s.mode == ExposureFull {
+		return
+	}
+	for _, name := range p.PreviousTurn {
+		s.tryAddGroup(s.group(name), ToolSourcePreviousTurn)
+	}
+	for _, name := range p.KeywordReads {
+		if info, ok := s.catalog.lookup(name); ok && !info.Write {
+			s.tryAddGroup(s.group(name), ToolSourceKeywords)
+		}
+	}
+	for _, name := range p.KeywordWrites {
+		if info, ok := s.catalog.lookup(name); ok && info.Write {
+			s.tryAddGroup(s.group(name), ToolSourceKeywords)
+		}
+	}
+	// Skill texts of the preselected areas come after the tools: a tool
+	// definition is worth more than guidance for it.
+	for _, skill := range s.skillsForPreselection(p) {
+		s.tryAddSkill(skill)
+	}
+	for _, name := range p.CoreFill {
+		if len(s.loaded) >= s.maxLoaded() {
+			break
+		}
+		if info, ok := s.catalog.lookup(name); ok && !info.Write {
+			s.tryAddGroup(s.group(name), ToolSourceCore)
+		}
+	}
+}
+
+// skillsForPreselection returns skills for the areas of previous-turn tools
+// and for keyword domains, in a stable order.
+func (s *exposureState) skillsForPreselection(p preselection) []*Skill {
+	names := []string{}
+	for _, tool := range p.PreviousTurn {
+		if info, ok := s.catalog.lookup(tool); ok {
+			names = append(names, areaSkills[info.Area]...)
+		}
+	}
+	names = append(names, p.KeywordDomains...)
+	out := []*Skill{}
+	for _, name := range names {
+		if skill := s.skills[name]; skill != nil && !slices.Contains(out, skill) {
+			out = append(out, skill)
+		}
+	}
+	return out
+}
+
+// markCalled protects a tool called in this turn from eviction.
+func (s *exposureState) markCalled(name string) {
+	if !slices.Contains(s.loaded, name) {
+		return
+	}
+	s.protected[name] = true
+	s.clock++
+	s.lastUsed[name] = s.clock
+}
+
+// evictOne removes the least recently used unprotected tool.
+func (s *exposureState) evictOne() (string, bool) {
+	if s.mode == ExposureFull {
+		return "", false
+	}
+	victim := ""
+	for _, name := range s.loaded {
+		if s.protected[name] {
+			continue
+		}
+		if victim == "" || s.lastUsed[name] < s.lastUsed[victim] {
+			victim = name
+		}
+	}
+	if victim == "" {
+		return "", false
+	}
+	s.remove(victim)
+	s.evicted = append(s.evicted, victim)
+	return victim, true
+}
+
+// activeDefs returns the tool definitions offered to the model in order:
+// meta tools, then loaded tools in load order (full mode: by name).
+func (s *exposureState) activeDefs() []llmwire.ToolDefinition {
+	if s.answerWithoutTools {
+		return nil
+	}
+	return s.offeredDefs()
+}
+
+// historyDefs returns the definitions of the offer even after
+// answer_without_tools, for backends that need tool definitions to accept a
+// history with tool calls.
+func (s *exposureState) historyDefs() []llmwire.ToolDefinition {
+	return s.offeredDefs()
+}
+
+// offeredDefs keeps load_tools in the list after its call limit is reached, so
+// the tool list stays stable within a turn; further calls get an error result.
+func (s *exposureState) offeredDefs() []llmwire.ToolDefinition {
+	defs := []llmwire.ToolDefinition{}
+	if s.mode != ExposureFull {
+		defs = append(defs, s.loadToolsDefinition())
+		if s.forceFirstTool {
+			defs = append(defs, answerWithoutToolsDefinition())
+		}
+	}
+	names := slices.Clone(s.loaded)
+	if s.mode == ExposureFull {
+		sort.Strings(names)
+	}
+	for _, name := range names {
+		if info, ok := s.catalog.lookup(name); ok {
+			defs = append(defs, info.Definition)
+		}
+	}
+	return defs
+}
+
+// allowedNames lists registry tools the model may call in this turn.
+func (s *exposureState) allowedNames() []string {
+	return slices.Clone(s.loaded)
+}
+
+func (s *exposureState) loadToolsDefinition() llmwire.ToolDefinition {
+	areas := []string{}
+	for _, area := range s.catalog.Areas {
+		if s.areaHasVisibleTools(area.Name) {
+			areas = append(areas, area.Name)
+		}
+	}
+	// An empty enum is rejected by strict schema validators.
+	areaItems := map[string]any{"type": "string"}
+	if len(areas) > 0 {
+		areaItems["enum"] = areas
+	}
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Tool names from the tool directory."},
+			"areas": map[string]any{"type": "array", "items": areaItems, "description": "Load the tools of whole areas."},
+		},
+		"additionalProperties": false,
+	}
+	raw, _ := json.Marshal(schema)
+	return llmwire.ToolDefinition{
+		Name:        MetaToolLoadTools,
+		Description: "Load tools from the tool directory so they can be called. Pass tool names and/or areas. Loading does not count as a step.",
+		InputSchema: raw,
+	}
+}
+
+func answerWithoutToolsDefinition() llmwire.ToolDefinition {
+	return llmwire.ToolDefinition{
+		Name:        MetaToolAnswerWithoutTools,
+		Description: "Only for greetings, thanks or questions that need none of the user's data. Afterwards answer directly.",
+		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (s *exposureState) areaHasVisibleTools(area string) bool {
+	for _, info := range s.catalog.Visible {
+		if info.Area == area {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *exposureState) areaTools(area string) []ToolInfo {
+	out := []ToolInfo{}
+	for _, info := range s.catalog.Visible {
+		if info.Area == area && !info.Write {
+			out = append(out, info)
+		}
+	}
+	for _, info := range s.catalog.Visible {
+		if info.Area == area && info.Write {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// --- system prompt ------------------------------------------------------------
+
+func (s *exposureState) systemPrompt() string {
+	parts := []string{s.basePrompt}
+	switch s.mode {
+	case ExposureIndex:
+		parts = append(parts, "", s.toolDirectory())
+	case ExposureDomains:
+		parts = append(parts, "", s.areaDirectory())
+	}
+	if hint := s.disabledWritesHint(); hint != "" {
+		parts = append(parts, "", hint)
+	}
+	promptSkills := s.promptSkills()
+	for _, skill := range promptSkills {
+		parts = append(parts, "", skill.ToContextString())
+	}
+	if s.profile != nil && s.profile.FewShotCount > 0 {
+		exampleSkills := promptSkills
+		if s.profile.SystemPromptMode == "compact" {
+			exampleSkills = skillsWithoutRoutingExamples(exampleSkills)
+		}
+		if examples := collectFewShots(exampleSkills, s.profile.FewShotCount); len(examples) > 0 {
+			parts = append(parts, "", formatPromptFewShots(examples))
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// promptSkills returns all skills in name order in full mode, otherwise the
+// preselected skills.
+func (s *exposureState) promptSkills() []*Skill {
+	if s.mode != ExposureFull {
+		return s.preloadSkills
+	}
+	names := make([]string, 0, len(s.skills))
+	for name := range s.skills {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]*Skill, 0, len(names))
+	for _, name := range names {
+		if skill := s.skills[name]; skill != nil {
+			out = append(out, skill)
+		}
+	}
+	return out
+}
+
+func (s *exposureState) disabledWritesHint() string {
+	if s.catalog.DisabledWrites <= 0 {
+		return ""
+	}
+	return "## Disabled write tools\n" + strconv.Itoa(s.catalog.DisabledWrites) +
+		" write tools are disabled in the user's settings. If the user asks for a change that needs one of them, say that it can be enabled in the chat settings; do not claim that changes are impossible."
+}
+
+func (s *exposureState) toolDirectory() string {
+	lines := []string{
+		"## Tool directory",
+		"All tools below are available. Tools without a loaded definition must be loaded with load_tools (by name or area) before calling them; loading does not count as a step. Tools marked [write] change the user's data; every change is previewed and confirmed by the user.",
+	}
+	for _, area := range s.catalog.Areas {
+		tools := s.areaTools(area.Name)
+		if len(tools) == 0 {
+			continue
+		}
+		lines = append(lines, "", "### "+area.Name+": "+area.Description)
+		for _, info := range tools {
+			lines = append(lines, directoryLine(info))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func directoryLine(info ToolInfo) string {
+	marker := ""
+	if info.Write {
+		marker = " [write]"
+	}
+	return "- " + info.Name + marker + ": " + info.Summary
+}
+
+func (s *exposureState) areaDirectory() string {
+	lines := []string{
+		"## Tool areas",
+		"Load the tools of an area with load_tools before using them; loading does not count as a step. Write tools change the user's data; every change is previewed and confirmed by the user.",
+	}
+	for _, area := range s.catalog.Areas {
+		reads, writes := 0, 0
+		for _, info := range s.catalog.Visible {
+			if info.Area != area.Name {
+				continue
+			}
+			if info.Write {
+				writes++
+			} else {
+				reads++
+			}
+		}
+		if reads+writes == 0 {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %s (%d read, %d write tools)", area.Name, area.Description, reads, writes))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// --- load_tools ---------------------------------------------------------------
+
+type loadToolsArgs struct {
+	Names []string `json:"names"`
+	Areas []string `json:"areas"`
+}
+
+type unavailableTool struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+type loadedArea struct {
+	Area  string   `json:"area"`
+	Tools []string `json:"tools"`
+	Skill string   `json:"skill,omitempty"`
+}
+
+type loadToolsResult struct {
+	Loaded             []string          `json:"loaded"`
+	Unavailable        []unavailableTool `json:"unavailable,omitempty"`
+	NotLoadedForBudget []string          `json:"not_loaded_for_budget,omitempty"`
+	Evicted            []string          `json:"evicted,omitempty"`
+	Areas              []loadedArea      `json:"areas,omitempty"`
+	Error              string            `json:"error,omitempty"`
+}
+
+// loadTools handles a load_tools call. It loads named tools and the tools of
+// named areas with their Requires, evicting least recently used unprotected
+// tools when the budget or max_tools is exceeded.
+func (s *exposureState) loadTools(rawArgs string) loadToolsResult {
+	s.loadCalls++
+	result := loadToolsResult{Loaded: []string{}}
+	if s.loadCalls > maxLoadToolsCallsPerTurn {
+		result.Error = fmt.Sprintf("load_tools may be called at most %d times per answer; use the loaded tools or answer now", maxLoadToolsCallsPerTurn)
+		return result
+	}
+	var args loadToolsArgs
+	if strings.TrimSpace(rawArgs) != "" {
+		if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
+			result.Error = "invalid arguments: expected {\"names\": [...], \"areas\": [...]}"
+			return result
+		}
+	}
+	if len(args.Names) == 0 && len(args.Areas) == 0 {
+		result.Error = "pass tool names or areas"
+		return result
+	}
+	evictedBefore := len(s.evicted)
+	requests := [][]string{}
+	for _, name := range args.Names {
+		name = strings.TrimSpace(name)
+		if name == MetaToolLoadTools || name == MetaToolAnswerWithoutTools {
+			continue
+		}
+		if _, ok := s.catalog.lookup(name); !ok {
+			reason := s.catalog.Unavailable[name]
+			if reason == "" {
+				reason = ToolUnavailableUnknown
+			}
+			result.Unavailable = append(result.Unavailable, unavailableTool{Name: name, Reason: reason})
+			continue
+		}
+		requests = append(requests, s.group(name))
+	}
+	for _, area := range args.Areas {
+		area = strings.TrimSpace(area)
+		tools := s.areaTools(area)
+		if len(tools) == 0 {
+			result.Unavailable = append(result.Unavailable, unavailableTool{Name: area, Reason: ToolUnavailableUnknown})
+			continue
+		}
+		entry := loadedArea{Area: area}
+		for _, info := range tools {
+			entry.Tools = append(entry.Tools, directoryLine(info))
+			requests = append(requests, s.group(info.Name))
+		}
+		result.Areas = append(result.Areas, entry)
+	}
+	for _, names := range requests {
+		if s.loadGroup(names) {
+			for _, name := range names {
+				if !slices.Contains(result.Loaded, name) {
+					result.Loaded = append(result.Loaded, name)
+				}
+			}
+			continue
+		}
+		for _, name := range s.newNames(names) {
+			if !slices.Contains(result.NotLoadedForBudget, name) {
+				result.NotLoadedForBudget = append(result.NotLoadedForBudget, name)
+			}
+		}
+	}
+	// Skill texts for loaded areas count toward P; they are returned in the
+	// tool result and omitted when they do not fit.
+	for idx := range result.Areas {
+		texts := []string{}
+		for _, name := range areaSkills[result.Areas[idx].Area] {
+			if skill := s.skills[name]; skill != nil {
+				texts = append(texts, skill.ToContextString())
+			}
+		}
+		if len(texts) == 0 {
+			continue
+		}
+		text := strings.Join(texts, "\n\n")
+		if s.window <= 0 || s.currentTokens()+(len(text)+2)/3+s.responseTokens()+exposureReserveTokens(s.window) <= s.window {
+			result.Areas[idx].Skill = text
+		} else {
+			result.Areas[idx].Skill = "omitted_for_budget"
+		}
+	}
+	result.Evicted = append(result.Evicted, s.evicted[evictedBefore:]...)
+	return result
+}
+
+// loadGroup loads names, evicting as needed. Tools of the group itself are
+// never evicted for it.
+func (s *exposureState) loadGroup(names []string) bool {
+	fresh := s.newNames(names)
+	for _, name := range names {
+		if slices.Contains(s.loaded, name) {
+			s.clock++
+			s.lastUsed[name] = s.clock
+		}
+	}
+	if len(fresh) == 0 {
+		return true
+	}
+	snapshotLoaded := slices.Clone(s.loaded)
+	snapshotSource := maps.Clone(s.source)
+	snapshotLastUsed := maps.Clone(s.lastUsed)
+	snapshotEvicted := slices.Clone(s.evicted)
+	for _, name := range fresh {
+		s.add(name, ToolSourceLoadTools)
+	}
+	// Protect the group while making room for it.
+	saved := map[string]bool{}
+	for _, name := range names {
+		saved[name] = s.protected[name]
+		s.protected[name] = true
+	}
+	defer func() {
+		for name, was := range saved {
+			if !was {
+				delete(s.protected, name)
+			}
+		}
+	}()
+	for len(s.loaded) > s.maxLoaded() || !s.fits() {
+		if _, ok := s.evictOne(); !ok {
+			// Restore the offer: nothing is evicted for a load that fails.
+			s.loaded, s.source, s.lastUsed, s.evicted = snapshotLoaded, snapshotSource, snapshotLastUsed, snapshotEvicted
+			return false
+		}
+	}
+	return true
+}
+
+// buildPreselection derives the preselection candidates of a turn: the
+// previous turn's tools, the frozen keyword lists of the planner for the
+// current message, and the language-neutral core read tools.
+func buildPreselection(message string, profile *ModelProfile, previousTurn []string) preselection {
+	p := preselection{PreviousTurn: slices.Clone(previousTurn)}
+	keywordProfile := ModelProfile{}
+	if profile != nil {
+		keywordProfile = *profile
+	}
+	// Keyword scoring always runs; the planner's broad scope is not used.
+	keywordProfile.UseRouter = true
+	intent := ClassifyAgentIntent(message, &keywordProfile)
+	if !intent.IsFallback {
+		required, optional := readToolsForIntent(message, intent, &keywordProfile)
+		p.KeywordReads = appendUniqueToolNames(required, optional...)
+		p.KeywordDomains = slices.Clone(intent.Domains)
+		if intent.WriteRequested {
+			p.KeywordWrites = writeToolCandidatesForIntent(message, intent)
+		}
+	}
+	p.CoreFill = unroutedCoreReadTools(&keywordProfile)
+	return p
+}
+
+// switchToIndex runs the rest of a full-mode turn in index mode when trimming
+// the history did not make the request fit. Tools called so far stay loaded.
+func (s *exposureState) switchToIndex() {
+	if s.mode != ExposureFull {
+		return
+	}
+	p := s.pre
+	called := []string{}
+	for _, name := range s.loaded {
+		if s.protected[name] {
+			called = append(called, name)
+		}
+	}
+	s.mode = ExposureIndex
+	s.reason = "full_did_not_fit"
+	s.loaded = nil
+	s.source = map[string]string{}
+	s.lastUsed = map[string]int{}
+	s.initKit(false)
+	for _, name := range called {
+		s.add(name, ToolSourceCore)
+		s.protected[name] = true
+	}
+	s.preselect(p)
+}
+
+// toolsLoadedEvent describes the current offer.
+func (s *exposureState) toolsLoadedEvent(messageID string, offered []llmwire.ToolDefinition) SSEEvent {
+	names := make([]string, 0, len(offered))
+	sources := map[string]string{}
+	for _, def := range offered {
+		names = append(names, def.Name)
+		if source := s.source[def.Name]; source != "" {
+			sources[def.Name] = source
+		}
+	}
+	return SSEEvent{
+		Type:            EventToolsLoaded,
+		ID:              messageID,
+		Tools:           names,
+		Mode:            s.mode,
+		PreselectedFrom: sources,
+		Evicted:         slices.Clone(s.evicted),
+		Reason:          s.reason,
+	}
+}
