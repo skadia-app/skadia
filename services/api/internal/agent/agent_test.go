@@ -713,7 +713,7 @@ func TestBuildConversationDropsLeadingAssistantHistory(t *testing.T) {
 		{Role: "assistant", Content: "stale assistant"},
 		{Role: "user", Content: "u1"},
 		{Role: "assistant", Content: "a1"},
-	}, "u2", 3)
+	}, "u2", 3, replayOptions{})
 	if len(msgs) != 4 || msgs[1].Role != "user" || msgs[1].Content != "u1" {
 		t.Fatalf("msgs = %#v, want leading assistant dropped", msgs)
 	}
@@ -1397,7 +1397,7 @@ func TestToLLMMessagesCoalescesConsecutiveSameRoleMessages(t *testing.T) {
 		{Role: "assistant", Content: "reply a"},
 		{Role: "assistant", Content: "reply b"},
 		{Role: "user", Content: "third question"},
-	}, "current question", 10)
+	}, "current question", 10, replayOptions{})
 	if len(conv) != 7 {
 		t.Fatalf("len(conv) = %d, want 7 (uncoalesced for context trimming): %#v", len(conv), conv)
 	}

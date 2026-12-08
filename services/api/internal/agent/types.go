@@ -23,6 +23,19 @@ type ChatRequest struct {
 type ChatHistoryMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
+	// ToolSteps are the stored tool calls of an assistant message, one slice
+	// per step in step order. The agent replays complete steps of the last
+	// ModelProfile.ReplayTurns assistant turns.
+	ToolSteps [][]HistoryToolCall `json:"tool_steps,omitempty"`
+}
+
+// HistoryToolCall is a stored tool call with the arguments and the condensed
+// result the model saw.
+type HistoryToolCall struct {
+	Tool string          `json:"tool"`
+	Args json.RawMessage `json:"args,omitempty"`
+	// Result is empty when the call has no result (user question, abort).
+	Result string `json:"result,omitempty"`
 }
 
 const (
@@ -77,6 +90,13 @@ type SSEEvent struct {
 	Evicted         []string          `json:"evicted,omitempty"`
 	Sources         []string          `json:"sources,omitempty"`
 	Hops            int               `json:"hops,omitempty"`
+	// ToolStep, ModelArgs and ModelResult are for storing a tool call for
+	// replay (chat.tool_call / chat.tool_result); they never reach the
+	// browser. ToolStep counts the turn's steps with registry calls from 1.
+	// Both model fields stay empty for tools that are never replayed.
+	ToolStep    int             `json:"-"`
+	ModelArgs   json.RawMessage `json:"-"`
+	ModelResult string          `json:"-"`
 	// StopReason tells in chat.done why the tool loop ended
 	// (StopReasonCompleted or StopReasonHopLimit).
 	StopReason    string      `json:"stop_reason,omitempty"`

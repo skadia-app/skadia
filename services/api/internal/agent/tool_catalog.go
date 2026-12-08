@@ -23,7 +23,10 @@ type ToolInfo struct {
 	Summary string
 	Write   bool
 	// Requires lists tools that are loaded together with this tool.
-	Requires   []string
+	Requires []string
+	// NoReplay marks tools whose results are never stored for or sent in
+	// later turns (content depends on a data-sharing setting).
+	NoReplay   bool
 	Definition llmwire.ToolDefinition
 }
 

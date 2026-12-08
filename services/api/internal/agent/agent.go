@@ -121,7 +121,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		return err
 	}
 
-	messages := buildConversation(exposure.systemPrompt(), req.History, req.Message, profile.HistoryMessages)
+	messages := buildConversation(exposure.systemPrompt(), req.History, req.Message, profile.HistoryMessages, replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed})
 	resultLimit := profile.ToolResultLimit * defaultResultCharFactor
 	if resultLimit <= 0 {
 		resultLimit = 1000
@@ -248,14 +248,14 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				continue
 			}
 			if overLimit[idx] {
-				if err := a.reportNotExecutedToolCall(req, call, sink); err != nil {
+				if err := a.reportNotExecutedToolCall(req, call, hops+1, sink, exposure); err != nil {
 					return err
 				}
 				messages = append(messages, conversationMessage{Role: "tool", Content: notExecutedToolResult, ToolCallID: call.ID})
 				continue
 			}
 			executedRegistryTool = true
-			resultText, stop, execErr := a.executeToolCall(ctx, req, call, sink, exposure)
+			resultText, stop, execErr := a.executeToolCall(ctx, req, call, hops+1, sink, exposure)
 			if execErr != nil && resultText == "" {
 				resultText = safeToolErrorSummary(execErr)
 			}
@@ -432,6 +432,7 @@ func fitChatRequest(messages []conversationMessage, tools []llmwire.ToolDefiniti
 	if contextWindow <= 0 {
 		return fittedChatRequest{Messages: messages, Tools: tools, MaxTokens: maxTokens}, true
 	}
+	messages = trimReplayToContext(messages, tools, maxTokens, contextWindow)
 	messages = trimConversationToContext(messages, tools, maxTokens, contextWindow)
 	messages = shrinkToolResultsToContext(messages, tools, maxTokens, contextWindow)
 	if estimatedRequestTokens(messages, tools, maxTokens) <= contextWindow {
@@ -559,7 +560,9 @@ func estimatedRequestTokens(messages []conversationMessage, tools []llmwire.Tool
 
 // executeToolCall runs a registry tool. Only tools of the current offer are
 // executable; a visible tool that is not loaded gets a hint to load it.
-func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, sink SSESink, exposure *exposureState) (string, bool, error) {
+// step numbers the turn's steps with registry calls from 1; it is stored
+// with the call for replay.
+func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) (string, bool, error) {
 	args := json.RawMessage(call.Args)
 	if len(strings.TrimSpace(string(args))) == 0 {
 		args = json.RawMessage(`{}`)
@@ -567,12 +570,21 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	allowedTools := exposure.allowedNames()
 	if !containsToolName(allowedTools, call.Name) {
 		resultText := exposure.notLoadedMessage(call.Name)
-		if err := sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText}); err != nil {
+		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step}
+		if exposure.replayAllowed(call.Name) {
+			event.ModelArgs, event.ModelResult = args, resultText
+		}
+		if err := sink.Send(event); err != nil {
 			return "", false, err
 		}
 		return resultText, false, fmt.Errorf("tool %q was not available for this turn", call.Name)
 	}
-	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args)}); err != nil {
+	replay := exposure.replayAllowed(call.Name)
+	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
+	if replay {
+		callEvent.ModelArgs = args
+	}
+	if err := sink.Send(callEvent); err != nil {
 		return "", false, err
 	}
 	if a.tools == nil {
@@ -605,7 +617,11 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		slog.Warn("agent tool execution failed", "tool", call.Name, "error", err)
 		resultText = safeToolErrorSummary(err)
 	}
-	if sendErr := sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500)}); sendErr != nil {
+	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: truncate(resultText, 500), ToolStep: step}
+	if replay {
+		resultEvent.ModelResult = condenseForReplay(resultText)
+	}
+	if sendErr := sink.Send(resultEvent); sendErr != nil {
 		return "", false, sendErr
 	}
 	return resultText, false, err
@@ -665,15 +681,21 @@ func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMe
 
 // reportNotExecutedToolCall sends the call and its not_executed result like a
 // regular tool call, so it shows in the chat and in the stored history.
-func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall, sink SSESink) error {
+func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall, step int, sink SSESink, exposure *exposureState) error {
 	args := json.RawMessage(call.Args)
 	if len(strings.TrimSpace(string(args))) == 0 {
 		args = json.RawMessage(`{}`)
 	}
-	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args)}); err != nil {
+	callEvent := SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args), ToolStep: step}
+	resultEvent := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult, ToolStep: step}
+	if exposure.replayAllowed(call.Name) {
+		callEvent.ModelArgs = args
+		resultEvent.ModelResult = notExecutedToolResult
+	}
+	if err := sink.Send(callEvent); err != nil {
 		return err
 	}
-	return sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult})
+	return sink.Send(resultEvent)
 }
 
 // fitExposedRequest fits a request into the context window. It trims, in
@@ -686,6 +708,7 @@ func fitExposedRequest(messages []conversationMessage, exposure *exposureState, 
 		return fittedChatRequest{Messages: messages, Tools: offer(), MaxTokens: maxTokens}, true
 	}
 	over := func() bool { return estimatedRequestTokens(messages, offer(), maxTokens) > contextWindow }
+	messages = trimReplayToContext(messages, offer(), maxTokens, contextWindow)
 	messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
 	if adjustOffer && over() && exposure.mode == ExposureFull {
 		exposure.switchToIndex()
@@ -828,7 +851,10 @@ type conversationMessage struct {
 	IsSummaryPrompt bool
 	// IsMeta marks results of load_tools and answer_without_tools; they are
 	// neither truncated nor compressed.
-	IsMeta           bool
+	IsMeta bool
+	// IsReplay marks tool call/result pairs replayed from earlier turns.
+	// They are already condensed and are trimmed first when space runs out.
+	IsReplay         bool
 	ReasoningContent string
 	ReasoningDetails json.RawMessage
 }
@@ -841,7 +867,7 @@ type pendingToolCall struct {
 	ExtraContent json.RawMessage
 }
 
-func buildConversation(systemPrompt string, history []ChatHistoryMessage, message string, limit int) []conversationMessage {
+func buildConversation(systemPrompt string, history []ChatHistoryMessage, message string, limit int, replay replayOptions) []conversationMessage {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -853,12 +879,24 @@ func buildConversation(systemPrompt string, history []ChatHistoryMessage, messag
 	for len(history) > 0 && history[0].Role != "user" {
 		history = history[1:]
 	}
+	// The stored tool steps of the last replay.Turns assistant turns are
+	// replayed before the turn's answer.
+	replayFrom := len(history)
+	for idx, remaining := len(history)-1, replay.Turns; idx >= 0 && remaining > 0; idx-- {
+		if history[idx].Role == "assistant" {
+			replayFrom = idx
+			remaining--
+		}
+	}
 	// Keep history turns separate until wire serialization (toLLMMessages) so
 	// trimConversationToContext can drop oldest turns individually without ever
 	// discarding the active user message.
-	for _, item := range history {
+	for idx, item := range history {
 		if item.Content == "" || (item.Role != "user" && item.Role != "assistant") {
 			continue
+		}
+		if item.Role == "assistant" && idx >= replayFrom {
+			msgs = append(msgs, replayedSteps(idx, item.ToolSteps, replay.Allowed)...)
 		}
 		msgs = append(msgs, conversationMessage{Role: item.Role, Content: item.Content})
 	}
@@ -1124,9 +1162,10 @@ func intPtr(value int) *int {
 }
 
 func compressOldToolResults(messages []conversationMessage) {
+	// Only steps of the running turn count; replayed pairs are condensed.
 	boundaries := make([]int, 0)
 	for idx, msg := range messages {
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 && !msg.IsReplay {
 			boundaries = append(boundaries, idx)
 		}
 	}
@@ -1136,7 +1175,7 @@ func compressOldToolResults(messages []conversationMessage) {
 	cutoff := boundaries[len(boundaries)-2]
 	const compressedSuffix = "...[komprimiert]"
 	for idx := 0; idx < cutoff; idx++ {
-		if messages[idx].Role == "tool" && !messages[idx].IsMeta && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
+		if messages[idx].Role == "tool" && !messages[idx].IsMeta && !messages[idx].IsReplay && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
 			messages[idx].Content = truncate(messages[idx].Content, 400) + compressedSuffix
 		}
 	}

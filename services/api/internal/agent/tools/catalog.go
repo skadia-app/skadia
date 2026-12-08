@@ -118,6 +118,7 @@ func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool)
 			Summary:    toolSummary(tool.Description),
 			Write:      write,
 			Requires:   r.RequiresClosure(name),
+			NoReplay:   tool.Replay == ReplayNever,
 			Definition: tool.definition(),
 		})
 	}
