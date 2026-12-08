@@ -84,7 +84,7 @@ type recHarness struct {
 	window   bool
 	versions []int64
 	rep      *recReporter
-	planner  Planner
+	planner  DiskPlanner
 	disk     func(tasks.DiskNeed) tasks.DiskCheck
 	diskArgs []tasks.DiskNeed
 	limiter  TimeLimiter
@@ -183,7 +183,7 @@ func (h *recHarness) markCells(kind CellKind, b BBox) {
 
 func (h *recHarness) reconciler() *Reconciler {
 	cfg := ReconcileConfig{
-		DB: h.tx, Steps: h.steps(), Planner: h.planner, TimeLimiter: h.limiter,
+		DB: h.tx, Steps: h.steps(), DiskPlanner: h.planner, TimeLimiter: h.limiter,
 		Inventory:  recInventory{h},
 		WindowOpen: func() bool { return h.window },
 		RequestRun: func(_ context.Context, mode tasks.RequestMode) error {
@@ -623,7 +623,7 @@ func TestReconcile_InsufficientDiskFailsOnlyThatArea(t *testing.T) {
 // and the same for its import step.
 type recPlanner map[string]int64
 
-func (p recPlanner) PlanArea(_ context.Context, a Area) (AreaPlan, error) {
+func (p recPlanner) DiskPlan(_ context.Context, a Area) (AreaPlan, error) {
 	return AreaPlan{ID: a.ID, Steps: []PlanStep{{
 		Step: StepOSMImport, Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Persistent: p[a.ID]}},
 	}}}, nil

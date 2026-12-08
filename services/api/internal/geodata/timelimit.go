@@ -31,7 +31,7 @@ func TimeLimit(src tasks.SettingsSource, p AreaPlan) time.Duration {
 	return max(lower, est)
 }
 
-// AreaEstimator is the apply run's Planner and TimeLimiter over the work
+// AreaEstimator is the apply run's DiskPlanner and TimeLimiter over the work
 // preview: both estimate the area as it is stored.
 type AreaEstimator struct {
 	Env PlanEnv
@@ -40,8 +40,8 @@ type AreaEstimator struct {
 	Settings tasks.SettingsSource
 }
 
-// PlanArea implements Planner.
-func (e AreaEstimator) PlanArea(ctx context.Context, a Area) (AreaPlan, error) {
+// DiskPlan implements DiskPlanner.
+func (e AreaEstimator) DiskPlan(ctx context.Context, a Area) (AreaPlan, error) {
 	return PlanArea(ctx, e.Env, a)
 }
 

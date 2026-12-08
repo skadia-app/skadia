@@ -32,11 +32,12 @@ const recordTimeout = 10 * time.Second
 // instead of an automatic retry (NeedsDecision).
 var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout}
 
-// Planner estimates the work an area has to do (the plan preview restricted
-// to one area as it stands): the run checks the need of the whole area
-// before its first step and the need of each planned step before it starts.
-type Planner interface {
-	PlanArea(ctx context.Context, a Area) (AreaPlan, error)
+// DiskPlanner estimates the work an area has to do (the work preview
+// restricted to the area as it stands): the run checks the need of the whole
+// area (AreaPlan.DiskNeed) before its first step and the need of each
+// previewed step (PlanStep.DiskNeed) before it starts.
+type DiskPlanner interface {
+	DiskPlan(ctx context.Context, a Area) (AreaPlan, error)
 }
 
 // TimeLimiter returns the time limit of one area (tasks.NoLimit = none).
@@ -54,9 +55,9 @@ type InventoryScanner interface {
 type ReconcileConfig struct {
 	DB    DB
 	Steps StepRunner
-	// Planner provides the disk estimates; nil skips the checks before the
+	// DiskPlanner provides the disk estimates; nil skips the checks before the
 	// area and its steps (the disk guard still applies).
-	Planner Planner
+	DiskPlanner DiskPlanner
 	// TimeLimiter provides the time limit per area; nil uses the task's
 	// MaxRuntime.
 	TimeLimiter TimeLimiter
@@ -85,14 +86,14 @@ func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.Set
 	}
 	est := AreaEstimator{Env: env, Settings: settings}
 	return ReconcileConfig{
-		DB: db, Steps: steps, Planner: est, TimeLimiter: est,
+		DB: db, Steps: steps, DiskPlanner: est, TimeLimiter: est,
 		Inventory: AreaInventory{DB: db, Dirs: env.Volumes.Dirs},
 		CheckDisk: env.CheckDisk,
 	}
 }
 
 var (
-	_ Planner          = AreaEstimator{}
+	_ DiskPlanner      = AreaEstimator{}
 	_ TimeLimiter      = AreaEstimator{}
 	_ InventoryScanner = AreaInventory{}
 )
@@ -555,12 +556,12 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 	}
 
 	var plan AreaPlan
-	if r.cfg.Planner != nil && !run.ignoreDisk {
+	if r.cfg.DiskPlanner != nil && !run.ignoreDisk {
 		// The plan decides the steps on the attempt as it stands now (the
 		// removal steps of this pass are done).
 		a := run.area
 		a.Attempt = cloneAttempt(run.attempt)
-		p, err := r.cfg.Planner.PlanArea(ctx, a)
+		p, err := r.cfg.DiskPlanner.DiskPlan(ctx, a)
 		if err != nil {
 			if ctx.Err() != nil {
 				return outcomeStopped, nil
@@ -593,7 +594,7 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 		if !HasWork(step, state) {
 			continue
 		}
-		if ps, ok := plan.Step(step); ok && !run.ignoreDisk && r.cfg.Planner != nil && !emptyNeed(ps.DiskNeed()) {
+		if ps, ok := plan.Step(step); ok && !run.ignoreDisk && r.cfg.DiskPlanner != nil && !emptyNeed(ps.DiskNeed()) {
 			if check := r.cfg.CheckDisk(ctx, ps.DiskNeed()); !check.OK {
 				run.fail(step, insufficientDisk(check))
 				continue
