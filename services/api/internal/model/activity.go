@@ -420,6 +420,7 @@ type ActivityFilters struct {
 	GearID          string
 	Search          string
 	LiftReview      string
+	ValueReview     string // "open": activities with an open value review
 	IncludeTags     []string
 	ExcludeTags     []string
 	IncludeGear     []string
