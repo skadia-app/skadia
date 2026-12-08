@@ -654,6 +654,7 @@ export default function ActivityEditorPage() {
             onModeChange={setTrimSplitMode}
             sectionRef={splitSectionRef}
             initialMode={searchParams.get('section') === 'split' ? 'split' : 'trim'}
+            valueCheck={valueCheck}
           />
         </div>
       )}

@@ -10514,14 +10514,15 @@
     },
     "split": {
       "requiresRecorded": "The elevation of this activity comes from the elevation model. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",
-      "requiresRecordedPending": "The elevation model is currently being applied to this activity. You can split it once that has finished.",
+      "requiresRecordedPending": "The elevation model is currently being applied to this activity. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",
       "oneStep": "Split and apply elevation model again",
       "oneStepNoDem": "Split (elevation model not available afterwards)",
       "oneStepUnavailable": "Splitting is not possible: the original file is missing.",
       "running": "Activity is being split …",
       "notFound": "The second part was not found; please check the activity.",
       "alreadySplit": "The activity is already split at this point.",
-      "inProgress": "The activity is currently being split."
+      "inProgress": "The activity is currently being split.",
+      "waitsForElevationChange": "The activity's elevation is being changed; split it once the change is done."
     },
     "errors": {
       "versionConflict": "The value was changed in the meantime. The display has been refreshed.",

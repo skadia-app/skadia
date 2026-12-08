@@ -10514,14 +10514,15 @@
     },
     "split": {
       "requiresRecorded": "El desnivel de esta actividad procede del modelo de elevación. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
-      "requiresRecordedPending": "Se está aplicando el modelo de elevación a esta actividad. Podrás dividirla cuando termine.",
+      "requiresRecordedPending": "Se está aplicando el modelo de elevación a esta actividad. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
       "oneStep": "Dividir y volver a aplicar el modelo de elevación",
       "oneStepNoDem": "Dividir (modelo de elevación no disponible después)",
       "oneStepUnavailable": "No se puede dividir: falta el archivo original.",
       "running": "Dividiendo la actividad …",
       "notFound": "No se encontró la segunda parte; revisa la actividad.",
       "alreadySplit": "La actividad ya está dividida en este punto.",
-      "inProgress": "La actividad se está dividiendo."
+      "inProgress": "La actividad se está dividiendo.",
+      "waitsForElevationChange": "El desnivel de la actividad se está modificando; divídela cuando termine el cambio."
     },
     "errors": {
       "versionConflict": "El valor se modificó entretanto. La vista se ha actualizado.",
