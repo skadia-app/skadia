@@ -1718,3 +1718,38 @@ func TestAgentStreamStopReasonHopLimitWhenModelKeepsCallingTools(t *testing.T) {
 		t.Fatalf("runtime calls = %d, want 1: calls of the tool-free last round must not run", len(runtime.calls))
 	}
 }
+
+// TestAgentStreamChoiceStepRunsOnlyItsOffer checks that a call in the choice
+// step to a tool that is loaded but not offered there (core fill) is refused
+// with a hint to load it, while a tool loaded by load_tools in the same step
+// runs.
+func TestAgentStreamChoiceStepRunsOnlyItsOffer(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{
+		loopCall("fill", "aggregate_stats", `{}`),
+		loopCall("load", MetaToolLoadTools, `{"names":["query_activities"]}`),
+		loopCall("q", "query_activities", `{"limit":1}`),
+	}}}
+	a := newLoopTestAgent(`{"tool_exposure":"index"}`, runtime, lm)
+	a.firstStep = FirstStepRoute
+	sink := runLoopTest(t, a)
+
+	if got := toolDefinitionNames(lm.requests[0].Tools); slices.Contains(got, "aggregate_stats") {
+		t.Fatalf("choice step offers %v; the core fill is not part of it", got)
+	}
+	if got := toolDefinitionNames(lm.requests[1].Tools); !slices.Contains(got, "aggregate_stats") {
+		t.Fatalf("next step offers %v; aggregate_stats must be loaded for this test", got)
+	}
+	if len(runtime.calls) != 1 || runtime.calls[0].ToolName != "query_activities" {
+		t.Fatalf("runtime calls = %#v, want only query_activities", runtime.calls)
+	}
+	refused := false
+	for _, event := range sink.events {
+		if event.Type == EventToolResult && event.Tool == "aggregate_stats" && strings.Contains(event.Summary, "load_tools") {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("the call to aggregate_stats in the choice step got no hint to load it")
+	}
+}

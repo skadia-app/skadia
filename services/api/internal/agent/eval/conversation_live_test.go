@@ -21,7 +21,8 @@ package eval
 // syntax, e.g. host.containers.internal:8181 for a local server),
 // SKADIA_CHAT_LIVE_MAX_429 (consecutive rate-limited turns
 // before aborting, default 3), SKADIA_CHAT_LIVE_LABEL,
-// SKADIA_CHAT_LIVE_NO_FORCE=1 (no tool_choice=required in the first step).
+// SKADIA_CHAT_LIVE_FIRST_STEP (first-step policy of index and domains mode:
+// none, tool or route; default: the agent's default).
 
 import (
 	"bufio"
@@ -53,7 +54,7 @@ type liveReport struct {
 	ContextWindow int                        `json:"context_window"`
 	Profiles      []string                   `json:"profiles"`
 	Repeat        int                        `json:"repeat"`
-	NoForce       bool                       `json:"no_first_step_forcing,omitempty"`
+	FirstStep     string                     `json:"first_step,omitempty"`
 	StartedAt     time.Time                  `json:"started_at"`
 	FinishedAt    time.Time                  `json:"finished_at,omitempty"`
 	Aborted       string                     `json:"aborted,omitempty"`
@@ -436,6 +437,11 @@ func TestConversationLive(t *testing.T) {
 		conn.ContextWindow = window
 	}
 
+	switch firstStep := os.Getenv("SKADIA_CHAT_LIVE_FIRST_STEP"); firstStep {
+	case "", agent.FirstStepNone, agent.FirstStepTool, agent.FirstStepRoute:
+	default:
+		t.Fatalf("SKADIA_CHAT_LIVE_FIRST_STEP=%q, want none, tool or route", firstStep)
+	}
 	profiles := envList("SKADIA_CHAT_LIVE_PROFILES")
 	if len(profiles) == 0 {
 		profiles = []string{"auto"}
@@ -461,7 +467,7 @@ func TestConversationLive(t *testing.T) {
 		ContextWindow: conn.ContextWindow,
 		Profiles:      profiles,
 		Repeat:        repeat,
-		NoForce:       os.Getenv("SKADIA_CHAT_LIVE_NO_FORCE") == "1",
+		FirstStep:     os.Getenv("SKADIA_CHAT_LIVE_FIRST_STEP"),
 		StartedAt:     time.Now().UTC(),
 	}
 	consecutive429 := 0
@@ -482,8 +488,8 @@ run:
 						StreamFor: func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
 							return stream, nil
 						},
-						TurnTimeout:        turnTimeout,
-						NoFirstStepForcing: report.NoForce,
+						TurnTimeout: turnTimeout,
+						FirstStep:   report.FirstStep,
 					}
 					outcome := runScenario(ctx, hr, scenario, lang)
 					report.Runs = append(report.Runs, outcome)

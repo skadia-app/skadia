@@ -34,9 +34,10 @@ type Config struct {
 	Tools          ToolRuntime
 	DefaultProfile string
 	StreamChat     ChatStreamFunc
-	// DisableFirstStepToolForcing turns off tool_choice=required in the first
-	// step of index and domains mode (used to measure the forcing).
-	DisableFirstStepToolForcing bool
+	// FirstStep is the first-step policy of index and domains mode
+	// (FirstStepNone, FirstStepTool, FirstStepRoute); "" uses the default.
+	// Other values than the default are used to measure the policies.
+	FirstStep string
 	// Now returns the current time for the turn context; nil uses time.Now.
 	Now func() time.Time
 }
@@ -50,7 +51,7 @@ type Agent struct {
 	tools          ToolRuntime
 	defaultProfile string
 	streamChat     ChatStreamFunc
-	forceFirstTool bool
+	firstStep      string
 	now            func() time.Time
 }
 
@@ -64,7 +65,7 @@ func New(cfg Config) *Agent {
 		tools:          cfg.Tools,
 		defaultProfile: cfg.DefaultProfile,
 		streamChat:     cfg.StreamChat,
-		forceFirstTool: !cfg.DisableFirstStepToolForcing,
+		firstStep:      normalizeFirstStep(cfg.FirstStep),
 		now:            cfg.Now,
 	}
 	if a.now == nil {
@@ -117,7 +118,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	contextWindow := effectiveContextWindow(profile, cfg)
-	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now(), Locale: req.Locale}, a.forceFirstTool)
+	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now(), Locale: req.Locale}, a.firstStep)
 	if err != nil {
 		sendChatError(sink, req.MessageID, err)
 		return err
@@ -157,13 +158,21 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	maxHops := maxHopsForProfile(profile)
 	hops := 0
 	metaSteps := 0
-	firstCall := true
+	// routePending: the next call is the tool-choice step. forcePending: the
+	// next call over the whole offer requires a tool call.
+	routePending := exposure.routeFirst
+	forcePending := exposure.forceFirstTool
 	lastOffer := ""
 	stopReason := ""
 	for hops < maxHops {
 		// The last round offers no tools, so the model has to answer.
 		toolsAllowed := hops < maxHops-1
+		routing := routePending && toolsAllowed && !exposure.answerWithoutTools
+		routePending = false
 		offer := func() []llmwire.ToolDefinition {
+			if routing {
+				return exposure.choiceDefs()
+			}
 			if toolsAllowed {
 				if defs := exposure.activeDefs(); len(defs) > 0 {
 					return defs
@@ -175,7 +184,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			return nil
 		}
 		messages[0] = exposure.systemMessage()
-		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed, profile, contextWindow)
+		// The choice step's offer does not hold the loaded tools, so evicting
+		// them would not shrink the request.
+		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed && !routing, profile, contextWindow)
 		if !ok {
 			sendChatError(sink, req.MessageID, ErrContextWindowExceeded)
 			return ErrContextWindowExceeded
@@ -183,7 +194,9 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		messages = fit.Messages
 		activeTools := fit.Tools
 		passToolsForHistory := len(activeTools) > 0 && (!toolsAllowed || exposure.answerWithoutTools)
-		if !passToolsForHistory && len(activeTools) > 0 {
+		// A tool-choice step with only the meta tools is not reported; the
+		// offer is reported once it holds tools.
+		if !passToolsForHistory && len(activeTools) > 0 && (!routing || len(activeTools) > 2) {
 			if key := exposure.mode + "|" + strings.Join(toolDefinitionNames(activeTools), ","); key != lastOffer {
 				lastOffer = key
 				if err := sink.Send(exposure.toolsLoadedEvent(req.MessageID, activeTools)); err != nil {
@@ -194,10 +207,14 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		toolChoice := ""
 		if passToolsForHistory {
 			toolChoice = "none"
-		} else if firstCall && exposure.forceFirstTool && len(activeTools) > 0 {
+		} else if routing {
 			toolChoice = "required"
+		} else if forcePending && len(activeTools) > 0 {
+			toolChoice = "required"
+			forcePending = false
+		} else {
+			forcePending = false
 		}
-		firstCall = false
 		params := a.chatParams(cfg, profile, messages, activeTools, len(activeTools) > 0, toolChoice, fit.MaxTokens)
 		stream := streamHop(ctx, cfg, params)
 
@@ -254,6 +271,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			ReasoningDetails: res.reasoningDetails,
 		})
 		executedRegistryTool := false
+		exposure.choosing = routing
 		for idx, call := range toolCalls {
 			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
 				messages = append(messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
@@ -272,6 +290,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				resultText = safeToolErrorSummary(execErr)
 			}
 			if stop {
+				exposure.choosing = false
 				return nil
 			}
 			exposure.markCalled(call.Name)
@@ -281,6 +300,12 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				ToolCallID: call.ID,
 				IsError:    execErr != nil,
 			})
+		}
+
+		exposure.choosing = false
+		// A choice step that already ran a tool was the required first call.
+		if routing && executedRegistryTool {
+			forcePending = false
 		}
 
 		// Steps with only load_tools or answer_without_tools do not count as a

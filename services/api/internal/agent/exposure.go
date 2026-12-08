@@ -38,6 +38,32 @@ const (
 	ToolSourceLoadTools    = "load_tools"
 )
 
+// First-step policies for index and domains mode. Full mode never forces a
+// first step.
+const (
+	// FirstStepNone leaves the first step to the model.
+	FirstStepNone = "none"
+	// FirstStepTool requires a tool call in the first step; the model picks
+	// from the whole offer, including answer_without_tools.
+	FirstStepTool = "tool"
+	// FirstStepRoute makes choosing tools a step of its own: the first step
+	// offers only load_tools and answer_without_tools, the step after it
+	// requires a call from the offer.
+	FirstStepRoute = "route"
+)
+
+// defaultFirstStep is the policy used when none is configured.
+const defaultFirstStep = FirstStepTool
+
+func normalizeFirstStep(policy string) string {
+	switch policy {
+	case FirstStepNone, FirstStepTool, FirstStepRoute:
+		return policy
+	default:
+		return defaultFirstStep
+	}
+}
+
 const (
 	// exposureMinPreloadTokens is P_min: room for the basic kit and a few
 	// preselected definitions in index and domains mode.
@@ -131,6 +157,14 @@ type exposureState struct {
 	turn TurnContext
 	// forceFirstTool requires a tool call in the first step (index/domains).
 	forceFirstTool bool
+	// routeFirst makes the first step a choice of tools (index/domains): it
+	// offers only the meta tools and the carried-over tools. Implies
+	// forceFirstTool.
+	routeFirst bool
+	// choosing is set while the calls of a tool-choice step run: only the
+	// tools of that step's offer and the tools its load_tools calls loaded
+	// are executable.
+	choosing bool
 
 	loaded    []string
 	source    map[string]string
@@ -170,7 +204,8 @@ func normalizeExposureMode(mode string) string {
 
 // SelectExposure chooses the exposure mode for a turn from the budget
 // equation F(mode) + P + R + V <= W.
-func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *ModelProfile, window int, basePrompt string, turn TurnContext, forceFirstTool bool) (*exposureState, error) {
+func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *ModelProfile, window int, basePrompt string, turn TurnContext, firstStep string) (*exposureState, error) {
+	firstStep = normalizeFirstStep(firstStep)
 	state := &exposureState{
 		catalog:    catalog,
 		skills:     skills,
@@ -193,36 +228,36 @@ func selectExposure(catalog ToolCatalog, skills map[string]*Skill, profile *Mode
 			state.mode = requested
 		}
 		state.reason = "no_context_window"
-		state.initKit(forceFirstTool)
+		state.initKit(firstStep)
 		return state, nil
 	}
 	if requested != ExposureAuto {
-		if state.modeFits(requested, forceFirstTool) {
+		if state.modeFits(requested, firstStep) {
 			state.mode = requested
 			state.reason = "profile_setting"
-			state.initKit(forceFirstTool)
+			state.initKit(firstStep)
 			return state, nil
 		}
 		state.reason = "profile_setting_does_not_fit"
 	}
 	for _, mode := range []string{ExposureFull, ExposureIndex, ExposureDomains} {
-		if state.modeFits(mode, forceFirstTool) {
+		if state.modeFits(mode, firstStep) {
 			state.mode = mode
 			if state.reason == "" {
 				state.reason = "budget"
 			}
-			state.initKit(forceFirstTool)
+			state.initKit(firstStep)
 			return state, nil
 		}
 	}
-	return nil, &ContextWindowTooSmallError{Required: state.requiredTokens(ExposureDomains, forceFirstTool), Configured: window}
+	return nil, &ContextWindowTooSmallError{Required: state.requiredTokens(ExposureDomains, firstStep), Configured: window}
 }
 
 func (s *exposureState) responseTokens() int {
 	return responseTokenBudget(s.profile, s.window)
 }
 
-func (s *exposureState) requiredTokens(mode string, forceFirstTool bool) int {
+func (s *exposureState) requiredTokens(mode string, firstStep string) int {
 	probe := *s
 	probe.mode = mode
 	probe.loaded = nil
@@ -232,7 +267,7 @@ func (s *exposureState) requiredTokens(mode string, forceFirstTool bool) int {
 		}
 	}
 	probe.preloadSkills = nil
-	probe.forceFirstTool = forceFirstTool && mode != ExposureFull
+	probe.setFirstStep(firstStep)
 	fixed := estimatedRequestTokens([]conversationMessage{probe.systemMessage()}, probe.activeDefs(), 0)
 	required := fixed + s.responseTokens() + exposureReserveTokens(s.window)
 	if mode != ExposureFull {
@@ -241,8 +276,8 @@ func (s *exposureState) requiredTokens(mode string, forceFirstTool bool) int {
 	return required
 }
 
-func (s *exposureState) modeFits(mode string, forceFirstTool bool) bool {
-	return s.requiredTokens(mode, forceFirstTool) <= s.window
+func (s *exposureState) modeFits(mode string, firstStep string) bool {
+	return s.requiredTokens(mode, firstStep) <= s.window
 }
 
 // currentTokens is F + P for the current offer (system prompt and tools).
@@ -279,8 +314,8 @@ func (s *exposureState) groupLimit(names []string) int {
 
 // initKit loads the basic kit: resolve_entity in every mode; in full mode
 // every visible tool.
-func (s *exposureState) initKit(forceFirstTool bool) {
-	s.forceFirstTool = forceFirstTool && s.mode != ExposureFull
+func (s *exposureState) initKit(firstStep string) {
+	s.setFirstStep(firstStep)
 	if s.mode == ExposureFull {
 		for _, info := range s.catalog.Visible {
 			s.add(info.Name, ToolSourceCore)
@@ -290,6 +325,23 @@ func (s *exposureState) initKit(forceFirstTool bool) {
 	if _, ok := s.catalog.lookup("resolve_entity"); ok {
 		s.add("resolve_entity", ToolSourceCore)
 		s.protected["resolve_entity"] = true
+	}
+}
+
+// setFirstStep applies a first-step policy to the current mode.
+func (s *exposureState) setFirstStep(policy string) {
+	s.forceFirstTool = policy != FirstStepNone && s.mode != ExposureFull
+	s.routeFirst = policy == FirstStepRoute && s.mode != ExposureFull
+}
+
+func (s *exposureState) firstStep() string {
+	switch {
+	case s.routeFirst:
+		return FirstStepRoute
+	case s.forceFirstTool:
+		return FirstStepTool
+	default:
+		return FirstStepNone
 	}
 }
 
@@ -501,6 +553,23 @@ func (s *exposureState) historyDefs() []llmwire.ToolDefinition {
 	return s.offeredDefs()
 }
 
+// choiceDefs is the offer of the tool-choice step: the meta tools and the
+// tools carried over from the previous answer (its tools and the follow-up
+// write tools of its areas), so a follow-up can act on them directly. The
+// general read tools are left out, so the model names what it needs.
+func (s *exposureState) choiceDefs() []llmwire.ToolDefinition {
+	defs := []llmwire.ToolDefinition{s.loadToolsDefinition(), answerWithoutToolsDefinition()}
+	for _, name := range s.loaded {
+		switch s.source[name] {
+		case ToolSourcePreviousTurn, ToolSourceFollowUp:
+			if info, ok := s.catalog.lookup(name); ok {
+				defs = append(defs, info.Definition)
+			}
+		}
+	}
+	return defs
+}
+
 // offeredDefs keeps load_tools in the list after its call limit is reached, so
 // the tool list stays stable within a turn; further calls get an error result.
 func (s *exposureState) offeredDefs() []llmwire.ToolDefinition {
@@ -525,6 +594,17 @@ func (s *exposureState) offeredDefs() []llmwire.ToolDefinition {
 
 // allowedNames lists registry tools the model may call in this turn.
 func (s *exposureState) allowedNames() []string {
+	if s.choosing {
+		// The choice step's offer plus what its load_tools calls loaded;
+		// core-fill tools, loaded but not offered there, are not callable.
+		names := toolDefinitionNames(s.choiceDefs())
+		for _, name := range s.loaded {
+			if s.source[name] == ToolSourceLoadTools && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
 	return slices.Clone(s.loaded)
 }
 
@@ -717,6 +797,9 @@ func (s *exposureState) toolDirectory() string {
 		"## Tool directory",
 		"All tools below are available. Tools without a loaded definition must be loaded with load_tools (by name or area) before calling them; loading does not count as a step. Tools marked [write] change the user's data; every change is previewed and confirmed by the user.",
 	}
+	if s.routeFirst {
+		lines = append(lines, "Your first step in every answer is to choose tools: call load_tools with the names of all tools the request needs, including [write] tools when the user asks to create, change or delete something. Tools to follow up on your previous answer are offered in this step and can be called directly. Call answer_without_tools only if the request needs none of the user's data.")
+	}
 	for _, area := range s.catalog.Areas {
 		tools := s.areaTools(area.Name)
 		if len(tools) == 0 {
@@ -742,6 +825,9 @@ func (s *exposureState) areaDirectory() string {
 	lines := []string{
 		"## Tool areas",
 		"Load the tools of an area with load_tools before using them; loading does not count as a step. Write tools change the user's data; every change is previewed and confirmed by the user.",
+	}
+	if s.routeFirst {
+		lines = append(lines, "Your first step in every answer is to choose areas: call load_tools with the areas the request needs. Tools to follow up on your previous answer are offered in this step and can be called directly. Call answer_without_tools only if the request needs none of the user's data.")
 	}
 	for _, area := range s.catalog.Areas {
 		reads, writes := 0, 0
@@ -972,7 +1058,7 @@ func (s *exposureState) switchToIndex() {
 	s.loaded = nil
 	s.source = map[string]string{}
 	s.lastUsed = map[string]int{}
-	s.initKit(false)
+	s.initKit(FirstStepNone)
 	// The turn started in full mode, where every tool is part of the offer,
 	// so tools called so far keep the core source.
 	for _, name := range called {
@@ -992,6 +1078,10 @@ func (s *exposureState) toolsLoadedEvent(messageID string, offered []llmwire.Too
 			sources[def.Name] = source
 		}
 	}
+	firstStep := ""
+	if s.mode != ExposureFull {
+		firstStep = s.firstStep()
+	}
 	return SSEEvent{
 		Type:            EventToolsLoaded,
 		ID:              messageID,
@@ -1000,5 +1090,6 @@ func (s *exposureState) toolsLoadedEvent(messageID string, offered []llmwire.Too
 		PreselectedFrom: sources,
 		Evicted:         slices.Clone(s.evicted),
 		Reason:          s.reason,
+		FirstStep:       firstStep,
 	}
 }

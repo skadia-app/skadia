@@ -212,6 +212,8 @@ type modelRequest struct {
 	ToolChoice     string   `json:"tool_choice,omitempty"`
 	Messages       int      `json:"messages"`
 	EstimatedBytes int      `json:"estimated_bytes"`
+	// Called lists the tools the scripted model called in reply.
+	Called []string `json:"called,omitempty"`
 	// body is the serialized request, for tests that inspect its content.
 	body string
 }
@@ -287,6 +289,9 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 func (m *scriptedModel) emitCalls(calls []scriptedCall) agent.ChatStream {
 	deltas := make([]llmwire.ToolCallDelta, 0, len(calls))
 	for idx, call := range calls {
+		if last := len(m.requests) - 1; last >= 0 {
+			m.requests[last].Called = append(m.requests[last].Called, call.Tool)
+		}
 		m.callSeq++
 		args := string(call.Args)
 		if strings.TrimSpace(args) == "" {
@@ -377,8 +382,9 @@ type harnessRun struct {
 	// return a scriptedModel per turn; live runs return a provider stream.
 	StreamFor   func(turn conversationTurn, language string) (agent.ChatStreamFunc, *scriptedModel)
 	TurnTimeout time.Duration
-	// NoFirstStepForcing turns off tool_choice=required in the first step.
-	NoFirstStepForcing bool
+	// FirstStep selects the first-step policy of index and domains mode
+	// (agent.FirstStepNone, FirstStepTool, FirstStepRoute); "" is the default.
+	FirstStep string
 	// ProfileJSON, when set, is the stored chat_profile setting and replaces
 	// Profile.
 	ProfileJSON []byte
@@ -480,7 +486,7 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 		Tools:      run.Runtime,
 		StreamChat: stream,
 
-		DisableFirstStepToolForcing: run.NoFirstStepForcing,
+		FirstStep: run.FirstStep,
 	})
 }
 
