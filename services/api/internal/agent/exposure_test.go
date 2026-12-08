@@ -280,3 +280,101 @@ func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
 		t.Errorf("after switch: mode %s loaded %v", state.mode, state.loaded)
 	}
 }
+
+// TestLoadToolsKeepsToolsOfTheSameCall checks that a group loaded by a
+// load_tools call is not evicted by a later group of the same call: tools
+// that no longer fit are reported, and every reported tool is loaded.
+func TestLoadToolsKeepsToolsOfTheSameCall(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(4)
+	profile.ToolExposure = ExposureDomains
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	if err != nil || state.mode != ExposureDomains {
+		t.Fatalf("mode %v err %v, want domains", state, err)
+	}
+	result := state.loadTools(`{"areas":["gear"]}`)
+	if len(state.loaded) > 4 {
+		t.Fatalf("loaded %d tools, max_tools 4: %v", len(state.loaded), state.loaded)
+	}
+	for _, name := range result.Loaded {
+		if !slices.Contains(state.loaded, name) {
+			t.Errorf("%s reported as loaded but not in the offer %v", name, state.loaded)
+		}
+		if slices.Contains(result.Evicted, name) {
+			t.Errorf("%s reported as loaded and evicted", name)
+		}
+	}
+	if !slices.Contains(result.Loaded, "gear_read_0") {
+		t.Errorf("first read tool of the area not loaded: %+v", result)
+	}
+	if !slices.Contains(result.NotLoadedForBudget, "update_gear_metadata") {
+		t.Errorf("write tool after the reads should not fit max_tools: %+v", result)
+	}
+	if state.protected["gear_read_0"] {
+		t.Error("call protection must end with the call")
+	}
+}
+
+// TestLoadToolsGroupMayExceedMaxTools checks that a tool whose Requires make
+// the group larger than max_tools still loads when the token budget allows.
+func TestLoadToolsGroupMayExceedMaxTools(t *testing.T) {
+	catalog := testCatalog(200)
+	profile := testProfile(2)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	if err != nil || state.mode != ExposureIndex {
+		t.Fatalf("mode %v err %v, want index", state, err)
+	}
+	result := state.loadTools(`{"names":["bulk_tag_activities"]}`)
+	for _, want := range []string{"bulk_tag_activities", "preview_activity_selection", "resolve_entity"} {
+		if !slices.Contains(state.loaded, want) {
+			t.Errorf("%s missing after loading a group larger than max_tools: %+v, offer %v", want, result, state.loaded)
+		}
+	}
+}
+
+// TestLoadToolsSkillTextsCountTowardTheBudget checks that skill texts
+// admitted by load_tools add up across areas and calls.
+func TestLoadToolsSkillTextsCountTowardTheBudget(t *testing.T) {
+	catalog := testCatalog(200)
+	profile := testProfile(30)
+	skills := map[string]*Skill{
+		"gear":       {Name: "gear", Description: "gear skill", DomainKnowledge: strings.Repeat("g", 3000)},
+		"activities": {Name: "activities", Description: "activities skill", DomainKnowledge: strings.Repeat("a", 3000)},
+	}
+	profile.ToolExposure = ExposureDomains
+	state, err := selectExposure(catalog, skills, profile, 30000, "rules", TurnContext{}, true)
+	if err != nil || state.mode != ExposureDomains {
+		t.Fatalf("mode %v err %v, want domains", state, err)
+	}
+	before := state.currentTokens()
+	first := state.loadTools(`{"areas":["gear"]}`)
+	if first.Areas[0].Skill == "" || first.Areas[0].Skill == "omitted_for_budget" {
+		t.Fatalf("gear skill not admitted: %+v", first.Areas)
+	}
+	if state.skillTokens < 1000 || state.currentTokens() < before+state.skillTokens {
+		t.Errorf("admitted skill text not counted: skillTokens %d, tokens %d -> %d", state.skillTokens, before, state.currentTokens())
+	}
+	// Leave no room for a second skill text of the same size.
+	state.skillTokens += state.window
+	second := state.loadTools(`{"areas":["activities"]}`)
+	if len(second.Areas) != 1 || second.Areas[0].Skill != "omitted_for_budget" {
+		t.Errorf("second skill text admitted although earlier texts fill the window: %+v", second.Areas)
+	}
+}
+
+// TestCoreFillHasItsOwnSource checks that preselected language-neutral read
+// tools are reported as core fill, not as the always-included basic kit.
+func TestCoreFillHasItsOwnSource(t *testing.T) {
+	catalog := testCatalog(200)
+	profile := testProfile(6)
+	profile.ToolExposure = ExposureIndex
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	if err != nil || state.mode != ExposureIndex {
+		t.Fatalf("mode %v err %v, want index", state, err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0"}})
+	if state.source["activity_read_0"] != ToolSourceCoreFill || state.source["resolve_entity"] != ToolSourceCore {
+		t.Errorf("sources %v, want core_fill for the core fill and core for the basic kit", state.source)
+	}
+}

@@ -115,3 +115,63 @@ func TestReachableToolsIndependentOfMessage(t *testing.T) {
 		}
 	}
 }
+
+// TestToolGroupsLoadUnderEveryPresetMaxTools checks that every visible tool
+// with Requires can be loaded together with its Requires through load_tools
+// in index and domains mode under the max_tools of every budget preset, even
+// when the group is larger than max_tools.
+func TestToolGroupsLoadUnderEveryPresetMaxTools(t *testing.T) {
+	reg := newFixtureRegistry()
+	prefs := allWritesPrefs(reg)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: prefs, IsAdmin: true, SQLEnabled: true}, nil)
+	groups := 0
+	for _, info := range catalog.Visible {
+		if len(info.Requires) == 0 {
+			continue
+		}
+		groups++
+		for _, maxTools := range []int{4, 6, 10, 20} {
+			for _, mode := range []string{agent.ExposureIndex, agent.ExposureDomains} {
+				name := fmt.Sprintf("%s/max_tools=%d/%s", info.Name, maxTools, mode)
+				setting, _ := json.Marshal(map[string]any{"base_profile": "custom", "overrides": map[string]any{"tool_exposure": mode, "max_tools": maxTools}})
+				var second []string
+				calls := 0
+				stream := func(_ context.Context, _ agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+					calls++
+					if calls == 1 {
+						call := llmwire.ToolCallDelta{ID: "c1", Name: agent.MetaToolLoadTools, Args: `{"names":["` + info.Name + `"]}`}
+						return &sliceStream{events: []llmwire.ChatStreamEvent{{ToolCalls: []llmwire.ToolCallDelta{call}, FinishReason: "tool_calls"}}}
+					}
+					if calls == 2 {
+						for _, def := range params.Tools {
+							second = append(second, def.Name)
+						}
+					}
+					return &sliceStream{events: []llmwire.ChatStreamEvent{{Delta: "ok", FinishReason: "stop"}}}
+				}
+				run := harnessRun{
+					Connection:  harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000},
+					ProfileJSON: setting,
+					Prefs:       prefs,
+					IsAdmin:     true,
+					Skills:      loadHarnessSkills(t),
+					Runtime:     newFixtureToolRuntime(reg, nil),
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err := newHarnessAgent(run, stream).Stream(ctx, agent.ChatRequest{UserID: "u", SessionID: "s", MessageID: "m", Message: "x"}, &captureSink{})
+				cancel()
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				for _, want := range append([]string{info.Name}, info.Requires...) {
+					if !slices.Contains(second, want) {
+						t.Errorf("%s: %s not offered after load_tools (offer %v)", name, want, second)
+					}
+				}
+			}
+		}
+	}
+	if groups == 0 {
+		t.Fatal("no tool with Requires in the catalog")
+	}
+}
