@@ -33,4 +33,7 @@ var ExportDenyColumns = map[string][]string{
 	"object_access_grants": {"link_token_hash"},
 	"oauth_connections":    {"access_token", "refresh_token"},
 	"user_api_keys":        {"key_hash"},
+	// Engine bookkeeping that refers to server-side state (runs, admins,
+	// built-in keys) rather than to what the user configured.
+	"task_schedules": {"requested_by", "last_job_id", "pending_event", "builtin_key", "retired"},
 }

@@ -664,6 +664,7 @@ func ImportSkippedTableRationalesForGDPRGuard() map[string]string {
 		"target_collection_summary_projection":   "Collection summary rows are derived from target_collections and target_collection_members and rebuilt locally.",
 		"target_object_search_projection":        "Target object search rows are derived from target_places and target_regions and rebuilt locally.",
 		"target_revision_snapshots":              "Target object revision snapshots can contain private historical state; import intentionally does not replay historical snapshots.",
+		"task_schedules":                         "Schedules reference task keys of the source server and would start work unasked on the target.",
 	}
 }
 
