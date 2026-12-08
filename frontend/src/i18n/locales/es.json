@@ -10187,7 +10187,9 @@
       "empty_one": "({{count}} sin datos)",
       "empty_other": "({{count}} sin datos)",
       "failed_one": "({{count}} fallida)",
-      "failed_other": "({{count}} fallidas)"
+      "failed_other": "({{count}} fallidas)",
+      "outdated_one": "({{count}} obsoleta)",
+      "outdated_other": "({{count}} obsoletas)"
     },
     "state": {
       "ok": "actualizada",
