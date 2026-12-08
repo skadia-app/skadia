@@ -86,7 +86,7 @@ func (r *DerivedRebuilder) Run(ctx context.Context, rc tasks.RunContext) error {
 		slog.Info("geodata: derived data rebuild skipped, policy is not monthly", "policy", p.DerivedRebuild)
 		return nil
 	}
-	res, err := MarkOutdatedAreas(ctx, r.cfg.DB, p.VersionEnv(r.cfg.Versions), p)
+	res, err := MarkOutdatedAreas(ctx, r.cfg.DB, p.VersionEnv(r.cfg.Versions.Snapshot()), p)
 	if len(res.Areas) > 0 || res.Landmarks {
 		slog.Info("geodata: derived data rebuild requested", "areas", res.Areas, "landmarks", res.Landmarks)
 		// Requested also when marking stopped half-way: the marked areas
