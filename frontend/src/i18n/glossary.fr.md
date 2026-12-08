@@ -3,3 +3,4 @@
 - Conserver Skadia, Garmin, Strava, Komoot, OSM, BRouter et MapLibre sans traduction.
 - Conserver Mountainbike, MTB, Power Phase, Body Battery, TSS, FTP, PMC, HRV, GPX, FIT, CSV, ZIP et TCX sans traduction.
 - Sommets et passages : summit = sommet, pass (col routier ou de sentier, mountain_pass) = col, saddle (natural=saddle) = selle. Toujours distinguer col et selle.
+- Travail en arrière-plan : task = tâche (ce qui est planifié, onglet « Tâches »), job = job (le travail en arrière-plan du panneau des jobs, masculin, pluriel jobs ; jamais « tâche »), run = exécution, instance = instance, maintenance window = fenêtre de maintenance, system maintenance = maintenance système. Ne jamais confondre tâche, job et exécution.
