@@ -157,6 +157,11 @@ export interface GeoFeatureStatus {
   cells_total: number
   /** Derived features: data timestamp of the map data they were built from. */
   built_from_timestamp?: string | null
+  /**
+   * Present cells whose recorded inputs differ from the current ones (they
+   * need a rebuild). Absent on servers that do not compare versions.
+   */
+  cells_outdated?: number
 }
 
 export interface GeoAreaUpdate {
@@ -299,11 +304,59 @@ export interface GeoStorageFilesystem {
   total_bytes: number
 }
 
+/** Kind of a grid artifact (`geo_artifacts.kind`). */
+export type GeoCellKind = 'dem_cell' | 'brouter_segment' | 'routing_tile' | 'coverage_tile' | 'routing_landmarks'
+
+/** Connected cells of one kind that no area needs, with their extent. */
+export interface GeoUnassignedGroup {
+  /** Cell ids in the naming of their kind (e.g. `47_11`, `N47E011`, `E10_N45`). */
+  cells: string[]
+  bytes: number
+  /** The cells existed before the areas were introduced (taken over from the old layout). */
+  adopted: boolean
+  bbox: GeoBBox
+}
+
+export interface GeoUnassignedKind {
+  kind: GeoCellKind | string
+  groups: GeoUnassignedGroup[]
+}
+
+/** Kind of intermediate files the storage listing reports. */
+export type GeoIntermediateKind =
+  | 'source'
+  | 'filtered'
+  | 'extract'
+  | 'part'
+  | 'patched'
+  | 'segment_build'
+  | 'landmark_checkpoint'
+  | 'tile_temp'
+  | 'dem_source'
+
+/** Intermediate kinds that `POST /cleanup-intermediate` accepts (deleted as a whole kind). */
+export const GEO_CLEANUP_INTERMEDIATE_KINDS = ['source', 'filtered', 'dem_source'] as const
+export type GeoCleanupIntermediateKind = (typeof GEO_CLEANUP_INTERMEDIATE_KINDS)[number]
+
+export interface GeoIntermediate {
+  kind: GeoIntermediateKind | string
+  count: number
+  bytes: number
+  /** The kind can be deleted through `POST /cleanup-intermediate`. */
+  deletable: boolean
+}
+
 export interface GeoStorage {
   filesystems: GeoStorageFilesystem[]
   kinds: { kind: string; count: number; bytes: number }[]
   sources: { count: number; bytes: number }
+  /** Extracts of rectangle areas (each with its filtered copy). */
+  extracts?: { count: number; bytes: number }
   database: { osm_bytes: number }
+  /** Cells no area needs, per kind in connected groups. Absent on older servers. */
+  unassigned?: GeoUnassignedKind[]
+  /** Intermediate files per kind. Absent on older servers. */
+  intermediate?: GeoIntermediate[]
   /** OSM rows that belong to no region (imports without a region). */
   unassigned_osm_rows: number
   /**
@@ -314,10 +367,28 @@ export interface GeoStorage {
   adopted?: boolean
 }
 
+/** Setting `geodata.derived_rebuild`: when outdated derived cells are rebuilt. */
+export type GeoDerivedRebuild = 'manual' | 'monthly' | 'with_updates'
+/** Setting `geodata.brouter_mode`: routing segments downloaded or built on this server. */
+export type GeoBRouterMode = 'download' | 'build'
+
+export const GEO_DERIVED_REBUILD_VALUES: readonly GeoDerivedRebuild[] = ['manual', 'monthly', 'with_updates']
+export const GEO_BROUTER_MODE_VALUES: readonly GeoBRouterMode[] = ['download', 'build']
+
 export interface GeoDefaults {
   features: GeoFeature[]
   auto_update: boolean
+  derived_rebuild?: GeoDerivedRebuild
+  brouter_mode?: GeoBRouterMode
+  /** Values this server offers for the two settings (by its measurements). */
+  offered?: {
+    derived_rebuild?: GeoDerivedRebuild[]
+    brouter_mode?: GeoBRouterMode[]
+  }
 }
+
+/** Body of `PUT /defaults`: every field optional; a value not offered is refused (422). */
+export type GeoDefaultsUpdate = Partial<Omit<GeoDefaults, 'offered'>>
 
 interface CreateGeoAreaCommon {
   features: GeoFeature[]
@@ -442,8 +513,45 @@ export async function fetchGeodataDefaults(): Promise<GeoDefaults> {
   return apiClient<GeoDefaults>(`${BASE}/defaults`)
 }
 
-export async function putGeodataDefaults(defaults: GeoDefaults): Promise<GeoDefaults> {
-  return apiClient<GeoDefaults>(`${BASE}/defaults`, { method: 'PUT', body: defaults })
+/** Saves only the fields given; `offered` is read-only and never sent. */
+export async function putGeodataDefaults(update: GeoDefaultsUpdate): Promise<GeoDefaults> {
+  const body: GeoDefaultsUpdate = {}
+  if (update.features !== undefined) body.features = update.features
+  if (update.auto_update !== undefined) body.auto_update = update.auto_update
+  if (update.derived_rebuild !== undefined) body.derived_rebuild = update.derived_rebuild
+  if (update.brouter_mode !== undefined) body.brouter_mode = update.brouter_mode
+  return apiClient<GeoDefaults>(`${BASE}/defaults`, { method: 'PUT', body })
+}
+
+// ── Cleanup of unassigned cells and intermediate files ───────────────────────
+
+/** Codes of `POST /cleanup` that refuse a cell (422, `details.cell` names it). */
+export const GEO_CLEANUP_ERRORS = {
+  invalidCell: 'invalid_cell',
+  wrongKind: 'wrong_kind',
+  noRow: 'no_row',
+  desired: 'desired',
+} as const
+
+/** 202 body of `POST /cleanup`. */
+export interface GeoCleanupRequested {
+  requested: number
+}
+
+/**
+ * Asks the next run to delete cells no area needs. The server checks every
+ * cell (422 naming the first refused one) and deletes nothing itself.
+ */
+export async function requestGeodataCleanup(kind: string, cells: string[]): Promise<GeoCleanupRequested> {
+  return apiClient<GeoCleanupRequested>(`${BASE}/cleanup`, {
+    method: 'POST',
+    body: { kind, cells, confirm: true },
+  })
+}
+
+/** Deletes every intermediate file of one kind (`source`, `filtered`, `dem_source`). */
+export async function requestGeodataIntermediateCleanup(kind: GeoCleanupIntermediateKind): Promise<void> {
+  await apiClient(`${BASE}/cleanup-intermediate`, { method: 'POST', body: { kind, confirm: true } })
 }
 
 // ── Expert actions (endpoints outside the area model) ────────────────────────
@@ -487,11 +595,17 @@ export function geodataApiErrorCode(err: unknown): string | null {
   return typeof code === 'string' ? code : null
 }
 
-/** `details` object of a failed geodata call (machine error body), if any. */
+/**
+ * Parameters of a failed geodata call: `details` of the machine error body,
+ * else `params`; null when neither is an object.
+ */
 export function geodataApiErrorDetails(err: unknown): Record<string, unknown> | null {
   if (!(err instanceof ApiError)) return null
-  const details = err.json?.details
-  return details && typeof details === 'object' && !Array.isArray(details) ? (details as Record<string, unknown>) : null
+  for (const field of ['details', 'params'] as const) {
+    const v = err.json?.[field]
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>
+  }
+  return null
 }
 
 /** HTTP status of a failed geodata call. */
