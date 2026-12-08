@@ -10353,7 +10353,8 @@
       "notEnoughSpaceNoAmount": "Nicht genug Platz auf dem Laufwerk für {{volumes}} (frei {{free}}; gerechnet mit Sicherheitsreserve).",
       "freed": "gibt {{size}} frei",
       "conditional": "(nur wenn neue Daten)",
-      "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung."
+      "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung.",
+      "rejected": "So nicht möglich: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",
@@ -10397,7 +10398,14 @@
       "add": "Hinzufügen",
       "save": "Speichern",
       "added": "Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
-      "saved": "Änderung gespeichert."
+      "saved": "Änderung gespeichert.",
+      "addedMany_one": "{{count}} Gebiet hinzugefügt; es wird im Hintergrund angewendet.",
+      "addedMany_other": "{{count}} Gebiete hinzugefügt; sie werden im Hintergrund angewendet.",
+      "addFailed": "{{label}} konnte nicht hinzugefügt werden: {{reason}}",
+      "addedBefore": "Bereits hinzugefügt: {{labels}}.",
+      "selectVisible": "Alle angezeigten auswählen",
+      "clearSelection": "Auswahl aufheben",
+      "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
     },
     "categoryGroups": {
       "pois": "Orte",

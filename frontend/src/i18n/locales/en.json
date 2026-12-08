@@ -10353,7 +10353,8 @@
       "notEnoughSpaceNoAmount": "Not enough space on the drive for {{volumes}} (free {{free}}; safety reserve included).",
       "freed": "frees {{size}}",
       "conditional": "(only with new data)",
-      "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate."
+      "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate.",
+      "rejected": "Not possible like this: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
@@ -10397,7 +10398,14 @@
       "add": "Add",
       "save": "Save",
       "added": "Area added; it is applied in the background.",
-      "saved": "Change saved."
+      "saved": "Change saved.",
+      "addedMany_one": "{{count}} area added; it is applied in the background.",
+      "addedMany_other": "{{count}} areas added; they are applied in the background.",
+      "addFailed": "{{label}} could not be added: {{reason}}",
+      "addedBefore": "Already added: {{labels}}.",
+      "selectVisible": "Select all shown",
+      "clearSelection": "Clear selection",
+      "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
     },
     "categoryGroups": {
       "pois": "Places",
