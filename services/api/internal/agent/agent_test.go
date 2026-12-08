@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,7 +200,7 @@ func TestAgentStreamEmitsLoadedToolsBeforeModelCall(t *testing.T) {
 	if loaded == nil {
 		t.Fatalf("events = %#v, want tools_loaded", sink.events)
 	}
-	if got := strings.Join(loaded.Tools, ","); got != "geocode_place,analyze_route_points" {
+	if got := strings.Join(loaded.Tools, ","); got != "analyze_route_points,geocode_place" || loaded.Mode != ExposureFull {
 		t.Fatalf("loaded tools = %#v", loaded.Tools)
 	}
 }
@@ -296,128 +298,8 @@ func TestAgentStreamRejectsUnplannedToolCallBeforeRuntime(t *testing.T) {
 	if len(runtime.calls) != 0 {
 		t.Fatalf("runtime calls = %#v, want none", runtime.calls)
 	}
-	if !eventSummaryContains(sink.events, EventToolResult, "not available for this turn") {
+	if !eventSummaryContains(sink.events, EventToolResult, `tool "tag_activity" is not available`) {
 		t.Fatalf("events = %#v, want rejected tool result", sink.events)
-	}
-}
-
-func TestToolPlanExpansionUsesStructuredNeeds(t *testing.T) {
-	runtime := &fakeToolRuntime{
-		defsByName: map[string]llmwire.ToolDefinition{
-			"query_activities":            {Name: "query_activities", Description: "Activities.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"get_agent_service_status":    {Name: "get_agent_service_status", Description: "Status.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"get_routing_coverage":        {Name: "get_routing_coverage", Description: "Coverage.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"query_coverage":              {Name: "query_coverage", Description: "Coverage.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"list_routing_profiles":       {Name: "list_routing_profiles", Description: "Profiles.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"plan_route_between":          {Name: "plan_route_between", Description: "Plan route.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"query_weather_at_point_time": {Name: "query_weather_at_point_time", Description: "Weather.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		},
-	}
-	agent := New(Config{Tools: runtime})
-	plan := ToolPlan{
-		RequiredTools: []string{"query_activities"},
-		OptionalTools: []string{"get_routing_coverage", "list_routing_profiles", "query_weather_at_point_time"},
-		Tools:         []string{"query_activities"},
-		OmittedTools: []ToolOmission{
-			{Name: "get_routing_coverage", Reason: "profile_tool_limit"},
-			{Name: "list_routing_profiles", Reason: "profile_tool_limit"},
-			{Name: "query_weather_at_point_time", Reason: "profile_tool_limit"},
-		},
-	}
-	expanded, defs := agent.expandToolPlanAfterResults(plan, &ChatPreferences{}, false, runtime.Definitions(plan.Tools, nil), []conversationMessage{{
-		Role:    "tool",
-		Content: `{"status":"insufficient_capability","needs":["coverage","routing_profiles"]}`,
-	}})
-	if expanded.Intent.ExpansionLevel != 1 {
-		t.Fatalf("expansion level = %d, want 1", expanded.Intent.ExpansionLevel)
-	}
-	if !containsToolName(expanded.Tools, "get_routing_coverage") || !containsToolName(expanded.Tools, "list_routing_profiles") {
-		t.Fatalf("expanded tools = %#v, want coverage and profiles", expanded.Tools)
-	}
-	if containsToolName(expanded.Tools, "query_weather_at_point_time") {
-		t.Fatalf("expanded tools = %#v, did not expect unrelated weather expansion", expanded.Tools)
-	}
-	if len(defs) != len(expanded.Tools) {
-		t.Fatalf("defs = %#v, want one per expanded tool %#v", defs, expanded.Tools)
-	}
-}
-
-func TestToolLoadedEventIncludesDebugMetadata(t *testing.T) {
-	event := toolLoadedEvent("message-1", []llmwire.ToolDefinition{{Name: "query_activities"}}, ToolPlan{
-		Intent: AgentIntent{
-			Operation: IntentRead,
-			Domains:   []string{"activities"},
-			Entities:  []IntentEntity{EntityActivity},
-		},
-		Tools: []string{"query_activities", "get_activity_detail"},
-		OmittedTools: []ToolOmission{
-			{Name: "create_tag", Reason: "write_intent_not_requested"},
-		},
-		Reason: "intent-router",
-	})
-	if event.Intent != "read:activities:activity" {
-		t.Fatalf("intent = %q, want debug label", event.Intent)
-	}
-	if event.ExpansionLevel == nil || *event.ExpansionLevel != 0 {
-		t.Fatalf("expansion level = %#v, want 0", event.ExpansionLevel)
-	}
-	raw, err := json.Marshal(event)
-	if err != nil {
-		t.Fatalf("marshal event: %v", err)
-	}
-	if !strings.Contains(string(raw), `"expansion_level":0`) {
-		t.Fatalf("event JSON missing expansion_level 0: %s", raw)
-	}
-	if !strings.Contains(string(raw), `"write_intent_not_requested"`) || !strings.Contains(string(raw), `"context_budget"`) {
-		t.Fatalf("event JSON missing omission reasons: %s", raw)
-	}
-}
-
-func TestAgentStreamExpandsToolsFromStructuredNeeds(t *testing.T) {
-	runtime := &fakeToolRuntime{
-		result: ToolRuntimeResult{Summary: `{"status":"insufficient_capability","needs":["routing_planning"]}`},
-		defsByName: map[string]llmwire.ToolDefinition{
-			"get_agent_service_status": {Name: "get_agent_service_status", Description: "Status.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"geocode_place":            {Name: "geocode_place", Description: "Geocode.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"resolve_user_location":    {Name: "resolve_user_location", Description: "User location.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"resolve_route_place":      {Name: "resolve_route_place", Description: "Place.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"analyze_route_points":     {Name: "analyze_route_points", Description: "Analyze.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-			"plan_route_between":       {Name: "plan_route_between", Description: "Plan route.", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		},
-	}
-	requests := []llmwire.ChatRequest{}
-	streamCalls := 0
-	agent := New(Config{
-		LLMResolver: NewLLMResolver(fakeLLMConfigStore{}, LLMResolverConfig{BaseURL: "http://llm.test/v1", APIKey: "key", Model: "model"}),
-		Tools:       runtime,
-		StreamChat: func(ctx context.Context, cfg LLMConfig, params llmwire.ChatRequest) ChatStream {
-			requests = append(requests, params)
-			streamCalls++
-			if streamCalls == 1 {
-				return &fakeStream{events: []llmwire.ChatStreamEvent{{
-					ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: "call-analyze", Name: "analyze_route_points", Args: `{"points":[{"lat":47,"lng":11},{"lat":48,"lng":12}]}`}},
-					FinishReason: "tool_calls",
-				}}}
-			}
-			return &fakeStream{events: []llmwire.ChatStreamEvent{{Delta: "Ich kann eine Route planen.", FinishReason: "stop"}}}
-		},
-	})
-	if err := agent.Stream(context.Background(), ChatRequest{
-		UserID:    "user-1",
-		SessionID: "session-1",
-		MessageID: "message-1",
-		Message:   "Wie weit ist Beispielstadt Nord von Beispielstadt Sued entfernt?",
-	}, &captureSink{}); err != nil {
-		t.Fatalf("Stream: %v", err)
-	}
-	if len(requests) < 2 {
-		t.Fatalf("requests len = %d, want at least 2", len(requests))
-	}
-	if hasLLMToolDefinition(requests[0].Tools, "plan_route_between") {
-		t.Fatalf("initial tools unexpectedly included plan_route_between: %#v", requests[0].Tools)
-	}
-	if !hasLLMToolDefinition(requests[1].Tools, "plan_route_between") {
-		t.Fatalf("expanded tools = %#v, want plan_route_between", requests[1].Tools)
 	}
 }
 
@@ -626,22 +508,6 @@ func TestAgentStreamStopsWhenBaseRequestCannotFitContext(t *testing.T) {
 	}
 	if streamCalls != 0 {
 		t.Fatalf("stream calls = %d, want 0", streamCalls)
-	}
-}
-
-func TestShouldRequireToolForDataQuestions(t *testing.T) {
-	tools := []llmwire.ToolDefinition{{Name: "query_activities"}}
-	if !shouldRequireTool("Wann war ich zuletzt schwimmen?", []string{"activities"}, tools) {
-		t.Fatal("shouldRequireTool returned false for activity data question")
-	}
-	if !shouldRequireTool("When was my last swim?", []string{"activities"}, tools) {
-		t.Fatal("shouldRequireTool returned false for English activity data question")
-	}
-	if shouldRequireTool("Hallo", []string{"activities"}, tools) {
-		t.Fatal("shouldRequireTool returned true for greeting")
-	}
-	if shouldRequireTool("Wann war ich zuletzt schwimmen?", []string{"activities"}, nil) {
-		t.Fatal("shouldRequireTool returned true without tools")
 	}
 }
 
@@ -965,6 +831,17 @@ func (r *fakeToolRuntime) AddEnabledWriteTools(filter []string, prefs *ChatPrefe
 }
 
 func (r *fakeToolRuntime) Definitions(filter []string, prefs *ChatPreferences) []llmwire.ToolDefinition {
+	if len(filter) == 0 && r.defsByName != nil {
+		filter = slices.Sorted(maps.Keys(r.defsByName))
+	}
+	if len(filter) == 0 && len(r.defs) == 0 {
+		// Without explicit definitions the fake offers the core read tools
+		// and the write tools the user enabled.
+		filter = unroutedCoreReadTools(&ModelProfile{EnableSQLAgent: true})
+		if prefs != nil && prefs.ChatWriteToolsEnabled {
+			filter = append(filter, prefs.ChatAllowedWriteTools...)
+		}
+	}
 	if r.defsByName != nil {
 		out := make([]llmwire.ToolDefinition, 0, len(filter))
 		for _, name := range filter {
@@ -1005,7 +882,7 @@ func (r *fakeToolRuntimeNoPublicArgs) AddEnabledWriteTools(filter []string, pref
 }
 
 func (r *fakeToolRuntimeNoPublicArgs) Definitions(filter []string, prefs *ChatPreferences) []llmwire.ToolDefinition {
-	return nil
+	return (&fakeToolRuntime{}).Definitions(filter, prefs)
 }
 
 func (r *fakeToolRuntimeNoPublicArgs) Execute(ctx context.Context, req ToolRuntimeRequest, sink SSESink) (ToolRuntimeResult, error) {
@@ -1142,7 +1019,7 @@ func TestFitChatRequestPreservesCurrentUserMessageOnMultiHopTightContext(t *test
 		{Role: "tool", ToolCallID: "c2", Content: strings.Repeat("y", 4000)},
 	}
 	// Tight context where shrinking tool results makes the request fit while preserving user question.
-	fit, ok := fitChatRequest(msgs, nil, &profile, 600, nil)
+	fit, ok := fitChatRequest(msgs, nil, &profile, 600)
 	if !ok {
 		t.Fatalf("expected fitChatRequest to shrink tool results and succeed")
 	}
@@ -1151,7 +1028,7 @@ func TestFitChatRequestPreservesCurrentUserMessageOnMultiHopTightContext(t *test
 	}
 
 	// Impossibly tight context must return ok=false rather than dropping current user message into [system, tool].
-	if badFit, ok := fitChatRequest(msgs, nil, &profile, 50, nil); ok {
+	if badFit, ok := fitChatRequest(msgs, nil, &profile, 50); ok {
 		t.Fatalf("expected ok=false for impossibly tight context, got %#v", badFit.Messages)
 	}
 }

@@ -451,6 +451,10 @@ func (r handlerAskUserRuntime) AddEnabledWriteTools(filter []string, prefs *agen
 }
 
 func (r handlerAskUserRuntime) Definitions(filter []string, prefs *agent.ChatPreferences) []llmwire.ToolDefinition {
+	// Like the registry, an empty filter means every tool.
+	if len(filter) == 0 {
+		filter = []string{"tag_activity"}
+	}
 	defs := make([]llmwire.ToolDefinition, 0, len(filter))
 	for _, name := range filter {
 		if name == "tag_activity" {
@@ -580,16 +584,15 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	base := agent.NewHTTPSSESink(rec, rec)
 	sink := &chatPersistSink{SSESink: base}
 
-	exp := 1
 	expiresAt := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
 	_ = sink.Send(agent.SSEEvent{
-		Type:           agent.EventToolsLoaded,
-		ID:             "m1",
-		Tools:          []string{"query_activities"},
-		Reason:         "intent",
-		Intent:         "activities",
-		ExpansionLevel: &exp,
-		OmittedTools:   []agent.ToolOmission{{Name: "run_sql", Reason: "context_budget"}},
+		Type:            agent.EventToolsLoaded,
+		ID:              "m1",
+		Tools:           []string{"query_activities"},
+		Reason:          "budget",
+		Mode:            "index",
+		PreselectedFrom: map[string]string{"query_activities": "keywords"},
+		Evicted:         []string{"run_sql"},
 	})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Args: json.RawMessage(`{"limit":5}`)})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Summary: "5 rows"})
@@ -618,7 +621,8 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	if snap.content != "Antwort." || len(snap.toolCalls) != 2 || snap.toolCalls[1].ID != "tc-unplanned" {
 		t.Fatalf("unexpected tool calls/content: %+v", snap)
 	}
-	if snap.loadedTools == nil || len(snap.loadedTools.Names) != 1 || len(snap.loadedTools.OmittedTools) != 1 {
+	if snap.loadedTools == nil || len(snap.loadedTools.Names) != 1 || snap.loadedTools.Mode != "index" ||
+		snap.loadedTools.PreselectedFrom["query_activities"] != "keywords" || len(snap.loadedTools.Evicted) != 1 {
 		t.Fatalf("unexpected loadedTools: %+v", snap.loadedTools)
 	}
 	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "declined" || snap.confirmations[1].Reason != "cancelled" {

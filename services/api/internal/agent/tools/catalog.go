@@ -1,0 +1,136 @@
+package tools
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+)
+
+const toolSummaryMaxRunes = 90
+
+// toolDependencies is the default Tool.Requires per tool: tools loaded
+// together with a tool, so a model that loads one step of a workflow also
+// gets the steps it depends on.
+var toolDependencies = map[string][]string{
+	// Bulk writes act on a previewed selection.
+	"bulk_tag_activities":        {"preview_activity_selection"},
+	"batch_set_activity_gear":    {"preview_activity_selection"},
+	"start_recompute_activities": {"preview_activity_selection"},
+	// Retroactive rule application follows a dry run.
+	"apply_automation_rule_retroactively": {"dry_run_rule"},
+	// Routing workflow: service status, place/feature resolution, coverage
+	// and profiles before planning.
+	"plan_route_between":          {"get_agent_service_status", "resolve_route_place", "get_routing_coverage", "list_routing_profiles"},
+	"plan_route":                  {"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
+	"suggest_route_goal":          {"get_agent_service_status", "resolve_route_feature", "get_routing_coverage", "list_routing_profiles"},
+	"analyze_route_points":        {"get_agent_service_status", "resolve_route_place"},
+	"get_isochrone":               {"get_agent_service_status", "resolve_route_place"},
+	"geocode_place":               {"get_agent_service_status"},
+	"query_weather_at_point_time": {"get_agent_service_status"},
+}
+
+// capabilityAreaOrder is the directory order of capability areas.
+var capabilityAreaOrder = []string{"activities", "routing", "segments", "gear", "documents_photos", "health_training", "automation_tags", "geo", "capabilities", "other"}
+
+// CapabilityAreas returns the capability areas in directory order.
+func CapabilityAreas() []agent.ToolArea {
+	out := make([]agent.ToolArea, 0, len(capabilityAreaOrder))
+	for _, area := range capabilityAreaOrder {
+		out = append(out, agent.ToolArea{Name: area, Description: capabilityAreaDescription(area)})
+	}
+	return out
+}
+
+// RequiresClosure returns the transitive Requires of a tool in a stable order.
+func (r *Registry) RequiresClosure(name string) []string {
+	out := []string{}
+	var visit func(string)
+	visit = func(current string) {
+		tool := r.tools[current]
+		if tool == nil {
+			return
+		}
+		for _, dep := range tool.Requires {
+			if dep == name || slices.Contains(out, dep) {
+				continue
+			}
+			out = append(out, dep)
+			visit(dep)
+		}
+	}
+	visit(name)
+	return out
+}
+
+// toolSummary returns the first sentence of a description, cut to the
+// directory line limit.
+func toolSummary(description string) string {
+	text := strings.TrimSpace(description)
+	if idx := strings.Index(text, ". "); idx >= 0 {
+		text = text[:idx+1]
+	}
+	if utf8.RuneCountInString(text) <= toolSummaryMaxRunes {
+		return text
+	}
+	runes := []rune(text)
+	cut := string(runes[:toolSummaryMaxRunes-1])
+	if space := strings.LastIndex(cut, " "); space > toolSummaryMaxRunes/2 {
+		cut = cut[:space]
+	}
+	return strings.TrimRight(cut, " ,;:") + "…"
+}
+
+// Catalog returns the caller's view of the registry. unavailable reports a
+// capability reason for a tool ("" when available); nil treats every
+// capability as available.
+func (r *Registry) Catalog(req agent.ToolCatalogRequest, unavailable func(*Tool) string) agent.ToolCatalog {
+	catalog := agent.ToolCatalog{Unavailable: map[string]string{}, Areas: CapabilityAreas()}
+	allowedWrites := allowedWriteToolSet(req.Prefs)
+	writesEnabled := req.Prefs != nil && req.Prefs.ChatWriteToolsEnabled
+	for _, name := range r.sortedNames() {
+		tool := r.tools[name]
+		write := tool.Permission != PermissionRead
+		switch {
+		case tool.RequiresAdmin && !req.IsAdmin:
+			catalog.Unavailable[name] = agent.ToolUnavailableAdminOnly
+			continue
+		case unavailable != nil && unavailable(tool) != "":
+			catalog.Unavailable[name] = agent.ToolUnavailableCapabilityUnavailable
+			continue
+		case write && (!writesEnabled || !allowedWrites[name]):
+			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
+			catalog.DisabledWrites++
+			continue
+		case name == "run_sql" && !req.SQLEnabled:
+			catalog.Unavailable[name] = agent.ToolUnavailableDisabledByUser
+			continue
+		}
+		area := "other"
+		if tool.Capability != nil && tool.Capability.Area != "" {
+			area = tool.Capability.Area
+		}
+		catalog.Visible = append(catalog.Visible, agent.ToolInfo{
+			Name:       name,
+			Area:       area,
+			Summary:    toolSummary(tool.Description),
+			Write:      write,
+			Requires:   r.RequiresClosure(name),
+			Definition: tool.definition(),
+		})
+	}
+	return catalog
+}
+
+// ToolCatalog implements agent.ToolCatalogProvider with live capability checks.
+func (r *AgentToolRuntime) ToolCatalog(ctx context.Context, req agent.ToolCatalogRequest) agent.ToolCatalog {
+	if r == nil || r.Registry == nil {
+		return agent.ToolCatalog{Unavailable: map[string]string{}}
+	}
+	return r.Registry.Catalog(req, func(tool *Tool) string {
+		reason, _ := toolCapabilityUnavailableReason(ctx, r.Deps, tool)
+		return reason
+	})
+}

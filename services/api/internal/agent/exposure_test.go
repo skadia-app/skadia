@@ -1,0 +1,287 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+)
+
+// testCatalog builds a catalog of read tools per area plus some write tools,
+// each definition padded to roughly defBytes bytes.
+func testCatalog(defBytes int) ToolCatalog {
+	catalog := ToolCatalog{Unavailable: map[string]string{"run_sql": ToolUnavailableDisabledByUser}, DisabledWrites: 2}
+	for _, area := range []string{"activities", "gear", "routing", "other"} {
+		catalog.Areas = append(catalog.Areas, ToolArea{Name: area, Description: area + " tools"})
+	}
+	add := func(name, area string, write bool, requires ...string) {
+		desc := name + " does things. " + strings.Repeat("x", defBytes)
+		catalog.Visible = append(catalog.Visible, ToolInfo{
+			Name: name, Area: area, Summary: name + " does things.", Write: write, Requires: requires,
+			Definition: llmwire.ToolDefinition{Name: name, Description: desc, InputSchema: json.RawMessage(`{"type":"object"}`)},
+		})
+	}
+	add("resolve_entity", "other", false)
+	for i := range 8 {
+		add(fmt.Sprintf("activity_read_%d", i), "activities", false)
+		add(fmt.Sprintf("gear_read_%d", i), "gear", false)
+	}
+	add("preview_activity_selection", "activities", false)
+	add("bulk_tag_activities", "activities", true, "preview_activity_selection")
+	add("update_gear_metadata", "gear", true)
+	slices.SortFunc(catalog.Visible, func(a, b ToolInfo) int { return strings.Compare(a.Name, b.Name) })
+	return catalog
+}
+
+func testProfile(maxTools int) *ModelProfile {
+	p := defaultProfiles["small"]
+	p.MaxTools = maxTools
+	p.FewShotCount = 0
+	return &p
+}
+
+func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
+	catalog := testCatalog(1200)
+	base := strings.Repeat("rule ", 100)
+	profile := testProfile(10)
+
+	full, err := selectExposure(catalog, nil, profile, 64000, base, true)
+	if err != nil || full.mode != ExposureFull {
+		t.Fatalf("64k: mode %v err %v, want full", full, err)
+	}
+	if full.forceFirstTool {
+		t.Error("full mode must not force a first tool call")
+	}
+	if len(full.allowedNames()) != len(catalog.Visible) {
+		t.Errorf("full offers %d of %d visible tools", len(full.allowedNames()), len(catalog.Visible))
+	}
+
+	index, err := selectExposure(catalog, nil, profile, 12000, base, true)
+	if err != nil || index.mode != ExposureIndex {
+		t.Fatalf("12k: mode %+v err %v, want index", index, err)
+	}
+	// Each mode's requirement equals F + P_min + R + V.
+	want := index.requiredTokens(ExposureIndex, true)
+	if want > 12000 {
+		t.Errorf("index requires %d > window", want)
+	}
+	if full.requiredTokens(ExposureFull, false) <= 12000 {
+		t.Error("full should not fit 12000")
+	}
+
+	_, err = selectExposure(catalog, nil, profile, 1500, base, true)
+	var tooSmall *ContextWindowTooSmallError
+	if !errors.As(err, &tooSmall) || tooSmall.Configured != 1500 || tooSmall.Required <= 1500 {
+		t.Fatalf("1500: err %v, want ContextWindowTooSmallError", err)
+	}
+}
+
+func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(10)
+	profile.ToolExposure = ExposureFull
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.mode == ExposureFull || state.reason != "profile_setting_does_not_fit" {
+		t.Errorf("mode %s reason %s, want auto fallback with reason", state.mode, state.reason)
+	}
+	profile.ToolExposure = ExposureDomains
+	state, err = selectExposure(catalog, nil, profile, 64000, "rules", true)
+	if err != nil || state.mode != ExposureDomains || state.reason != "profile_setting" {
+		t.Errorf("explicit domains: %+v %v", state, err)
+	}
+}
+
+func TestPreselectOrderAndWriteRule(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(6)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	if err != nil || state.mode == ExposureFull {
+		t.Fatalf("want index/domains, got %+v %v", state, err)
+	}
+	state.preselect(preselection{
+		PreviousTurn:  []string{"bulk_tag_activities"},
+		KeywordReads:  []string{"gear_read_1", "update_gear_metadata"},
+		KeywordWrites: []string{"gear_read_2"},
+		CoreFill:      []string{"activity_read_0", "update_gear_metadata", "activity_read_1", "activity_read_2", "activity_read_3"},
+	})
+	got := state.allowedNames()
+	if got[0] != "resolve_entity" {
+		t.Errorf("basic kit first, got %v", got)
+	}
+	for _, name := range []string{"bulk_tag_activities", "preview_activity_selection"} {
+		if state.source[name] != ToolSourcePreviousTurn {
+			t.Errorf("%s source %q, want previous_turn (with Requires)", name, state.source[name])
+		}
+	}
+	if state.source["gear_read_1"] != ToolSourceKeywords {
+		t.Errorf("gear_read_1 source %q", state.source["gear_read_1"])
+	}
+	// Writes only from the previous turn or a positive write keyword hit.
+	if slices.Contains(got, "update_gear_metadata") {
+		t.Error("write tool preloaded from a read keyword list or the core fill")
+	}
+	if slices.Contains(got, "gear_read_2") {
+		t.Error("read tool preloaded from the write keyword list")
+	}
+	if len(got) > profile.MaxTools {
+		t.Errorf("loaded %d tools, max_tools %d", len(got), profile.MaxTools)
+	}
+}
+
+func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(4)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1", "activity_read_2"}})
+	if len(state.loaded) != 4 {
+		t.Fatalf("loaded %v", state.loaded)
+	}
+	state.markCalled("activity_read_0")
+	result := state.loadTools(`{"names":["gear_read_5"]}`)
+	if !slices.Contains(result.Loaded, "gear_read_5") {
+		t.Fatalf("gear_read_5 not loaded: %+v", result)
+	}
+	if !slices.Equal(result.Evicted, []string{"activity_read_1"}) {
+		t.Errorf("evicted %v, want the least recently used unprotected tool", result.Evicted)
+	}
+	for _, kept := range []string{"resolve_entity", "activity_read_0"} {
+		if !slices.Contains(state.loaded, kept) {
+			t.Errorf("protected tool %s evicted", kept)
+		}
+	}
+
+	result = state.loadTools(`{"names":["run_sql","nope","gear_read_6"]}`)
+	reasons := map[string]string{}
+	for _, u := range result.Unavailable {
+		reasons[u.Name] = u.Reason
+	}
+	if reasons["run_sql"] != ToolUnavailableDisabledByUser || reasons["nope"] != ToolUnavailableUnknown {
+		t.Errorf("unavailable reasons %v", reasons)
+	}
+}
+
+func TestLoadToolsFailureKeepsOffer(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(3)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.preselect(preselection{CoreFill: []string{"activity_read_0", "activity_read_1"}})
+	state.markCalled("activity_read_0")
+	state.markCalled("activity_read_1")
+	before := slices.Clone(state.loaded)
+	// bulk_tag_activities brings preview_activity_selection: two new tools,
+	// but only protected tools are loaded and max_tools is 3.
+	result := state.loadTools(`{"names":["bulk_tag_activities"]}`)
+	if len(result.Loaded) != 0 || !slices.Contains(result.NotLoadedForBudget, "bulk_tag_activities") {
+		t.Fatalf("result %+v", result)
+	}
+	if !slices.Equal(state.loaded, before) || len(result.Evicted) != 0 {
+		t.Errorf("failed load changed the offer: %v -> %v evicted %v", before, state.loaded, result.Evicted)
+	}
+}
+
+func TestLoadToolsAreasAndCallLimit(t *testing.T) {
+	catalog := testCatalog(1200)
+	profile := testProfile(30)
+	state, err := selectExposure(catalog, map[string]*Skill{"gear": {Name: "gear", Description: "gear skill"}}, profile, 30000, "rules", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.mode = ExposureDomains
+	result := state.loadTools(`{"areas":["gear"]}`)
+	if len(result.Areas) != 1 || len(result.Areas[0].Tools) != 9 {
+		t.Fatalf("area result %+v", result.Areas)
+	}
+	if result.Areas[0].Skill == "" || result.Areas[0].Skill == "omitted_for_budget" {
+		t.Errorf("gear skill text missing: %q", result.Areas[0].Skill)
+	}
+	if !slices.Contains(state.loaded, "update_gear_metadata") {
+		t.Error("area load must include enabled write tools")
+	}
+	state.loadTools(`{"names":["activity_read_0"]}`)
+	state.loadTools(`{"names":["activity_read_1"]}`)
+	over := state.loadTools(`{"names":["activity_read_2"]}`)
+	if over.Error == "" || len(over.Loaded) != 0 {
+		t.Errorf("fourth load_tools call: %+v, want an error and nothing loaded", over)
+	}
+	// The definition stays in the offer so the tool list is stable in a turn.
+	offered := false
+	for _, def := range state.activeDefs() {
+		offered = offered || def.Name == MetaToolLoadTools
+	}
+	if !offered {
+		t.Error("load_tools definition dropped after the call limit")
+	}
+}
+
+func TestDisabledWritesHintInEveryMode(t *testing.T) {
+	catalog := testCatalog(1200)
+	for _, window := range []int{64000, 12000} {
+		state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(state.systemPrompt(), "2 write tools are disabled") {
+			t.Errorf("%s mode prompt lacks the disabled write tools hint", state.mode)
+		}
+	}
+	state, _ := selectExposure(catalog, nil, testProfile(10), 12000, "rules", true)
+	prompt := state.systemPrompt()
+	if !strings.Contains(prompt, "- update_gear_metadata [write]: update_gear_metadata does things.") {
+		t.Errorf("index directory lacks marked write line:\n%s", prompt)
+	}
+}
+
+func TestEverySkillFileBelongsToExactlyOneArea(t *testing.T) {
+	skills, err := LoadSkills("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skills) == 0 {
+		t.Fatal("no skills loaded")
+	}
+	for name := range skills {
+		areas := []string{}
+		for area, names := range areaSkills {
+			if slices.Contains(names, name) {
+				areas = append(areas, area)
+			}
+		}
+		if len(areas) != 1 {
+			t.Errorf("skill %s belongs to areas %v, want exactly one", name, areas)
+		}
+	}
+	for area, names := range areaSkills {
+		for _, name := range names {
+			if skills[name] == nil {
+				t.Errorf("area %s names missing skill %s", area, name)
+			}
+		}
+	}
+}
+
+func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
+	catalog := testCatalog(1200)
+	state, err := selectExposure(catalog, nil, testProfile(5), 64000, "rules", true)
+	if err != nil || state.mode != ExposureFull {
+		t.Fatalf("%+v %v", state, err)
+	}
+	state.markCalled("gear_read_3")
+	state.pre = preselection{CoreFill: []string{"activity_read_0"}}
+	state.switchToIndex()
+	if state.mode != ExposureIndex || !slices.Contains(state.loaded, "gear_read_3") || !slices.Contains(state.loaded, "resolve_entity") {
+		t.Errorf("after switch: mode %s loaded %v", state.mode, state.loaded)
+	}
+}

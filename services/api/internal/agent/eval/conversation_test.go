@@ -144,6 +144,8 @@ func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 			total[key]++
 			if turn.ScriptDone {
 				reached[key]++
+			} else if outcome.Language == "de" {
+				t.Logf("not reached: %s/%s turn %d: missing %v, error %q, hops %d", outcome.Profile, outcome.Scenario, turn.Turn, turn.Missing, turn.Error, turn.Hops)
 			}
 		}
 	}

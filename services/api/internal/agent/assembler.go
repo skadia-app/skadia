@@ -97,6 +97,15 @@ const compactRoutingToolGuide = `## Werkzeug-Auswahl
 - Lange Punkt-zu-Punkt-Wünsche: analyze_route_points nutzen; bei zu langen Direktsegmenten Zwischenpunkte verlangen.
 - Dauerbasierte Routingwünsche: keine Dauer berechnen oder als Tool-Argument senden; nach Distanz, Anstieg, Schwierigkeit, Routentyp oder Profil fragen.`
 
+// BaseSystemPrompt returns the rules part of the system prompt for the
+// profile's prompt mode, without skills, tool directory or examples.
+func BaseSystemPrompt(profile ModelProfile, today time.Time) string {
+	if today.IsZero() {
+		today = time.Now()
+	}
+	return strings.ReplaceAll(promptForMode(profile.SystemPromptMode), "{today}", today.Format("02.01.2006"))
+}
+
 func AssembleSystemPrompt(profile ModelProfile, skills []*Skill, today time.Time) string {
 	if today.IsZero() {
 		today = time.Now()

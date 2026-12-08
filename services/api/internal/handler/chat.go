@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -423,6 +425,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 
 	// Build history slice for the agent, excluding only the just-added user message.
 	historyPayload := chatHistoryPayload(history, req.Message)
+	previousTools := previousTurnTools(history)
 
 	// SSE response setup
 	flusher, ok := w.(http.Flusher)
@@ -484,6 +487,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		Message:   req.Message,
 		History:   historyPayload,
 		IsAdmin:   middleware.GetIsAdmin(r.Context()),
+
+		PreviousTurnTools: previousTools,
 	}, sink)
 
 	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
@@ -548,11 +553,11 @@ type persistedToolCall struct {
 }
 
 type persistedLoadedTools struct {
-	Names          []string             `json:"names"`
-	Reason         string               `json:"reason,omitempty"`
-	Intent         string               `json:"intent,omitempty"`
-	ExpansionLevel *int                 `json:"expansion_level,omitempty"`
-	OmittedTools   []agent.ToolOmission `json:"omitted_tools,omitempty"`
+	Names           []string          `json:"names"`
+	Reason          string            `json:"reason,omitempty"`
+	Mode            string            `json:"mode,omitempty"`
+	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
+	Evicted         []string          `json:"evicted,omitempty"`
 }
 
 type persistedConfirmation struct {
@@ -632,7 +637,8 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 	if s.loadedTools != nil {
 		cp := *s.loadedTools
 		cp.Names = append([]string(nil), s.loadedTools.Names...)
-		cp.OmittedTools = append([]agent.ToolOmission(nil), s.loadedTools.OmittedTools...)
+		cp.PreselectedFrom = maps.Clone(s.loadedTools.PreselectedFrom)
+		cp.Evicted = append([]string(nil), s.loadedTools.Evicted...)
 		loaded = &cp
 	}
 	var usageCopy, ctxUsageCopy *agent.TokenUsage
@@ -667,17 +673,12 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			s.assistantContent.WriteString(event.Delta)
 		}
 	case agent.EventToolsLoaded:
-		var expLevel *int
-		if event.ExpansionLevel != nil {
-			v := *event.ExpansionLevel
-			expLevel = &v
-		}
 		s.loadedTools = &persistedLoadedTools{
-			Names:          append([]string(nil), event.Tools...),
-			Reason:         event.Reason,
-			Intent:         event.Intent,
-			ExpansionLevel: expLevel,
-			OmittedTools:   append([]agent.ToolOmission(nil), event.OmittedTools...),
+			Names:           append([]string(nil), event.Tools...),
+			Reason:          event.Reason,
+			Mode:            event.Mode,
+			PreselectedFrom: maps.Clone(event.PreselectedFrom),
+			Evicted:         append([]string(nil), event.Evicted...),
 		}
 	case agent.EventToolCall:
 		var argsCopy json.RawMessage
@@ -862,6 +863,32 @@ func safeChatStreamError(value string) string {
 	default:
 		return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
 	}
+}
+
+// previousTurnTools returns the tools called in the most recent assistant turn
+// of the session, in call order and without duplicates. The agent preloads
+// them so follow-up requests reach the same tools in any language.
+func previousTurnTools(history []*model.ChatMessage) []string {
+	for idx := len(history) - 1; idx >= 0; idx-- {
+		m := history[idx]
+		if m == nil || m.Role != "assistant" {
+			continue
+		}
+		var calls []persistedToolCall
+		if len(m.ToolCalls) > 0 {
+			if err := json.Unmarshal(m.ToolCalls, &calls); err != nil {
+				return nil
+			}
+		}
+		out := []string{}
+		for _, call := range calls {
+			if call.Tool != "" && !slices.Contains(out, call.Tool) {
+				out = append(out, call.Tool)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []agent.ChatHistoryMessage {
