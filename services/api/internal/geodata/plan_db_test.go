@@ -274,3 +274,24 @@ func TestPlanDB_ProbesAreBounded(t *testing.T) {
 		t.Fatalf("slow server: %d probes in %v", slow.calls, took)
 	}
 }
+
+// Without osm_data the area's source file is never downloaded, so the
+// preview neither sizes nor probes it.
+func TestPlanDB_NoOSMDataDoesNotProbe(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	sizes := &fakeSizes{sizes: map[string]int64{}}
+	p, err := BuildPlan(ctx, planTestEnv(tx, inventoryTestDirs(t), sizes, okCheck), []PlanChange{{Op: ChangeAdd,
+		Area: &PlanAreaInput{RegionID: "germany", Features: []string{"elevation"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sizes.calls != 0 {
+		t.Fatalf("probes = %d, want 0", sizes.calls)
+	}
+	for _, w := range p.Warnings {
+		if w.Code == WarnLongRun || w.Code == WarnSizeUnknown {
+			t.Fatalf("warnings = %+v", p.Warnings)
+		}
+	}
+}
