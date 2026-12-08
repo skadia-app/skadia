@@ -1273,7 +1273,9 @@
       "geodataOsmUpdate": "Actualizar datos cartográficos",
       "maintenancePurgeDeletedUsers": "Eliminar definitivamente las cuentas borradas",
       "osmDelete": "Eliminar región OSM",
-      "maintenance": "Mantenimiento del sistema"
+      "maintenance": "Mantenimiento del sistema",
+      "geodataReconcile": "Aplicar las zonas de geodatos",
+      "geodataRefresh": "Actualizar los geodatos"
     },
     "status": {
       "running": "En ejecución",
@@ -10551,7 +10553,9 @@
       "osm_import_lua_write_failed": "No se ha podido escribir la configuración de importación",
       "osm_import_invalid_staging_schema": "Esquema intermedio no válido para la importación",
       "osm_import_staging_schema_create_failed": "No se ha podido crear el esquema intermedio para la importación",
+      "osm_import_source_missing": "Falta en el servidor el archivo cartográfico para la importación",
       "osm_enrichment_spatial_failed": "Error al enriquecer los datos cartográficos",
+      "osm_enrichment_empty_extent": "No se puede enriquecer: la zona no contiene caminos",
       "withMessage": "Error: {{message}}",
       "unknown": "Error desconocido {{code}}"
     },

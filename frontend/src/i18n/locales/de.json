@@ -1273,7 +1273,9 @@
       "geodataOsmUpdate": "Kartendaten aktualisieren",
       "maintenancePurgeDeletedUsers": "Gelöschte Konten endgültig entfernen",
       "osmDelete": "OSM-Region löschen",
-      "maintenance": "Systemwartung"
+      "maintenance": "Systemwartung",
+      "geodataReconcile": "Geodaten-Gebiete anwenden",
+      "geodataRefresh": "Geodaten aktualisieren"
     },
     "status": {
       "running": "Läuft",
@@ -10551,7 +10553,9 @@
       "osm_import_lua_write_failed": "Die Importkonfiguration konnte nicht geschrieben werden",
       "osm_import_invalid_staging_schema": "Ungültiges Zwischenschema für den Import",
       "osm_import_staging_schema_create_failed": "Das Zwischenschema für den Import konnte nicht angelegt werden",
+      "osm_import_source_missing": "Die Kartendatei für den Import fehlt auf dem Server",
       "osm_enrichment_spatial_failed": "Anreichern der Kartendaten fehlgeschlagen",
+      "osm_enrichment_empty_extent": "Anreichern nicht möglich: das Gebiet enthält keine Wege",
       "withMessage": "Fehler: {{message}}",
       "unknown": "Unbekannter Fehler {{code}}"
     },

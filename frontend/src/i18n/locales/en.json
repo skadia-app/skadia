@@ -1273,7 +1273,9 @@
       "geodataOsmUpdate": "Update map data",
       "maintenancePurgeDeletedUsers": "Permanently remove deleted accounts",
       "osmDelete": "Delete OSM region",
-      "maintenance": "System maintenance"
+      "maintenance": "System maintenance",
+      "geodataReconcile": "Apply geodata areas",
+      "geodataRefresh": "Update geodata"
     },
     "status": {
       "running": "Running",
@@ -10551,7 +10553,9 @@
       "osm_import_lua_write_failed": "The import configuration could not be written",
       "osm_import_invalid_staging_schema": "Invalid staging schema for the import",
       "osm_import_staging_schema_create_failed": "The staging schema for the import could not be created",
+      "osm_import_source_missing": "The map file for the import is missing on the server",
       "osm_enrichment_spatial_failed": "Enriching the map data failed",
+      "osm_enrichment_empty_extent": "Enrichment not possible: the area contains no ways",
       "withMessage": "Error: {{message}}",
       "unknown": "Unknown error {{code}}"
     },
