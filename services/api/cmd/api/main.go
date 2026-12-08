@@ -61,7 +61,9 @@ import (
 
 const metricsAddrEnv = "SKADIA_METRICS_ADDR"
 
-func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
+// exitIfMaintenanceMode stops the startup through exit while the
+// maintenance mode flag is set (or cannot be read).
+func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool, exit func(int)) {
 	var maintenanceValue string
 	var maintenanceSetAt time.Time
 	err := pool.QueryRow(ctx,
@@ -71,7 +73,7 @@ func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
 			"reason", maintenanceValue,
 			"set_at", maintenanceSetAt,
 			"help", "Complete the storage migration or see docs for recovery steps")
-		os.Exit(1)
+		exit(1)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
@@ -80,7 +82,7 @@ func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
 		return
 	}
 	slog.Error("failed to check maintenance mode", "error", err)
-	os.Exit(1)
+	exit(1)
 }
 
 func main() {
@@ -586,7 +588,7 @@ func main() {
 	}
 	defer db.Close()
 
-	exitIfMaintenanceMode(ctx, db.Pool)
+	exitIfMaintenanceMode(ctx, db.Pool, os.Exit)
 
 	// Run database migrations
 	if err := migrate.Run(ctx, db.Pool); err != nil {
@@ -616,11 +618,19 @@ func main() {
 		slog.Error("failed to register the task worker", "error", err)
 		os.Exit(1)
 	}
+	// From here on a failed startup removes the worker row again, so peers
+	// do not count a worker that never ran.
+	exitStartup := func(code int) {
+		dctx, dcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		taskEngine.Deregister(dctx)
+		dcancel()
+		os.Exit(code)
+	}
 	tasks.SetDefault(taskEngine)
 
 	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
 		slog.Error("failed to reconcile dev auth user", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	} else if devReconcile != database.DevUserReconcileAbsent && devReconcile != database.DevUserReconcilePreserved {
 		slog.Info("dev auth user reconciled", "dev_auth", cfg.DevAuth, "action", devReconcile)
 	}
@@ -645,16 +655,16 @@ func main() {
 		if err := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); err != nil {
 			if !database.IsReadonlyAuthError(err) {
 				slog.Error("failed to connect to readonly database", "error", err)
-				os.Exit(1)
+				exitStartup(1)
 			}
 			slog.Warn("readonly database connection failed; synchronizing skadia_readonly password and retrying", "error", err)
 			if syncErr := db.EnsureReadonlyRolePassword(ctx, cfg.ReadonlyDatabaseURL); syncErr != nil {
 				slog.Error("failed to synchronize readonly database role", "error", syncErr)
-				os.Exit(1)
+				exitStartup(1)
 			}
 			if retryErr := db.OpenReadonly(ctx, cfg.ReadonlyDatabaseURL); retryErr != nil {
 				slog.Error("failed to connect to readonly database", "error", retryErr)
-				os.Exit(1)
+				exitStartup(1)
 			}
 		}
 	} else {
@@ -662,7 +672,7 @@ func main() {
 	}
 	if err := shadowfs.CanonicalizeParentTypes(ctx, db.Pool); err != nil {
 		slog.Error("failed to canonicalize parent_type values", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// Phase 4b.A.4: idempotent system-artifact backfill. Replaces the previous
@@ -678,13 +688,13 @@ func main() {
 	// golang-migrate transactions — see migration 000242 placeholder).
 	if err := garmin.EnsureMonitoringDailyCA(ctx, db.Pool); err != nil {
 		slog.Error("failed to ensure health_monitoring_daily CA", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// Clean up expired system_flags
 	db.Pool.Exec(ctx, `DELETE FROM system_flags WHERE expires_at < NOW()`)
 
-	exitIfMaintenanceMode(ctx, db.Pool)
+	exitIfMaintenanceMode(ctx, db.Pool, exitStartup)
 
 	// Bootstrap admin from env vars (for headless/CI setup). An unusable
 	// configuration stops the server instead of leaving first-user
@@ -692,7 +702,7 @@ func main() {
 	if err := bootstrapAdminFromEnv(ctx, db, cfg); err != nil {
 		slog.Error("bootstrap admin configuration is invalid — server cannot start; fix BOOTSTRAP_ADMIN_* in .env or remove it to create the first admin in the browser",
 			"error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 
 	// PMC service — always created; used by event consumer and recompute endpoint.
@@ -740,7 +750,7 @@ func main() {
 			if cfg.StorageMode == "s3-local-garage" {
 				slog.Error("local Garage S3 is selected: a fresh Garage has no layout, buckets, or access key until it is initialized — run ./scripts/init-garage.sh --start, then restart the api service")
 			}
-			os.Exit(1)
+			exitStartup(1)
 		}
 		pingCancel()
 		slog.Info("shadowfs: S3 connectivity verified", "endpoint", cfg.S3Endpoint, "bucket", cfg.S3Bucket)
@@ -749,13 +759,13 @@ func main() {
 	artifactStore, err := buildGDPRArtifactStore(cfg)
 	if err != nil {
 		slog.Error("gdpr artifact store configuration failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	artifactLifecycleCtx, artifactLifecycleCancel := context.WithTimeout(ctx, 10*time.Second)
 	if err := ensureGDPRArtifactLifecycle(artifactLifecycleCtx, artifactStore); err != nil {
 		artifactLifecycleCancel()
 		slog.Error("gdpr artifact store validation failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	artifactLifecycleCancel()
 
@@ -1197,7 +1207,7 @@ func main() {
 	}
 	if err := validateMaintenanceDeps(maintenance); err != nil {
 		slog.Error("maintenance wiring failed", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
 	registerGeodataTasks(tasks.Register, h, settingsStore)
@@ -1262,7 +1272,7 @@ func main() {
 	installLegacyResumeHooks(resumeHooks, h)
 	if err := taskEngine.Start(ctx); err != nil {
 		slog.Error("failed to start the task engine", "error", err)
-		os.Exit(1)
+		exitStartup(1)
 	}
 	// Restart the worker of segment recalculation runs left unfinished by a
 	// previous process; the runs keep their own lease, so this is safe on
@@ -1373,10 +1383,10 @@ func main() {
 		slog.Info("server starting", "addr", cfg.ListenAddr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("server failed", "error", err)
-			os.Exit(1)
+			exitStartup(1)
 		}
 	}()
-	startInternalMetricsServer(metricsSrv)
+	startInternalMetricsServer(metricsSrv, exitStartup)
 
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
@@ -1496,7 +1506,7 @@ func newInternalMetricsServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-func startInternalMetricsServer(srv *http.Server) {
+func startInternalMetricsServer(srv *http.Server, exit func(int)) {
 	if srv == nil {
 		return
 	}
@@ -1504,7 +1514,7 @@ func startInternalMetricsServer(srv *http.Server) {
 		slog.Info("internal metrics server starting", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			slog.Error("internal metrics server failed", "error", err)
-			os.Exit(1)
+			exit(1)
 		}
 	}()
 }
