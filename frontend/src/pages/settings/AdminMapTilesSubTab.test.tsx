@@ -263,6 +263,8 @@ describe('AdminMapTilesSubTab capability gates', () => {
       renderWithRegion({ interval: 'weekly', weekday: 1, day: 1, hour: 3 })
       expect(await screen.findByText(/Nächstes Update/)).toBeInTheDocument()
       expect(screen.queryByText(/wurde unter Admin › Aufgaben festgelegt/)).not.toBeInTheDocument()
+      expect(screen.getByText('Nächste Läufe und Verlauf zeigt Admin › Aufgaben.')).toBeInTheDocument()
+      expect(screen.queryByText(/zukünftigen Version/)).not.toBeInTheDocument()
     })
   })
 })

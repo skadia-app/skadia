@@ -514,8 +514,8 @@ export default function AdminMapTilesSubTab() {
               </p>
             )}
             {schedInterval !== 'manual' && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
-                {t('settings.adminMapTiles.schedule.futureHint')}
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                {t('settings.adminMapTiles.schedule.runsHint')}
               </p>
             )}
           </div>
