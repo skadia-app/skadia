@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -270,12 +271,17 @@ type pendingDecisions struct {
 // the .meta file: it is mapped through idMap (activities restored in this
 // run), else kept when that activity still exists for the same user, else
 // skipped; the check then decides without it. A decision the activity cannot
-// satisfy (no such source in the recording) is skipped as well. Best-effort.
+// satisfy (no such source in the recording) is skipped as well. A dem
+// decision is restored through restoreDEMDecision. Best-effort.
 func restoreValueDecisions(ctx context.Context, db *database.DB, activityID string, decisions []sidecar.MetaValueDecision, idMap map[string]string) {
 	for _, d := range decisions {
 		ud := database.UserDecision{
 			Metric: valuecheck.Metric(d.Metric),
 			Source: valuecheck.Source(d.Source),
+		}
+		if ud.Metric == valuecheck.MetricElevation && ud.Source == valuecheck.SourceDEM {
+			restoreDEMDecision(ctx, db, activityID)
+			continue
 		}
 		if ud.Source == valuecheck.SourceGroup {
 			src, ok := resolveGroupSource(ctx, db, activityID, d.SourceActivityID, idMap)
@@ -290,6 +296,29 @@ func restoreValueDecisions(ctx context.Context, db *database.DB, activityID stri
 			slog.Warn("restore: apply value decision failed",
 				"activity_id", activityID, "metric", d.Metric, "source", d.Source, "error", err)
 		}
+	}
+}
+
+// restoreDEMDecision re-applies the elevation model to a restored activity
+// (the decision dem is valid only with the rewrite). When the model cannot
+// be applied now, because a GPS point lies outside the loaded tiles (also
+// when no tile is loaded at all) or every point deviates too far, the
+// user's choice is kept as a dem decision with the dem_unavailable fallback:
+// the file value applies, and the next reprocess that rewrites the stream
+// applies the elevation model. Best-effort.
+func restoreDEMDecision(ctx context.Context, db *database.DB, activityID string) {
+	_, _, err := db.ApplyDEMElevation(ctx, activityID, nil)
+	switch {
+	case err == nil:
+		return
+	case errors.Is(err, database.ErrDEMCoverageIncomplete), errors.Is(err, database.ErrDEMNothingCorrected):
+		slog.Info("restore: elevation model not applicable now, keeping the dem decision as fallback",
+			"activity_id", activityID, "reason", err)
+		if err := db.RecordDEMFallbackDecision(ctx, activityID); err != nil {
+			slog.Warn("restore: record dem fallback decision failed", "activity_id", activityID, "error", err)
+		}
+	default:
+		slog.Warn("restore: apply elevation model failed", "activity_id", activityID, "error", err)
 	}
 }
 

@@ -698,7 +698,10 @@ func TestApplyActivityTotals_SpeedsAndMirrors(t *testing.T) {
 	t.Run("dem decision mirrors dem; recording unavailable while dem", func(t *testing.T) {
 		id := e.activity(vtAct{})
 		e.apply(id, TotalsOptions{File: vtPlausible(ref)})
-		e.apply(id, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}})
+		// The stored altitude stands for elevation model altitude here
+		// (ApplyDEMElevation rewrites it before the same call).
+		e.apply(id, TotalsOptions{UserDecision: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM},
+			DEMStream: DEMStreamApplied})
 		el, c := e.rows(id)[valuecheck.MetricElevation], e.cols(id)
 		if vtDecision(el) != "user/dem" || c.ElevationSource != "dem" || !vtNear(c.ElevationGainM, ref.Gain) {
 			t.Fatalf("dem: %s %q %v", vtDecision(el), c.ElevationSource, *c.ElevationGainM)

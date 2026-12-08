@@ -64,7 +64,10 @@ func TestTotalsStateAltitudeIsDEM(t *testing.T) {
 		{name: "rewrite applied over fallback", decision: dem, reason: valueReasonDEMUnavailable, stream: DEMStreamApplied, want: true},
 		{name: "rewrite uncorrected", decision: dem, stream: DEMStreamUncorrected, want: false},
 		{name: "rewrite state without dem decision", stream: DEMStreamApplied, want: false},
-		{name: "user sets dem", user: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, want: true},
+		{name: "dem stored, altitude restored", decision: dem, stream: DEMStreamRestored, want: false},
+		{name: "user sets dem without rewrite", user: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, want: false},
+		{name: "user sets dem with rewrite", user: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, stream: DEMStreamApplied, want: true},
+		{name: "user sets dem, fallback", user: &UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}, stream: DEMStreamUncorrected, want: false},
 	} {
 		st := totalsState{
 			Rows:      map[valuecheck.Metric]valueRow{valuecheck.MetricElevation: {Exists: c.decision != nil, Decision: c.decision, ReasonCode: c.reason}},

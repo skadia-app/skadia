@@ -164,3 +164,58 @@ func TestResolveGroupSource(t *testing.T) {
 		t.Fatal("malformed id must not resolve")
 	}
 }
+
+// restoreDEMTile inserts a flat tile over the walk of newWalk (0.045° north
+// from 0.005° south of its start) and removes it when the test ends.
+func restoreDEMTile(t *testing.T, ctx context.Context, db *database.DB, elevation float64) {
+	t.Helper()
+	var rid int
+	if err := db.Pool.QueryRow(ctx, `
+		INSERT INTO dem.raster_tiles (source, resolution_m, rast)
+		VALUES ($1, 1, ST_AddBand(
+			ST_MakeEmptyRaster(10, 50, $2::float8, $3::float8, 0.001, -0.001, 0, 0, 4326),
+			'32BF'::text, $4::float8, NULL))
+		RETURNING rid`,
+		"lidar_rst_"+uuid.NewString()[:8], -141.3-0.005, -51.7+0.045, elevation).Scan(&rid); err != nil {
+		t.Fatalf("insert synthetic raster tile: %v", err)
+	}
+	t.Cleanup(func() { _, _ = db.Pool.Exec(context.Background(), `DELETE FROM dem.raster_tiles WHERE rid = $1`, rid) })
+}
+
+func elevationOf(t *testing.T, ctx context.Context, db *database.DB, id string) (src, reason, mirror string, alt float64) {
+	t.Helper()
+	if err := db.Pool.QueryRow(ctx, `
+		SELECT COALESCE(v.source, ''), COALESCE(v.reason_code, ''), COALESCE(a.elevation_source, ''),
+		       (SELECT altitude_m FROM activity_streams s WHERE s.activity_id = a.id ORDER BY time LIMIT 1)
+		FROM activities a LEFT JOIN activity_value_decisions v ON v.activity_id = a.id AND v.metric = 'elevation'
+		WHERE a.id = $1`, id).Scan(&src, &reason, &mirror, &alt); err != nil {
+		t.Fatal(err)
+	}
+	return src, reason, mirror, alt
+}
+
+// A dem decision is restored with the elevation model rewrite.
+func TestRestoreValueDecisions_DEMApplied(t *testing.T) {
+	ctx, db, user := restoreEnv(t)
+	id, _ := newWalk(t, ctx, db, user)
+	restoreDEMTile(t, ctx, db, 820)
+
+	restoreValueDecisions(ctx, db, id, []sidecar.MetaValueDecision{{Metric: "elevation", Source: "dem"}}, nil)
+
+	if src, reason, mirror, alt := elevationOf(t, ctx, db, id); src != "dem" || reason == "dem_unavailable" || mirror != "dem" || alt != 820 {
+		t.Fatalf("decision %q reason %q mirror %q altitude %.1f, want dem applied at 820", src, reason, mirror, alt)
+	}
+}
+
+// Without elevation model coverage the dem decision is kept as the
+// dem_unavailable fallback over the recorded altitude.
+func TestRestoreValueDecisions_DEMFallback(t *testing.T) {
+	ctx, db, user := restoreEnv(t)
+	id, _ := newWalk(t, ctx, db, user)
+
+	restoreValueDecisions(ctx, db, id, []sidecar.MetaValueDecision{{Metric: "elevation", Source: "dem"}}, nil)
+
+	if src, reason, mirror, alt := elevationOf(t, ctx, db, id); src != "dem" || reason != "dem_unavailable" || mirror == "dem" || alt != 800 {
+		t.Fatalf("decision %q reason %q mirror %q altitude %.1f, want the dem fallback over the recorded 800", src, reason, mirror, alt)
+	}
+}
