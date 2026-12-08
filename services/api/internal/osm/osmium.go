@@ -101,7 +101,7 @@ func CleanupMergedPBF(dataDir string) {
 	os.Remove(filepath.Join(dataDir, "import-ready.osm.pbf"))
 }
 
-// ErrTooOld is returned by PatchPBF when the PBF is more than 90 diffs behind
+// ErrTooOld is returned by PatchPBFFrom when the PBF is more than 90 diffs behind
 // the replication server, making incremental update impractical.
 var ErrTooOld = fmt.Errorf("PBF too old for incremental update (>90 days)")
 
@@ -342,23 +342,4 @@ func downloadDiff(ctx context.Context, client *httpfetch.Client, diffURL, diffPa
 		return dlErr
 	}
 	return closeErr
-}
-
-// PatchPBF applies incremental OSM diffs (.osc.gz) to pbfPath, bringing it
-// up to date with the replication server at replicationURL.
-//
-// lastSeq is the sequence number already embedded in the PBF header.
-// Returns the new sequence number on success.
-// Returns ErrTooOld if the gap exceeds 90 diffs (replication servers typically
-// keep ~90 days of daily diffs).
-//
-// Deprecated: wrapper for the legacy update path; use PatchPBFFrom with the
-// shared download client. Only the host of replicationURL is allowed.
-func PatchPBF(ctx context.Context, pbfPath, replicationURL string, lastSeq int) (int, error) {
-	client := httpfetch.New(httpfetch.Options{AllowedHosts: []string{httpfetch.HostOf(replicationURL)}})
-	res, err := PatchPBFFrom(ctx, client, pbfPath, replicationURL, lastSeq)
-	if err != nil {
-		return 0, err
-	}
-	return res.Sequence, nil
 }

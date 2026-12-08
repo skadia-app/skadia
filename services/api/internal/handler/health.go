@@ -112,10 +112,6 @@ type Handler struct {
 	StorageProbe        systemStatusStorageProbe
 	GDPRArtifactCounter gdprartifacts.IncompleteMultipartCounter
 
-	// OSMSchedules overrides the background job engine behind
-	// /admin/osm-schedule; nil uses the process-wide engine (tests only).
-	OSMSchedules osmScheduleService
-
 	// FusionQueueDebounce overrides the trailing debounce window for automatic
 	// fusion_queue_compute triggers. Zero uses the production default (15s);
 	// a negative value disables debouncing (useful in tests).

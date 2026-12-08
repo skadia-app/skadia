@@ -48,7 +48,7 @@ func (b BBox) LatLon() [4]float64 {
 }
 
 // LonLat returns [minLon, minLat, maxLon, maxLat], the order of
-// graph.BuildAllTiles and GraphManager.RebuildTiles.
+// graph.TileBuildOptions.FilterBBox and routing.RebuildOptions.FilterBBox.
 func (b BBox) LonLat() [4]float64 {
 	return [4]float64{b.MinLon, b.MinLat, b.MaxLon, b.MaxLat}
 }

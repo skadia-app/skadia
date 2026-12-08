@@ -7,12 +7,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	graphpkg "github.com/skadia-app/skadia/services/api/internal/routing/graph"
 )
@@ -344,7 +346,7 @@ func executeGetRoutingCoverage(ctx context.Context, deps *Deps, userID string, r
 		nextAdminAction = "build routing tiles for the requested area"
 	} else if !canResolve && intent == "resolve_only" {
 		blockingReason = "missing_imported_osm_region"
-		nextAdminAction = "import OSM data for the requested region"
+		nextAdminAction = "add an area with map data that covers the requested region"
 	}
 	return map[string]any{
 		"intent":            intent,
@@ -859,40 +861,50 @@ func bboxForPoints(points []routeResolverRef) routeBBox {
 	return b
 }
 
+// regionsForBBox lists the areas whose map data is imported and whose bbox
+// intersects bbox, ordered by label; the bool reports whether there is one.
+// The areas are read with the service pool (a fixed query without user
+// input): the read-only role has no access to the area tables. Without a
+// database nothing can be verified and no area is listed.
 func regionsForBBox(ctx context.Context, deps *Deps, bbox *routeBBox) ([]map[string]any, bool) {
-	if bbox == nil || !validBBox(*bbox) {
+	if bbox == nil || !validBBox(*bbox) || deps == nil || deps.DB == nil || deps.DB.Pool == nil {
 		return []map[string]any{}, false
 	}
-	catalog := []map[string]any{}
-	regionIDs := []string{}
-	for _, region := range osm.Regions {
-		if region.MaxLat < bbox.MinLat || region.MinLat > bbox.MaxLat || region.MaxLon < bbox.MinLng || region.MinLon > bbox.MaxLng {
-			continue
+	areas, err := geodata.ListAreas(ctx, deps.DB.Pool)
+	if err != nil {
+		return []map[string]any{}, false
+	}
+	rows := areasForBBox(areas, *bbox)
+	return rows, len(rows) > 0
+}
+
+// areasForBBox returns the rows of the areas with imported map data that
+// intersect bbox, ordered by label. Areas being deleted are left out.
+func areasForBBox(areas []geodata.Area, bbox routeBBox) []map[string]any {
+	matches := slices.DeleteFunc(slices.Clone(areas), func(a geodata.Area) bool {
+		return !a.HasFeature(geodata.FeatureOSMData) || a.OSMGeneration == 0 || a.HasOp(geodata.OpDelete) ||
+			a.BBox.MaxLat < bbox.MinLat || a.BBox.MinLat > bbox.MaxLat ||
+			a.BBox.MaxLon < bbox.MinLng || a.BBox.MinLon > bbox.MaxLng
+	})
+	slices.SortFunc(matches, func(x, y geodata.Area) int { return strings.Compare(x.Label, y.Label) })
+	out := make([]map[string]any, 0, len(matches))
+	for _, a := range matches {
+		row := map[string]any{
+			"region_id":  a.ID,
+			"label":      a.Label,
+			"kind":       a.Kind,
+			"status":     "imported",
+			"features":   geodata.FeatureStrings(a.Features),
+			"categories": a.EffectiveCategories(),
+			"bbox":       map[string]any{"min_lat": a.BBox.MinLat, "min_lng": a.BBox.MinLon, "max_lat": a.BBox.MaxLat, "max_lng": a.BBox.MaxLon},
+			"verified":   true,
 		}
-		regionIDs = append(regionIDs, region.ID)
-		catalog = append(catalog, map[string]any{"region_id": region.ID, "label": region.Label, "status": "catalog_match", "bbox": map[string]any{"min_lat": region.MinLat, "min_lng": region.MinLon, "max_lat": region.MaxLat, "max_lng": region.MaxLon}})
-	}
-	if len(regionIDs) == 0 {
-		return []map[string]any{}, false
-	}
-	if deps == nil || (deps.DB == nil && deps.Readonly == nil) {
-		for _, row := range catalog {
-			row["verified"] = false
+		if a.OSMSourceTimestamp != nil {
+			row["data_date"] = a.OSMSourceTimestamp.UTC().Format(time.RFC3339)
 		}
-		return catalog, true
+		out = append(out, row)
 	}
-	rows, err := queryRows(ctx, deps, `
-SELECT region_id, label, status, categories, data_date, imported_at, last_updated_at
-FROM osm_import_regions
-WHERE region_id = ANY($1) AND status IN ('imported', 'needs_redownload')
-ORDER BY label`, regionIDs)
-	if err != nil || len(rows) == 0 {
-		return []map[string]any{}, false
-	}
-	for _, row := range rows {
-		row["verified"] = true
-	}
-	return rows, true
+	return out
 }
 
 func demCellsForBBox(bbox *routeBBox) []string {

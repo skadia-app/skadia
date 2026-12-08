@@ -302,12 +302,6 @@ func (t *TasksAdminHandler) CancelRun(w http.ResponseWriter, r *http.Request) {
 	t.cancel(w, r, "id")
 }
 
-// CancelOSMImportJob is the alias POST /api/v1/admin/osm-import/cancel/{jobID}
-// of CancelRun.
-func (t *TasksAdminHandler) CancelOSMImportJob(w http.ResponseWriter, r *http.Request) {
-	t.cancel(w, r, "jobID")
-}
-
 func (t *TasksAdminHandler) cancel(w http.ResponseWriter, r *http.Request, param string) {
 	svc := t.service(w)
 	if svc == nil {
