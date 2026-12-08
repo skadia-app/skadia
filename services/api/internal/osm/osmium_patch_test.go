@@ -86,6 +86,26 @@ func TestPatchPBFFromTooOld(t *testing.T) {
 	}
 }
 
+// A server behind the stored sequence is another feed (the replication URL
+// changed): the file needs a new download, nothing is patched.
+func TestPatchPBFFromServerBehindIsTooOld(t *testing.T) {
+	srv, client, diffs := replicationServer(t, 99)
+	pbf := filepath.Join(t.TempDir(), "area-latest.osm.pbf")
+	if err := os.WriteFile(pbf, []byte("pbf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := PatchPBFFrom(context.Background(), client, pbf, srv.URL+"/updates", 100)
+	if !errors.Is(err, ErrTooOld) {
+		t.Fatalf("err = %v, want ErrTooOld", err)
+	}
+	if diffs.Load() != 0 {
+		t.Fatalf("diffs requested: %d", diffs.Load())
+	}
+	if got, _ := os.ReadFile(pbf); string(got) != "pbf" {
+		t.Fatalf("file changed: %q", got)
+	}
+}
+
 func TestPatchPBFFromRefusesForeignReplicationHost(t *testing.T) {
 	_, client, _ := replicationServer(t, 200)
 	_, err := PatchPBFFrom(context.Background(), client, "/nonexistent.osm.pbf", "https://replication.invalid/updates", 199)

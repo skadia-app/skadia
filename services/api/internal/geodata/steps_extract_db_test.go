@@ -188,6 +188,10 @@ func TestSteps_ImportOfARectangleReadsTheExtractAndAddsCountryShapes(t *testing.
 		t.Fatalf("import: %+v %v", res, err)
 	}
 	path := filepath.Join(e.dirs.OSM, "area-0000e003-latest.osm.pbf")
+	// The import's byte basis is the extract, not its sources.
+	if fi, err := os.Stat(path); err != nil || res.Stats.SourceBytes != fi.Size() {
+		t.Fatalf("source bytes %d, extract %v %v", res.Stats.SourceBytes, fi, err)
+	}
 	if len(e.pipe.imports) != 1 || e.pipe.imports[0].SourcePath != path || !e.pipe.imports[0].LocalPBFOnly {
 		t.Fatalf("imports %+v", e.pipe.imports)
 	}
@@ -269,5 +273,23 @@ func TestSteps_ImportRefusesInvalidSources(t *testing.T) {
 	}
 	if len(e.pipe.imports) != 0 {
 		t.Fatal("imported")
+	}
+}
+
+// The enrichment of a rectangle records the extract's size as its byte
+// basis, like the import and the plan's estimate.
+func TestSteps_EnrichOfARectangleCountsTheExtract(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.addRectangle("area-0000e005", "luxembourg", "bayern")
+	e.writeFile("luxembourg-latest.osm.pbf", 3000)
+	e.writeFile("bayern-latest.osm.pbf", 5000)
+	e.writeFile("area-0000e005-latest.osm.pbf", 700)
+	e.h.exec(`INSERT INTO osm_way_regions (osm_id, region_id) VALUES (8300005, $1)`, a.ID)
+	res, err := e.run(StepOSMEnrich, StepInput{Area: a, Work: Work{Rev: 1}})
+	if err != nil || !res.Wrote || res.Stats.SourceBytes != 700 {
+		t.Fatalf("enrich: %+v %v", res, err)
+	}
+	if !slices.Equal(e.pipe.enriched, []string{a.ID}) {
+		t.Fatalf("enriched %v", e.pipe.enriched)
 	}
 }
