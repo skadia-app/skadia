@@ -527,13 +527,14 @@ func TestPlanDB_AddRectangle(t *testing.T) {
 		t.Fatalf("preview created a source row: %v", err)
 	}
 
-	// The step osm_extract appears once it is an apply step.
-	if slices.Contains(ApplySteps, StepOSMExtract) {
-		ex, ok := ap.Step(StepOSMExtract)
-		if !ok || len(ex.Volumes) != 1 || ex.Volumes[0].Persistent < minExtractBytes ||
-			ex.Volumes[0].Transient != ex.Volumes[0].Persistent {
-			t.Fatalf("extract = %+v %v", ex, stepNames(ap))
-		}
+	// The rectangle is cut out of its sources before the import.
+	if got := stepNames(ap); !slices.Equal(got, []StepID{StepSourceFetch, StepOSMExtract, StepOSMImport, StepOSMEnrich}) {
+		t.Fatalf("steps = %v", got)
+	}
+	ex, _ := ap.Step(StepOSMExtract)
+	if len(ex.Volumes) != 1 || ex.Volumes[0].Persistent < minExtractBytes ||
+		ex.Volumes[0].Transient != ex.Volumes[0].Persistent {
+		t.Fatalf("extract = %+v", ex)
 	}
 
 	var ae *AreaError
