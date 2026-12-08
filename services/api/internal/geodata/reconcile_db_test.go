@@ -309,6 +309,33 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 	if len(h.rep.units) != 1 || h.rep.units[0] != "rc-new" || h.rep.limits[0] != 30*time.Hour {
 		t.Fatalf("units %v limits %v", h.rep.units, h.rep.limits)
 	}
+
+	// A refresh runs the map-data steps only. The figures of the grid steps
+	// of the first run stay (the preview learns its rates from them); the
+	// last run is the refresh's steps alone.
+	h.exec(`UPDATE geo_areas SET refresh_requested_at = now(), manual_requested_at = now() WHERE id = 'rc-new'`)
+	h.calls = nil
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("refresh run: %v", err)
+	}
+	a = h.area("rc-new")
+	ran := h.stepsOf("rc-new")
+	last := LastRun(a.LastRunStats)
+	if len(ran) == 0 || len(last) != len(ran) || len(a.LastRunStats) != len(allSteps) {
+		t.Fatalf("refresh steps %v, last run %v, all %v", ran, last, a.LastRunStats)
+	}
+	for _, st := range ran {
+		if _, ok := last[string(st)]; !ok {
+			t.Fatalf("last run lacks %s: %v", st, last)
+		}
+	}
+	r, err := loadRates(context.Background(), h.tx, []Area{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.secPerCell[StepCoverageBuild]; !ok {
+		t.Fatalf("cell rate lost after the refresh: %+v", r.secPerCell)
+	}
 	if len(h.scans) != 1 || !slices.Equal(h.scans[0], []CellKind{KindDEMCell, KindBRouterSegment, KindRoutingTile, KindCoverageTile}) {
 		t.Fatalf("inventory scans = %v", h.scans)
 	}

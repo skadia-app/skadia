@@ -490,3 +490,22 @@ func TestPlan_ImportBooksTheFilteredCopy(t *testing.T) {
 		t.Fatalf("refresh: %+v", osmVol(p))
 	}
 }
+
+func TestLastRunPicksTheLatestMarker(t *testing.T) {
+	early, late := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	stats := map[string]StepStats{
+		"source_fetch":   {Seconds: 1, RunAt: &early},
+		"osm_import":     {Seconds: 2, RunAt: &late},
+		"dem_download":   {Seconds: 3, RunAt: &early},
+		"coverage_build": {Seconds: 4},
+	}
+	last := LastRun(stats)
+	if len(last) != 1 || last["osm_import"].Seconds != 2 {
+		t.Fatalf("last run = %v", last)
+	}
+	// Figures without markers (written before the marker existed) all stand.
+	legacy := map[string]StepStats{"osm_import": {Seconds: 2}, "osm_enrich": {Seconds: 1}}
+	if got := LastRun(legacy); len(got) != 2 {
+		t.Fatalf("legacy = %v", got)
+	}
+}

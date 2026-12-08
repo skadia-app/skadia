@@ -394,8 +394,9 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 	}
 	var last float64
 	seen := false
+	lastRun := geodata.LastRun(a.LastRunStats)
 	for _, s := range updateSteps {
-		if st, ok := a.LastRunStats[string(s)]; ok {
+		if st, ok := lastRun[string(s)]; ok {
 			last += st.Seconds
 			seen = true
 		}
