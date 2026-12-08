@@ -18,7 +18,7 @@ export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unkno
   { code: 'outside_coverage', params: { area: 'region-b' } },
   { code: 'source_missing', params: { area: 'region-b', source: 'region-c' } },
   { code: 'approximate_border', params: { area: 'region-b', a: 'AT', b: 'IT' } },
-  { code: 'inside_area', params: { area: 'region-c' } },
+  { code: 'inside_area', params: { area: 'new-1', inside: 'region-c' } },
 ]
 
 /**
@@ -49,6 +49,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'routing_tiles_failed',
   'routing_rebuild_in_progress',
   'osm_remove_failed',
+  'osm_extract_failed',
   'osm.import.advisory_lock_failed',
   'osm.import.data_dir_create_failed',
   'osm.import.download_failed',
@@ -94,6 +95,7 @@ export const BACKEND_API_ERROR_CODES: readonly string[] = [
   'duplicate_category',
   'bbox_invalid',
   'no_source',
+  'sources_invalid',
 ]
 
 export const ALL_CATEGORIES = [
