@@ -29,7 +29,11 @@ type BackgroundJob struct {
 	StatusCode      string         `json:"status_code,omitempty"`
 	EntityKey       string         `json:"entity_key,omitempty"`
 	Params          map[string]any `json:"params,omitempty"`
-	Metadata        []byte         `json:"-"`
+	// TaskKey is set on rows written by the scheduler (runs of a task).
+	TaskKey *string `json:"task_key,omitempty"`
+	// Cancellable tells clients that the job honours a cancel request.
+	Cancellable bool   `json:"cancellable"`
+	Metadata    []byte `json:"-"`
 }
 
 type backgroundJobI18nMetadata struct {
@@ -340,24 +344,36 @@ func (db *DB) HasRecentJobFailureNotification(ctx context.Context, userID, jobTy
 	return exists, err
 }
 
+// SystemJobUserID is the user_id of jobs that belong to the installation
+// rather than to a user (scheduled system runs, OSM updates, cluster-wide
+// recomputes). It is not a users.id.
+const SystemJobUserID = "system"
+
 // ListActiveBackgroundJobs returns running jobs first, followed by recently
-// completed or failed jobs for one user. Completed internal fusion_queue_compute
+// completed or failed jobs for one user. With includeSystem (admins) the
+// installation's system jobs (user_id = 'system') are included.
+// hiddenTaskKeys names the tasks whose runs stay out of the list unless they
+// failed; the scheduler's catalogue owns that list. Completed internal fusion_queue_compute
 // cache refreshes are capped to the single most recent completion within 30s so
 // SSE clients still observe completion for query invalidation without flooding
 // the Jobs popover; shutdown-cancelled and restart-interrupted
 // fusion_queue_compute rows are omitted from the 5-minute failure display.
-func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]BackgroundJob, error) {
+func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, includeSystem bool, hiddenTaskKeys []string) ([]BackgroundJob, error) {
 	rows, err := db.Pool.Query(ctx, `
 		WITH ranked AS (
 			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
 			       progress_current, progress_total, started_at, finished_at, error,
 			       COALESCE(metadata, '{}'::jsonb) AS metadata,
+			       task_key, cancellable,
 			       ROW_NUMBER() OVER (
 			           PARTITION BY job_type, status
 			           ORDER BY finished_at DESC NULLS LAST, started_at DESC, id DESC
 			       ) AS status_rank
 			FROM background_jobs
-			WHERE user_id = $1
+			WHERE (user_id = $1 OR ($2::boolean AND user_id = $3))
+			  AND (task_key IS NULL
+			       OR status = 'failed'
+			       OR NOT (task_key = ANY(COALESCE($4::text[], '{}'::text[]))))
 			  AND (
 			        status = 'running'
 			        OR (status = 'failed'
@@ -372,7 +388,8 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			      )
 		)
 		SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-		       progress_current, progress_total, started_at, finished_at, error, metadata
+		       progress_current, progress_total, started_at, finished_at, error, metadata,
+		       task_key, cancellable
 		FROM ranked
 		WHERE status != 'completed'
 		   OR job_type != 'fusion_queue_compute'
@@ -382,7 +399,7 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			CASE WHEN status = 'running' THEN started_at ELSE COALESCE(finished_at, started_at) END DESC,
 			started_at DESC,
 			id ASC
-	`, userID)
+	`, userID, includeSystem, SystemJobUserID, hiddenTaskKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +412,7 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string) ([]Ba
 			&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
 			&j.Status, &j.Phase,
 			&j.ProgressCurrent, &j.ProgressTotal, &j.StartedAt, &j.FinishedAt, &j.Error,
-			&j.Metadata,
+			&j.Metadata, &j.TaskKey, &j.Cancellable,
 		); err != nil {
 			return nil, err
 		}
