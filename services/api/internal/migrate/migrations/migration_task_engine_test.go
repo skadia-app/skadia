@@ -208,6 +208,9 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 	pool := migrationTestPool(t)
 	ctx := context.Background()
 	upSQL, downSQL := migrationSQLFilesByTopic(t, "task_engine")
+	// The up seeds the schedule from the per-region schedule columns, which a
+	// later migration drops; its down brings them back first.
+	_, cellConsistencyDown := migrationSQLFilesByTopic(t, "geodata_cell_consistency")
 
 	userID := uuid.NewString()
 	if _, err := pool.Exec(ctx,
@@ -267,6 +270,9 @@ func TestMigration_TaskEngine_DownUpCleanupAndSeed(t *testing.T) {
 			}
 			defer tx.Rollback(ctx)
 
+			if _, err := tx.Exec(ctx, cellConsistencyDown); err != nil {
+				t.Fatalf("geodata_cell_consistency down.sql failed: %v", err)
+			}
 			if _, err := tx.Exec(ctx, downSQL); err != nil {
 				t.Fatalf("down.sql failed: %v", err)
 			}

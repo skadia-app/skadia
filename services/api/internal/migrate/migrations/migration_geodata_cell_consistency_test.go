@@ -1,0 +1,162 @@
+package migrations_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+var cellConsistencyScheduleColumns = []string{"update_interval", "update_weekday", "update_day", "update_hour"}
+
+func cellConsistencyColumnExists(t *testing.T, ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, table, column string) bool {
+	t.Helper()
+	var exists bool
+	if err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		                WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2)`,
+		table, column).Scan(&exists); err != nil {
+		t.Fatalf("check column %s.%s: %v", table, column, err)
+	}
+	return exists
+}
+
+func TestMigration_GeodataCellConsistency_Schema(t *testing.T) {
+	pool := migrationTestPool(t)
+	ctx := context.Background()
+
+	if !cellConsistencyColumnExists(t, ctx, pool, "geo_artifacts", "cleanup_requested_at") {
+		t.Fatal("expected column geo_artifacts.cleanup_requested_at")
+	}
+	for _, c := range cellConsistencyScheduleColumns {
+		if cellConsistencyColumnExists(t, ctx, pool, "osm_import_regions", c) {
+			t.Fatalf("column osm_import_regions.%s still exists", c)
+		}
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	check := func(name string, wantOK bool, ops []string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, "SAVEPOINT sp"); err != nil {
+			t.Fatalf("savepoint: %v", err)
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features, requested_ops)
+			VALUES ('mig-cc-area', 'catalog', 'A', 0, 0, 1, 1, '{osm_data}', $1)`, ops)
+		if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp"); rbErr != nil {
+			t.Fatalf("rollback to savepoint: %v", rbErr)
+		}
+		if wantOK && err != nil {
+			t.Fatalf("%s: rejected: %v", name, err)
+		}
+		if !wantOK && err == nil {
+			t.Fatalf("%s: accepted, want violation", name)
+		}
+	}
+	check("rebuild_outdated", true, []string{"rebuild_outdated"})
+	check("every op", true, []string{"reimport", "rebuild", "rebuild_outdated", "redownload", "redownload_if_too_old", "delete", "remove_osm"})
+	check("unknown op", false, []string{"cleanup"})
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO geo_artifacts (kind, cell, state, origin, cleanup_requested_at)
+		VALUES ('routing_tile', '47_11', 'present', 'adopted', now())`); err != nil {
+		t.Fatalf("insert artifact with cleanup request: %v", err)
+	}
+}
+
+func TestMigration_GeodataCellConsistency_DownUp(t *testing.T) {
+	pool := migrationTestPool(t)
+	ctx := context.Background()
+	upSQL, downSQL := migrationSQLFilesByTopic(t, "geodata_cell_consistency")
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO geo_areas (id, kind, label, min_lon, min_lat, max_lon, max_lat, features, requested_ops, desired_rev, applied_rev)
+		VALUES ('mig-cc-down', 'catalog', 'A', 0, 0, 1, 1, '{osm_data}', '{rebuild_outdated,reimport}', 2, 1)`); err != nil {
+		t.Fatalf("insert area: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO geo_artifacts (kind, cell, state, origin, input_version, cleanup_requested_at)
+		VALUES ('routing_tile', '47_11', 'present', 'build', 'v1', now())`); err != nil {
+		t.Fatalf("insert artifact: %v", err)
+	}
+
+	if _, err := tx.Exec(ctx, downSQL); err != nil {
+		t.Fatalf("down.sql failed: %v", err)
+	}
+	if cellConsistencyColumnExists(t, ctx, tx, "geo_artifacts", "cleanup_requested_at") {
+		t.Fatal("geo_artifacts.cleanup_requested_at still exists after down.sql")
+	}
+	var ops []string
+	if err := tx.QueryRow(ctx, `SELECT requested_ops FROM geo_areas WHERE id = 'mig-cc-down'`).Scan(&ops); err != nil {
+		t.Fatalf("read ops: %v", err)
+	}
+	if !slices.Equal(ops, []string{"reimport"}) {
+		t.Fatalf("requested_ops after down = %v, want [reimport]", ops)
+	}
+	if _, err := tx.Exec(ctx, "SAVEPOINT sp"); err != nil {
+		t.Fatalf("savepoint: %v", err)
+	}
+	_, err = tx.Exec(ctx, `UPDATE geo_areas SET requested_ops = '{rebuild_outdated}' WHERE id = 'mig-cc-down'`)
+	if _, rbErr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp"); rbErr != nil {
+		t.Fatalf("rollback to savepoint: %v", rbErr)
+	}
+	if err == nil {
+		t.Fatal("rebuild_outdated accepted after down.sql")
+	}
+
+	// The schedule columns are back with the defaults they had.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO osm_import_regions (region_id, label, continent, status)
+		VALUES ('mig-cc-region', 'R', 'europe', 'imported')`); err != nil {
+		t.Fatalf("insert region: %v", err)
+	}
+	var (
+		interval                string
+		weekday, day, hourOfDay int
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT update_interval, update_weekday, update_day, update_hour
+		  FROM osm_import_regions WHERE region_id = 'mig-cc-region'`).
+		Scan(&interval, &weekday, &day, &hourOfDay); err != nil {
+		t.Fatalf("read schedule columns: %v", err)
+	}
+	if interval != "manual" || weekday != 1 || day != 1 || hourOfDay != 3 {
+		t.Fatalf("schedule defaults = (%q, %d, %d, %d), want (manual, 1, 1, 3)", interval, weekday, day, hourOfDay)
+	}
+
+	if _, err := tx.Exec(ctx, upSQL); err != nil {
+		t.Fatalf("up.sql failed: %v", err)
+	}
+	if !cellConsistencyColumnExists(t, ctx, tx, "geo_artifacts", "cleanup_requested_at") {
+		t.Fatal("geo_artifacts.cleanup_requested_at missing after up.sql")
+	}
+	for _, c := range cellConsistencyScheduleColumns {
+		if cellConsistencyColumnExists(t, ctx, tx, "osm_import_regions", c) {
+			t.Fatalf("osm_import_regions.%s still exists after up.sql", c)
+		}
+	}
+	var version *string
+	if err := tx.QueryRow(ctx, `SELECT input_version FROM geo_artifacts WHERE kind = 'routing_tile' AND cell = '47_11'`).Scan(&version); err != nil {
+		t.Fatalf("read artifact: %v", err)
+	}
+	if version == nil || *version != "v1" {
+		t.Fatalf("input_version after down/up = %v, want v1", version)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE geo_areas SET requested_ops = '{rebuild_outdated}' WHERE id = 'mig-cc-down'`); err != nil {
+		t.Fatalf("rebuild_outdated rejected after up.sql: %v", err)
+	}
+}
