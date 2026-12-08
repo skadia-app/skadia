@@ -11,7 +11,7 @@ vi.mock('@/components/AdminStorageDashboard', () => ({ default: () => <div>stora
 vi.mock('@/components/AdminLibrarySettingsTab', () => ({ AdminLibrarySettingsTab: () => <div>library</div> }))
 vi.mock('@/pages/settings/AdminDataSubTab', () => ({ default: () => <div>data sub tab</div> }))
 vi.mock('@/pages/settings/AdminTasksSubTab', () => ({ default: () => <div>tasks sub tab</div> }))
-vi.mock('@/pages/settings/AdminMapTilesSubTab', () => ({ default: () => <div>layers sub tab</div> }))
+vi.mock('@/pages/settings/AdminMapLayersSubTab', () => ({ default: () => <div>layers sub tab</div> }))
 
 function LocationProbe() {
   return <div data-testid="location">{useLocation().search}</div>

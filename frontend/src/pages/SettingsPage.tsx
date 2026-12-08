@@ -37,6 +37,7 @@ import AdminSettingsTab from '@/pages/settings/AdminSettingsTab'
 import { MLServiceSection } from '@/pages/settings/MLServiceSection'
 import { NotificationSettingsSection } from '@/pages/settings/NotificationSettingsSection'
 import { UserCustomLayersSection } from '@/components/UserCustomLayersSection'
+import AvailableRegions, { GeodataAdminHint } from '@/components/geodata/AvailableRegions'
 import { AutoTitleDisplayPolicySelect } from '@/components/AutoTitleDisplayPolicySelect'
 import { useMapLayers } from '@/hooks/useMapLayers'
 import { loadDefaultBaseStyle, saveDefaultBaseStyle } from '@/lib/mapDefaults'
@@ -1038,9 +1039,6 @@ export default function SettingsPage() {
     queryKey: ['shadow-fs-settings'],
     queryFn: getShadowFSSettings,
   })
-  const fullMapAdminConfigured = ['dem_correction', 'offline_map', 'osm_import', 'coverage', 'routing_tiles'].some(
-    key => featureConfigured(capabilities, key),
-  )
 
   const toggleMutation = useMutation({
     mutationFn: (enabled: boolean) => updateShadowFSSettings({ hotfolder_enabled: enabled }),
@@ -1284,16 +1282,11 @@ export default function SettingsPage() {
           {/* Custom map layers (all users) */}
           <UserCustomLayersSection />
 
-          {/* Admin hint: DEM, offline maps, OSM now live under Admin -> Maps & Tiles */}
-          {isAdmin && fullMapAdminConfigured && (
-            <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              {t('settingsPage.map.adminHintPrefix')}{' '}
-              <Link to="/settings?tab=admin&section=maps" className="text-accent-DEFAULT hover:underline">
-                {t('settingsPage.map.adminHintLink')}
-              </Link>
-              .
-            </p>
-          )}
+          {/* Areas this server provides geodata for (all users) */}
+          <AvailableRegions />
+
+          {/* Admin hint: areas are managed under Admin -> Daten */}
+          <GeodataAdminHint />
         </div>
       )}
     </div>
