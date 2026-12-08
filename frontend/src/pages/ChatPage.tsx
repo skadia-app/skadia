@@ -31,9 +31,9 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
       ? {
           names: meta.loaded_tools.names,
           reason: meta.loaded_tools.reason,
-          intent: meta.loaded_tools.intent,
-          expansionLevel: meta.loaded_tools.expansion_level,
-          omittedTools: normalizeOmittedTools(meta.loaded_tools.omitted_tools),
+          mode: meta.loaded_tools.mode,
+          preselectedFrom: meta.loaded_tools.preselected_from,
+          evicted: meta.loaded_tools.evicted,
         }
       : undefined
   const confirmations =
@@ -365,9 +365,9 @@ export default function ChatPage() {
               error?: string
               question?: string
               reason?: string
-              intent?: string
-              omitted_tools?: Array<string | { name: string; reason?: string }>
-              expansion_level?: number
+              mode?: string
+              preselected_from?: Record<string, string>
+              evicted?: string[]
               usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               context_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               hops?: number
@@ -401,9 +401,9 @@ export default function ChatPage() {
                           loadedTools: {
                             names: evt.tools ?? [],
                             reason: evt.reason,
-                            intent: evt.intent,
-                            expansionLevel: evt.expansion_level,
-                            omittedTools: normalizeOmittedTools(evt.omitted_tools),
+                            mode: evt.mode,
+                            preselectedFrom: evt.preselected_from,
+                            evicted: evt.evicted,
                           },
                         }
                       : m,
@@ -696,13 +696,4 @@ export default function ChatPage() {
       />
     </div>
   )
-}
-
-function normalizeOmittedTools(
-  omittedTools: Array<string | { name: string; reason?: string }> | undefined,
-): Array<{ name: string; reason?: string }> | undefined {
-  if (!omittedTools || omittedTools.length === 0) return undefined
-  return omittedTools
-    .map(tool => (typeof tool === 'string' ? { name: tool } : tool))
-    .filter(tool => tool.name.trim() !== '')
 }

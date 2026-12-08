@@ -7479,10 +7479,26 @@
     "messages": {
       "empty": "Pregúntame algo sobre tus datos de entrenamiento",
       "toolsLoaded": "Tools: {{count}} cargadas",
-      "intent": "Intent",
+      "mode": "Modo",
       "reason": "Motivo",
-      "level": "Nivel",
-      "omitted": "Omitidas",
+      "evicted": "Desplazadas",
+      "doesNotFit": "La provisión de tools elegida no cabía en la ventana de contexto del modelo y se ha ajustado.",
+      "modes": {
+        "full": "Todas las tools",
+        "index": "Directorio, cargado bajo demanda",
+        "domains": "Áreas, cargadas bajo demanda"
+      },
+      "reasons": {
+        "budget": "Presupuesto de contexto",
+        "profile_setting": "Ajuste del perfil",
+        "no_context_window": "Ventana de contexto desconocida"
+      },
+      "origin": {
+        "core": "Siempre incluidas",
+        "previous_turn": "De la respuesta anterior",
+        "keywords": "Adaptada a la pregunta",
+        "load_tools": "Cargada bajo demanda"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} paso",
       "hops_other": "{{count}} pasos",

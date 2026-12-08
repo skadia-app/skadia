@@ -7479,10 +7479,26 @@
     "messages": {
       "empty": "Ask me a question about your training data",
       "toolsLoaded": "Tools: {{count}} loaded",
-      "intent": "Intent",
+      "mode": "Mode",
       "reason": "Reason",
-      "level": "Level",
-      "omitted": "Omitted",
+      "evicted": "Displaced",
+      "doesNotFit": "The selected tool provision did not fit into the model's context window and was adjusted.",
+      "modes": {
+        "full": "All tools",
+        "index": "Directory, loaded on demand",
+        "domains": "Areas, loaded on demand"
+      },
+      "reasons": {
+        "budget": "Context budget",
+        "profile_setting": "Profile setting",
+        "no_context_window": "Context window unknown"
+      },
+      "origin": {
+        "core": "Always included",
+        "previous_turn": "From the previous reply",
+        "keywords": "Matched to the question",
+        "load_tools": "Loaded on demand"
+      },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",
       "hops_one": "{{count}} hop",
       "hops_other": "{{count}} hops",
