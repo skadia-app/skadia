@@ -10657,12 +10657,6 @@
         "button": "Bauen",
         "started": "Bau der BRouter-Segmente gestartet"
       },
-      "landmarks": {
-        "title": "Landmarken neu berechnen",
-        "description": "Berechnet die Landmarken aller Routing-Kacheln neu.",
-        "button": "Neu berechnen",
-        "started": "Berechnung der Landmarken gestartet"
-      },
       "enrichment": {
         "title": "Anreichern wiederholen",
         "description": "Wiederholt das Anreichern der Wege für alle importierten Kartendaten.",

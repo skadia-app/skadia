@@ -10657,12 +10657,6 @@
         "button": "Construir",
         "started": "Construcción de los segmentos BRouter iniciada"
       },
-      "landmarks": {
-        "title": "Recalcular puntos de referencia",
-        "description": "Recalcula los puntos de referencia de todas las teselas de enrutamiento.",
-        "button": "Recalcular",
-        "started": "Cálculo de los puntos de referencia iniciado"
-      },
       "enrichment": {
         "title": "Repetir el enriquecimiento",
         "description": "Repite el enriquecimiento de los caminos para todos los datos cartográficos importados.",
