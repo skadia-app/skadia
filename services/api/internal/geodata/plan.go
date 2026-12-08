@@ -55,6 +55,10 @@ type PlanStep struct {
 	Seconds    float64 `json:"seconds,omitempty"`
 	// Basis is measured only when every figure of the step is.
 	Basis string `json:"basis"`
+	// Conditional marks a step that runs only when the source_fetch before
+	// it changes a source (a patch may find nothing new). The preview
+	// counts it, so its figures are an upper estimate.
+	Conditional bool `json:"conditional,omitempty"`
 
 	sizeMeasured    bool // volume figures measured
 	dbMeasured      bool // database figures measured
@@ -515,10 +519,13 @@ func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 type stepBuilder struct {
 	r    rates
 	plan AreaPlan
+	// conditional marks the steps added next as Conditional.
+	conditional bool
 }
 
 func (b *stepBuilder) add(s PlanStep) {
 	s.Basis = BasisDefault
+	s.Conditional = b.conditional
 	if s.sizeMeasured && (s.dbMeasured || (s.DatabasePersistent == 0 && s.DatabaseTransient == 0)) &&
 		(s.secondsMeasured || s.removal) {
 		s.Basis = BasisMeasured
@@ -588,13 +595,17 @@ func planWorkState(a Area, in areaInputs) WorkState {
 	return s
 }
 
-// advance applies the expected outcome of a planned step to the state the
+// advance applies the expected outcome of a previewed step to the state the
 // later steps are decided on, as the apply run records it after the step
-// succeeded. A fetched source is new to the import, so the import follows.
-func advance(s *WorkState, step StepID) {
+// succeeded. With fetchChanges a fetched source is taken as changed, so the
+// import follows; without, the fetch leaves the sources as they are.
+func advance(s *WorkState, step StepID, fetchChanges bool) {
 	a := &s.Area
 	switch step {
 	case StepSourceFetch:
+		if !fetchChanges {
+			return
+		}
 		imported := maps.Clone(a.OSMImportedSources)
 		for _, id := range a.SourceIDs {
 			delete(imported, id)
@@ -630,31 +641,50 @@ func advance(s *WorkState, step StepID) {
 	}
 }
 
+// decidedStep is a step the preview expects the run to execute, with the
+// state it is decided and estimated on.
+type decidedStep struct {
+	step  StepID
+	state WorkState
+}
+
+// decideSteps returns the steps the apply run would execute from s: HasWork,
+// the rules of the run, decides each step on a state that every earlier
+// step advances as the run records it. A delete runs the removal steps only.
+func decideSteps(s WorkState, fetchChanges bool) []decidedStep {
+	var steps []StepID
+	if s.Work.HasOp(OpDelete) || s.Work.HasOp(OpRemoveOSM) {
+		steps = append(steps, RemovalSteps...)
+	}
+	if !s.Work.HasOp(OpDelete) {
+		steps = append(steps, ApplySteps...)
+	}
+	var out []decidedStep
+	for _, step := range steps {
+		if !HasWork(step, s) {
+			continue
+		}
+		out = append(out, decidedStep{step: step, state: s})
+		advance(&s, step, fetchChanges)
+	}
+	return out
+}
+
 // planSteps returns the steps the apply run would execute for a, with their
-// estimates. Which steps run is decided by HasWork, the rules of the run, on
-// a state that each planned step advances as the run would record it: a step
-// without work is left out, a step done in an attempt that is continued is
-// not repeated, and an area without a pending revision (a refresh only) runs
-// the OSM steps alone.
+// estimates: a step without work is left out, a step done in an attempt that
+// is continued is not repeated, and an area without a pending revision (a
+// refresh only) runs the OSM steps alone. Whether a fetch changes a source
+// is known only after it ran: the preview assumes it does and marks the
+// steps that depend on it Conditional.
 func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanWarning) {
 	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}}
 	if !a.Pending() {
 		return b.finish(a, in), nil
 	}
-	var warns []PlanWarning
 	s := planWorkState(a, in)
-
-	if s.Work.HasOp(OpDelete) || s.Work.HasOp(OpRemoveOSM) {
-		for _, step := range RemovalSteps {
-			if !HasWork(step, s) {
-				continue
-			}
-			warns = append(warns, b.removalStep(step, a, in, others)...)
-			advance(&s, step)
-		}
-		if s.Work.HasOp(OpDelete) {
-			return b.finish(a, in), warns
-		}
+	certain := map[StepID]bool{}
+	for _, d := range decideSteps(s, false) {
+		certain[d.step] = true
 	}
 
 	var sourceBytes int64
@@ -667,15 +697,16 @@ func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanW
 	}
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
 
-	for _, step := range ApplySteps {
-		if !HasWork(step, s) {
-			continue
-		}
-		switch step {
+	var warns []PlanWarning
+	for _, d := range decideSteps(s, true) {
+		b.conditional = !certain[d.step]
+		switch d.step {
+		case StepOSMRemove, StepSourceRemove:
+			warns = append(warns, b.removalStep(d.step, a, in, others)...)
 		case StepSourceFetch:
-			warns = append(warns, b.fetchStep(s, in)...)
+			warns = append(warns, b.fetchStep(d.state, in)...)
 		case StepOSMImport:
-			b.importStep(s.Area, in, sourceBytes)
+			b.importStep(d.state.Area, in, sourceBytes)
 		case StepOSMEnrich:
 			st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
 			st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
@@ -693,7 +724,6 @@ func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanW
 			b.cellStep(StepRoutingTiles, KindRoutingTile, in.cells[KindRoutingTile].Total,
 				notPresent(KindRoutingTile), startRoutingTileBytes, 0)
 		}
-		advance(&s, step)
 	}
 	return b.finish(a, in), warns
 }
