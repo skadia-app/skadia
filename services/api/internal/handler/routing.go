@@ -13,6 +13,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -353,7 +354,8 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, map[string]any{"status": "started"}, jobMeta))
 }
 
-// BuildBRouterSegments builds BRouter rd5 segment files from local PBF data.
+// BuildBRouterSegments builds BRouter rd5 segment files from the local source
+// files of the requested areas (all areas when none are named).
 // This is a standalone endpoint — does NOT trigger OSM reimport or enrichment.
 // POST /admin/routing/build-brouter-segments
 func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
@@ -366,47 +368,35 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Regions []string `json:"regions"` // optional — if empty, uses all regions that have PBF files
+		// Regions names areas by id; empty = every area whose source files
+		// are on disk.
+		Regions []string `json:"regions"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		// No body is fine — build from all available PBFs
+		// No body is fine — build from all available source files
 		req.Regions = nil
 	}
 
-	// Resolve regions
-	var regions []osmregions.Region
-	if len(req.Regions) > 0 {
-		for _, id := range req.Regions {
-			reg, ok := osmregions.RegionByID(id)
-			if !ok {
-				httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-					"error": "unknown region: " + id,
-				})
-				return
-			}
-			regions = append(regions, reg)
-		}
-	} else {
-		// Auto-detect: find all regions that have PBF files on disk
-		osmDataDir := h.Config.OSMDataDir
-		for _, reg := range osmregions.Regions {
-			pbfPath := filepath.Join(osmDataDir, reg.ID+"-latest.osm.pbf")
-			if info, err := os.Stat(pbfPath); err == nil && info.Size() > 0 {
-				regions = append(regions, reg)
-			}
-		}
-	}
-
-	if len(regions) == 0 {
+	labels, pbfFiles, err := segmentBuildSources(r.Context(), h.DB.Pool,
+		geodata.Dirs{OSM: h.Config.OSMDataDir}, req.Regions)
+	var unknown unknownAreaError
+	switch {
+	case errors.As(err, &unknown):
 		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "no PBF files found for any region",
+			"error": "unknown area: " + string(unknown),
 		})
 		return
-	}
-
-	var labels []string
-	for _, reg := range regions {
-		labels = append(labels, reg.Label)
+	case err != nil:
+		slog.Error("brouter segment build: resolve areas", "error", err)
+		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
+			"error": "could not list areas",
+		})
+		return
+	case len(pbfFiles) == 0:
+		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
+			"error": "no PBF files found for any area",
+		})
+		return
 	}
 
 	// Concurrent-Guard
@@ -437,7 +427,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 		MessageCode: "admin.brouter.segments.build.started",
 		StatusCode:  "started",
 		EntityKey:   "brouter.segments.build",
-		Params:      map[string]any{"region_count": len(regions)},
+		Params:      map[string]any{"region_count": len(labels)},
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
@@ -455,7 +445,7 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 		if err := pipeline.BuildBRouterSegments(ctx, osmregions.BRouterPaths{
 			ProfilesDir: h.Config.BRouterProfilesDir,
 			DEMDir:      h.Config.DEMDataDir,
-		}, regions, osmDataDir, segmentsDir, reporter); err != nil {
+		}, pbfFiles, osmDataDir, segmentsDir, reporter); err != nil {
 			slog.Error("BRouter segment build failed", "error", err, "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
 		} else {
@@ -468,6 +458,61 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 		"status":  "started",
 		"regions": labels,
 	}, jobMeta))
+}
+
+// unknownAreaError names an area id that is not in the area list.
+type unknownAreaError string
+
+func (e unknownAreaError) Error() string { return "unknown area: " + string(e) }
+
+// segmentBuildSources resolves the areas of a segment build to their labels
+// and the source files on disk. ids names areas (unknownAreaError for an id
+// not in the list); empty ids takes every area. Areas being deleted are left
+// out, and so are source files missing or empty on disk. A source shared by
+// several areas is listed once.
+func segmentBuildSources(ctx context.Context, q geodata.Querier, dirs geodata.Dirs, ids []string) (labels, pbfFiles []string, err error) {
+	var areas []geodata.Area
+	if len(ids) == 0 {
+		if areas, err = geodata.ListAreas(ctx, q); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		for _, id := range ids {
+			a, getErr := geodata.GetArea(ctx, q, id)
+			if errors.Is(getErr, geodata.ErrNotFound) {
+				return nil, nil, unknownAreaError(id)
+			}
+			if getErr != nil {
+				return nil, nil, getErr
+			}
+			areas = append(areas, a)
+		}
+	}
+	seen := map[string]bool{}
+	for _, a := range areas {
+		if a.HasOp(geodata.OpDelete) {
+			continue
+		}
+		found := false
+		for _, src := range a.SourceIDs {
+			path, pathErr := dirs.SourcePath(src)
+			if pathErr != nil {
+				continue
+			}
+			if info, statErr := os.Stat(path); statErr != nil || info.Size() == 0 {
+				continue
+			}
+			found = true
+			if !seen[path] {
+				seen[path] = true
+				pbfFiles = append(pbfFiles, path)
+			}
+		}
+		if found {
+			labels = append(labels, a.Label)
+		}
+	}
+	return labels, pbfFiles, nil
 }
 
 // HandleGetProfileDefaults returns the full default ProfileConfig for a profile.

@@ -2,6 +2,7 @@ package osm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -26,16 +27,15 @@ type BRouterPaths struct {
 // The build mirrors the upstream create-routing-data.sh script from
 // ghcr.io/mjaschen/brouter-routingdata-builder but runs Java directly
 // inside the API container.
-func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths, regions []Region,
+//
+// pbfFiles are the unfiltered source files to build from; several are merged
+// into one in osmDataDir first.
+func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths, pbfFiles []string,
 	osmDataDir, segmentsDir string, reporter ProgressReporter) error {
 
-	// 1. Find PBF files for the imported regions (unfiltered *-latest.osm.pbf)
-	pbfFiles, err := findRegionPBFs(osmDataDir, regions)
-	if err != nil {
-		return fmt.Errorf("find PBF files: %w", err)
-	}
+	// 1. Source files
 	if len(pbfFiles) == 0 {
-		return fmt.Errorf("no PBF files found in %s for %d regions", osmDataDir, len(regions))
+		return errors.New("no PBF files to build segments from")
 	}
 	slog.Info("brouter: found PBF files for segment build", "count", len(pbfFiles), "files", pbfFiles)
 
@@ -232,35 +232,6 @@ func (p *Pipeline) BuildBRouterSegments(ctx context.Context, paths BRouterPaths,
 		"replaced", replaced,
 		"kept_existing", kept)
 	return nil
-}
-
-// findRegionPBFs locates the unfiltered *-latest.osm.pbf files for each region.
-// It matches by region ID embedded in the filename (e.g., "switzerland-latest.osm.pbf").
-func findRegionPBFs(osmDataDir string, regions []Region) ([]string, error) {
-	var pbfFiles []string
-	seen := make(map[string]bool)
-
-	for _, reg := range regions {
-		// Region IDs look like "europe/switzerland" — we want "switzerland"
-		parts := strings.Split(reg.ID, "/")
-		baseName := parts[len(parts)-1]
-
-		// Look for unfiltered PBF: <region>-latest.osm.pbf
-		pattern := filepath.Join(osmDataDir, baseName+"-latest.osm.pbf")
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			return nil, fmt.Errorf("glob %s: %w", pattern, err)
-		}
-
-		for _, m := range matches {
-			if !seen[m] {
-				seen[m] = true
-				pbfFiles = append(pbfFiles, m)
-			}
-		}
-	}
-
-	return pbfFiles, nil
 }
 
 // mergePBFs merges multiple PBF files into one using osmium merge.

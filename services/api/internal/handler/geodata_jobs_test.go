@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/database/testdb"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 )
 
@@ -28,6 +32,18 @@ func TestGeodataHandlersAnswerConflictWhileSlotBusy(t *testing.T) {
 	}
 	h := &Handler{DB: db, Config: &HandlerConfig{DeploymentProfile: "full", DEMDataDir: t.TempDir(), OSMDataDir: t.TempDir()}}
 
+	// The segment build needs an area with a source file on disk.
+	areaID := "geodata-slot-" + uuid.NewString()[:8]
+	if err := geodata.InsertAreaRow(context.Background(), pool, segmentTestArea(areaID, "Slot test", areaID)); err != nil {
+		t.Fatalf("insert area: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM geo_areas WHERE id = $1`, areaID)
+	})
+	if err := os.WriteFile(filepath.Join(h.Config.OSMDataDir, areaID+geodata.SourceFileSuffix), []byte("pbf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, tc := range []struct {
 		name    string
 		jobType string
@@ -35,7 +51,7 @@ func TestGeodataHandlersAnswerConflictWhileSlotBusy(t *testing.T) {
 		call    func(http.ResponseWriter, *http.Request)
 	}{
 		{"segment build", "brouter_segment_build", httptest.NewRequest(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments",
-			strings.NewReader(`{"regions":["austria"]}`)), h.BuildBRouterSegments},
+			strings.NewReader(`{"regions":["`+areaID+`"]}`)), h.BuildBRouterSegments},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := tc.req.WithContext(context.WithValue(tc.req.Context(), middleware.UserIDKey, userID))
