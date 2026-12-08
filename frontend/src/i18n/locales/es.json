@@ -1342,7 +1342,6 @@
     "segmentFallback": "Segmento",
     "phaseProgress": "Fase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Cancelar import",
     "runningJobs": "Jobs en ejecución",
     "panelTitle": "Jobs",
     "sectionRunning": "En ejecución",
@@ -1373,7 +1372,7 @@
         "error": "Error"
       }
     },
-    "cancelJob": "Cancelar trabajo"
+    "cancelJob": "Cancelar job"
   },
   "notifications": {
     "panelTitle": "Notificaciones",
@@ -10065,7 +10064,9 @@
       "maintenanceGroup": "Mantenimiento del sistema ({{count}})",
       "maintenanceAllOk": "todo en orden",
       "maintenanceFailed_one": "{{count}} con error",
-      "maintenanceFailed_other": "{{count}} con error"
+      "maintenanceFailed_other": "{{count}} con error",
+      "unavailable": "No disponible en este servidor. La programación se conserva, pero no se ejecuta.",
+      "instanceNoHistory": "Se ejecuta en cada instancia por separado; sin entradas en el historial."
     },
     "status": {
       "running": "En curso",
@@ -10073,7 +10074,8 @@
       "failed": "Con error",
       "queued": "En espera",
       "pending": "En espera",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "skipped": "Omitida"
     },
     "actions": {
       "runNow": "Ejecutar ahora",
@@ -10087,12 +10089,11 @@
     "runNow": {
       "requested": "Ejecución solicitada",
       "queued": "En curso – se ejecutará de nuevo después",
-      "failed": "No se pudo solicitar la ejecución",
-      "disabled": "La programación está desactivada."
+      "failed": "No se pudo solicitar la ejecución"
     },
     "history": {
       "title": "Historial",
-      "description": "Las últimas {{count}} ejecuciones, las más recientes primero.",
+      "description": "Ejecuciones, las más recientes primero; {{count}} por página.",
       "showMaintenance": "Mostrar mantenimiento del sistema",
       "emptyList": "Todavía no hay ejecuciones.",
       "columns": {
@@ -10140,7 +10141,8 @@
       "monthly_other": "cada {{count}} meses el día {{day}} {{time}} {{zone}}",
       "once": "una vez {{datetime}} {{zone}}",
       "event": "por evento",
-      "since": "{{schedule}} desde el {{date}}"
+      "since": "{{schedule}} desde el {{date}}",
+      "perInstance": "en cada instancia {{interval}}"
     },
     "window": {
       "note": "El trabajo empieza en la ventana de mantenimiento a partir de las {{time}} ({{zone}})",
@@ -10157,7 +10159,7 @@
       "windowInvalid": "El inicio y el fin deben ser distintos.",
       "minFreeDisk": "Reserva mínima de espacio (GB)",
       "minFreeDiskHint": "Espacio libre que debe quedar en cada sistema de archivos tras una ejecución.",
-      "minFreeDiskInvalid": "Introduce un número mayor o igual que 0.",
+      "minFreeDiskInvalid": "Introduce un número entero a partir de 0.",
       "dbOnDataVolume": "La base de datos está en el volumen de datos",
       "dbOnDataVolumeHint": "Si está activo, el crecimiento previsto de la base de datos cuenta contra el espacio libre del volumen cartográfico.",
       "geodataLimit": "Límite de tiempo del trabajo cartográfico (horas)",
@@ -10281,8 +10283,8 @@
         "description": "Crea los índices de base de datos que faltan para los datos OSM."
       },
       "maintenance_job_retention": {
-        "label": "Eliminar entradas de trabajos antiguas",
-        "description": "Elimina los trabajos en segundo plano terminados tras el periodo de conservación."
+        "label": "Eliminar entradas de jobs antiguos",
+        "description": "Elimina los jobs en segundo plano terminados tras el periodo de conservación."
       },
       "maintenance_shadowfs_reconcile": {
         "label": "Sincronizar las carpetas de la biblioteca",
@@ -10308,11 +10310,38 @@
     },
     "errors": {
       "disabled": "La programación está desactivada.",
+      "task_disabled": "Esta tarea está desactivada por la configuración del servidor.",
       "required": "Esta tarea es necesaria para el funcionamiento y no se puede desactivar.",
       "timing_locked": "La programación de esta tarea la fija la configuración del servidor.",
       "rate_limited": "Esta tarea se inició hace muy poco. Inténtalo de nuevo más tarde.",
       "invalid_timing": "La programación no es válida.",
-      "unknown_task": "El servidor no conoce esta tarea."
+      "unknown_task": "El servidor no conoce esta tarea.",
+      "invalid_params": "Las opciones no son válidas para esta tarea.",
+      "invalid_request": "La solicitud no es válida.",
+      "invalid_settings": "Los ajustes no son válidos. Revisa primero el inicio y el fin de la ventana de mantenimiento.",
+      "not_found": "La programación o la ejecución ya no existe.",
+      "retired": "Esta tarea ya no existe en esta versión.",
+      "builtin": "Las programaciones integradas no se pueden eliminar.",
+      "user_scope": "Aquí las programaciones de los usuarios solo se pueden desactivar.",
+      "not_running": "La ejecución ya ha terminado.",
+      "not_cancellable": "Esta ejecución no se puede cancelar.",
+      "run_now_refused": "La tarea no se puede iniciar en este momento.",
+      "run_at_in_past": "La hora ya ha pasado. Elige una posterior.",
+      "engine_unavailable": "En este servidor no se están ejecutando jobs en segundo plano. Inténtalo de nuevo más tarde.",
+      "body_too_large": "La solicitud es demasiado grande.",
+      "unexpected": "Error inesperado. Inténtalo de nuevo."
+    },
+    "skipReasons": {
+      "locked": "Otra instancia está haciendo este trabajo ahora.",
+      "import_running": "Hay una importación de datos cartográficos en curso.",
+      "schema_outdated": "La base de datos cartográfica aún tiene una versión anterior.",
+      "lock_busy": "Otra instancia está haciendo limpieza ahora.",
+      "unknown": "No había nada que hacer."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Desactivada por la configuración del servidor (el mantenimiento de los índices de datos cartográficos está apagado).",
+      "job_retention_off": "Desactivada por la configuración del servidor (los dos periodos de conservación son 0).",
+      "unknown": "Desactivada por la configuración del servidor."
     }
   }
 }

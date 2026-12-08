@@ -125,6 +125,8 @@ export default function TaskScheduleEditor({
           next.weekday,
           next.day,
           next.timezone,
+          new Date(),
+          next.time,
         )
       }
       return next
@@ -178,9 +180,14 @@ export default function TaskScheduleEditor({
   const timingSource = getTaskTimingSource(schedule.task_key)
 
   return (
-    <ModalShell onClose={onClose} maxWidth="max-w-xl" className="w-[92vw] max-h-[90vh] overflow-y-auto">
+    <ModalShell
+      onClose={onClose}
+      maxWidth="max-w-xl"
+      className="w-[92vw] max-h-[90vh] overflow-y-auto"
+      ariaLabelledBy={`${idBase}-title`}
+    >
       <div className="space-y-5">
-        <div>
+        <div id={`${idBase}-title`}>
           <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">{t('tasks.editor.title')}</h2>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">{name}</p>
         </div>
@@ -417,7 +424,7 @@ export default function TaskScheduleEditor({
                 (preview.runs.length > 0 ? (
                   <ul className="text-sm text-neutral-800 dark:text-neutral-200 space-y-0.5">
                     {preview.runs.map(run => (
-                      <li key={run}>{formatRunTime(run)}</li>
+                      <li key={run}>{formatRunTime(run, { withZone: true })}</li>
                     ))}
                   </ul>
                 ) : (

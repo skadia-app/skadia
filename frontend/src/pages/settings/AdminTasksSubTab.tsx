@@ -1,9 +1,9 @@
 // Admin sub-tab "Aufgaben": scheduled tasks, run history, engine settings and
 // the instances that execute tasks.
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, RefreshCw, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, CircleMinus, RefreshCw, X } from 'lucide-react'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import Toggle from '@/components/Toggle'
 import { useToast } from '@/lib/toast'
@@ -17,7 +17,6 @@ import {
   fetchTaskWorkers,
   putTaskSettings,
   runTaskScheduleNow,
-  taskApiErrorCode,
   taskRunCursor,
   type MaintenanceWindow,
   type RunNowResponse,
@@ -31,14 +30,27 @@ import {
   describeTiming,
   formatDuration,
   formatRunTime,
+  getCancelErrorToast,
+  getDisabledReason,
   getFailureText,
   getRunStatusLabel,
+  getScheduleFailureText,
+  getSkipReasonText,
   getTaskApiErrorText,
   getTaskDescription,
   getTaskLabel,
   getTriggeredByLabel,
+  runDisplayStatus,
 } from '@/lib/taskLabels'
-import { isValidWindow, startsOutsideWindow, supportedTimeZones, windowAppliesToTask } from '@/lib/taskSchedule'
+import {
+  isValidWindow,
+  pendingRunNowStatus,
+  scheduleStartInstant,
+  type RunNowSnapshot,
+  startsOutsideWindow,
+  supportedTimeZones,
+  windowAppliesToTask,
+} from '@/lib/taskSchedule'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
 const SCHEDULES_KEY = ['admin-task-schedules'] as const
@@ -61,6 +73,8 @@ function StatusBadge({ status }: { status: string | null | undefined }) {
       <Check size={13} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
     ) : status === 'failed' ? (
       <X size={13} className="text-red-600 dark:text-red-400" aria-hidden="true" />
+    ) : status === 'skipped' ? (
+      <CircleMinus size={13} className="text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
     ) : status === 'running' ? (
       <RefreshCw size={13} className="animate-spin text-accent-DEFAULT" aria-hidden="true" />
     ) : null
@@ -72,13 +86,32 @@ function StatusBadge({ status }: { status: string | null | undefined }) {
   )
 }
 
+/** Note for a task the server configuration switches off, with the raw setting as detail. */
+function DisabledByConfigNote({ task }: { task: TaskDefinition }) {
+  const { text, detail } = getDisabledReason(task)
+  return (
+    <div className="text-xs font-normal text-amber-700 dark:text-amber-400">
+      {text}
+      {detail && (
+        <>
+          {' '}
+          <code className="break-all font-mono">{detail}</code>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── Scheduled list ───────────────────────────────────────────────────────────
 
 interface ScheduleRowProps {
   schedule: TaskSchedule
   task: TaskDefinition | undefined
+  /** The catalogue is loaded and does not know the task (unregistered on this server). */
+  unavailable: boolean
   lastRun: TaskRun | undefined
   windowNote: string | null
+  fallbackZone: string
   runNowState: RunNowResponse['status'] | undefined
   runNowPending: boolean
   onRunNow: (schedule: TaskSchedule) => void
@@ -88,8 +121,10 @@ interface ScheduleRowProps {
 function ScheduleRow({
   schedule,
   task,
+  unavailable,
   lastRun,
   windowNote,
+  fallbackZone,
   runNowState,
   runNowPending,
   onRunNow,
@@ -99,7 +134,10 @@ function ScheduleRow({
   const name = getTaskLabel(schedule.task_key)
   const description = getTaskDescription(schedule.task_key)
   const running = Boolean(schedule.running_job_id)
-  const failure = schedule.last_status === 'failed' ? getFailureText(lastRun, schedule.last_error) : null
+  const taskOff = task?.enabled === false
+  const failure = schedule.last_status === 'failed' ? getScheduleFailureText(schedule, lastRun) : null
+  const skipNote = schedule.last_status === 'skipped' ? getSkipReasonText(schedule.last_error) : null
+  const runNowBlocked = !schedule.enabled || taskOff || unavailable
 
   return (
     <tr className="border-t border-neutral-100 dark:border-neutral-800">
@@ -109,12 +147,15 @@ function ScheduleRow({
           <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">{schedule.label}</div>
         )}
         {description && <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">{description}</div>}
-        {task && !task.enabled && task.disabled_reason && (
-          <div className="text-xs font-normal text-amber-700 dark:text-amber-400">{task.disabled_reason}</div>
+        {task && taskOff && <DisabledByConfigNote task={task} />}
+        {unavailable && (
+          <div className="text-xs font-normal text-amber-700 dark:text-amber-400">
+            {t('tasks.scheduled.unavailable')}
+          </div>
         )}
       </th>
       <td className={tdClass}>
-        <div>{describeTiming(schedule.timing)}</div>
+        <div>{describeTiming(schedule.timing, fallbackZone)}</div>
         {windowNote && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">{windowNote}</div>}
       </td>
       <td className={`${tdClass} whitespace-nowrap`}>
@@ -136,6 +177,7 @@ function ScheduleRow({
           t('tasks.empty')
         )}
         {failure && <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">{failure}</div>}
+        {skipNote && <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>}
         {(runNowState || schedule.rerun_requested) && (
           <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400" aria-live="polite">
             {runNowState === 'requested'
@@ -152,7 +194,7 @@ function ScheduleRow({
             type="button"
             className={buttonClass}
             onClick={() => onRunNow(schedule)}
-            disabled={!schedule.enabled || runNowPending}
+            disabled={runNowBlocked || runNowPending}
             aria-label={t('tasks.actions.runNowFor', { name })}
           >
             {t('tasks.actions.runNow')}
@@ -161,12 +203,36 @@ function ScheduleRow({
             type="button"
             className={buttonClass}
             onClick={() => onEdit(schedule)}
+            disabled={unavailable}
             aria-label={t('tasks.actions.editFor', { name })}
           >
             {t('tasks.actions.edit')}
           </button>
         </div>
       </td>
+    </tr>
+  )
+}
+
+/** Read-only row of a task that runs locally on every instance and has no schedule. */
+function InstanceTaskRow({ task }: { task: TaskDefinition }) {
+  const { t } = useTranslation()
+  const description = getTaskDescription(task.key)
+  const interval = describeTiming({ kind: 'interval', interval_seconds: task.instance_every_s ?? 0 })
+  return (
+    <tr className="border-t border-neutral-100 dark:border-neutral-800">
+      <th scope="row" className={`${tdClass} text-left font-medium`}>
+        <div>{getTaskLabel(task.key)}</div>
+        {description && <div className="text-xs font-normal text-neutral-500 dark:text-neutral-400">{description}</div>}
+        {!task.enabled && <DisabledByConfigNote task={task} />}
+      </th>
+      <td className={tdClass}>{t('tasks.timing.perInstance', { interval })}</td>
+      <td className={`${tdClass} whitespace-nowrap`}>{t('tasks.empty')}</td>
+      <td className={`${tdClass} whitespace-nowrap`}>{t('tasks.empty')}</td>
+      <td className={`${tdClass} text-xs text-neutral-500 dark:text-neutral-400`}>
+        {t('tasks.scheduled.instanceNoHistory')}
+      </td>
+      <td className={tdClass} />
     </tr>
   )
 }
@@ -212,26 +278,39 @@ function TableFrame({ children }: { children: ReactNode }) {
 interface SettingsFormProps {
   settings: TaskSettings
   affectedFor: (window: MaintenanceWindow, zone: string) => TaskSchedule[]
+  /** Zone a timing without its own is shown in. */
+  fallbackZone: string
   onSaved: (settings: TaskSettings) => void
 }
 
-function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps) {
+function sameSettings(a: TaskSettings, b: TaskSettings): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function TaskSettingsForm({ settings, affectedFor, fallbackZone, onSaved }: SettingsFormProps) {
   const { t } = useTranslation()
   const { addToast } = useToast()
   const idBase = useId()
   const [draft, setDraft] = useState<TaskSettings>(settings)
+  // The server state the draft was started from: a refetch with other data
+  // (another admin saved) replaces the draft only while it has no edits.
+  const [base, setBase] = useState<TaskSettings>(settings)
   const [saving, setSaving] = useState(false)
   const zones = useMemo(() => {
     const all = supportedTimeZones()
     return all.includes(draft['tasks.timezone']) ? all : [draft['tasks.timezone'], ...all]
   }, [draft['tasks.timezone']])
 
-  useEffect(() => setDraft(settings), [settings])
+  if (!sameSettings(settings, base)) {
+    setBase(settings)
+    if (sameSettings(draft, base)) setDraft(settings)
+  }
 
   const win = draft['tasks.maintenance_window']
-  const windowInvalid = win.enabled && !isValidWindow(win)
+  // The server rejects equal times also for a window that is switched off.
+  const windowInvalid = !isValidWindow(win)
   const disk = draft['tasks.min_free_disk_gb']
-  const diskInvalid = !Number.isFinite(disk) || disk < 0
+  const diskInvalid = !Number.isInteger(disk) || disk < 0
   const limit = draft['tasks.geodata_max_runtime_hours']
   const limitInvalid = !Number.isInteger(limit) || limit < 0 || limit > 720
   const invalid = windowInvalid || diskInvalid || limitInvalid
@@ -245,9 +324,11 @@ function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps)
     if (invalid) return
     setSaving(true)
     try {
-      const saved = await putTaskSettings(draft)
+      const saved = (await putTaskSettings(draft)) ?? draft
       addToast({ type: 'success', title: t('tasks.settings.saved') })
-      onSaved(saved ?? draft)
+      setBase(saved)
+      setDraft(saved)
+      onSaved(saved)
     } catch (err) {
       addToast({
         type: 'error',
@@ -298,7 +379,7 @@ function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps)
           />
         </div>
         <p className={hintClass}>{t('tasks.settings.windowHint')}</p>
-        {win.enabled && (
+        {(win.enabled || windowInvalid) && (
           <div className="mt-2 flex flex-wrap items-end gap-3">
             <div>
               <label htmlFor={`${idBase}-ws`} className="block text-xs text-neutral-600 dark:text-neutral-400">
@@ -337,7 +418,7 @@ function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps)
             <ul className="mt-1 list-disc pl-5">
               {affected.map(s => (
                 <li key={s.id}>
-                  {getTaskLabel(s.task_key)} – {describeTiming(s.timing)}
+                  {getTaskLabel(s.task_key)} – {describeTiming(s.timing, fallbackZone)}
                 </li>
               ))}
             </ul>
@@ -353,6 +434,7 @@ function TaskSettingsForm({ settings, affectedFor, onSaved }: SettingsFormProps)
           id={`${idBase}-disk`}
           type="number"
           min={0}
+          step={1}
           className={`${inputClass} mt-1 w-28`}
           value={Number.isNaN(disk) ? '' : disk}
           onChange={e => setDraft(prev => ({ ...prev, 'tasks.min_free_disk_gb': e.target.valueAsNumber }))}
@@ -511,9 +593,11 @@ export default function AdminTasksSubTab() {
 
   const [maintenanceOpen, setMaintenanceOpen] = useState<boolean | null>(null)
   const [editing, setEditing] = useState<TaskSchedule | null>(null)
-  const [runNowStates, setRunNowStates] = useState<Record<string, RunNowResponse['status']>>({})
+  const [runNowStates, setRunNowStates] = useState<Record<string, RunNowSnapshot>>({})
   const [runNowPending, setRunNowPending] = useState<string | null>(null)
   const [cancelPending, setCancelPending] = useState<string | null>(null)
+  // Runs whose cancel this view requested, until the server reports it too.
+  const [cancelRequested, setCancelRequested] = useState<ReadonlySet<string>>(() => new Set())
 
   const tasksByKey = useMemo(() => new Map((tasksQuery.data ?? []).map(task => [task.key, task])), [tasksQuery.data])
   const runs = useMemo(() => (runsQuery.data?.pages ?? []).flat(), [runsQuery.data])
@@ -530,15 +614,30 @@ export default function AdminTasksSubTab() {
         .sort((a, b) => getTaskLabel(a.task_key).localeCompare(getTaskLabel(b.task_key))),
     [schedulesQuery.data],
   )
-  const visibleSchedules = schedules.filter(s => !tasksByKey.get(s.task_key)?.hidden)
-  const hiddenSchedules = schedules.filter(s => tasksByKey.get(s.task_key)?.hidden)
+  // A schedule whose task the loaded catalogue does not know (not registered
+  // on this server) belongs to the maintenance group, as does every hidden task.
+  const catalogLoaded = tasksQuery.isSuccess
+  const isUnavailable = (s: TaskSchedule) => catalogLoaded && !tasksByKey.has(s.task_key)
+  const inMaintenance = (s: TaskSchedule) => Boolean(tasksByKey.get(s.task_key)?.hidden) || isUnavailable(s)
+  const visibleSchedules = schedules.filter(s => !inMaintenance(s))
+  const hiddenSchedules = schedules.filter(inMaintenance)
+  // Instance tasks run on every instance without a schedule row.
+  const instanceTasks = useMemo(
+    () =>
+      (tasksQuery.data ?? [])
+        .filter(task => task.locality === 'instance' && (task.instance_every_s ?? 0) > 0)
+        .sort((a, b) => getTaskLabel(a.key).localeCompare(getTaskLabel(b.key))),
+    [tasksQuery.data],
+  )
+  const maintenanceCount = hiddenSchedules.length + instanceTasks.length
   const hiddenFailed = hiddenSchedules.filter(s => s.last_status === 'failed')
   const showMaintenance = maintenanceOpen ?? hiddenFailed.length > 0
 
   function windowNoteFor(schedule: TaskSchedule, win: MaintenanceWindow | null, zone: string): string | null {
-    if (!win?.enabled || !schedule.enabled || !schedule.next_run_at) return null
+    if (!win?.enabled || !schedule.enabled) return null
     if (!windowAppliesToTask(tasksByKey.get(schedule.task_key), tasksByKey)) return null
-    if (!startsOutsideWindow(new Date(schedule.next_run_at), win, zone)) return null
+    const start = scheduleStartInstant(schedule, zone)
+    if (!start || !startsOutsideWindow(start, win, zone)) return null
     return t('tasks.window.note', { time: win.start, zone })
   }
 
@@ -553,7 +652,10 @@ export default function AdminTasksSubTab() {
     try {
       const res = await runTaskScheduleNow(schedule.id)
       const status = res?.status ?? 'requested'
-      setRunNowStates(prev => ({ ...prev, [schedule.id]: status }))
+      setRunNowStates(prev => ({
+        ...prev,
+        [schedule.id]: { status, runningJobId: schedule.running_job_id, lastRunAt: schedule.last_run_at },
+      }))
       addToast({
         type: 'info',
         title: status === 'queued_after_current' ? t('tasks.runNow.queued') : t('tasks.runNow.requested'),
@@ -576,20 +678,11 @@ export default function AdminTasksSubTab() {
     setCancelPending(run.id)
     try {
       await cancelTaskRun(run.id)
+      setCancelRequested(prev => new Set(prev).add(run.id))
       addToast({ type: 'info', title: t('tasks.cancel.requested') })
       void queryClient.invalidateQueries({ queryKey: RUNS_KEY })
     } catch (err) {
-      const code = taskApiErrorCode(err)
-      addToast({
-        type: code === 'not_running' ? 'info' : 'error',
-        title:
-          code === 'not_running'
-            ? t('tasks.cancel.notRunning')
-            : code === 'not_cancellable'
-              ? t('tasks.cancel.notCancellable')
-              : t('tasks.cancel.failed'),
-        duration: code === 'not_running' ? undefined : 0,
-      })
+      addToast(getCancelErrorToast(err))
       void queryClient.invalidateQueries({ queryKey: RUNS_KEY })
     } finally {
       setCancelPending(null)
@@ -603,9 +696,11 @@ export default function AdminTasksSubTab() {
       key={schedule.id}
       schedule={schedule}
       task={tasksByKey.get(schedule.task_key)}
+      unavailable={isUnavailable(schedule)}
       lastRun={schedule.last_job_id ? runsById.get(schedule.last_job_id) : undefined}
       windowNote={windowNoteFor(schedule, maintenanceWindow, windowZone)}
-      runNowState={runNowStates[schedule.id]}
+      fallbackZone={windowZone}
+      runNowState={pendingRunNowStatus(runNowStates[schedule.id], schedule)}
       runNowPending={runNowPending === schedule.id}
       onRunNow={handleRunNow}
       onEdit={setEditing}
@@ -638,7 +733,7 @@ export default function AdminTasksSubTab() {
             <tbody>{visibleSchedules.map(renderRow)}</tbody>
           </TableFrame>
         )}
-        {hiddenSchedules.length > 0 && (
+        {maintenanceCount > 0 && (
           <div className="space-y-2">
             <button
               type="button"
@@ -653,7 +748,7 @@ export default function AdminTasksSubTab() {
                 <ChevronRight size={14} aria-hidden="true" />
               )}
               <span className="font-medium text-neutral-800 dark:text-neutral-200">
-                {t('tasks.scheduled.maintenanceGroup', { count: hiddenSchedules.length })}
+                {t('tasks.scheduled.maintenanceGroup', { count: maintenanceCount })}
               </span>
               {hiddenFailed.length > 0 ? (
                 <span className="inline-flex items-center gap-1 text-red-700 dark:text-red-400">
@@ -671,7 +766,12 @@ export default function AdminTasksSubTab() {
               <div id={`${idBase}-maintenance`}>
                 <TableFrame>
                   <ScheduleTableHead />
-                  <tbody>{hiddenSchedules.map(renderRow)}</tbody>
+                  <tbody>
+                    {hiddenSchedules.map(renderRow)}
+                    {instanceTasks.map(task => (
+                      <InstanceTaskRow key={task.key} task={task} />
+                    ))}
+                  </tbody>
                 </TableFrame>
               </div>
             )}
@@ -718,7 +818,10 @@ export default function AdminTasksSubTab() {
             <tbody>
               {runs.map(run => {
                 const name = getTaskLabel(run.task_key)
+                const status = runDisplayStatus(run)
                 const failure = run.status === 'failed' ? getFailureText(run) : null
+                const skipNote = status === 'skipped' ? getSkipReasonText(run.skip_reason) : null
+                const cancelling = run.status === 'running' && (run.cancel_requested || cancelRequested.has(run.id))
                 return (
                   <tr key={run.id} className="border-t border-neutral-100 dark:border-neutral-800">
                     <th scope="row" className={`${tdClass} text-left font-medium`}>
@@ -729,8 +832,16 @@ export default function AdminTasksSubTab() {
                       {formatDuration(run.started_at, run.finished_at)}
                     </td>
                     <td className={tdClass}>
-                      <StatusBadge status={run.status} />
+                      <StatusBadge status={status} />
                       {failure && <div className="mt-0.5 text-xs text-red-700 dark:text-red-400">{failure}</div>}
+                      {skipNote && (
+                        <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{skipNote}</div>
+                      )}
+                      {cancelling && (
+                        <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                          {t('tasks.cancel.requested')}
+                        </div>
+                      )}
                     </td>
                     <td className={tdClass}>
                       {getTriggeredByLabel(run.triggered_by)}
@@ -746,7 +857,7 @@ export default function AdminTasksSubTab() {
                           type="button"
                           className={buttonClass}
                           onClick={() => handleCancel(run)}
-                          disabled={cancelPending === run.id}
+                          disabled={cancelPending === run.id || cancelling}
                           aria-label={t('tasks.actions.cancelRunFor', { name })}
                         >
                           {t('tasks.actions.cancelRun')}
@@ -777,6 +888,7 @@ export default function AdminTasksSubTab() {
           <TaskSettingsForm
             settings={settings}
             affectedFor={affectedFor}
+            fallbackZone={windowZone}
             onSaved={saved => {
               queryClient.setQueryData(['admin-task-settings'], saved)
             }}
