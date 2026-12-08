@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -63,6 +64,9 @@ func TestSteps_PrepareRunRemovesWhatKilledRunsLeft(t *testing.T) {
 		mk(filepath.Join(e.dirs.Coverage, "forest", ".N46E010.fcov.99.tmp"), false, old),
 		mk(filepath.Join(e.dirs.Coverage, "_traffic_populate", ".N46E010.fcov.98.tmp"), false, old),
 		mk(filepath.Join(e.dirs.BRouter, "E10_N45.rd5.tmp"), false, old),
+		mk(filepath.Join(e.dirs.BRouter, osm.SegmentBuildWorkPrefix+"E10_N45-123"), true, old),
+		mk(filepath.Join(e.dirs.BRouter, segmentWorkDir), true, old),
+		mk(filepath.Join(e.dirs.OSM, segmentMergedName), false, old),
 	}
 	kept := []string{
 		mk(filepath.Join(e.dirs.OSM, "a-latest.osm.pbf"), false, old),
@@ -72,6 +76,7 @@ func TestSteps_PrepareRunRemovesWhatKilledRunsLeft(t *testing.T) {
 		mk(filepath.Join(e.dirs.DEM, "glo30", "N46E010.hgt"), false, old),
 		mk(filepath.Join(e.dirs.Coverage, "forest", "N46E010.fcov"), false, old),
 		mk(filepath.Join(e.dirs.BRouter, "E10_N45.rd5"), false, old),
+		mk(filepath.Join(e.dirs.BRouter, osm.SegmentBuildWorkPrefix+"E5_N45-456"), true, started.Add(time.Minute)),
 	}
 
 	e.steps.PrepareRun(context.Background(), started)

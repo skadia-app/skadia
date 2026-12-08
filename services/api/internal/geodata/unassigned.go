@@ -298,7 +298,7 @@ const (
 	// directories of its diff downloads.
 	IntermediatePatched IntermediateKind = "patched"
 	// IntermediateSegmentBuild: the work directories of the local segment
-	// build.
+	// build (and the leftovers of the earlier one).
 	IntermediateSegmentBuild IntermediateKind = "segment_build"
 	// IntermediateLandmarkCheckpoint: the checkpoints of the landmark
 	// preprocessing in the routing tile directory.
@@ -338,6 +338,15 @@ type IntermediateFile struct {
 
 // demSourceSuffix ends the elevation source files (any case).
 const demSourceSuffix = ".tif"
+
+// Leftovers of the earlier segment build, which merged every source into
+// one file in the OSM data directory and worked in one directory of the
+// segment directory. Listed as segment build files and removed by the
+// clean-up after killed runs (prepareRun).
+const (
+	segmentMergedName = "brouter-merged.osm.pbf" // OSM data directory
+	segmentWorkDir    = "brouter-tmp"            // segment directory
+)
 
 // ListIntermediate lists the intermediate files on disk by kind, in the
 // directories that are configured. areas must be the full area list: a
@@ -450,6 +459,8 @@ func osmIntermediateKind(name string, dir bool, referenced, extracts map[string]
 		return IntermediatePatched, true
 	case strings.HasSuffix(name, SourceFileSuffix+".tmp"):
 		return IntermediateExtract, true
+	case name == segmentMergedName:
+		return IntermediateSegmentBuild, true
 	}
 	if id, ok := strings.CutSuffix(name, SourceFileSuffix); ok && ValidID(id) && extracts[id] {
 		return IntermediateExtract, true
