@@ -10616,7 +10616,8 @@
       "invalid_request": "Die Anfrage war ungültig.",
       "invalid_area": "Das Gebiet ist ungültig.",
       "body_too_large": "Die Anfrage ist zu groß.",
-      "settings_unavailable": "Die Einstellungen der Geodaten konnten nicht gelesen werden."
+      "settings_unavailable": "Die Einstellungen der Geodaten konnten nicht gelesen werden.",
+      "value_not_offered": "Dieser Wert wird auf diesem Server nicht angeboten. Lade die Seite neu und wähle einen angebotenen Wert."
     },
     "storage": {
       "label": "Speicher:",

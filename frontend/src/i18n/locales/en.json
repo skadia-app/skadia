@@ -10616,7 +10616,8 @@
       "invalid_request": "The request was invalid.",
       "invalid_area": "The area is invalid.",
       "body_too_large": "The request is too large.",
-      "settings_unavailable": "The geodata settings could not be read."
+      "settings_unavailable": "The geodata settings could not be read.",
+      "value_not_offered": "This server does not offer this value. Reload the page and choose an offered value."
     },
     "storage": {
       "label": "Storage:",

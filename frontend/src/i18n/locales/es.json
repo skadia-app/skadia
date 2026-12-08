@@ -10616,7 +10616,8 @@
       "invalid_request": "La solicitud no era válida.",
       "invalid_area": "La zona no es válida.",
       "body_too_large": "La solicitud es demasiado grande.",
-      "settings_unavailable": "No se pudieron leer los ajustes de los geodatos."
+      "settings_unavailable": "No se pudieron leer los ajustes de los geodatos.",
+      "value_not_offered": "Este servidor no ofrece este valor. Recarga la página y elige un valor ofrecido."
     },
     "storage": {
       "label": "Almacenamiento:",

@@ -10616,7 +10616,8 @@
       "invalid_request": "La requête n'était pas valide.",
       "invalid_area": "La zone n'est pas valide.",
       "body_too_large": "La requête est trop volumineuse.",
-      "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus."
+      "settings_unavailable": "Les paramètres des géodonnées n'ont pas pu être lus.",
+      "value_not_offered": "Ce serveur ne propose pas cette valeur. Recharge la page et choisis une valeur proposée."
     },
     "storage": {
       "label": "Stockage :",
