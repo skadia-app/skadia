@@ -50,8 +50,21 @@ func TestGeodataAPI_CreateRectangle(t *testing.T) {
 	if v, ok := raw["region_id"]; !ok || v != nil {
 		t.Errorf("region_id of a rectangle = %v (present %v)", v, ok)
 	}
+	if w, ok := raw["warnings"].([]any); !ok || len(w) != 0 {
+		t.Errorf("warnings of a covered rectangle = %v", raw["warnings"])
+	}
 	if e.runs != 1 {
 		t.Errorf("runs requested = %d", e.runs)
+	}
+
+	// The source choice's warnings come with the new area, as in the plan.
+	rr = e.do(http.MethodPost, "/api/v1/admin/geodata/areas",
+		`{"kind":"bbox","label":"Küste","bbox":{"min_lon":4.0,"min_lat":52.9,"max_lon":5.0,"max_lat":53.5},"features":["osm_data"]}`)
+	e.expect(rr, http.StatusCreated, "")
+	coast := decodeAs[createdRectangleView](t, rr)
+	if len(coast.Sources) != 1 || coast.Sources[0].ID != "netherlands" || len(coast.Warnings) != 1 ||
+		coast.Warnings[0].Code != geodata.WarnOutsideCoverage || coast.Warnings[0].Params["area"] != coast.ID {
+		t.Errorf("coast = sources %+v warnings %+v", coast.Sources, coast.Warnings)
 	}
 
 	// Errors: the rectangle rules with the setting's limit, no source, a
@@ -84,7 +97,7 @@ func TestGeodataAPI_CreateRectangle(t *testing.T) {
 			t.Errorf("%s: details = %v", tc.name, body.Details)
 		}
 	}
-	if e.runs != 1 {
+	if e.runs != 2 {
 		t.Errorf("rejected requests requested runs: %d", e.runs)
 	}
 }
@@ -132,6 +145,10 @@ func TestGeodataAPI_PlanRectangle(t *testing.T) {
 		http.StatusUnprocessableEntity, geodata.CodeNoSource)
 	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[
 		{"op":"add","area":{"kind":"bbox","bbox":`+luxembourgRect+`,"features":["osm_data"]}}]}`),
+		http.StatusUnprocessableEntity, geodataErrInvalidArea)
+	// An unknown kind is refused as on POST /areas.
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[
+		{"op":"add","area":{"kind":"foo","region_id":"luxembourg","features":["osm_data"]}}]}`),
 		http.StatusUnprocessableEntity, geodataErrInvalidArea)
 	// A region that no longer exists upstream cannot be planned either.
 	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[
