@@ -130,6 +130,7 @@ type Definition struct {
 	MinInterval       time.Duration // lower bound for user schedules and user run-now
 	Hidden            bool          // grouped under "System maintenance"
 	Enabled           func() (ok bool, reason string)
+	DisabledCode      string // stable code reported while Enabled() is false; "" = DisabledByServerConfig
 	ValidateParams    func(raw json.RawMessage) error
 	ParamFields       []ParamField
 	DiskGuard         bool     // cancel the run when free space on its volumes falls below half the reserve
