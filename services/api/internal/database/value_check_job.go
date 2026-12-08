@@ -29,6 +29,10 @@ const JobTypeStreamRecompute = "stream_recompute"
 // that need background work (a stream rewrite or a re-parse).
 const JobTypeValueTransition = "value_transition"
 
+// JobTypeValueBulk is the lease job that carries out one bulk value action
+// (value_bulk.go) over the user's open value items.
+const JobTypeValueBulk = "value_bulk"
+
 // valueCheckJobBatch is the number of activities read per batch.
 const valueCheckJobBatch = 50
 

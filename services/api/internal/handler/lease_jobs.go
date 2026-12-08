@@ -47,6 +47,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeValueTransition: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runValueTransitionJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypeValueBulk: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runValueBulkJob(ctx, job, workerID, ttl)
+	},
 }
 
 func leaseJobTypes() []string {

@@ -389,6 +389,7 @@ func mountAPIRoutes(
 			r.Get("/activities", h.ListActivities)
 			r.Post("/activities/track-previews", h.GetTrackPreviews)
 			r.Post("/activities/export-zip", h.ExportActivitiesZip)
+			r.Post("/activities/value-decisions/bulk", h.BulkValueDecisions)
 			r.Get("/activities/{id}", h.GetActivity)
 			r.Patch("/activities/{id}", h.UpdateActivity)
 			r.Delete("/activities/{id}", h.DeleteActivity)

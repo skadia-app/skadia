@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -221,70 +222,17 @@ func (h *Handler) requestDistanceDecision(w http.ResponseWriter, r *http.Request
 }
 
 // requestValueDecision records the user's decision ud through
-// database.RequestActivityValueDecision and writes the response: 202 with
-// the user's value_transition job when it was queued, else 200 with the
-// value check (after refreshing the .meta companion); the problem of
-// writeValueDecisionError when it was refused. An elevation dem request is
-// refused with 422 dem_unavailable while value_check reports the elevation
-// model unavailable (and not applied). A distance file or clear request
-// whose stored file distance is unknown checks first that the original
-// file can be read (a storage read, outside the stream lock). An elevation
-// request while a split in one step of the activity is pending or running
-// is refused with 409 split_in_progress (checked here first so no other
-// refusal hides it, and again under the stream lock).
+// applyUserValueDecisionWith and writes the response: 202 with the user's
+// value_transition job when it was queued, else 200 with the value check;
+// the problem of writeValueDecisionError when it was refused.
 func (h *Handler) requestValueDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision, opt database.ValueRequestOptions) {
 	ctx := r.Context()
-	if ud.Metric == valuecheck.MetricElevation {
-		ps, err := database.PendingSplitTransition(ctx, h.DB.Pool, activityID)
-		if err != nil {
-			slog.Error("value decision: read pending split failed", "activity_id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-			return
-		}
-		if ps != nil {
-			writeSplitInProgress(w, r, *ps)
-			return
-		}
-	}
-	switch {
-	case ud.Metric == valuecheck.MetricDistance && (ud.Clear || ud.Source == valuecheck.SourceFile):
-		unknown, err := h.DB.ValueFileUnknown(ctx, activityID, valuecheck.MetricDistance)
-		if err == nil && unknown {
-			opt.OriginalReadable, err = h.originalFileReadable(ctx, activityID)
-		}
-		if err != nil {
-			slog.Error("value decision: read file value failed", "activity_id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-			return
-		}
-	case ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM:
-		vc, err := h.activityValueCheck(ctx, activityID)
-		if err != nil {
-			slog.Error("value decision: load value check failed", "activity_id", activityID, "error", err)
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load value check", r.URL.Path)
-			return
-		}
-		if vc == nil {
-			h.writeValueDecisionError(w, r, activityID, database.ErrValueCheckNotApplicable)
-			return
-		}
-		if a := vc.Elevation.DEMAvailability; a != nil && !a.Available && !a.Applied {
-			writeDEMUnavailable(w, r, a.Reason, a.CoveragePct)
-			return
-		}
-	}
-	res, err := h.DB.RequestActivityValueDecision(ctx, activityID, userID, ud, opt)
-	switch {
-	case err == nil:
-	case res.Change.ActivityID != "":
-		// Committed; only a follow-up step (AfterTotalsChange) failed.
-		slog.Error("value decision: follow-up after totals change failed", "activity_id", activityID, "error", err)
-	default:
+	res, err := h.applyUserValueDecisionWith(ctx, userID, activityID, ud, opt)
+	if err != nil {
 		h.writeValueDecisionError(w, r, activityID, err)
 		return
 	}
 	if !res.Queued {
-		h.refreshActivityMetaCompanion(ctx, userID, activityID)
 		h.writeValueCheckState(w, r, activityID, ud.Metric)
 		return
 	}
@@ -294,6 +242,72 @@ func (h *Handler) requestValueDecision(w http.ResponseWriter, r *http.Request, u
 		slog.Error("value decision: start value transition job failed", "activity_id", activityID, "error", err)
 	}
 	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
+}
+
+// applyUserValueDecision records the user's decision ud for one of the
+// user's activities: the single write path of the value decision API and
+// the bulk value actions. See applyUserValueDecisionWith.
+func (h *Handler) applyUserValueDecision(ctx context.Context, userID, activityID string, ud database.UserDecision) (database.RequestResult, error) {
+	return h.applyUserValueDecisionWith(ctx, userID, activityID, ud, database.ValueRequestOptions{})
+}
+
+// applyUserValueDecisionWith determines the request's options and records
+// ud through database.RequestActivityValueDecision. An elevation request
+// while a split in one step of the activity is pending or running is
+// refused with *database.SplitInProgressError (checked here first so no
+// other refusal hides it, and again under the stream lock). A distance file
+// or clear request whose stored file distance is unknown checks first that
+// the original file can be read (a storage read, outside the stream lock).
+// An elevation dem request is refused with *database.DEMUnavailableError
+// while the value check reports the elevation model unavailable (and not
+// applied). A decision applied at once refreshes the .meta companion; a
+// queued one (Queued) leaves that to the value_transition job, which the
+// caller starts. A failure of the follow-up steps after the commit is
+// logged and not returned.
+func (h *Handler) applyUserValueDecisionWith(ctx context.Context, userID, activityID string, ud database.UserDecision, opt database.ValueRequestOptions) (database.RequestResult, error) {
+	if ud.Metric == valuecheck.MetricElevation {
+		ps, err := database.PendingSplitTransition(ctx, h.DB.Pool, activityID)
+		if err != nil {
+			return database.RequestResult{}, err
+		}
+		if ps != nil {
+			return database.RequestResult{}, &database.SplitInProgressError{Split: *ps}
+		}
+	}
+	switch {
+	case ud.Metric == valuecheck.MetricDistance && (ud.Clear || ud.Source == valuecheck.SourceFile):
+		unknown, err := h.DB.ValueFileUnknown(ctx, activityID, valuecheck.MetricDistance)
+		if err == nil && unknown {
+			opt.OriginalReadable, err = h.originalFileReadable(ctx, activityID)
+		}
+		if err != nil {
+			return database.RequestResult{}, fmt.Errorf("read file value: %w", err)
+		}
+	case ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM:
+		vc, err := h.activityValueCheck(ctx, activityID)
+		if err != nil {
+			return database.RequestResult{}, fmt.Errorf("load value check: %w", err)
+		}
+		if vc == nil {
+			return database.RequestResult{}, database.ErrValueCheckNotApplicable
+		}
+		if a := vc.Elevation.DEMAvailability; a != nil && !a.Available && !a.Applied {
+			return database.RequestResult{}, &database.DEMUnavailableError{Reason: a.Reason, CoveragePct: a.CoveragePct}
+		}
+	}
+	res, err := h.DB.RequestActivityValueDecision(ctx, activityID, userID, ud, opt)
+	switch {
+	case err == nil:
+	case res.Change.ActivityID != "":
+		// Committed; only a follow-up step (AfterTotalsChange) failed.
+		slog.Error("value decision: follow-up after totals change failed", "activity_id", activityID, "error", err)
+	default:
+		return res, err
+	}
+	if !res.Queued {
+		h.refreshActivityMetaCompanion(ctx, userID, activityID)
+	}
+	return res, nil
 }
 
 // activityValueCheck returns the activity's value check

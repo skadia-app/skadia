@@ -1115,7 +1115,8 @@ var allowedSortColumns = map[string]string{
 }
 
 // buildFilterSQL constructs dynamic WHERE conditions from ActivityFilters.
-// startIdx is the first $N placeholder index to use for filter args.
+// startIdx is the first $N placeholder index to use for filter args. $1 is
+// always the user id of the enclosing query.
 // Returns the SQL fragment (e.g. "AND (sport_type = ANY($2)) AND (...)") and args slice.
 func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any) {
 	var conds []string
@@ -1240,25 +1241,7 @@ func buildFilterSQL(filters model.ActivityFilters, startIdx int) (string, []any)
 		)`)
 	}
 	if filters.ValueReview == "open" {
-		// Decisions and hints share the table; hidden hints carry a NULL
-		// review state and never match. While a split in one step is
-		// pending (its elevation transition carries a split and has not
-		// failed), the elevation row is the interim fallback of that split,
-		// not an open review.
-		conds = append(conds, `EXISTS (
-			SELECT 1
-			FROM activity_value_decisions d
-			WHERE d.activity_id = activities.id
-			  AND d.review_state = 'open'
-			  AND NOT (d.metric = 'elevation' AND EXISTS (
-				SELECT 1
-				FROM activity_value_transitions t
-				WHERE t.activity_id = d.activity_id
-				  AND t.metric = 'elevation'
-				  AND t.split_at IS NOT NULL
-				  AND t.failed_code IS NULL
-			  ))
-		)`)
+		conds = append(conds, valueReviewOpenSQL("$1"))
 	}
 	if len(filters.IncludeTags) > 0 {
 		idx++
