@@ -916,10 +916,13 @@ func (b *stepBuilder) sourceSeconds(step StepID, bytes int64) (float64, bool) {
 	return rate * float64(bytes) / mb, true
 }
 
+// cellStep adds a grid step over cells cells, newCells of them not on disk
+// yet. A step with no cell is shown too: the run executes it (a coverage or
+// tile step records the area's new generation although every cell is
+// current; a segment step checks present cells upstream), with no space
+// and no duration.
 func (b *stepBuilder) cellStep(step StepID, kind CellKind, cells, newCells int, persistentStart, transientStart int64) {
-	if cells <= 0 {
-		return
-	}
+	cells = max(cells, 0)
 	per, measured := b.r.bytesPerCell[kind]
 	if !measured {
 		per = float64(persistentStart)
@@ -927,6 +930,9 @@ func (b *stepBuilder) cellStep(step StepID, kind CellKind, cells, newCells int, 
 	transient := transientStart
 	if transient == 0 {
 		transient = int64(per)
+	}
+	if cells == 0 {
+		transient = 0
 	}
 	s := PlanStep{
 		Step: step, Cells: cells, sizeMeasured: measured, dbMeasured: true,
@@ -1151,7 +1157,9 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 			n := cells.count(KindRoutingTile, sc.All)
 			added := min(n, notPresent(KindRoutingTile))
 			b.cellStep(StepRoutingTiles, KindRoutingTile, n, added, startRoutingTileBytes, 0)
-			b.landmarkNeed(in.tiles, added)
+			if n > 0 { // landmarks follow only a run that wrote a tile
+				b.landmarkNeed(in.tiles, added)
+			}
 		}
 	}
 	return b.finish(a, in), warns
