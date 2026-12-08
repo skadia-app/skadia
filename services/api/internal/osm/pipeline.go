@@ -357,6 +357,64 @@ func availableRAMMB() int64 {
 // [I5] SQL injection defense — only alphanumeric + underscore allowed.
 var validSchemaRe = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
 
+// stagingSchemaPrefix starts the name of every staging schema an import
+// creates.
+const stagingSchemaPrefix = "staging_"
+
+// StagingSchema returns the name of the staging schema the import of
+// regionID writes to. The error reports a name that would not be a plain
+// identifier; the name is returned with it for messages only.
+func StagingSchema(regionID string) (string, error) {
+	name := stagingSchemaPrefix + strings.ReplaceAll(regionID, "-", "_")
+	if !validSchemaRe.MatchString(name) {
+		return name, fmt.Errorf("invalid staging schema name %q for region %q", name, regionID)
+	}
+	return name, nil
+}
+
+// DropStagingSchema drops the staging schema of regionID, if any. An import
+// that was killed leaves its schema (with the slim middle tables) behind;
+// the next import of the region replaces it, a removal of the region drops
+// it here.
+func (p *Pipeline) DropStagingSchema(ctx context.Context, regionID string) error {
+	name, err := StagingSchema(regionID)
+	if err != nil {
+		return err
+	}
+	if _, err := p.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
+		return fmt.Errorf("drop staging schema %s: %w", name, err)
+	}
+	return nil
+}
+
+// DropStagingSchemas drops every staging schema in the database and returns
+// their names. The caller guarantees that no import runs: the schemas are
+// what killed imports left behind.
+func (p *Pipeline) DropStagingSchemas(ctx context.Context) ([]string, error) {
+	rows, err := p.Pool.Query(ctx, `SELECT nspname FROM pg_namespace WHERE starts_with(nspname, $1) ORDER BY nspname`,
+		stagingSchemaPrefix)
+	if err != nil {
+		return nil, fmt.Errorf("list staging schemas: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list staging schemas: %w", err)
+	}
+	var dropped []string
+	var errs []error
+	for _, name := range names {
+		if !validSchemaRe.MatchString(name) {
+			continue
+		}
+		if _, err := p.Pool.Exec(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
+			errs = append(errs, fmt.Errorf("drop staging schema %s: %w", name, err))
+			continue
+		}
+		dropped = append(dropped, name)
+	}
+	return dropped, errors.Join(errs...)
+}
+
 // querier abstracts pgxpool.Pool and pgx.Tx so that ClearRegionData / ImportRegionFromStaging
 // can run either standalone or inside a transaction.
 type querier interface {
@@ -1049,9 +1107,9 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 	// NOTE: ClearRegionData is deferred to Phase 4 (atomic clear+merge in a single transaction)
 	// to prevent data loss if the process crashes between clear and merge.
 	// [C3] Unique schema name per region prevents race conditions
-	stagingSchema := "staging_" + strings.ReplaceAll(regionID, "-", "_")
+	stagingSchema, schemaErr := StagingSchema(regionID)
 	// [I5] Validate schema name
-	if !validSchemaRe.MatchString(stagingSchema) {
+	if schemaErr != nil {
 		reportPipelineFailure(reporter, "osm.import.invalid_staging_schema", map[string]any{
 			"region_id":      regionID,
 			"staging_schema": stagingSchema,
@@ -1114,11 +1172,15 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 		"--slim", "--drop",
 	}
 
+	// A flat-nodes file left by a killed import is removed whichever cache
+	// mode this import uses; the file is as large as the node id range.
 	flatNodesPath := filepath.Join(p.DataDir, "flat-nodes.bin")
+	if err := os.Remove(flatNodesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		slog.Warn("osm import: removing a stale flat-nodes file failed", "path", flatNodesPath, "error", err)
+	}
 	if cacheMB > 0 {
 		args = append(args, "--cache", strconv.Itoa(cacheMB))
 	} else {
-		os.Remove(flatNodesPath)
 		args = append(args, "--flat-nodes", flatNodesPath, "--cache", "0")
 	}
 
