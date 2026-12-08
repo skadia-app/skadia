@@ -161,12 +161,11 @@ func TestPlanDB_ApplyRunAdapters(t *testing.T) {
 	// The estimator plans on the run's database and bounds the area by the
 	// preview's duration.
 	a = newPlanArea(FeatureOSMData)
-	p, err := cfg.Planner.PlanArea(ctx, a)
+	p, err := cfg.DiskPlanner.DiskPlan(ctx, a)
 	if err != nil || !p.HasStep(StepSourceFetch) || !p.HasStep(StepOSMImport) {
 		t.Fatalf("plan = %+v %v", p, err)
 	}
-	limit, err := cfg.TimeLimiter.TimeLimit(ctx, a)
-	if err != nil || limit != TimeLimit(nil, p) {
-		t.Fatalf("limit = %v %v, want %v", limit, err, TimeLimit(nil, p))
+	if limit := cfg.TimeLimiter.TimeLimit(p); limit != TimeLimit(nil, p) {
+		t.Fatalf("limit = %v, want %v", limit, TimeLimit(nil, p))
 	}
 }
