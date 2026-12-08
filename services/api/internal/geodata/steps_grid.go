@@ -52,6 +52,12 @@ func (s *steps) missingCells(ctx context.Context, kind CellKind, b BBox) ([]Cell
 // cells present, cells without data empty, failed cells failed with their
 // error. After a stop the failed cells are not written (they were not tried
 // to the end). It returns the result of the step and its error.
+//
+// The step asks only for cells whose row is neither present nor empty, so a
+// cell the downloader found on disk ("skipped") is new to the area as much
+// as a downloaded one: a run killed after the file was written left it
+// without its row. Both count as added (and as written); only downloaded
+// cells add bytes to the volume.
 func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind, requested int, outs []cellOutcome, runErr error) (StepResult, error) {
 	now := time.Now().UTC()
 	origin := OriginDownload
@@ -61,6 +67,7 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 		failed     []string
 		firstErr   error
 		downloaded int
+		added      int
 		bytes      int64
 	)
 	for _, o := range outs {
@@ -68,6 +75,7 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 		case "downloaded", "skipped":
 			size := o.bytes
 			arts = append(arts, Artifact{Kind: kind, Cell: o.cell, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
+			added++
 			if o.outcome == "downloaded" {
 				downloaded++
 				bytes += o.bytes
@@ -92,9 +100,9 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 	}
 	rctx, cancel := recordContext(ctx)
 	defer cancel()
-	res := StepResult{Wrote: downloaded > 0, Stats: StepStats{Cells: requested}}
+	res := StepResult{Wrote: added > 0, Stats: StepStats{Cells: requested}}
 	if kind == KindDEMCell {
-		res.CellsAdded = downloaded
+		res.CellsAdded = added
 	}
 	if bytes > 0 {
 		res.Stats.VolumeBytes = map[string]int64{kindVolume(kind): bytes}
@@ -102,7 +110,8 @@ func (s *steps) recordDownloads(ctx context.Context, step StepID, kind CellKind,
 	if err := UpsertArtifacts(rctx, s.cfg.DB, arts); err != nil {
 		return res, fmt.Errorf("record %s cells: %w", kind, err)
 	}
-	slog.Info("geodata: cells downloaded", "step", step, "requested", requested, "downloaded", downloaded, "failed", len(failed))
+	slog.Info("geodata: cells downloaded", "step", step, "requested", requested, "downloaded", downloaded,
+		"found", added-downloaded, "failed", len(failed))
 	switch {
 	case stoppedRun:
 		return res, stopped(ctx)
