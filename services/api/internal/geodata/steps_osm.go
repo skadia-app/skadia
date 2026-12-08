@@ -354,6 +354,24 @@ func (s *steps) sourceFetch(ctx context.Context, in StepInput) (StepResult, erro
 			return res, fmt.Errorf("source file of %s: %w", id, err)
 		}
 		present := exists && src.State == SourcePresent
+		if exists && !present && !in.Work.HasOp(OpRedownload) {
+			// A file under the final name is complete (a download renames
+			// its part file into place, a patch its output), but a run killed
+			// before recording it left the row behind. Record the file
+			// instead of downloading it again from the first byte.
+			hdr, herr := osm.ReadPBFHeader(path)
+			if herr == nil {
+				if err := s.recordPresent(ctx, src, oldSize, hdr); err != nil {
+					return res, err
+				}
+				slog.Info("geodata: source file found complete on disk, recorded", "source", id, "bytes", oldSize)
+				// Nothing on disk changed now: no version bump for it.
+				acted = true
+				res.Stats.SourceBytes += oldSize
+				continue
+			}
+			slog.Warn("geodata: source file on disk is not readable, downloading it again", "source", id, "error", herr)
+		}
 		var size int64
 		switch {
 		case !present || in.Work.HasOp(OpRedownload):
@@ -412,20 +430,36 @@ func (s *steps) download(ctx context.Context, src Source, path string, prog *ste
 		}
 		return 0, s.sourceFailed(ctx, src, path, "download", err)
 	}
+	if err := s.recordPresent(ctx, src, r.Size, r.Header); err != nil {
+		return 0, err
+	}
+	slog.Info("geodata: source downloaded", "source", src.ID, "bytes", r.Size, "resumed", r.Resumed, "sequence", r.Header.Sequence)
+	return r.Size, nil
+}
+
+// recordPresent records a complete source file of size bytes as present,
+// with the replication fields of its header. A header without sequence or
+// timestamp leaves them empty: the next refresh then cannot patch the file
+// and the area waits with source_too_old, so the gap is logged here.
+func (s *steps) recordPresent(ctx context.Context, src Source, size int64, hdr osm.PBFHeader) error {
 	var (
 		seq  *int64
 		ts   *time.Time
 		repl = src.ReplicationURL
 	)
-	if r.Header.Sequence > 0 {
-		n := int64(r.Header.Sequence)
+	if hdr.Sequence > 0 {
+		n := int64(hdr.Sequence)
 		seq = &n
 	}
-	if !r.Header.Timestamp.IsZero() {
-		t := r.Header.Timestamp.UTC()
+	if !hdr.Timestamp.IsZero() {
+		t := hdr.Timestamp.UTC()
 		ts = &t
 	}
-	if u := r.Header.ReplicationURL; u != "" {
+	if seq == nil || ts == nil {
+		slog.Warn("geodata: source file header lacks replication fields, later updates need a new download",
+			"source", src.ID, "has_sequence", seq != nil, "has_timestamp", ts != nil)
+	}
+	if u := hdr.ReplicationURL; u != "" {
 		if s.cfg.Sources.Allowed(u) {
 			repl = &u
 		} else {
@@ -438,11 +472,10 @@ func (s *steps) download(ctx context.Context, src Source, path string, prog *ste
 		UPDATE geo_sources
 		   SET state = 'present', size_bytes = $2, size_checked_at = now(), sequence = $3, source_timestamp = $4,
 		       replication_url = $5, fetched_at = now(), download_validator = NULL, error = NULL, updated_at = now()
-		 WHERE id = $1`, src.ID, r.Size, seq, ts, repl); err != nil {
-		return 0, fmt.Errorf("record source %s: %w", src.ID, err)
+		 WHERE id = $1`, src.ID, size, seq, ts, repl); err != nil {
+		return fmt.Errorf("record source %s: %w", src.ID, err)
 	}
-	slog.Info("geodata: source downloaded", "source", src.ID, "bytes", r.Size, "resumed", r.Resumed, "sequence", r.Header.Sequence)
-	return r.Size, nil
+	return nil
 }
 
 // patch applies the replication diffs to a present source. A source too old
