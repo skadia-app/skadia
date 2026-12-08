@@ -17,6 +17,7 @@ import { LapModeBottomBar } from './segment-editor/LapModeBottomBar'
 import { CheckpointModeBottomBar } from './segment-editor/CheckpointModeBottomBar'
 import { CheckpointControlsList } from './segment-editor/CheckpointControlsList'
 import { BIDIRECTIONAL_DEFAULT, deriveTrailDifficultyColor, type SegType } from './segment-editor/constants'
+import GeoSearch from '@/components/map/GeoSearch'
 import { cn } from '@/lib/utils'
 import { haversineM } from '@/lib/geoUtils'
 import { detectLapCrossings } from './segment-editor/TrackMode'
@@ -1521,6 +1522,9 @@ export default function SegmentEditorModal(props: SegmentEditorModalProps) {
           {/* Map container — fills remaining vertical space */}
           <div className="relative min-h-0 flex-1">
             <div ref={mapContainerRef} className="h-full w-full" />
+            <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2">
+              <GeoSearch mapRef={mapRef} embedded />
+            </div>
             {/* Lap-mode instruction overlay */}
             {mode === 'lap' && lapCrossings.length === 0 && (
               <div
