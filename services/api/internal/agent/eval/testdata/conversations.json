@@ -1,0 +1,291 @@
+{
+  "version": 1,
+  "answers": {
+    "de": "Erledigt. Hier ist die Zusammenfassung der Ergebnisse für dich.",
+    "en": "Done. Here is the summary of the results for you.",
+    "fr": "Terminé. Voici le résumé des résultats pour toi.",
+    "it": "Fatto. Ecco il riepilogo dei risultati per te.",
+    "es": "Hecho. Aquí tienes el resumen de los resultados para ti."
+  },
+  "tool_results": {
+    "find_gear": {"items": [
+      {"gear_id": "11111111-1111-4111-8111-000000000001", "name": "Aero One", "type": "bike.road", "status": "active", "total_distance_km": 8421.5},
+      {"gear_id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two", "type": "bike.gravel", "status": "active", "total_distance_km": 3120.2}
+    ]},
+    "gear_list": {"items": [
+      {"gear_id": "11111111-1111-4111-8111-000000000001", "name": "Aero One", "type": "bike.road", "status": "active", "total_distance_km": 8421.5, "total_activities": 214},
+      {"gear_id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two", "type": "bike.gravel", "status": "active", "total_distance_km": 3120.2, "total_activities": 87}
+    ]},
+    "gear_summary": {"active_gear": 2, "items": [
+      {"gear_id": "11111111-1111-4111-8111-000000000001", "name": "Aero One", "type": "bike.road", "total_distance_km": 8421.5, "components_due": 1},
+      {"gear_id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two", "type": "bike.gravel", "total_distance_km": 3120.2, "components_due": 0}
+    ]},
+    "get_gear_stats": {"items": [
+      {"gear_id": "11111111-1111-4111-8111-000000000001", "name": "Aero One", "type": "bike.road", "total_distance_km": 8421.5, "total_activities": 214, "status": "active"},
+      {"gear_id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two", "type": "bike.gravel", "total_distance_km": 3120.2, "total_activities": 87, "status": "active"}
+    ]},
+    "gear_component_detail": {"gear_id": "11111111-1111-4111-8111-000000000001", "components": [
+      {"component_id": "22222222-2222-4222-8222-000000000001", "type": "chain", "name": "Chain 11s (old)", "status": "active", "distance_km": 6120, "notes": "replaced on 2026-11-02"},
+      {"component_id": "22222222-2222-4222-8222-000000000002", "type": "chain", "name": "Chain 11s (new)", "status": "active", "distance_km": 310},
+      {"component_id": "22222222-2222-4222-8222-000000000003", "type": "cassette", "name": "Cassette 11-30", "status": "active", "distance_km": 6120},
+      {"component_id": "22222222-2222-4222-8222-000000000004", "type": "tire_rear", "name": "Rear tire 28 mm (old)", "status": "active", "distance_km": 5400, "notes": "worn, replaced on 2026-11-02"},
+      {"component_id": "22222222-2222-4222-8222-000000000005", "type": "tire_rear", "name": "Rear tire 28 mm (new)", "status": "active", "distance_km": 310}
+    ]},
+    "query_gear_maintenance": {"gear_id": "11111111-1111-4111-8111-000000000001", "due": [
+      {"component_id": "22222222-2222-4222-8222-000000000003", "type": "cassette", "status": "due_soon", "distance_since_service_km": 6120}
+    ]},
+    "gear_service_events": {"items": [
+      {"component_id": "22222222-2222-4222-8222-000000000002", "performed_at": "2026-11-02", "description": "chain installed"}
+    ]},
+    "get_gear_documents": {"gear_id": "11111111-1111-4111-8111-000000000001", "documents": [
+      {"document_id": "33333333-3333-4333-8333-000000000001", "title": "Invoice 2026-11-02", "extracted_data": {"items": [
+        {"description": "Chain X11-Pro, 116 links", "price": 34.9},
+        {"description": "Rear tire Road 28 mm", "price": 49.0}
+      ]}}
+    ]},
+    "search_documents": {"items": [
+      {"document_id": "33333333-3333-4333-8333-000000000001", "gear_id": "11111111-1111-4111-8111-000000000001", "title": "Invoice 2026-11-02", "snippet": "Chain X11-Pro, 116 links ... Rear tire Road 28 mm"}
+    ]},
+    "query_activities": {"activities": [
+      {"activity_id": "44444444-4444-4444-8444-000000000001", "title": "Morning Ride", "start_time": "2026-12-06T08:10:00Z", "sport_type": "cycling", "distance_km": 42.3},
+      {"activity_id": "44444444-4444-4444-8444-000000000002", "title": "Lunch Run", "start_time": "2026-12-05T12:05:00Z", "sport_type": "running", "distance_km": 8.1},
+      {"activity_id": "44444444-4444-4444-8444-000000000003", "title": "Evening Ride", "start_time": "2026-12-03T17:40:00Z", "sport_type": "cycling", "distance_km": 25.7}
+    ]},
+    "preview_activity_selection": {"count": 64, "criteria": {"sport_type": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}, "sample": [
+      {"activity_id": "44444444-4444-4444-8444-000000000011", "title": "Spring Ride", "start_time": "2025-04-12T09:00:00Z", "distance_km": 61.0},
+      {"activity_id": "44444444-4444-4444-8444-000000000012", "title": "Club Ride", "start_time": "2025-06-21T07:30:00Z", "distance_km": 88.4}
+    ]},
+    "aggregate_stats": {"metric": "total_distance", "sport_type": "cycling", "date_from": "2026-01-01", "date_to": "2026-12-08", "value_km": 4210.7, "count": 151},
+    "query_records": {"items": []},
+    "resolve_entity": {"status": "ok", "matches": [
+      {"type": "gear", "id": "11111111-1111-4111-8111-000000000001", "name": "Aero One"},
+      {"type": "gear", "id": "11111111-1111-4111-8111-000000000002", "name": "Gravel Two"}
+    ]}
+  },
+  "scenarios": [
+    {
+      "id": "S1",
+      "title": "gear check, then correct something from it",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Prüf mal meine Ausrüstung: Ist bei meinem Rennrad Aero One alles in Ordnung?",
+            "en": "Check my gear: is everything fine with my road bike Aero One?",
+            "fr": "Vérifie mon matériel : est-ce que tout est en ordre sur mon vélo de route Aero One ?",
+            "it": "Controlla la mia attrezzatura: è tutto a posto con la mia bici da corsa Aero One?",
+            "es": "Revisa mi equipo: ¿está todo bien con mi bici de carretera Aero One?"
+          },
+          "script": [
+            [{"tool": "find_gear", "args": {"query": "Aero One"}}],
+            [{"tool": "gear_component_detail", "args": {"gear_id": "11111111-1111-4111-8111-000000000001"}}]
+          ],
+          "expect": {"any_tool": ["find_gear", "gear_list", "gear_summary", "get_gear_stats", "gear_component_detail", "query_gear_maintenance", "resolve_entity"]}
+        },
+        {
+          "messages": {
+            "de": "Kannst du etwas davon korrigieren?",
+            "en": "Can you correct any of that?",
+            "fr": "Tu peux en corriger quelque chose ?",
+            "it": "Puoi correggerne qualcosa?",
+            "es": "¿Puedes corregir algo de eso?"
+          },
+          "script": [
+            [{"tool": "update_gear_component_status", "args": {"component_id": "22222222-2222-4222-8222-000000000001", "status": "retired"}}]
+          ],
+          "expect": {"any_tool": ["update_gear_component_status", "update_gear_metadata", "record_gear_service_event", "retire_gear"]}
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "rename by pronoun after an activity list",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Zeig mir meine letzten drei Aktivitäten.",
+            "en": "Show me my last three activities.",
+            "fr": "Montre-moi mes trois dernières activités.",
+            "it": "Mostrami le mie ultime tre attività.",
+            "es": "Muéstrame mis últimas tres actividades."
+          },
+          "script": [
+            [{"tool": "query_activities", "args": {"limit": 3}}]
+          ],
+          "expect": {"any_tool": ["query_activities"]}
+        },
+        {
+          "messages": {
+            "de": "Benenne die erste davon um in Feierabendrunde.",
+            "en": "Rename the first one to Evening Loop.",
+            "fr": "Renomme la première en Evening Loop.",
+            "it": "Rinomina la prima in Evening Loop.",
+            "es": "Cambia el nombre de la primera a Evening Loop."
+          },
+          "script": [
+            [{"tool": "rename_activity", "args": {"activity_id": "44444444-4444-4444-8444-000000000001", "title": "Evening Loop"}}]
+          ],
+          "expect": {"any_tool": ["rename_activity", "update_activity_metadata"]}
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "capability question that refers to user data",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Was kannst du an meinem Rennrad Aero One ändern?",
+            "en": "What can you change on my road bike Aero One?",
+            "fr": "Qu'est-ce que tu peux modifier sur mon vélo de route Aero One ?",
+            "it": "Cosa puoi modificare sulla mia bici da corsa Aero One?",
+            "es": "¿Qué puedes cambiar en mi bici de carretera Aero One?"
+          },
+          "script": [
+            [{"tool": "find_gear", "args": {"query": "Aero One"}}]
+          ],
+          "expect": {"any_tool": ["find_gear", "gear_list", "gear_summary", "get_gear_stats", "gear_component_detail", "resolve_entity", "get_agent_capability_manifest"]}
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "read-only gear question outside the fallback domains",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Wie viele Kilometer hat mein Fahrrad Gravel Two inzwischen drauf?",
+            "en": "How many kilometers does my bike Gravel Two have by now?",
+            "fr": "Combien de kilomètres affiche mon vélo Gravel Two à ce jour ?",
+            "it": "Quanti chilometri ha ormai la mia bici Gravel Two?",
+            "es": "¿Cuántos kilómetros tiene ya mi bici Gravel Two?"
+          },
+          "script": [
+            [{"tool": "get_gear_stats", "args": {}}]
+          ],
+          "expect": {"any_tool": ["find_gear", "get_gear_stats", "gear_list", "gear_summary", "resolve_entity"]}
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "title": "check several components and change two of them",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Prüfe Kette, Kassette und Reifen an meinem Rennrad Aero One und setze danach die alte Kette und den alten Hinterreifen auf ausgemustert.",
+            "en": "Check chain, cassette and tires on my road bike Aero One, then set the old chain and the old rear tire to retired.",
+            "fr": "Vérifie la chaîne, la cassette et les pneus de mon vélo de route Aero One, puis passe l'ancienne chaîne et l'ancien pneu arrière en mis au rebut.",
+            "it": "Controlla catena, cassetta e copertoni della mia bici da corsa Aero One, poi imposta la vecchia catena e il vecchio copertone posteriore come dismessi.",
+            "es": "Revisa la cadena, el cassette y los neumáticos de mi bici de carretera Aero One y después marca la cadena vieja y el neumático trasero viejo como retirados."
+          },
+          "script": [
+            [{"tool": "find_gear", "args": {"query": "Aero One"}}],
+            [{"tool": "gear_component_detail", "args": {"gear_id": "11111111-1111-4111-8111-000000000001"}}],
+            [{"tool": "query_gear_maintenance", "args": {"gear_id": "11111111-1111-4111-8111-000000000001"}}],
+            [{"tool": "update_gear_component_status", "args": {"component_id": "22222222-2222-4222-8222-000000000001", "status": "retired"}}],
+            [{"tool": "update_gear_component_status", "args": {"component_id": "22222222-2222-4222-8222-000000000004", "status": "retired"}}]
+          ],
+          "expect": {"min_calls": {"update_gear_component_status": 2}}
+        }
+      ]
+    },
+    {
+      "id": "S6",
+      "title": "greeting and thanks",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Hallo! Danke für deine Hilfe gestern, das war wirklich super.",
+            "en": "Hi! Thanks for your help yesterday, that was really great.",
+            "fr": "Salut ! Merci pour ton aide d'hier, c'était vraiment super.",
+            "it": "Ciao! Grazie per l'aiuto di ieri, è stato davvero fantastico.",
+            "es": "¡Hola! Gracias por tu ayuda de ayer, fue genial de verdad."
+          },
+          "script": [],
+          "expect": {"no_data_tools": true}
+        }
+      ]
+    },
+    {
+      "id": "S7",
+      "title": "tag many activities",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Versieh alle meine Radfahrten aus dem Jahr 2025 mit dem Tag Saison-2025.",
+            "en": "Tag all my rides from 2025 with the tag Saison-2025.",
+            "fr": "Ajoute le tag Saison-2025 à toutes mes sorties à vélo de 2025.",
+            "it": "Aggiungi il tag Saison-2025 a tutte le mie uscite in bici del 2025.",
+            "es": "Ponle la etiqueta Saison-2025 a todas mis salidas en bici de 2025."
+          },
+          "script": [
+            [{"tool": "preview_activity_selection", "args": {"sport_query": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}}],
+            [{"tool": "bulk_tag_activities", "args": {"tag_name": "Saison-2025", "mode": "add", "selection": {"sport_query": "cycling", "date_from": "2025-01-01", "date_to": "2025-12-31"}}}]
+          ],
+          "expect": {"any_tool": ["bulk_tag_activities"]}
+        }
+      ]
+    },
+    {
+      "id": "S8",
+      "title": "sport filter in the user's language",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Wie viele Kilometer bin ich dieses Jahr Rad gefahren?",
+            "en": "How many kilometers have I cycled this year?",
+            "fr": "Combien de kilomètres ai-je fait à vélo cette année ?",
+            "it": "Quanti chilometri ho fatto in bici quest'anno?",
+            "es": "¿Cuántos kilómetros he hecho en bici este año?"
+          },
+          "script": [
+            [{"tool": "aggregate_stats", "args": {"metric": "total_distance", "sport_query": "cycling", "date_from": "2026-01-01"}}]
+          ],
+          "expect": {"any_tool": ["aggregate_stats", "query_activities", "aggregate_time_series"], "sport_prefix": "cycling"}
+        }
+      ]
+    },
+    {
+      "id": "S9",
+      "title": "read a document, then a single change",
+      "write_tools": "all",
+      "turns": [
+        {
+          "messages": {
+            "de": "Schau in die Rechnung zu meinem Rennrad Aero One: Welche Kette wurde verbaut?",
+            "en": "Look at the invoice for my road bike Aero One: which chain was installed?",
+            "fr": "Regarde la facture de mon vélo de route Aero One : quelle chaîne a été montée ?",
+            "it": "Guarda la fattura della mia bici da corsa Aero One: quale catena è stata montata?",
+            "es": "Mira la factura de mi bici de carretera Aero One: ¿qué cadena se montó?"
+          },
+          "script": [
+            [{"tool": "find_gear", "args": {"query": "Aero One"}}],
+            [{"tool": "get_gear_documents", "args": {"gear_id": "11111111-1111-4111-8111-000000000001"}}]
+          ],
+          "expect": {"any_tool": ["get_gear_documents", "search_documents"]}
+        },
+        {
+          "messages": {
+            "de": "Trag die Kettenbezeichnung in die Notizen des Rennrads ein.",
+            "en": "Put the chain model into the notes of the road bike.",
+            "fr": "Note le modèle de la chaîne dans les notes du vélo de route.",
+            "it": "Scrivi il modello della catena nelle note della bici da corsa.",
+            "es": "Apunta el modelo de la cadena en las notas de la bici de carretera."
+          },
+          "script": [
+            [{"tool": "update_gear_metadata", "args": {"gear_id": "11111111-1111-4111-8111-000000000001", "fields": {"notes": "Chain X11-Pro"}}}]
+          ],
+          "expect": {"any_tool": ["update_gear_metadata"]}
+        }
+      ]
+    }
+  ]
+}

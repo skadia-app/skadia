@@ -1,0 +1,431 @@
+package eval
+
+// Live measurement run of the conversation fixtures against a real model.
+// Skipped unless SKADIA_CHAT_LIVE=1. Runs sequentially and writes a JSON
+// report after every scenario so partial results survive an abort.
+//
+// Connection, one of:
+//   - SKADIA_CHAT_LIVE_ENV_FILE (+ SKADIA_CHAT_LIVE_ROLE, default tool_agent):
+//     read the role's stored connection read-only from the database named by
+//     the env file and decrypt the API key in memory. The key is never
+//     written to the report, logs, or disk.
+//   - SKADIA_CHAT_LIVE_BASE_URL + SKADIA_CHAT_LIVE_MODEL
+//     (+ SKADIA_CHAT_LIVE_BACKEND, default llama_server): keyless endpoint.
+//
+// Options: SKADIA_CHAT_LIVE_REPORT (required, output path),
+// SKADIA_CHAT_LIVE_CONTEXT_WINDOW, SKADIA_CHAT_LIVE_PROFILES (comma list,
+// default auto), SKADIA_CHAT_LIVE_SCENARIOS, SKADIA_CHAT_LIVE_LANGS,
+// SKADIA_CHAT_LIVE_REPEAT (default 1), SKADIA_CHAT_LIVE_MIN_INTERVAL
+// (pause between model calls, e.g. 4s), SKADIA_CHAT_LIVE_TURN_TIMEOUT
+// (default 5m), SKADIA_CHAT_LIVE_ALLOWED_ENDPOINTS (LLM_ALLOWED_ENDPOINTS
+// syntax, e.g. host.containers.internal:8181 for a local server),
+// SKADIA_CHAT_LIVE_MAX_429 (consecutive rate-limited turns
+// before aborting, default 3), SKADIA_CHAT_LIVE_LABEL.
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+	"github.com/skadia-app/skadia/services/api/internal/model"
+)
+
+type liveReport struct {
+	Label         string                     `json:"label,omitempty"`
+	Model         string                     `json:"model"`
+	Backend       string                     `json:"backend"`
+	ContextWindow int                        `json:"context_window"`
+	Profiles      []string                   `json:"profiles"`
+	Repeat        int                        `json:"repeat"`
+	StartedAt     time.Time                  `json:"started_at"`
+	FinishedAt    time.Time                  `json:"finished_at,omitempty"`
+	Aborted       string                     `json:"aborted,omitempty"`
+	ModelCalls    int                        `json:"model_calls"`
+	RateLimited   int                        `json:"rate_limited_calls"`
+	Summary       map[string]map[string]rate `json:"summary"`
+	Runs          []scenarioOutcome          `json:"runs"`
+}
+
+type rate struct {
+	Turns           int     `json:"turns"`
+	TurnsPassed     int     `json:"turns_passed"`
+	TurnRate        float64 `json:"turn_rate"`
+	Scenarios       int     `json:"scenarios"`
+	ScenariosPassed int     `json:"scenarios_passed"`
+}
+
+func summarizeRuns(runs []scenarioOutcome) map[string]map[string]rate {
+	out := map[string]map[string]rate{"language": {}, "scenario": {}, "profile": {}, "all": {}}
+	add := func(group, key string, run scenarioOutcome) {
+		r := out[group][key]
+		r.Scenarios++
+		if run.Passed {
+			r.ScenariosPassed++
+		}
+		for _, turn := range run.Turns {
+			r.Turns++
+			if turn.Passed {
+				r.TurnsPassed++
+			}
+		}
+		if r.Turns > 0 {
+			r.TurnRate = float64(r.TurnsPassed) / float64(r.Turns)
+		}
+		out[group][key] = r
+	}
+	for _, run := range runs {
+		add("language", run.Language, run)
+		add("scenario", run.Scenario, run)
+		add("profile", run.Profile, run)
+		add("all", "all", run)
+	}
+	return out
+}
+
+func envList(name string) []string {
+	out := []string{}
+	for _, part := range strings.Split(os.Getenv(name), ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func envInt(t *testing.T, name string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return v
+}
+
+func envDuration(t *testing.T, name string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return v
+}
+
+// readEnvFile parses KEY=VALUE lines. Values are kept in memory only.
+func readEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("cannot open env file")
+	}
+	defer f.Close()
+	out := map[string]string{}
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		line = strings.TrimPrefix(line, "export ")
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' && value[len(value)-1] == '"' || value[0] == '\'' && value[len(value)-1] == '\'') {
+			value = value[1 : len(value)-1]
+		}
+		out[strings.TrimSpace(key)] = value
+	}
+	if scanner.Err() != nil {
+		return nil, errors.New("cannot read env file")
+	}
+	return out, nil
+}
+
+func expandEnvRefs(value string, vars map[string]string) string {
+	return os.Expand(value, func(name string) string {
+		if def := strings.Index(name, ":-"); def >= 0 {
+			if v := vars[name[:def]]; v != "" {
+				return v
+			}
+			return name[def+2:]
+		}
+		return vars[name]
+	})
+}
+
+// liveConnectionFromDB loads the role's stored connection read-only. Errors
+// never carry secrets.
+func liveConnectionFromDB(ctx context.Context, envPath, role string) (harnessConnection, error) {
+	vars, err := readEnvFile(envPath)
+	if err != nil {
+		return harnessConnection{}, err
+	}
+	encKey := vars["LLM_ENCRYPTION_KEY"]
+	if encKey == "" {
+		return harnessConnection{}, errors.New("LLM_ENCRYPTION_KEY missing in env file")
+	}
+	dsn := expandEnvRefs(vars["DATABASE_URL"], vars)
+	if dsn == "" {
+		return harnessConnection{}, errors.New("DATABASE_URL missing in env file")
+	}
+	parsed, err := url.Parse(dsn)
+	if err != nil {
+		return harnessConnection{}, errors.New("DATABASE_URL is not a URL")
+	}
+	hostPort := os.Getenv("SKADIA_CHAT_LIVE_DB_HOSTPORT")
+	if hostPort == "" {
+		hostPort = net.JoinHostPort("127.0.0.1", "5432")
+	}
+	parsed.Host = hostPort
+	conn, err := pgx.Connect(ctx, parsed.String())
+	if err != nil {
+		return harnessConnection{}, errors.New("database connection failed")
+	}
+	defer conn.Close(ctx)
+	var backend, apiBase, modelName string
+	var window *int
+	var keyEnc *string
+	err = conn.QueryRow(ctx, `
+		SELECT backend_type, COALESCE(api_base, ''), COALESCE(model_name, ''), context_window, api_key_enc
+		FROM llm_system_config WHERE role = $1 AND enabled`, role).Scan(&backend, &apiBase, &modelName, &window, &keyEnc)
+	if err != nil {
+		return harnessConnection{}, fmt.Errorf("role %q not readable", role)
+	}
+	out := harnessConnection{BackendType: backend, BaseURL: apiBase, ModelName: modelName, EncryptionKey: encKey}
+	if window != nil {
+		out.ContextWindow = *window
+	}
+	if keyEnc != nil {
+		out.APIKeyEnc = *keyEnc
+	}
+	return out, nil
+}
+
+// livePacer spaces model calls and counts rate-limit responses.
+type livePacer struct {
+	mu          sync.Mutex
+	interval    time.Duration
+	last        time.Time
+	calls       int
+	rateLimited int
+	turn429     bool
+}
+
+func (p *livePacer) wait(ctx context.Context) {
+	p.mu.Lock()
+	delay := time.Until(p.last.Add(p.interval))
+	p.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+	p.mu.Lock()
+	p.last = time.Now()
+	p.calls++
+	p.mu.Unlock()
+}
+
+func (p *livePacer) note429() {
+	p.mu.Lock()
+	p.rateLimited++
+	p.turn429 = true
+	p.mu.Unlock()
+}
+
+func (p *livePacer) takeTurn429() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seen := p.turn429
+	p.turn429 = false
+	return seen
+}
+
+type pacedStream struct {
+	inner agent.ChatStream
+	pacer *livePacer
+}
+
+func (s *pacedStream) Next() bool { return s.inner.Next() }
+
+func (s *pacedStream) Current() llmwire.ChatStreamEvent {
+	event := s.inner.Current()
+	if event.Error != nil && strings.Contains(event.Error.Message, "429") {
+		s.pacer.note429()
+	}
+	return event
+}
+
+func (s *pacedStream) Err() error {
+	err := s.inner.Err()
+	if err != nil && strings.Contains(err.Error(), "429") {
+		s.pacer.note429()
+	}
+	return err
+}
+
+func liveStreamFunc(pacer *livePacer) agent.ChatStreamFunc {
+	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	return func(ctx context.Context, cfg agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+		pacer.wait(ctx)
+		// The resolver maps loopback hosts to the container host name; the
+		// test runs on the host itself.
+		base := strings.Replace(cfg.BaseURL, "host.containers.internal", "127.0.0.1", 1)
+		client, err := llmwire.NewProviderClient(cfg.BackendType, base, cfg.APIKey, httpClient)
+		if err != nil {
+			return &sliceStream{err: err}
+		}
+		return &pacedStream{inner: client.Stream(ctx, params), pacer: pacer}
+	}
+}
+
+func writeLiveReport(t *testing.T, path string, report *liveReport) {
+	t.Helper()
+	report.Summary = summarizeRuns(report.Runs)
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatalf("write report: %v", err)
+	}
+}
+
+func TestConversationLive(t *testing.T) {
+	if os.Getenv("SKADIA_CHAT_LIVE") != "1" {
+		t.Skip("set SKADIA_CHAT_LIVE=1 for a live measurement run")
+	}
+	reportPath := os.Getenv("SKADIA_CHAT_LIVE_REPORT")
+	if reportPath == "" {
+		t.Fatal("SKADIA_CHAT_LIVE_REPORT is required")
+	}
+	ctx := context.Background()
+
+	var conn harnessConnection
+	if envFile := os.Getenv("SKADIA_CHAT_LIVE_ENV_FILE"); envFile != "" {
+		role := os.Getenv("SKADIA_CHAT_LIVE_ROLE")
+		if role == "" {
+			role = model.LLMRoleToolAgent
+		}
+		loaded, err := liveConnectionFromDB(ctx, envFile, role)
+		if err != nil {
+			t.Fatalf("load live connection: %v", err)
+		}
+		conn = loaded
+	} else {
+		conn = harnessConnection{
+			BackendType: os.Getenv("SKADIA_CHAT_LIVE_BACKEND"),
+			BaseURL:     os.Getenv("SKADIA_CHAT_LIVE_BASE_URL"),
+			ModelName:   os.Getenv("SKADIA_CHAT_LIVE_MODEL"),
+		}
+		if conn.BackendType == "" {
+			conn.BackendType = model.LLMBackendLlamaServer
+		}
+		if conn.BaseURL == "" || conn.ModelName == "" {
+			t.Fatal("set SKADIA_CHAT_LIVE_ENV_FILE or SKADIA_CHAT_LIVE_BASE_URL and SKADIA_CHAT_LIVE_MODEL")
+		}
+	}
+	conn.EndpointAllowlist = os.Getenv("SKADIA_CHAT_LIVE_ALLOWED_ENDPOINTS")
+	if window := envInt(t, "SKADIA_CHAT_LIVE_CONTEXT_WINDOW", 0); window > 0 {
+		conn.ContextWindow = window
+	}
+
+	profiles := envList("SKADIA_CHAT_LIVE_PROFILES")
+	if len(profiles) == 0 {
+		profiles = []string{"auto"}
+	}
+	langs := envList("SKADIA_CHAT_LIVE_LANGS")
+	if len(langs) == 0 {
+		langs = slices.Clone(model.SupportedUserLocales)
+	}
+	scenarioFilter := envList("SKADIA_CHAT_LIVE_SCENARIOS")
+	repeat := envInt(t, "SKADIA_CHAT_LIVE_REPEAT", 1)
+	max429 := envInt(t, "SKADIA_CHAT_LIVE_MAX_429", 3)
+	pacer := &livePacer{interval: envDuration(t, "SKADIA_CHAT_LIVE_MIN_INTERVAL", 0)}
+	turnTimeout := envDuration(t, "SKADIA_CHAT_LIVE_TURN_TIMEOUT", 5*time.Minute)
+
+	suite := loadConversationSuite(t)
+	reg := newFixtureRegistry()
+	skills := loadHarnessSkills(t)
+	stream := liveStreamFunc(pacer)
+	report := &liveReport{
+		Label:         os.Getenv("SKADIA_CHAT_LIVE_LABEL"),
+		Model:         conn.ModelName,
+		Backend:       conn.BackendType,
+		ContextWindow: conn.ContextWindow,
+		Profiles:      profiles,
+		Repeat:        repeat,
+		StartedAt:     time.Now().UTC(),
+	}
+	consecutive429 := 0
+run:
+	for rep := 0; rep < repeat; rep++ {
+		for _, profile := range profiles {
+			for _, scenario := range suite.Scenarios {
+				if len(scenarioFilter) > 0 && !slices.Contains(scenarioFilter, scenario.ID) {
+					continue
+				}
+				for _, lang := range langs {
+					hr := harnessRun{
+						Connection: conn,
+						Profile:    profile,
+						Prefs:      scenarioPrefs(reg, scenario),
+						Skills:     skills,
+						Runtime:    newFixtureToolRuntime(reg, suite.ToolResults),
+						StreamFor: func(conversationTurn, string) (agent.ChatStreamFunc, *scriptedModel) {
+							return stream, nil
+						},
+						TurnTimeout: turnTimeout,
+					}
+					outcome := runScenario(ctx, hr, scenario, lang)
+					report.Runs = append(report.Runs, outcome)
+					report.ModelCalls = pacer.calls
+					report.RateLimited = pacer.rateLimited
+					writeLiveReport(t, reportPath, report)
+					t.Logf("%s %s %s passed=%v", profile, scenario.ID, lang, outcome.Passed)
+					if pacer.takeTurn429() {
+						consecutive429++
+					} else {
+						consecutive429 = 0
+					}
+					if max429 > 0 && consecutive429 >= max429 {
+						report.Aborted = fmt.Sprintf("aborted after %d consecutive rate-limited scenario runs", consecutive429)
+						break run
+					}
+				}
+			}
+		}
+	}
+	report.FinishedAt = time.Now().UTC()
+	writeLiveReport(t, reportPath, report)
+	summary := summarizeRuns(report.Runs)
+	for _, lang := range langs {
+		r := summary["language"][lang]
+		t.Logf("language %s: turns %d/%d, scenarios %d/%d", lang, r.TurnsPassed, r.Turns, r.ScenariosPassed, r.Scenarios)
+	}
+	if report.Aborted != "" {
+		t.Logf("%s", report.Aborted)
+	}
+}

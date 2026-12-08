@@ -66,11 +66,8 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	if !ok {
 		return agent.ToolRuntimeResult{}, fmt.Errorf("unknown tool: %s", req.ToolName)
 	}
-	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
-	}
-	if tool.Permission != PermissionRead && req.EnforceTools && !req.WriteIntent {
-		return agent.ToolRuntimeResult{}, fmt.Errorf("write tool is not available for this turn: %s", req.ToolName)
+	if err := CheckToolAdmission(tool, req); err != nil {
+		return agent.ToolRuntimeResult{}, err
 	}
 	if err := requireAdminAccess(ctx, r.Deps, req.UserID, req.IsAdmin, tool); err != nil {
 		return agent.ToolRuntimeResult{}, err
@@ -102,6 +99,24 @@ func (r *AgentToolRuntime) Execute(ctx context.Context, req agent.ToolRuntimeReq
 	default:
 		return r.executeConfirmedWrite(ctx, req, sink, tool)
 	}
+}
+
+// CheckToolAdmission applies the per-turn admission rules for a tool call
+// before capability, admin, and executor checks. Test runtimes use it so they
+// admit exactly the calls the production runtime admits.
+func CheckToolAdmission(tool *Tool, req agent.ToolRuntimeRequest) error {
+	if req.EnforceTools && !stringInList(req.AllowedTools, req.ToolName) {
+		return fmt.Errorf("tool is not available for this turn: %s", req.ToolName)
+	}
+	if tool.Permission != PermissionRead && req.EnforceTools && !req.WriteIntent {
+		return fmt.Errorf("write tool is not available for this turn: %s", req.ToolName)
+	}
+	return nil
+}
+
+// ValidateToolArgs validates call arguments against the tool's input schema.
+func ValidateToolArgs(tool *Tool, args json.RawMessage) error {
+	return validateArgs(tool.Name, tool.InputSchema, args)
 }
 
 func stringInList(values []string, want string) bool {
