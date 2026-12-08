@@ -10437,7 +10437,8 @@
       "searchResults": "Suchergebnisse",
       "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten.",
-      "createWarnings": "Hinweise zum neuen Gebiet"
+      "createWarnings": "Hinweise zum neuen Gebiet",
+      "prefillClamped": "Die vorhandenen Daten reichen weiter, als ein Gebiet groß sein darf. Der Ausschnitt ist auf die erlaubte Größe verkleinert, um ihre Mitte herum. Verschiebe oder ändere ihn bei Bedarf."
     },
     "bboxPicker": {
       "mapLabel": "Karte zum Zeichnen des Ausschnitts",

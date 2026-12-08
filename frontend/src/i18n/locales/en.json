@@ -10437,7 +10437,8 @@
       "searchResults": "Search results",
       "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
-      "createWarnings": "Notes on the new area"
+      "createWarnings": "Notes on the new area",
+      "prefillClamped": "The existing data extends further than an area may. The section has been reduced to the allowed size around its centre. Move or change it as needed."
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",

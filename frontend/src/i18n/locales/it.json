@@ -10437,7 +10437,8 @@
       "searchResults": "Risultati della ricerca",
       "groupOther": "Altre",
       "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici.",
-      "createWarnings": "Avvisi sulla nuova zona"
+      "createWarnings": "Avvisi sulla nuova zona",
+      "prefillClamped": "I dati esistenti si estendono oltre la dimensione consentita per una zona. Il ritaglio è stato ridotto alla dimensione consentita attorno al loro centro. Spostalo o modificalo se necessario."
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",

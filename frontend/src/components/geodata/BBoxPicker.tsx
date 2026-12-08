@@ -79,6 +79,50 @@ export function bboxAreaSqDeg(b: BBox): number {
   return (b.max_lon - b.min_lon) * (b.max_lat - b.min_lat)
 }
 
+const floorTo = (n: number, decimals: number) => Math.floor(n * 10 ** decimals) / 10 ** decimals
+const roundTo = (n: number, decimals: number) => Math.round(n * 10 ** decimals) / 10 ** decimals
+
+/**
+ * Fits a rectangle into the rules of `validateBBox`: cut to the coordinate
+ * range, then, when larger than `maxSqDeg`, shrunk around its centre (a side
+ * that fits is kept, otherwise a square). Null when nothing of the rectangle
+ * lies in the range. The result can still break the `side` rule.
+ */
+export function clampBBox(b: BBox, maxSqDeg: number): BBox | null {
+  const r: BBox = {
+    min_lon: Math.max(b.min_lon, -BBOX_MAX_LON),
+    min_lat: Math.max(b.min_lat, -BBOX_MAX_LAT),
+    max_lon: Math.min(b.max_lon, BBOX_MAX_LON),
+    max_lat: Math.min(b.max_lat, BBOX_MAX_LAT),
+  }
+  if (![r.min_lon, r.min_lat, r.max_lon, r.max_lat].every(Number.isFinite)) return null
+  if (r.min_lon >= r.max_lon || r.min_lat >= r.max_lat) return null
+  if (!(maxSqDeg > 0) || bboxAreaSqDeg(r) <= maxSqDeg + EPSILON) return r
+  const w = r.max_lon - r.min_lon
+  const h = r.max_lat - r.min_lat
+  const side = Math.sqrt(maxSqDeg)
+  let nw = side
+  let nh = side
+  if (w <= side) {
+    nw = w
+    nh = maxSqDeg / w
+  } else if (h <= side) {
+    nh = h
+    nw = maxSqDeg / h
+  }
+  nw = floorTo(nw, DRAW_DECIMALS)
+  nh = floorTo(nh, DRAW_DECIMALS)
+  // Centred inside the cut rectangle, so it stays in the range.
+  const min_lon = Math.max(r.min_lon, roundTo((r.min_lon + r.max_lon - nw) / 2, DRAW_DECIMALS))
+  const min_lat = Math.max(r.min_lat, roundTo((r.min_lat + r.max_lat - nh) / 2, DRAW_DECIMALS))
+  return {
+    min_lon,
+    min_lat,
+    max_lon: Math.min(r.max_lon, roundTo(min_lon + nw, DRAW_DECIMALS)),
+    max_lat: Math.min(r.max_lat, roundTo(min_lat + nh, DRAW_DECIMALS)),
+  }
+}
+
 /**
  * Parses a coordinate typed in any UI language: comma or point as decimal
  * separator, optional leading minus (also U+2212), no grouping. Returns null
