@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, featureConfigured, type CapabilityKey } from '@/lib/deploymentCapabilities'
+import { useUser } from '@/providers/UserProvider'
 
 const sections = [
   {
@@ -34,6 +35,8 @@ const sections = [
     titleKey: 'reprocessTitle',
     descriptionKey: 'reprocessDescription',
     icon: ReprocessIcon,
+    // Bulk recompute is an admin operation (the API answers 403 to others).
+    adminOnly: true,
   },
   {
     to: '/workshop/document-review',
@@ -64,12 +67,15 @@ const sections = [
   requiredCapability?: CapabilityKey
   disabledWhenUnavailable?: boolean
   showWhenUnconfigured?: boolean
+  adminOnly?: boolean
 }>
 
 export default function WorkshopPage() {
   const { t } = useTranslation()
   const { data: capabilities } = useCapabilities()
+  const { isAdmin } = useUser()
   const visibleSections = sections
+    .filter(section => !('adminOnly' in section && section.adminOnly) || isAdmin)
     .map(section => {
       if (!section.requiredCapability) {
         return { ...section, disabled: false }
