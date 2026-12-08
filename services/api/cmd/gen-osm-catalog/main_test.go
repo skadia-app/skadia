@@ -146,7 +146,7 @@ func TestBuildClassifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyList := []legacy{{ID: "alpland", Label: "Alpenland", SizeMB: 9, BBox: bbox{5, 45, 10, 50}}}
-	cat, rep, err := build(entries, legacyList)
+	cat, rep, err := build(entries, legacyList, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestBuildFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			entries, err := parseIndex(testIndex(t, c.entries...))
 			if err == nil {
-				_, _, err = build(entries, c.legacy)
+				_, _, err = build(entries, c.legacy, nil)
 			}
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want %q", err, c.want)
@@ -236,7 +236,7 @@ func TestBuildAliasAndMissing(t *testing.T) {
 		{ID: "alpland", Label: "Alpenland", BBox: bbox{5, 44, 11, 50}, Target: "alpland-and-more", Class: classCountry, ISO: []string{"AL"}},
 		{ID: "old-group", Label: "Alt", SizeMB: 5, BBox: bbox{1, 1, 2, 2}, Missing: &missing{Name: "Old", Parent: "europe", Class: classCollection, URL: "https://example.test/old.osm.pbf"}},
 	}
-	_, _, err = build(entries, legacyList)
+	_, _, err = build(entries, legacyList, nil)
 	if err == nil || !strings.Contains(err.Error(), "is not offered") {
 		t.Fatalf("children of a shadowed entry: err = %v", err)
 	}
@@ -248,7 +248,7 @@ func TestBuildAliasAndMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyList[0].Class = ""
-	cat, rep, err := build(entries, legacyList)
+	cat, rep, err := build(entries, legacyList, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +270,111 @@ func TestBuildAliasAndMissing(t *testing.T) {
 	}
 }
 
+func TestBuildISOOverride(t *testing.T) {
+	saved, savedTerritories := isoOverrides, territoryIDs
+	defer func() { isoOverrides, territoryIDs = saved, savedTerritories }()
+	isoOverrides = map[string][]string{"islet": nil, "gone": nil}
+	territoryIDs = append(slices.Clone(territoryIDs), "islet")
+	// The index gives the islet the code of another entry.
+	entries, err := parseIndex(testIndex(t, append(baseEntries(),
+		testEntry{id: "islet", parent: "europe", iso: []string{"AL"}, poly: square(18, 41, 18.5, 41.5)})...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, rep, err := build(entries, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cat, func(c catalogEntry) bool { return c.ID == "islet" })
+	if i < 0 || cat[i].Class != classTerritory || cat[i].ISO != nil {
+		t.Fatalf("islet = %+v", cat)
+	}
+	if !slices.Equal(rep.UnusedOverrides, []string{"gone"}) {
+		t.Fatalf("unused overrides = %v", rep.UnusedOverrides)
+	}
+}
+
+func TestBuildKeepsVanishedEntries(t *testing.T) {
+	entries, err := parseIndex(testIndex(t, baseEntries()...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The previous catalogue: this run's output plus three entries that
+	// vanished upstream since, written and read back like committed files.
+	prevCat, _, err := build(entries, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poly := json.RawMessage(`{"type":"MultiPolygon","coordinates":[[[[1,1],[2,1],[2,2],[1,1]]]]}`)
+	prevCat = append(prevCat,
+		catalogEntry{ID: "oldland", UpstreamID: "oldland", Name: "Oldland", Label: "Oldland", Parent: "europe",
+			Continent: "europe", Class: classCountry, ISO: []string{"XO"}, PBFURL: "https://example.test/oldland-latest.osm.pbf",
+			UpdatesURL: "https://example.test/oldland/updates", BBox: bbox{1, 41, 2, 42}, Polygon: poly},
+		catalogEntry{ID: "oldland-east", UpstreamID: "oldland/east", Name: "East", Label: "East", Parent: "oldland",
+			Continent: "europe", Class: classSubdivision, PBFURL: "https://example.test/oldland/east-latest.osm.pbf",
+			UpdatesURL: "https://example.test/oldland/east/updates", BBox: bbox{1.5, 41, 2, 42}, Polygon: poly},
+		catalogEntry{ID: "alpland-middle", UpstreamID: "alpland/middle", Name: "Middle", Label: "Middle", Parent: "alpland",
+			Continent: "europe", Class: classSubdivision, PBFURL: "https://example.test/alpland/middle-latest.osm.pbf",
+			UpdatesURL: "https://example.test/alpland/middle/updates", BBox: bbox{5, 47, 10, 48}, Polygon: poly})
+	files, err := encode(prevCat, "2026-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := writeDir(dir, files); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := readPrevious(dir)
+	if err != nil || len(previous) != len(prevCat) {
+		t.Fatalf("previous = %d entries, %v", len(previous), err)
+	}
+
+	cat, rep, err := build(entries, nil, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat) != len(prevCat) {
+		t.Fatalf("catalogue has %d entries, want %d", len(cat), len(prevCat))
+	}
+	kept := cat[len(cat)-3:]
+	for i, want := range prevCat[len(prevCat)-3:] {
+		got := kept[i]
+		if got.ID != want.ID || got.Name != want.Name || got.Label != want.Label || got.Parent != want.Parent ||
+			got.Continent != want.Continent || got.Class != want.Class || !slices.Equal(got.ISO, want.ISO) ||
+			got.BBox != want.BBox || got.PBFURL != want.PBFURL {
+			t.Errorf("kept %s = %+v, want the previous values", want.ID, got)
+		}
+		if !got.SourceMissing || got.Polygon != nil || got.UpdatesURL != "" || got.UpstreamID != "" {
+			t.Errorf("kept %s = %+v, want source missing without polygon, updates URL or upstream id", want.ID, got)
+		}
+	}
+	if !slices.Equal(rep.SourceMissing, []string{"oldland", "oldland-east", "alpland-middle"}) {
+		t.Errorf("source missing = %v", rep.SourceMissing)
+	}
+	if rep.Classes[classCountry] != 1 || rep.Classes[classSubdivision] != 2 {
+		t.Errorf("kept entries counted as offered: %v", rep.Classes)
+	}
+	// The kept files load: encode accepts them, and a second run keeps them.
+	if _, err := encode(cat, "2026-01-02"); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := build(entries, nil, cat)
+	if err != nil || len(again) != len(cat) || !again[len(again)-1].SourceMissing {
+		t.Fatalf("second run: %d entries, %v", len(again), err)
+	}
+
+	// A kept entry whose parent is in neither catalogue fails.
+	orphan := append(slices.Clone(previous), catalogEntry{ID: "lost", Name: "Lost", Label: "Lost", Parent: "nowhere",
+		Continent: "europe", Class: classSubdivision, PBFURL: "https://example.test/lost.osm.pbf", BBox: bbox{1, 1, 2, 2}})
+	if _, _, err := build(entries, nil, orphan); err == nil || !strings.Contains(err.Error(), "in neither catalogue") {
+		t.Fatalf("orphan: err = %v", err)
+	}
+	// No previous catalogue in an empty directory.
+	if p, err := readPrevious(t.TempDir()); p != nil || err != nil {
+		t.Fatalf("empty dir: %v %v", p, err)
+	}
+}
+
 // TestRealIndexEnclaves runs the grouping check on a real index file (set
 // GEN_OSM_CATALOG_INDEX to its path): without the enclave list exactly the
 // listed pairs fail.
@@ -286,13 +391,13 @@ func TestRealIndexEnclaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := build(entries, legacyRegions); err != nil {
+	if _, _, err := build(entries, legacyRegions, nil); err != nil {
 		t.Fatal(err)
 	}
 	saved := enclavePairs
 	defer func() { enclavePairs = saved }()
 	enclavePairs = nil
-	_, _, err = build(entries, legacyRegions)
+	_, _, err = build(entries, legacyRegions, nil)
 	if err == nil {
 		t.Fatal("want grouping errors without the enclave list")
 	}
@@ -382,5 +487,16 @@ func TestCatalogueShellsValid(t *testing.T) {
 	}
 	if n < 500 {
 		t.Fatalf("checked %d polygons", n)
+	}
+}
+
+// The committed catalogue reads as the previous one of the next run.
+func TestReadPreviousCommittedCatalogue(t *testing.T) {
+	prev, err := readPrevious(filepath.Join("..", "..", "internal", "osm", "catalog"))
+	if err != nil || len(prev) < 500 {
+		t.Fatalf("previous = %d entries, %v", len(prev), err)
+	}
+	if prev[0].ID != legacyRegions[0].ID {
+		t.Fatalf("first entry %q, want %q", prev[0].ID, legacyRegions[0].ID)
 	}
 }
