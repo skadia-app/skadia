@@ -169,10 +169,14 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 	old := "https://example.invalid/old-updates"
 	// The same feed under the older path scheme.
 	atOld := strings.TrimSuffix(at.UpdatesURL, "/updates") + "-updates"
+	// A moved entry: its old path (old scheme) names another feed.
+	mk, _ := osm.RegionByID("north-macedonia")
+	mkOld := strings.TrimSuffix(mk.UpdatesURL, "/macedonia/updates") + "/north-macedonia-updates"
 	for _, s := range []Source{
 		{ID: "liechtenstein", PBFURL: "https://example.invalid/li.osm.pbf", ReplicationURL: &old, State: SourcePresent,
 			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700)), SourceTimestamp: ptr(time.Now().UTC())},
 		{ID: "austria", PBFURL: at.URL, ReplicationURL: &atOld, State: SourcePresent, Sequence: ptr(int64(4800))},
+		{ID: "north-macedonia", PBFURL: mk.URL, ReplicationURL: &mkOld, State: SourcePresent, Sequence: ptr(int64(4900))},
 		{ID: "ireland", PBFURL: "https://example.invalid/ie.osm.pbf", State: SourceKnown},
 		{ID: "testland", PBFURL: "https://example.invalid/tl.osm.pbf", ReplicationURL: &old, State: SourceKnown},
 	} {
@@ -181,7 +185,7 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 		}
 	}
 	n, err := RefreshSourceURLs(ctx, tx)
-	if err != nil || n != 3 {
+	if err != nil || n != 4 {
 		t.Fatalf("changed %d, %v", n, err)
 	}
 	// Another feed: the sequence counted in the old one is cleared, the
@@ -190,6 +194,11 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 	if s.PBFURL != li.URL || s.ReplicationURL == nil || *s.ReplicationURL != li.UpdatesURL ||
 		s.State != SourcePresent || s.Sequence != nil || s.SourceTimestamp == nil {
 		t.Fatalf("liechtenstein = %+v", s)
+	}
+	// The moved entry resets too.
+	s, _ = GetSource(ctx, tx, "north-macedonia")
+	if s.ReplicationURL == nil || *s.ReplicationURL != mk.UpdatesURL || s.Sequence != nil {
+		t.Fatalf("north-macedonia = %+v", s)
 	}
 	// The same feed under the older path scheme keeps its sequence.
 	s, _ = GetSource(ctx, tx, "austria")
