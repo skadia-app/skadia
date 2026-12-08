@@ -108,6 +108,7 @@ func TestGetAll_GroupedBySection(t *testing.T) {
 		"hotfolder",
 		"timescale",
 		"tasks",
+		"geodata",
 	}
 
 	for _, section := range expectedSections {
