@@ -59,7 +59,7 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Areas) != 1 || p.Areas[0].ID != "liechtenstein" || p.OK {
 		t.Fatalf("plan = %+v", p)
 	}
-	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != 2*5*3*mb {
+	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBPerSourceByte+startDBEnrichPerSourceByte+startDBPeakPerSourceByte)*3*mb {
 		t.Fatalf("totals = %+v", p.Totals)
 	}
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
@@ -118,7 +118,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	other := adoptedArea(FeatureOSMData)
 	other.ID, other.SourceIDs = "testland-stats", []string{}
 	other.LastRunStats = map[string]StepStats{
-		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
+		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 1500 * mb, FilteredBytes: 70 * mb},
 		string(StepOSMEnrich): {Seconds: 100, SourceBytes: 100 * mb},
 	}
 	if err := InsertAreaRow(ctx, tx, other); err != nil {
@@ -131,7 +131,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	}
 	ap := p.Areas[0]
 	imp := findStep(t, ap, StepOSMImport)
-	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 7*4500*mb || imp.DatabasePersistent != 0 {
+	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 15*4500*mb || imp.DatabasePersistent != 0 {
 		t.Fatalf("import = %+v", imp)
 	}
 	// 20 s/MB import + 1 s/MB enrichment, every step measured.
@@ -419,5 +419,53 @@ func TestPlanDB_SharedCellsWarns(t *testing.T) {
 		if w.Code == WarnSharedCells {
 			t.Fatalf("removed neighbour shares cells: %+v", w)
 		}
+	}
+}
+
+// The median cell size replaces the start value only from five present
+// cells of a kind on: one large cell does not decide every estimate.
+func TestPlanDB_CellSizeMedianNeedsFiveCells(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	origin := OriginAdopted
+	add := func(kind CellKind, cells []string, size int64) {
+		t.Helper()
+		var arts []Artifact
+		for _, c := range cells {
+			arts = append(arts, Artifact{Kind: kind, Cell: c, State: ArtifactPresent, Origin: &origin, SizeBytes: ptr(size)})
+		}
+		if err := UpsertArtifacts(ctx, tx, arts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(KindRoutingTile, []string{"47_9"}, 414*mb)
+	add(KindCoverageTile, []string{"40_1", "40_2", "40_3", "40_4", "40_5"}, 20*mb)
+	r, err := loadRates(ctx, tx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.bytesPerCell[KindRoutingTile]; ok {
+		t.Fatalf("one routing tile decides the size: %v", r.bytesPerCell)
+	}
+	if r.bytesPerCell[KindCoverageTile] != 20*mb {
+		t.Fatalf("coverage median = %v", r.bytesPerCell[KindCoverageTile])
+	}
+}
+
+// The rates of the filtered copy and of the first enrichment's growth come
+// from the steps' stats.
+func TestPlanDB_FilteredAndEnrichmentRates(t *testing.T) {
+	tx := adoptTestTx(t)
+	r, err := loadRates(context.Background(), tx, []Area{{LastRunStats: map[string]StepStats{
+		string(StepOSMImport): {Seconds: 10, SourceBytes: 100 * mb, FilteredBytes: 70 * mb, DBBytes: 350 * mb},
+		string(StepOSMEnrich): {Seconds: 5, SourceBytes: 100 * mb, DBBytes: 90 * mb},
+	}}, {LastRunStats: map[string]StepStats{
+		string(StepOSMImport): {Seconds: 2, SourceBytes: 40 * mb, DBBytes: 150 * mb},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.filteredPerByte != 0.7 || r.dbEnrichPerByte != 0.9 || r.dbPerByteMaxSource != 100*mb {
+		t.Fatalf("rates %+v", r)
 	}
 }

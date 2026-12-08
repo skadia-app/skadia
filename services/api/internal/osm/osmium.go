@@ -48,7 +48,7 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 			return "", err
 		}
 
-		filteredPBF := strings.TrimSuffix(rawPBF, ".osm.pbf") + "-filtered.osm.pbf"
+		filteredPBF := FilteredPath(rawPBF)
 
 		rawInfo, _ := os.Stat(rawPBF)
 		filtInfo, filtErr := os.Stat(filteredPBF)
@@ -103,6 +103,12 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 
 	reporter.SetProgress(1)
 	return mergedPBF, nil
+}
+
+// FilteredPath returns the path of the filtered copy of a source file, which
+// the import keeps beside the source and reuses while it is newer.
+func FilteredPath(rawPBF string) string {
+	return strings.TrimSuffix(rawPBF, ".osm.pbf") + "-filtered.osm.pbf"
 }
 
 // FilteredTempPath is the name the filter writes to before the result is

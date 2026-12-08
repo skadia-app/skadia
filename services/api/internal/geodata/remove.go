@@ -123,7 +123,7 @@ func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, err
 // its patch output.
 func sourceFilePaths(path string) []string {
 	stem := strings.TrimSuffix(path, ".osm.pbf")
-	filtered := stem + "-filtered.osm.pbf"
+	filtered := osm.FilteredPath(path)
 	return []string{path, filtered, osm.FilteredTempPath(filtered), osm.PartPath(path), stem + "-patched.osm.pbf"}
 }
 

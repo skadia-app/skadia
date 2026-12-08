@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -79,11 +80,22 @@ type ProfileConfig struct {
 	PrimaryCost      *float32 `json:"primary_cost,omitempty"`
 }
 
+// ErrProfilesNotLoaded is returned while no route-cost profiles are loaded.
+var ErrProfilesNotLoaded = errors.New("routing: route-cost profiles not loaded")
+
+// ProfilesLoaded reports whether any route-cost profile is loaded: false
+// before LoadBuiltinProfiles and when the profile directory was missing,
+// unreadable or held no valid profile.
+func ProfilesLoaded() bool {
+	m := loadedBuiltins.Load()
+	return m != nil && len(*m) > 0
+}
+
 // BuiltinProfile returns the built-in defaults for the given profile name.
 func BuiltinProfile(name string) (ProfileConfig, error) {
 	m := loadedBuiltins.Load()
 	if m == nil {
-		return ProfileConfig{}, fmt.Errorf("profiles not loaded (call LoadBuiltinProfiles first)")
+		return ProfileConfig{}, ErrProfilesNotLoaded
 	}
 	p, ok := (*m)[name]
 	if !ok {
@@ -133,7 +145,8 @@ func BuildCostConfig(p ProfileConfig) (*CostConfig, error) {
 	return cfg, nil
 }
 
-// DefaultCostConfig returns a CostConfig for the default trekking profile.
+// DefaultCostConfig returns a CostConfig for the default trekking profile;
+// nil while the profiles are not loaded.
 func DefaultCostConfig() *CostConfig {
 	cfg, _ := BuildCostConfig(ProfileConfig{Profile: "trekking"})
 	return cfg

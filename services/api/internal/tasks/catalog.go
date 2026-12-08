@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
@@ -150,10 +152,16 @@ type Definition struct {
 	DiskGuard         bool     // cancel the run when free space on its volumes falls below half the reserve
 	Requests          []string // task keys whose run this task requests
 	RunNow            func(ctx context.Context) error
-	EventMinInterval  time.Duration
-	Run               func(ctx context.Context, rc RunContext) error
-	Builtin           *BuiltinSchedule
-	InstanceEvery     time.Duration // Locality Instance only
+	// Ended runs inside the completion transaction of every run of the task,
+	// after the run row was ended — also when the reaper ends a run whose
+	// worker died —, so that state a run could not clean up itself is
+	// released together with the run's end. Best effort: it runs in a
+	// savepoint, and a failure is logged without rolling the completion back.
+	Ended            func(ctx context.Context, tx pgx.Tx) error
+	EventMinInterval time.Duration
+	Run              func(ctx context.Context, rc RunContext) error
+	Builtin          *BuiltinSchedule
+	InstanceEvery    time.Duration // Locality Instance only
 }
 
 // BuiltinSchedule is the schedule the engine seeds for a task.

@@ -9,10 +9,18 @@ import (
 )
 
 // StartSecondsPerSourceMB is the start value of the duration of an area's
-// work per megabyte of its source files, used while a step has no figure
-// measured on this installation (a 4.5 GB country took about one night on
-// the reference instance).
-const StartSecondsPerSourceMB = 10
+// work per megabyte of its source files, used while a step of a plan with
+// grid steps has no figure measured on this installation. Measured: 2.4 s
+// per MB for a small country with all five features. Three times this
+// value (the time limit) is 9 s per MB, above the reference instance's
+// night for a 4.5 GB country with all features (about 8 s per MB).
+const StartSecondsPerSourceMB = 3
+
+// StartSecondsPerSourceMBMapOnly is the start value for a plan whose only
+// work is the map data (download, import, enrichment). Measured: 1.35 s per
+// MB with the download (small country), 0.9 s per MB without it
+// (mid-sized region).
+const StartSecondsPerSourceMBMapOnly = 1.25
 
 // LongRunThreshold is the estimated duration above which a plan warns with
 // WarnLongRun.

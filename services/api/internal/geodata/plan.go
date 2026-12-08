@@ -92,8 +92,9 @@ type AreaPlan struct {
 	Steps []PlanStep `json:"steps"`
 	// Seconds is the estimated duration of the area's work (§ time limit):
 	// the sum of the steps when every step has a measured figure, else the
-	// larger of the measured sum and StartSecondsPerSourceMB per megabyte of
-	// the area's source files.
+	// larger of the measured sum and the start value per megabyte of the
+	// area's source files (StartSecondsPerSourceMB, or
+	// StartSecondsPerSourceMBMapOnly for map data alone).
 	Seconds float64 `json:"seconds"`
 	Basis   string  `json:"basis"`
 }
@@ -334,7 +335,25 @@ const (
 	startRoutingTileBytes      = 38 * mb
 	startCoverageCellBytes     = 24 * mb // all layers of a cell
 	startSegmentBytes          = 41 * mb
-	startDBPerSourceByte       = 5 // OSM tables per source byte (first import; transient for any import)
+	// startDBPerSourceByte is the growth of the OSM tables per source byte
+	// of a first import (measured 3.5 to 3.7; 4.6 to 4.9 with the
+	// enrichment, which startDBEnrichPerSourceByte books).
+	startDBPerSourceByte = 4
+	// startDBEnrichPerSourceByte is the growth of the OSM tables per source
+	// byte of the first enrichment of an area, which rewrites its ways
+	// (measured 0.86 and 1.35).
+	startDBEnrichPerSourceByte = 1
+	// startFilteredPerSourceByte is the size of the filtered copy the
+	// import keeps beside a source, per source byte (measured 0.67 and
+	// 0.79).
+	startFilteredPerSourceByte = 0.8
+	// startDBPeakPerSourceByte is the database's peak growth during any
+	// import per source byte: the staging import exists beside the tables
+	// it replaces. Measured 5.9 for a 48 MB source and 12.6 to 12.7 for a
+	// 308 MB source, whose peak was 2.76 times the region's table size;
+	// the larger value stands, so that a mid-sized import is not
+	// understated.
+	startDBPeakPerSourceByte = 13
 )
 
 // Start values of the duration per cell of the grid steps, used while a step
@@ -347,6 +366,10 @@ var startSecondsPerCell = map[StepID]float64{
 	StepCoverageBuild:   120, // every layer of one cell built from the OSM tables
 	StepRoutingTiles:    120, // one routing tile built from the OSM tables
 }
+
+// minCellsForMedian is the number of present cells of a kind from which
+// their median size replaces the start value.
+const minCellsForMedian = 5
 
 // sourceRefreshAfter is the age after which a remembered remote size is asked
 // again.
@@ -366,7 +389,16 @@ type rates struct {
 	secPerCell    map[StepID]float64 // the four cell steps
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
-	dbPeakPerByte float64
+	// dbPerByteMaxSource is the largest source of the imports dbPerByte
+	// was measured on.
+	dbPerByteMaxSource int64
+	dbPeakPerByte      float64
+	// dbEnrichPerByte is the database growth of a first enrichment per
+	// source byte.
+	dbEnrichPerByte float64
+	// filteredPerByte is the size of the import's filtered copy per source
+	// byte.
+	filteredPerByte float64
 }
 
 func median(v []float64) (float64, bool) {
@@ -393,7 +425,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	perMB := map[StepID][]float64{}
 	perMBFetch := map[string][]float64{}
 	perCell := map[StepID][]float64{}
-	var dbF, peakF []float64
+	var dbF, peakF, filteredF, enrichF []float64
 	for _, a := range areas {
 		for key, st := range a.LastRunStats {
 			step := StepID(key)
@@ -414,12 +446,19 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 				continue
 			}
 			perMB[step] = append(perMB[step], st.Seconds/(float64(st.SourceBytes)/mb))
+			if step == StepOSMEnrich && st.DBBytes > 0 {
+				enrichF = append(enrichF, float64(st.DBBytes)/float64(st.SourceBytes))
+			}
 			if step == StepOSMImport {
 				if st.DBBytes > 0 {
 					dbF = append(dbF, float64(st.DBBytes)/float64(st.SourceBytes))
+					r.dbPerByteMaxSource = max(r.dbPerByteMaxSource, st.SourceBytes)
 				}
 				if st.DBPeakBytes > 0 {
 					peakF = append(peakF, float64(st.DBPeakBytes)/float64(st.SourceBytes))
+				}
+				if st.FilteredBytes > 0 {
+					filteredF = append(filteredF, float64(st.FilteredBytes)/float64(st.SourceBytes))
 				}
 			}
 		}
@@ -435,6 +474,8 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	}
 	r.dbPerByte, _ = median(dbF)
 	r.dbPeakPerByte, _ = median(peakF)
+	r.filteredPerByte, _ = median(filteredF)
+	r.dbEnrichPerByte, _ = median(enrichF)
 
 	// Before the first run of this version the import duration recorded by
 	// the pipeline, scaled by the source size, stands for the import step.
@@ -451,9 +492,13 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 			r.secPerMB[StepOSMImport] = v
 		}
 	}
+	// Cell sizes vary by a factor of ten with terrain and road density: the
+	// median stands only on enough cells, so that one large cell (an
+	// adopted alpine tile, say) does not decide the estimate of every area.
 	rows, err := q.Query(ctx, `
 		SELECT kind, percentile_cont(0.5) WITHIN GROUP (ORDER BY size_bytes)
-		  FROM geo_artifacts WHERE state = 'present' AND size_bytes > 0 GROUP BY kind`)
+		  FROM geo_artifacts WHERE state = 'present' AND size_bytes > 0
+		 GROUP BY kind HAVING count(*) >= $1`, minCellsForMedian)
 	if err != nil {
 		return rates{}, fmt.Errorf("plan: cell sizes: %w", err)
 	}
@@ -482,6 +527,14 @@ type areaInputs struct {
 	importedCats []string // osm_import_regions.categories; nil without row
 	cells        map[CellKind]CellCounts
 	tooOld       map[string]bool // source id → too old to patch
+	// filtered is the state of each source's filtered copy on disk.
+	filtered map[string]filteredCopy
+}
+
+// filteredCopy is the filtered copy of a source the import keeps.
+type filteredCopy struct {
+	exists bool
+	fresh  bool // newer than the source: the import reuses it
 }
 
 type planSize struct {
@@ -491,7 +544,7 @@ type planSize struct {
 
 func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarning, error) {
 	in := areaInputs{sources: map[string]Source{}, sizes: map[string]planSize{}, tooOld: map[string]bool{},
-		cells: map[CellKind]CellCounts{}}
+		cells: map[CellKind]CellCounts{}, filtered: map[string]filteredCopy{}}
 	var warns []PlanWarning
 	srcs, err := ListSources(ctx, e.DB, a.SourceIDs)
 	if err != nil {
@@ -516,6 +569,7 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 			warns = append(warns, PlanWarning{Code: WarnSizeUnknown, Params: map[string]any{"source": id}})
 		}
 		in.sizes[id] = size
+		in.filtered[id] = e.filteredCopy(id)
 		if ok && s.State == SourcePresent && a.RefreshRequestedAt != nil {
 			in.tooOld[id] = e.tooOldToPatch(ctx, s)
 		}
@@ -543,6 +597,18 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 		in.cells[kind] = c
 	}
 	return in, warns, nil
+}
+
+// filteredCopy returns the state of the filtered copy of source id on the
+// osm volume (none without the volume).
+func (e PlanEnv) filteredCopy(id string) filteredCopy {
+	path, err := e.Volumes.Dirs.SourcePath(id)
+	if err != nil {
+		return filteredCopy{}
+	}
+	_, srcMod, srcOK, _ := statFile(path)
+	_, mod, ok, _ := statFile(osm.FilteredPath(path))
+	return filteredCopy{exists: ok, fresh: ok && srcOK && mod.After(srcMod)}
 }
 
 // sourceSize returns the size a download of the source would have: the file
@@ -820,9 +886,7 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 		case StepOSMImport:
 			b.importStep(d.state.Area, in, sourceBytes)
 		case StepOSMEnrich:
-			st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
-			st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
-			b.add(st)
+			b.enrichStep(d.state.Area, sourceBytes)
 		case StepDEMDownload:
 			n := missing(KindDEMCell)
 			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
@@ -906,24 +970,87 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 
 // importStep estimates osm_import: the filtered copy of the sources on the
 // osm volume, the tables' growth on a first import and their peak on any.
+// The import keeps the filtered copy: a new one is persistent, one that
+// replaces a stale copy exists beside it until the rename, and a copy newer
+// than its source (not fetched in this plan) is reused.
 func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
-	st := PlanStep{Step: StepOSMImport, sizeMeasured: true,
-		Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Transient: sourceBytes}}}
+	filteredF, filteredMeasured := b.r.filteredPerByte, b.r.filteredPerByte > 0
+	if !filteredMeasured {
+		filteredF = startFilteredPerSourceByte
+	}
+	fetched := b.plan.HasStep(StepSourceFetch)
+	vol := PlanVolume{Name: tasks.VolumeOSM}
+	st := PlanStep{Step: StepOSMImport, sizeMeasured: true}
 	for _, id := range a.SourceIDs {
-		if !in.sizes[id].measured {
+		size := in.sizes[id]
+		if !size.measured {
+			st.sizeMeasured = false
+		}
+		f := in.filtered[id]
+		copyBytes := int64(filteredF * float64(size.bytes))
+		switch {
+		case f.fresh && !fetched:
+			continue
+		case f.exists:
+			vol.Transient = max(vol.Transient, copyBytes)
+		default:
+			vol.Persistent += copyBytes
+		}
+		if !filteredMeasured {
 			st.sizeMeasured = false
 		}
 	}
-	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPerSourceByte)
-	st.dbMeasured = b.r.dbPerByte > 0 && b.r.dbPeakPerByte > 0
-	if st.dbMeasured {
-		persistentF, peakF = b.r.dbPerByte, b.r.dbPeakPerByte
-	}
-	if a.OSMGeneration == 0 {
-		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
-	}
+	st.Volumes = []PlanVolume{vol}
+	// The disk check protects against a full disk, so understating the
+	// database is the dangerous direction: a measured factor may lower an
+	// estimate only where it is representative. The peak grows faster than
+	// the source (5.9 times a 48 MB source, 12.6 times a 308 MB one), so a
+	// measured peak never goes below the start value. The lasting growth
+	// is nearly proportional (3.5 and 3.7 times the source); a measured
+	// factor stands unless every region it comes from is smaller than half
+	// the source planned, then the start value is its floor.
+	peakF, peakMeasured := dbFactor(b.r.dbPeakPerByte, startDBPeakPerSourceByte, true)
+	st.dbMeasured = peakMeasured
 	st.DatabaseTransient = int64(peakF * float64(sourceBytes))
+	if a.OSMGeneration == 0 {
+		small := b.r.dbPerByteMaxSource > 0 && 2*b.r.dbPerByteMaxSource < sourceBytes
+		persistentF, persistentMeasured := dbFactor(b.r.dbPerByte, startDBPerSourceByte, small)
+		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
+		st.dbMeasured = st.dbMeasured && persistentMeasured
+	}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
+	b.add(st)
+}
+
+// dbFactor returns the database factor of an import: the measured one, or
+// the start value when nothing is measured or, with floor, when the start
+// value is larger. measured reports whether a measured factor exists: a
+// floored figure counts as measured too, because the floor is a deliberate
+// safety value, not a rough guess, and the disk check must not add its
+// margin for rough figures on top of it.
+func dbFactor(measured, start float64, floor bool) (float64, bool) {
+	switch {
+	case measured <= 0:
+		return start, false
+	case floor && start > measured:
+		return start, true
+	}
+	return measured, true
+}
+
+// enrichStep estimates osm_enrich: the first enrichment of an area rewrites
+// its ways and grows the tables; a later one replaces rows of a reimport,
+// whose peak the import step books.
+func (b *stepBuilder) enrichStep(a Area, sourceBytes int64) {
+	st := PlanStep{Step: StepOSMEnrich, sizeMeasured: true, dbMeasured: true}
+	if a.EnrichedGeneration == 0 {
+		f := b.r.dbEnrichPerByte
+		if f <= 0 {
+			f, st.dbMeasured = startDBEnrichPerSourceByte, false
+		}
+		st.DatabasePersistent = int64(f * float64(sourceBytes))
+	}
+	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMEnrich, sourceBytes)
 	b.add(st)
 }
 
@@ -965,8 +1092,8 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 
 // finish computes the area's duration estimate: the sum of the steps when
 // every step has a measured figure. Otherwise, when the plan has an OSM step,
-// the larger of the measured sum and StartSecondsPerSourceMB per megabyte of
-// the area's source files (§ time limit); without an OSM step the sources
+// the larger of the measured sum and the start value per megabyte of the
+// area's source files (§ time limit; startSecondsPerSourceMB); without an OSM step the sources
 // are not read, so the grid steps' start values per cell stand in for the
 // steps without a measured figure.
 func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
@@ -1004,8 +1131,20 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 	for _, id := range a.SourceIDs {
 		bytes += in.sizes[id].bytes
 	}
-	p.Seconds = max(measured, StartSecondsPerSourceMB*float64(bytes)/mb)
+	p.Seconds = max(measured, startSecondsPerSourceMB(p)*float64(bytes)/mb)
 	return p
+}
+
+// startSecondsPerSourceMB returns the start value per source megabyte of a
+// plan with an OSM step: the lower one when the plan's work is the map data
+// alone.
+func startSecondsPerSourceMB(p AreaPlan) float64 {
+	for _, s := range p.Steps {
+		if _, ok := cellStepKind[s.Step]; ok {
+			return StartSecondsPerSourceMB
+		}
+	}
+	return StartSecondsPerSourceMBMapOnly
 }
 
 // ---------------------------------------------------------------------------

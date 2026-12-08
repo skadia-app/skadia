@@ -409,6 +409,11 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 			return false, fmt.Errorf("delete hidden run: %w", err)
 		}
 	}
+	if def != nil && def.Ended != nil {
+		if err := inSavepoint(ctx, tx, def.Ended); err != nil {
+			slog.Warn("tasks: end hook failed", "job_id", run.jobID, "task", run.taskKey, "error", err)
+		}
+	}
 	if notify && run.userID == SystemUserID && e.hooks.NotifySystemFailure != nil {
 		e.notifyInSavepoint(ctx, tx, SystemFailure{
 			JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
@@ -427,18 +432,28 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 // notification is best effort, so its failure is logged and rolled back
 // without rolling back the completion.
 func (e *Engine) notifyInSavepoint(ctx context.Context, tx pgx.Tx, f SystemFailure) {
-	sp, err := tx.Begin(ctx)
-	if err == nil {
-		if err = e.hooks.NotifySystemFailure(ctx, sp, f); err == nil {
-			err = sp.Commit(ctx)
-		}
-		if err != nil {
-			_ = sp.Rollback(ctx)
-		}
-	}
+	err := inSavepoint(ctx, tx, func(ctx context.Context, sp pgx.Tx) error {
+		return e.hooks.NotifySystemFailure(ctx, sp, f)
+	})
 	if err != nil {
 		slog.Warn("tasks: failure notification failed", "job_id", f.JobID, "task", f.TaskKey, "error", err)
 	}
+}
+
+// inSavepoint runs fn in a savepoint of tx: a failure of fn is rolled back
+// without rolling back tx.
+func inSavepoint(ctx context.Context, tx pgx.Tx, fn func(ctx context.Context, sp pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err = fn(ctx, sp); err == nil {
+		err = sp.Commit(ctx)
+	}
+	if err != nil {
+		_ = sp.Rollback(ctx)
+	}
+	return err
 }
 
 // completeWithRetry retries completeRun a few times on transient errors;

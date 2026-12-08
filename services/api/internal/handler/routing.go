@@ -124,40 +124,16 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var cfg *routing.CostConfig
-	if req.Config != nil && req.Config.Profile != "" {
-		var err error
-		cfg, err = routing.BuildCostConfig(*req.Config)
-		if err != nil {
-			httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-				"error": err.Error(),
-			})
-			return
-		}
-	} else if req.Config != nil {
-		// Legacy mode: no profile name, apply individual overrides to default.
-		cfg = routing.DefaultCostConfig()
-		if req.Config.UphillCost != nil {
-			cfg.UphillCost = *req.Config.UphillCost
-		}
-		if req.Config.DownhillCost != nil {
-			cfg.DownhillCost = *req.Config.DownhillCost
-		}
-		if req.Config.Pass0Coefficient != nil {
-			cfg.Pass0Coefficient = *req.Config.Pass0Coefficient
-		}
-		if req.Config.ElevPenaltyBuffer != nil {
-			cfg.ElevPenaltyBuffer = *req.Config.ElevPenaltyBuffer
-		}
-		if req.Config.ElevMaxBuffer != nil {
-			cfg.ElevMaxBuffer = *req.Config.ElevMaxBuffer
-		}
-		cfg.MaxLatentCost = cfg.ElevMaxBuffer * max(cfg.UphillCost, cfg.DownhillCost)
-		if req.Config.SnapThresholdM != nil {
-			cfg.SnapThresholdM = *req.Config.SnapThresholdM
-		}
-	} else {
-		cfg = routing.DefaultCostConfig()
+	cfg, err := routeCostConfig(req.Config)
+	if errors.Is(err, routing.ErrProfilesNotLoaded) {
+		writeFeatureUnavailable(w, r, capabilities.KeyBadRouter, capabilities.ReasonMissingProfiles)
+		return
+	}
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
+			"error": err.Error(),
+		})
+		return
 	}
 
 	timeout := 30 * time.Second
@@ -169,7 +145,6 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	var result *routing.RouteResult
-	var err error
 
 	if len(req.Via) > 0 {
 		wp := make([]routing.LatLon, 0, len(req.Via)+2)
@@ -533,4 +508,45 @@ func (h *Handler) HandleGetProfileDefaults(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, p)
+}
+
+// routeCostConfig returns the cost configuration of a route request: the
+// named profile with its overrides, the default profile with the legacy
+// overrides of a request without a profile name, or the default profile.
+// It returns routing.ErrProfilesNotLoaded while no profiles are loaded.
+func routeCostConfig(c *routing.ProfileConfig) (*routing.CostConfig, error) {
+	if !routing.ProfilesLoaded() {
+		return nil, routing.ErrProfilesNotLoaded
+	}
+	if c != nil && c.Profile != "" {
+		return routing.BuildCostConfig(*c)
+	}
+	cfg := routing.DefaultCostConfig()
+	if cfg == nil {
+		return nil, routing.ErrProfilesNotLoaded
+	}
+	if c == nil {
+		return cfg, nil
+	}
+	// Legacy mode: no profile name, apply individual overrides to default.
+	if c.UphillCost != nil {
+		cfg.UphillCost = *c.UphillCost
+	}
+	if c.DownhillCost != nil {
+		cfg.DownhillCost = *c.DownhillCost
+	}
+	if c.Pass0Coefficient != nil {
+		cfg.Pass0Coefficient = *c.Pass0Coefficient
+	}
+	if c.ElevPenaltyBuffer != nil {
+		cfg.ElevPenaltyBuffer = *c.ElevPenaltyBuffer
+	}
+	if c.ElevMaxBuffer != nil {
+		cfg.ElevMaxBuffer = *c.ElevMaxBuffer
+	}
+	cfg.MaxLatentCost = cfg.ElevMaxBuffer * max(cfg.UphillCost, cfg.DownhillCost)
+	if c.SnapThresholdM != nil {
+		cfg.SnapThresholdM = *c.SnapThresholdM
+	}
+	return cfg, nil
 }

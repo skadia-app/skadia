@@ -309,6 +309,33 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 	if len(h.rep.units) != 1 || h.rep.units[0] != "rc-new" || h.rep.limits[0] != 30*time.Hour {
 		t.Fatalf("units %v limits %v", h.rep.units, h.rep.limits)
 	}
+
+	// A refresh runs the map-data steps only. The figures of the grid steps
+	// of the first run stay (the preview learns its rates from them); the
+	// last run is the refresh's steps alone.
+	h.exec(`UPDATE geo_areas SET refresh_requested_at = now(), manual_requested_at = now() WHERE id = 'rc-new'`)
+	h.calls = nil
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("refresh run: %v", err)
+	}
+	a = h.area("rc-new")
+	ran := h.stepsOf("rc-new")
+	last := LastRun(a.LastRunStats)
+	if len(ran) == 0 || len(last) != len(ran) || len(a.LastRunStats) != len(allSteps) {
+		t.Fatalf("refresh steps %v, last run %v, all %v", ran, last, a.LastRunStats)
+	}
+	for _, st := range ran {
+		if _, ok := last[string(st)]; !ok {
+			t.Fatalf("last run lacks %s: %v", st, last)
+		}
+	}
+	r, err := loadRates(context.Background(), h.tx, []Area{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.secPerCell[StepCoverageBuild]; !ok {
+		t.Fatalf("cell rate lost after the refresh: %+v", r.secPerCell)
+	}
 	if len(h.scans) != 1 || !slices.Equal(h.scans[0], []CellKind{KindDEMCell, KindBRouterSegment, KindRoutingTile, KindCoverageTile}) {
 		t.Fatalf("inventory scans = %v", h.scans)
 	}
@@ -451,6 +478,44 @@ func TestReconcile_InterruptedKeepsAMarkerSetAfterTheJobStarted(t *testing.T) {
 	a := h.area("rc-later")
 	if a.LastError == nil || a.LastError.Code != CodeInterrupted || a.ManualRequestedAt == nil {
 		t.Fatalf("error %+v marker %v", a.LastError, a.ManualRequestedAt)
+	}
+}
+
+// The end of a geodata run releases the areas it could not record (its
+// worker died): they show interrupted right away instead of waiting to
+// continue until the next run start, and the version is bumped.
+func TestReconcile_RunEndReleasesAreasOfAKilledRun(t *testing.T) {
+	h := newRecHarness(t)
+	ctx := context.Background()
+	gate := NewAdoptionGate(nil)
+	gate.SetAdopted()
+	def := ReconcileDefinition(NewReconciler(ReconcileConfig{DB: h.tx, Steps: StepSet{}}), gate)
+	if def.Ended == nil {
+		t.Fatal("no end hook")
+	}
+	before, err := ReadVersion(ctx, h.tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing to release: no bump.
+	if err := def.Ended(ctx, h.tx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := ReadVersion(ctx, h.tx); v != before {
+		t.Fatalf("version bumped without a released area: %d -> %d", before, v)
+	}
+	killed := h.newJob("geodata.reconcile", "failed", "interrupted", time.Now().Add(-30*time.Minute))
+	h.addArea("rc-ended", FeatureOSMData)
+	h.exec(`UPDATE geo_areas SET working_job_id = $2, working_step = 'osm_import' WHERE id = $1`, "rc-ended", killed)
+	if err := def.Ended(ctx, h.tx); err != nil {
+		t.Fatal(err)
+	}
+	a := h.area("rc-ended")
+	if a.LastError == nil || a.LastError.Code != CodeInterrupted || a.WorkingJobID != nil || a.ManualRequestedAt != nil {
+		t.Fatalf("area: error %+v working %v marker %v", a.LastError, a.WorkingJobID, a.ManualRequestedAt)
+	}
+	if v, _ := ReadVersion(ctx, h.tx); v != before+1 {
+		t.Fatalf("version %d, want %d", v, before+1)
 	}
 }
 
