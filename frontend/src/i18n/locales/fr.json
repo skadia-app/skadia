@@ -10789,6 +10789,24 @@
         "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
         "confirm_required": "La suppression doit être confirmée."
       }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Reconstruire les données dérivées",
+      "rebuildHint": "Quand les données de routage et d'environnement obsolètes sont reconstruites. Modifie l'heure de l'exécution mensuelle sous Tâches.",
+      "rebuild": {
+        "manual": "Manuellement uniquement",
+        "monthly": "Mensuellement",
+        "with_updates": "À chaque mise à jour des données cartographiques"
+      },
+      "modeLabel": "Segments de routage",
+      "mode": {
+        "download": "Télécharger",
+        "build": "Construire sur ce serveur"
+      },
+      "notOffered": "{{label}} (n'est plus proposé)",
+      "buildWarning": "Les segments téléchargés sont remplacés par des segments construits ici. Ceux-ci ne contiennent que les données cartographiques des zones de ce serveur ; des itinéraires au-delà de leurs limites peuvent manquer.",
+      "saved": "Paramètres des données dérivées enregistrés",
+      "saveFailed": "Les paramètres des données dérivées n'ont pas pu être enregistrés"
     }
   }
 }

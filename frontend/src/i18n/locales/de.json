@@ -10789,6 +10789,24 @@
         "desired": "Die Zelle {{cell}} braucht inzwischen ein Gebiet und wird nicht gelöscht. Die Liste wird neu geladen.",
         "confirm_required": "Das Löschen muss bestätigt werden."
       }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Abgeleitete Daten neu bauen",
+      "rebuildHint": "Wann veraltete Routing- und Umgebungsdaten neu gebaut werden. Den Zeitpunkt des monatlichen Laufs änderst du unter Aufgaben.",
+      "rebuild": {
+        "manual": "Nur von Hand",
+        "monthly": "Monatlich",
+        "with_updates": "Mit jedem Update der Kartendaten"
+      },
+      "modeLabel": "Routing-Segmente",
+      "mode": {
+        "download": "Herunterladen",
+        "build": "Auf diesem Server bauen"
+      },
+      "notOffered": "{{label}} (wird nicht mehr angeboten)",
+      "buildWarning": "Heruntergeladene Segmente werden durch hier gebaute ersetzt. Diese enthalten nur die Kartendaten der Gebiete dieses Servers; Routen über deren Grenzen hinaus können fehlen.",
+      "saved": "Einstellungen für abgeleitete Daten gespeichert",
+      "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"
     }
   }
 }

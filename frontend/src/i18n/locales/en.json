@@ -10789,6 +10789,24 @@
         "desired": "An area now needs the cell {{cell}}, so it is not deleted. The list is reloaded.",
         "confirm_required": "Deleting must be confirmed."
       }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Rebuild derived data",
+      "rebuildHint": "When outdated routing and surroundings data is rebuilt. Change the time of the monthly run under Tasks.",
+      "rebuild": {
+        "manual": "Manually only",
+        "monthly": "Monthly",
+        "with_updates": "With every map data update"
+      },
+      "modeLabel": "Routing segments",
+      "mode": {
+        "download": "Download",
+        "build": "Build on this server"
+      },
+      "notOffered": "{{label}} (no longer offered)",
+      "buildWarning": "Downloaded segments are replaced by segments built here. These contain only the map data of this server's areas; routes beyond their borders may be missing.",
+      "saved": "Settings for derived data saved",
+      "saveFailed": "Settings for derived data could not be saved"
     }
   }
 }

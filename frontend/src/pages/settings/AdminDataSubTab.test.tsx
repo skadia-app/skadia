@@ -10,6 +10,7 @@ import type { TaskSchedule } from '@/api/tasks'
 import {
   capabilitiesWith,
   emptyPlanArea,
+  defaultsWithPolicy,
   storageWithCleanup,
   makeArea,
   makePlan,
@@ -29,13 +30,16 @@ const mocks = vi.hoisted(() => ({
   cancelRun: vi.fn(),
   addToast: vi.fn(),
   putSettings: vi.fn(async () => ({ status: 'ok', changed: [] })),
+  defaults: null as unknown,
+  putDefaults: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/geodata')>()),
   fetchGeoAreas: vi.fn(async () => mocks.areas),
   fetchGeodataStorage: vi.fn(async () => mocks.storage),
-  fetchGeodataDefaults: vi.fn(async () => ({ features: ['osm_data', 'elevation'], auto_update: true })),
+  fetchGeodataDefaults: vi.fn(async () => mocks.defaults ?? { features: ['osm_data', 'elevation'], auto_update: true }),
+  putGeodataDefaults: mocks.putDefaults,
   fetchGeodataCatalog: vi.fn(async () => []),
   planGeodataChanges: mocks.plan,
   requestGeoAreaAction: mocks.action,
@@ -158,6 +162,9 @@ describe('AdminDataSubTab', () => {
     mocks.cancelRun.mockReset()
     mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
+    mocks.defaults = null
+    mocks.putDefaults.mockReset()
+    mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
 
   it('edits the largest rectangle area in the server defaults', async () => {
@@ -180,6 +187,18 @@ describe('AdminDataSubTab', () => {
     expect(save).toBeEnabled()
     await userEvent.click(save)
     await waitFor(() => expect(mocks.putSettings).toHaveBeenCalledWith({ 'geodata.max_bbox_sq_deg': '100' }))
+  })
+
+  it('saves the feature standard and the derived-data settings separately', async () => {
+    mocks.defaults = defaultsWithPolicy()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Server-Standard' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Kartendaten' }))
+    const [featureSave] = screen.getAllByRole('button', { name: 'Speichern' })
+    await userEvent.click(featureSave)
+    await waitFor(() => expect(mocks.putDefaults).toHaveBeenCalled())
+    expect(mocks.putDefaults.mock.lastCall?.[0]).toEqual({ features: ['elevation'], auto_update: true })
+    expect(screen.getByLabelText('Abgeleitete Daten neu bauen')).toHaveValue('manual')
   })
 
   it('has a place for every part of the former map page', async () => {

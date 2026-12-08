@@ -10789,6 +10789,24 @@
         "desired": "Ahora una zona necesita la celda {{cell}}, así que no se elimina. La lista se vuelve a cargar.",
         "confirm_required": "La eliminación debe confirmarse."
       }
+    },
+    "derivedSettings": {
+      "rebuildLabel": "Reconstruir datos derivados",
+      "rebuildHint": "Cuándo se reconstruyen los datos de enrutamiento y del entorno obsoletos. Cambia la hora de la ejecución mensual en Tareas.",
+      "rebuild": {
+        "manual": "Solo manualmente",
+        "monthly": "Mensualmente",
+        "with_updates": "Con cada actualización de los datos cartográficos"
+      },
+      "modeLabel": "Segmentos de enrutamiento",
+      "mode": {
+        "download": "Descargar",
+        "build": "Construir en este servidor"
+      },
+      "notOffered": "{{label}} (ya no se ofrece)",
+      "buildWarning": "Los segmentos descargados se sustituyen por segmentos construidos aquí. Estos solo contienen los datos cartográficos de las zonas de este servidor; pueden faltar rutas más allá de sus límites.",
+      "saved": "Ajustes de los datos derivados guardados",
+      "saveFailed": "No se han podido guardar los ajustes de los datos derivados"
     }
   }
 }
