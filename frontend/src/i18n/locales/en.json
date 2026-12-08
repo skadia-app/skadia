@@ -7577,6 +7577,7 @@
       "upstream_rejected": "The model provider rejected the request.",
       "unavailable": "Chat unavailable: the model or a tool is currently not reachable.",
       "unknown": "Chat unavailable: unknown error.",
+      "cancelled": "Chat cancelled.",
       "create_missing_object": "This item ({{object}}) does not exist yet. Should I create it?",
       "create_missing_object_named": "The item “{{name}}” ({{object}}) does not exist yet. Should I create it?",
       "objects": {

@@ -493,6 +493,9 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 			Message:   message,
 			History:   append([]agent.ChatHistoryMessage(nil), history...),
 			IsAdmin:   run.IsAdmin,
+			// The simulated user's interface language matches the language
+			// of the scenario messages, as for a real user.
+			Locale: language,
 
 			PreviousTurnTools: slices.Clone(previousTools),
 		}, sink)

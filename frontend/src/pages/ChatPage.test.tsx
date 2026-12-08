@@ -657,7 +657,7 @@ describe('ChatPage', () => {
         role: 'assistant',
         content: 'Partial answer line\n\nModel request timed out',
         is_error: true,
-        metadata: { code: 'timeout', error_text: 'Model request timed out' },
+        metadata: { code: 'timeout', code_text: 'Model request timed out' },
         created_at: '2026-12-07T10:01:00Z',
       },
     ])

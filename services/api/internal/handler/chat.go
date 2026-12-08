@@ -431,6 +431,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 	// Build history slice for the agent, excluding only the just-added user message.
 	historyPayload := chatHistoryPayload(history, req.Message)
 	previousTools := previousTurnTools(history)
+	locale := h.chatUserLocale(r.Context(), userID)
 
 	// SSE response setup
 	flusher, ok := w.(http.Flusher)
@@ -474,8 +475,9 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 					_ = sink.Send(agent.SSEEvent{
 						Type:  agent.EventProgress,
 						ID:    req.MessageID,
-						Step:  "model_wait",
-						Delta: "Das lokale Modell arbeitet noch. Du kannst die Sitzung wechseln oder eine neue Sitzung starten.",
+						Step:  agent.CodeModelWait,
+						Code:  agent.CodeModelWait,
+						Delta: agent.ModelWaitText,
 					})
 				}
 			case <-heartbeatDone:
@@ -494,6 +496,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		IsAdmin:   middleware.GetIsAdmin(r.Context()),
 
 		PreviousTurnTools: previousTools,
+		Locale:            locale,
 	}, sink)
 
 	// Join the heartbeat goroutine BEFORE fallback error emission, snapshot, or
@@ -507,7 +510,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			slog.Error("agent chat stream failed", "error", streamErr)
 			doneSent, errorSent := sink.streamTerminated()
 			if !doneSent && !errorSent {
-				_ = sink.Send(agent.SSEEvent{Type: agent.EventError, ID: req.MessageID, Error: safeChatStreamError(streamErr.Error())})
+				_ = sink.Send(agent.ChatErrorFor(streamErr).Event(req.MessageID))
 			}
 		}
 	}
@@ -582,6 +585,14 @@ type persistedChatMetadata struct {
 	// StopReason is the stop_reason of chat.done (completed or hop_limit).
 	StopReason    string `json:"stop_reason,omitempty"`
 	ContextWindow int    `json:"context_window,omitempty"`
+	// Code and Params are the code of a chat.error or chat.user_question
+	// message; the history view renders the message from them.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
+	// CodeText is the English fallback text of the code, appended to the
+	// content; the view replaces only this tail, so a partial answer streamed
+	// before an error or a question stays.
+	CodeText string `json:"code_text,omitempty"`
 }
 
 type chatPersistSnapshot struct {
@@ -596,6 +607,9 @@ type chatPersistSnapshot struct {
 	stopReason    string
 	contextWindow int
 	isError       bool
+	code          string
+	params        map[string]any
+	codeText      string
 }
 
 // metadataJSON returns the value of chat_messages.metadata, or nil when the
@@ -609,8 +623,11 @@ func (snap chatPersistSnapshot) metadataJSON() []byte {
 		Hops:          snap.hops,
 		StopReason:    snap.stopReason,
 		ContextWindow: snap.contextWindow,
+		Code:          snap.code,
+		Params:        snap.params,
+		CodeText:      snap.codeText,
 	}
-	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 {
+	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 && meta.Code == "" {
 		return nil
 	}
 	raw, _ := json.Marshal(meta)
@@ -633,6 +650,9 @@ type chatPersistSink struct {
 	doneSent         bool
 	errorSent        bool
 	isError          bool
+	code             string
+	params           map[string]any
+	codeText         string
 }
 
 func (s *chatPersistSink) streamTerminated() (doneSent, errorSent bool) {
@@ -689,6 +709,9 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 		stopReason:    s.stopReason,
 		contextWindow: s.contextWindow,
 		isError:       s.isError,
+		code:          s.code,
+		params:        maps.Clone(s.params),
+		codeText:      s.codeText,
 	}
 }
 
@@ -820,11 +843,17 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			})
 		}
 	case agent.EventUserQuestion:
-		if q := strings.TrimSpace(event.Question); q != "" {
+		q := strings.TrimSpace(event.Question)
+		if q != "" {
 			if s.assistantContent.Len() > 0 {
 				s.assistantContent.WriteString("\n\n")
 			}
 			s.assistantContent.WriteString(q)
+		}
+		if event.Code != "" {
+			s.code = event.Code
+			s.params = maps.Clone(event.Params)
+			s.codeText = q
 		}
 	case agent.EventDone:
 		s.doneSent = true
@@ -843,11 +872,17 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 	case agent.EventError:
 		s.errorSent = true
 		s.isError = true
-		if errText := strings.TrimSpace(event.Error); errText != "" {
+		errText := strings.TrimSpace(event.Error)
+		if errText != "" {
 			if s.assistantContent.Len() > 0 {
 				s.assistantContent.WriteString("\n\n")
 			}
 			s.assistantContent.WriteString(errText)
+		}
+		if event.Code != "" {
+			s.code = event.Code
+			s.params = maps.Clone(event.Params)
+			s.codeText = errText
 		}
 	}
 	s.mu.Unlock()
@@ -886,22 +921,18 @@ func sanitizePersistedToolSummary(value string) string {
 	return truncatePersistRunes(value, 4096)
 }
 
-func safeChatStreamError(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "Unbekannter Fehler"
+// chatUserLocale returns the user's interface language for the chat prompt,
+// or "" when it cannot be read; the chat then works without it.
+func (h *Handler) chatUserLocale(ctx context.Context, userID string) string {
+	user, err := h.DB.GetUserByID(ctx, userID)
+	if err != nil || user == nil {
+		slog.Debug("chat: user locale unavailable", "error", err)
+		return ""
 	}
-	lower := strings.ToLower(value)
-	switch {
-	case strings.Contains(lower, "context deadline exceeded"):
-		return "Chat nicht verfügbar: Zeitlimit überschritten."
-	case strings.Contains(lower, "context canceled"):
-		return "Chat abgebrochen."
-	case strings.Contains(lower, "context window"):
-		return "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
-	default:
-		return "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar."
+	if !model.IsSupportedUserLocale(user.Locale) {
+		return ""
 	}
+	return user.Locale
 }
 
 // previousTurnTools returns the tools called in the most recent assistant turn

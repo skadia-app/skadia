@@ -140,9 +140,9 @@ func (u *ChatUsage) UnmarshalJSON(raw []byte) error {
 }
 
 type ChatError struct {
-	Message string `json:"message"`
-	Type    string `json:"type,omitempty"`
-	Code    string `json:"code,omitempty"`
+	Message string    `json:"message"`
+	Type    string    `json:"type,omitempty"`
+	Code    ErrorCode `json:"code,omitempty"`
 }
 
 type ChatStream interface {

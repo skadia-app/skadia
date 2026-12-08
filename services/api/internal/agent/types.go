@@ -18,6 +18,9 @@ type ChatRequest struct {
 	// PreviousTurnTools lists the tools called in the session's previous
 	// assistant turn; index and domains mode preload them.
 	PreviousTurnTools []string `json:"-"`
+	// Locale is the user's interface language (users.locale); the model uses
+	// it as the default answer language.
+	Locale string `json:"-"`
 }
 
 type ChatHistoryMessage struct {
@@ -104,6 +107,11 @@ type SSEEvent struct {
 	Usage         *TokenUsage `json:"usage,omitempty"`
 	ContextUsage  *TokenUsage `json:"context_usage,omitempty"`
 	Error         string      `json:"error,omitempty"`
+	// Code and Params let the browser render the event in the interface
+	// language (chatPage.codes.<code>); the text fields above stay the
+	// English fallback. Params values are strings or numbers.
+	Code   string         `json:"code,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 type TokenUsage struct {
@@ -138,6 +146,10 @@ type ToolRuntimeResult struct {
 	Summary  string
 	AskUser  bool
 	Question string
+	// QuestionCode and QuestionParams are the code of the question
+	// (CodeCreateMissingObject); Question is its English fallback.
+	QuestionCode   string
+	QuestionParams map[string]any
 }
 
 type ChatStream interface {

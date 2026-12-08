@@ -281,6 +281,20 @@ func (p *livePacer) takeTurn429() bool {
 	return seen
 }
 
+// isRateLimited reports whether err is an upstream HTTP 429 or a stream error
+// object that stands for one.
+func isRateLimited(err error) bool {
+	var httpErr *llmwire.UpstreamHTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.Status == http.StatusTooManyRequests
+	}
+	var streamErr *llmwire.UpstreamStreamError
+	if errors.As(err, &streamErr) {
+		return streamErr.Status == http.StatusTooManyRequests
+	}
+	return false
+}
+
 type pacedStream struct {
 	inner agent.ChatStream
 	pacer *livePacer
@@ -292,7 +306,7 @@ func (s *pacedStream) Current() llmwire.ChatStreamEvent {
 	event := s.inner.Current()
 	if event.Error != nil {
 		s.pacer.noteError(event.Error.Message)
-		if strings.Contains(event.Error.Message, "429") {
+		if isRateLimited(llmwire.NewUpstreamStreamError("chat stream", event.Error)) {
 			s.pacer.note429()
 		}
 	}
@@ -303,7 +317,7 @@ func (s *pacedStream) Err() error {
 	err := s.inner.Err()
 	if err != nil {
 		s.pacer.noteError(err.Error())
-		if strings.Contains(err.Error(), "429") {
+		if isRateLimited(err) {
 			s.pacer.note429()
 		}
 	}

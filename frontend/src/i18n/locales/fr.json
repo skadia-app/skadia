@@ -7577,6 +7577,7 @@
       "upstream_rejected": "Le fournisseur du modèle a refusé la demande.",
       "unavailable": "Chat indisponible : le modèle ou un outil est actuellement injoignable.",
       "unknown": "Chat indisponible : erreur inconnue.",
+      "cancelled": "Chat interrompu.",
       "create_missing_object": "Cet élément ({{object}}) n’existe pas encore. Dois-je le créer ?",
       "create_missing_object_named": "L’élément « {{name}} » ({{object}}) n’existe pas encore. Dois-je le créer ?",
       "objects": {

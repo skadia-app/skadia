@@ -194,7 +194,7 @@ func (r *AgentToolRuntime) executeGuardedRead(ctx context.Context, req agent.Too
 		needed := &errExternalReadConfirmNeeded{
 			ToolName: tool.Name,
 			Purpose:  purpose,
-			Summary:  fmt.Sprintf("Externe Abfrage für %s (%s) ausführen?", tool.Name, purpose),
+			Summary:  fmt.Sprintf("Run external query for %s (%s)?", tool.Name, purpose),
 			Preview: map[string]any{
 				"kind":    "external_read",
 				"purpose": purpose,
@@ -491,7 +491,13 @@ func (r *AgentToolRuntime) executeConfirmedWrite(ctx context.Context, req agent.
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "TAG_NOT_FOUND") {
-			return agent.ToolRuntimeResult{AskUser: true, Question: tagNotFoundQuestion(req.Args)}, nil
+			question, params := tagNotFoundQuestion(req.Args)
+			return agent.ToolRuntimeResult{
+				AskUser:        true,
+				Question:       question,
+				QuestionCode:   agent.CodeCreateMissingObject,
+				QuestionParams: params,
+			}, nil
 		}
 		return agent.ToolRuntimeResult{}, err
 	}
@@ -591,16 +597,20 @@ func marshalToolResult(result any) string {
 	return string(raw)
 }
 
-func tagNotFoundQuestion(args json.RawMessage) string {
+// tagNotFoundQuestion returns the English question for a missing tag and the
+// params of agent.CodeCreateMissingObject.
+func tagNotFoundQuestion(args json.RawMessage) (string, map[string]any) {
 	var in struct {
 		TagName string `json:"tag_name"`
 	}
 	_ = json.Unmarshal(args, &in)
+	params := map[string]any{agent.ParamObject: agent.MissingObjectTag}
 	name := strings.TrimSpace(in.TagName)
 	if name == "" {
-		return "Der Tag existiert noch nicht. Soll ich ihn zuerst erstellen?"
+		return "The tag does not exist yet. Should I create it first?", params
 	}
-	return fmt.Sprintf("Der Tag %q existiert noch nicht. Soll ich ihn zuerst erstellen?", name)
+	params[agent.ParamName] = name
+	return fmt.Sprintf("The tag %q does not exist yet. Should I create it first?", name), params
 }
 
 type ToolQuotaState struct {

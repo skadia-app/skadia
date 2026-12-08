@@ -117,7 +117,7 @@ func (c *AnthropicMessagesClient) Complete(ctx context.Context, req ChatRequest)
 			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			retryAfterHeader := resp.Header.Get("Retry-After")
 			resp.Body.Close()
-			httpErr := fmt.Errorf("anthropic messages returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))
+			httpErr := newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
 			if attempt < maxAttempts && isRetryableHTTPStatus(resp.StatusCode) {
 				delay, ok := rcfg.computeDelay(attempt, retryAfterHeader)
 				if ok && waitRetry(ctx, delay) {
@@ -291,17 +291,7 @@ func (s *anthropicStream) Next() bool {
 }
 
 func anthropicStreamProviderError(chatErr *ChatError) error {
-	if chatErr == nil {
-		return nil
-	}
-	msg := strings.TrimSpace(chatErr.Message)
-	if msg == "" {
-		msg = "provider stream error"
-	}
-	if chatErr.Type != "" {
-		return fmt.Errorf("anthropic stream error: %s (type=%s)", msg, chatErr.Type)
-	}
-	return fmt.Errorf("anthropic stream error: %s", msg)
+	return NewUpstreamStreamError("anthropic", chatErr)
 }
 
 func (s *anthropicStream) Current() ChatStreamEvent { return s.current }
@@ -354,7 +344,7 @@ func (s *anthropicStream) open() bool {
 			retryAfterHeader := resp.Header.Get("Retry-After")
 			rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
-			httpErr := fmt.Errorf("anthropic messages returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(rawErr)))
+			var httpErr error = newUpstreamHTTPError("anthropic messages", resp.StatusCode, retryAfterHeader, rawErr)
 			if retry && s.retryBeforeFirstEvent(attempt, retryAfterHeader) {
 				continue
 			}
