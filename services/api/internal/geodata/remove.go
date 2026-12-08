@@ -115,16 +115,58 @@ func (s *steps) sourceRemove(ctx context.Context, in StepInput) (StepResult, err
 		}
 		slog.Info("geodata: source files removed", "source", id, "freed_bytes", freed)
 	}
+	if a.Kind == AreaKindBBox {
+		s.removeExtract(a, rep, &res)
+	}
 	return res, nil
 }
 
-// sourceFilePaths returns the files that belong to a source file: the file,
-// its filtered copy and the filter's temporary output, its part file and
-// its patch output.
+// removeExtract deletes the extract of a rectangle area with its filtered
+// copy and what an interrupted build left beside it. A file that cannot be
+// deleted is reported in the run.
+func (s *steps) removeExtract(a Area, rep tasks.Reporter, res *StepResult) {
+	if s.cfg.Dirs.OSM == "" {
+		slog.Warn("geodata: extract not removed, OSM data directory not configured", "area", a.ID)
+		rep.SetMessage(MessageSourceFileKept, map[string]any{"source": a.ID, "reason": "volume_not_configured"})
+		return
+	}
+	path, err := s.cfg.Dirs.SourcePath(a.ID)
+	if err != nil {
+		rep.SetMessage(MessageSourceFileKept, map[string]any{"source": a.ID, "error": err.Error()})
+		return
+	}
+	work := extractWorkDir(s.cfg.Dirs.OSM, a.ID)
+	freed := treeSize(work)
+	if err := os.RemoveAll(work); err != nil {
+		freed = 0
+		slog.Warn("geodata: parts of the extract could not be deleted", "area", a.ID, "error", err)
+	}
+	n, err := removeSourceFiles(s.cfg.Dirs.OSM, path)
+	freed += n
+	if freed > 0 {
+		res.Wrote = true
+		if res.Stats.VolumeBytes == nil {
+			res.Stats.VolumeBytes = map[string]int64{}
+		}
+		res.Stats.VolumeBytes[tasks.VolumeOSM] -= freed
+	}
+	if err != nil {
+		slog.Warn("geodata: extract could not be deleted", "area", a.ID, "error", err)
+		rep.SetMessage(MessageSourceFileKept, map[string]any{"source": a.ID, "error": err.Error()})
+		return
+	}
+	slog.Info("geodata: extract removed", "area", a.ID, "freed_bytes", freed)
+}
+
+// sourceFilePaths returns the files that belong to a source file or a
+// rectangle's extract: the file, its filtered copy and the filter's
+// temporary output, its part file, its patch output and the extract's
+// temporary output.
 func sourceFilePaths(path string) []string {
 	stem := strings.TrimSuffix(path, ".osm.pbf")
 	filtered := osm.FilteredPath(path)
-	return []string{path, filtered, osm.FilteredTempPath(filtered), osm.PartPath(path), stem + "-patched.osm.pbf"}
+	return []string{path, filtered, osm.FilteredTempPath(filtered), osm.PartPath(path), stem + "-patched.osm.pbf",
+		extractTempPath(path)}
 }
 
 // ---------------------------------------------------------------------------
@@ -139,8 +181,10 @@ var (
 	// (directories). They cannot be told apart by source.
 	patchTempPatterns = []string{".osm-patch-*"}
 	// osmTempPatterns (OSM data directory): the diff downloads, the patch
-	// output, the filter's temporary output.
-	osmTempPatterns = append(slices.Clone(patchTempPatterns), "*-patched.osm.pbf", "*-filtered.osm.pbf.tmp")
+	// output, the filter's temporary output, the parts of a rectangle's
+	// extract (directories) and its temporary output.
+	osmTempPatterns = append(slices.Clone(patchTempPatterns), "*-patched.osm.pbf", "*-filtered.osm.pbf.tmp",
+		extractWorkPrefix+"*", "*"+SourceFileSuffix+".tmp")
 	// demTempPatterns (DEM_DATA_DIR/glo30_tiles): the per-call conversion
 	// directories of the elevation download.
 	demTempPatterns = []string{"download-*"}
