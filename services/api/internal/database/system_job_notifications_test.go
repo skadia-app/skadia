@@ -116,4 +116,66 @@ func TestSystemJobCompletion_NotifiesActiveAdminsOnFailure(t *testing.T) {
 	if count(admin1) != 1 || count(admin2) != 1 {
 		t.Fatalf("tx: admins got (%d, %d) notifications, want (1, 1)", count(admin1), count(admin2))
 	}
+
+	// A failure of the admin's own job of that type does not suppress the
+	// system notification.
+	if _, err := pool.Exec(ctx, `DELETE FROM notifications WHERE user_id IN ($1, $2)`, admin1, admin2); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	own, err := db.InsertBackgroundJob(ctx, admin1, jobType, nil, nil, 0)
+	if err != nil {
+		t.Fatalf("insert own job: %v", err)
+	}
+	if err := db.CompleteBackgroundJob(ctx, own, true, "own failure"); err != nil {
+		t.Fatalf("complete own job: %v", err)
+	}
+	if count(admin1) != 1 {
+		t.Fatalf("own failure: admin got %d notifications, want 1", count(admin1))
+	}
+	runSystemJob(true, "boom")
+	if count(admin1) != 2 || count(admin2) != 1 {
+		t.Fatalf("system failure after own failure: admins got (%d, %d), want (2, 1)", count(admin1), count(admin2))
+	}
+}
+
+// An admin's cancellation or an orderly shutdown of a user's job notifies
+// nobody; an ordinary failure still notifies the user.
+func TestUserJobCompletion_StopsNotifyNobody(t *testing.T) {
+	pool := testdb.Open(t)
+	db := &DB{Pool: pool}
+	ctx := context.Background()
+	jobType := "usrstop_" + uuid.NewString()[:8]
+	userID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, username, email, email_verified, registration_source)
+		VALUES ($1, $2, $3, true, 'test')`, userID, "usrstop_"+userID[:8], "usrstop_"+userID[:8]+"@example.com"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM notifications WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(bg, `DELETE FROM background_jobs WHERE job_type = $1`, jobType)
+		_, _ = pool.Exec(bg, `DELETE FROM users WHERE id = $1`, userID)
+	})
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE user_id = $1 AND data->'params'->>'jobType' = $2`,
+			userID, jobType).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, errText := range []string{"cancelled", "shutdown", "boom"} {
+		id, err := db.InsertBackgroundJob(ctx, userID, jobType, nil, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.CompleteBackgroundJob(ctx, id, true, errText); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("notifications = %d, want 1 (only the ordinary failure)", n)
+	}
 }
