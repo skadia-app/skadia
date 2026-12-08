@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-func TestRouteQueryMatchesPythonRouterCases(t *testing.T) {
-	small := GetProfile("small", "", nil)
+func TestScoreDomainsMatchesPythonRouterCases(t *testing.T) {
 	tests := []struct {
 		query      string
 		wantDomain string
@@ -24,19 +23,18 @@ func TestRouteQueryMatchesPythonRouterCases(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
-			got := RouteQuery(tt.query, &small)
-			if !containsString(got.Domains, tt.wantDomain) {
-				t.Fatalf("domains = %#v, want %q", got.Domains, tt.wantDomain)
+			got := scoredDomains(tt.query)
+			if !containsString(got, tt.wantDomain) {
+				t.Fatalf("domains = %#v, want %q", got, tt.wantDomain)
 			}
-			if len(got.Domains) > 2 {
-				t.Fatalf("domains = %#v, want max 2", got.Domains)
+			if len(got) > 2 {
+				t.Fatalf("domains = %#v, want max 2", got)
 			}
 		})
 	}
 }
 
-func TestRouteQueryAvoidsSubstringFalsePositives(t *testing.T) {
-	small := GetProfile("small", "", nil)
+func TestScoreDomainsAvoidsSubstringFalsePositives(t *testing.T) {
 	tests := []struct {
 		name         string
 		query        string
@@ -54,9 +52,9 @@ func TestRouteQueryAvoidsSubstringFalsePositives(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := RouteQuery(tt.query, &small)
-			if containsString(got.Domains, tt.rejectDomain) {
-				t.Fatalf("RouteQuery(%q) = %#v, unexpectedly matched %q", tt.query, got.Domains, tt.rejectDomain)
+			got := scoredDomains(tt.query)
+			if containsString(got, tt.rejectDomain) {
+				t.Fatalf("scoreDomains(%q) = %#v, unexpectedly matched %q", tt.query, got, tt.rejectDomain)
 			}
 		})
 	}
@@ -68,8 +66,7 @@ func TestRouteQueryAvoidsSubstringFalsePositives(t *testing.T) {
 	}
 }
 
-func TestRouteQueryMatchesSubjectiveRoutingPhrases(t *testing.T) {
-	small := GetProfile("small", "", nil)
+func TestScoreDomainsMatchesSubjectiveRoutingPhrases(t *testing.T) {
 	tests := []string{
 		"Plane mir eine schoene Gravel-Runde mit wenig Verkehr",
 		"Ich brauche eine Pendeln-Route",
@@ -80,16 +77,15 @@ func TestRouteQueryMatchesSubjectiveRoutingPhrases(t *testing.T) {
 	}
 	for _, query := range tests {
 		t.Run(query, func(t *testing.T) {
-			got := RouteQuery(query, &small)
-			if !containsString(got.Domains, "routing") {
-				t.Fatalf("domains = %#v, want routing", got.Domains)
+			got := scoredDomains(query)
+			if !containsString(got, "routing") {
+				t.Fatalf("domains = %#v, want routing", got)
 			}
 		})
 	}
 }
 
-func TestRouteQueryMatchesRoutingDiagnosticsAndExternalLookupPhrases(t *testing.T) {
-	small := GetProfile("small", "", nil)
+func TestScoreDomainsMatchesRoutingDiagnosticsAndExternalLookupPhrases(t *testing.T) {
 	tests := []string{
 		"Plane eine Rundtour ab meinem gespeicherten Standort mit hohem Waldanteil",
 		"Finde die Koordinaten für einen unbekannten Ort und prüfe die Routing-Abdeckung",
@@ -100,9 +96,9 @@ func TestRouteQueryMatchesRoutingDiagnosticsAndExternalLookupPhrases(t *testing.
 	}
 	for _, query := range tests {
 		t.Run(query, func(t *testing.T) {
-			got := RouteQuery(query, &small)
-			if !containsString(got.Domains, "routing") {
-				t.Fatalf("domains = %#v, want routing", got.Domains)
+			got := scoredDomains(query)
+			if !containsString(got, "routing") {
+				t.Fatalf("domains = %#v, want routing", got)
 			}
 		})
 	}
@@ -221,7 +217,7 @@ func TestKeywordPreselectionKeepsGoalToolsAlongsidePointToPoint(t *testing.T) {
 	}
 }
 
-func TestRouteQueryPrioritizesSegmentBestzeitOverActivityTitleSearch(t *testing.T) {
+func TestKeywordPreselectionPrioritizesSegmentBestzeitOverActivityTitleSearch(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	plan := keywordPreselection("Wann bin ich meine Bestzeit auf dem Forsttrail gefahren?", small)
 	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "segments" {
@@ -232,7 +228,7 @@ func TestRouteQueryPrioritizesSegmentBestzeitOverActivityTitleSearch(t *testing.
 	}
 }
 
-func TestRouteQueryPrioritizesSegmentPROverRoutingKeywords(t *testing.T) {
+func TestKeywordPreselectionPrioritizesSegmentPROverRoutingKeywords(t *testing.T) {
 	small := GetProfile("small", "", nil)
 	plan := keywordPreselection("Habe ich einen Segment PR auf der direkten Route am Waldsee?", small)
 	if len(plan.KeywordDomains) == 0 || plan.KeywordDomains[0] != "segments" {
@@ -243,17 +239,17 @@ func TestRouteQueryPrioritizesSegmentPROverRoutingKeywords(t *testing.T) {
 	}
 }
 
-func TestRouteQueryFallbackAndLargeProfile(t *testing.T) {
-	small := GetProfile("small", "", nil)
-	if got := RouteQuery("Hallo", &small); !reflect.DeepEqual(got.Domains, []string{"activities", "health"}) || got.Confidence != 0.3 {
-		t.Fatalf("fallback = %+v", got)
+func TestScoreDomainsFallback(t *testing.T) {
+	domains, confidence, isFallback := scoreDomains("Hallo")
+	if !reflect.DeepEqual(domains, []string{"activities", "health"}) || confidence != 0.3 || !isFallback {
+		t.Fatalf("fallback = %v %v %v", domains, confidence, isFallback)
 	}
+}
 
-	large := GetProfile("large", "", nil)
-	got := RouteQuery("Wie viele Gipfel?", &large)
-	if !reflect.DeepEqual(got.Domains, AllDomains) || got.Confidence != 1.0 {
-		t.Fatalf("large route = %+v, want all domains", got)
-	}
+// scoredDomains returns the keyword-scored domains of a query.
+func scoredDomains(query string) []string {
+	domains, _, _ := scoreDomains(query)
+	return domains
 }
 
 func TestKeywordPreselectionAddsRunSQLOnlyWhenEnabled(t *testing.T) {

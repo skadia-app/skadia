@@ -19,9 +19,6 @@ var ErrChatProfileDisabled = errors.New("chat profile is disabled")
 type ModelProfile struct {
 	Enabled  bool `json:"enabled"`
 	MaxTools int  `json:"max_tools"`
-	// UseRouter is the legacy planner switch. It stays until the planner
-	// reads ToolExposure; presets keep their historic values.
-	UseRouter bool `json:"use_router"`
 	// ToolExposure selects how tools are offered: auto, full, index or
 	// domains. Every preset uses auto.
 	ToolExposure      string  `json:"tool_exposure"`
@@ -44,19 +41,10 @@ type ModelProfile struct {
 	HasContextTokenOverride bool `json:"-"`
 }
 
-// Tool exposure modes. Auto picks the mode from the context budget; the
-// others force a mode.
-const (
-	ToolExposureAuto    = "auto"
-	ToolExposureFull    = "full"
-	ToolExposureIndex   = "index"
-	ToolExposureDomains = "domains"
-)
-
 // IsValidToolExposure reports whether mode is a known tool exposure mode.
 func IsValidToolExposure(mode string) bool {
 	switch mode {
-	case ToolExposureAuto, ToolExposureFull, ToolExposureIndex, ToolExposureDomains:
+	case ExposureAuto, ExposureFull, ExposureIndex, ExposureDomains:
 		return true
 	}
 	return false
@@ -70,28 +58,28 @@ const (
 
 var defaultProfiles = map[string]ModelProfile{
 	"tiny": {
-		Enabled: true, MaxTools: 4, UseRouter: true, ToolExposure: ToolExposureAuto, MaxToolsPerTurn: 1, ToolResultLimit: 5,
+		Enabled: true, MaxTools: 4, ToolExposure: ExposureAuto, MaxToolsPerTurn: 1, ToolResultLimit: 5,
 		EnableSQLAgent: false, FewShotCount: 3, SystemPromptMode: "compact",
 		MaxContextTokens: 4096, HistoryMessages: 5,
 		Temperature: 0.2, TopP: 0.8, PresencePenalty: 0.3, MaxResponseTokens: 1000,
 		MaxHops: 5, ReplayTurns: 0,
 	},
 	"small": {
-		Enabled: true, MaxTools: 6, UseRouter: true, ToolExposure: ToolExposureAuto, MaxToolsPerTurn: 3, ToolResultLimit: 12,
+		Enabled: true, MaxTools: 6, ToolExposure: ExposureAuto, MaxToolsPerTurn: 3, ToolResultLimit: 12,
 		EnableSQLAgent: true, FewShotCount: 3, SystemPromptMode: "compact",
 		MaxContextTokens: 12000, HistoryMessages: 10,
 		Temperature: 0.3, TopP: 0.9, PresencePenalty: 0.3, MaxResponseTokens: 3000,
 		MaxHops: 6, ReplayTurns: 1,
 	},
 	"medium": {
-		Enabled: true, MaxTools: 10, UseRouter: true, ToolExposure: ToolExposureAuto, MaxToolsPerTurn: 4, ToolResultLimit: 15,
+		Enabled: true, MaxTools: 10, ToolExposure: ExposureAuto, MaxToolsPerTurn: 4, ToolResultLimit: 15,
 		EnableSQLAgent: true, FewShotCount: 2, SystemPromptMode: "standard",
 		MaxContextTokens: 32000, HistoryMessages: 20,
 		Temperature: 0.5, TopP: 0.9, PresencePenalty: 0.4, MaxResponseTokens: 6000,
 		MaxHops: 8, ReplayTurns: 2,
 	},
 	"large": {
-		Enabled: true, MaxTools: 20, UseRouter: false, ToolExposure: ToolExposureAuto, MaxToolsPerTurn: 5, ToolResultLimit: 50,
+		Enabled: true, MaxTools: 20, ToolExposure: ExposureAuto, MaxToolsPerTurn: 5, ToolResultLimit: 50,
 		EnableSQLAgent: true, FewShotCount: 0, SystemPromptMode: "rich",
 		MaxContextTokens: 128000, HistoryMessages: 30,
 		Temperature: 0.7, TopP: 0.95, PresencePenalty: 0.5, MaxResponseTokens: 12000,
@@ -329,7 +317,6 @@ func mixProfileAxes(budget, capability ModelProfile) ModelProfile {
 	profile.MaxResponseTokens = budget.MaxResponseTokens
 	profile.MaxContextTokens = budget.MaxContextTokens
 	profile.ReplayTurns = budget.ReplayTurns
-	profile.UseRouter = budget.UseRouter
 	return profile
 }
 
@@ -423,7 +410,6 @@ func applyProfileOverrides(profile *ModelProfile, overrides map[string]any) {
 	if len(overrides) == 0 {
 		return
 	}
-	presetUseRouter := profile.UseRouter
 	for key, value := range overrides {
 		switch key {
 		case "max_tools":
@@ -461,33 +447,23 @@ func applyProfileOverrides(profile *ModelProfile, overrides map[string]any) {
 			}
 		}
 	}
-	applyToolExposureOverride(profile, overrides, presetUseRouter)
+	applyToolExposureOverride(profile, overrides)
 }
 
-// applyToolExposureOverride resolves tool_exposure and the legacy use_router
-// flag of stored overrides. An explicit tool_exposure wins and also drives
-// the legacy UseRouter flag the planner still reads (auto keeps the preset
-// value). Without one, a stored use_router maps to full (false) or auto
-// (true). max_tools never changes the mode.
-func applyToolExposureOverride(profile *ModelProfile, overrides map[string]any, presetUseRouter bool) {
+// applyToolExposureOverride resolves tool_exposure from stored overrides. An
+// explicit valid tool_exposure wins. Without one, the use_router flag that
+// older settings stored maps to full (false) or auto (true). max_tools never
+// changes the mode.
+func applyToolExposureOverride(profile *ModelProfile, overrides map[string]any) {
 	if mode, ok := overrides["tool_exposure"].(string); ok && IsValidToolExposure(mode) {
 		profile.ToolExposure = mode
-		switch mode {
-		case ToolExposureFull:
-			profile.UseRouter = false
-		case ToolExposureIndex, ToolExposureDomains:
-			profile.UseRouter = true
-		default:
-			profile.UseRouter = presetUseRouter
-		}
 		return
 	}
 	if useRouter, ok := overrides["use_router"].(bool); ok {
-		profile.UseRouter = useRouter
 		if useRouter {
-			profile.ToolExposure = ToolExposureAuto
+			profile.ToolExposure = ExposureAuto
 		} else {
-			profile.ToolExposure = ToolExposureFull
+			profile.ToolExposure = ExposureFull
 		}
 	}
 }

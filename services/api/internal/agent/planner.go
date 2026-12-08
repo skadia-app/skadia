@@ -14,15 +14,9 @@ func KeywordToolCandidates(message string, profile *ModelProfile) (reads, writes
 // and domains need a domain hit; write candidates need a write operation on a
 // recognised entity, with or without a domain hit.
 func keywordCandidates(message string, profile *ModelProfile) (reads, writes, domains []string) {
-	keywordProfile := ModelProfile{}
-	if profile != nil {
-		keywordProfile = *profile
-	}
-	// Keyword scoring always runs; the planner's broad scope is not used.
-	keywordProfile.UseRouter = true
-	intent := ClassifyAgentIntent(message, &keywordProfile)
+	intent := ClassifyAgentIntent(message, profile)
 	if !intent.IsFallback {
-		required, optional := readToolsForIntent(message, intent, &keywordProfile)
+		required, optional := readToolsForIntent(message, intent, profile)
 		reads = appendUniqueToolNames(required, optional...)
 		domains = slices.Clone(intent.Domains)
 	}
@@ -318,7 +312,7 @@ func activityOptionalTools(q string, profile *ModelProfile) []string {
 }
 
 // unroutedCoreReadTools defines the deterministic core-first, capability-gated-last
-// fill order used when profile.UseRouter == false (BroadToolScope == true).
+// order of the core fill in the preselection.
 func unroutedCoreReadTools(profile *ModelProfile) []string {
 	core := []string{
 		"query_activities",

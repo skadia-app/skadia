@@ -48,9 +48,7 @@ type AgentIntent struct {
 }
 
 func ClassifyAgentIntent(query string, _ *ModelProfile) AgentIntent {
-	// Always use scored domains (max 2) so skill loading stays focused even
-	// when profile.UseRouter == false (large profile); broad tool selection is
-	// controlled separately by ToolPlan.BroadToolScope.
+	// Scored domains (max 2) keep the preselected skills focused.
 	domains, _, isFallback := scoreDomains(query)
 	if len(domains) == 0 {
 		domains = []string{"activities"}

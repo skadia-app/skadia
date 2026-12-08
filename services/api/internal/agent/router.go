@@ -6,11 +6,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 )
 
-type RouteResult struct {
-	Domains    []string
-	Confidence float64
-}
-
 type suffixRule struct {
 	suffix   string
 	minRunes int
@@ -252,18 +247,6 @@ var DomainTools = map[string][]string{
 
 var GlobalTools = []string{"run_sql"}
 var AllDomains = []string{"activities", "health", "training", "gear", "documents", "geo", "segments", "photos", "routing"}
-
-func RouteQuery(query string, profile *ModelProfile) RouteResult {
-	if profile == nil {
-		p := GetProfile("small", "", nil)
-		profile = &p
-	}
-	if !profile.UseRouter {
-		return RouteResult{Domains: append([]string(nil), AllDomains...), Confidence: 1.0}
-	}
-	domains, confidence, _ := scoreDomains(query)
-	return RouteResult{Domains: domains, Confidence: confidence}
-}
 
 func scoreDomains(query string) ([]string, float64, bool) {
 	q := normalizeQuery(query)
