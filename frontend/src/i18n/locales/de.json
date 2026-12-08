@@ -1450,9 +1450,6 @@
       }
     },
     "routing": {
-      "landmarks": {
-        "started": "Landmark-Build gestartet"
-      },
       "tiles": {
         "already_running": "Tile-Build läuft bereits",
         "started": "Tile-Build gestartet"
