@@ -33,6 +33,9 @@ const (
 	WarnSizeUnknown       = "size_unknown"       // {source}: no size known for the source file
 	WarnDatabaseUnchecked = "database_unchecked" // {bytes}: database growth that the disk check cannot see
 	WarnDiskCheckFailed   = "disk_check_failed"  // {errors}: a volume could not be probed
+	// {area, kind, areas}: a build of the area may rewrite cells of kind that
+	// the other areas share (harmless, the builders are inclusive).
+	WarnSharedCells = "shared_cells"
 	// {area}: the area's explicit category list names no category this
 	// version knows; its import fails until an admin picks categories.
 	WarnCategoriesUnknown = "categories_unknown"
@@ -594,6 +597,8 @@ func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 type stepBuilder struct {
 	r    rates
 	plan AreaPlan
+	// freed are the sources already counted as freed in this preview.
+	freed map[string]bool
 	// conditional marks the steps added next as Conditional.
 	conditional bool
 }
@@ -754,7 +759,14 @@ func decideSteps(s WorkState, fetchChanges bool) []decidedStep {
 // is known only after it ran: the preview assumes it does and marks the
 // steps that depend on it Conditional.
 func planSteps(a Area, in areaInputs, r rates, others []Area) (AreaPlan, []PlanWarning) {
-	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}}
+	return planStepsIn(a, in, r, others, map[string]bool{})
+}
+
+// planStepsIn is planSteps within a preview of several areas: freed holds
+// the sources an earlier removal of the preview already counted as freed,
+// so that a source shared by two removed areas counts once.
+func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string]bool) (AreaPlan, []PlanWarning) {
+	b := &stepBuilder{r: r, plan: AreaPlan{ID: a.ID}, freed: freed}
 	if !a.Pending() {
 		return b.finish(a, in), nil
 	}
@@ -889,7 +901,8 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 }
 
 // removalStep estimates osm_remove and source_remove: the source files no
-// other area lists are freed.
+// other area lists are freed, each once per preview. others are the areas
+// that remain (without those being deleted).
 func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []Area) []PlanWarning {
 	st := PlanStep{Step: step, sizeMeasured: true, dbMeasured: true, removal: true}
 	if step != StepSourceRemove {
@@ -909,8 +922,14 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 				Params: map[string]any{"area": a.ID, "source": id, "areas": users}})
 			continue
 		}
+		if b.freed[id] {
+			continue
+		}
 		if src, ok := in.sources[id]; ok && src.State == SourcePresent && src.SizeBytes != nil {
 			st.FreedBytes += *src.SizeBytes
+			if b.freed != nil {
+				b.freed[id] = true
+			}
 		}
 	}
 	b.add(st)
@@ -984,8 +1003,68 @@ func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 	if err != nil {
 		return AreaPlan{}, err
 	}
-	p, _ := planSteps(a, in, r, areas)
+	p, _ := planSteps(a, in, r, remainingAreas(areas, nil, nil))
 	return p, nil
+}
+
+// remainingAreas returns the areas as they would be after the changes of a
+// preview (hypo, with the new areas in order), without the areas being
+// deleted: the areas that still use sources and cells afterwards.
+func remainingAreas(stored []Area, hypo map[string]Area, order []string) []Area {
+	var out []Area
+	seen := map[string]bool{}
+	for _, a := range stored {
+		seen[a.ID] = true
+		if h, ok := hypo[a.ID]; ok {
+			a = h
+		}
+		if !a.HasOp(OpDelete) {
+			out = append(out, a)
+		}
+	}
+	for _, id := range order {
+		if a := hypo[id]; !seen[id] && !a.HasOp(OpDelete) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// sharedCellSteps are the builds that may rewrite the cells of a neighbour
+// (inclusive builders), with the kind and the feature of their cells.
+var sharedCellSteps = []struct {
+	step    StepID
+	kind    CellKind
+	feature Feature
+}{
+	{StepCoverageBuild, KindCoverageTile, FeatureCoverage},
+	{StepRoutingTiles, KindRoutingTile, FeatureRoutingBadRouter},
+}
+
+// sharedCellWarnings warns, per build step of the area's plan, when other
+// remaining areas with the same feature share a cell of its kind.
+func sharedCellWarnings(a Area, ap AreaPlan, others []Area) []PlanWarning {
+	var warns []PlanWarning
+	for _, sc := range sharedCellSteps {
+		if !ap.HasStep(sc.step) {
+			continue
+		}
+		mine := CellIDsFor(sc.kind, a.BBox)
+		var users []string
+		for _, o := range others {
+			if o.ID == a.ID || !o.HasFeature(sc.feature) {
+				continue
+			}
+			if slices.ContainsFunc(CellIDsFor(sc.kind, o.BBox), func(c string) bool { return slices.Contains(mine, c) }) {
+				users = append(users, o.ID)
+			}
+		}
+		if len(users) > 0 {
+			warns = append(warns, PlanWarning{Code: WarnSharedCells,
+				Params: map[string]any{"area": a.ID, "kind": string(sc.kind), "areas": users}})
+		}
+	}
+	return warns
 }
 
 // BuildPlan returns, for hypothetical changes, the steps per changed area
@@ -1009,12 +1088,8 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	if err != nil {
 		return Plan{}, err
 	}
-	var others []Area
-	for _, a := range areas {
-		if h, ok := hypo[a.ID]; !ok || !h.HasOp(OpDelete) {
-			others = append(others, a)
-		}
-	}
+	others := remainingAreas(areas, hypo, order)
+	freed := map[string]bool{}
 	plan := Plan{Areas: []AreaPlan{}, Warnings: []PlanWarning{}}
 	var need tasks.DiskNeed
 	for _, id := range order {
@@ -1024,8 +1099,9 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 			return Plan{}, err
 		}
 		plan.Warnings = append(plan.Warnings, warns...)
-		ap, warns := planSteps(a, in, r, others)
+		ap, warns := planStepsIn(a, in, r, others, freed)
 		plan.Warnings = append(plan.Warnings, warns...)
+		plan.Warnings = append(plan.Warnings, sharedCellWarnings(a, ap, others)...)
 		if ap.HasStep(StepOSMImport) && CategoriesUnknown(a.Categories) {
 			plan.Warnings = append(plan.Warnings, PlanWarning{Code: WarnCategoriesUnknown,
 				Params: map[string]any{"area": a.ID}})
