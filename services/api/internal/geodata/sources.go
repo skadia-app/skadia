@@ -160,9 +160,12 @@ const minPartShare = 1e-9
 //     inside its bbox uncovered.
 //  2. A candidate country with subdivisions is replaced by its direct
 //     subdivisions intersecting the rectangle when there are at most two and
-//     their union covers the country's part of the rectangle (≤ 1 %
-//     uncovered); otherwise its own file stays. Only one level is
-//     descended; a country below a country is not a subdivision.
+//     their union together with the sources chosen for the other candidates
+//     (never the country's own file) covers the country's part of the
+//     rectangle (≤ 1 % uncovered); otherwise its own file stays. Countries
+//     are decided largest polygon first, and a replacement stands only while
+//     every replaced country stays covered (pickCountrySources). Only one
+//     level is descended; a country below a country is not a subdivision.
 //  3. A country whose file is present in geo_sources is kept as it is.
 //  4. Nothing intersects: *AreaError CodeNoSource. A part of the rectangle
 //     outside every chosen polygon (more than 1 %) adds WarnOutsideCoverage.
@@ -217,22 +220,23 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 		return SourceChoice{}, err
 	}
 
+	var live []osm.Region // candidates with a part of the rectangle
+	for _, c := range cands {
+		if parts[c.ID].share > minPartShare {
+			live = append(live, c)
+		}
+	}
+	picks, err := pickCountrySources(ctx, q, b, live, children, parts, present)
+	if err != nil {
+		return SourceChoice{}, err
+	}
 	var chosen []string
 	viaSubdivisions := map[string]bool{} // country id → represented by subdivisions only
-	for _, c := range cands {
-		if parts[c.ID].share <= minPartShare {
-			continue
+	for _, c := range live {
+		if src := picks[c.ID]; len(src) != 1 || src[0] != c.ID {
+			viaSubdivisions[c.ID] = true
 		}
-		subs, err := subdivisionsFor(ctx, q, b, c, children[c.ID], parts, present[c.ID])
-		if err != nil {
-			return SourceChoice{}, err
-		}
-		if len(subs) == 0 {
-			chosen = appendNew(chosen, c.ID)
-			continue
-		}
-		viaSubdivisions[c.ID] = true
-		for _, s := range subs {
+		for _, s := range picks[c.ID] {
 			chosen = appendNew(chosen, s)
 		}
 	}
@@ -305,12 +309,13 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 	return out, nil
 }
 
-// subdivisionsFor applies rules 2 and 3 to a candidate country: the
-// subdivisions that stand in for its file, or nil for the file itself.
-func subdivisionsFor(ctx context.Context, q Querier, b BBox, c osm.Region, kids []osm.Region,
-	parts map[string]rectPart, present bool) ([]string, error) {
+// eligibleSubdivisions applies rule 3 and the count limit of rule 2 to a
+// candidate: its direct subdivisions with a part of the rectangle when there
+// are one or two of them, the candidate is a country and its file is not on
+// disk; nil otherwise (the candidate's own file is its source).
+func eligibleSubdivisions(c osm.Region, kids []osm.Region, parts map[string]rectPart, present bool) []string {
 	if c.Class != osm.ClassCountry || present {
-		return nil, nil
+		return nil
 	}
 	var subs []string
 	for _, k := range kids {
@@ -318,17 +323,80 @@ func subdivisionsFor(ctx context.Context, q Querier, b BBox, c osm.Region, kids 
 			subs = append(subs, k.ID)
 		}
 	}
-	if len(subs) == 0 || len(subs) > maxSubdivisionSources {
-		return nil, nil
+	if len(subs) > maxSubdivisionSources {
+		return nil
 	}
-	share, err := uncoveredShare(ctx, q, b, c.ID, subs)
-	if err != nil {
-		return nil, err
+	return subs
+}
+
+// pickCountrySources applies rules 2 and 3: per candidate the sources that
+// stand for it, its subdivisions or its own file. A country's subdivisions
+// replace its file when its part of the rectangle is covered (≤ 1 %
+// uncovered) by the union of those subdivisions and the sources picked for
+// every other candidate (never its own file): a strip of the country's
+// buffer lying in a neighbour is covered by that neighbour's source.
+// Because the coverage of one country depends on the picks of the others,
+// countries are switched one by one, largest polygon first (then by id), and
+// a switch is kept only when every switched country, the new one included,
+// is still covered under the picks that result. Each country is tried once:
+// a later switch replaces a file by parts of it and so mostly takes coverage
+// away, and the fixed order keeps the result deterministic.
+func pickCountrySources(ctx context.Context, q Querier, b BBox, live []osm.Region,
+	children map[string][]osm.Region, parts map[string]rectPart, present map[string]bool) (map[string][]string, error) {
+	picks := map[string][]string{}
+	subsOf := map[string][]string{}
+	var order []osm.Region
+	for _, c := range live {
+		picks[c.ID] = []string{c.ID}
+		if subs := eligibleSubdivisions(c, children[c.ID], parts, present[c.ID]); len(subs) > 0 {
+			subsOf[c.ID] = subs
+			order = append(order, c)
+		}
 	}
-	if share > coverTolerance {
-		return nil, nil
+	slices.SortFunc(order, func(x, y osm.Region) int {
+		if ax, ay := parts[x.ID].fullArea, parts[y.ID].fullArea; ax != ay {
+			if ax > ay {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(x.ID, y.ID)
+	})
+	// covered reports whether country id's part is covered by its own picks
+	// and the picks of the other candidates.
+	covered := func(id string) (bool, error) {
+		var cover []string
+		for _, c := range live {
+			cover = append(cover, picks[c.ID]...)
+		}
+		cover = slices.DeleteFunc(cover, func(s string) bool { return s == id })
+		share, err := uncoveredShare(ctx, q, b, id, cover)
+		if err != nil {
+			return false, err
+		}
+		return share <= coverTolerance, nil
 	}
-	return subs, nil
+	var switched []string
+	for _, c := range order {
+		picks[c.ID] = subsOf[c.ID]
+		ok := true
+		for _, id := range append(slices.Clone(switched), c.ID) {
+			hold, err := covered(id)
+			if err != nil {
+				return nil, err
+			}
+			if !hold {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			switched = append(switched, c.ID)
+		} else {
+			picks[c.ID] = []string{c.ID}
+		}
+	}
+	return picks, nil
 }
 
 // approximateBorders warns for every pair of countries that both come only
