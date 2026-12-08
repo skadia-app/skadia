@@ -111,7 +111,7 @@ func (db *DB) UpsertTagZone(ctx context.Context, tagID, userID string, zone mode
 	var z *model.TagZone
 	if zone.ZoneType == "polygon" && zone.Polygon != nil {
 		row := db.Pool.QueryRow(ctx, fmt.Sprintf(`
-			INSERT INTO tag_zones (tag_id, zone_type, polygon)
+			INSERT INTO tag_zones AS tz (tag_id, zone_type, polygon)
 			VALUES ($1, 'polygon', ST_GeomFromGeoJSON($2))
 			ON CONFLICT (tag_id) DO UPDATE SET
 				zone_type  = EXCLUDED.zone_type,
@@ -130,7 +130,7 @@ func (db *DB) UpsertTagZone(ctx context.Context, tagID, userID string, zone mode
 		lng := zone.Center[0]
 		lat := zone.Center[1]
 		row := db.Pool.QueryRow(ctx, fmt.Sprintf(`
-			INSERT INTO tag_zones (tag_id, zone_type, center, radius_m)
+			INSERT INTO tag_zones AS tz (tag_id, zone_type, center, radius_m)
 			VALUES ($1, 'circle', ST_SetSRID(ST_MakePoint($2, $3), 4326), $4)
 			ON CONFLICT (tag_id) DO UPDATE SET
 				zone_type  = EXCLUDED.zone_type,

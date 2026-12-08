@@ -97,6 +97,9 @@ type Config struct {
 	MLCallbackSecret string // shared secret for ML callbacks
 	MLLLMBrokerToken string // token for ML-to-API broker calls; defaults to MLCallbackSecret
 
+	// Automation webhooks
+	WebhookAllowedEndpoints string // comma-separated admin allowlist for private/plain-HTTP webhook targets
+
 	// Routing
 	BRouterURL       string // e.g. http://brouter:17777
 	MartinURL        string // e.g. http://martin:3000
@@ -254,6 +257,8 @@ func Load() (*Config, error) {
 		MLServiceURL:     getEnvDefault("ML_SERVICE_URL", "http://ml:8000"),
 		MLCallbackSecret: getSecret("ML_CALLBACK_SECRET", ""),
 		MLLLMBrokerToken: getSecret("ML_LLM_BROKER_TOKEN", ""),
+
+		WebhookAllowedEndpoints: strings.TrimSpace(os.Getenv("WEBHOOK_ALLOWED_ENDPOINTS")),
 
 		BRouterURL:       os.Getenv("BROUTER_URL"),
 		MartinURL:        getEnvDefault("MARTIN_URL", "http://martin:3000"),

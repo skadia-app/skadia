@@ -3094,6 +3094,8 @@
       "branchActionSurface": "Action de branche",
       "incompleteAction": "{{surface}} \"{{label}}\" est incomplète : {{missing}}",
       "taxonomyConditionValueRequired": "La condition de taxonomie nécessite au moins une valeur dans le groupe {{index}}",
+      "numericConditionValueRequired": "La condition numérique nécessite une valeur numérique valide dans le groupe {{index}}",
+      "numericConditionValueRequiredInBranch": "La condition numérique nécessite une valeur numérique valide dans la branche « Sinon si » {{branch}}, groupe {{index}}",
       "duplicateSportSelection": "La sélection de sport contient des doublons dans le groupe {{index}}"
     },
     "errors": {
@@ -3142,7 +3144,8 @@
       "noMatchesSingle": "Aucune activité ne serait affectée par cette règle.",
       "oneMatch": "1 activité serait affectée.",
       "matchCount": "{{count}} activités seraient affectées.",
-      "truncated": " (L'aperçu affiche les 50 premiers résultats.)"
+      "truncated": " (L'aperçu affiche les 50 premiers résultats.)",
+      "scanCapped": "Seules les {{scanned}} activités les plus récentes sur {{total}} ont été vérifiées."
     },
     "deleteDialog": {
       "title": "Supprimer la règle ?",

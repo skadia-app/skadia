@@ -1,14 +1,45 @@
 package rules
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/tags"
 )
 
 type ruleActionMap map[string]any
+
+var (
+	// ErrInvalidActionParams marks a rule action whose params are malformed.
+	ErrInvalidActionParams = errors.New("invalid action params")
+	// ErrWebhookLimitExceeded marks a rule or user exceeding the webhook caps.
+	ErrWebhookLimitExceeded = errors.New("webhook limit exceeded")
+)
+
+const (
+	// MaxWebhookActionsPerRule caps webhook actions across a rule's flat
+	// actions and all branch actions combined.
+	MaxWebhookActionsPerRule = 3
+	// MaxActiveWebhookRulesPerUser caps active rules containing a webhook action.
+	MaxActiveWebhookRulesPerUser = 10
+)
+
+// paramsError keeps the original message text while matching ErrInvalidActionParams.
+type paramsError struct{ msg string }
+
+func (e *paramsError) Error() string        { return e.msg }
+func (e *paramsError) Is(target error) bool { return target == ErrInvalidActionParams }
+
+func invalidParams(format string, args ...any) error {
+	return &paramsError{msg: fmt.Sprintf(format, args...)}
+}
 
 type systemModifier struct {
 	Action        string
@@ -45,7 +76,7 @@ func systemModifiers() []systemModifier {
 // tagNameByID is user-scoped metadata resolved by the caller; unknown tag IDs are
 // preserved because imports may not have DB context for old explicit tag rules.
 func NormalizeRuleActions(raw json.RawMessage, tagNameByID map[string]string) (json.RawMessage, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, nil
 	}
 	var actions []ruleActionMap
@@ -65,7 +96,7 @@ func NormalizeRuleActions(raw json.RawMessage, tagNameByID map[string]string) (j
 
 // NormalizeRuleBranches applies NormalizeRuleActions to every branch action list.
 func NormalizeRuleBranches(raw json.RawMessage, tagNameByID map[string]string) (json.RawMessage, error) {
-	if len(raw) == 0 || string(raw) == "null" {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return raw, nil
 	}
 	var branches []map[string]any
@@ -161,45 +192,77 @@ func validateRuleActionParams(action ruleActionMap, surface string) error {
 	switch actionName {
 	case "set_gear":
 		if !nonEmptyStringParam(params, "gear_id") {
-			return fmt.Errorf("%s: set_gear requires params.gear_id", surface)
+			return invalidParams("%s: set_gear requires params.gear_id", surface)
 		}
 	case "add_tag", "remove_tag":
 		if !nonEmptyStringParam(params, "tag_id") {
-			return fmt.Errorf("%s: %s requires params.tag_id", surface, actionName)
+			return invalidParams("%s: %s requires params.tag_id", surface, actionName)
 		}
 	case "set_visibility":
 		if !nonEmptyStringParam(params, "visibility") {
-			return fmt.Errorf("%s: set_visibility requires params.visibility", surface)
+			return invalidParams("%s: set_visibility requires params.visibility", surface)
 		}
 	case "set_sport_type":
 		if !nonEmptyStringParam(params, "sport_type") {
-			return fmt.Errorf("%s: set_sport_type requires params.sport_type", surface)
+			return invalidParams("%s: set_sport_type requires params.sport_type", surface)
 		}
 	case "set_name":
 		if !nonEmptyStringParam(params, "template") {
-			return fmt.Errorf("%s: set_name requires params.template", surface)
+			return invalidParams("%s: set_name requires params.template", surface)
 		}
 	case "set_intensity":
 		if !nonEmptyStringParam(params, "intensity") {
-			return fmt.Errorf("%s: set_intensity requires params.intensity", surface)
+			return invalidParams("%s: set_intensity requires params.intensity", surface)
 		}
 	case "set_field":
 		if !nonEmptyStringParam(params, "field") {
-			return fmt.Errorf("%s: set_field requires params.field", surface)
+			return invalidParams("%s: set_field requires params.field", surface)
 		}
-		if params == nil {
-			return fmt.Errorf("%s: set_field requires params.value", surface)
+		field, _ := params["field"].(string)
+		if _, allowed := AllowedSetFieldBoolColumns[field]; !allowed {
+			return invalidParams("%s: set_field params.field %q is not a supported column", surface, field)
 		}
-		if _, ok := params["value"]; !ok {
-			return fmt.Errorf("%s: set_field requires params.value", surface)
+		rawValue, hasValue := params["value"]
+		if !hasValue {
+			return invalidParams("%s: set_field requires params.value", surface)
+		}
+		if _, isBool := rawValue.(bool); !isBool {
+			return invalidParams("%s: set_field params.value must be a boolean", surface)
 		}
 	case "notify", "webhook":
 		if !nonEmptyStringParam(params, "template") && actionName == "notify" {
-			return fmt.Errorf("%s: notify requires params.template", surface)
+			return invalidParams("%s: notify requires params.template", surface)
 		}
-		if !nonEmptyStringParam(params, "url") && actionName == "webhook" {
-			return fmt.Errorf("%s: webhook requires params.url", surface)
+		if actionName == "webhook" {
+			if _, hasAllowlist := params["allowlist"]; hasAllowlist {
+				return invalidParams("%s: webhook params.allowlist is not permitted; allowlists are server-configured", surface)
+			}
+			if !nonEmptyStringParam(params, "url") {
+				return invalidParams("%s: webhook requires params.url", surface)
+			}
+			rawURL, _ := params["url"].(string)
+			if err := validateWebhookURLSyntax(rawURL); err != nil {
+				return invalidParams("%s: webhook params.url: %v", surface, err)
+			}
 		}
+	}
+	return nil
+}
+
+func validateWebhookURLSyntax(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("is not a valid URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return errors.New("must use http or https")
+	}
+	if parsed.Hostname() == "" {
+		return errors.New("must contain a host")
+	}
+	if parsed.User != nil {
+		return errors.New("must not contain credentials")
 	}
 	return nil
 }
@@ -331,4 +394,145 @@ func removeSystemTagActions(actions []ruleActionMap, tagName string, tagNameByID
 		out = append(out, action)
 	}
 	return out
+}
+
+// decodeActionLists decodes the flat actions and every branches[].actions list.
+// Absent or null inputs yield no lists.
+func decodeActionLists(actions, branches json.RawMessage) (flat []ruleActionMap, perBranch [][]ruleActionMap, err error) {
+	if trimmed := bytes.TrimSpace(actions); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &flat); err != nil {
+			return nil, nil, fmt.Errorf("%w: decode actions: %v", ErrInvalidActionParams, err)
+		}
+	}
+	if trimmed := bytes.TrimSpace(branches); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var decoded []struct {
+			Actions []ruleActionMap `json:"actions"`
+		}
+		if err := json.Unmarshal(trimmed, &decoded); err != nil {
+			return nil, nil, fmt.Errorf("%w: decode branches: %v", ErrInvalidActionParams, err)
+		}
+		for _, b := range decoded {
+			perBranch = append(perBranch, b.Actions)
+		}
+	}
+	return flat, perBranch, nil
+}
+
+// ExtractReferencedActionIDs collects the distinct tag IDs (add_tag, remove_tag)
+// and gear IDs (set_gear) referenced by the actions and every branch's actions.
+// IDs are returned as canonical lowercase UUIDs; a malformed or non-canonical
+// UUID (braced, urn:uuid:, unhyphenated) yields ErrInvalidActionParams. Missing or empty IDs are skipped here because
+// validateRuleActionParams already rejects them (set_gear has no "clear gear"
+// form: gear_id is required and non-empty).
+func ExtractReferencedActionIDs(actions, branches json.RawMessage) (tagIDs []string, gearIDs []string, err error) {
+	flat, perBranch, err := decodeActionLists(actions, branches)
+	if err != nil {
+		return nil, nil, err
+	}
+	seenTags := map[string]struct{}{}
+	seenGear := map[string]struct{}{}
+	collect := func(list []ruleActionMap) error {
+		for _, action := range list {
+			name, _ := action["action"].(string)
+			params, _ := action["params"].(map[string]any)
+			var key string
+			switch name {
+			case "add_tag", "remove_tag":
+				key = "tag_id"
+			case "set_gear":
+				key = "gear_id"
+			default:
+				continue
+			}
+			raw, _ := params[key].(string)
+			if raw == "" {
+				continue
+			}
+			// Only the hyphenated 36-character form (either case) is accepted.
+			// uuid.Parse also takes braced, urn:uuid: and bare 32-hex forms,
+			// which would be validated here but stored raw in the rule.
+			if len(raw) != 36 {
+				return fmt.Errorf("%w: %s %q is not a canonical UUID", ErrInvalidActionParams, key, raw)
+			}
+			parsed, perr := uuid.Parse(raw)
+			if perr != nil {
+				return fmt.Errorf("%w: %s %q is not a valid UUID", ErrInvalidActionParams, key, raw)
+			}
+			canonical := parsed.String()
+			if key == "tag_id" {
+				if _, dup := seenTags[canonical]; !dup {
+					seenTags[canonical] = struct{}{}
+					tagIDs = append(tagIDs, canonical)
+				}
+			} else if _, dup := seenGear[canonical]; !dup {
+				seenGear[canonical] = struct{}{}
+				gearIDs = append(gearIDs, canonical)
+			}
+		}
+		return nil
+	}
+	if err := collect(flat); err != nil {
+		return nil, nil, err
+	}
+	for _, list := range perBranch {
+		if err := collect(list); err != nil {
+			return nil, nil, err
+		}
+	}
+	return tagIDs, gearIDs, nil
+}
+
+// CountWebhookActions counts webhook actions over the flat actions and all
+// branch actions. Undecodable input counts as zero.
+func CountWebhookActions(actions, branches json.RawMessage) int {
+	flat, perBranch, err := decodeActionLists(actions, branches)
+	if err != nil {
+		return 0
+	}
+	count := countWebhooks(flat)
+	for _, list := range perBranch {
+		count += countWebhooks(list)
+	}
+	return count
+}
+
+func countWebhooks(list []ruleActionMap) int {
+	n := 0
+	for _, action := range list {
+		if name, _ := action["action"].(string); name == "webhook" {
+			n++
+		}
+	}
+	return n
+}
+
+// ValidateWebhookActionCount rejects rules with more than MaxWebhookActionsPerRule
+// webhook actions across actions and branches combined.
+func ValidateWebhookActionCount(actions, branches json.RawMessage) error {
+	if CountWebhookActions(actions, branches) > MaxWebhookActionsPerRule {
+		return fmt.Errorf("%w: max %d webhook actions per rule", ErrWebhookLimitExceeded, MaxWebhookActionsPerRule)
+	}
+	return nil
+}
+
+// ValidateRuleActionParamsJSON is the stateless save-time check: per-action
+// params validation over actions and branches plus the webhook count cap.
+func ValidateRuleActionParamsJSON(actions, branches json.RawMessage) error {
+	flat, perBranch, err := decodeActionLists(actions, branches)
+	if err != nil {
+		return err
+	}
+	for i, action := range flat {
+		if err := validateRuleActionParams(action, fmt.Sprintf("actions[%d]", i)); err != nil {
+			return err
+		}
+	}
+	for bi, list := range perBranch {
+		for i, action := range list {
+			if err := validateRuleActionParams(action, fmt.Sprintf("branches[%d].actions[%d]", bi, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return ValidateWebhookActionCount(actions, branches)
 }

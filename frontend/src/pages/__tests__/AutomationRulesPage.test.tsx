@@ -4,6 +4,7 @@ import '@testing-library/jest-dom'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AutomationRulesPage from '../AutomationRulesPage'
+import { dryRunAllRules } from '@/api/rules'
 import type { AutomationRule } from '@/api/types'
 import { ToastProvider } from '@/lib/toast'
 import { i18n } from '@/i18n/i18n'
@@ -205,5 +206,23 @@ describe('AutomationRulesPage rule summaries', () => {
     expect(screen.getByText(/Avg pace < 8:03 min\/mi/)).toBeInTheDocument()
     expect(screen.getByText(/Avg temperature > 68 °F/)).toBeInTheDocument()
     expect(screen.queryByText(/km\/h|min\/km|°C/)).not.toBeInTheDocument()
+  })
+
+  it('hints at a capped dry-run scan', async () => {
+    await i18n.changeLanguage('en')
+    vi.mocked(dryRunAllRules).mockResolvedValue({
+      matches: [],
+      total_matches: 0,
+      truncated: false,
+      scanned_activities: 500,
+      total_activities: 1200,
+      scan_capped: true,
+    })
+
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview' }))
+
+    expect(await screen.findByText(/Only the newest 500 of 1200 activities were checked\./)).toBeInTheDocument()
   })
 })

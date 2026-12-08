@@ -3094,6 +3094,8 @@
       "branchActionSurface": "Azione ramo",
       "incompleteAction": "{{surface}} \"{{label}}\" è incompleta: {{missing}}",
       "taxonomyConditionValueRequired": "La condizione di tassonomia richiede almeno un valore nel gruppo {{index}}",
+      "numericConditionValueRequired": "La condizione numerica richiede un valore numerico valido nel gruppo {{index}}",
+      "numericConditionValueRequiredInBranch": "La condizione numerica richiede un valore numerico valido nel ramo «Altrimenti se» {{branch}}, gruppo {{index}}",
       "duplicateSportSelection": "La selezione sport contiene duplicati nel gruppo {{index}}"
     },
     "errors": {
@@ -3142,7 +3144,8 @@
       "noMatchesSingle": "Nessuna attività sarebbe interessata da questa regola.",
       "oneMatch": "1 attività sarebbe interessata.",
       "matchCount": "{{count}} attività sarebbero interessate.",
-      "truncated": " (L'anteprima mostra i primi 50 risultati.)"
+      "truncated": " (L'anteprima mostra i primi 50 risultati.)",
+      "scanCapped": "Sono state controllate solo le {{scanned}} attività più recenti su {{total}}."
     },
     "deleteDialog": {
       "title": "Eliminare regola?",

@@ -434,3 +434,147 @@ func TestEvaluateGroups_Geofence_DwellPrecomputed(t *testing.T) {
 		t.Error("expected false when dwell key not precomputed")
 	}
 }
+
+func TestEvaluate_EmptyOrInvalidNumericValuesNeverMatch(t *testing.T) {
+	activity := map[string]any{
+		"distance_m":      float64(1000),
+		"avg_speed_ms":    float64(3),
+		"start_lat":       float64(48),
+		"start_lon":       float64(11),
+		"segment_efforts": []any{map[string]any{"segment_id": "s1", "rank": float64(2), "elapsed_time_s": float64(100)}},
+		// Keys that missing/zero geometry would produce, set to "not inside".
+		"_geofence_track_circle_0.000000_0.000000_0": false,
+		"_geofence_dwell_0.000000_0.000000_0_0":      false,
+	}
+	tests := []struct {
+		name string
+		c    rules.Condition
+	}{
+		{"distance gt empty", rules.Condition{Field: "distance_m", Op: "gt", Value: ""}},
+		{"distance lte empty", rules.Condition{Field: "distance_m", Op: "lte", Value: ""}},
+		{"distance lt nil", rules.Condition{Field: "distance_m", Op: "lt", Value: nil}},
+		{"distance gte NaN", rules.Condition{Field: "distance_m", Op: "gte", Value: "NaN"}},
+		{"pace gte empty", rules.Condition{Field: "avg_pace_min_km", Op: "gte", Value: ""}},
+		{"pace lte empty", rules.Condition{Field: "avg_pace_min_km", Op: "lte", Value: ""}},
+		{"segment rank lte empty", rules.Condition{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "s1", "rank": ""}}},
+		{"segment time lte missing", rules.Condition{Field: "segment_effort_time_s", Op: "lte", Value: map[string]any{"segment_id": "s1"}}},
+		{"between NaN", rules.Condition{Field: "distance_m", Op: "between", Value: "NaN,5000"}},
+		{"between Inf", rules.Condition{Field: "distance_m", Op: "between", Value: "0,Inf"}},
+		{"between one side", rules.Condition{Field: "distance_m", Op: "between", Value: ",5000"}},
+		{"between three", rules.Condition{Field: "distance_m", Op: "between", Value: "0,1,5000"}},
+		{"geofence outside no coords", rules.Condition{Field: "geofence", Value: map[string]any{"mode": "outside", "shape": "circle"}}},
+		{"geofence outside empty radius", rules.Condition{Field: "geofence", Value: map[string]any{"mode": "outside", "lat": 1.0, "lon": 1.0, "radius_m": ""}}},
+		// Track/dwell checks with invalid geometry must not match even when
+		// an entry exists under the key the invalid params would produce.
+		{"track outside no coords", rules.Condition{Field: "geofence", Value: map[string]any{"check": "track", "mode": "outside", "shape": "circle"}}},
+		{"track outside bad radius", rules.Condition{Field: "geofence", Value: map[string]any{"check": "track", "mode": "outside", "lat": 1.0, "lon": 1.0, "radius_m": "abc"}}},
+		{"track outside empty polygon", rules.Condition{Field: "geofence", Value: map[string]any{"check": "track", "mode": "outside", "shape": "polygon"}}},
+		{"dwell outside no coords", rules.Condition{Field: "geofence", Value: map[string]any{"check": "dwell", "mode": "outside"}}},
+		{"dwell outside lat out of range", rules.Condition{Field: "geofence", Value: map[string]any{"check": "dwell", "mode": "outside", "lat": 95.0, "lon": 1.0, "radius_m": 10.0}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if rules.Evaluate([]rules.Condition{tt.c}, activity) {
+				t.Fatalf("condition %+v must not match", tt.c)
+			}
+		})
+	}
+
+	valid := []rules.Condition{
+		{Field: "distance_m", Op: "gt", Value: "500"},
+		{Field: "distance_m", Op: "between", Value: "500, 1500"},
+		{Field: "segment_effort_rank", Op: "lte", Value: map[string]any{"segment_id": "s1", "rank": 3.0}},
+	}
+	for _, c := range valid {
+		if !rules.Evaluate([]rules.Condition{c}, activity) {
+			t.Errorf("valid condition %+v must match", c)
+		}
+	}
+}
+
+func TestApply_SetFieldStrictBool(t *testing.T) {
+	tests := []struct {
+		name   string
+		params string
+		want   int
+	}{
+		{"bool true", `{"field":"hide_map","value":true}`, 1},
+		{"bool false", `{"field":"hide_map","value":false}`, 1},
+		{"null", `{"field":"hide_map","value":null}`, 0},
+		{"string", `{"field":"hide_map","value":"true"}`, 0},
+		{"number", `{"field":"hide_map","value":1}`, 0},
+		{"unknown field", `{"field":"user_id","value":true}`, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			changes := rules.Apply([]rules.Action{{Action: "set_field", Params: json.RawMessage(tt.params)}})
+			if len(changes) != tt.want {
+				t.Fatalf("changes = %v, want %d", changes, tt.want)
+			}
+			if tt.want == 1 {
+				if _, ok := changes[0].Value.(bool); !ok {
+					t.Fatalf("value type = %T", changes[0].Value)
+				}
+			}
+		})
+	}
+}
+
+func TestApply_WebhookEmitsURLString(t *testing.T) {
+	changes := rules.Apply([]rules.Action{{Action: "webhook", Params: json.RawMessage(`{"url":"https://example.org/h","allowlist":["x"]}`)}})
+	if len(changes) != 1 || changes[0].Field != "webhook" {
+		t.Fatalf("changes = %v", changes)
+	}
+	if got, ok := changes[0].Value.(string); !ok || got != "https://example.org/h" {
+		t.Fatalf("value = %#v", changes[0].Value)
+	}
+}
+
+func TestGeofenceTrackSpecMatchesEngineKeys(t *testing.T) {
+	// String coordinates must parse to the same key the engine reads, so a
+	// precomputed result injected under spec.Key is found during evaluation.
+	track := map[string]any{"check": "track", "mode": "inside", "shape": "circle", "lat": "51.5", "lon": "10.25", "radius_m": "500"}
+	spec, ok := rules.ParseGeofenceTrackSpec(track)
+	if !ok {
+		t.Fatal("track spec with string coordinates must parse")
+	}
+	if spec.Dwell || spec.Polygon != "" || spec.Lat != 51.5 || spec.Lon != 10.25 || spec.RadiusM != 500 {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if spec.Key != rules.GeofenceTrackKey(track) {
+		t.Fatalf("key = %q, want %q", spec.Key, rules.GeofenceTrackKey(track))
+	}
+	c := rules.Condition{Field: "geofence", Value: track}
+	if !rules.Evaluate([]rules.Condition{c}, map[string]any{spec.Key: true}) {
+		t.Fatal("inside track check must match the injected result")
+	}
+	outside := map[string]any{"check": "track", "mode": "outside", "lat": "51.5", "lon": "10.25", "radius_m": "500"}
+	if !rules.Evaluate([]rules.Condition{{Field: "geofence", Value: outside}}, map[string]any{spec.Key: false}) {
+		t.Fatal("outside track check must match a false injected result")
+	}
+
+	dwell := map[string]any{"check": "dwell", "lat": 51.5, "lon": "10.25", "radius_m": 300, "min_dwell_s": "1800"}
+	dspec, ok := rules.ParseGeofenceTrackSpec(dwell)
+	if !ok || !dspec.Dwell || dspec.MinDwellS != 1800 || dspec.Key != rules.GeofenceDwellKey(dwell) {
+		t.Fatalf("dwell spec = %+v ok=%v", dspec, ok)
+	}
+
+	polygon := map[string]any{"check": "track", "shape": "polygon", "polygon": `{"type":"Polygon"}`}
+	pspec, ok := rules.ParseGeofenceTrackSpec(polygon)
+	if !ok || pspec.Polygon == "" || pspec.Key != rules.GeofenceTrackKey(polygon) {
+		t.Fatalf("polygon spec = %+v ok=%v", pspec, ok)
+	}
+
+	for name, params := range map[string]map[string]any{
+		"start check":      {"check": "start", "lat": 1.0, "lon": 1.0, "radius_m": 10.0},
+		"missing lat":      {"check": "track", "lon": 1.0, "radius_m": 10.0},
+		"zero radius":      {"check": "track", "lat": 1.0, "lon": 1.0, "radius_m": 0.0},
+		"lon out of range": {"check": "dwell", "lat": 1.0, "lon": 181.0, "radius_m": 10.0},
+		"bad min dwell":    {"check": "dwell", "lat": 1.0, "lon": 1.0, "radius_m": 10.0, "min_dwell_s": "x"},
+		"empty polygon":    {"check": "track", "shape": "polygon", "polygon": ""},
+	} {
+		if _, ok := rules.ParseGeofenceTrackSpec(params); ok {
+			t.Errorf("%s: ParseGeofenceTrackSpec must reject %v", name, params)
+		}
+	}
+}
