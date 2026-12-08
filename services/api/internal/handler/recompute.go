@@ -481,6 +481,9 @@ func (h *Handler) RecomputeStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// errReprocessParse marks the failure to parse the stored original.
+var errReprocessParse = errors.New("original file could not be parsed")
+
 // errNoOriginalFile reports that an activity has no stored original file.
 var errNoOriginalFile = errors.New("no original file stored")
 
@@ -621,7 +624,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
 		if parseErr != nil {
-			return fmt.Errorf("parse %s JSON: %w", info.FileFormat, parseErr)
+			return fmt.Errorf("%w: parse %s JSON: %w", errReprocessParse, info.FileFormat, parseErr)
 		}
 		strava.RecoverSidecarTotalsFromSourceFields(mf)
 		data = activityDataFromManualSidecar(mf)
@@ -639,7 +642,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 		return fmt.Errorf("unknown format %q for activity %s", info.FileFormat, activityID)
 	}
 	if err != nil {
-		return fmt.Errorf("parse %s: %w", info.FileFormat, err)
+		return fmt.Errorf("%w: parse %s: %w", errReprocessParse, info.FileFormat, err)
 	}
 
 	// A sidecar carries no streams, sensors or laps, so replacing the stored

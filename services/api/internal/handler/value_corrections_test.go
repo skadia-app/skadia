@@ -74,6 +74,30 @@ func hasMetaDecision(ds []sidecar.MetaValueDecision, metric valuecheck.Metric, s
 	return false
 }
 
+// postAndRun sends a correction request that must answer 202 and runs the
+// started value_transition job to completion.
+func (e *rvtEnv) postAndRun(id, path string) {
+	e.t.Helper()
+	rec := e.postCorrection(id, path)
+	if rec.Code != http.StatusAccepted {
+		e.t.Fatalf("%s: status %d (%s), want 202", path, rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["job_id"] == "" || body["status"] != "started" {
+		e.t.Fatalf("%s: body %s, want job_id and status started", path, rec.Body.String())
+	}
+	jobID, err := e.vtrRun(vtrTTL)
+	if err != nil {
+		e.t.Fatalf("%s: run: %v", path, err)
+	}
+	if jobID != body["job_id"] {
+		e.t.Fatalf("%s: ran job %s, the request started %s", path, jobID, body["job_id"])
+	}
+	if status, processed, failed := e.vtrJob(jobID); status != "completed" || processed != 1 || failed != 0 {
+		e.t.Fatalf("%s: job %s processed %d failed %d, want completed 1/0", path, status, processed, failed)
+	}
+}
+
 // runJob creates a background job and runs fn for it synchronously; it
 // returns the job's final status and error text.
 func (e *rvtEnv) runJob(jobType, activityID string, fn func(jobID string)) (status, errText string) {
@@ -150,15 +174,13 @@ func (e *rvtEnv) rawHaversineM(id string) float64 {
 // the file value effective without re-parsing the file.
 func TestValueCorrections_CorrectAndResetDistance(t *testing.T) {
 	e, fs := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	fileDist := rvtRound(total * 0.5)
 	id, fileID := e.activity(rvtFIT(t, fileDist))
 
-	status, msg := e.runJob("distance_correction", id, func(jobID string) { e.h.runDistanceCorrectionJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("correct-distance job %s (%s), want completed", status, msg)
-	}
+	e.postAndRun(id, "correct-distance")
 	r, ok := e.row(id, valuecheck.MetricDistance)
 	if !ok || rvtStr(r.Source) != "gps" || rvtStr(r.Origin) != "user" || rvtStr(r.Review) != "acknowledged" || r.Applied == nil {
 		t.Fatalf("decision = %s/%s review %s applied %s, want user gps acknowledged",
@@ -198,11 +220,15 @@ func TestValueCorrections_CorrectAndResetDistance(t *testing.T) {
 		}
 	}
 
-	// reset-distance: the file value is known, so no re-parse.
+	// reset-distance: the file value is known, so no re-parse and no job:
+	// the decision is stored at once.
 	rev := e.streamsRev(id)
-	status, msg = e.runJob("distance_reset", id, func(jobID string) { e.h.runDistanceResetJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("reset-distance job %s (%s), want completed", status, msg)
+	jobs := e.jobCount(id)
+	if rec := e.postCorrection(id, "reset-distance"); rec.Code != http.StatusOK {
+		t.Fatalf("reset-distance: status %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if got := e.jobCount(id); got != jobs {
+		t.Fatalf("reset-distance with a known file value created jobs: %d → %d", jobs, got)
 	}
 	if got := e.streamsRev(id); got != rev {
 		t.Fatalf("reset-distance rewrote the stream (streams_rev %d → %d) although the file value is known", rev, got)
@@ -227,6 +253,7 @@ func TestValueCorrections_CorrectAndResetDistance(t *testing.T) {
 // unknown) re-parses the file first, then applies the file value.
 func TestValueCorrections_ResetDistanceMigrated(t *testing.T) {
 	e, _ := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	fileDist := rvtRound(total * 0.5)
@@ -241,10 +268,7 @@ func TestValueCorrections_ResetDistanceMigrated(t *testing.T) {
 		id, e.userID, total)
 
 	rev := e.streamsRev(id)
-	status, msg := e.runJob("distance_reset", id, func(jobID string) { e.h.runDistanceResetJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("reset-distance job %s (%s), want completed", status, msg)
-	}
+	e.postAndRun(id, "reset-distance")
 	if got := e.streamsRev(id); got == rev {
 		t.Fatalf("reset-distance did not re-parse the file for an unknown file value")
 	}
@@ -415,48 +439,34 @@ func (e *rvtEnv) vcResetElevation(id string) {
 	}
 }
 
-// The distance endpoints keep their routes and the 202 {job_id} response;
-// the job runs in the background to completion. reset-elevation without
-// elevation model altitude stores the file decision at once: 200 with the
-// value check.
+// correct-distance answers 202 {job_id, status} and its job stores the gps
+// decision; reset-distance with a known file value stores the file decision
+// at once (200 with the value check). reset-elevation without elevation
+// model altitude does the same.
 func TestValueCorrections_EndpointContract(t *testing.T) {
 	e, _ := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	id, _ := e.activity(rvtFIT(t, rvtRound(total*0.5)))
 
 	r := chi.NewRouter()
-	r.Post("/api/v1/activities/{id}/correct-distance", e.h.CorrectActivityDistance)
-	r.Post("/api/v1/activities/{id}/reset-distance", e.h.ResetActivityDistance)
 	r.Post("/api/v1/activities/{id}/reset-elevation", e.h.ResetActivityElevation)
-	for _, tc := range []struct{ path, want string }{
-		{"correct-distance", "gps"},
-		{"reset-distance", "file"},
-	} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+id+"/"+tc.path, nil)
-		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusAccepted {
-			t.Fatalf("%s: status %d (%s), want 202", tc.path, rec.Code, rec.Body.String())
-		}
-		var body map[string]string
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["job_id"] == "" || body["status"] != "started" {
-			t.Fatalf("%s: body %s, want job_id and status started", tc.path, rec.Body.String())
-		}
-		if status, msg := e.waitJob(body["job_id"]); status != "completed" {
-			t.Fatalf("%s: job %s (%s)", tc.path, status, msg)
-		}
-		if tc.want != "" {
-			if row, _ := e.row(id, valuecheck.MetricDistance); rvtStr(row.Source) != tc.want {
-				t.Fatalf("%s: distance decision %s, want %s", tc.path, rvtStr(row.Source), tc.want)
-			}
-		}
+	e.postAndRun(id, "correct-distance")
+	if row, _ := e.row(id, valuecheck.MetricDistance); rvtStr(row.Source) != "gps" {
+		t.Fatalf("correct-distance: distance decision %s, want gps", rvtStr(row.Source))
+	}
+	rec := e.postCorrection(id, "reset-distance")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset-distance: status %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if row, _ := e.row(id, valuecheck.MetricDistance); rvtStr(row.Source) != "file" || rvtStr(row.Origin) != "user" {
+		t.Fatalf("reset-distance: distance decision %s/%s, want user file", rvtStr(row.Source), rvtStr(row.Origin))
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+id+"/reset-elevation", nil)
 	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reset-elevation: status %d (%s), want 200", rec.Code, rec.Body.String())
@@ -505,7 +515,7 @@ func (e *rvtEnv) jobCount(id string) int {
 
 // The resets that need the original file refuse an activity whose file is
 // not stored or cannot be read: 422, no job, no decision change. A distance
-// reset with a known file value needs no file and still runs.
+// reset with a known file value needs no file and still stores its decision.
 // reset-elevation checks only that an original with stream points is
 // stored; an unreadable one is found by its job, whose transition then
 // fails with no_original_file and changes nothing.
@@ -590,13 +600,8 @@ func TestValueCorrections_ResetRefusedWithoutOriginalFile(t *testing.T) {
 			e.exec(`UPDATE activity_value_decisions SET file_value = $2, file_origin = 'device_session'
 				WHERE activity_id = $1 AND metric = 'distance'`, id, rvtRound(total*0.5))
 			rec = e.postCorrection(id, "reset-distance")
-			if rec.Code != http.StatusAccepted {
-				t.Fatalf("reset-distance with known file value: status %d (%s), want 202", rec.Code, rec.Body.String())
-			}
-			var body map[string]string
-			_ = json.Unmarshal(rec.Body.Bytes(), &body)
-			if status, msg := e.waitJob(body["job_id"]); status != "completed" {
-				t.Fatalf("reset-distance with known file value: job %s (%s)", status, msg)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("reset-distance with known file value: status %d (%s), want 200", rec.Code, rec.Body.String())
 			}
 			if c := e.cols(id); !rvtNear(c.DistanceM, rvtRound(total*0.5), 0.01) || rvtStr(c.DistanceSource) != "device" {
 				t.Fatalf("after reset: distance %s mirror %s, want file device", rvtF(c.DistanceM), rvtStr(c.DistanceSource))
