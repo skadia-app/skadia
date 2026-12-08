@@ -5457,6 +5457,14 @@
       "previewSuffix": "(Anteprima)",
       "reset": "Ripristina",
       "resetAll": "Ripristina tutti i colori"
+    },
+    "geosearchOnline": {
+      "title": "Ricerca online",
+      "description": "La ricerca di luoghi sulla mappa può cercare online numeri civici, codici postali e luoghi che i dati cartografici locali non conoscono.",
+      "toggle": "Usa la ricerca online",
+      "unavailable": "La ricerca online è disattivata su questa istanza.",
+      "privacyNotice": "Con la ricerca online attiva, il server invia il tuo testo di ricerca e la posizione approssimativa della mappa (≈ 10 km) al servizio online ({{host}}) – solo quando scegli «Cerca online» nell’elenco dei risultati, una richiesta per scelta. Mentre digiti, la ricerca resta locale.",
+      "saved": "Ricerca online salvata"
     }
   },
   "routesPage": {
@@ -10036,5 +10044,19 @@
         "description": "Impostata automaticamente per attività di pendolarismo rilevate."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "Online",
+    "onlineResult": "Risultato online",
+    "onlineLoading": "Ricerca online in corso …",
+    "rateLimitedUntil": "Limite online raggiunto, di nuovo disponibile alle {{time}}",
+    "rateLimited": "Limite online raggiunto, riprova più tardi",
+    "unreachable": "La ricerca online non è al momento raggiungibile",
+    "onlineNothingNew": "Nient’altro trovato online",
+    "searchOnline": "Cerca online",
+    "addressHint": "I numeri civici e i codici postali li trova la ricerca online (Impostazioni).",
+    "addressHintLink": "I numeri civici e i codici postali li trova la ricerca online (<settings>Impostazioni</settings>).",
+    "nothingFound": "Nessun risultato",
+    "resultsLabel": "Risultati della ricerca"
   }
 }
