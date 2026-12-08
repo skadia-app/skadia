@@ -351,6 +351,11 @@ type harnessRun struct {
 	// return a scriptedModel per turn; live runs return a provider stream.
 	StreamFor   func(turn conversationTurn, language string) (agent.ChatStreamFunc, *scriptedModel)
 	TurnTimeout time.Duration
+	// NoFirstStepForcing turns off tool_choice=required in the first step.
+	NoFirstStepForcing bool
+	// ProfileJSON, when set, is the stored chat_profile setting and replaces
+	// Profile.
+	ProfileJSON []byte
 }
 
 type turnOutcome struct {
@@ -401,6 +406,13 @@ func profileSetting(profile string) []byte {
 	return raw
 }
 
+func (run harnessRun) profileSetting() []byte {
+	if len(run.ProfileJSON) > 0 {
+		return run.ProfileJSON
+	}
+	return profileSetting(run.Profile)
+}
+
 func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 	conn := run.Connection
 	backend := conn.BackendType
@@ -432,7 +444,7 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 	prefs := run.Prefs
 	return agent.New(agent.Config{
 		LLMResolver:  agent.NewLLMResolver(fixtureLLMStore{system: system, keyEnc: conn.APIKeyEnc}, resolverCfg),
-		ProfileStore: fixtureProfileStore{setting: profileSetting(run.Profile)},
+		ProfileStore: fixtureProfileStore{setting: run.profileSetting()},
 		Preferences: &agent.PreferenceLoader{LoadFunc: func(context.Context, string) (*agent.ChatPreferences, error) {
 			copied := *prefs
 			return &copied, nil
@@ -440,6 +452,8 @@ func newHarnessAgent(run harnessRun, stream agent.ChatStreamFunc) *agent.Agent {
 		Skills:     run.Skills,
 		Tools:      run.Runtime,
 		StreamChat: stream,
+
+		DisableFirstStepToolForcing: run.NoFirstStepForcing,
 	})
 }
 

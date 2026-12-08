@@ -1,0 +1,117 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/agent"
+	"github.com/skadia-app/skadia/services/api/internal/agent/llmwire"
+)
+
+// reachabilityMessages carry no keyword for the write tool the test loads.
+var reachabilityMessages = []string{
+	"Hallo, was geht?",
+	"Hello there",
+	"Bonjour, ça va ?",
+	"Ciao, come va?",
+	"Hola, ¿qué tal?",
+	"xq zz 42",
+}
+
+// TestReachableToolsIndependentOfMessage checks that every tool visible to
+// the user is reachable in every exposure mode, whatever the message says:
+// offered directly (full), listed in the tool directory (index) or in a listed
+// area (domains), and loadable and callable through load_tools.
+func TestReachableToolsIndependentOfMessage(t *testing.T) {
+	reg := newFixtureRegistry()
+	prefs := allWritesPrefs(reg)
+	catalog := reg.Catalog(agent.ToolCatalogRequest{Prefs: prefs, IsAdmin: true, SQLEnabled: true}, nil)
+	if len(catalog.Visible) == 0 {
+		t.Fatal("empty catalog")
+	}
+	const target = "update_gear_metadata"
+	targetArgs := json.RawMessage(`{"gear_id":"11111111-1111-1111-1111-000000000001","fields":{"name":"Aero One"}}`)
+
+	for _, mode := range []string{agent.ExposureFull, agent.ExposureIndex, agent.ExposureDomains} {
+		for _, message := range reachabilityMessages {
+			name := fmt.Sprintf("%s/%s", mode, message)
+			setting, _ := json.Marshal(map[string]any{"base_profile": "custom", "overrides": map[string]any{"tool_exposure": mode, "max_tools": 6}})
+			var first llmwire.ChatRequest
+			calls := 0
+			stream := func(_ context.Context, _ agent.LLMConfig, params llmwire.ChatRequest) agent.ChatStream {
+				calls++
+				offered := map[string]bool{}
+				for _, def := range params.Tools {
+					offered[def.Name] = true
+				}
+				if calls == 1 {
+					first = params
+				}
+				var call llmwire.ToolCallDelta
+				switch {
+				case offered[target] && calls <= 3:
+					call = llmwire.ToolCallDelta{ID: fmt.Sprintf("c%d", calls), Name: target, Args: string(targetArgs)}
+				case offered[agent.MetaToolLoadTools] && calls == 1:
+					call = llmwire.ToolCallDelta{ID: "c1", Name: agent.MetaToolLoadTools, Args: `{"names":["` + target + `"]}`}
+				default:
+					return &sliceStream{events: []llmwire.ChatStreamEvent{{Delta: "ok", FinishReason: "stop"}}}
+				}
+				return &sliceStream{events: []llmwire.ChatStreamEvent{{ToolCalls: []llmwire.ToolCallDelta{call}, FinishReason: "tool_calls"}}}
+			}
+			runtime := newFixtureToolRuntime(reg, nil)
+			run := harnessRun{
+				Connection:  harnessConnection{BaseURL: "http://llm.test/v1", ModelName: "model", ContextWindow: 1_000_000},
+				ProfileJSON: setting,
+				Prefs:       prefs,
+				IsAdmin:     true,
+				Skills:      loadHarnessSkills(t),
+				Runtime:     runtime,
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err := newHarnessAgent(run, stream).Stream(ctx, agent.ChatRequest{UserID: "u", SessionID: "s", MessageID: "m", Message: message}, &captureSink{})
+			cancel()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if len(first.Messages) == 0 {
+				t.Fatalf("%s: model not called", name)
+			}
+			system := first.Messages[0].Content
+			offered := []string{}
+			for _, def := range first.Tools {
+				offered = append(offered, def.Name)
+			}
+			for _, info := range catalog.Visible {
+				switch mode {
+				case agent.ExposureFull:
+					if !slices.Contains(offered, info.Name) {
+						t.Errorf("%s: %s not offered", name, info.Name)
+					}
+				case agent.ExposureIndex:
+					if !slices.Contains(offered, info.Name) && !strings.Contains(system, "- "+info.Name+" ") && !strings.Contains(system, "- "+info.Name+":") {
+						t.Errorf("%s: %s neither offered nor in the tool directory", name, info.Name)
+					}
+				case agent.ExposureDomains:
+					if !slices.Contains(offered, info.Name) && !strings.Contains(system, "- "+info.Area+": ") {
+						t.Errorf("%s: area %s of %s not in the area directory", name, info.Area, info.Name)
+					}
+				}
+			}
+			if mode != agent.ExposureFull && !slices.Contains(offered, agent.MetaToolLoadTools) {
+				t.Errorf("%s: load_tools not offered", name)
+			}
+			admitted := false
+			for _, call := range runtime.calls {
+				admitted = admitted || (call.Tool == target && call.Admitted)
+			}
+			if !admitted {
+				t.Errorf("%s: write tool %s was not executed (calls %+v)", name, target, runtime.calls)
+			}
+		}
+	}
+}
