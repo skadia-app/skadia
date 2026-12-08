@@ -1,0 +1,540 @@
+// Admin sub-tab "Daten": the geodata areas of this server with their
+// features and state, the row actions (each checked against its plan), the
+// next scheduled update, free space, and the collapsible sections
+// Statistik, Dienste, Server-Standard, Höhendaten-Details and
+// Experten-Aktionen.
+import { useMemo, useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import { AlertTriangle, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { SettingsSection } from '@/components/ui/SettingsSection'
+import { ModalShell } from '@/components/ui/ModalShell'
+import ConfirmModal from '@/components/ConfirmModal'
+import AreaDialog from '@/components/geodata/AreaDialog'
+import AreaTable, { type AreaRowAction } from '@/components/geodata/AreaTable'
+import PlanPreview from '@/components/geodata/PlanPreview'
+import StorageSummary from '@/components/geodata/StorageSummary'
+import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
+import { ExpertActionsPanel } from '@/components/geodata/ExpertActionsPanel'
+import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
+import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
+import {
+  FALLBACK_CATEGORY_IDS,
+  featureLabel,
+  formatBytes,
+  formatDateTime,
+  geodataApiErrorText,
+} from '@/components/geodata/geodataLabels'
+import {
+  GEODATA_AREAS_KEY,
+  GEODATA_CATALOG_KEY,
+  GEODATA_DEFAULTS_KEY,
+  GEODATA_STORAGE_KEY,
+  GEO_FEATURE_CAPABILITY,
+  GEO_FEATURES,
+  type GeoArea,
+  type GeoDefaults,
+  type GeoFeature,
+  type GeoPlan,
+  type GeoPlanChange,
+  type GeoPlanOp,
+  deleteGeoArea,
+  dependentsOf,
+  fetchGeoAreas,
+  fetchGeodataDefaults,
+  fetchGeodataStorage,
+  planGeodataChanges,
+  putGeodataDefaults,
+  requestGeoAreaAction,
+  updateGeoArea,
+  withRequirements,
+} from '@/api/geodata'
+import { fetchOSMStatus } from '@/api/osm'
+import { fetchTaskSchedules } from '@/api/tasks'
+import { useCapabilities } from '@/hooks/useCapabilities'
+import { featureConfigured } from '@/lib/deploymentCapabilities'
+import { describeTiming } from '@/lib/taskLabels'
+import { useActiveJobs } from '@/lib/useActiveJobs'
+import { useToast } from '@/lib/toast'
+
+/** Task keys of the geodata engine tasks. */
+export const RECONCILE_TASK = 'geodata.reconcile'
+export const REFRESH_TASK = 'geodata.refresh'
+
+/** Poll interval while an area is being applied or waits for its run. */
+const ACTIVE_POLL_MS = 15_000
+
+const primaryButtonClass =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+const linkButtonClass = 'underline underline-offset-2 cursor-pointer hover:text-neutral-800 dark:hover:text-neutral-200'
+
+// ── Collapsible section ──────────────────────────────────────────────────────
+
+function Collapsible({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="rounded-xl border border-neutral-200 dark:border-neutral-800">
+      <button
+        type="button"
+        className="flex w-full items-center gap-1.5 px-4 py-3 text-left text-sm font-medium text-neutral-800 dark:text-neutral-200 cursor-pointer"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+        {title}
+      </button>
+      {open && <div className="space-y-3 px-4 pb-4">{children}</div>}
+    </section>
+  )
+}
+
+function StatisticsContent() {
+  const { t } = useTranslation()
+  const { data, isLoading } = useQuery({ queryKey: ['osm-status'], queryFn: fetchOSMStatus })
+  if (isLoading) return <p className="text-xs text-neutral-500">{t('common.loading')}</p>
+  return data ? <OSMStatisticsPanel status={data} /> : null
+}
+
+// ── Server standard ──────────────────────────────────────────────────────────
+
+function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults: GeoDefaults | undefined }) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const [draft, setDraft] = useState<GeoDefaults | null>(null)
+  const value = draft ?? defaults
+  const save = useMutation({
+    mutationFn: putGeodataDefaults,
+    onSuccess: saved => {
+      queryClient.setQueryData(GEODATA_DEFAULTS_KEY, saved)
+      setDraft(null)
+      addToast({ type: 'success', title: t('geodata.defaults.saved') })
+    },
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('geodata.defaults.saveFailed'),
+        message: geodataApiErrorText(err),
+        duration: 0,
+      }),
+  })
+  if (!value) return <p className="text-xs text-neutral-500">{t('common.loading')}</p>
+
+  const toggle = (f: GeoFeature, checked: boolean) =>
+    setDraft({
+      ...value,
+      features: checked ? withRequirements([...value.features, f]) : value.features.filter(x => x !== f),
+    })
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.defaults.description')}</p>
+      <ul className="space-y-1">
+        {offered.map(f => {
+          const locked = value.features.includes(f) && dependentsOf(f, value.features).length > 0
+          return (
+            <li key={f}>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={value.features.includes(f)}
+                  disabled={locked}
+                  onChange={e => toggle(f, e.target.checked)}
+                />
+                {featureLabel(f)}
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={value.auto_update}
+          onChange={e => setDraft({ ...value, auto_update: e.target.checked })}
+        />
+        {t('geodata.dialog.autoUpdate')}
+      </label>
+      <button
+        type="button"
+        className={primaryButtonClass}
+        disabled={draft === null || save.isPending || value.features.length === 0}
+        onClick={() => save.mutate(value)}
+      >
+        {t('common.save')}
+      </button>
+    </div>
+  )
+}
+
+// ── Action confirmation with its plan ────────────────────────────────────────
+
+interface PendingAction {
+  area: GeoArea
+  action: AreaRowAction
+  plan: GeoPlan | undefined
+  planFailed: boolean
+  ignoreDisk: boolean
+}
+
+function hasWarning(plan: GeoPlan | undefined, code: string, areaId: string): boolean {
+  return (plan?.warnings ?? []).some(
+    w => w.code === code && (w.params?.id === undefined || w.params?.id === areaId || w.params?.area === areaId),
+  )
+}
+
+function redownloadSize(plan: GeoPlan | undefined, area: GeoArea): number | null {
+  const w = (plan?.warnings ?? []).find(x => x.code === 'redownload_needed')
+  const fromWarning = w?.params?.download_bytes
+  if (typeof fromWarning === 'number') return fromWarning
+  const total = plan?.totals.download_bytes
+  if (total) return total
+  const sizes = area.sources.map(s => s.size_bytes ?? 0)
+  const sum = sizes.reduce((a, b) => a + b, 0)
+  return sum > 0 ? sum : null
+}
+
+function planChangeFor(area: GeoArea, action: AreaRowAction): GeoPlanChange | null {
+  if (action === 'retry') return null
+  if (action === 'all_categories') return { op: 'update', id: area.id, area: { categories: [] } }
+  return { op: action as GeoPlanOp, id: area.id }
+}
+
+// ── Main component ───────────────────────────────────────────────────────────
+
+export default function AdminDataSubTab() {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const [, setSearchParams] = useSearchParams()
+  const { data: caps } = useCapabilities()
+  const { jobs } = useActiveJobs()
+
+  const offered = useMemo(() => GEO_FEATURES.filter(f => featureConfigured(caps, GEO_FEATURE_CAPABILITY[f])), [caps])
+
+  const areasQuery = useQuery({
+    queryKey: GEODATA_AREAS_KEY,
+    queryFn: fetchGeoAreas,
+    refetchInterval: query =>
+      (query.state.data ?? []).some(a => a.state === 'working' || a.state === 'pending' || a.state === 'deleting')
+        ? ACTIVE_POLL_MS
+        : false,
+  })
+  const areas = areasQuery.data ?? []
+  const { data: storage } = useQuery({ queryKey: GEODATA_STORAGE_KEY, queryFn: fetchGeodataStorage })
+  const { data: defaults, isPending: defaultsPending } = useQuery({
+    queryKey: GEODATA_DEFAULTS_KEY,
+    queryFn: fetchGeodataDefaults,
+  })
+  const { data: schedules } = useQuery({
+    queryKey: ['admin-task-schedules'],
+    queryFn: () => fetchTaskSchedules('system'),
+  })
+
+  const refreshSchedules = (schedules ?? []).filter(s => s.task_key === REFRESH_TASK && !s.retired)
+  const enabledRefresh = refreshSchedules.filter(s => s.enabled)
+  const refreshEnabled = schedules === undefined || enabledRefresh.length > 0
+  const nextRefresh = enabledRefresh
+    .filter(s => s.next_run_at)
+    .sort((a, b) => (a.next_run_at ?? '').localeCompare(b.next_run_at ?? ''))[0]
+
+  const activeRun = jobs.find(
+    j => j.status === 'running' && (j.task_key === RECONCILE_TASK || j.job_type === RECONCILE_TASK),
+  )
+  const allCategories = areas.find(a => a.categories_all?.length > 0)?.categories_all ?? FALLBACK_CATEGORY_IDS
+  const hasOsmData = areas.some(a => a.osm.has_data)
+
+  const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; area: GeoArea } | null>(null)
+  const [pending, setPending] = useState<PendingAction | null>(null)
+  const [deleting, setDeleting] = useState<GeoArea | null>(null)
+  const [busyAreaId, setBusyAreaId] = useState<string | null>(null)
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+    queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+  }
+  const failed = (err: unknown) =>
+    addToast({ type: 'error', title: t('geodata.toasts.actionFailed'), message: geodataApiErrorText(err), duration: 0 })
+
+  const actionMutation = useMutation({
+    mutationFn: async ({ area, action, ignoreDisk }: { area: GeoArea; action: AreaRowAction; ignoreDisk: boolean }) => {
+      const options = ignoreDisk ? { ignore_disk_check: true } : {}
+      if (action === 'all_categories') {
+        await updateGeoArea(area.id, { categories: [], ...options })
+        return
+      }
+      await requestGeoAreaAction(area.id, action, options)
+    },
+    onSuccess: () => {
+      addToast({ type: 'info', title: t('geodata.toasts.requested') })
+      setPending(null)
+      invalidate()
+    },
+    onError: failed,
+    onSettled: () => setBusyAreaId(null),
+  })
+
+  const autoMutation = useMutation({
+    mutationFn: (area: GeoArea) => updateGeoArea(area.id, { auto_update: !area.auto_update }),
+    onSuccess: invalidate,
+    onError: failed,
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (area: GeoArea) => deleteGeoArea(area.id),
+    onSuccess: () => {
+      addToast({ type: 'info', title: t('geodata.toasts.deleteRequested') })
+      setDeleting(null)
+      invalidate()
+    },
+    onError: err => {
+      setDeleting(null)
+      failed(err)
+    },
+  })
+
+  /** Runs a row action after checking its plan; asks first when the plan needs a decision. */
+  async function startAction(area: GeoArea, action: AreaRowAction) {
+    const change = planChangeFor(area, action)
+    if (!change) {
+      setBusyAreaId(area.id)
+      actionMutation.mutate({ area, action, ignoreDisk: false })
+      return
+    }
+    setBusyAreaId(area.id)
+    let plan: GeoPlan | undefined
+    let planFailed = false
+    try {
+      plan = await planGeodataChanges([change])
+    } catch {
+      planFailed = true
+    }
+    const needsDecision =
+      planFailed ||
+      !plan?.ok ||
+      (plan?.warnings.length ?? 0) > 0 ||
+      action === 'reimport' ||
+      action === 'redownload' ||
+      action === 'all_categories'
+    if (!needsDecision) {
+      actionMutation.mutate({ area, action, ignoreDisk: false })
+      return
+    }
+    setBusyAreaId(null)
+    setPending({ area, action, plan, planFailed, ignoreDisk: false })
+  }
+
+  const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? id
+
+  // ── The decision dialog of a pending action ──
+  function renderPending(p: PendingAction) {
+    const asksRedownload = p.action === 'refresh' && hasWarning(p.plan, 'redownload_needed', p.area.id)
+    const effectiveAction: AreaRowAction = asksRedownload ? 'redownload' : p.action
+    const size = asksRedownload || p.action === 'redownload' ? redownloadSize(p.plan, p.area) : null
+    const blocked = p.plan !== undefined && !p.plan.ok && !p.ignoreDisk
+    const title = asksRedownload
+      ? t('geodata.confirm.tooOldTitle')
+      : t(`geodata.confirm.titles.${p.action}`, { label: p.area.label })
+    return (
+      <ModalShell onClose={() => setPending(null)} maxWidth="max-w-lg" ariaLabel={title}>
+        <div className="space-y-4">
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">{title}</h2>
+          {asksRedownload && (
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {size
+                ? t('geodata.confirm.tooOldMessage', { size: formatBytes(size), label: p.area.label })
+                : t('geodata.confirm.tooOldMessageNoSize', { label: p.area.label })}
+            </p>
+          )}
+          {p.action === 'all_categories' && (
+            <p className="text-sm text-neutral-700 dark:text-neutral-300">
+              {t('geodata.confirm.allCategoriesMessage')}
+            </p>
+          )}
+          {p.planFailed ? (
+            <p className="text-sm text-amber-700 dark:text-amber-400">{t('geodata.plan.loadError')}</p>
+          ) : (
+            <PlanPreview
+              plan={p.plan}
+              areaLabel={areaLabel}
+              ignoreDisk={p.ignoreDisk}
+              onIgnoreDiskChange={v => setPending({ ...p, ignoreDisk: v })}
+            />
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="cursor-pointer rounded-lg border border-neutral-300 dark:border-neutral-600 px-4 py-2 text-sm text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={blocked || actionMutation.isPending}
+              onClick={() =>
+                actionMutation.mutate({
+                  area: p.area,
+                  action: effectiveAction,
+                  ignoreDisk: p.plan !== undefined && !p.plan.ok && p.ignoreDisk,
+                })
+              }
+              className="cursor-pointer rounded-lg bg-accent-DEFAULT px-4 py-2 text-sm font-medium text-white hover:bg-accent-600 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {asksRedownload && size
+                ? t('geodata.actions.redownloadSize', { size: formatBytes(size) })
+                : p.plan !== undefined && !p.plan.ok
+                  ? t('geodata.confirm.startAnyway')
+                  : t('geodata.confirm.start')}
+            </button>
+          </div>
+        </div>
+      </ModalShell>
+    )
+  }
+
+  function deleteMessage(area: GeoArea): string {
+    const parts = [t('geodata.delete.message')]
+    for (const src of area.sources) {
+      const user = areas.find(a => a.id !== area.id && a.sources.some(s => s.id === src.id))
+      if (user) parts.push(t('geodata.delete.sourceShared', { label: user.label }))
+      else if (src.state === 'present' && src.size_bytes) {
+        parts.push(t('geodata.delete.sourceFreed', { size: formatBytes(src.size_bytes) }))
+      }
+    }
+    parts.push(t('geodata.delete.gridsKept'))
+    return parts.join(' ')
+  }
+
+  const canAdd = offered.length > 0
+
+  return (
+    <div className="space-y-6">
+      <SettingsSection title={t('geodata.title')} description={t('geodata.description')}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <button
+            type="button"
+            className={primaryButtonClass}
+            // The dialog starts from the server standard: wait until it is known.
+            disabled={!canAdd || defaultsPending}
+            onClick={() => setDialog({ mode: 'add' })}
+          >
+            <Plus size={15} aria-hidden="true" />
+            {t('geodata.addRegion')}
+          </button>
+          <StorageSummary storage={storage} />
+        </div>
+
+        {!canAdd && caps && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">{t('geodata.noFeatureOffered')}</p>
+        )}
+
+        {storage && storage.unassigned_osm_rows > 0 && (
+          <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+            <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+            {t('geodata.unassignedRows', { count: storage.unassigned_osm_rows })}
+          </p>
+        )}
+
+        {areasQuery.isError ? (
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            {t('geodata.loadError')}
+          </p>
+        ) : areasQuery.isLoading ? (
+          <p className="text-sm text-neutral-500">{t('common.loading')}</p>
+        ) : areas.length === 0 ? (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">{t('geodata.empty')}</p>
+        ) : (
+          <AreaTable
+            areas={areas}
+            refreshEnabled={refreshEnabled}
+            activeRun={activeRun}
+            busyAreaId={busyAreaId}
+            onAction={(area, action) => void startAction(area, action)}
+            onEdit={area => setDialog({ mode: 'edit', area })}
+            onToggleAutoUpdate={area => autoMutation.mutate(area)}
+            onDelete={area => setDeleting(area)}
+          />
+        )}
+
+        {schedules !== undefined && areas.some(a => a.features.includes('osm_data')) && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            {nextRefresh?.next_run_at
+              ? t('geodata.nextUpdate', {
+                  time: formatDateTime(nextRefresh.next_run_at),
+                  schedule: describeTiming(nextRefresh.timing),
+                })
+              : enabledRefresh.length > 0
+                ? t('geodata.nextUpdateUnknown')
+                : t('geodata.autoUpdatesOff')}{' '}
+            <button
+              type="button"
+              className={linkButtonClass}
+              onClick={() =>
+                setSearchParams(prev => {
+                  const next = new URLSearchParams(prev)
+                  next.set('section', 'tasks')
+                  return next
+                })
+              }
+            >
+              {t('geodata.changeInTasks')}
+            </button>
+          </p>
+        )}
+      </SettingsSection>
+
+      <div className="space-y-3">
+        {featureConfigured(caps, 'osm_import') && (
+          <Collapsible title={t('geodata.sections.statistics')}>
+            <StatisticsContent />
+          </Collapsible>
+        )}
+        <Collapsible title={t('geodata.sections.services')}>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {t('settings.adminMapTiles.routing.description')}
+          </p>
+          <RoutingServicesPanel />
+        </Collapsible>
+        {offered.length > 0 && (
+          <Collapsible title={t('geodata.sections.defaults')}>
+            <DefaultsEditor offered={offered} defaults={defaults} />
+          </Collapsible>
+        )}
+        {featureConfigured(caps, 'dem_correction') && (
+          <Collapsible title={t('geodata.sections.elevation')}>
+            <ElevationDetailsPanel />
+          </Collapsible>
+        )}
+        <Collapsible title={t('geodata.sections.expert')}>
+          <ExpertActionsPanel hasOsmData={hasOsmData} />
+        </Collapsible>
+      </div>
+
+      {dialog && (
+        <AreaDialog
+          mode={dialog.mode}
+          area={dialog.mode === 'edit' ? dialog.area : undefined}
+          areas={areas}
+          offered={offered}
+          defaults={defaults}
+          allCategories={allCategories}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {pending && renderPending(pending)}
+      {deleting && (
+        <ConfirmModal
+          title={t('geodata.delete.title', { label: deleting.label })}
+          message={deleteMessage(deleting)}
+          confirmLabel={t('geodata.delete.confirm')}
+          isPending={deleteMutation.isPending}
+          onConfirm={() => deleteMutation.mutate(deleting)}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
+  )
+}

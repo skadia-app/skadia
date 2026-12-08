@@ -1,0 +1,183 @@
+// "Was passiert": the plan of a change — downloads, space, database growth,
+// duration and the steps per area — with the free-space verdict and the
+// override ("Trotzdem starten") when the plan does not fit.
+import { useId } from 'react'
+import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
+import type { GeoPlan } from '@/api/geodata'
+import { formatApproxDuration, formatBytes, planStepLabel, planWarningText, volumeList } from './geodataLabels'
+
+export interface PlanSummary {
+  downloadBytes: number
+  persistentBytes: number
+  transientBytes: number
+  databaseBytes: number
+  freeBytes: number
+  seconds: number | null
+  /** At least one figure rests on start values instead of measured ones. */
+  rough: boolean
+  stepCount: number
+}
+
+/** Totals shown in the summary line of a plan. */
+export function summarizePlan(plan: GeoPlan): PlanSummary {
+  let persistent = 0
+  let transient = 0
+  let seconds = 0
+  let hasSeconds = false
+  let rough = false
+  let stepCount = 0
+  for (const area of plan.areas) {
+    for (const step of area.steps) {
+      stepCount++
+      let stepTransient = 0
+      for (const v of step.volumes ?? []) {
+        persistent += v.persistent
+        stepTransient += v.transient
+      }
+      transient = Math.max(transient, stepTransient)
+      if (step.seconds != null) {
+        seconds += step.seconds
+        hasSeconds = true
+      }
+      if (step.basis !== 'measured') rough = true
+    }
+  }
+  return {
+    downloadBytes: plan.totals.download_bytes,
+    persistentBytes: persistent,
+    transientBytes: transient,
+    databaseBytes: plan.totals.database_bytes,
+    freeBytes: plan.totals.filesystems.reduce((sum, fs) => sum + fs.free_bytes, 0),
+    seconds: hasSeconds ? seconds : null,
+    rough,
+    stepCount,
+  }
+}
+
+interface PlanPreviewProps {
+  plan: GeoPlan | undefined
+  loading?: boolean
+  error?: boolean
+  /** Label of an area id (existing area or catalogue region). */
+  areaLabel: (id: string) => string
+  /** Set together with `onIgnoreDiskChange` to offer "Trotzdem starten" when the plan does not fit. */
+  ignoreDisk?: boolean
+  onIgnoreDiskChange?: (value: boolean) => void
+}
+
+export default function PlanPreview({
+  plan,
+  loading,
+  error,
+  areaLabel,
+  ignoreDisk,
+  onIgnoreDiskChange,
+}: PlanPreviewProps) {
+  const { t } = useTranslation()
+  const overrideId = useId()
+
+  if (error) {
+    return (
+      <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        {t('geodata.plan.loadError')}
+      </p>
+    )
+  }
+  if (!plan) {
+    return (
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+        {loading ? t('geodata.plan.loading') : t('geodata.plan.nothing')}
+      </p>
+    )
+  }
+
+  const s = summarizePlan(plan)
+  const missing = plan.totals.filesystems.filter(fs => !fs.ok)
+  const parts: string[] = []
+  if (s.downloadBytes > 0) parts.push(t('geodata.plan.download', { size: formatBytes(s.downloadBytes) }))
+  if (s.persistentBytes > 0 || s.transientBytes > 0) {
+    parts.push(
+      t('geodata.plan.disk', {
+        persistent: formatBytes(s.persistentBytes),
+        transient: formatBytes(s.transientBytes),
+      }),
+    )
+  }
+  if (s.databaseBytes > 0) parts.push(t('geodata.plan.database', { size: formatBytes(s.databaseBytes) }))
+  if (plan.totals.filesystems.length > 0) parts.push(t('geodata.plan.free', { size: formatBytes(s.freeBytes) }))
+  if (s.seconds != null) parts.push(t('geodata.plan.duration', { duration: formatApproxDuration(s.seconds) }))
+
+  const multipleAreas = plan.areas.filter(a => a.steps.length > 0).length > 1
+
+  return (
+    <div className="space-y-2 text-sm" aria-busy={loading || undefined}>
+      {s.stepCount === 0 ? (
+        <p className="text-neutral-600 dark:text-neutral-300">{t('geodata.plan.noWork')}</p>
+      ) : (
+        <>
+          <p className="text-neutral-800 dark:text-neutral-200">{parts.join(' · ')}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {s.rough ? t('geodata.plan.basisDefault') : t('geodata.plan.basisMeasured')}
+          </p>
+          {plan.areas
+            .filter(a => a.steps.length > 0)
+            .map(area => (
+              <div key={area.id}>
+                {multipleAreas && (
+                  <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">{areaLabel(area.id)}</p>
+                )}
+                <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-neutral-600 dark:text-neutral-300">
+                  {area.steps.map((step, i) => (
+                    <li key={`${step.step}-${i}`}>
+                      <span className="font-medium tabular-nums text-neutral-400 dark:text-neutral-500">{i + 1}</span>{' '}
+                      {planStepLabel(step.step, step.cells)}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+        </>
+      )}
+
+      {missing.map(fs => (
+        <p
+          key={fs.volumes.join(',')}
+          role="alert"
+          className="flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400"
+        >
+          <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {t('geodata.plan.notEnoughSpace', {
+            volumes: volumeList(fs.volumes),
+            missing: formatBytes(fs.need_bytes - fs.free_bytes),
+            need: formatBytes(fs.need_bytes),
+            free: formatBytes(fs.free_bytes),
+          })}
+        </p>
+      ))}
+
+      {plan.warnings.map((w, i) => (
+        <p key={`${w.code}-${i}`} className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {planWarningText(w, areaLabel)}
+        </p>
+      ))}
+
+      {!plan.ok && onIgnoreDiskChange && (
+        <div className="flex items-start gap-2 pt-1">
+          <input
+            id={overrideId}
+            type="checkbox"
+            className="mt-0.5"
+            checked={ignoreDisk ?? false}
+            onChange={e => onIgnoreDiskChange(e.target.checked)}
+          />
+          <label htmlFor={overrideId} className="text-xs text-neutral-700 dark:text-neutral-300">
+            {t('geodata.plan.ignoreDisk')}
+            <span className="block text-neutral-500 dark:text-neutral-400">{t('geodata.plan.ignoreDiskHint')}</span>
+          </label>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import type { ActiveJob } from '@/api/jobs'
-import { invalidateQueriesForCompletedJob } from './useActiveJobs'
+import { invalidateQueriesForCompletedJob, isGeodataAreaJob } from './useActiveJobs'
 
 function makeJob(overrides: Partial<ActiveJob>): ActiveJob {
   return {
@@ -146,5 +146,25 @@ describe('invalidateQueriesForCompletedJob', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['recording-groups-badge'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+  })
+})
+
+describe('geodata area runs', () => {
+  it('refreshes the area overview when a run applying areas ends', () => {
+    const queryClient = new QueryClient()
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+    invalidateQueriesForCompletedJob(
+      queryClient,
+      makeJob({ job_type: 'geodata.reconcile', task_key: 'geodata.reconcile' }),
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-areas'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-catalog'] })
+  })
+
+  it('recognises geodata runs by task key or job type', () => {
+    expect(isGeodataAreaJob({ job_type: 'other', task_key: 'geodata.refresh' })).toBe(true)
+    expect(isGeodataAreaJob({ job_type: 'geodata.reconcile' })).toBe(true)
+    expect(isGeodataAreaJob({ job_type: 'osm_import' })).toBe(false)
   })
 })

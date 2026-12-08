@@ -1578,8 +1578,9 @@
       "status": "Stato",
       "storage": "Storage",
       "system": "Sistema",
-      "maps": "Mappe & tiles",
-      "tasks": "Attività"
+      "data": "Dati",
+      "tasks": "Attività",
+      "layers": "Livelli mappa"
     },
     "mlService": {
       "title": "Servizio ML",
@@ -10307,6 +10308,24 @@
       "geodata_osm_update": {
         "label": "Aggiorna i dati cartografici",
         "description": "Aggiorna una dopo l'altra tutte le regioni OSM importate."
+      },
+      "geodata_reconcile": {
+        "label": "Applica zone",
+        "description": "Porta ogni zona allo stato desiderato: scarica, importa, arricchisce e costruisce i dati scelti. Ogni azione della scheda Dati ha bisogno di questa attività."
+      },
+      "geodata_refresh": {
+        "label": "Aggiorna i dati cartografici",
+        "description": "Contrassegna per l'aggiornamento le zone con aggiornamenti automatici; «Applica zone» li esegue.",
+        "params": {
+          "redownload": "Quando il file cartografico è troppo vecchio per un aggiornamento"
+        },
+        "paramOptions": {
+          "redownload": {
+            "never": "chiedi",
+            "when_too_old": "scarica di nuovo automaticamente se necessario",
+            "always": "scarica sempre per intero"
+          }
+        }
       }
     },
     "errors": {
@@ -10343,6 +10362,409 @@
       "job_retention_off": "Disattivata dalla configurazione del server (entrambi i periodi di conservazione sono 0).",
       "server_config": "Disattivata dalla configurazione del server.",
       "unknown": "Disattivata dalla configurazione del server."
+    }
+  },
+  "geodata": {
+    "title": "Dati",
+    "description": "Zone per cui questo server fornisce dati cartografici, dati altimetrici e dati di routing. Le modifiche vengono applicate in background.",
+    "addRegion": "Aggiungi regione",
+    "empty": "Ancora nessuna zona. Aggiungi una regione per fornire dati cartografici, dati altimetrici o routing.",
+    "loadError": "Impossibile caricare le zone.",
+    "noFeatureOffered": "Questo server non offre alcuna funzione di geodati.",
+    "none": "—",
+    "unassignedRows_one": "{{count}} record cartografico non appartiene a nessuna zona (importazione precedente senza regione). Aggiungi la regione come zona; questi dati non possono essere assegnati a una zona né rimossi singolarmente.",
+    "unassignedRows_other": "{{count}} record cartografici non appartengono a nessuna zona (importazione precedente senza regione). Aggiungi la regione come zona; questi dati non possono essere assegnati a una zona né rimossi singolarmente.",
+    "nextUpdate": "Prossimo aggiornamento: {{time}} ({{schedule}})",
+    "nextUpdateUnknown": "Prossimo aggiornamento: non ancora pianificato",
+    "autoUpdatesOff": "Gli aggiornamenti automatici sono disattivati.",
+    "changeInTasks": "modifica in Attività",
+    "hiresDem_one": "risoluzione più alta disponibile per {{count}} cella",
+    "hiresDem_other": "risoluzione più alta disponibile per {{count}} celle",
+    "categoriesCount_one": "{{count}} categoria su {{total}}",
+    "categoriesCount_other": "{{count}} categorie su {{total}}",
+    "table": {
+      "area": "Zona",
+      "features": "Funzioni",
+      "dataDate": "Aggiornati al",
+      "state": "Stato",
+      "actions": "Azioni"
+    },
+    "features": {
+      "osm_data": {
+        "label": "Dati cartografici",
+        "short": "Mappa",
+        "help": "Luoghi, vette, sentieri e superfici per analisi, ricerca e mappa."
+      },
+      "elevation": {
+        "label": "Dati altimetrici",
+        "short": "Altitudine",
+        "help": "Modello altimetrico per correggere i profili altimetrici e per la pianificazione dei percorsi."
+      },
+      "routing_brouter": {
+        "label": "Pianificazione percorsi (BRouter)",
+        "short": "BRouter",
+        "help": "I segmenti di routing vengono scaricati."
+      },
+      "routing_badrouter": {
+        "label": "Pianificazione percorsi con suggerimenti (BadRouter)",
+        "short": "BadRouter",
+        "help": "Tile di routing per suggerimenti di percorso e aree raggiungibili; richiede dati cartografici, dati altimetrici e dati ambientali."
+      },
+      "coverage": {
+        "label": "Dati ambientali",
+        "short": "Ambiente",
+        "help": "Livelli paesaggistici della mappa (bosco, acqua, aree protette, rumore, traffico …) e preferenze paesaggistiche dei suggerimenti di percorso."
+      }
+    },
+    "featureState": {
+      "ok": "✓",
+      "working": "in corso",
+      "pending": "in attesa",
+      "outdated": "obsoleto",
+      "failed": "non riuscito"
+    },
+    "cells": {
+      "count": "{{present}}/{{total}}",
+      "partial": "{{present}} celle su {{total}}, le altre senza dati o mai costruite",
+      "empty_one": "({{count}} senza dati)",
+      "empty_other": "({{count}} senza dati)",
+      "failed_one": "({{count}} non riuscita)",
+      "failed_other": "({{count}} non riuscite)"
+    },
+    "state": {
+      "ok": "aggiornato",
+      "working": "in corso",
+      "workingStep": "in corso: {{step}}",
+      "pending": "in attesa della prossima esecuzione",
+      "pendingManual": "verrà applicato a breve",
+      "continuesAt": "riprende dopo il riavvio dal passaggio {{step}}",
+      "deleting": "rimozione in corso",
+      "deleteFailed": "Rimozione non riuscita: {{reason}}",
+      "failed": "Non riuscito al passaggio {{step}}: {{reason}}",
+      "failedNoStep": "Non riuscito: {{reason}}",
+      "withData": "{{text}} — dati presenti",
+      "attention": "richiede attenzione",
+      "oldData": "Dati cartografici vecchi di {{age}}",
+      "derivedOutdated": "Dati derivati obsoleti"
+    },
+    "hints": {
+      "autoOff": "aggiornamenti automatici disattivati",
+      "scheduleOff": "aggiornamenti automatici disattivati (pianificazione disattivata)",
+      "oldAutoOff": "Dati cartografici vecchi di {{age}}, aggiornamenti automatici disattivati",
+      "derivedFrom": "I dati di routing si basano sui dati cartografici del {{date}}",
+      "derivedOutdated": "I dati di routing si basano su dati cartografici più vecchi",
+      "slowUpdate": "Un aggiornamento dura circa {{duration}}, più della pianificazione (ogni {{period}}): aggiornato circa ogni {{every}}",
+      "nextAttempt": "prossimo tentativo automatico: {{time}}"
+    },
+    "age": {
+      "days_one": "{{count}} giorno",
+      "days_other": "{{count}} giorni",
+      "months_one": "{{count}} mese",
+      "months_other": "{{count}} mesi"
+    },
+    "duration": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "days_one": "{{count}} giorno",
+      "days_other": "{{count}} giorni"
+    },
+    "actions": {
+      "refresh": "Aggiorna",
+      "retry": "Riprova",
+      "reimport": "Reimporta",
+      "rebuild": "Ricostruisci i dati derivati",
+      "redownload": "Scarica di nuovo",
+      "redownloadSize": "Scarica di nuovo ({{size}})",
+      "editFeatures": "Modifica funzioni",
+      "autoUpdateOn": "Attiva aggiornamenti automatici",
+      "autoUpdateOff": "Disattiva aggiornamenti automatici",
+      "delete": "Rimuovi",
+      "allCategories": "tutte le categorie",
+      "more": "Altre azioni per {{label}}"
+    },
+    "steps": {
+      "source_fetch": "Caricare il file cartografico",
+      "osm_import": "Importare i dati cartografici",
+      "osm_enrich": "Arricchire",
+      "dem_download": "Dati altimetrici",
+      "brouter_segments": "Segmenti BRouter",
+      "coverage_build": "Dati ambientali",
+      "routing_tiles": "Tile di routing",
+      "finalize": "Conclusione",
+      "osm_remove": "Rimuovere i dati cartografici",
+      "source_remove": "Eliminare il file cartografico",
+      "unknown": "passaggio sconosciuto"
+    },
+    "planSteps": {
+      "source_fetch": "Caricare il file cartografico",
+      "osm_import": "Importare i dati cartografici",
+      "osm_enrich": "Arricchire",
+      "dem_download_one": "Dati altimetrici ({{count}} cella)",
+      "dem_download_other": "Dati altimetrici ({{count}} celle)",
+      "brouter_segments_one": "Segmenti BRouter ({{count}})",
+      "brouter_segments_other": "Segmenti BRouter ({{count}})",
+      "coverage_build_one": "Dati ambientali ({{count}} cella)",
+      "coverage_build_other": "Dati ambientali ({{count}} celle)",
+      "routing_tiles_one": "Tile di routing ({{count}})",
+      "routing_tiles_other": "Tile di routing ({{count}})",
+      "osm_remove": "Rimuovere i dati cartografici",
+      "source_remove": "Eliminare il file cartografico"
+    },
+    "volumes": {
+      "osm": "dati cartografici",
+      "dem": "altitudine",
+      "brouter": "BRouter",
+      "routing": "routing",
+      "coverage": "dati ambientali",
+      "database": "database"
+    },
+    "space": {
+      "missingOn": "{{amount}} sul disco per {{volumes}}"
+    },
+    "errors": {
+      "interrupted": "Interrotto al passaggio {{step}}",
+      "cancelled": "Annullato al passaggio {{step}}",
+      "timeout": "Limite di tempo di {{hours}} h superato",
+      "timeoutNoLimit": "Limite di tempo superato",
+      "disk_low": "Interrotto perché lo spazio su disco stava finendo ({{free}} liberi)",
+      "disk_lowNoAmount": "Interrotto perché lo spazio su disco stava finendo",
+      "insufficient_disk": "Spazio su disco insufficiente: mancano {{missing}}",
+      "insufficient_diskNoAmount": "Spazio su disco insufficiente",
+      "source_too_old": "File cartografico troppo vecchio per un aggiornamento",
+      "source_missing": "Il file cartografico manca sul server",
+      "source_not_in_catalog": "Fonte non più nel catalogo",
+      "no_data": "Importazione senza dati: la zona non contiene dati cartografici corrispondenti",
+      "failed_before_adoption": "Ultima importazione non riuscita (motivo precedente a questa versione sconosciuto)",
+      "osm_import_download_failed": "Download del file cartografico non riuscito",
+      "osm_import_insufficient_disk_space": "Spazio su disco insufficiente per l'importazione",
+      "osm_import_osm2pgsql_failed": "Importazione dei dati cartografici non riuscita",
+      "osm_import_osm2pgsql_start_failed": "Impossibile avviare il programma di importazione",
+      "osm_import_osmium_preprocess_failed": "Preparazione del file cartografico non riuscita",
+      "osm_import_merge_failed": "Acquisizione dei dati cartografici importati non riuscita",
+      "osm_import_clear_data_failed": "Rimozione dei vecchi dati cartografici non riuscita",
+      "osm_import_region_already_running": "Per questa regione è già in corso un'importazione",
+      "osm_import_advisory_lock_failed": "Impossibile impostare il blocco del database per l'importazione",
+      "osm_import_lock_connection_unavailable": "Nessuna connessione al database per il blocco dell'importazione",
+      "osm_import_data_dir_create_failed": "Impossibile creare la directory dei dati",
+      "osm_import_lua_write_failed": "Impossibile scrivere la configurazione dell'importazione",
+      "osm_import_invalid_staging_schema": "Schema intermedio non valido per l'importazione",
+      "osm_import_staging_schema_create_failed": "Impossibile creare lo schema intermedio per l'importazione",
+      "osm_enrichment_spatial_failed": "Arricchimento dei dati cartografici non riuscito",
+      "withMessage": "Errore: {{message}}",
+      "unknown": "Errore sconosciuto {{code}}"
+    },
+    "plan": {
+      "title": "Cosa succede",
+      "loading": "Calcolo in corso …",
+      "loadError": "Impossibile calcolare l'anteprima. Lo spazio su disco viene comunque controllato all'applicazione.",
+      "nothing": "Nessuna anteprima disponibile.",
+      "noWork": "Nessun lavoro necessario.",
+      "download": "Download {{size}}",
+      "disk": "Disco +{{persistent}} permanenti, +{{transient}} temporanei",
+      "database": "Database circa +{{size}}",
+      "free": "{{size}} liberi",
+      "duration": "circa {{duration}}",
+      "basisDefault": "Stima approssimativa",
+      "basisMeasured": "Stima basata sulle esecuzioni precedenti su questo server",
+      "notEnoughSpace": "Spazio insufficiente sul disco per {{volumes}}: mancano {{missing}} (necessari {{need}}, liberi {{free}}).",
+      "ignoreDisk": "Avvia comunque (salta il controllo dello spazio su disco)",
+      "ignoreDiskHint": "Vale solo per questo tentativo. Se il disco si riempie nel frattempo, l'esecuzione viene interrotta."
+    },
+    "planWarnings": {
+      "long_run": "{{area}}: dura circa {{duration}}. Nel frattempo non viene eseguito nessun altro lavoro sui geodati; un riavvio del server durante l'importazione o l'arricchimento fa ricominciare quel passaggio.",
+      "redownload_needed": "{{area}}: file cartografico troppo vecchio per un aggiornamento — viene scaricato di nuovo per intero ({{size}}).",
+      "shared_cells": "{{area}}: le celle vicine di altre zone potrebbero essere ricostruite.",
+      "database_unchecked": "Lo spazio su disco del database non può essere controllato; i valori del database sono solo indicativi.",
+      "unknown": "Nota: {{code}}"
+    },
+    "presets": {
+      "all": "Tutto (standard del server)",
+      "analysis": "Solo analisi",
+      "routing": "Solo routing"
+    },
+    "dialog": {
+      "addTitle": "Aggiungi regione",
+      "editTitle": "Modifica funzioni – {{label}}",
+      "region": "Regione",
+      "search": "Cerca regione",
+      "searchPlaceholder": "Cerca …",
+      "continent": "Continente",
+      "allContinents": "Tutti i continenti",
+      "catalogLoading": "Caricamento regioni …",
+      "noRegions": "Nessuna regione corrispondente.",
+      "installed": "già presente",
+      "selected": "Selezionata: {{label}}",
+      "chooseRegion": "Scegli una regione.",
+      "features": "Funzioni",
+      "requiredBy": "Necessaria per: {{features}}",
+      "notOffered": "Non offerta su questo server",
+      "noFeatureOffered": "Questo server non offre alcuna funzione.",
+      "removesMapData": "Senza dati cartografici, i dati cartografici di questa zona vengono eliminati.",
+      "autoUpdate": "Mantieni aggiornato automaticamente",
+      "advancedCategories": "Avanzate: categorie",
+      "allCategories": "Tutte le categorie",
+      "noCategory": "Scegli almeno una categoria.",
+      "categoryImpact": "Senza {{categories}} mancano dati per: {{use}}",
+      "add": "Aggiungi",
+      "save": "Salva",
+      "added": "Zona aggiunta; viene applicata in background.",
+      "saved": "Modifica salvata."
+    },
+    "categoryGroups": {
+      "pois": "Luoghi",
+      "ways": "Sentieri",
+      "areas": "Superfici"
+    },
+    "categoryUses": {
+      "routing_badrouter": "Pianificazione percorsi con suggerimenti (BadRouter)",
+      "coverage": "Dati ambientali",
+      "summit_collection": "Collezione di vette"
+    },
+    "categories": {
+      "summits": "Cime",
+      "passes": "Passi",
+      "settlements": "Centri abitati",
+      "gastronomy": "Ristorazione",
+      "accommodation": "Alloggi",
+      "infrastructure": "Infrastruttura",
+      "transport": "Trasporti",
+      "viewpoints": "Punti panoramici",
+      "shops": "Negozi",
+      "sport": "Sport",
+      "camping": "Camping",
+      "information": "Informazioni",
+      "landmarks": "Punti di riferimento",
+      "religion": "Religione",
+      "wind_turbines": "Pale eoliche",
+      "ways": "Vie",
+      "lifts": "Impianti",
+      "pistes": "Piste",
+      "climbing": "Arrampicata",
+      "ferries": "Traghetti",
+      "routes": "Percorsi",
+      "waterways": "Corsi d’acqua",
+      "forests": "Boschi",
+      "glaciers": "Ghiacciai",
+      "wetlands": "Zone umide",
+      "boundaries": "Confini",
+      "landuse": "Uso del suolo",
+      "railways": "Ferrovie"
+    },
+    "confirm": {
+      "titles": {
+        "refresh": "Aggiorna {{label}}",
+        "redownload": "Scarica di nuovo il file cartografico di {{label}}",
+        "rebuild": "Ricostruisci i dati derivati di {{label}}",
+        "reimport": "Reimporta {{label}}",
+        "all_categories": "Tutte le categorie per {{label}}",
+        "retry": "Riprova {{label}}"
+      },
+      "tooOldTitle": "File cartografico troppo vecchio per un aggiornamento",
+      "tooOldMessage": "Il file cartografico di {{label}} è troppo vecchio per un aggiornamento e deve essere scaricato di nuovo per intero ({{size}}).",
+      "tooOldMessageNoSize": "Il file cartografico di {{label}} è troppo vecchio per un aggiornamento e deve essere scaricato di nuovo per intero.",
+      "allCategoriesMessage": "La zona importerà poi tutte le categorie; per questo i suoi dati cartografici vengono reimportati.",
+      "start": "Avvia",
+      "startAnyway": "Avvia comunque"
+    },
+    "delete": {
+      "title": "Rimuovere {{label}}?",
+      "message": "I dati cartografici della zona vengono eliminati. Vette, luoghi e superfici delle attività visitati in questa zona perdono i loro dati cartografici.",
+      "sourceFreed": "Il file cartografico ({{size}}) viene eliminato.",
+      "sourceShared": "Il file cartografico resta perché lo usa {{label}}.",
+      "gridsKept": "I dati altimetrici e i file di routing restano.",
+      "confirm": "Rimuovi"
+    },
+    "removeOSM": {
+      "title": "Eliminare i dati cartografici di {{label}}?",
+      "message": "I dati cartografici della zona vengono eliminati. Vette, luoghi e superfici delle attività visitati in questa zona perdono i loro dati cartografici. La zona e gli altri suoi file restano.",
+      "confirm": "Elimina dati cartografici"
+    },
+    "toasts": {
+      "requested": "Richiesto; viene applicato in background.",
+      "deleteRequested": "La zona viene rimossa in background.",
+      "actionFailed": "Impossibile eseguire l'azione"
+    },
+    "apiErrors": {
+      "area_exists": "Questa zona esiste già.",
+      "area_working": "La zona è in corso di applicazione. Riprova dopo l'esecuzione.",
+      "area_deleting": "La zona è in corso di rimozione.",
+      "confirm_required": "L'eliminazione dei dati cartografici deve essere confermata.",
+      "nothing_pending": "Per questa zona non c'è lavoro in attesa.",
+      "no_osm_data": "La zona non ha dati cartografici.",
+      "nothing_to_build": "La zona non ha dati derivati.",
+      "not_found": "La zona non esiste più.",
+      "unknown_feature": "Funzione sconosciuta.",
+      "duplicate_feature": "Una funzione è indicata due volte.",
+      "no_feature": "Scegli almeno una funzione.",
+      "requirement_missing": "Una funzione scelta ne richiede un'altra che manca.",
+      "feature_not_offered": "Questo server non offre una funzione scelta.",
+      "unknown_category": "Categoria sconosciuta.",
+      "duplicate_category": "Una categoria è indicata due volte.",
+      "unknown_region": "Questa regione non è nel catalogo.",
+      "unexpected": "Errore imprevisto. Riprova."
+    },
+    "storage": {
+      "label": "Spazio:",
+      "freeOneDrive": "{{free}} liberi ({{volumes}} su un solo disco)",
+      "freeOn": "{{free}} liberi per {{volumes}}",
+      "showDetails": "Dettagli",
+      "hideDetails": "Nascondi dettagli",
+      "kinds": {
+        "dem_cell": "Celle altimetriche",
+        "brouter_segment": "Segmenti BRouter",
+        "routing_tile": "Tile di routing",
+        "coverage_tile": "Celle ambientali",
+        "routing_landmarks": "Punti di riferimento del routing"
+      },
+      "sources": "File cartografici",
+      "database": "Dati cartografici nel database",
+      "countSize_one": "{{count}} · {{size}}",
+      "countSize_other": "{{count}} · {{size}}"
+    },
+    "sections": {
+      "statistics": "Statistiche",
+      "services": "Servizi",
+      "defaults": "Standard del server",
+      "elevation": "Dettagli dei dati altimetrici",
+      "expert": "Azioni per esperti"
+    },
+    "defaults": {
+      "description": "Preselezione per le nuove zone («Tutto (standard del server)» nella finestra di dialogo).",
+      "saved": "Standard del server salvato",
+      "saveFailed": "Impossibile salvare lo standard del server"
+    },
+    "expert": {
+      "intro": "Azioni senza equivalente nelle zone. Agiscono su tutti i dati esistenti.",
+      "none": "Su questo server non ci sono azioni per esperti.",
+      "needsMapData": "Richiede dati cartografici importati.",
+      "startFailed": "Impossibile avviare l'azione",
+      "segments": {
+        "title": "Costruisci i segmenti BRouter in locale",
+        "description": "Costruisce i segmenti di routing dai file cartografici di questo server invece di scaricarli.",
+        "button": "Costruisci",
+        "started": "Costruzione dei segmenti BRouter avviata"
+      },
+      "landmarks": {
+        "title": "Ricalcola i punti di riferimento",
+        "description": "Ricalcola i punti di riferimento di tutte le tile di routing.",
+        "button": "Ricalcola",
+        "started": "Calcolo dei punti di riferimento avviato"
+      },
+      "enrichment": {
+        "title": "Ripeti l'arricchimento",
+        "description": "Ripete l'arricchimento dei sentieri per tutti i dati cartografici importati.",
+        "button": "Ripeti",
+        "started": "Arricchimento avviato"
+      },
+      "lifts": {
+        "title": "Importa segmenti degli impianti",
+        "description": "Crea segmenti dagli impianti di risalita dei dati cartografici.",
+        "button": "Importa",
+        "imported_one": "{{count}} segmento di impianto importato",
+        "imported_other": "{{count}} segmenti di impianti importati"
+      }
     }
   }
 }

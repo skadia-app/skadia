@@ -1,13 +1,35 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
+import { GEODATA_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
 import { fetchActiveJobs } from '@/api/jobs'
 import type { ActiveJob } from '@/api/jobs'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 
 export type { ActiveJob }
 
+/** Task keys of geodata runs whose end changes the areas of the Daten tab. */
+const GEODATA_AREA_TASKS = new Set(['geodata.reconcile', 'geodata.refresh'])
+
+/** Whether the job is a run of a geodata task that changes areas. */
+export function isGeodataAreaJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>): boolean {
+  return GEODATA_AREA_TASKS.has(job.task_key ?? '') || GEODATA_AREA_TASKS.has(job.job_type)
+}
+
+/** Refetches the area overview and what a geodata run changes. */
+export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+  queryClient.invalidateQueries({ queryKey: ['osm-status'] })
+}
+
 export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: ActiveJob) {
+  if (isGeodataAreaJob(job)) {
+    invalidateGeodataAreaQueries(queryClient)
+    return
+  }
+
   if ((job.job_type === 'segment_recompute' || job.job_type === 'segment_recalculation') && job.entity_id) {
     queryClient.invalidateQueries({ queryKey: ['segment', job.entity_id] })
     queryClient.invalidateQueries({ queryKey: ['segment-performances', job.entity_id] })
@@ -157,6 +179,12 @@ export function useActiveJobs() {
       }
       if ((wasRunning && job.status === 'completed') || newlyCompletedSilentRefresh) {
         invalidateQueriesForCompletedJob(queryClient, job)
+      } else if (isGeodataAreaJob(job) && initializedRef.current) {
+        // A geodata run changes area states when it starts and also when it
+        // fails (each failed area records its reason).
+        const started = job.status === 'running' && !wasRunning
+        const failed = wasRunning && job.status === 'failed'
+        if (started || failed) invalidateGeodataAreaQueries(queryClient)
       }
     }
 
