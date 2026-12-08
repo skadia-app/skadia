@@ -150,6 +150,10 @@ type TileBuildOptions struct {
 	// FilterBBox [minLon, minLat, maxLon, maxLat] limits the build to tiles
 	// touching it (inclusive); zero = all tiles.
 	FilterBBox [4]float64
+	// Cells, when non-nil, limits the build to exactly these tiles (tile
+	// ids); a listed tile without OSM data is not built. Applied together
+	// with FilterBBox when both are set.
+	Cells []uint32
 	// Force rebuilds existing tiles. The old file stays in place until the
 	// new one replaces it by rename, so a stopped build keeps it.
 	Force bool
@@ -171,6 +175,36 @@ func keepExistingTile(info os.FileInfo, opts TileBuildOptions) bool {
 	return !opts.Force
 }
 
+// selectTiles returns the discovered tiles the options ask for: those
+// touching FilterBBox (when set) and listed in Cells (when non-nil).
+func selectTiles(ids []uint32, opts TileBuildOptions) []uint32 {
+	var want map[uint32]bool
+	if opts.Cells != nil {
+		want = make(map[uint32]bool, len(opts.Cells))
+		for _, id := range opts.Cells {
+			want[id] = true
+		}
+	}
+	// FilterBBox uses [minLon, minLat, maxLon, maxLat] (geographic order);
+	// TileBBox returns [latMin, lonMin, latMax, lonMax].
+	minLon, minLat, maxLon, maxLat := opts.FilterBBox[0], opts.FilterBBox[1], opts.FilterBBox[2], opts.FilterBBox[3]
+	useBBox := opts.FilterBBox != [4]float64{}
+	out := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if want != nil && !want[id] {
+			continue
+		}
+		if useBBox {
+			tb := TileBBox(id)
+			if tb[3] < minLon || tb[1] > maxLon || tb[2] < minLat || tb[0] > maxLat {
+				continue
+			}
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
 // BuildAllTilesOpts discovers all tiles with OSM data and builds them in
 // parallel using errgroup. Already-existing tile files are skipped unless
 // opts.Force is set. Memory is freed after each tile via GC + FreeOSMemory to
@@ -181,7 +215,7 @@ func keepExistingTile(info os.FileInfo, opts TileBuildOptions) bool {
 // instead of SQL columns.
 func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string,
 	hgtDirs []string, coverageReader CoverageReader, opts TileBuildOptions) ([]TileBuildResult, error) {
-	workers, filterBBox, progressFn := opts.Workers, opts.FilterBBox, opts.Progress
+	workers, progressFn := opts.Workers, opts.Progress
 
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", outputDir, err)
@@ -201,21 +235,10 @@ func BuildAllTilesOpts(ctx context.Context, pool *pgxpool.Pool, outputDir string
 	}
 	slog.Info("discovered tiles", "count", len(tileIDs))
 
-	// Filter tiles by region BBox if provided.
-	// filterBBox uses [minLon, minLat, maxLon, maxLat] convention (geographic order).
-	// NOTE: TileBBox() returns [latMin, lonMin, latMax, lonMax] — different order!
-	if filterBBox != [4]float64{} {
-		var filtered []uint32
-		minLon, minLat, maxLon, maxLat := filterBBox[0], filterBBox[1], filterBBox[2], filterBBox[3]
-		for _, id := range tileIDs {
-			tb := TileBBox(id) // [latMin, lonMin, latMax, lonMax]
-			tLatMin, tLonMin, tLatMax, tLonMax := tb[0], tb[1], tb[2], tb[3]
-			if tLonMax >= minLon && tLonMin <= maxLon && tLatMax >= minLat && tLatMin <= maxLat {
-				filtered = append(filtered, id)
-			}
-		}
-		slog.Info("tile build: filtered by region BBox", "total", len(tileIDs), "filtered", len(filtered))
-		tileIDs = filtered
+	total := len(tileIDs)
+	tileIDs = selectTiles(tileIDs, opts)
+	if len(tileIDs) != total {
+		slog.Info("tile build: filtered", "total", total, "filtered", len(tileIDs))
 	}
 
 	// Report total tile count for progress tracking.

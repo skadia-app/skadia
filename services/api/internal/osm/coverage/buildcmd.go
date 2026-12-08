@@ -28,7 +28,11 @@ type BuildCoverageOptions struct {
 	TileLat    int
 	TileLon    int
 	SingleTile bool
-	Workers    int
+	// Cells, when non-nil, limits the build to exactly these tiles (tile
+	// ids) among those discovered; a listed tile without data is not built.
+	// Ignored with SingleTile.
+	Cells   []uint32
+	Workers int
 	// KeepNewerThan skips a tile whose files of every layer this build writes
 	// exist and were written at or after this time (a build that was stopped
 	// and is continued). Zero = build every tile.
@@ -64,6 +68,24 @@ func tileCompleteSince(baseDir string, layers []string, tileID uint32, since tim
 	return true
 }
 
+// onlyCells returns the ids listed in cells; all ids when cells is nil.
+func onlyCells(ids, cells []uint32) []uint32 {
+	if cells == nil {
+		return ids
+	}
+	want := make(map[uint32]bool, len(cells))
+	for _, id := range cells {
+		want[id] = true
+	}
+	out := make([]uint32, 0, len(ids))
+	for _, id := range ids {
+		if want[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // RunBuildCoverage builds coverage binary files for all (or filtered) tiles.
 // If opts.Region is non-empty, opts.RegionBBox must be set to the region bounding box
 // [minLat, minLon, maxLat, maxLon] by the caller (to avoid import cycles).
@@ -83,6 +105,7 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 		if err != nil {
 			return fmt.Errorf("discover tiles: %w", err)
 		}
+		tileIDs = onlyCells(tileIDs, opts.Cells)
 	}
 
 	total := int64(len(tileIDs))
