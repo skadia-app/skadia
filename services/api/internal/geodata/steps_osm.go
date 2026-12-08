@@ -487,7 +487,8 @@ func (s *steps) download(ctx context.Context, src Source, path string, prog *ste
 }
 
 // recordPresent records a complete source file of size bytes as present,
-// with the replication fields of its header. A header without sequence or
+// with the replication fields of its header; the replication URL of a
+// catalogue source is the catalogue's. A header without sequence or
 // timestamp leaves them empty: the next refresh then cannot patch the file
 // and the area waits with source_too_old, so the gap is logged here.
 func (s *steps) recordPresent(ctx context.Context, src Source, size int64, hdr osm.PBFHeader) error {
@@ -508,7 +509,13 @@ func (s *steps) recordPresent(ctx context.Context, src Source, size int64, hdr o
 		slog.Warn("geodata: source file header lacks replication fields, later updates need a new download",
 			"source", src.ID, "has_sequence", seq != nil, "has_timestamp", ts != nil)
 	}
-	if u := hdr.ReplicationURL; u != "" {
+	if r, ok := osm.RegionByID(src.ID); ok && r.UpdatesURL != "" {
+		// The catalogue's updates URL wins over the header's: the run start
+		// (RefreshSourceURLs) sets it, and a header of the old path scheme
+		// would otherwise flip it back with every download.
+		u := r.UpdatesURL
+		repl = &u
+	} else if u := hdr.ReplicationURL; u != "" {
 		if s.cfg.Sources.Allowed(u) {
 			repl = &u
 		} else {
