@@ -1706,11 +1706,15 @@ func TestAgentStreamStopReasonCompletedWhenModelAnswers(t *testing.T) {
 
 func TestAgentStreamStopReasonHopLimitWhenModelKeepsCallingTools(t *testing.T) {
 	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
-	// The model returns tool calls even in the last round without tools.
+	// The model returns tool calls even in the last round without tools;
+	// those calls are not run.
 	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{loopCall("q", "query_activities", `{}`)}}, alwaysCall: true}
 	sink := runLoopTest(t, newLoopTestAgent(`{"max_hops":2}`, runtime, lm))
 	done := doneEvent(t, sink.events)
-	if done.StopReason != StopReasonHopLimit || done.Hops != 2 {
-		t.Fatalf("done hops=%d stop_reason=%q, want 2 and %q", done.Hops, done.StopReason, StopReasonHopLimit)
+	if done.StopReason != StopReasonHopLimit || done.Hops != 1 {
+		t.Fatalf("done hops=%d stop_reason=%q, want 1 and %q", done.Hops, done.StopReason, StopReasonHopLimit)
+	}
+	if len(runtime.calls) != 1 {
+		t.Fatalf("runtime calls = %d, want 1: calls of the tool-free last round must not run", len(runtime.calls))
 	}
 }
