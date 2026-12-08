@@ -14,29 +14,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
-func TestStartArtifactCleanupRunsStartupSweepOnce(t *testing.T) {
-	var sweeps int32
-	h := &Handler{
-		shutdownCtx: context.Background(),
-		artifactMaintenanceHooks: artifactMaintenanceHooks{
-			startupSweep: func(context.Context) { atomic.AddInt32(&sweeps, 1) },
-		},
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.StartGDPRArtifactMaintenance(ctx)
-
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt32(&sweeps) == 1 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("startup sweep count = %d, want 1", sweeps)
-}
-
 func TestStartupSweepDeletesExpiredArtifactsAndKeepsHistorySummary(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.Open(t)
@@ -82,7 +59,9 @@ func TestStartupSweepDeletesExpiredArtifactsAndKeepsHistorySummary(t *testing.T)
 	}
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	h.reconcileExpiredArtifacts(ctx)
+	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
+	}
 
 	stat, err := store.Stat(ctx, ref)
 	if err != nil {
@@ -152,7 +131,9 @@ func TestStartupSweepPreservesExportRefsWhenDeleteFails(t *testing.T) {
 	}
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: deleteFailStore{Store: store}}
-	h.reconcileExpiredArtifacts(ctx)
+	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
+	}
 
 	var updated []byte
 	if err := pool.QueryRow(ctx, `SELECT metadata FROM background_jobs WHERE id=$1`, jobID).Scan(&updated); err != nil {
@@ -204,7 +185,9 @@ func TestStartupSweepDoesNotAbortUnscopedIncompleteMultipartUploads(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	h.StartGDPRArtifactMaintenance(ctx)
+	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
+	}
 
 	if got := atomic.LoadInt32(&calls); got != 0 {
 		t.Fatalf("AbortIncompleteUploads calls = %d, want 0 for unscoped startup cleanup", got)

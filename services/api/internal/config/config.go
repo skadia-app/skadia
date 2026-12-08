@@ -160,6 +160,17 @@ type Config struct {
 	// Env: SKADIA_OSM_INDEX_MAINTENANCE ("on" default, "off" disables it,
 	// for example when an operator schedules `api ensure-osm-indexes`).
 	OSMIndexMaintenance bool
+
+	// TaskWorker is the raw SKADIA_TASK_WORKER value: "all" (default) lets
+	// this instance run cluster-wide scheduled jobs, "none" keeps it out of
+	// them (it still runs its own instance-local jobs). Parsed and validated
+	// by tasks.ParseWorkerMode at server start.
+	TaskWorker string
+	// TaskVolumes is the raw SKADIA_TASK_VOLUMES value: a comma list of the
+	// shared data volumes this instance mounts read-write (osm, dem, routing,
+	// brouter, coverage, library); empty means all. Parsed and validated by
+	// tasks.ParseVolumes at server start.
+	TaskVolumes string
 }
 
 const (
@@ -380,6 +391,8 @@ func Load() (*Config, error) {
 	default:
 		return nil, fmt.Errorf("SKADIA_OSM_INDEX_MAINTENANCE must be 'on' or 'off', got %q", v)
 	}
+	cfg.TaskWorker = strings.TrimSpace(os.Getenv("SKADIA_TASK_WORKER"))
+	cfg.TaskVolumes = strings.TrimSpace(os.Getenv("SKADIA_TASK_VOLUMES"))
 	if strings.TrimSpace(os.Getenv("SKADIA_REPLICA_COUNT")) != "" && cfg.APIReplicaCount < 1 {
 		return nil, fmt.Errorf("SKADIA_REPLICA_COUNT must be >= 1, got %d", cfg.APIReplicaCount)
 	}

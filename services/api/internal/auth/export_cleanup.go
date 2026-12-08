@@ -3,51 +3,41 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
 )
 
-type artifactMaintenanceHooks struct {
-	startupSweep func(context.Context)
-}
-
-func (h *Handler) StartGDPRArtifactMaintenance(ctx context.Context) {
-	if h.artifactMaintenanceHooks.startupSweep != nil {
-		h.artifactMaintenanceHooks.startupSweep(ctx)
-	} else {
-		h.reconcileExpiredArtifacts(ctx)
-	}
-
-	go func() {
-		ticker := time.NewTicker(5 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				h.reconcileExpiredArtifacts(ctx)
-			}
-		}
-	}()
-}
-
-func (h *Handler) reconcileExpiredArtifacts(ctx context.Context) {
-	if h == nil || h.DB == nil || h.ArtifactStore == nil {
-		return
+// RunGDPRArtifactMaintenance is the body of the cluster-wide scheduled job
+// maintenance.gdpr_artifacts. It does database and object-store work only,
+// so any API instance may run it: it removes expired export artifacts,
+// releases the storage of failed transfers, fails export and import rows
+// without progress whose owner is gone, and drops the local file path of
+// rows whose file belongs to no live instance. Local temp files are removed
+// by RunLocalTransferFileCleanup on the instance that wrote them.
+func (h *Handler) RunGDPRArtifactMaintenance(ctx context.Context) error {
+	if h == nil || h.DB == nil {
+		return nil
 	}
 	if err := ctx.Err(); err != nil {
-		return
+		return err
 	}
-	h.cleanupExpiredExportArtifacts(ctx)
-	cleanupStaleExportJobs(ctx, h.DB.Pool)
-	h.cleanupFailedExportArtifactsWithoutMetadata(ctx)
-	h.cleanupStaleImportJobs(ctx)
+	var errs []error
+	if h.ArtifactStore != nil {
+		errs = append(errs, h.cleanupExpiredExportArtifacts(ctx))
+	}
+	errs = append(errs, failStaleExportJobs(ctx, h.DB.Pool))
+	if h.ArtifactStore != nil {
+		errs = append(errs, h.cleanupFailedExportArtifactsWithoutMetadata(ctx))
+	}
+	errs = append(errs, h.cleanupStaleImportJobs(ctx))
+	return errors.Join(errs...)
 }
 
-func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) {
+func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) error {
 	rows, err := h.DB.Pool.Query(ctx, `
 		SELECT id, user_id, metadata
 		FROM background_jobs
@@ -55,8 +45,7 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) {
 		  AND status IN ('completed', 'failed')
 		  AND metadata ? 'artifact'`)
 	if err != nil {
-		slog.Error("gdpr artifact cleanup: query expired export artifacts failed", "error", err)
-		return
+		return fmt.Errorf("gdpr artifact cleanup: query expired export artifacts: %w", err)
 	}
 	type expiredArtifactJob struct {
 		id       string
@@ -104,9 +93,10 @@ func (h *Handler) cleanupExpiredExportArtifacts(ctx context.Context) {
 			slog.Warn("gdpr artifact cleanup: update expired export metadata failed", "job_id", job.id, "error", err)
 		}
 	}
+	return nil
 }
 
-func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Context) {
+func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Context) error {
 	rows, err := h.DB.Pool.Query(ctx, `
 		SELECT j.id::text, j.user_id::text
 		FROM background_jobs j
@@ -121,8 +111,7 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 		      AND r.released_at IS NULL
 		  )`)
 	if err != nil {
-		slog.Warn("gdpr artifact cleanup: query failed exports without metadata failed", "error", err)
-		return
+		return fmt.Errorf("gdpr artifact cleanup: query failed exports without metadata: %w", err)
 	}
 	type staleExport struct{ id, userID string }
 	var jobs []staleExport
@@ -143,6 +132,7 @@ func (h *Handler) cleanupFailedExportArtifactsWithoutMetadata(ctx context.Contex
 			slog.Warn("gdpr artifact cleanup: release failed export reservation without metadata failed", "job_id", job.id, "error", err)
 		}
 	}
+	return nil
 }
 
 func (h *Handler) cleanupUnpublishedExportArtifacts(ctx context.Context, userID, jobID string) {

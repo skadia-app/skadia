@@ -368,7 +368,9 @@ func TestStaleExportCleanupDeletesArtifactPrefixBeforeReleasingReservation(t *te
 	}
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	h.reconcileExpiredArtifacts(ctx)
+	if err := h.RunGDPRArtifactMaintenance(ctx); err != nil {
+		t.Fatalf("RunGDPRArtifactMaintenance: %v", err)
+	}
 
 	var status string
 	var released bool
@@ -431,7 +433,9 @@ func TestStaleSingleImportCleanupDeletesArtifactPrefixAndReleasesReservation(t *
 	}
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	h.cleanupStaleImportJobs(ctx)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	}
 
 	var status string
 	var released bool
@@ -535,7 +539,9 @@ func TestExpiredImportArtifactCleanupDropsArtifactMetadata(t *testing.T) {
 	_, _, _, updatedBefore := importArtifactCleanupState(t, ctx, pool, jobID)
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	h.cleanupStaleImportJobs(ctx)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	}
 
 	hasArtifact, hasExpiredAt, released, updatedAfter := importArtifactCleanupState(t, ctx, pool, jobID)
 	if hasArtifact || !hasExpiredAt || !released {
@@ -572,7 +578,9 @@ func TestExpiredImportArtifactCleanupKeepsMetadataWhenDeleteFails(t *testing.T) 
 	store.failDeletePrefix = true
 
 	h := &Handler{DB: &database.DB{Pool: pool}, ArtifactStore: store}
-	h.cleanupStaleImportJobs(ctx)
+	if err := h.cleanupStaleImportJobs(ctx); err != nil {
+		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	}
 
 	hasArtifact, hasExpiredAt, released, _ := importArtifactCleanupState(t, ctx, pool, jobID)
 	if !hasArtifact || hasExpiredAt || released {
