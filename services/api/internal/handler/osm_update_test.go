@@ -31,9 +31,10 @@ type nopUpdateReporter struct {
 	messages []string
 }
 
-func (r *nopUpdateReporter) SetPhase(string)   {}
-func (r *nopUpdateReporter) SetTotal(int64)    {}
-func (r *nopUpdateReporter) SetProgress(int64) {}
+func (r *nopUpdateReporter) SetPhase(string)     {}
+func (r *nopUpdateReporter) SetTotal(int64)      {}
+func (r *nopUpdateReporter) SetProgress(int64)   {}
+func (r *nopUpdateReporter) PauseDiskGuard(bool) {}
 func (r *nopUpdateReporter) SetMessage(code string, _ map[string]any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

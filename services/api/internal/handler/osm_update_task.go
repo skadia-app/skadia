@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // OSMUpdateRunContext is what one run of the scheduled OSM update needs from
@@ -22,13 +24,14 @@ type OSMUpdateRunContext interface {
 	WindowOpen() bool
 	// RequestRunAutomatic requests a further automatic run of this job.
 	RequestRunAutomatic()
-	// GeodataMaxRuntimeHours is the setting tasks.geodata_max_runtime_hours;
-	// 0 switches the time limit per region off.
-	GeodataMaxRuntimeHours() int
+	// GeodataMaxRuntime is the lower bound of a region's time limit
+	// (setting tasks.geodata_max_runtime_hours); OSMUpdateNoLimit when the
+	// limit is switched off.
+	GeodataMaxRuntime() time.Duration
 }
 
 // osmUpdateTriggerManual is the trigger of a run an admin requested.
-const osmUpdateTriggerManual = "manual"
+const osmUpdateTriggerManual = tasks.TriggerManual
 
 // RunOSMUpdateTask runs the scheduled OSM update: all imported, patchable
 // regions one after another, each as a unit of work with its own time limit.
@@ -54,7 +57,7 @@ func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regi
 	}
 
 	admin := rc.TriggeredBy() == osmUpdateTriggerManual
-	opts := updateRegionsOptions{UnitLimit: osmUpdateUnitLimit(rc.GeodataMaxRuntimeHours())}
+	opts := updateRegionsOptions{UnitLimit: osmUpdateUnitLimit(rc.GeodataMaxRuntime())}
 	if !admin {
 		// A run no admin requested starts a region only inside the window.
 		opts.Proceed = rc.WindowOpen
@@ -135,15 +138,15 @@ func osmRegionFresh(r osmUpdateRegion, period time.Duration, now time.Time) bool
 	return now.Sub(last) < threshold
 }
 
-// osmUpdateUnitLimit returns the time limit of one region: the larger of the
-// configured hours and osmUpdateSecondsPerMB per megabyte of the region's
-// source file. maxHours <= 0 switches the limit off (OSMUpdateNoLimit).
-func osmUpdateUnitLimit(maxHours int) func(osmUpdateRegion) time.Duration {
+// osmUpdateUnitLimit returns the time limit of one region: the larger of
+// base and osmUpdateSecondsPerMB per megabyte of the region's source file.
+// A negative base (OSMUpdateNoLimit) switches the limit off.
+func osmUpdateUnitLimit(base time.Duration) func(osmUpdateRegion) time.Duration {
 	return func(r osmUpdateRegion) time.Duration {
-		if maxHours <= 0 {
+		if base < 0 {
 			return OSMUpdateNoLimit
 		}
 		bySize := time.Duration(r.PBFSizeBytes/1_000_000) * osmUpdateSecondsPerMB * time.Second
-		return max(time.Duration(maxHours)*time.Hour, bySize)
+		return max(base, bySize)
 	}
 }
