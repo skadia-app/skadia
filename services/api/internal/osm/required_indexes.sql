@@ -69,6 +69,7 @@ CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_categor
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_osm_id', false, 'USING btree (osm_id)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_name_trgm', false, 'USING gin (name gin_trgm_ops) WHERE (name IS NOT NULL)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_place_name_lower', false, 'USING btree (lower(name) COLLATE "C", name, osm_id) WHERE ((name IS NOT NULL) AND (category = ANY (ARRAY[''settlement''::text, ''summit''::text, ''pass''::text])))');
+CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_place_name_trgm', false, 'USING gin (name gin_trgm_ops) WHERE ((name IS NOT NULL) AND (category = ANY (ARRAY[''settlement''::text, ''summit''::text, ''pass''::text])))');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_pois', 'idx_osm_pois_region', false, 'USING btree (source_region)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_boundaries', 'idx_osm_boundaries_geom', false, 'USING gist (geom)');
 CALL pg_temp.skadia_ensure_osm_index('public', 'osm_boundaries', 'idx_osm_boundaries_admin8', false, 'USING gist (geom) WHERE ((admin_level = 8) AND (boundary_type = ''administrative''::text))');

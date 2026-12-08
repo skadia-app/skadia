@@ -14,7 +14,12 @@ type Cache struct {
 	ttl     time.Duration
 	entries map[string]cacheEntry
 	now     func() time.Time
+	// maxEntries bounds the entries; the oldest go first.
+	maxEntries int
 }
+
+// defaultCacheMaxEntries bounds a cache to a few megabytes.
+const defaultCacheMaxEntries = 10000
 
 type cacheEntry struct {
 	expiresAt time.Time
@@ -23,9 +28,10 @@ type cacheEntry struct {
 
 func NewCache(ttl time.Duration) *Cache {
 	return &Cache{
-		ttl:     ttl,
-		entries: map[string]cacheEntry{},
-		now:     time.Now,
+		ttl:        ttl,
+		entries:    map[string]cacheEntry{},
+		now:        time.Now,
+		maxEntries: defaultCacheMaxEntries,
 	}
 }
 
@@ -54,8 +60,26 @@ func (c *Cache) set(key string, results []Result) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Expired entries go on every write; at the bound the oldest goes too.
+	// All entries live equally long, so the oldest expires first. Writes
+	// follow online requests, which are rate limited, so the scan is rare.
+	now := c.now()
+	var oldestKey string
+	var oldest time.Time
+	for k, e := range c.entries {
+		if !now.Before(e.expiresAt) {
+			delete(c.entries, k)
+			continue
+		}
+		if oldestKey == "" || e.expiresAt.Before(oldest) {
+			oldestKey, oldest = k, e.expiresAt
+		}
+	}
+	if _, ok := c.entries[key]; !ok && c.maxEntries > 0 && len(c.entries) >= c.maxEntries {
+		delete(c.entries, oldestKey)
+	}
 	c.entries[key] = cacheEntry{
-		expiresAt: c.now().Add(c.ttl),
+		expiresAt: now.Add(c.ttl),
 		results:   cloneResults(results),
 	}
 }
@@ -66,6 +90,16 @@ func cloneResults(in []Result) []Result {
 	}
 	out := make([]Result, len(in))
 	copy(out, in)
+	for i := range out {
+		if out[i].Area != nil {
+			a := *out[i].Area
+			out[i].Area = &a
+		}
+		if out[i].DistanceM != nil {
+			d := *out[i].DistanceM
+			out[i].DistanceM = &d
+		}
+	}
 	return out
 }
 

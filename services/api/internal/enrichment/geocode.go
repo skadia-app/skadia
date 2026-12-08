@@ -247,84 +247,18 @@ func postgisReverseGeocode(ctx context.Context, db *database.DB, lat, lng float6
 	//       for data we technically already hold. Best for small instances.
 	//
 	// Both are non-trivial changes. Pick one when i18n work starts.
-	// admin_level 5 is included here to stay consistent with enrichGeoTagsBorders
-	// (which already accepts 5 for Greek Περιφέρεια borders, finding #61). Without
-	// it, a Cretan activity would get a "Kreta" border crossing but no state tag.
-	// Per-country handling happens in the switch below (finding #73).
-	rows, err := pool.Query(ctx, `
-		SELECT admin_level, name
-		FROM osm_boundaries
-		WHERE ST_Contains(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326))
-		  AND admin_level IN (4, 5, 6, 7, 8)
-		ORDER BY admin_level DESC`,
-		lng, lat,
-	)
+	// admin_level 5 is included to stay consistent with enrichGeoTagsBorders
+	// (which already accepts 5 for Greek Περιφέρεια borders, finding #61).
+	// Without it, a Cretan activity would get a "Kreta" border crossing but
+	// no state tag. The per-country handling of levels 4 to 8 lives in
+	// database.FoldAdminLevels (finding #73), shared with the place search.
+	areas, err := database.AdminAreasAt(ctx, pool, []float64{lat}, []float64{lng})
 	if err != nil {
 		slog.Warn("reverse geocode query failed", "error", err)
 		return nil
 	}
-	defer rows.Close()
-
-	// Admin-level conventions vary per country:
-	//   DE/AT/IT/CH/FR/ES: municipalities on level 8
-	//   GR:                municipalities (Δήμος) on level 7, level 8 is for sub-
-	//                      units — without level 7 we never get a city name
-	//   DE:                level 7 is Verbandsgemeinde (rarely used for display)
-	//
-	// We walk results ORDER BY admin_level DESC and take the first non-empty
-	// label at levels 8 > 7 > 6 for "city". This gives us the deepest matching
-	// municipality regardless of the country-specific level convention.
-	//
-	// State handling — admin_level 4 vs 5 (finding #73):
-	//   The two levels carry different semantics per country. Based on the
-	//   current osm_boundaries import (DE, CH, GR, Peru):
-	//     DE:  4 = Bundesland (correct State)
-	//          5 = Regierungsbezirk (sub-division, WRONG as State)
-	//     CH:  4 = Kanton (correct State)
-	//          5 = Amtei / Verwaltungsregion (sub-canton, WRONG)
-	//     GR:  4 = "Αποκεντρωμένη Διοίκηση" (decentralized admin, bureaucratic —
-	//              NOT the political region the user expects)
-	//          5 = "Περιφέρεια" (the actual Greek region, correct)
-	//     Peru: 4 = Región (correct), 5 = one outlier ("Lima Metropolitana")
-	//   Strategy: prefer admin_4 in general, but override it with admin_5 when
-	//   admin_4 starts with the Greek-bureaucracy prefix "Αποκεντρωμένη". Because
-	//   rows arrive ORDER BY admin_level DESC, level 5 reaches us BEFORE level 4,
-	//   so we stash level 5 first and then decide at level 4.
-	const grBureaucracyPrefix = "Αποκεντρωμένη"
-	var adminLevel5Name string
-	for rows.Next() {
-		var level int
-		var name string
-		if err := rows.Scan(&level, &name); err != nil {
-			continue
-		}
-		switch level {
-		case 8, 7, 6:
-			if result.City == "" {
-				result.City = name
-			}
-		case 5:
-			// Stash — decided at level 4 (or used as fallback if no level 4).
-			adminLevel5Name = name
-		case 4:
-			if strings.HasPrefix(name, grBureaucracyPrefix) && adminLevel5Name != "" {
-				// GR case: admin_4 is the bureaucratic "Αποκεντρωμένη Διοίκηση";
-				// the real Περιφέρεια sits at admin_5.
-				result.State = adminLevel5Name
-			} else {
-				result.State = name
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		slog.Warn("reverse geocode query failed", "error", err)
-		return nil
-	}
-	// No admin_4 row at all (e.g. country with only admin_5 subdivisions) —
-	// fall back to the stashed level-5 name.
-	if result.State == "" && adminLevel5Name != "" {
-		result.State = adminLevel5Name
-	}
+	result.City = areas[0].Municipality
+	result.State = areas[0].State
 
 	country, err := db.CountryAtPoint(ctx, lat, lng)
 	if err != nil {
