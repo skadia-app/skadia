@@ -164,7 +164,8 @@ CREATE TRIGGER strava_import_jobs_stamp_worker
 -- containers' zone so far). Rows of imported regions carry the setting the
 -- admin saved last (the save writes only those), so they are preferred.
 -- The API did not validate the values; out-of-range values fall back to the
--- defaults instead of failing the migration.
+-- defaults instead of failing the migration. Every interval other than
+-- 'manual' enables the schedule; values other than 'monthly' become weekly.
 -- ---------------------------------------------------------------------------
 INSERT INTO task_schedules (task_key, scope, builtin_key, kind, cal_frequency,
                             cal_weekday, cal_day, cal_time, timezone, enabled)
@@ -174,7 +175,7 @@ SELECT 'geodata.osm_update', 'system', 'geodata.osm_update', 'calendar',
        CASE WHEN s.update_day BETWEEN 1 AND 31 THEN s.update_day ELSE 1 END,
        make_time(CASE WHEN s.update_hour BETWEEN 0 AND 23 THEN s.update_hour ELSE 3 END, 0, 0),
        'UTC',
-       COALESCE(s.update_interval, 'manual') IN ('weekly', 'monthly')
+       COALESCE(s.update_interval, 'manual') <> 'manual'
   FROM (SELECT update_interval, update_weekday, update_day, update_hour
           FROM osm_import_regions
          ORDER BY (status IN ('imported', 'needs_redownload')) DESC, imported_at, region_id

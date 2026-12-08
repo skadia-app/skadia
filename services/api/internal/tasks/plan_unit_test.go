@@ -279,3 +279,47 @@ func TestParseWorkerModeAndVolumes(t *testing.T) {
 		t.Fatal("unknown volume")
 	}
 }
+
+func TestClassifyEngineCauseWinsOverRunResult(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		code  string
+	}{{ErrCauseTimeout, CodeTimeout}, {ErrCauseDiskLow, CodeDiskLow}} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tc.cause)
+		for _, runErr := range []error{nil, &SkippedError{Reason: "x"}, errors.New("other")} {
+			if o := classify(runErr, false, ctx); o.kind != outcomeFailed || o.code != tc.code {
+				t.Fatalf("cause %v, run error %v: outcome = %+v", tc.cause, runErr, o)
+			}
+		}
+	}
+}
+
+func TestPlanCompletionSkipWithoutDelayWaitsAMinute(t *testing.T) {
+	now := time.Now()
+	u := planCompletion(intervalSchedule(3600), &Definition{Key: "t"},
+		outcome{kind: outcomeSkipped, skip: &SkippedError{Reason: "busy"}}, runInfo{}, now)
+	if u.next == nil || u.next.Before(now.Add(minSkipRetry)) {
+		t.Fatalf("skip with RetryAfter 0 due at %v", u.next)
+	}
+}
+
+func TestParseVolumesRejectsAnEmptyList(t *testing.T) {
+	for _, v := range []string{",", " , ", ",,"} {
+		if _, err := ParseVolumes(v); err == nil {
+			t.Fatalf("ParseVolumes(%q) accepted", v)
+		}
+	}
+}
+
+func TestTimingRejectsLocalZone(t *testing.T) {
+	cal := Timing{Kind: KindCalendar, Frequency: FreqDaily, Every: 1, Time: "03:00", Timezone: "Local"}
+	if err := cal.Validate(); err == nil {
+		t.Fatal("Local accepted as the zone of a calendar timing")
+	}
+	runAt := time.Now().Add(time.Hour)
+	once := Timing{Kind: KindOnce, RunAt: &runAt, Timezone: "Local"}
+	if err := once.Validate(); err == nil {
+		t.Fatal("Local accepted as the zone of a once timing")
+	}
+}

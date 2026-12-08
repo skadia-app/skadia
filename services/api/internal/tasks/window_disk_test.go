@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -69,12 +70,12 @@ type fakeFS struct {
 	free map[uint64]int64
 }
 
-func (f *fakeFS) probe(dir string) (uint64, int64, error) {
+func (f *fakeFS) probe(dir string) (FSStat, error) {
 	d, ok := f.dev[dir]
 	if !ok {
-		return 0, 0, errors.New("no such fs")
+		return FSStat{}, errors.New("no such fs")
 	}
-	return d, f.free[d], nil
+	return FSStat{Dev: d, Free: f.free[d]}, nil
 }
 
 func TestCheckDiskGroupsByFileSystemWithMargins(t *testing.T) {
@@ -140,5 +141,53 @@ func TestDiskLowSpace(t *testing.T) {
 	fs.free[1] = 4 << 30
 	if low, _ := c.lowSpace([]string{VolumeOSM}); !low {
 		t.Fatal("4 GiB free is below half the reserve")
+	}
+}
+
+// Subvolumes or bind mounts of one file system have distinct devices but the
+// same statfs counters: they form one group, so free space counts once.
+func TestCheckDiskMergesSubvolumesOfOneFileSystem(t *testing.T) {
+	root := t.TempDir()
+	osmDir, demDir := root+"/osm", root+"/dem"
+	counters := [6]uint64{1000, 500, 450, 100, 50, 4096}
+	probe := func(dir string) (FSStat, error) {
+		dev := uint64(1)
+		if dir == demDir {
+			dev = 2
+		}
+		return FSStat{Dev: dev, Free: 30 << 30, Counters: counters}, nil
+	}
+	for _, d := range []string{osmDir, demDir} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := NewDiskChecker(map[string]string{VolumeOSM: osmDir, VolumeDEM: demDir}, mapSettings{SettingMinFreeDiskGB: "0"}, probe)
+	// 12 + 12 GiB with the 20 % margin = 28.8 GiB of 30: fits once, but the
+	// same file system must not be checked twice with 12 GiB each.
+	need := DiskNeed{Volumes: []VolumeNeed{
+		{Volume: VolumeOSM, Persistent: 12 << 30, Measured: true},
+		{Volume: VolumeDEM, Persistent: 12 << 30, Measured: true},
+	}}
+	if r := c.Check(context.Background(), need); !r.OK || len(r.Missing) != 0 {
+		t.Fatalf("check = %+v", r)
+	}
+	need.Volumes[1].Persistent = 14 << 30
+	r := c.Check(context.Background(), need)
+	if r.OK || len(r.Missing) != 1 || len(r.Missing[0].Volumes) != 2 {
+		t.Fatalf("one file system must form one group: %+v", r)
+	}
+	// Different counters: two file systems.
+	counters2 := counters
+	counters2[0] = 2000
+	c2 := NewDiskChecker(map[string]string{VolumeOSM: osmDir, VolumeDEM: demDir}, mapSettings{SettingMinFreeDiskGB: "0"},
+		func(dir string) (FSStat, error) {
+			if dir == demDir {
+				return FSStat{Dev: 2, Free: 30 << 30, Counters: counters2}, nil
+			}
+			return FSStat{Dev: 1, Free: 30 << 30, Counters: counters}, nil
+		})
+	if r := c2.Check(context.Background(), need); !r.OK {
+		t.Fatalf("two file systems with room each = %+v", r)
 	}
 }

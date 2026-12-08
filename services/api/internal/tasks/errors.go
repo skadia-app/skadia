@@ -68,6 +68,7 @@ const (
 	ErrCodeUnknownTask     = "unknown_task"
 	ErrCodeNotFound        = "not_found"
 	ErrCodeDisabled        = "disabled"
+	ErrCodeTaskDisabled    = "task_disabled" // run-now on a task switched off by the server configuration
 	ErrCodeRetired         = "retired"
 	ErrCodeBuiltin         = "builtin"
 	ErrCodeUserScope       = "user_scope"

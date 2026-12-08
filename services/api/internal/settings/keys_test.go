@@ -51,7 +51,7 @@ func TestTasksKeysValidation(t *testing.T) {
 		}
 	}
 	bad := map[string][]string{
-		"tasks.timezone":                  {"", "Mars/Base"},
+		"tasks.timezone":                  {"", "Mars/Base", "Local"},
 		"tasks.maintenance_window":        {`{"enabled":true,"start":"02:00","end":"02:00"}`, `{"enabled":true,"start":"2am","end":"06:00"}`, `nope`, `{"enabled":true,"start":"00:00","end":"06:00","x":1}`},
 		"tasks.min_free_disk_gb":          {"-1", "x"},
 		"tasks.database_on_data_volume":   {"yes"},

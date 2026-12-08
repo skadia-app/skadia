@@ -1,8 +1,12 @@
 package tasks
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // scheduleRow mirrors a task_schedules row.
@@ -40,7 +44,9 @@ const scheduleCols = `s.id::text, s.task_key, s.scope, s.user_id::text, s.builti
 	s.requested_by::text, s.retry_attempt, s.last_run_at, s.last_status, s.last_error, s.last_job_id::text,
 	s.consecutive_failures`
 
-// runningJobCol is appended to scheduleCols where the running job id is needed.
+// runningJobCol is appended to scheduleCols where the running job id is
+// needed for display. It must not decide a write on a row locked by the same
+// statement (see activeRunID).
 const runningJobCol = `(SELECT j.id::text FROM background_jobs j WHERE j.schedule_id = s.id AND j.status = 'running' ORDER BY j.started_at LIMIT 1)`
 
 // scanTmp holds nullable timing columns until finish() copies them into Timing.
@@ -159,4 +165,21 @@ func timingValuesClause(n int) string {
 	return p(0) + `, ` + p(1) + `::integer, ` + p(2) + `::text, ` + p(3) + `::smallint, ` + p(4) + `::date, ` +
 		p(5) + `::smallint, ` + p(6) + `::smallint, ` + p(7) + `::time, ` + p(8) + `::text, ` + p(9) +
 		`::timestamptz, ` + p(10) + `::text`
+}
+
+// activeRunID returns the id of the running job of schedule id, or nil. Call
+// it in a statement of its own after the schedule row is locked: a statement
+// that waited for the row lock re-checks only the locked row, so a subquery
+// in it would still see the state before a concurrent claim or completion.
+func activeRunID(ctx context.Context, tx pgx.Tx, id string) (*string, error) {
+	var running string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM background_jobs WHERE schedule_id = $1::uuid AND status = 'running'
+		ORDER BY started_at LIMIT 1`, id).Scan(&running)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &running, nil
 }

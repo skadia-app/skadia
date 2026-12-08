@@ -72,10 +72,25 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
-// classify derives the outcome from Run's result and the run context.
+// minSkipRetry is the earliest a skipped run is due again, so a task that
+// skips with RetryAfter 0 does not run in every claim pass.
+const minSkipRetry = time.Minute
+
+// classify derives the outcome from Run's result and the run context. A run
+// stopped by the engine for its time limit or for low disk space fails with
+// that code whatever Run returned, so a task that swallows the
+// cancellation cannot hide the cause.
 func classify(runErr error, panicked bool, ctx context.Context) outcome {
 	if panicked {
 		return outcome{kind: outcomeFailed, code: CodePanic}
+	}
+	if ctx.Err() != nil {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, ErrCauseTimeout):
+			return outcome{kind: outcomeFailed, code: CodeTimeout}
+		case errors.Is(cause, ErrCauseDiskLow):
+			return outcome{kind: outcomeFailed, code: CodeDiskLow}
+		}
 	}
 	if runErr == nil {
 		return outcome{kind: outcomeSuccess}
@@ -91,10 +106,6 @@ func classify(runErr error, panicked bool, ctx context.Context) outcome {
 			return outcome{kind: outcomeFailed, code: CodeInterrupted}
 		case errors.Is(cause, ErrCauseCancelled):
 			return outcome{kind: outcomeFailed, code: CodeCancelled}
-		case errors.Is(cause, ErrCauseTimeout):
-			return outcome{kind: outcomeFailed, code: CodeTimeout}
-		case errors.Is(cause, ErrCauseDiskLow):
-			return outcome{kind: outcomeFailed, code: CodeDiskLow}
 		}
 	}
 	return outcome{kind: outcomeFailed, text: runErr.Error()}
@@ -229,6 +240,7 @@ func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now 
 				after = o.skip.RetryAfter
 				u.lastError = new(truncate(o.skip.Reason, 2000))
 			}
+			after = max(after, minSkipRetry)
 			n := now.Add(after)
 			u.next = &n
 		} else {
@@ -381,6 +393,13 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 					deleteRow = true
 				}
 			}
+			if deleteRow {
+				// The schedule must not point at the deleted row.
+				if _, err := tx.Exec(ctx, `UPDATE task_schedules SET last_job_id = NULL WHERE id = $1::uuid AND last_job_id = $2::uuid`,
+					s.ID, run.jobID); err != nil {
+					return false, fmt.Errorf("clear last job: %w", err)
+				}
+			}
 		}
 	} else if c.out.kind == outcomeFailed && c.out.code != CodeCancelled {
 		notify = true
@@ -391,11 +410,9 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 		}
 	}
 	if notify && run.userID == SystemUserID && e.hooks.NotifySystemFailure != nil {
-		if err := e.hooks.NotifySystemFailure(ctx, tx, SystemFailure{
+		e.notifyInSavepoint(ctx, tx, SystemFailure{
 			JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
-		}); err != nil {
-			return false, fmt.Errorf("notify system failure: %w", err)
-		}
+		})
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
@@ -406,18 +423,47 @@ func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
 	return true, nil
 }
 
+// notifyInSavepoint runs the failure notification in a savepoint: the
+// notification is best effort, so its failure is logged and rolled back
+// without rolling back the completion.
+func (e *Engine) notifyInSavepoint(ctx context.Context, tx pgx.Tx, f SystemFailure) {
+	sp, err := tx.Begin(ctx)
+	if err == nil {
+		if err = e.hooks.NotifySystemFailure(ctx, sp, f); err == nil {
+			err = sp.Commit(ctx)
+		}
+		if err != nil {
+			_ = sp.Rollback(ctx)
+		}
+	}
+	if err != nil {
+		slog.Warn("tasks: failure notification failed", "job_id", f.JobID, "task", f.TaskKey, "error", err)
+	}
+}
+
 // completeWithRetry retries completeRun a few times on transient errors;
-// the reaper covers what still fails.
+// the reaper covers what still fails. While the engine closes, the budget
+// shrinks so the completion does not hold up the drain.
 func (e *Engine) completeWithRetry(c completion) bool {
 	for attempt := range 5 {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		closing := e.closing.Load()
+		timeout := 30 * time.Second
+		if closing {
+			timeout = e.t.StatementTO
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		ok, err := e.completeRun(ctx, c)
 		cancel()
 		if err == nil {
 			return ok
 		}
 		slog.Warn("tasks: completing run failed", "job_id", c.jobID, "attempt", attempt+1, "error", err)
-		time.Sleep(time.Duration(attempt+1) * time.Second)
+		if closing && attempt >= 1 {
+			return false
+		}
+		if !sleepCtx(e.hbCtx, time.Duration(attempt+1)*time.Second) {
+			return false
+		}
 	}
 	return false
 }
