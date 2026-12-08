@@ -33,6 +33,7 @@ export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
   'no_data',
   'failed_before_adoption',
   'categories_unknown',
+  'sources_invalid',
   'step_failed',
   'step_unavailable',
   'volume_not_configured',

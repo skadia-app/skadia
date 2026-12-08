@@ -4,6 +4,7 @@ import { ApiError } from '@/api/client'
 import {
   GEO_ERROR_CODES,
   type GeoArea,
+  type GeoAreaNaming,
   type GeoErrorInfo,
   type GeoFeature,
   type GeoPlanWarning,
@@ -81,6 +82,114 @@ export function ageInDays(iso: string | null | undefined, now: Date = new Date()
 export function formatAge(days: number): string {
   if (days < 60) return i18n.t('geodata.age.days', { count: days })
   return i18n.t('geodata.age.months', { count: Math.floor(days / 30) })
+}
+
+// ── Region and area names ────────────────────────────────────────────────────
+
+/**
+ * Catalogue ids named by `geodata.regions.<id>`: continents, the two top-level
+ * countries, collections, territories, entries with several ISO codes, and
+ * the ids kept for renamed upstream entries. Other entries with exactly one
+ * ISO code are named by the browser's region names, the rest by their
+ * upstream name.
+ */
+export const REGION_NAME_KEY_IDS: readonly string[] = [
+  // continents and top-level countries
+  'africa',
+  'antarctica',
+  'asia',
+  'australia-oceania',
+  'central-america',
+  'europe',
+  'north-america',
+  'russia',
+  'south-america',
+  // collections (including those no longer available upstream)
+  'alps',
+  'britain-and-ireland',
+  'central-asia',
+  'dach',
+  'east-africa',
+  'great-britain',
+  'north-africa',
+  'southeast-asia',
+  'us-midwest',
+  'us-northeast',
+  'us-pacific',
+  'us-south',
+  'us-west',
+  // territories
+  'american-oceania',
+  'azores',
+  'canary-islands',
+  'comores',
+  'guernsey-jersey',
+  'isle-of-man',
+  'kosovo',
+  // several ISO codes
+  'gcc-states',
+  'haiti-and-domrep',
+  'israel-and-palestine',
+  'malaysia-singapore-brunei',
+  'senegal-and-gambia',
+  // ids kept for renamed or re-scoped upstream entries
+  'ireland',
+  'north-macedonia',
+  'south-africa',
+]
+
+const regionDisplayNames = new Map<string, Intl.DisplayNames | null>()
+
+function displayNamesFor(loc: string): Intl.DisplayNames | null {
+  let names = regionDisplayNames.get(loc)
+  if (names === undefined) {
+    try {
+      names = new Intl.DisplayNames([loc], { type: 'region', fallback: 'none' })
+    } catch {
+      names = null
+    }
+    regionDisplayNames.set(loc, names)
+  }
+  return names
+}
+
+/** What names a catalogue entry: its id, ISO codes, upstream name and server label. */
+export interface RegionNameInput {
+  id: string
+  iso?: readonly string[] | null
+  name?: string | null
+  label?: string | null
+}
+
+/**
+ * Name of a catalogue entry in the UI language: the `geodata.regions.<id>`
+ * text, else the region name of its single ISO code, else the upstream name,
+ * else the server label.
+ */
+export function regionName(r: RegionNameInput): string {
+  const key = `geodata.regions.${r.id}`
+  if (i18n.exists(key)) return i18n.t(key)
+  if (r.iso?.length === 1) {
+    const name = displayNamesFor(locale())?.of(r.iso[0].toUpperCase())
+    if (name) return name
+  }
+  return r.name || r.label || r.id
+}
+
+/**
+ * Name of an area: a catalogue area whose label is the catalogue default
+ * shows the catalogue name in the UI language; a label an admin changed and
+ * the label of a rectangle are shown as they are. `entry` supplies the ISO
+ * codes and the upstream name when the area itself does not report them.
+ */
+export function areaName(area: GeoAreaNaming, entry?: Pick<RegionNameInput, 'iso' | 'name'> | null): string {
+  if (area.kind !== 'catalog' || !area.region_id || area.label_default === false) return area.label
+  return regionName({
+    id: area.region_id,
+    iso: area.iso && area.iso.length > 0 ? area.iso : entry?.iso,
+    name: entry?.name,
+    label: area.label,
+  })
 }
 
 // ── Features, steps, volumes, categories ─────────────────────────────────────

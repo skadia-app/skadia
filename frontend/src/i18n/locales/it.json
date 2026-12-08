@@ -10247,6 +10247,7 @@
     },
     "steps": {
       "source_fetch": "Caricare il file cartografico",
+      "osm_extract": "Creare il ritaglio",
       "osm_import": "Importare i dati cartografici",
       "osm_enrich": "Arricchire",
       "dem_download": "Dati altimetrici",
@@ -10260,6 +10261,7 @@
     },
     "planSteps": {
       "source_fetch": "Caricare il file cartografico",
+      "osm_extract": "Creare il ritaglio",
       "osm_import": "Importare i dati cartografici",
       "osm_enrich": "Arricchire",
       "dem_download_one": "Dati altimetrici ({{count}} cella)",
@@ -10333,7 +10335,8 @@
       "step_failedNoStep": "Un passaggio non è riuscito. I dettagli sono nel log del server.",
       "step_unavailableNoStep": "Un passaggio non è disponibile su questo server, perché questa istanza funziona senza la funzione necessaria. Esegui l’aggiornamento su un’istanza che la offre.",
       "osm_import_failed": "Importazione dei dati cartografici non riuscita. I dettagli sono nel log del server.",
-      "categories_unknown": "Nessuna delle categorie scelte esiste in questa versione. Scegli di nuovo le categorie in «Modifica funzioni»."
+      "categories_unknown": "Nessuna delle categorie scelte esiste in questa versione. Scegli di nuovo le categorie in «Modifica funzioni».",
+      "sources_invalid": "I file cartografici di questa zona non corrispondono al suo tipo, quindi non viene più applicata. Rimuovi la zona e aggiungila di nuovo."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10433,6 +10436,45 @@
         "side": "Ogni lato deve essere lungo almeno {{min}}°.",
         "area": "Il ritaglio copre {{area}} gradi quadrati; ne sono consentiti al massimo {{max}}."
       }
+    },
+    "regions": {
+      "africa": "Africa",
+      "antarctica": "Antartide",
+      "asia": "Asia",
+      "australia-oceania": "Australia e Oceania",
+      "central-america": "America centrale",
+      "europe": "Europa",
+      "north-america": "America del Nord",
+      "russia": "Russia",
+      "south-america": "America del Sud",
+      "alps": "Alpi",
+      "britain-and-ireland": "Gran Bretagna e Irlanda",
+      "central-asia": "Asia centrale",
+      "dach": "Germania, Austria, Svizzera",
+      "east-africa": "Africa orientale",
+      "great-britain": "Gran Bretagna",
+      "north-africa": "Nordafrica",
+      "southeast-asia": "Sud-est asiatico",
+      "us-midwest": "Stati Uniti – Midwest",
+      "us-northeast": "Stati Uniti – Nord-est",
+      "us-pacific": "Stati Uniti – Pacifico",
+      "us-south": "Stati Uniti – Sud",
+      "us-west": "Stati Uniti – Ovest",
+      "american-oceania": "Oceania statunitense",
+      "azores": "Azzorre",
+      "canary-islands": "Isole Canarie",
+      "comores": "Comore",
+      "guernsey-jersey": "Guernsey e Jersey",
+      "isle-of-man": "Isola di Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "Stati del Golfo",
+      "haiti-and-domrep": "Haiti e Repubblica Dominicana",
+      "israel-and-palestine": "Israele e Palestina",
+      "malaysia-singapore-brunei": "Malesia, Singapore e Brunei",
+      "senegal-and-gambia": "Senegal e Gambia",
+      "ireland": "Irlanda e Irlanda del Nord",
+      "north-macedonia": "Macedonia del Nord",
+      "south-africa": "Sudafrica e Lesotho"
     },
     "categoryGroups": {
       "pois": "Luoghi",

@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { i18n } from '@/i18n/i18n'
-import { areaErrorText, expertActionErrorText, geodataApiErrorText, planWarningText } from './geodataLabels'
+import {
+  REGION_NAME_KEY_IDS,
+  areaErrorText,
+  areaName,
+  expertActionErrorText,
+  geodataApiErrorText,
+  planStepLabel,
+  planWarningText,
+  regionName,
+  stepLabel,
+} from './geodataLabels'
 import { ApiError } from '@/api/client'
 import { BACKEND_API_ERROR_CODES, BACKEND_AREA_ERROR_CODES, BACKEND_PLAN_WARNINGS } from './geodataTestData'
 
@@ -164,5 +174,76 @@ describe('expertActionErrorText', () => {
       'Fehler: routing not configured',
     )
     expect(expertActionErrorText(new Error('network'))).toBe('Unerwarteter Fehler. Bitte versuche es erneut.')
+  })
+})
+
+describe('regionName', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('de')
+  })
+
+  it('names keyed entries by their text in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      for (const id of REGION_NAME_KEY_IDS) {
+        expect(i18n.exists(`geodata.regions.${id}`), `${lng}: ${id}`).toBe(true)
+        expect(regionName({ id, name: 'Upstream' }), `${lng}: ${id}`).not.toBe('Upstream')
+      }
+    }
+  })
+
+  it('names a single-ISO entry by the region name of the UI language', async () => {
+    const austria = { id: 'austria', iso: ['AT'], name: 'Austria', label: 'Österreich' }
+    expect(regionName(austria)).toBe('Österreich')
+    await i18n.changeLanguage('fr')
+    expect(regionName(austria)).toBe('Autriche')
+    expect(regionName({ id: 'south-africa', iso: ['ZA'], name: 'South Africa (includes Lesotho)' })).toBe(
+      'Afrique du Sud et Lesotho',
+    )
+    await i18n.changeLanguage('it')
+    expect(regionName({ id: 'europe', name: 'Europe' })).toBe('Europa')
+  })
+
+  it('falls back to the upstream name, then the server label, then the id', () => {
+    expect(regionName({ id: 'bayern', iso: [], name: 'Bayern', label: 'Bavaria' })).toBe('Bayern')
+    expect(regionName({ id: 'x-region', iso: ['AA', 'BB'], label: 'Label' })).toBe('Label')
+    expect(regionName({ id: 'x-region' })).toBe('x-region')
+  })
+})
+
+describe('areaName', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en')
+  })
+
+  it('localizes a catalogue area while its label is the catalogue default', () => {
+    expect(
+      areaName({ kind: 'catalog', label: 'Österreich', region_id: 'austria', label_default: true, iso: ['AT'] }),
+    ).toBe('Austria')
+    // Absent flag counts as default; ISO codes may come from the catalogue entry.
+    expect(areaName({ kind: 'catalog', label: 'Österreich', region_id: 'austria' }, { iso: ['AT'] })).toBe('Austria')
+    expect(areaName({ kind: 'catalog', label: 'Golfstaaten', region_id: 'gcc-states' })).toBe('Gulf States')
+  })
+
+  it('keeps a renamed label, a rectangle label and an area without catalogue id', () => {
+    expect(areaName({ kind: 'catalog', label: 'Home', region_id: 'austria', label_default: false, iso: ['AT'] })).toBe(
+      'Home',
+    )
+    expect(areaName({ kind: 'bbox', label: 'Dolomiten', region_id: null })).toBe('Dolomiten')
+    expect(areaName({ kind: 'catalog', label: 'Region A' })).toBe('Region A')
+    // Without ISO codes and key, the stored label stays.
+    expect(areaName({ kind: 'catalog', label: 'Österreich', region_id: 'austria' })).toBe('Österreich')
+  })
+})
+
+describe('step labels', () => {
+  it('names the extract step in every language', async () => {
+    for (const lng of LANGUAGES) {
+      await i18n.changeLanguage(lng)
+      expect(stepLabel('osm_extract'), lng).not.toBe('osm_extract')
+      expect(planStepLabel('osm_extract'), lng).toBe(stepLabel('osm_extract'))
+    }
+    await i18n.changeLanguage('de')
+    expect(stepLabel('osm_extract')).toBe('Ausschnitt erstellen')
   })
 })

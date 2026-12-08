@@ -15,7 +15,7 @@ import {
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureConfigured } from '@/lib/deploymentCapabilities'
 import { useUser } from '@/providers/UserProvider'
-import { formatDate } from './geodataLabels'
+import { areaName, formatDate } from './geodataLabels'
 
 /** Link target of the admin hint: the Daten sub-tab. */
 export const GEODATA_ADMIN_PATH = '/settings?tab=admin&section=data'
@@ -43,8 +43,14 @@ function Availability({ ok, label }: { ok: boolean; label: string }) {
   )
 }
 
-function sortedByLabel(areas: readonly AvailableGeoArea[], locale: string): AvailableGeoArea[] {
-  return [...areas].sort((a, b) => a.label.localeCompare(b.label, locale))
+interface NamedArea {
+  area: AvailableGeoArea
+  name: string
+}
+
+/** Areas with their names in the UI language, sorted by name. */
+function sortedByName(areas: readonly AvailableGeoArea[], locale: string): NamedArea[] {
+  return areas.map(area => ({ area, name: areaName(area) })).sort((a, b) => a.name.localeCompare(b.name, locale))
 }
 
 /**
@@ -63,7 +69,7 @@ export default function AvailableRegions() {
 
   if (!configured) return null
 
-  const areas = sortedByLabel(data ?? [], i18n.language)
+  const areas = sortedByName(data ?? [], i18n.language)
   const analysisLabel = t('geodata.available.analysis')
   const routingLabel = t('geodata.available.routing')
 
@@ -95,14 +101,14 @@ export default function AvailableRegions() {
               </tr>
             </thead>
             <tbody>
-              {areas.map((area, i) => (
+              {areas.map(({ area, name }, i) => (
                 <tr
                   // Labels are not unique (two rectangles may share one), and users get no ids.
                   key={`${area.label}-${i}`}
                   className="border-b last:border-0 border-neutral-100 dark:border-neutral-800/60"
                 >
                   <th scope="row" className="text-left font-medium py-2 pr-4 text-neutral-900 dark:text-neutral-100">
-                    {area.label}
+                    {name}
                   </th>
                   <td className="py-2 px-4 text-center">
                     <Availability ok={area.features.includes('osm_data')} label={analysisLabel} />

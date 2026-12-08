@@ -5,6 +5,7 @@ import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AvailableGeoArea } from '@/api/geodata'
+import { i18n } from '@/i18n/i18n'
 import AvailableRegions, { GEODATA_ADMIN_PATH, GeodataAdminHint } from './AvailableRegions'
 import { capabilitiesWith } from './geodataTestData'
 
@@ -78,6 +79,28 @@ describe('AvailableRegions', () => {
     expect(cellsOf('Region C')[1]).toBe('verfügbar')
     for (const name of ['Gebiet', 'Auswertung', 'Routenplanung', 'Stand']) {
       expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
+    }
+  })
+
+  it('names catalogue areas in the UI language unless an admin renamed them, rectangles by their label', async () => {
+    mocks.fetchAreas.mockResolvedValue([
+      area({ label: 'Österreich', region_id: 'austria', label_default: true, iso: ['AT'] }),
+      area({ label: 'Mein Tirol', region_id: 'austria', label_default: false, iso: ['AT'] }),
+      area({ label: 'Alpen', region_id: 'alps' }),
+      area({ label: 'Gardasee', kind: 'bbox' }),
+    ])
+    await i18n.changeLanguage('fr')
+    try {
+      render(<AvailableRegions />, { wrapper })
+      expect(await screen.findByRole('rowheader', { name: 'Autriche' })).toBeInTheDocument()
+      expect(screen.getAllByRole('rowheader').map(h => h.textContent)).toEqual([
+        'Alpes',
+        'Autriche',
+        'Gardasee',
+        'Mein Tirol',
+      ])
+    } finally {
+      await i18n.changeLanguage('de')
     }
   })
 

@@ -10247,6 +10247,7 @@
     },
     "steps": {
       "source_fetch": "Charger le fichier cartographique",
+      "osm_extract": "Créer l'extrait",
       "osm_import": "Importer les données cartographiques",
       "osm_enrich": "Enrichir",
       "dem_download": "Données d'altitude",
@@ -10260,6 +10261,7 @@
     },
     "planSteps": {
       "source_fetch": "Charger le fichier cartographique",
+      "osm_extract": "Créer l'extrait",
       "osm_import": "Importer les données cartographiques",
       "osm_enrich": "Enrichir",
       "dem_download_one": "Données d'altitude ({{count}} cellule)",
@@ -10333,7 +10335,8 @@
       "step_failedNoStep": "Une étape a échoué. Les détails figurent dans le journal du serveur.",
       "step_unavailableNoStep": "Une étape n’est pas disponible sur ce serveur, car cette instance fonctionne sans la fonction requise. Lance la mise à jour sur une instance qui la propose.",
       "osm_import_failed": "Échec de l'import des données cartographiques. Les détails figurent dans le journal du serveur.",
-      "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions »."
+      "categories_unknown": "Aucune des catégories choisies n'existe dans cette version. Choisis de nouveau les catégories sous « Modifier les fonctions ».",
+      "sources_invalid": "Les fichiers cartographiques de cette zone ne correspondent pas à son type ; elle n'est donc plus appliquée. Supprime la zone et ajoute-la de nouveau."
     },
     "plan": {
       "title": "Ce qui va se passer",
@@ -10433,6 +10436,45 @@
         "side": "Chaque côté doit mesurer au moins {{min}}°.",
         "area": "L'extrait couvre {{area}} degrés carrés ; {{max}} au plus sont autorisés."
       }
+    },
+    "regions": {
+      "africa": "Afrique",
+      "antarctica": "Antarctique",
+      "asia": "Asie",
+      "australia-oceania": "Australie et Océanie",
+      "central-america": "Amérique centrale",
+      "europe": "Europe",
+      "north-america": "Amérique du Nord",
+      "russia": "Russie",
+      "south-america": "Amérique du Sud",
+      "alps": "Alpes",
+      "britain-and-ireland": "Grande-Bretagne et Irlande",
+      "central-asia": "Asie centrale",
+      "dach": "Allemagne, Autriche, Suisse",
+      "east-africa": "Afrique de l'Est",
+      "great-britain": "Grande-Bretagne",
+      "north-africa": "Afrique du Nord",
+      "southeast-asia": "Asie du Sud-Est",
+      "us-midwest": "États-Unis – Midwest",
+      "us-northeast": "États-Unis – Nord-Est",
+      "us-pacific": "États-Unis – Pacifique",
+      "us-south": "États-Unis – Sud",
+      "us-west": "États-Unis – Ouest",
+      "american-oceania": "Océanie américaine",
+      "azores": "Açores",
+      "canary-islands": "Îles Canaries",
+      "comores": "Comores",
+      "guernsey-jersey": "Guernesey et Jersey",
+      "isle-of-man": "Île de Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "États du Golfe",
+      "haiti-and-domrep": "Haïti et République dominicaine",
+      "israel-and-palestine": "Israël et Palestine",
+      "malaysia-singapore-brunei": "Malaisie, Singapour et Brunei",
+      "senegal-and-gambia": "Sénégal et Gambie",
+      "ireland": "Irlande et Irlande du Nord",
+      "north-macedonia": "Macédoine du Nord",
+      "south-africa": "Afrique du Sud et Lesotho"
     },
     "categoryGroups": {
       "pois": "Lieux",
