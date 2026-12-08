@@ -106,7 +106,22 @@ type Tool struct {
 	// Requires lists tools loaded together with this tool (resolved
 	// transitively). Register fills it from toolDependencies when unset.
 	Requires []string
+	// Replay says whether the tool's results may be sent to the model again
+	// in later turns of the session.
+	Replay ReplayPolicy
 }
+
+// ReplayPolicy controls whether a tool's results are replayed in later turns.
+type ReplayPolicy string
+
+const (
+	// ReplayAllowed is the default: results are stored for replay.
+	ReplayAllowed ReplayPolicy = ""
+	// ReplayNever is for tools whose result content depends on a data-sharing
+	// setting of the user. Their results are never stored for replay, so a
+	// revoked setting takes effect in the next request.
+	ReplayNever ReplayPolicy = "never"
+)
 
 type ToolCapability struct {
 	Area              string

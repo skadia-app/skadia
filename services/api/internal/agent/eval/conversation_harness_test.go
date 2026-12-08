@@ -197,6 +197,8 @@ type modelRequest struct {
 	ToolChoice     string   `json:"tool_choice,omitempty"`
 	Messages       int      `json:"messages"`
 	EstimatedBytes int      `json:"estimated_bytes"`
+	// body is the serialized request, for tests that inspect its content.
+	body string
 }
 
 // scriptedModel replays a turn's script step by step. A step runs only when
@@ -225,7 +227,7 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 		offered = append(offered, def.Name)
 	}
 	raw, _ := json.Marshal(params)
-	m.requests = append(m.requests, modelRequest{Tools: offered, ToolChoice: params.ToolChoice, Messages: len(params.Messages), EstimatedBytes: len(raw)})
+	m.requests = append(m.requests, modelRequest{Tools: offered, ToolChoice: params.ToolChoice, Messages: len(params.Messages), EstimatedBytes: len(raw), body: string(raw)})
 
 	if len(offered) > 0 && params.ToolChoice != "none" && m.next < len(m.script) {
 		step := m.script[m.next]
@@ -536,10 +538,49 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 		}
 		history = append(history, agent.ChatHistoryMessage{Role: "user", Content: message})
 		if result.Error == "" && strings.TrimSpace(result.Answer) != "" {
-			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer})
+			history = append(history, agent.ChatHistoryMessage{Role: "assistant", Content: result.Answer, ToolSteps: storedToolSteps(sink.events)})
 		}
 	}
 	return outcome
+}
+
+// storedToolSteps groups a turn's tool calls by step with the model fields,
+// like the chat handler stores them and passes them back as history.
+func storedToolSteps(events []agent.SSEEvent) [][]agent.HistoryToolCall {
+	type ref struct{ step, idx int }
+	byID := map[string]ref{}
+	steps := map[int][]agent.HistoryToolCall{}
+	order := []int{}
+	for _, event := range events {
+		switch event.Type {
+		case agent.EventToolCall:
+			if event.ToolStep <= 0 {
+				continue
+			}
+			if _, seen := steps[event.ToolStep]; !seen {
+				order = append(order, event.ToolStep)
+			}
+			byID[event.ToolCallID] = ref{event.ToolStep, len(steps[event.ToolStep])}
+			steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs})
+		case agent.EventToolResult:
+			if r, ok := byID[event.ToolCallID]; ok {
+				steps[r.step][r.idx].Result = event.ModelResult
+			} else if event.ToolStep > 0 {
+				// A result without a call event (tool not loaded), stored
+				// like the handler's upsert.
+				if _, seen := steps[event.ToolStep]; !seen {
+					order = append(order, event.ToolStep)
+				}
+				steps[event.ToolStep] = append(steps[event.ToolStep], agent.HistoryToolCall{Tool: event.Tool, Args: event.ModelArgs, Result: event.ModelResult})
+			}
+		}
+	}
+	slices.Sort(order)
+	out := make([][]agent.HistoryToolCall, 0, len(order))
+	for _, step := range order {
+		out = append(out, steps[step])
+	}
+	return out
 }
 
 // nonDataTools are tools that read no user data.

@@ -327,6 +327,11 @@ func (h *Handler) GetChatMessages(w http.ResponseWriter, r *http.Request) {
 	if messages == nil {
 		messages = []*model.ChatMessage{}
 	}
+	for _, m := range messages {
+		if m != nil {
+			m.ToolCalls = clientToolCalls(m.ToolCalls)
+		}
+	}
 	httputil.WriteJSON(w, http.StatusOK, messages)
 }
 
@@ -540,6 +545,14 @@ type persistedToolCall struct {
 	Tool   string          `json:"tool"`
 	Args   json.RawMessage `json:"args,omitempty"`
 	Result string          `json:"result,omitempty"`
+	// Step numbers the turn's steps with tool calls from 1; calls stored
+	// before steps were recorded have none and are never replayed.
+	Step int `json:"step,omitempty"`
+	// ModelArgs and ModelResult are what the model sent and saw (result
+	// condensed to at most 4096 runes). They are replayed in later turns and
+	// are removed from the messages API (see clientToolCalls).
+	ModelArgs   json.RawMessage `json:"model_args,omitempty"`
+	ModelResult string          `json:"model_result,omitempty"`
 }
 
 type persistedLoadedTools struct {
@@ -700,17 +713,24 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			argsCopy = append(json.RawMessage(nil), event.Args...)
 		}
 		s.toolCalls = append(s.toolCalls, persistedToolCall{
-			ID:   event.ToolCallID,
-			Tool: event.Tool,
-			Args: argsCopy,
+			ID:        event.ToolCallID,
+			Tool:      event.Tool,
+			Args:      argsCopy,
+			Step:      event.ToolStep,
+			ModelArgs: append(json.RawMessage(nil), event.ModelArgs...),
 		})
 	case agent.EventToolResult:
 		summary := sanitizePersistedToolSummary(event.Summary)
+		modelResult := ""
+		if event.ModelResult != "" {
+			modelResult = sanitizePersistedToolSummary(event.ModelResult)
+		}
 		updated := false
 		if event.ToolCallID != "" {
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].ID == event.ToolCallID {
 					s.toolCalls[i].Result = summary
+					s.toolCalls[i].ModelResult = modelResult
 					updated = true
 					break
 				}
@@ -719,6 +739,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 			for i := len(s.toolCalls) - 1; i >= 0; i-- {
 				if s.toolCalls[i].Tool == event.Tool && s.toolCalls[i].Result == "" {
 					s.toolCalls[i].Result = summary
+					s.toolCalls[i].ModelResult = modelResult
 					updated = true
 					break
 				}
@@ -727,9 +748,12 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		if !updated {
 			// Upsert for unplanned tool calls that emit EventToolResult without prior EventToolCall.
 			s.toolCalls = append(s.toolCalls, persistedToolCall{
-				ID:     event.ToolCallID,
-				Tool:   event.Tool,
-				Result: summary,
+				ID:          event.ToolCallID,
+				Tool:        event.Tool,
+				Result:      summary,
+				Step:        event.ToolStep,
+				ModelArgs:   append(json.RawMessage(nil), event.ModelArgs...),
+				ModelResult: modelResult,
 			})
 		}
 	case agent.EventToolConfirmRequest:
@@ -927,9 +951,66 @@ func chatHistoryPayload(history []*model.ChatMessage, currentMessage string) []a
 		if m.Role == "assistant" && strings.HasPrefix(trimmed, "(Fehler)") {
 			continue
 		}
-		historyPayload = append(historyPayload, agent.ChatHistoryMessage{Role: m.Role, Content: m.Content})
+		item := agent.ChatHistoryMessage{Role: m.Role, Content: m.Content}
+		if m.Role == "assistant" {
+			item.ToolSteps = historyToolSteps(m.ToolCalls)
+		}
+		historyPayload = append(historyPayload, item)
 	}
 	return historyPayload
+}
+
+// historyToolSteps groups the stored tool calls of an assistant message by
+// step for replay. Calls without a step number are left out; the agent drops
+// steps with a call that has no model result.
+func historyToolSteps(raw json.RawMessage) [][]agent.HistoryToolCall {
+	if len(raw) == 0 {
+		return nil
+	}
+	var calls []persistedToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil
+	}
+	byStep := map[int][]agent.HistoryToolCall{}
+	steps := []int{}
+	for _, call := range calls {
+		if call.Step <= 0 || call.Tool == "" {
+			continue
+		}
+		if _, seen := byStep[call.Step]; !seen {
+			steps = append(steps, call.Step)
+		}
+		byStep[call.Step] = append(byStep[call.Step], agent.HistoryToolCall{Tool: call.Tool, Args: call.ModelArgs, Result: call.ModelResult})
+	}
+	slices.Sort(steps)
+	out := make([][]agent.HistoryToolCall, 0, len(steps))
+	for _, step := range steps {
+		out = append(out, byStep[step])
+	}
+	return out
+}
+
+// clientToolCalls removes the fields kept only for replay (model_args,
+// model_result, step) from stored tool calls before they are sent to the
+// browser.
+func clientToolCalls(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var calls []persistedToolCall
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil
+	}
+	for i := range calls {
+		calls[i].Step = 0
+		calls[i].ModelArgs = nil
+		calls[i].ModelResult = ""
+	}
+	out, err := json.Marshal(calls)
+	if err != nil {
+		return nil
+	}
+	return out
 }
 
 type confirmChatToolCallRequest struct {

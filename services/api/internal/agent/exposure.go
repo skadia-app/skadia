@@ -486,6 +486,20 @@ func (s *exposureState) allowedNames() []string {
 	return slices.Clone(s.loaded)
 }
 
+// replayAllowed reports whether results of a tool may be stored and replayed:
+// the tool is visible to the user now and is not marked NoReplay.
+func (s *exposureState) replayAllowed(name string) bool {
+	if s == nil {
+		return false
+	}
+	for _, info := range s.catalog.Visible {
+		if info.Name == name {
+			return !info.NoReplay
+		}
+	}
+	return false
+}
+
 func (s *exposureState) loadToolsDefinition() llmwire.ToolDefinition {
 	areas := []string{}
 	for _, area := range s.catalog.Areas {
