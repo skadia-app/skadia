@@ -107,12 +107,21 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 			Permanent:  true,
 		}
 	}
-	dem, err := database.StoredAltitudeIsDEMTx(ctx, h.DB.Pool, item.ActivityID)
+	facts, err := database.GetDEMAvailabilityFacts(ctx, h.DB.Pool, item.ActivityID)
+	if errors.Is(err, database.ErrActivityNotFound) {
+		// Deleted meanwhile: its transition rows are gone with it.
+		return database.TransitionResult{}
+	}
 	if err != nil {
 		return database.TransitionResult{Err: err}
 	}
-	if dem {
+	if facts.Applied {
 		return database.TransitionResult{}
+	}
+	if !facts.HasOriginal {
+		// The recorded altitude could not be restored after the rewrite
+		// (requests are refused up front; this covers a file removed since).
+		return demNoOriginalResult(ctx, h, facts.StreamsRev)
 	}
 	_, ch, err := h.DB.ApplyDEMElevation(ctx, item.ActivityID, func(tx pgx.Tx) error {
 		return database.LockValueTransitionTx(ctx, tx, item)
@@ -150,6 +159,23 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
 	return database.TransitionResult{}
+}
+
+// demNoOriginalResult is the permanent no_original_file failure of a dem
+// transition with the facts it was measured on, so the elevation model's
+// availability reports it while they are current.
+func demNoOriginalResult(ctx context.Context, h *Handler, streamsRev int64) database.TransitionResult {
+	tiles, err := database.DEMTileFingerprint(ctx, h.DB.Pool)
+	if err != nil {
+		return database.TransitionResult{Err: err}
+	}
+	return database.TransitionResult{
+		FailedCode: valueTransitionCodeNoOriginal,
+		Err:        errors.New("no original file with stream points is stored"),
+		Permanent:  true,
+		StreamsRev: &streamsRev,
+		DEMTiles:   tiles,
+	}
 }
 
 // queuedDecisionResult maps the outcome of ApplyQueuedValueDecision to the

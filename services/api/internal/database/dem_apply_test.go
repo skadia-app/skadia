@@ -286,16 +286,32 @@ func TestApplyActivityTotals_DEMDecisionInvariant(t *testing.T) {
 	}
 }
 
-// RequestDEMApply enqueues the transition, and cancels a pending one once
-// the stored altitude is model altitude.
-func TestRequestDEMApply(t *testing.T) {
+// demApplyOriginal attaches a stored original file of format to the
+// activity (only its registry row; the file is never read here).
+func (e *vtEnv) demApplyOriginal(id, format string) {
+	e.t.Helper()
+	fileID := uuid.NewString()
+	e.exec(`
+		INSERT INTO user_files
+			(id, user_id, file_type, storage_backend, storage_path,
+			 content_type, file_name, size_bytes, has_sidecar, is_renaming, status)
+		VALUES ($1, $2, 'activity', 'local', $3, 'application/octet-stream', 'synthetic', 1, false, false, 'active')`,
+		fileID, e.user, "/synthetic/"+fileID)
+	e.exec(`UPDATE activities SET file_id = $2, original_file_format = $3 WHERE id = $1`, id, fileID, format)
+}
+
+// RequestActivityValueDecision for the elevation model: refused without an
+// original with stream points, queued with one, fulfilled (and the pending
+// row cancelled) once the stored altitude is model altitude; a current
+// failure refuses a new request until the tiles change.
+func TestRequestActivityValueDecision_DEM(t *testing.T) {
 	e := newVTEnv(t)
 	skipStreamRecomputeJobInsert = func() bool { return true }
 	t.Cleanup(func() { skipStreamRecomputeJobInsert = nil })
 	id := e.demApplyActivity(demApplyFlatHike(), false, 0, 0)
-	e.demApplyTile(demApplyFlatElev, 1)
+	removeHalf := e.demApplyTile(demApplyFlatElev, 0.5)
 
-	pending := func() (ValueTransitionState, bool) {
+	state := func() (ValueTransitionState, bool) {
 		t.Helper()
 		states, err := ValueTransitionStates(e.ctx, e.pool, id)
 		if err != nil {
@@ -304,22 +320,65 @@ func TestRequestDEMApply(t *testing.T) {
 		st, ok := states[valuecheck.MetricElevation]
 		return st, ok
 	}
-	if already, err := e.db.RequestDEMApply(e.ctx, id, e.user); err != nil || already {
-		t.Fatalf("RequestDEMApply = %t, %v", already, err)
+	dem := UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceDEM}
+	request := func() (RequestResult, error) {
+		t.Helper()
+		return e.db.RequestActivityValueDecision(e.ctx, id, e.user, dem, ValueRequestOptions{})
 	}
-	if st, ok := pending(); !ok || st.Target != valuecheck.SourceDEM || st.State != ValueTransitionPending {
+
+	for _, format := range []string{"fit", "manual", "strava_csv"} {
+		if format != "fit" {
+			e.demApplyOriginal(id, format)
+		}
+		var refused *DEMUnavailableError
+		if _, err := request(); !errors.As(err, &refused) || refused.Reason != DEMReasonNoOriginalFile {
+			t.Fatalf("format %s: request = %v, want no_original_file", format, err)
+		}
+	}
+	e.demApplyOriginal(id, "gpx")
+	if res, err := request(); err != nil || !res.Queued {
+		t.Fatalf("request = %+v, %v; want queued", res, err)
+	}
+	if st, ok := state(); !ok || st.Target != valuecheck.SourceDEM || st.State != ValueTransitionPending {
 		t.Fatalf("transition %+v (exists %t), want pending dem", st, ok)
+	}
+
+	// The worker's verdict on half coverage, recorded with its facts.
+	_, _, err := e.db.ApplyDEMElevation(e.ctx, id, nil)
+	var applyErr *DEMApplyError
+	if !errors.As(err, &applyErr) || !errors.Is(err, ErrDEMCoverageIncomplete) {
+		t.Fatalf("ApplyDEMElevation = %v, want incomplete coverage", err)
+	}
+	st, _ := state()
+	pct := applyErr.Stats.CoveragePct()
+	if _, err := e.db.FinishValueTransition(e.ctx, ValueTransition{ActivityID: id, Metric: valuecheck.MetricElevation,
+		Target: valuecheck.SourceDEM, RequestedAt: st.RequestedAt}, TransitionResult{
+		FailedCode: DEMReasonCoveragePartial, Err: err, Permanent: true,
+		StreamsRev: &applyErr.StreamsRev, DEMTiles: applyErr.DEMTiles, CoveragePct: &pct}); err != nil {
+		t.Fatal(err)
+	}
+	var refused *DEMUnavailableError
+	if _, err := request(); !errors.As(err, &refused) || refused.Reason != DEMReasonCoveragePartial ||
+		refused.CoveragePct == nil || *refused.CoveragePct != pct {
+		t.Fatalf("request after the failure = %v, want coverage_partial %.1f", err, pct)
+	}
+	if st, ok := state(); !ok || st.State != ValueTransitionFailed {
+		t.Fatalf("refused request changed the failed row: %+v (exists %t)", st, ok)
+	}
+
+	// New tiles make the failure stale.
+	removeHalf()
+	e.demApplyTile(demApplyFlatElev, 1)
+	if res, err := request(); err != nil || !res.Queued {
+		t.Fatalf("request with new tiles = %+v, %v; want queued", res, err)
 	}
 	if _, _, err := e.db.ApplyDEMElevation(e.ctx, id, nil); err != nil {
 		t.Fatalf("ApplyDEMElevation: %v", err)
 	}
-	if dem, err := StoredAltitudeIsDEMTx(e.ctx, e.pool, id); err != nil || !dem {
-		t.Fatalf("StoredAltitudeIsDEMTx = %t, %v; want true", dem, err)
+	if res, err := request(); err != nil || res.Queued || res.Change.ActivityID != "" {
+		t.Fatalf("request while applied = %+v, %v; want fulfilled", res, err)
 	}
-	if already, err := e.db.RequestDEMApply(e.ctx, id, e.user); err != nil || !already {
-		t.Fatalf("RequestDEMApply after the rewrite = %t, %v; want already DEM", already, err)
-	}
-	if st, ok := pending(); ok {
+	if st, ok := state(); ok {
 		t.Fatalf("transition %+v kept although the altitude is DEM", st)
 	}
 }

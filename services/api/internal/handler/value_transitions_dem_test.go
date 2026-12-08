@@ -63,7 +63,10 @@ func (e *rvtEnv) vtdUnchanged(id string, rev int64) {
 
 // A GPS point outside the tiles: nothing is written, the transition stays
 // failed with coverage_partial and the facts it was measured on, and the
-// job ends failed with a notification.
+// job ends failed with a notification. The request side refuses such an
+// activity up front (dem_availability), so the transition is enqueued
+// directly: it stands for a request made while the coverage looked
+// complete.
 func TestDEMTransition_CoveragePartial(t *testing.T) {
 	e, _ := newVCEnv(t)
 	e.vtrCleanupJobs()
@@ -73,7 +76,17 @@ func TestDEMTransition_CoveragePartial(t *testing.T) {
 	vtdHalfDEMTile(t, e, 830)
 	rev := e.streamsRev(id)
 
-	e.vtdRequest(id)
+	if rec := e.postCorrectElevation(id); rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != valueCodeDEMUnavailable {
+		t.Fatalf("correct-elevation with half coverage: %d %s, want 422 dem_unavailable", rec.Code, rec.Body.String())
+	}
+	if err := e.h.DB.WithActivityStreamsLock(e.ctx, id, func(tx pgx.Tx) error {
+		return database.EnqueueValueTransitionTx(e.ctx, tx, id, e.userID, valuecheck.MetricElevation, valuecheck.SourceDEM)
+	}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if _, err := e.h.startValueTransitionJob(e.ctx, e.userID); err != nil {
+		t.Fatal(err)
+	}
 	jobID, err := e.vtrRun(vtrTTL)
 	if err != nil {
 		t.Fatalf("run: %v", err)
