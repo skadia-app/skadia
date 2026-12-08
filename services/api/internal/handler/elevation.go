@@ -313,23 +313,24 @@ func extractLineStringCoords(geometryJSON json.RawMessage) ([][]float64, error) 
 	return coords, nil
 }
 
-// ImportDEM startet einen Background-Job der nach einem manuellen raster2pgsql-Import
-// ANALYZE + VACUUM auf der dem.raster_tiles-Tabelle ausführt und optional einen
-// PostGIS-Raster-Overview erstellt.
+// ImportDEM starts a background job that runs ANALYZE and VACUUM on
+// dem.raster_tiles after a manual raster2pgsql import and optionally adds
+// the raster constraints. Admin only; the job holds the geodata slot (409
+// while another geodata job runs).
 //
-// POST /api/v1/dem/import
+// POST /api/v1/admin/dem/import
 //
 // Optional request body (all fields optional):
 //
 //	{
-//	  "source": "eea10"        // Label für Log-Ausgaben
+//	  "source": "eea10"        // label for log output
 //	}
 //
 // Response: 202 Accepted  { "job_id": "<uuid>" }
 //
-// Typischer Workflow:
-//  1. scripts/dem-import.sh <source> <dir>   → lädt GeoTIFFs per raster2pgsql in DB
-//  2. POST /api/v1/dem/import                → ANALYZE + Overview-Raster im Hintergrund
+// Typical workflow:
+//  1. scripts/dem-import.sh <source> <dir>   → loads GeoTIFFs into the database via raster2pgsql
+//  2. POST /api/v1/admin/dem/import          → ANALYZE + raster constraints in the background
 func (h *Handler) ImportDEM(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
