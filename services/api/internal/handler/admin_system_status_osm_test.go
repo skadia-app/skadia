@@ -32,6 +32,12 @@ func TestOSMSnapshotFromAreas(t *testing.T) {
 		RETURNING id::text`).Scan(&jobID); err != nil {
 		t.Fatalf("insert job: %v", err)
 	}
+	var doneJobID string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO background_jobs (user_id, job_type, status) VALUES ('status-test', 'status_test', 'completed')
+		RETURNING id::text`).Scan(&doneJobID); err != nil {
+		t.Fatalf("insert finished job: %v", err)
+	}
 	area := func(id string, edit func(*geodata.Area)) geodata.Area {
 		a := segmentTestArea(id, id, id)
 		a.OSMGeneration = 1
@@ -47,6 +53,8 @@ func TestOSMSnapshotFromAreas(t *testing.T) {
 			a.WorkingJobID = &jobID
 			a.LastError = &geodata.ErrorInfo{Code: "step_failed"} // the running job counts first
 		}),
+		// A working job that has ended no longer counts as importing.
+		area("st-stale-job", func(a *geodata.Area) { a.WorkingJobID = &doneJobID }),
 		area("st-failed", func(a *geodata.Area) { a.LastError = &geodata.ErrorInfo{Code: "step_failed"} }),
 		area("st-too-old", func(a *geodata.Area) { a.LastError = &geodata.ErrorInfo{Code: geodata.CodeSourceTooOld} }),
 		area("st-attention", func(a *geodata.Area) { a.LastError = &geodata.ErrorInfo{Code: geodata.CodeInterrupted} }),
@@ -69,7 +77,7 @@ func TestOSMSnapshotFromAreas(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := systemstatus.OSMSnapshot{
-		RegionCount: 6, ImportedCount: 5, ImportingCount: 1, FailedCount: 1, NeedsRedownloadCount: 1,
+		RegionCount: 7, ImportedCount: 6, ImportingCount: 1, FailedCount: 1, NeedsRedownloadCount: 1,
 	}
 	if got != want {
 		t.Fatalf("snapshot = %+v, want %+v", got, want)
