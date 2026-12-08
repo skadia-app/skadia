@@ -970,6 +970,9 @@ func TestEngine_PanicHiddenDeletionAndNotification(t *testing.T) {
 	if r := env.runs(hID); len(r) != 0 {
 		t.Fatalf("hidden successful run kept its row: %+v", r)
 	}
+	if s := env.schedule(hID); s.LastJobID != nil {
+		t.Fatalf("schedule points at the deleted run %s", *s.LastJobID)
+	}
 	waitFor(t, "cancel run", func() bool { return len(env.runs(cID)) == 1 })
 	if err := a.CancelRun(ctx, env.runs(cID)[0].id); err != nil {
 		t.Fatal(err)

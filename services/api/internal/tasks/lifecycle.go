@@ -103,7 +103,21 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 			}
 		}
 	}
-	if b.RunAtStart && s.Enabled && runningJob == nil &&
+	// An enabled built-in without a due time and without a run (seeded by a
+	// migration, or left so by a crash) gets its regular next time here
+	// instead of waiting for the reaper's repair.
+	if s.Enabled && runningJob == nil && s.NextRunAt == nil && s.NextTrigger == nil &&
+		(s.Timing.Kind == KindInterval || s.Timing.Kind == KindCalendar) {
+		if t, err := NextRun(s.Timing, now); err == nil && !t.IsZero() {
+			if _, err := tx.Exec(ctx, `UPDATE task_schedules SET next_run_at = $2, updated_at = now() WHERE id = $1::uuid`, s.ID, t); err != nil {
+				return err
+			}
+			s.NextRunAt = &t
+		}
+	}
+	// RunAtStart never replaces a pending retry, request or manual run: it
+	// applies only to a schedule waiting for its regular time.
+	if b.RunAtStart && s.Enabled && runningJob == nil && s.NextTrigger == nil &&
 		(s.LastRunAt == nil || now.Sub(*s.LastRunAt) >= e.t.StartRecent) {
 		target := now.Add(jitter(e.t.StartJitter))
 		if s.NextRunAt == nil || s.NextRunAt.After(target) {

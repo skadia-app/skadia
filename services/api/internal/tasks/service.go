@@ -456,7 +456,7 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 	}
 	becameEnabled := enabled && !s.Enabled
 
-	next, nextTrigger, rerun := s.NextRunAt, s.NextTrigger, s.RerunRequested
+	next, nextTrigger, rerun, retryAttempt := s.NextRunAt, s.NextTrigger, s.RerunRequested, s.RetryAttempt
 	active := running != nil
 	switch {
 	case !enabled:
@@ -489,11 +489,15 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 			nextTrigger = nil
 		}
 	}
-	args := append([]any{s.ID, label, params, enabled, next, nextTrigger, rerun}, timingArgs(timing)...)
+	if becameEnabled {
+		// The retry chain of the failure before the disabling is over.
+		retryAttempt = 0
+	}
+	args := append([]any{s.ID, label, params, enabled, next, nextTrigger, rerun, retryAttempt}, timingArgs(timing)...)
 	if _, err := tx.Exec(ctx, `
 		UPDATE task_schedules
 		   SET label = $2, params = $3::jsonb, enabled = $4, next_run_at = $5, next_trigger = $6,
-		       rerun_requested = $7, `+timingSetClause(8)+`,
+		       rerun_requested = $7, retry_attempt = $8, `+timingSetClause(9)+`,
 		       ignore_window_once = CASE WHEN $4 THEN ignore_window_once ELSE false END,
 		       updated_at = now()
 		 WHERE id = $1::uuid`, args...); err != nil {
