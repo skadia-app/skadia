@@ -367,10 +367,6 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 	if err != nil {
 		return StepResult{}, err
 	}
-	rows, err := ListArtifacts(ctx, s.cfg.DB, KindBRouterSegment, todo)
-	if err != nil {
-		return StepResult{}, err
-	}
 	build := s.cfg.Segments.Build
 	if build == nil {
 		build = osm.BuildSegmentCell
@@ -399,26 +395,36 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 				map[string]any{"area": missing.ID, "source": importFileID(*missing)}, err, now))
 			continue
 		}
+		// The volume changes by the size of the file on disk, whatever its
+		// row says (a failed build leaves the file of the cell in place).
+		before, err := segmentFileSize(s.cfg.Dirs.BRouter, c)
+		if err != nil {
+			rec.fail(id, err)
+			rec.arts = append(rec.arts, failedSegment(id, origin, CodeCellsFailed, nil, err, now))
+			continue
+		}
 		cb := c.BBox()
 		m := SegmentSourceBuffer
 		r, err := build(ctx, osm.SegmentCellBuild{
 			Cell:        id,
+			Bounds:      osm.ExtractBBox{MinLon: cb.MinLon, MinLat: cb.MinLat, MaxLon: cb.MaxLon, MaxLat: cb.MaxLat},
 			Clip:        osm.ExtractBBox{MinLon: cb.MinLon - m, MinLat: cb.MinLat - m, MaxLon: cb.MaxLon + m, MaxLat: cb.MaxLat + m},
 			Sources:     files,
 			SegmentsDir: s.cfg.Dirs.BRouter,
 			Paths:       osm.BRouterPaths{ProfilesDir: env.ProfilesDir, DEMDir: s.cfg.Dirs.DEM, Jar: env.BRouterJar},
 		})
-		prev, had := rows[id]
-		wasPresent := had && prev.State == ArtifactPresent
 		switch {
 		case err != nil && ctx.Err() != nil:
 			// Stopped: the cell was not built to the end.
 		case err != nil:
+			// The builder replaces the file only on success: a file of the
+			// cell stays as it was.
 			slog.Warn("geodata: segment build failed", "cell", id, "error", err)
 			rec.fail(id, err)
 			rec.arts = append(rec.arts, failedSegment(id, origin, CodeCellsFailed, nil, err, now))
 		case r.NoData:
-			// The areas have nothing inside the cell: a file there (an
+			// The builder proved that the areas have nothing routable inside
+			// the cell (osm.SegmentCellResult.NoData): a file there (an
 			// earlier download) would not match the empty row.
 			freed, rmErr := removeSegmentFile(s.cfg.Dirs.BRouter, c)
 			if rmErr != nil {
@@ -435,13 +441,30 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 			rec.arts = append(rec.arts, Artifact{Kind: KindBRouterSegment, Cell: id, State: ArtifactPresent, Origin: &origin, BuiltAt: &now, SizeBytes: &size})
 			rec.versions[id] = versions[id]
 			rec.wrote = true
-			rec.bytes += r.Bytes - prevSize(prev, wasPresent)
+			rec.bytes += r.Bytes - before
 		}
 	}
 	if ctx.Err() == nil {
 		prog.report(int64(len(todo)), int64(len(todo)))
 	}
 	return s.recordSegments(ctx, rec, nil)
+}
+
+// segmentFileSize returns the size of the segment file of c (0 when there
+// is none).
+func segmentFileSize(dir string, c Cell) (int64, error) {
+	name, _ := c.FileName()
+	fi, err := os.Lstat(filepath.Join(dir, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, fmt.Errorf("segment %s is not a regular file", name)
+	}
+	return fi.Size(), nil
 }
 
 // removeSegmentFile removes the segment file of c if there is one and
