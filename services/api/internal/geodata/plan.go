@@ -2,16 +2,21 @@ package geodata
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -278,6 +283,12 @@ type PlanEnv struct {
 	// MaxBBoxSqDeg is the setting geodata.max_bbox_sq_deg, the largest
 	// rectangle of an add; 0: DefaultMaxBBoxSqDeg.
 	MaxBBoxSqDeg float64
+	// Versions is the environment of the input versions the preview compares
+	// stored cells with (its Mode is replaced by the policy's segment mode).
+	// A zero Dirs falls back to Volumes.Dirs.
+	Versions VersionEnv
+	// Policy returns the derived data policy; nil: manual, download.
+	Policy func() Policy
 
 	// budget bounds the outbound probes of one preview (nil: unbounded).
 	budget *probeBudget
@@ -328,6 +339,23 @@ func (e PlanEnv) contentLength(ctx context.Context, url string) (int64, bool) {
 	defer cancel()
 	n, err := e.Sizes.ContentLength(pctx, url)
 	return n, err == nil && n > 0
+}
+
+// policy returns the derived data policy of the preview.
+func (e PlanEnv) policy() Policy {
+	if e.Policy == nil {
+		return Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload}
+	}
+	return e.Policy()
+}
+
+// versionEnv returns the version environment under policy p.
+func (e PlanEnv) versionEnv(p Policy) VersionEnv {
+	env := e.Versions
+	if env.Dirs == (Dirs{}) {
+		env.Dirs = e.Volumes.Dirs
+	}
+	return p.VersionEnv(env)
 }
 
 func (e PlanEnv) now() time.Time {
@@ -549,7 +577,14 @@ type areaInputs struct {
 	sizes        map[string]planSize
 	importedCats []string // osm_import_regions.categories; nil without row
 	cells        map[CellKind]CellCounts
-	tooOld       map[string]bool // source id → too old to patch
+	// build holds, per grid kind of the area's features, the desired cells
+	// of its bbox that are missing, failed or outdated (CellsToBuild).
+	build map[CellKind]CellStatus
+	// policy is the derived data policy the run would apply.
+	policy Policy
+	// tiles is what the routing tiles on disk hold (landmark estimate).
+	tiles  tileNodes
+	tooOld map[string]bool // source id → too old to patch
 	// filtered is the state of each source's filtered copy on disk.
 	filtered map[string]filteredCopy
 	// extract is the own file of a rectangle area with map data.
@@ -660,9 +695,12 @@ type planSize struct {
 	measured bool // exact (file or server), not the catalogue's estimate
 }
 
-func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarning, error) {
+// loadInputs reads the inputs of area a; areas is the full list of areas
+// (stored, or as a preview's changes leave them) the input versions of its
+// cells are computed from.
+func (e PlanEnv) loadInputs(ctx context.Context, a Area, areas []Area) (areaInputs, []PlanWarning, error) {
 	in := areaInputs{sources: map[string]Source{}, sizes: map[string]planSize{}, tooOld: map[string]bool{},
-		cells: map[CellKind]CellCounts{}, filtered: map[string]filteredCopy{}}
+		cells: map[CellKind]CellCounts{}, filtered: map[string]filteredCopy{}, policy: e.policy()}
 	var warns []PlanWarning
 	srcs, err := ListSources(ctx, e.DB, a.SourceIDs)
 	if err != nil {
@@ -728,6 +766,16 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 			return areaInputs{}, nil, err
 		}
 		in.cells[kind] = c
+	}
+	build, err := AreaCellStatus(ctx, e.DB, e.versionEnv(in.policy), a, areas)
+	if err != nil {
+		return areaInputs{}, nil, fmt.Errorf("plan: %w", err)
+	}
+	in.build = build
+	if a.HasFeature(FeatureRoutingBadRouter) {
+		if dir, ok := e.Volumes.Dirs.KindDir(KindRoutingTile); ok {
+			in.tiles = readTileNodes(dir)
+		}
 	}
 	return in, warns, nil
 }
@@ -917,6 +965,11 @@ func planWorkState(a Area, in areaInputs) WorkState {
 	for kind, c := range in.cells {
 		s.CellsComplete[kind] = c.Present+c.Empty >= c.Total
 	}
+	s.CellsOutdated = map[CellKind]bool{}
+	for kind, st := range in.build {
+		s.CellsOutdated[kind] = len(st.Outdated) > 0
+	}
+	s.Policy = in.policy
 	return s
 }
 
@@ -938,6 +991,15 @@ func advance(s *WorkState, step StepID, fetchChanges bool) {
 		a.OSMImportedSources = imported
 	case StepOSMImport:
 		a.OSMGeneration++
+		// The new generation changes the input version of every cell the
+		// area's data feeds.
+		s.CellsOutdated = maps.Clone(s.CellsOutdated)
+		if s.CellsOutdated == nil {
+			s.CellsOutdated = map[CellKind]bool{}
+		}
+		for _, kind := range importFedKinds(s.Policy) {
+			s.CellsOutdated[kind] = true
+		}
 	case StepOSMEnrich:
 		a.EnrichedGeneration = a.OSMGeneration
 	case StepDEMDownload:
@@ -947,10 +1009,30 @@ func advance(s *WorkState, step StepID, fetchChanges bool) {
 	case StepBRouterSegments:
 		s.CellsComplete = maps.Clone(s.CellsComplete)
 		s.CellsComplete[KindBRouterSegment] = true
+		s.CellsOutdated = maps.Clone(s.CellsOutdated)
+		delete(s.CellsOutdated, KindBRouterSegment)
 	case StepCoverageBuild, StepRoutingTiles:
 		f := FeatureCoverage
 		if step == StepRoutingTiles {
 			f = FeatureRoutingBadRouter
+		}
+		// The cells built are current afterwards; a rebuilt coverage cell
+		// makes its routing tile outdated (the tile's version holds the
+		// coverage cell's build time).
+		s.CellsComplete = maps.Clone(s.CellsComplete)
+		s.CellsOutdated = maps.Clone(s.CellsOutdated)
+		if s.CellsOutdated == nil {
+			s.CellsOutdated = map[CellKind]bool{}
+		}
+		kind, _ := f.CellKind()
+		if s.CellsComplete != nil {
+			if _, read := s.CellsComplete[kind]; read {
+				s.CellsComplete[kind] = true
+			}
+		}
+		s.CellsOutdated[kind] = false
+		if step == StepCoverageBuild && s.Area.HasFeature(FeatureRoutingBadRouter) {
+			s.CellsOutdated[KindRoutingTile] = true
 		}
 		derived := maps.Clone(a.DerivedGeneration)
 		if derived == nil {
@@ -1025,6 +1107,7 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 		return max(c.Total-c.Present-c.Empty, 0)
 	}
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
+	cells := newPlanCells(a, in)
 
 	var warns []PlanWarning
 	if s.Work.RefreshAt != nil || s.Work.HasOp(OpReimport) || s.Work.HasOp(OpRedownload) {
@@ -1045,23 +1128,223 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 			b.extractStep(d.state.Area, in)
 		case StepOSMImport:
 			b.importStep(d.state.Area, in, importBytes)
+			cells.imported()
 		case StepOSMEnrich:
 			b.enrichStep(d.state.Area, importBytes)
 		case StepDEMDownload:
 			n := missing(KindDEMCell)
 			b.cellStep(StepDEMDownload, KindDEMCell, n, n, startDEMCellBytes, startDEMCellTransientBytes)
+			cells.demAdded(n)
 		case StepBRouterSegments:
 			n := missing(KindBRouterSegment)
-			b.cellStep(StepBRouterSegments, KindBRouterSegment, n, n, startSegmentBytes, 0)
+			if sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy); sc.All || sc.Outdated {
+				n = cells.count(KindBRouterSegment, sc.All)
+			}
+			b.cellStep(StepBRouterSegments, KindBRouterSegment, n, min(n, notPresent(KindBRouterSegment)), startSegmentBytes, 0)
 		case StepCoverageBuild:
-			b.cellStep(StepCoverageBuild, KindCoverageTile, in.cells[KindCoverageTile].Total,
-				notPresent(KindCoverageTile), startCoverageCellBytes, 0)
+			sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy)
+			n := cells.count(KindCoverageTile, sc.All)
+			b.cellStep(StepCoverageBuild, KindCoverageTile, n, min(n, notPresent(KindCoverageTile)), startCoverageCellBytes, 0)
+			cells.coverageBuilt(sc.All)
 		case StepRoutingTiles:
-			b.cellStep(StepRoutingTiles, KindRoutingTile, in.cells[KindRoutingTile].Total,
-				notPresent(KindRoutingTile), startRoutingTileBytes, 0)
+			sc := StepCellScope(d.step, d.state.Work, d.state.Area, in.policy)
+			n := cells.count(KindRoutingTile, sc.All)
+			added := min(n, notPresent(KindRoutingTile))
+			b.cellStep(StepRoutingTiles, KindRoutingTile, n, added, startRoutingTileBytes, 0)
+			b.landmarkNeed(in.tiles, added)
 		}
 	}
 	return b.finish(a, in), warns
+}
+
+// importFedKinds are the grid kinds whose input versions hold the map data
+// generations of the areas: coverage, routing tiles, and segments when they
+// are built here.
+func importFedKinds(p Policy) []CellKind {
+	kinds := []CellKind{KindCoverageTile, KindRoutingTile}
+	if p.BuildsSegments() {
+		kinds = append(kinds, KindBRouterSegment)
+	}
+	return kinds
+}
+
+// planCells follows, through the steps of a preview, which desired cells of
+// the area the derived steps would build: the missing, failed and outdated
+// cells read before the run, grown by what earlier steps change (an import
+// outdates every cell its data feeds, a new elevation cell the routing tiles
+// that read it, a rebuilt coverage cell its routing tile).
+type planCells struct {
+	a      Area
+	in     areaInputs
+	sets   map[CellKind]map[string]bool
+	whole  map[CellKind]bool // every desired cell of the bbox
+	policy Policy
+}
+
+func newPlanCells(a Area, in areaInputs) *planCells {
+	c := &planCells{a: a, in: in, sets: map[CellKind]map[string]bool{}, whole: map[CellKind]bool{}, policy: in.policy}
+	for kind, st := range in.build {
+		set := map[string]bool{}
+		for _, id := range st.All() {
+			set[id] = true
+		}
+		c.sets[kind] = set
+	}
+	return c
+}
+
+// count returns the number of cells of kind the step builds; all: every
+// desired cell (forced rebuild). Without cell ids read (no version
+// environment), the missing and failed cells of the counts stand in.
+func (c *planCells) count(kind CellKind, all bool) int {
+	total := c.in.cells[kind].Total
+	if all || c.whole[kind] {
+		return total
+	}
+	cc := c.in.cells[kind]
+	return min(max(len(c.sets[kind]), cc.Total-cc.Present-cc.Empty), total)
+}
+
+func (c *planCells) imported() {
+	for _, kind := range importFedKinds(c.policy) {
+		c.whole[kind] = true
+	}
+}
+
+// demAdded adds the routing tiles that read the n elevation cells the
+// download adds (a tile reads its cell and the eight neighbours).
+func (c *planCells) demAdded(n int) {
+	if n <= 0 {
+		return
+	}
+	st, ok := c.in.build[KindDEMCell]
+	if !ok {
+		c.whole[KindRoutingTile] = true
+		return
+	}
+	var added []Cell
+	for _, id := range append(slices.Clone(st.Missing), st.Failed...) {
+		if cell, err := ParseCell(KindDEMCell, id); err == nil {
+			added = append(added, cell)
+		}
+	}
+	c.addTilesNear(added)
+}
+
+// coverageBuilt adds the routing tiles of the coverage cells built.
+func (c *planCells) coverageBuilt(all bool) {
+	if all || c.whole[KindCoverageTile] {
+		c.whole[KindRoutingTile] = true
+		return
+	}
+	set := c.tileSet()
+	for id := range c.sets[KindCoverageTile] {
+		set[id] = true // coverage and routing tiles share ids
+	}
+}
+
+func (c *planCells) tileSet() map[string]bool {
+	set := c.sets[KindRoutingTile]
+	if set == nil {
+		set = map[string]bool{}
+		c.sets[KindRoutingTile] = set
+	}
+	return set
+}
+
+// addTilesNear adds the desired routing tiles that lie within one degree of
+// one of the given 1° cells.
+func (c *planCells) addTilesNear(near []Cell) {
+	set := c.tileSet()
+	for _, cell := range CellsFor(KindRoutingTile, c.a.BBox) {
+		for _, n := range near {
+			if abs(cell.Lat-n.Lat) <= 1 && abs(cell.Lon-n.Lon) <= 1 {
+				set[cell.ID()] = true
+				break
+			}
+		}
+	}
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// Landmark preprocessing after a tile build (one run phase over all tiles)
+// keeps one checkpoint per Dijkstra in the tile directory until it ends:
+// 4 bytes per node of the whole tile set, 64 of them (4 sets of 16
+// landmarks). Removed at the end, so transient on the routing volume.
+const (
+	landmarkCheckpoints       = 64
+	landmarkBytesPerNode      = 4
+	startLandmarkNodesPerTile = 65_000 // reference instance: 50.8 M nodes in 787 tiles
+)
+
+// tileNodes is what the routing tile files on disk hold.
+type tileNodes struct {
+	tiles int   // files whose header was read
+	nodes int64 // nodes over these files
+}
+
+// readTileNodes sums the node counts of the routing tile headers in dir.
+// Unreadable files and files of another format are skipped.
+func readTileNodes(dir string) tileNodes {
+	var tn tileNodes
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return tn
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue
+		}
+		if _, ok := cellIDFromFileName(KindRoutingTile, e.Name()); !ok {
+			continue
+		}
+		if n, ok := tileHeaderNodes(filepath.Join(dir, e.Name())); ok {
+			tn.tiles++
+			tn.nodes += int64(n)
+		}
+	}
+	return tn
+}
+
+// tileHeaderNodes reads the node count from a routing tile header.
+func tileHeaderNodes(path string) (uint32, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	var h [12]byte
+	if _, err := io.ReadFull(f, h[:]); err != nil || string(h[0:4]) != graph.Magic {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(h[8:12]), true
+}
+
+// landmarkNeed adds to the routing tile step the transient space of the
+// landmark preprocessing that follows it: the checkpoints over the tiles on
+// disk plus the added tiles at the installation's mean node count per tile
+// (the start value below minCellsForMedian tiles).
+func (b *stepBuilder) landmarkNeed(tn tileNodes, added int) {
+	if len(b.plan.Steps) == 0 || b.plan.Steps[len(b.plan.Steps)-1].Step != StepRoutingTiles {
+		return
+	}
+	perTile := float64(startLandmarkNodesPerTile)
+	if tn.tiles >= minCellsForMedian {
+		perTile = float64(tn.nodes) / float64(tn.tiles)
+	}
+	nodes := float64(tn.nodes) + perTile*float64(added)
+	if nodes <= 0 {
+		return
+	}
+	s := &b.plan.Steps[len(b.plan.Steps)-1]
+	s.Volumes = append(s.Volumes, PlanVolume{Name: kindVolume(KindRoutingTile),
+		Transient: int64(nodes * landmarkBytesPerNode * landmarkCheckpoints)})
 }
 
 // fetchStep estimates source_fetch: per source a download (not on disk, a
@@ -1372,7 +1655,7 @@ func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 	if err != nil {
 		return AreaPlan{}, err
 	}
-	in, _, err := env.loadInputs(ctx, a)
+	in, _, err := env.loadInputs(ctx, a, areas)
 	if err != nil {
 		return AreaPlan{}, err
 	}
@@ -1486,7 +1769,7 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 	var need tasks.DiskNeed
 	for _, id := range order {
 		a := hypo[id]
-		in, warns, err := env.loadInputs(ctx, a)
+		in, warns, err := env.loadInputs(ctx, a, others)
 		if err != nil {
 			return Plan{}, err
 		}

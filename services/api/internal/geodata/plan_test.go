@@ -2,13 +2,17 @@ package geodata
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -95,8 +99,14 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
 	need := p.DiskNeed()
-	if need.DatabasePersistent != 500*mb || need.DatabaseMeasured || len(need.Volumes) != 6 {
+	if need.DatabasePersistent != 500*mb || need.DatabaseMeasured || len(need.Volumes) != 7 {
 		t.Fatalf("need = %+v", need)
+	}
+	// The landmark checkpoints after the tile build: no tiles on disk, two
+	// added at the start value.
+	if lm := need.Volumes[6]; lm.Volume != tasks.VolumeRouting || lm.Persistent != 0 ||
+		lm.Transient != 2*startLandmarkNodesPerTile*landmarkBytesPerNode*landmarkCheckpoints {
+		t.Fatalf("landmark need = %+v", lm)
 	}
 }
 
@@ -248,6 +258,7 @@ func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
 	// with: the step rules plan no import.
 	noRecord := planTestInputs(true)
 	noRecord.importedCats = nil
+	noRecord.cells[KindCoverageTile] = CellCounts{Present: 2, Total: 2}
 	if p, _ = planSteps(a, noRecord, rates{}, nil); len(p.Steps) != 0 {
 		t.Fatalf("category steps without import record = %v", stepNames(p))
 	}
@@ -715,5 +726,126 @@ func TestPlan_SourceGoneWarns(t *testing.T) {
 	other.DesiredRev, other.Features = 2, []Feature{FeatureOSMData, FeatureElevation}
 	if _, warns := planSteps(other, in, rates{}, nil); gone(warns) {
 		t.Fatalf("feature change warns %+v", warns)
+	}
+}
+
+// TestPlan_CellsToBuild: the derived steps count the missing, failed and
+// outdated cells only, grown by what earlier steps change.
+func TestPlan_CellsToBuild(t *testing.T) {
+	present := func() areaInputs {
+		in := planTestInputs(true)
+		for _, k := range []CellKind{KindDEMCell, KindRoutingTile, KindCoverageTile} {
+			in.cells[k] = CellCounts{Present: 2, Total: 2}
+		}
+		in.cells[KindBRouterSegment] = CellCounts{Present: 1, Total: 1}
+		in.build = map[CellKind]CellStatus{KindDEMCell: {}, KindBRouterSegment: {}, KindRoutingTile: {}, KindCoverageTile: {}}
+		return in
+	}
+
+	// A revision with one outdated tile: one tile, and the landmark need
+	// from the tiles on disk.
+	a := adoptedArea(FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	a.DesiredRev = 2
+	in := present()
+	in.build[KindRoutingTile] = CellStatus{Outdated: []string{"47_10"}}
+	in.tiles = tileNodes{tiles: 10, nodes: 1000}
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepRoutingTiles}) {
+		t.Fatalf("steps = %v", stepNames(p))
+	}
+	rt := findStep(t, p, StepRoutingTiles)
+	if rt.Cells != 1 || rt.Volumes[0].Persistent != 0 || len(rt.Volumes) != 2 ||
+		rt.Volumes[1].Transient != 1000*landmarkBytesPerNode*landmarkCheckpoints {
+		t.Fatalf("tiles = %+v", rt)
+	}
+
+	// An outdated coverage cell rebuilds its tile too.
+	in = present()
+	in.build[KindCoverageTile] = CellStatus{Outdated: []string{"47_9"}}
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepCoverageBuild, StepRoutingTiles}) ||
+		findStep(t, p, StepCoverageBuild).Cells != 1 || findStep(t, p, StepRoutingTiles).Cells != 1 {
+		t.Fatalf("coverage then tile = %+v", p.Steps)
+	}
+
+	// A new elevation cell rebuilds the tiles that read it: N47E009 lies
+	// within one degree of both tiles.
+	in = present()
+	in.cells[KindDEMCell] = CellCounts{Present: 1, Total: 2}
+	in.build[KindDEMCell] = CellStatus{Missing: []string{"N47E009"}}
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepDEMDownload, StepRoutingTiles}) ||
+		findStep(t, p, StepRoutingTiles).Cells != 2 {
+		t.Fatalf("elevation then tiles = %+v", p.Steps)
+	}
+
+	// A forced rebuild counts every cell.
+	a.RequestedOps = []Op{OpRebuild}
+	p, _ = planSteps(a, present(), rates{}, nil)
+	if findStep(t, p, StepCoverageBuild).Cells != 2 || findStep(t, p, StepRoutingTiles).Cells != 2 {
+		t.Fatalf("forced = %+v", p.Steps)
+	}
+
+	// Segments built here: outdated cells; downloaded: only missing ones.
+	b := adoptedArea(FeatureOSMData, FeatureRoutingBRouter)
+	b.DesiredRev = 2
+	in = present()
+	in.build[KindBRouterSegment] = CellStatus{Outdated: []string{"E5_N45"}}
+	in.policy = Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}
+	p, _ = planSteps(b, in, rates{}, nil)
+	if seg := findStep(t, p, StepBRouterSegments); seg.Cells != 1 || seg.Volumes[0].Persistent != 0 {
+		t.Fatalf("built segment = %+v", seg)
+	}
+}
+
+// TestPlan_RefreshWithUpdates: under with_updates a refresh continues with
+// the derived steps over every cell the import feeds; under manual it
+// stays with the OSM steps.
+func TestPlan_RefreshWithUpdates(t *testing.T) {
+	a := adoptedArea(FeatureOSMData, FeatureCoverage, FeatureRoutingBadRouter)
+	a.RefreshRequestedAt = ptr(time.Now())
+	in := planTestInputs(true)
+	in.cells[KindRoutingTile] = CellCounts{Present: 2, Total: 2}
+	in.cells[KindCoverageTile] = CellCounts{Present: 2, Total: 2}
+	in.build = map[CellKind]CellStatus{KindRoutingTile: {}, KindCoverageTile: {}}
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich}) {
+		t.Fatalf("manual refresh = %v", stepNames(p))
+	}
+	in.policy = Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}
+	p, _ = planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich, StepCoverageBuild, StepRoutingTiles}) {
+		t.Fatalf("with_updates refresh = %v", stepNames(p))
+	}
+	for _, st := range []StepID{StepCoverageBuild, StepRoutingTiles} {
+		if s := findStep(t, p, st); s.Cells != 2 || !s.Conditional {
+			t.Fatalf("%s = %+v", st, s)
+		}
+	}
+}
+
+func TestReadTileNodes(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, magic string, nodes uint32) {
+		h := make([]byte, 64)
+		copy(h, magic)
+		binary.LittleEndian.PutUint32(h[8:12], nodes)
+		if err := os.WriteFile(filepath.Join(dir, name), h, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tile_47_9.bin", graph.Magic, 100)
+	write("tile_47_10.bin", graph.Magic, 250)
+	write("tile_48_9.bin", "XXXX", 999)          // another format
+	write("tile_48_9.bin.tmp", graph.Magic, 999) // not a tile name
+	write("landmark_checkpoint_S0_L00.bin", graph.Magic, 999)
+	if err := os.WriteFile(filepath.Join(dir, "tile_1_1.bin"), []byte("FR"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTileNodes(dir); got != (tileNodes{tiles: 2, nodes: 350}) {
+		t.Fatalf("tile nodes = %+v", got)
+	}
+	if got := readTileNodes(filepath.Join(dir, "missing")); got != (tileNodes{}) {
+		t.Fatalf("missing dir = %+v", got)
 	}
 }
