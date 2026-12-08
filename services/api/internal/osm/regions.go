@@ -31,13 +31,26 @@ type Region struct {
 	Label string `json:"label"`
 	// Continent is the id of the top-level ancestor (the region itself for a
 	// top-level entry).
-	Continent string  `json:"continent"`
-	URL       string  `json:"url"`     // download URL of the source file
-	SizeMB    int     `json:"size_mb"` // size hint in MiB; 0 = unknown
-	MinLon    float64 `json:"min_lon"` // bbox west
-	MinLat    float64 `json:"min_lat"` // bbox south
-	MaxLon    float64 `json:"max_lon"` // bbox east
-	MaxLat    float64 `json:"max_lat"` // bbox north
+	Continent string `json:"continent"`
+	URL       string `json:"url"`     // download URL of the source file
+	SizeMB    int    `json:"size_mb"` // size hint in MiB; 0 = unknown
+	// The bbox never crosses the antimeridian (MinLon < MaxLon) and may
+	// leave out parts of the entry's polygon, so code that prefilters by the
+	// bbox (the rectangle source choice) does not see an entry on a left-out
+	// part, and a rectangle there finds no source in it:
+	//   - An entry whose polygon crosses the antimeridian (american-oceania,
+	//     fiji, kiribati, tuvalu, us, us-pacific, far-eastern-fed-district and
+	//     the continents asia, australia-oceania, north-america) keeps the
+	//     side with the larger area; a former hand-written entry (new-zealand,
+	//     russia, us-alaska) keeps its bbox, which covers one side.
+	//   - Every former hand-written entry keeps its bbox, which can leave out
+	//     remote islands and the buffer margin of the polygon.
+	// The polar cap antarctica is the one entry whose bbox spans all
+	// longitudes (-180..180); every other bbox is at most 180° wide.
+	MinLon float64 `json:"min_lon"` // bbox west
+	MinLat float64 `json:"min_lat"` // bbox south
+	MaxLon float64 `json:"max_lon"` // bbox east
+	MaxLat float64 `json:"max_lat"` // bbox north
 
 	// UpstreamID is the id in the upstream index ("" for a source-missing
 	// entry). It differs from ID for "/" ids and renamed entries.
