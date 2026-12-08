@@ -297,6 +297,17 @@ func (s *steps) recordSegments(ctx context.Context, rec segmentRecord, runErr er
 // errSourceMissing is the error of a cell whose input area has no file.
 var errSourceMissing = errors.New("map data file missing")
 
+// CodeBuildUnavailable is the error of the segment step, and of the cells it
+// would build, when the stored policy builds segments but the process
+// running the step lacks the segment build capability
+// (Policy.SegmentBuildUnavailable). The step does not fall back to
+// downloads: that would replace the segments behind the admin's back.
+const CodeBuildUnavailable = "build_unavailable"
+
+// errBuildUnavailable is the error of a cell the step would build without
+// the capability.
+var errBuildUnavailable = errors.New("segments are built here, but this process cannot build them")
+
 // segmentSources returns the files a cell of the 5° grid is built from: the
 // source file of each catalogue area and the kept extract of each rectangle
 // among InputAreas, without repeats. missing names the first input area
@@ -362,6 +373,9 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 	}
 	if len(todo) == 0 {
 		return StepResult{NoWork: true}, nil
+	}
+	if in.Policy.SegmentBuildUnavailable {
+		return s.buildUnavailable(ctx, todo)
 	}
 	versions, err := InputVersions(ctx, s.cfg.DB, env, KindBRouterSegment, todo, areas)
 	if err != nil {
@@ -448,6 +462,29 @@ func (s *steps) buildSegments(ctx context.Context, in StepInput) (StepResult, er
 		prog.report(int64(len(todo)), int64(len(todo)))
 	}
 	return s.recordSegments(ctx, rec, nil)
+}
+
+// buildUnavailable marks the cells the build would make failed with
+// CodeBuildUnavailable and returns the step's error. Their files stay: a
+// present cell keeps serving its file until a process that can build
+// replaces it.
+func (s *steps) buildUnavailable(ctx context.Context, todo []string) (StepResult, error) {
+	now := time.Now().UTC()
+	origin := OriginBuild
+	arts := make([]Artifact, 0, len(todo))
+	for _, id := range todo {
+		arts = append(arts, failedSegment(id, origin, CodeBuildUnavailable, nil, errBuildUnavailable, now))
+	}
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	if err := UpsertArtifacts(rctx, s.cfg.DB, arts); err != nil {
+		return StepResult{}, fmt.Errorf("record %s cells: %w", KindBRouterSegment, err)
+	}
+	slog.Warn("geodata: segments are built here, but this process lacks the segment build capability",
+		"cells", len(todo))
+	return StepResult{Stats: StepStats{Cells: len(todo)}}, &StepError{Code: CodeBuildUnavailable,
+		Params:  map[string]any{"step": string(StepBRouterSegments), "cells": len(todo)},
+		Message: fmt.Sprintf("%s for %d cells", errBuildUnavailable, len(todo))}
 }
 
 // segmentFileSize returns the size of the segment file of c (0 when there

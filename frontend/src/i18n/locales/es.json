@@ -10338,6 +10338,7 @@
       "cancelledNoStep": "Cancelada",
       "step_failedNoStep": "Un paso falló. Los detalles están en el registro del servidor.",
       "step_unavailableNoStep": "Un paso no está disponible en este servidor, porque esta instancia funciona sin la función necesaria. Ejecuta la actualización en una instancia que la ofrezca.",
+      "build_unavailable": "Según el estándar del servidor, los segmentos de enrutamiento se construyen en este servidor, pero la instancia que ejecuta el trabajo cartográfico no puede construir segmentos. Los segmentos existentes se conservan. Cambia a «Descargar» en Estándar del servidor o ejecuta el trabajo cartográfico en una instancia que pueda construir segmentos.",
       "osm_import_failed": "Error al importar los datos cartográficos. Los detalles están en el registro del servidor.",
       "categories_unknown": "Ninguna de las categorías elegidas existe en esta versión. Vuelve a elegir las categorías en «Cambiar funciones».",
       "sources_invalid": "Los archivos cartográficos de esta zona no corresponden a su tipo, por lo que ya no se aplica. Elimina la zona y vuelve a añadirla.",
@@ -10801,6 +10802,7 @@
       },
       "notOffered": "{{label}} (ya no se ofrece)",
       "buildWarning": "Los segmentos descargados se sustituyen por segmentos construidos aquí. Estos solo contienen los datos cartográficos de las zonas de este servidor; pueden faltar rutas más allá de sus límites.",
+      "buildUnavailable": "Ahora mismo ninguna instancia que ejecuta el trabajo cartográfico puede construir segmentos de enrutamiento. Hasta que alguna pueda, la construcción de los segmentos falla; los segmentos existentes se conservan. Cambia a «Descargar» para cargar los segmentos en su lugar.",
       "combinationHint": "«Con cada actualización de los datos cartográficos» solo funciona con segmentos de enrutamiento descargados: con segmentos construidos en este servidor, la actualización semanal duraría demasiado para una noche.",
       "saved": "Ajustes de los datos derivados guardados",
       "saveFailed": "No se han podido guardar los ajustes de los datos derivados"

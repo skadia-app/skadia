@@ -910,19 +910,24 @@ func (g *GeodataHandler) defaultsFrom(raw string) geodata.Defaults {
 }
 
 // geodataDefaultsView is the body of GET/PUT /defaults: the server
-// standard for new areas, the derived data policy and the policy values
-// this server offers.
+// standard for new areas, the stored derived data policy, whether the
+// cluster can build segments, and the policy values offered.
 type geodataDefaultsView struct {
-	Features       []string               `json:"features"`
-	AutoUpdate     bool                   `json:"auto_update"`
-	DerivedRebuild string                 `json:"derived_rebuild"`
-	BRouterMode    string                 `json:"brouter_mode"`
-	Offered        geodataDefaultsOffered `json:"offered"`
+	Features       []string `json:"features"`
+	AutoUpdate     bool     `json:"auto_update"`
+	DerivedRebuild string   `json:"derived_rebuild"`
+	BRouterMode    string   `json:"brouter_mode"`
+	// SegmentBuild is the segment build capability the task worker that
+	// runs the geodata work recorded: build is offered only when it is
+	// available. A stored build stays stored when it is not; the segment
+	// step then fails its cells with build_unavailable.
+	SegmentBuild geodata.SegmentBuildState `json:"segment_build"`
+	Offered      geodataDefaultsOffered    `json:"offered"`
 }
 
-// geodataDefaultsOffered are the values the policy settings accept here,
-// and the combinations of them not accepted together (each value of a pair
-// is offered on its own).
+// geodataDefaultsOffered are the values the policy settings accept, and the
+// combinations of them not accepted together (each value of a pair is
+// offered on its own).
 type geodataDefaultsOffered struct {
 	DerivedRebuild []string                     `json:"derived_rebuild"`
 	BRouterMode    []string                     `json:"brouter_mode"`
@@ -939,30 +944,46 @@ type geodataDefaultsUpdate struct {
 	Offered        json.RawMessage `json:"offered"`
 }
 
-func (g *GeodataHandler) defaultsView() geodataDefaultsView {
+func (g *GeodataHandler) defaultsView(ctx context.Context) (geodataDefaultsView, error) {
 	d := g.defaults()
 	p := g.policyReader()()
+	build, err := geodata.ReadSegmentBuild(ctx, g.DB)
+	if err != nil {
+		return geodataDefaultsView{}, err
+	}
 	return geodataDefaultsView{
 		Features:       geodata.FeatureStrings(d.Features),
 		AutoUpdate:     d.AutoUpdate,
 		DerivedRebuild: p.DerivedRebuild,
 		BRouterMode:    p.BRouterMode,
+		SegmentBuild:   build,
 		Offered: geodataDefaultsOffered{
 			DerivedRebuild: geodata.DerivedRebuildOffered(),
-			BRouterMode:    geodata.BRouterModesOffered(g.Configured),
-			Excluded:       geodata.PolicyExclusions(g.Configured),
+			BRouterMode:    geodata.BRouterModesOffered(build.Available),
+			Excluded:       geodata.PolicyExclusions(build.Available),
 		},
-	}
+	}, nil
 }
 
-// GetDefaults returns the server standard for new areas and the derived
-// data policy with the values this server offers.
+// writeDefaults answers with the defaults view.
+func (g *GeodataHandler) writeDefaults(w http.ResponseWriter, r *http.Request) {
+	v, err := g.defaultsView(r.Context())
+	if err != nil {
+		writeGeodataError(w, r, err)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, v)
+}
+
+// GetDefaults returns the server standard for new areas, the stored derived
+// data policy, the recorded segment build capability of the cluster and the
+// values offered.
 // GET /api/v1/admin/geodata/defaults
 func (g *GeodataHandler) GetDefaults(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, g.defaultsView())
+	g.writeDefaults(w, r)
 }
 
 // writeNotOffered answers 422 value_not_offered for a policy value this
@@ -976,10 +997,11 @@ func writeNotOffered(w http.ResponseWriter, field, value string, err error) {
 // (a field left out keeps its stored value; the features must be offered
 // by this server and include their requirements) and the policy settings
 // (only offered values, and only combinations offered together: a policy
-// field left out counts with its stored value). The stored values are read
-// and written in one settings write, so two concurrent requests neither
-// lose a change nor store a combination the rules refuse; the generic
-// settings route applies the same rules (geodata.PolicyError).
+// field left out counts with its stored value; build only when the cluster
+// can build segments, see geodataDefaultsView.SegmentBuild). The stored
+// values are read and written in one settings write, so two concurrent
+// requests neither lose a change nor store a combination the rules refuse;
+// the generic settings route applies the same rules (geodata.PolicyError).
 // PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules,
 // value_not_offered (details.field names the setting) or
 // value_combination_not_offered (details.derived_rebuild,
@@ -1007,7 +1029,7 @@ func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.BRouterMode != nil {
-		if err := geodata.CheckBRouterMode(*req.BRouterMode, g.Configured); err != nil {
+		if err := geodata.CheckBRouterMode(*req.BRouterMode); err != nil {
 			writeNotOffered(w, "brouter_mode", *req.BRouterMode, err)
 			return
 		}
@@ -1054,7 +1076,7 @@ func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 		writeGeodataError(w, r, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, g.defaultsView())
+	g.writeDefaults(w, r)
 }
 
 // ---------------------------------------------------------------------------

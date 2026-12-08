@@ -380,6 +380,12 @@ export interface GeoDefaults {
   auto_update: boolean
   derived_rebuild?: GeoDerivedRebuild
   brouter_mode?: GeoBRouterMode
+  /**
+   * Whether the instance running the map work can build routing segments,
+   * as it recorded at its start. `build` is offered only when it can; a
+   * stored `build` stays stored when it cannot, and building then fails.
+   */
+  segment_build?: { available: boolean; recorded_at: string | null }
   /** Values this server offers for the two settings (by its measurements). */
   offered?: {
     derived_rebuild?: GeoDerivedRebuild[]
@@ -407,7 +413,7 @@ export function policyCombinationExcluded(
 }
 
 /** Body of `PUT /defaults`: every field optional; a value not offered is refused (422). */
-export type GeoDefaultsUpdate = Partial<Omit<GeoDefaults, 'offered'>>
+export type GeoDefaultsUpdate = Partial<Omit<GeoDefaults, 'offered' | 'segment_build'>>
 
 interface CreateGeoAreaCommon {
   features: GeoFeature[]

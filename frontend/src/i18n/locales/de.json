@@ -10338,6 +10338,7 @@
       "cancelledNoStep": "Abgebrochen",
       "step_failedNoStep": "Ein Schritt ist fehlgeschlagen. Details stehen im Server-Log.",
       "step_unavailableNoStep": "Ein Schritt ist auf diesem Server nicht verfügbar, weil diese Instanz ohne die nötige Funktion läuft. Führe das Update auf einer Instanz aus, die sie bietet.",
+      "build_unavailable": "Die Routing-Segmente werden laut Server-Standard auf diesem Server gebaut, aber die Instanz, die die Kartenarbeit ausführt, kann keine Segmente bauen. Die vorhandenen Segmente bleiben. Stelle unter Server-Standard auf „Herunterladen“ um oder führe die Kartenarbeit auf einer Instanz aus, die Segmente bauen kann.",
       "osm_import_failed": "Import der Kartendaten fehlgeschlagen. Details stehen im Server-Log.",
       "categories_unknown": "Keine der gewählten Kategorien gibt es in dieser Version. Wähle unter „Funktionen ändern“ die Kategorien neu.",
       "sources_invalid": "Die Kartendateien dieses Gebiets passen nicht zu seiner Art, deshalb wird es nicht mehr angewendet. Entferne das Gebiet und lege es neu an.",
@@ -10801,6 +10802,7 @@
       },
       "notOffered": "{{label}} (wird nicht mehr angeboten)",
       "buildWarning": "Heruntergeladene Segmente werden durch hier gebaute ersetzt. Diese enthalten nur die Kartendaten der Gebiete dieses Servers; Routen über deren Grenzen hinaus können fehlen.",
+      "buildUnavailable": "Zurzeit kann keine Instanz, die die Kartenarbeit ausführt, Routing-Segmente bauen. Bis eine es kann, schlägt das Bauen der Segmente fehl; die vorhandenen Segmente bleiben. Stelle auf „Herunterladen“ um, um Segmente stattdessen zu laden.",
       "combinationHint": "„Mit jedem Update der Kartendaten“ geht nur mit heruntergeladenen Routing-Segmenten: Mit auf diesem Server gebauten Segmenten wäre die wöchentliche Aktualisierung zu lang für eine Nacht.",
       "saved": "Einstellungen für abgeleitete Daten gespeichert",
       "saveFailed": "Einstellungen für abgeleitete Daten konnten nicht gespeichert werden"

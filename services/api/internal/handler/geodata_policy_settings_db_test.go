@@ -14,7 +14,7 @@ import (
 )
 
 // policySettingsKeys are the server_settings rows the policy tests write.
-var policySettingsKeys = []string{geodata.DerivedRebuildKey, geodata.BRouterModeKey}
+var policySettingsKeys = []string{geodata.DerivedRebuildKey, geodata.BRouterModeKey, geodata.SegmentBuildKey}
 
 // newPolicySettingsStore returns a settings store on the test database with
 // the policy rows cleared before and after the test.
@@ -45,6 +45,9 @@ func TestAdminSettings_GeodataPolicyCombination(t *testing.T) {
 	store, db := newPolicySettingsStore(t)
 	h := &Handler{DB: db, Settings: store}
 	ctx := context.Background()
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, true); err != nil {
+		t.Fatal(err)
+	}
 
 	if rr := putAdminSettings(h, `{"geodata.derived_rebuild":"with_updates","geodata.brouter_mode":"build"}`); rr.Code != http.StatusBadRequest {
 		t.Fatalf("both at once: status %d, body %s", rr.Code, rr.Body.String())
@@ -59,5 +62,33 @@ func TestAdminSettings_GeodataPolicyCombination(t *testing.T) {
 	}
 	if got := store.Get(geodata.DerivedRebuildKey).Value; got != monthly {
 		t.Errorf("stored derived_rebuild = %q, want %q", got, monthly)
+	}
+}
+
+// The generic settings route stores build only when the geodata worker
+// recorded that it can build segments.
+func TestAdminSettings_GeodataBuildNeedsTheCapability(t *testing.T) {
+	store, db := newPolicySettingsStore(t)
+	h := &Handler{DB: db, Settings: store}
+	ctx := context.Background()
+
+	if rr := putAdminSettings(h, `{"geodata.brouter_mode":"build"}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("no record: status %d, body %s", rr.Code, rr.Body.String())
+	}
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, false); err != nil {
+		t.Fatal(err)
+	}
+	if rr := putAdminSettings(h, `{"geodata.brouter_mode":"build"}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("worker without capability: status %d, body %s", rr.Code, rr.Body.String())
+	}
+	if got := store.Get(geodata.BRouterModeKey).Value; got != settings.BRouterModeDownload {
+		t.Fatalf("stored brouter_mode = %q", got)
+	}
+	if err := geodata.RecordSegmentBuild(ctx, db.Pool, true); err != nil {
+		t.Fatal(err)
+	}
+	build := settings.BRouterModeBuild
+	if _, err := store.Put(ctx, map[string]*string{geodata.BRouterModeKey: &build}, ""); err != nil {
+		t.Fatalf("with the capability: %v", err)
 	}
 }
