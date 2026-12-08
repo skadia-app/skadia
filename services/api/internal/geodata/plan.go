@@ -1878,8 +1878,17 @@ type planRules struct {
 	// rects are the hypothetical rectangle areas of the preview's adds, by
 	// index of their change (rectangleAdds).
 	rects map[int]Area
-	// buildsSegments is the segment mode of the policy (the rebuild rule).
+	// buildsSegments is the segment mode of the policy (the rebuild rule
+	// and the features an add or an edit may have, CheckSegmentMode).
 	buildsSegments bool
+}
+
+// segmentMode returns the segment mode of the policy.
+func (r planRules) segmentMode() string {
+	if r.buildsSegments {
+		return BRouterModeBuild
+	}
+	return BRouterModeDownload
 }
 
 // rectangleAdds validates the rectangle adds of a preview and chooses their
@@ -2035,6 +2044,10 @@ func applyChanges(areas []Area, changes []PlanChange, now time.Time, rules planR
 			} else {
 				a, err = hypotheticalNewArea(c.Area)
 			}
+			if err == nil {
+				// As CreateArea refuses it.
+				err = CheckSegmentMode(a.Features, rules.segmentMode())
+			}
 		} else {
 			a, err = get(id)
 			if err == nil {
@@ -2125,6 +2138,10 @@ func applyChange(a *Area, c PlanChange, now time.Time, rules planRules) error {
 				return err
 			}
 			if !SameFeatures(a.Features, fs) {
+				// As PatchArea refuses it.
+				if err := CheckSegmentMode(fs, rules.segmentMode()); err != nil {
+					return err
+				}
 				had, wants := a.HasFeature(FeatureOSMData), slices.Contains(fs, FeatureOSMData)
 				if had && !wants && removeOSMNeeded(*a, running != nil, rules.ownSource[a.ID]) {
 					addOp(OpRemoveOSM)

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -140,6 +141,11 @@ const (
 	// CodeCombinationNotOffered: two values offered on their own but not
 	// together (params derived_rebuild, brouter_mode).
 	CodeCombinationNotOffered = "value_combination_not_offered"
+	// CodeBuildNeedsMapData: build is refused while areas have BRouter
+	// routing without map data (params areas: [{id, label}]); segments are
+	// built from the areas' map data. The features are not added
+	// automatically: that would start large downloads unasked.
+	CodeBuildNeedsMapData = "build_needs_map_data"
 )
 
 // PolicyError is a write of the policy settings the rules refuse, through
@@ -169,7 +175,9 @@ func init() { settings.RegisterWriteCheck(checkPolicyWrite) }
 // checkPolicyWrite is the settings write check of the policy, judged on the
 // stored values plus the write: a write that changes geodata.brouter_mode to
 // build needs a cluster that can build segments (ReadSegmentBuild, else
-// CodeValueNotOffered), and a write that changes the pair of
+// CodeValueNotOffered) and no area with routing_brouter but without
+// osm_data (else CodeBuildNeedsMapData naming them; areas being deleted do
+// not count), and a write that changes the pair of
 // geodata.derived_rebuild and geodata.brouter_mode must leave a pair offered
 // together (CheckPolicyCombination). A write that leaves the values as
 // stored passes, so a stored value that became unavailable does not block
@@ -191,12 +199,71 @@ func checkPolicyWrite(ctx context.Context, q settings.Querier, w settings.Write)
 					ErrNotOffered, BRouterModeKey, mode),
 				Params: map[string]any{"field": "brouter_mode", "value": mode}}
 		}
+		if err := checkBuildMapData(ctx, q); err != nil {
+			return err
+		}
 	}
 	if err := CheckPolicyCombination(derived, mode); err != nil {
 		return &PolicyError{Code: CodeCombinationNotOffered, Message: err.Error(),
 			Params: map[string]any{"derived_rebuild": derived, "brouter_mode": mode}}
 	}
 	return nil
+}
+
+// AreaRef names an area in an error.
+type AreaRef struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// checkBuildMapData returns a *PolicyError CodeBuildNeedsMapData naming the
+// areas (not being deleted) that build mode would leave without segments:
+// those with routing_brouter but without osm_data (CheckSegmentMode). Areas
+// are created and edited under the shared settings lock
+// (lockedSegmentMode), so none slips in while the write holds the
+// exclusive one.
+func checkBuildMapData(ctx context.Context, q Querier) error {
+	areas, err := ListAreas(ctx, q)
+	if err != nil {
+		return err
+	}
+	var refs []AreaRef
+	for _, a := range areas {
+		if a.HasOp(OpDelete) || CheckSegmentMode(a.Features, BRouterModeBuild) == nil {
+			continue
+		}
+		refs = append(refs, AreaRef{ID: a.ID, Label: a.Label})
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(refs))
+	for i, r := range refs {
+		ids[i] = r.ID
+	}
+	return &PolicyError{Code: CodeBuildNeedsMapData,
+		Message: fmt.Sprintf("%s %q: segments are built from the areas' map data; add %s to %s first",
+			BRouterModeKey, BRouterModeBuild, FeatureOSMData, strings.Join(ids, ", ")),
+		Params: map[string]any{"areas": refs}}
+}
+
+// lockedSegmentMode takes the settings write lock shared in the transaction
+// q and returns geodata.brouter_mode as stored (download when missing or
+// not a value of this version). Until q ends no settings write commits, so
+// a check of an area's features against the mode holds when q commits.
+func lockedSegmentMode(ctx context.Context, q Querier) (string, error) {
+	if err := settings.LockStoredShared(ctx, q); err != nil {
+		return "", fmt.Errorf("lock the stored settings: %w", err)
+	}
+	var v string
+	err := q.QueryRow(ctx, `SELECT value FROM server_settings WHERE key = $1`, BRouterModeKey).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && CheckBRouterMode(v) != nil) {
+		return BRouterModeDownload, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", BRouterModeKey, err)
+	}
+	return v, nil
 }
 
 // SegmentBuildKey is the server_settings key where the task worker that

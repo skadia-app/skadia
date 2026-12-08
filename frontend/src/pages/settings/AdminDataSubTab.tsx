@@ -656,7 +656,7 @@ export default function AdminDataSubTab() {
           <Collapsible title={t('geodata.sections.defaults')}>
             <DefaultsEditor offered={offered} defaults={defaults} />
             <MaxBBoxEditor />
-            <DerivedSettingsEditor defaults={defaults} />
+            <DerivedSettingsEditor defaults={defaults} areas={areasQuery.data} />
           </Collapsible>
         )}
         {storage && (
