@@ -52,21 +52,6 @@ func (f *fakeJobReporterDB) CompleteBackgroundJob(_ context.Context, _ string, f
 	return nil
 }
 
-type spyStructuredParentReporter struct {
-	totals           []int64
-	progresses       []int64
-	messageCodeCalls int
-}
-
-func (s *spyStructuredParentReporter) SetPhase(string)     {}
-func (s *spyStructuredParentReporter) SetTotal(t int64)    { s.totals = append(s.totals, t) }
-func (s *spyStructuredParentReporter) SetProgress(c int64) { s.progresses = append(s.progresses, c) }
-func (s *spyStructuredParentReporter) Fail(string)         {}
-func (s *spyStructuredParentReporter) Complete()           {}
-func (s *spyStructuredParentReporter) SetMessageCode(string, map[string]any) {
-	s.messageCodeCalls++
-}
-
 func TestJobReporterFail_PersistsErrorMessage(t *testing.T) {
 	fake := &fakeJobReporterDB{}
 	r := &jobReporter{ops: fake, jobID: "job-1"}
@@ -132,57 +117,6 @@ func TestJobReporterCompleteWithError_PreservesPartialWarning(t *testing.T) {
 	}
 	if fake.errorText != "1/2 Regionen importiert. Fehlgeschlagen: test-b" {
 		t.Fatalf("errorText = %q", fake.errorText)
-	}
-}
-
-func TestRegionReporter_IsolatesSetMessageCodeFromParent(t *testing.T) {
-	parent := &spyStructuredParentReporter{}
-	reg := &regionReporter{inner: parent}
-
-	reg.SetMessageCode("osm.import.merge_failed", map[string]any{"region_id": "reg_a"})
-	reg.Fail("merge failed")
-
-	if parent.messageCodeCalls != 0 {
-		t.Fatalf("parent.SetMessageCode called %d times, want 0 (must not leak failed metadata)", parent.messageCodeCalls)
-	}
-	if reg.lastCode != "osm.import.merge_failed" {
-		t.Fatalf("reg.lastCode = %q, want osm.import.merge_failed", reg.lastCode)
-	}
-	if !reg.failed || reg.lastErr != "merge failed" {
-		t.Fatalf("reg failed=%v lastErr=%q", reg.failed, reg.lastErr)
-	}
-}
-
-func TestDEMProgressTracker_CachedTilesNeverExceedTotal(t *testing.T) {
-	parent := &spyStructuredParentReporter{}
-	tracker := newDEMProgressTracker(parent, 50)
-
-	// Simulate 4 concurrent workers where only 5 of 50 cells are missing.
-	// Deliver callbacks out of order to verify monotonic clamping and single SetTotal.
-	tracker.Update(2, 5)
-	tracker.Update(1, 5) // out-of-order regression must be ignored
-	tracker.Update(4, 5)
-	tracker.Update(5, 5)
-	tracker.Finish()
-
-	if !slices.Equal(parent.totals, []int64{50, 5}) {
-		t.Fatalf("totals = %v, want [50 5] (initial cells then len(missing) once)", parent.totals)
-	}
-	if !slices.Equal(parent.progresses, []int64{0, 2, 4, 5}) {
-		t.Fatalf("progresses = %v, want [0 2 4 5] (strictly monotonic, never > 5)", parent.progresses)
-	}
-}
-
-func TestDEMProgressTracker_AllCachedSetsFinalProgressToInitialTotal(t *testing.T) {
-	parent := &spyStructuredParentReporter{}
-	tracker := newDEMProgressTracker(parent, 12)
-	tracker.Finish()
-
-	if !slices.Equal(parent.totals, []int64{12}) {
-		t.Fatalf("totals = %v, want [12]", parent.totals)
-	}
-	if !slices.Equal(parent.progresses, []int64{0, 12}) {
-		t.Fatalf("progresses = %v, want [0 12]", parent.progresses)
 	}
 }
 

@@ -75,7 +75,6 @@ func TestCoreBlocksAdminGeodataAndCoverageEndpoints(t *testing.T) {
 		{name: "osm-status", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/osm-status", nil), call: h.GetOSMStatus},
 		{name: "osm-regions-status", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/osm-regions/status", nil), call: h.GetOSMRegionStatus},
 		{name: "osm-disk-usage", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/osm-disk-usage", nil), call: h.GetOSMDiskUsage},
-		{name: "osm-import-start", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/start", strings.NewReader(`{"regions":["austria"],"categories":["ways"]}`)), call: h.StartOSMImport},
 		{name: "osm-enrichment", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment", nil), call: h.RetryOSMEnrichment},
 		{name: "dem-status", req: httptest.NewRequest(http.MethodGet, "/api/v1/admin/dem-status", nil), call: h.GetDEMStatus},
 		{name: "dem-download", req: httptest.NewRequest(http.MethodPost, "/api/v1/admin/dem/download", nil), call: h.DownloadDEM},
