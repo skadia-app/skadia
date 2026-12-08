@@ -1464,9 +1464,6 @@ func main() {
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
 
-	// Start OSM update scheduler (checks every hour whether any region update is due).
-	h.StartOSMUpdateScheduler(ctx)
-
 	// Start weekly cleanup of hardware devices no longer linked to any activity.
 	h.StartDeviceOrphanCleanupScheduler(ctx)
 

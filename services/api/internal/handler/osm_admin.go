@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -319,10 +319,39 @@ func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The deletion holds the geodata slot through its own job row while it
+	// removes the region's rows and files.
+	entityName := "OSM Delete: " + regionID
+	var jobID string
+	busy, err := h.DB.BeginGeodataJob(r.Context(), func(tx pgx.Tx) error {
+		var insErr error
+		jobID, insErr = h.DB.InsertBackgroundJobTx(r.Context(), tx, database.SystemJobUserID, "osm_delete", &regionID, &entityName, 0)
+		return insErr
+	})
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
+		httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse("geodata job already running", adminJobI18n{
+			MessageCode: "admin.jobs.already_running",
+			StatusCode:  "already_running",
+			EntityKey:   "background_job",
+			Params:      map[string]any{"job_type": "osm_delete", "region_id": regionID},
+		}))
+		return
+	}
+	finishJob := func(errText string) {
+		dbCtx, cancel := shortDBContext()
+		defer cancel()
+		_ = h.DB.CompleteBackgroundJob(dbCtx, jobID, errText != "", errText)
+	}
+
 	// Delete OSM data associated with this region
 	pipeline := &osmregions.Pipeline{Pool: h.DB.Pool}
 	if err := pipeline.ClearRegionData(r.Context(), regionID); err != nil {
 		slog.Error("delete region: clear data failed", "region", regionID, "error", err)
+		finishJob(err.Error())
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
 		return
 	}
@@ -342,6 +371,7 @@ func (h *Handler) DeleteOSMRegion(w http.ResponseWriter, r *http.Request) {
 	os.Remove(pbfPath)
 	os.Remove(strings.TrimSuffix(pbfPath, ".osm.pbf") + "-filtered.osm.pbf")
 	capabilities.InvalidateCache()
+	finishJob("")
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
@@ -594,304 +624,6 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 // RetryOSMTopology was removed: BadRouter's CSR graph builder computes topology
 // from osm_ways directly (routing/graph/topology.go).
 
-// GetOSMSchedule returns current scheduler settings shared across all imported regions.
-// GET /api/v1/admin/osm-schedule
-func (h *Handler) GetOSMSchedule(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
-		return
-	}
-	var schedule struct {
-		Interval string `json:"interval"`
-		Weekday  int    `json:"weekday"`
-		Day      int    `json:"day"`
-		Hour     int    `json:"hour"`
-	}
-	err := h.DB.Pool.QueryRow(r.Context(), `
-		SELECT update_interval, update_weekday, update_day, update_hour
-		FROM osm_import_regions WHERE status IN ('imported', 'needs_redownload') LIMIT 1`).
-		Scan(&schedule.Interval, &schedule.Weekday, &schedule.Day, &schedule.Hour)
-	if err != nil {
-		// No imported regions yet — return defaults
-		schedule.Interval = "manual"
-		schedule.Weekday = 1
-		schedule.Day = 1
-		schedule.Hour = 3
-	}
-	httputil.WriteJSON(w, http.StatusOK, schedule)
-}
-
-// SetOSMSchedule configures the automatic update schedule for all imported regions.
-// POST /api/v1/admin/osm-schedule
-// Body: { "interval": "weekly"|"monthly"|"manual", "weekday": 1, "day": 1, "hour": 3 }
-func (h *Handler) SetOSMSchedule(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
-		return
-	}
-	var req struct {
-		Interval string `json:"interval"`
-		Weekday  int    `json:"weekday"`
-		Day      int    `json:"day"`
-		Hour     int    `json:"hour"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", err.Error(), r.URL.Path)
-		return
-	}
-	switch req.Interval {
-	case "manual", "weekly", "monthly":
-	default:
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "interval must be manual|weekly|monthly", r.URL.Path)
-		return
-	}
-
-	// Include needs_redownload: schedule is preserved so it automatically resumes
-	// after the user re-imports the region (status goes back to 'imported').
-	h.DB.Pool.Exec(r.Context(), `
-		UPDATE osm_import_regions SET
-			update_interval = $1, update_weekday = $2, update_day = $3, update_hour = $4
-		WHERE status IN ('imported', 'needs_redownload')`,
-		req.Interval, req.Weekday, req.Day, req.Hour)
-
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-// StartOSMUpdateScheduler launches a background goroutine that checks every hour
-// whether any imported region has an automatic update due and triggers it.
-// Call once from main after the handler is initialised.
-func (h *Handler) StartOSMUpdateScheduler(ctx context.Context) {
-	if h.featureUnavailableReasonWithContext(ctx, capabilities.KeyOSMImport) != "" {
-		slog.Info("OSM update scheduler disabled by deployment capabilities")
-		return
-	}
-	go func() {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				h.checkAndRunScheduledUpdates(ctx)
-			}
-		}
-	}()
-}
-
-func (h *Handler) checkAndRunScheduledUpdates(ctx context.Context) {
-	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT region_id, label, update_interval, update_weekday, update_day,
-		       update_hour, COALESCE(last_updated_at, imported_at), replication_url, last_sequence_number, pbf_path
-		FROM osm_import_regions
-		WHERE status = 'imported' AND update_interval != 'manual'
-		  AND replication_url IS NOT NULL AND pbf_path IS NOT NULL`)
-	if err != nil {
-		slog.Warn("osm scheduler: query failed", "error", err)
-		return
-	}
-	defer rows.Close()
-
-	now := time.Now()
-	for rows.Next() {
-		var (
-			regionID, label, interval string
-			weekday, day, hour        int
-			lastSeq                   int
-			lastUpdatedAt             time.Time
-			replURL                   string // safe: WHERE replication_url IS NOT NULL
-			pbfPath                   string // safe: WHERE pbf_path IS NOT NULL
-		)
-		if err := rows.Scan(&regionID, &label, &interval, &weekday, &day,
-			&hour, &lastUpdatedAt, &replURL, &lastSeq, &pbfPath); err != nil {
-			slog.Warn("osm scheduler: scan failed", "error", err)
-			continue
-		}
-
-		if !isUpdateDue(interval, weekday, day, hour, lastUpdatedAt, now) {
-			continue
-		}
-
-		slog.Info("osm scheduler: update due", "region", regionID, "label", label, "interval", interval)
-
-		// Guard: no running import or update
-		if running, _ := h.DB.HasRunningJobGlobal(ctx, "osm_import"); running {
-			slog.Info("osm scheduler: skipping, import already running")
-			continue
-		}
-		if running, _ := h.DB.HasRunningJobGlobal(ctx, "osm_update"); running {
-			slog.Info("osm scheduler: skipping, update already running")
-			continue
-		}
-
-		entityName := "OSM Update: " + label
-		jobID, created, err := h.DB.InsertBackgroundJobGuarded(ctx, "system", "osm_update", nil, &entityName, 0)
-		if err != nil || !created {
-			slog.Info("osm scheduler: osm_update job conflict", "region", regionID, "error", err)
-			continue
-		}
-
-		// Capture loop variables for goroutine
-		rID, rLabel, rReplURL, rPbfPath, rLastSeq := regionID, label, replURL, pbfPath, lastSeq
-		shutdown.Go(jobID, func(jobCtx context.Context) {
-			h.runRegionUpdate(jobCtx, jobID, rID, rLabel, rReplURL, rPbfPath, rLastSeq)
-		})
-
-		// Only one region per scheduler tick (sequential, OOM-safe)
-		break
-	}
-}
-
-// isUpdateDue returns true when the scheduled update window is reached.
-// Weekly: at least 6 days since last update, matching weekday and hour.
-// Monthly: on the configured day-of-month at the configured hour, at least 1 month after last update.
-func isUpdateDue(interval string, weekday, day, hour int, lastUpdatedAt time.Time, now time.Time) bool {
-	if lastUpdatedAt.IsZero() {
-		return false // Never updated — scheduler cannot decide
-	}
-	switch interval {
-	case "weekly":
-		daysSince := now.Sub(lastUpdatedAt).Hours() / 24
-		if daysSince < 6 {
-			return false
-		}
-		isoWeekday := (int(now.Weekday())+6)%7 + 1
-		return isoWeekday == weekday && now.Hour() == hour
-	case "monthly":
-		if now.Day() != day {
-			return false
-		}
-		monthsSince := (now.Year()-lastUpdatedAt.Year())*12 + int(now.Month()-lastUpdatedAt.Month())
-		return monthsSince >= 1 && now.Hour() == hour
-	}
-	return false
-}
-
-// runRegionUpdate patches a region's PBF and then runs a full reimport via RunPerRegion.
-// Called both by the scheduler and by the manual TriggerOSMRegionUpdate endpoint.
-// NOTE: jobReporter is defined in osm_import.go (same package).
-func (h *Handler) runRegionUpdate(ctx context.Context, jobID, regionID, label, replURL, pbfPath string, lastSeq int) {
-	defer capabilities.InvalidateCache()
-
-	slog.Info("osm update: starting", "region", regionID, "seq", lastSeq)
-
-	// Phase 1: Patch PBF (download .osc.gz diffs + osmium apply-changes)
-	newSeq, err := osmregions.PatchPBF(ctx, pbfPath, replURL, lastSeq)
-	if errors.Is(err, osmregions.ErrTooOld) {
-		slog.Warn("osm update: PBF too old for incremental update", "region", regionID)
-		// Recovery path: user re-imports the region via the Import Assistant.
-		// RunPerRegion uses ON CONFLICT DO UPDATE SET status='importing', which works
-		// regardless of the previous status — so 'needs_redownload' is a valid starting point.
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.DB.Pool.Exec(bgCtx, `UPDATE osm_import_regions SET status = 'needs_redownload' WHERE region_id = $1`, regionID)
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update.pbf_too_old",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update",
-			Params:      map[string]any{"region_id": regionID},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "PBF zu alt für inkrementelles Update — bitte neu herunterladen")
-		return
-	}
-	if err != nil {
-		slog.Error("osm update: patchPBF failed", "region", regionID, "error", err)
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update.patch_failed",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update",
-			Params:      map[string]any{"region_id": regionID, "error": err.Error()},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, err.Error())
-		return
-	}
-
-	// Phase 2: Full reimport from patched PBF (osmium filter → osm2pgsql → merge)
-	// RunPerRegion skips PBF download because patched file has fresh ModTime (< 7d threshold).
-	// It also updates replication_url, last_sequence_number, data_date from PBF header.
-	dataDir := h.Config.OSMDataDir
-	reg, ok := osmregions.RegionByID(regionID)
-	if !ok {
-		slog.Error("osm update: region not in catalog", "region", regionID)
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update.region_not_in_catalog",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update",
-			Params:      map[string]any{"region_id": regionID},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "Region nicht im Katalog: "+regionID)
-		return
-	}
-
-	reporter := &jobReporter{db: h.DB, jobID: jobID}
-	pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: dataDir, DBURL: os.Getenv("DATABASE_URL")}
-
-	// Load categories from DB (what was imported last time)
-	var categories []string
-	h.DB.Pool.QueryRow(ctx,
-		`SELECT categories FROM osm_import_regions WHERE region_id = $1`, regionID).Scan(&categories)
-	if len(categories) == 0 {
-		// Fallback: use all known categories
-		categories = allCategoryIDs()
-	}
-
-	config := osmregions.PipelineConfig{Categories: categories}
-	success := pipeline.RunPerRegion(ctx, reg, config, reporter)
-	if !success {
-		slog.Error("osm update: reimport failed", "region", regionID)
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		h.DB.Pool.Exec(bgCtx, `UPDATE osm_import_regions SET status = 'failed' WHERE region_id = $1`, regionID)
-		cancel()
-		// RunPerRegion already calls reporter.Fail, job status is set via reporter
-		return
-	}
-
-	// Phase 3: Write newSeq to DB — osmium apply-changes does NOT update PBF header
-	// replication fields, so RunPerRegion would write back the old sequence number.
-	h.DB.Pool.Exec(ctx, `
-		UPDATE osm_import_regions SET last_sequence_number = $1, last_updated_at = now()
-		WHERE region_id = $2`, newSeq, regionID)
-
-	// Phase 4: Enrichment (synchronous — OOM-safe, one region at a time).
-	// Wrap reporter so RunEnrichmentAndSplitting's internal Complete()/Fail()
-	// calls do not prematurely complete or double-notify the parent update job.
-	reporter.SetPhase("enrichment")
-	enrichReporter := &regionReporter{inner: reporter}
-	pipeline.RunEnrichmentAndSplitting(ctx, regionID, enrichReporter)
-
-	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if enrichReporter.failed || ctx.Err() != nil {
-		slog.Error("osm update: enrichment failed", "region", regionID, "error", enrichReporter.lastErr)
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update.enrichment_failed",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update",
-			Params:      map[string]any{"region_id": regionID},
-		})
-		errText := "Reimport OK, Enrichment fehlgeschlagen"
-		if enrichReporter.lastErr != "" {
-			errText += ": " + enrichReporter.lastErr
-		} else if ctx.Err() != nil {
-			errText += ": cancelled"
-		}
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, errText)
-		return
-	}
-
-	slog.Info("osm update: completed", "region", regionID, "new_seq", newSeq)
-	h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-		MessageCode: "admin.osm.update.completed",
-		StatusCode:  "completed",
-		EntityKey:   "osm.update",
-		Params:      map[string]any{"region_id": regionID, "sequence_number": newSeq},
-	})
-	h.DB.CompleteBackgroundJob(bgCtx, jobID, false, "")
-}
-
 // TriggerOSMRegionUpdate triggers an immediate incremental update for a single region.
 // POST /api/v1/admin/osm-regions/{regionID}/update
 func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request) {
@@ -912,12 +644,11 @@ func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request)
 	// Load region data
 	var label string
 	var replURL, pbfPath *string
-	var lastSeq int
 	err := h.DB.Pool.QueryRow(r.Context(), `
-		SELECT label, replication_url, pbf_path, last_sequence_number
+		SELECT label, replication_url, pbf_path
 		FROM osm_import_regions
 		WHERE region_id = $1 AND status = 'imported'`, regionID).
-		Scan(&label, &replURL, &pbfPath, &lastSeq)
+		Scan(&label, &replURL, &pbfPath)
 	if err != nil {
 		httputil.WriteError(w, http.StatusNotFound, "Not Found", "Region nicht gefunden oder nicht im Status 'imported'", r.URL.Path)
 		return
@@ -930,25 +661,26 @@ func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request)
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "Region hat keinen PBF-Pfad — bitte neu importieren", r.URL.Path)
 		return
 	}
-
-	// Guard: no running import or update
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "osm_import"); running {
-		httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse("Import läuft bereits", adminJobI18n{
-			MessageCode: "admin.osm.import.already_running",
-			StatusCode:  "already_running",
-			EntityKey:   "osm.import",
-			Params:      map[string]any{"job_type": "osm_import"},
-		}))
-		return
-	}
-
-	entityName := "OSM Update: " + label
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID, "osm_update", nil, &entityName, 0)
+	region, err := scanOSMUpdateRegion(h.DB.Pool.QueryRow(r.Context(), `
+		SELECT `+osmUpdateRegionColumns+`
+		FROM osm_import_regions WHERE region_id = $1`, regionID))
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
 		return
 	}
-	if !created {
+
+	entityName := "OSM Update: " + label
+	var jobID string
+	busy, err := h.DB.BeginGeodataJob(r.Context(), func(tx pgx.Tx) error {
+		var insErr error
+		jobID, insErr = h.DB.InsertBackgroundJobTx(r.Context(), tx, userID, "osm_update", nil, &entityName, 0)
+		return insErr
+	})
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
 		httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse("Update läuft bereits", adminJobI18n{
 			MessageCode: "admin.osm.update.already_running",
 			StatusCode:  "already_running",
@@ -965,12 +697,39 @@ func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request)
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	rReplURL, rPbfPath := *replURL, *pbfPath
 	shutdown.Go(jobID, func(jobCtx context.Context) {
-		h.runRegionUpdate(jobCtx, jobID, regionID, label, rReplURL, rPbfPath, lastSeq)
+		progress := legacyUpdateProgress{r: &jobReporter{db: h.DB, jobID: jobID}}
+		out, _ := h.updateRegion(jobCtx, region, progress)
+		h.finishRegionUpdateJob(jobID, out)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
+}
+
+// finishRegionUpdateJob ends the legacy job row of a single-region update
+// with the outcome's message and status.
+func (h *Handler) finishRegionUpdateJob(jobID string, out regionUpdateOutcome) {
+	ctx, cancel := shortDBContext()
+	defer cancel()
+	if !out.failed() {
+		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+			MessageCode: out.MessageCode,
+			StatusCode:  "completed",
+			EntityKey:   "osm.update",
+			Params:      out.Params,
+		})
+		_ = h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+		return
+	}
+	if out.MessageCode != "" {
+		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+			MessageCode: out.MessageCode,
+			StatusCode:  "failed",
+			EntityKey:   "osm.update",
+			Params:      out.Params,
+		})
+	}
+	_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, out.Error)
 }
 
 // allCategoryIDs returns all known OSM category IDs as fallback for incremental updates.
@@ -982,16 +741,9 @@ func allCategoryIDs() []string {
 	return ids
 }
 
-type patchTarget struct {
-	RegionID string
-	Label    string
-	ReplURL  string
-	PBFPath  string
-	LastSeq  int
-}
-
 // BatchUpdateAllRegions triggers an incremental update for all imported regions.
-// PBFs are patched individually, then reimported via per-region RunPerRegion.
+// Each region is patched, reimported with its own categories and enriched
+// before the next one starts.
 // POST /api/v1/admin/osm-regions/update-all
 func (h *Handler) BatchUpdateAllRegions(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
@@ -1007,46 +759,28 @@ func (h *Handler) BatchUpdateAllRegions(w http.ResponseWriter, r *http.Request) 
 	}
 	json.NewDecoder(r.Body).Decode(&req)
 
-	// Comprehensive guards — no concurrent OSM/routing jobs
-	for _, jt := range []string{"osm_import", "osm_update", "osm_update_all", "osm_enrichment", "tile_build", "coverage_build"} {
-		if running, _ := h.DB.HasRunningJobGlobal(r.Context(), jt); running {
-			httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse(jt+" is already running", adminJobI18n{
-				MessageCode: "admin.jobs.already_running",
-				StatusCode:  "already_running",
-				EntityKey:   "background_job",
-				Params:      map[string]any{"job_type": jt},
-			}))
-			return
-		}
-	}
-
-	// Load all patchable regions
-	rows, err := h.DB.Pool.Query(r.Context(), `
-		SELECT region_id, label, replication_url, last_sequence_number, pbf_path
-		FROM osm_import_regions
-		WHERE status = 'imported' AND replication_url IS NOT NULL AND pbf_path IS NOT NULL`)
+	targets, err := h.loadPatchableOSMRegions(r.Context())
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
 		return
 	}
-	defer rows.Close()
-
-	var targets []patchTarget
-	for rows.Next() {
-		var t patchTarget
-		if rows.Scan(&t.RegionID, &t.Label, &t.ReplURL, &t.LastSeq, &t.PBFPath) == nil {
-			targets = append(targets, t)
-		}
-	}
-
 	if len(targets) == 0 {
 		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "Keine Regionen mit Replication-URL vorhanden", r.URL.Path)
 		return
 	}
 
 	entityName := fmt.Sprintf("Batch Update (%d Regionen)", len(targets))
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID, "osm_update_all", nil, &entityName, 0)
-	if err != nil || !created {
+	var jobID string
+	busy, err := h.DB.BeginGeodataJob(r.Context(), func(tx pgx.Tx) error {
+		var insErr error
+		jobID, insErr = h.DB.InsertBackgroundJobTx(r.Context(), tx, userID, "osm_update_all", nil, &entityName, 0)
+		return insErr
+	})
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
 		httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse("batch update already running", adminJobI18n{
 			MessageCode: "admin.osm.update_all.already_running",
 			StatusCode:  "already_running",
@@ -1070,257 +804,175 @@ func (h *Handler) BatchUpdateAllRegions(w http.ResponseWriter, r *http.Request) 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
 }
 
-func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []patchTarget, rebuildTiles bool) {
-	defer capabilities.InvalidateCache()
-
+// runBatchUpdate runs the "update all" job: updateRegions, then the optional
+// coverage and tile rebuild. It ends the job row itself.
+func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []osmUpdateRegion, rebuildTiles bool) {
 	reporter := &jobReporter{db: h.DB, jobID: jobID}
+	outcomes, _ := h.updateRegions(ctx, targets, legacyUpdateProgress{r: reporter}, updateRegionsOptions{})
 
-	// Phase 1: Patch all PBFs
-	reporter.SetPhase("patch")
-	var patchedRegions []patchTarget
-	var needsRedownload []string
-
-	for i, t := range targets {
-		if ctx.Err() != nil {
-			break
-		}
-		slog.Info("batch update: patching", "region", t.RegionID, "index", i+1, "total", len(targets))
-
-		// PBF existence check
-		if _, err := os.Stat(t.PBFPath); err != nil {
-			slog.Warn("batch update: PBF missing, skipping", "region", t.RegionID, "path", t.PBFPath)
-			continue
-		}
-
-		newSeq, err := osmregions.PatchPBF(ctx, t.PBFPath, t.ReplURL, t.LastSeq)
-		if errors.Is(err, osmregions.ErrTooOld) {
-			slog.Warn("batch update: PBF too old", "region", t.RegionID)
-			h.DB.Pool.Exec(ctx, `UPDATE osm_import_regions SET status = 'needs_redownload' WHERE region_id = $1`, t.RegionID)
-			needsRedownload = append(needsRedownload, t.RegionID)
-			continue
-		}
-		if err != nil {
-			slog.Error("batch update: patch failed", "region", t.RegionID, "error", err)
-			continue
-		}
-
-		t.LastSeq = newSeq // store new seq for DB update later
-		patchedRegions = append(patchedRegions, t)
-	}
-
-	if len(patchedRegions) == 0 {
-		msg := "Keine Regionen konnten gepatcht werden"
-		if len(needsRedownload) > 0 {
-			msg += ". Neu herunterladen: " + strings.Join(needsRedownload, ", ")
-		}
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	finish := func(failed bool, meta *adminJobI18n, errText string) {
+		dbCtx, cancel := shortDBContext()
 		defer cancel()
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update_all.no_regions_patched",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update_all",
-			Params:      map[string]any{"needs_redownload": needsRedownload},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, msg)
-		return
-	}
-
-	// Phase 2: Per-region reimport
-	// NOTE: V1 uses per-region RunPerRegion (no osmium merge). This means border-ways
-	// may fragment. Full merge requires refactoring RunPerRegion to accept a pre-merged
-	// PBF path — planned as follow-up.
-	reporter.SetPhase("import")
-	pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
-
-	// Load categories: union of all patched regions' categories
-	catSet := make(map[string]bool)
-	for _, t := range patchedRegions {
-		var cats []string
-		h.DB.Pool.QueryRow(ctx, `SELECT categories FROM osm_import_regions WHERE region_id = $1`, t.RegionID).Scan(&cats)
-		for _, c := range cats {
-			catSet[c] = true
+		if meta != nil {
+			h.setBackgroundJobI18nMetadata(dbCtx, jobID, *meta)
 		}
-	}
-	var categories []string
-	for c := range catSet {
-		categories = append(categories, c)
-	}
-	if len(categories) == 0 {
-		categories = allCategoryIDs()
-	}
-
-	var succeededTargets []patchTarget
-	var failedRegionDetails []string
-	for _, t := range patchedRegions {
-		if ctx.Err() != nil {
-			break
-		}
-		reg, ok := osmregions.RegionByID(t.RegionID)
-		if !ok {
-			continue
-		}
-		config := osmregions.PipelineConfig{Categories: categories}
-		regReporter := &regionReporter{inner: reporter}
-		if pipeline.RunPerRegion(ctx, reg, config, regReporter) {
-			succeededTargets = append(succeededTargets, t)
-		} else {
-			if regReporter.lastErr != "" {
-				failedRegionDetails = append(failedRegionDetails, fmt.Sprintf("%s: %s", t.RegionID, regReporter.lastErr))
-			} else {
-				failedRegionDetails = append(failedRegionDetails, t.RegionID)
-			}
-			slog.Error("batch update: region reimport failed", "region", t.RegionID, "error", regReporter.lastErr)
-			ctx5s, cancel5s := context.WithTimeout(context.Background(), 5*time.Second)
-			h.DB.Pool.Exec(ctx5s, `UPDATE osm_import_regions SET status = 'failed' WHERE region_id = $1`, t.RegionID)
-			cancel5s()
-		}
+		_ = h.DB.CompleteBackgroundJob(dbCtx, jobID, failed, errText)
 	}
 
 	if ctx.Err() != nil {
 		slog.Info("batch update: cancelled", "job_id", jobID)
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "cancelled")
-		return
-	}
-	if len(succeededTargets) == 0 {
-		msg := "Batch-Update fehlgeschlagen: " + strings.Join(failedRegionDetails, "; ")
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update_all.failed",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update_all",
-			Params:      map[string]any{"failed_regions": len(failedRegionDetails)},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, msg)
+		finish(true, nil, "cancelled")
 		return
 	}
 
-	// Phase 3: Update sequence numbers + timestamps for succeeded regions only
-	for _, t := range succeededTargets {
-		h.DB.Pool.Exec(ctx, `
-			UPDATE osm_import_regions SET last_sequence_number = $1, last_updated_at = now()
-			WHERE region_id = $2`, t.LastSeq, t.RegionID)
-	}
-
-	// Phase 4: Enrichment — wrap reporter so internal Complete() does not close
-	// the parent batch job before optional coverage + tile builds finish.
-	reporter.SetPhase("enrichment")
-	regionIDs := make([]string, len(succeededTargets))
-	for i, t := range succeededTargets {
-		regionIDs[i] = t.RegionID
-	}
-	enrichReporter := &regionReporter{inner: reporter}
-	pipeline.RunEnrichmentAndSplitting(ctx, strings.Join(regionIDs, ","), enrichReporter)
-	if enrichReporter.failed || ctx.Err() != nil {
-		errText := "Enrichment fehlgeschlagen"
-		if enrichReporter.lastErr != "" {
-			errText += ": " + enrichReporter.lastErr
-		} else if ctx.Err() != nil {
-			errText += ": cancelled"
+	var (
+		updated             int
+		reachedImport       int
+		needsRedownload     []string
+		failedRegionDetails []string
+		enrichmentFailures  int
+	)
+	for _, o := range outcomes {
+		switch o.Result {
+		case regionUpdated:
+			updated++
+			reachedImport++
+			continue
+		case regionNeedsRedownload:
+			needsRedownload = append(needsRedownload, o.RegionID)
+		case regionImportFailed:
+			reachedImport++
+		case regionEnrichmentFailed:
+			reachedImport++
+			enrichmentFailures++
 		}
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-			MessageCode: "admin.osm.update_all.enrichment_failed",
-			StatusCode:  "failed",
-			EntityKey:   "osm.update_all",
-			Params:      map[string]any{"patched_regions": len(succeededTargets)},
-		})
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, errText)
+		failedRegionDetails = append(failedRegionDetails, fmt.Sprintf("%s: %s", o.RegionID, o.Error))
+	}
+
+	if updated == 0 {
+		switch {
+		case reachedImport == 0:
+			msg := "Keine Regionen konnten gepatcht werden"
+			if len(needsRedownload) > 0 {
+				msg += ". Neu herunterladen: " + strings.Join(needsRedownload, ", ")
+			}
+			finish(true, &adminJobI18n{
+				MessageCode: "admin.osm.update_all.no_regions_patched",
+				StatusCode:  "failed",
+				EntityKey:   "osm.update_all",
+				Params:      map[string]any{"needs_redownload": needsRedownload},
+			}, msg)
+		case enrichmentFailures == reachedImport:
+			finish(true, &adminJobI18n{
+				MessageCode: "admin.osm.update_all.enrichment_failed",
+				StatusCode:  "failed",
+				EntityKey:   "osm.update_all",
+				Params:      map[string]any{"patched_regions": reachedImport},
+			}, "Enrichment fehlgeschlagen: "+strings.Join(failedRegionDetails, "; "))
+		default:
+			finish(true, &adminJobI18n{
+				MessageCode: "admin.osm.update_all.failed",
+				StatusCode:  "failed",
+				EntityKey:   "osm.update_all",
+				Params:      map[string]any{"failed_regions": len(failedRegionDetails)},
+			}, "Batch-Update fehlgeschlagen: "+strings.Join(failedRegionDetails, "; "))
+		}
 		return
 	}
 
 	var batchWarnings []string
 	if len(failedRegionDetails) > 0 {
 		batchWarnings = append(batchWarnings, fmt.Sprintf("%d/%d Regionen aktualisiert. Fehlgeschlagen: %s",
-			len(succeededTargets), len(patchedRegions), strings.Join(failedRegionDetails, "; ")))
+			updated, len(outcomes), strings.Join(failedRegionDetails, "; ")))
 	}
 
-	// Phase 5: Optional tiles
+	// Optional coverage and tile rebuild.
 	if rebuildTiles {
-		// DEM guard
-		demDir := h.Config.DEMDataDir
-		hgtDir := filepath.Join(demDir, "glo30")
-		entries, _ := os.ReadDir(hgtDir)
-		hasHGT := false
-		for _, e := range entries {
-			if strings.HasSuffix(e.Name(), ".hgt") {
-				hasHGT = true
-				break
-			}
-		}
-		if !hasHGT {
-			slog.Warn("batch update: skipping tiles — no DEM data found", "dir", hgtDir)
-			batchWarnings = append(batchWarnings, "Import + Enrichment OK. Routing-Tiles übersprungen — DEM-Höhendaten fehlen.")
-			bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
+		warnings, demMissing := h.rebuildTilesAfterBatchUpdate(ctx, jobID, reporter)
+		batchWarnings = append(batchWarnings, warnings...)
+		if demMissing {
+			finish(false, &adminJobI18n{
 				MessageCode: "admin.osm.update_all.completed_tiles_skipped_missing_dem",
 				StatusCode:  "completed",
 				EntityKey:   "osm.update_all",
-				Params:      map[string]any{"patched_regions": len(succeededTargets)},
-			})
-			h.DB.CompleteBackgroundJob(bgCtx, jobID, false, strings.Join(batchWarnings, "; "))
+				Params:      map[string]any{"patched_regions": updated},
+			}, strings.Join(batchWarnings, "; "))
 			return
-		}
-
-		// Coverage Build
-		reporter.SetPhase("coverage")
-		reporter.SetTotal(0)
-		reporter.SetProgress(0)
-		graphPath := h.Config.RoutingGraphPath
-		coverageDir := filepath.Join(filepath.Dir(graphPath), "coverage")
-		coverageOpts := coverage.BuildCoverageOptions{
-			BaseDir: coverageDir,
-			Workers: 2,
-		}
-		if err := coverage.RunBuildCoverage(ctx, h.DB.Pool, coverageOpts, func(_, _ int64) {}); err != nil {
-			slog.Error("batch update: coverage build failed", "error", err)
-			batchWarnings = append(batchWarnings, "Coverage-Grids fehlgeschlagen: "+err.Error())
-		}
-
-		// Tile Build
-		reporter.SetPhase("tiles")
-		reporter.SetTotal(0)
-		reporter.SetProgress(0)
-		tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
-		// Filter HGT dirs to those that actually exist (highest resolution first).
-		hgtDirs := []string{}
-		for _, dir := range dem.HGTDirsForConfig(h.Config.DEMDataDir) {
-			if _, err := os.Stat(dir); err == nil {
-				hgtDirs = append(hgtDirs, dir)
-			}
-		}
-		if h.GraphManager != nil {
-			if err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, 1_000_000_000,
-				hgtDirs, 2, [4]float64{}, true,
-				newTileBuildProgressCallback(h.DB, jobID)); err != nil {
-				slog.Error("batch update: tile build failed", "error", err)
-				batchWarnings = append(batchWarnings, "Routing-Tiles fehlgeschlagen: "+err.Error())
-			}
 		}
 	}
 
-	bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	if ctx.Err() != nil {
 		slog.Info("batch update: cancelled during post-processing", "job_id", jobID)
-		h.DB.CompleteBackgroundJob(bgCtx, jobID, true, "cancelled")
+		finish(true, nil, "cancelled")
 		return
 	}
 
-	slog.Info("batch update: completed", "succeeded", len(succeededTargets), "failed", len(failedRegionDetails), "needs_redownload", len(needsRedownload))
-	h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
+	slog.Info("batch update: completed", "succeeded", updated, "failed", len(failedRegionDetails), "needs_redownload", len(needsRedownload))
+	finish(false, &adminJobI18n{
 		MessageCode: "admin.osm.update_all.completed",
 		StatusCode:  "completed",
 		EntityKey:   "osm.update_all",
 		Params: map[string]any{
-			"patched_regions":  len(succeededTargets),
+			"patched_regions":  updated,
 			"needs_redownload": len(needsRedownload),
 			"rebuild_tiles":    rebuildTiles,
 		},
-	})
-	h.DB.CompleteBackgroundJob(bgCtx, jobID, false, strings.Join(batchWarnings, "; "))
+	}, strings.Join(batchWarnings, "; "))
+}
+
+// rebuildTilesAfterBatchUpdate rebuilds coverage grids and routing tiles
+// after an "update all". demMissing is true when no elevation data exists;
+// nothing is rebuilt then.
+func (h *Handler) rebuildTilesAfterBatchUpdate(ctx context.Context, jobID string, reporter *jobReporter) (warnings []string, demMissing bool) {
+	// DEM guard
+	hgtDir := filepath.Join(h.Config.DEMDataDir, "glo30")
+	entries, _ := os.ReadDir(hgtDir)
+	hasHGT := false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".hgt") {
+			hasHGT = true
+			break
+		}
+	}
+	if !hasHGT {
+		slog.Warn("batch update: skipping tiles — no DEM data found", "dir", hgtDir)
+		return []string{"Import + Enrichment OK. Routing-Tiles übersprungen — DEM-Höhendaten fehlen."}, true
+	}
+
+	// Coverage Build
+	reporter.SetPhase("coverage")
+	reporter.SetTotal(0)
+	reporter.SetProgress(0)
+	graphPath := h.Config.RoutingGraphPath
+	coverageDir := filepath.Join(filepath.Dir(graphPath), "coverage")
+	coverageOpts := coverage.BuildCoverageOptions{
+		BaseDir: coverageDir,
+		Workers: 2,
+	}
+	if err := coverage.RunBuildCoverage(ctx, h.DB.Pool, coverageOpts, func(_, _ int64) {}); err != nil {
+		slog.Error("batch update: coverage build failed", "error", err)
+		warnings = append(warnings, "Coverage-Grids fehlgeschlagen: "+err.Error())
+	}
+
+	// Tile Build
+	reporter.SetPhase("tiles")
+	reporter.SetTotal(0)
+	reporter.SetProgress(0)
+	tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
+	// Filter HGT dirs to those that actually exist (highest resolution first).
+	hgtDirs := []string{}
+	for _, dir := range dem.HGTDirsForConfig(h.Config.DEMDataDir) {
+		if _, err := os.Stat(dir); err == nil {
+			hgtDirs = append(hgtDirs, dir)
+		}
+	}
+	if h.GraphManager != nil {
+		if err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, 1_000_000_000,
+			hgtDirs, 2, [4]float64{}, true,
+			newTileBuildProgressCallback(h.DB, jobID)); err != nil {
+			slog.Error("batch update: tile build failed", "error", err)
+			warnings = append(warnings, "Routing-Tiles fehlgeschlagen: "+err.Error())
+		}
+	}
+	return warnings, false
 }
