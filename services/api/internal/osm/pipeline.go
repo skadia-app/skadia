@@ -422,6 +422,8 @@ func (p *Pipeline) Run(ctx context.Context, regions []Region, config PipelineCon
 		}
 	}
 
+	envVars = p.withChildApplicationName(envVars)
+
 	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (session-scoped
 	// for osm2pgsql's own libpq connections without pinning a pgx pool connection).
 	if shouldInjectPGOptions(p.DBURL) {
@@ -1231,6 +1233,22 @@ func getEnvVar(env []string, key string) string {
 	return ""
 }
 
+// withChildApplicationName gives osm2pgsql's own libpq sessions the
+// application_name of the pool's sessions (PGAPPNAME). A server process opens
+// its pool with the worker's name, so the task engine attributes these
+// sessions to the worker; pools of command-line subcommands set none and
+// their child processes stay unnamed.
+func (p *Pipeline) withChildApplicationName(env []string) []string {
+	if p == nil || p.Pool == nil {
+		return env
+	}
+	name := p.Pool.Config().ConnConfig.RuntimeParams["application_name"]
+	if name == "" {
+		return env
+	}
+	return setEnvVar(env, "PGAPPNAME", name)
+}
+
 func setEnvVar(env []string, key, value string) []string {
 	prefix := key + "="
 	out := make([]string, 0, len(env)+1)
@@ -1752,6 +1770,8 @@ func (p *Pipeline) RunPerRegion(ctx context.Context, reg Region, config Pipeline
 			}
 		}
 	}
+
+	envVars = p.withChildApplicationName(envVars)
 
 	// PostgreSQL import tuning passed to osm2pgsql via PGOPTIONS (applies to
 	// osm2pgsql's own libpq sessions without pinning an unused pgx pool connection).
