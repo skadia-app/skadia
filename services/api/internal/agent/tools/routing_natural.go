@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -861,7 +862,7 @@ func bboxForPoints(points []routeResolverRef) routeBBox {
 	return b
 }
 
-// regionsForBBox lists the areas whose map data is imported and whose bbox
+// regionsForBBox lists the areas whose map data is in place and whose bbox
 // intersects bbox, ordered by label; the bool reports whether there is one.
 // The areas are read with the service pool (a fixed query without user
 // input): the read-only role has no access to the area tables. Without a
@@ -870,34 +871,72 @@ func regionsForBBox(ctx context.Context, deps *Deps, bbox *routeBBox) ([]map[str
 	if bbox == nil || !validBBox(*bbox) || deps == nil || deps.DB == nil || deps.DB.Pool == nil {
 		return []map[string]any{}, false
 	}
-	areas, err := geodata.ListAreas(ctx, deps.DB.Pool)
+	pool := deps.DB.Pool
+	areas, err := geodata.ListAreas(ctx, pool)
 	if err != nil {
+		slog.Warn("routing coverage: reading the geodata areas failed", "error", err)
 		return []map[string]any{}, false
 	}
-	rows := areasForBBox(areas, *bbox)
+	areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return !areaIntersects(a, *bbox) })
+	arts := map[geodata.CellKind]map[string]geodata.Artifact{}
+	for _, k := range geodata.AvailableCellKinds(areas) {
+		cells := []string{}
+		for _, a := range areas {
+			cells = append(cells, geodata.CellIDsFor(k, a.BBox)...)
+		}
+		rows, err := geodata.ListArtifacts(ctx, pool, k, cells)
+		if err != nil {
+			slog.Warn("routing coverage: reading the geodata cells failed", "kind", k, "error", err)
+			return []map[string]any{}, false
+		}
+		arts[k] = rows
+	}
+	rows := areasForBBox(areas, arts, *bbox)
 	return rows, len(rows) > 0
 }
 
-// areasForBBox returns the rows of the areas with imported map data that
-// intersect bbox, ordered by label. Areas being deleted are left out.
-func areasForBBox(areas []geodata.Area, bbox routeBBox) []map[string]any {
-	matches := slices.DeleteFunc(slices.Clone(areas), func(a geodata.Area) bool {
-		return !a.HasFeature(geodata.FeatureOSMData) || a.OSMGeneration == 0 || a.HasOp(geodata.OpDelete) ||
-			a.BBox.MaxLat < bbox.MinLat || a.BBox.MinLat > bbox.MaxLat ||
-			a.BBox.MaxLon < bbox.MinLng || a.BBox.MinLon > bbox.MaxLng
-	})
-	slices.SortFunc(matches, func(x, y geodata.Area) int { return strings.Compare(x.Label, y.Label) })
+func areaIntersects(a geodata.Area, bbox routeBBox) bool {
+	return a.BBox.MaxLat >= bbox.MinLat && a.BBox.MinLat <= bbox.MaxLat &&
+		a.BBox.MaxLon >= bbox.MinLng && a.BBox.MinLon <= bbox.MaxLng
+}
+
+// areasForBBox returns the rows of the areas that intersect bbox and whose
+// map data is in place, ordered by label. A row has the shape every user
+// sees of an area: label, kind, the features whose data is in place
+// (geodata.AvailableFeatures over the cell rows arts), the bbox rounded
+// outward to whole degrees and the date of the map data; the id only for a
+// catalogue region, never the exact bbox. Areas being deleted are left out.
+func areasForBBox(areas []geodata.Area, arts map[geodata.CellKind]map[string]geodata.Artifact, bbox routeBBox) []map[string]any {
+	type match struct {
+		area     geodata.Area
+		features []geodata.Feature
+	}
+	var matches []match
+	for _, a := range areas {
+		if !areaIntersects(a, bbox) {
+			continue
+		}
+		fs := geodata.AvailableFeatures(a, arts)
+		if !slices.Contains(fs, geodata.FeatureOSMData) {
+			continue
+		}
+		matches = append(matches, match{area: a, features: fs})
+	}
+	slices.SortFunc(matches, func(x, y match) int { return strings.Compare(x.area.Label, y.area.Label) })
 	out := make([]map[string]any, 0, len(matches))
-	for _, a := range matches {
+	for _, m := range matches {
+		a := m.area
+		cells := a.BBox.Outward()
 		row := map[string]any{
-			"region_id":  a.ID,
-			"label":      a.Label,
-			"kind":       a.Kind,
-			"status":     "imported",
-			"features":   geodata.FeatureStrings(a.Features),
-			"categories": a.EffectiveCategories(),
-			"bbox":       map[string]any{"min_lat": a.BBox.MinLat, "min_lng": a.BBox.MinLon, "max_lat": a.BBox.MaxLat, "max_lng": a.BBox.MaxLon},
-			"verified":   true,
+			"label":    a.Label,
+			"kind":     a.Kind,
+			"status":   "imported",
+			"features": geodata.FeatureStrings(m.features),
+			"cells":    map[string]any{"min_lat": cells.MinLat, "min_lng": cells.MinLon, "max_lat": cells.MaxLat, "max_lng": cells.MaxLon},
+			"verified": true,
+		}
+		if a.Kind == geodata.AreaKindCatalog {
+			row["region_id"] = a.ID
 		}
 		if a.OSMSourceTimestamp != nil {
 			row["data_date"] = a.OSMSourceTimestamp.UTC().Format(time.RFC3339)
