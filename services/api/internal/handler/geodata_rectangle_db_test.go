@@ -67,6 +67,34 @@ func TestGeodataAPI_CreateRectangle(t *testing.T) {
 		t.Errorf("coast = sources %+v warnings %+v", coast.Sources, coast.Warnings)
 	}
 
+	// A rectangle inside a stored area gets inside_area like the plan, with
+	// the new id as area.
+	inner := `{"kind":"bbox","label":"Innen","bbox":{"min_lon":6.05,"min_lat":49.65,"max_lon":6.1,"max_lat":49.7},"features":["osm_data"]}`
+	rr = e.do(http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"add","area":`+inner+`}]}`)
+	e.expect(rr, http.StatusOK, "")
+	planned := decodeAs[geodata.Plan](t, rr)
+	rr = e.do(http.MethodPost, "/api/v1/admin/geodata/areas", inner)
+	e.expect(rr, http.StatusCreated, "")
+	in := decodeAs[createdRectangleView](t, rr)
+	insideOf := func(ws []geodata.PlanWarning) []string {
+		var out []string
+		for _, w := range ws {
+			if w.Code == geodata.WarnInsideArea {
+				out = append(out, fmt.Sprint(w.Params["area"], " ", w.Params["inside"]))
+			}
+		}
+		return out
+	}
+	if got, want := insideOf(in.Warnings), []string{in.ID + " " + a.ID}; !slices.Equal(got, want) {
+		t.Errorf("inside_area of the created rectangle = %v (warnings %+v), want %v", got, in.Warnings, want)
+	}
+	if got, want := insideOf(planned.Warnings), []string{"new-1 " + a.ID}; !slices.Equal(got, want) {
+		t.Errorf("inside_area of the plan = %v, want %v", got, want)
+	}
+	if len(in.Warnings) != 1 {
+		t.Errorf("warnings of the inner rectangle = %+v", in.Warnings)
+	}
+
 	// Errors: the rectangle rules with the setting's limit, no source, a
 	// missing rectangle or name.
 	e.settings.values[settings.GeodataMaxBBoxSqDegKey] = "1.5"
@@ -97,7 +125,7 @@ func TestGeodataAPI_CreateRectangle(t *testing.T) {
 			t.Errorf("%s: details = %v", tc.name, body.Details)
 		}
 	}
-	if e.runs != 2 {
+	if e.runs != 3 {
 		t.Errorf("rejected requests requested runs: %d", e.runs)
 	}
 }

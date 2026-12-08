@@ -624,20 +624,31 @@ const rectangleIDAttempts = 5
 // CreateRectangleArea adds a rectangle area: it validates the rectangle
 // (ValidateRectangle with maxSqDeg, the setting geodata.max_bbox_sq_deg) and
 // the label, chooses the sources (ChooseSources) and creates the area under
-// a new rectangle id (CreateArea). It returns the area and the choice, whose
-// warnings the change preview showed. Errors: *AreaError with
-// CodeBBoxInvalid or CodeNoSource, ErrInvalidArea for the label, the errors
-// of CreateArea.
-func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg float64, opts ActionOptions) (Area, SourceChoice, error) {
+// a new rectangle id (CreateArea). It returns the area and the warnings the
+// change preview shows for the rectangle, with param area set to the new id:
+// those of the source choice, then WarnInsideArea against the stored areas
+// not being deleted. Errors: *AreaError with CodeBBoxInvalid or
+// CodeNoSource, ErrInvalidArea for the label, the errors of CreateArea.
+func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg float64, opts ActionOptions) (Area, []PlanWarning, error) {
 	if err := n.BBox.ValidateRectangle(maxSqDeg); err != nil {
-		return Area{}, SourceChoice{}, err
+		return Area{}, nil, err
 	}
 	if err := validLabel(n.Label); err != nil {
-		return Area{}, SourceChoice{}, err
+		return Area{}, nil, err
 	}
 	choice, err := ChooseSources(ctx, db, n.BBox)
 	if err != nil {
-		return Area{}, SourceChoice{}, err
+		return Area{}, nil, err
+	}
+	stored, err := ListAreas(ctx, db)
+	if err != nil {
+		return Area{}, nil, err
+	}
+	stored = slices.DeleteFunc(stored, func(a Area) bool { return a.HasOp(OpDelete) })
+	// Decided before the area exists, so it never counts itself.
+	inside, err := insideAreaWarnings(ctx, db, n.BBox, "", stored)
+	if err != nil {
+		return Area{}, nil, err
 	}
 	sources := make([]NewSource, 0, len(choice.Sources))
 	for _, id := range choice.Sources {
@@ -652,9 +663,12 @@ func CreateRectangleArea(ctx context.Context, db DB, n NewRectangle, maxSqDeg fl
 		if errors.Is(err, ErrAreaExists) {
 			continue
 		}
-		return a, choice, err
+		if err != nil {
+			return Area{}, nil, err
+		}
+		return a, warningsOfArea(a.ID, append(slices.Clone(choice.Warnings), inside...)), nil
 	}
-	return Area{}, SourceChoice{}, ErrAreaExists
+	return Area{}, nil, ErrAreaExists
 }
 
 // AreaPatch is an admin edit of an area; nil fields stay unchanged.

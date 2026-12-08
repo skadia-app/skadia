@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -422,10 +421,10 @@ func (g *GeodataHandler) writeAreaWith(w http.ResponseWriter, r *http.Request, s
 }
 
 // createdRectangleView is the 201 body of a new rectangle: the area view
-// and the warnings of its source choice, as the change preview shows them
-// (param area is the new area's id). The choice is made again at creation,
-// so they can differ from the preview's; the stored sources are the view's
-// sources.
+// and its warnings as the change preview shows them, those of its source
+// choice and inside_area (param area is the new area's id). Both are decided
+// again at creation, so they can differ from the preview's; the stored
+// sources are the view's sources.
 type createdRectangleView struct {
 	GeodataAreaView
 	Warnings []geodata.PlanWarning `json:"warnings"`
@@ -527,21 +526,12 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 			writeGeodataError(w, r, g.missingBBox())
 			return
 		}
-		a, choice, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
+		a, warns, err := geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
 			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
 		}, g.maxBBoxSqDeg(), opts)
 		if err != nil {
 			writeGeodataError(w, r, err)
 			return
-		}
-		warns := make([]geodata.PlanWarning, 0, len(choice.Warnings))
-		for _, cw := range choice.Warnings {
-			params := maps.Clone(cw.Params)
-			if params == nil {
-				params = map[string]any{}
-			}
-			params["area"] = a.ID
-			warns = append(warns, geodata.PlanWarning{Code: cw.Code, Params: params})
 		}
 		g.requestRun(r.Context())
 		g.writeAreaWith(w, r, http.StatusCreated, a.ID, func(v GeodataAreaView) any {

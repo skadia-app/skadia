@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +75,10 @@ type SpatialEnrichmentOptions struct {
 	// into ErrEmptyEnrichmentExtent: an empty region filter, a region without
 	// ways and an unusable extent are errors.
 	NoGlobalFallback bool
+	// Extent, when set, is the extent of the enrichment instead of the
+	// expanded extent of the regions' ways: the ways intersecting it. A
+	// rectangle area passes its rectangle with a margin.
+	Extent *ExtractBBox
 }
 
 // RunSpatialEnrichment runs all enrichment sub-phases on osm_ways using direct polygon joins.
@@ -86,9 +93,22 @@ func RunSpatialEnrichment(ctx context.Context, pool *pgxpool.Pool, regionFilter 
 	return RunSpatialEnrichmentOpts(ctx, pool, regionFilter, SpatialEnrichmentOptions{}, progressFn)
 }
 
-// enrichmentBBoxClause returns the SQL clause restricting osm_ways w to the
-// expanded extent of the regions' ways ("" = global).
+// enrichmentBBoxClause returns the SQL clause restricting osm_ways w to
+// opts.Extent, else to the expanded extent of the regions' ways ("" =
+// global).
 func enrichmentBBoxClause(ctx context.Context, pool *pgxpool.Pool, regionFilter string, opts SpatialEnrichmentOptions) (string, error) {
+	if e := opts.Extent; e != nil {
+		vals := []float64{e.MinLon, e.MinLat, e.MaxLon, e.MaxLat}
+		if slices.ContainsFunc(vals, func(v float64) bool { return math.IsNaN(v) || math.IsInf(v, 0) }) ||
+			e.MinLon >= e.MaxLon || e.MinLat >= e.MaxLat {
+			return "", fmt.Errorf("%w (invalid extent %s)", ErrEmptyEnrichmentExtent, e)
+		}
+		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+		wkt := fmt.Sprintf("POLYGON((%[1]s %[2]s,%[3]s %[2]s,%[3]s %[4]s,%[1]s %[4]s,%[1]s %[2]s))",
+			f(e.MinLon), f(e.MinLat), f(e.MaxLon), f(e.MaxLat))
+		slog.Info("enrichment: BBox-filtered enrichment active", "regions", regionFilter, "bbox", wkt)
+		return fmt.Sprintf(` AND ST_Intersects(w.geom, ST_GeomFromText('%s', 4326))`, wkt), nil
+	}
 	if regionFilter == "" {
 		if opts.NoGlobalFallback {
 			return "", ErrEmptyEnrichmentExtent

@@ -611,11 +611,22 @@ func TestExtractEstimate(t *testing.T) {
 		t.Fatal("austria not in the catalogue")
 	}
 	q := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: (at.MinLon + at.MaxLon) / 2, MaxLat: (at.MinLat + at.MaxLat) / 2}
-	// A country source adds the allowance for its country boundaries.
+	// A country source adds the allowance for its country boundaries: 5 %
+	// of the source (40 MB of 800 MB).
 	sizes := map[string]planSize{"austria": {bytes: 800 * mb}, "bayern": {bytes: 800 * mb}}
-	if got := extractEstimate(q, []string{"austria"}, sizes, true); got < 200*mb+startCountryBoundaryBytes-1024 ||
-		got > 200*mb+startCountryBoundaryBytes {
+	if got := extractEstimate(q, []string{"austria"}, sizes, true); got < 240*mb-1024 || got > 240*mb {
 		t.Fatalf("quarter = %d MB", got/mb)
+	}
+	// The allowance is at least 1 MB: the whole of a 12 MB source adds
+	// 1 MB, not 0.6 MB.
+	if got := extractEstimate(at, []string{"austria"}, map[string]planSize{"austria": {bytes: 12 * mb}}, true); got != 13*mb {
+		t.Fatalf("whole small source = %d", got)
+	}
+	if got := countryBoundaryAllowance(4 * mb); got != mb {
+		t.Fatalf("allowance of a 4 MB source = %v", got)
+	}
+	if got := countryBoundaryAllowance(430 * mb); got != 21.5*mb {
+		t.Fatalf("allowance of a 430 MB source = %v", got)
 	}
 	// Without the boundaries category there is no allowance.
 	if got := extractEstimate(q, []string{"austria"}, sizes, false); got < 200*mb-1024 || got > 200*mb {

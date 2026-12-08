@@ -3,6 +3,7 @@ package osm
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -87,5 +88,31 @@ func TestEnrichmentNoGlobalFallback(t *testing.T) {
 	}
 	if forest == nil || *forest != 42 {
 		t.Fatalf("forest_pct of a foreign way = %v, want untouched 42", forest)
+	}
+}
+
+// An extent replaces the extent of the region's ways, also for a region
+// without ways; an invalid one is refused.
+func TestEnrichmentExtent(t *testing.T) {
+	pool := testdb.Open(t)
+	ctx := context.Background()
+	ext := &ExtractBBox{MinLon: 6.2, MinLat: 49.3, MaxLon: 6.6, MaxLat: 49.7}
+	clause, err := enrichmentBBoxClause(ctx, pool, "test-area-without-ways", SpatialEnrichmentOptions{NoGlobalFallback: true, Extent: ext})
+	want := ` AND ST_Intersects(w.geom, ST_GeomFromText('POLYGON((6.2 49.3,6.6 49.3,6.6 49.7,6.2 49.7,6.2 49.3))', 4326))`
+	if err != nil || clause != want {
+		t.Fatalf("clause %q err %v, want %q", clause, err, want)
+	}
+	var ok bool
+	if err := pool.QueryRow(ctx, `SELECT ST_Intersects(ST_GeomFromText('POINT(6.4 49.5)', 4326), ST_GeomFromText('POLYGON((6.2 49.3,6.6 49.3,6.6 49.7,6.2 49.7,6.2 49.3))', 4326))`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("extent polygon does not hold its centre: %v %v", ok, err)
+	}
+	for _, bad := range []*ExtractBBox{
+		{MinLon: 6.6, MinLat: 49.3, MaxLon: 6.2, MaxLat: 49.7},
+		{MinLon: 6.2, MinLat: 49.3, MaxLon: math.Inf(1), MaxLat: 49.7},
+		{MinLon: math.NaN(), MinLat: 49.3, MaxLon: 6.6, MaxLat: 49.7},
+	} {
+		if _, err := enrichmentBBoxClause(ctx, pool, "x", SpatialEnrichmentOptions{Extent: bad}); !errors.Is(err, ErrEmptyEnrichmentExtent) {
+			t.Fatalf("extent %v: err %v", bad, err)
+		}
 	}
 }

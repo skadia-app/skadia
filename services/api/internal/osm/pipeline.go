@@ -205,6 +205,9 @@ type EnrichmentOptions struct {
 	// NoGlobalFallback: a region filter that selects no ways is an error
 	// (code "osm.enrichment.empty_extent"), never an enrichment of all ways.
 	NoGlobalFallback bool
+	// Extent, when set, replaces the expanded extent of the region's ways
+	// (SpatialEnrichmentOptions.Extent).
+	Extent *ExtractBBox
 }
 
 // RunEnrichmentAndSplittingErr runs the spatial enrichment for regionFilter
@@ -220,7 +223,7 @@ func (p *Pipeline) RunEnrichmentAndSplittingErr(ctx context.Context, regionFilte
 	// replaces SQL-based polygon joins (forest, landuse, water, protected, urbanization, river, noise).
 
 	if err := RunSpatialEnrichmentOpts(ctx, p.Pool, regionFilter,
-		SpatialEnrichmentOptions{NoGlobalFallback: opts.NoGlobalFallback}, func(current, total int64) {
+		SpatialEnrichmentOptions{NoGlobalFallback: opts.NoGlobalFallback, Extent: opts.Extent}, func(current, total int64) {
 			if current == 0 && total > 0 {
 				reporter.SetTotal(total)
 			}

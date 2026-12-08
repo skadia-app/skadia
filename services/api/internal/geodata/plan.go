@@ -605,16 +605,26 @@ type extractFile struct {
 // minExtractBytes is the smallest estimate of a rectangle's own file.
 const minExtractBytes = 10 * mb
 
-// startCountryBoundaryBytes is the allowance for the country boundaries
+// countryBoundaryShare is the allowance for the country boundaries
 // osm_extract copies whole out of a country or territory source (relations
-// with admin_level=2 and their members), which the extract keeps. A start
-// value: the copy is not measured separately.
-const startCountryBoundaryBytes = 20 * mb
+// with admin_level=2 and their members), which the extract keeps, as a share
+// of the source's size. Measured copies were 1.3 to 3.5 % of their source
+// (0.12 MB of a 3.5 MB file to 5.4 MB of a 430 MB one).
+const countryBoundaryShare = 0.05
+
+// minCountryBoundaryBytes is the smallest country boundary allowance.
+const minCountryBoundaryBytes = 1 * mb
+
+// countryBoundaryAllowance returns the allowance for the country boundaries
+// of a country or territory source of the given size.
+func countryBoundaryAllowance(sourceBytes int64) float64 {
+	return max(countryBoundaryShare*float64(sourceBytes), minCountryBoundaryBytes)
+}
 
 // extractEstimate returns the estimated size of a rectangle's own file: per
 // source its size times the share of its catalogue bbox the rectangle
 // covers (a source the catalogue does not know counts whole), plus, with
-// boundaries (countryBoundariesWanted), startCountryBoundaryBytes per country
+// boundaries (countryBoundariesWanted), countryBoundaryAllowance per country
 // or territory source; at least minExtractBytes.
 func extractEstimate(b BBox, sources []string, sizes map[string]planSize, boundaries bool) int64 {
 	var est float64
@@ -623,7 +633,7 @@ func extractEstimate(b BBox, sources []string, sizes map[string]planSize, bounda
 		if r, ok := osm.RegionByID(id); ok {
 			share = bboxShare(b, RegionBBox(r))
 			if boundaries && (r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory) {
-				est += startCountryBoundaryBytes
+				est += countryBoundaryAllowance(sizes[id].bytes)
 			}
 		}
 		est += share * float64(sizes[id].bytes)
@@ -1908,20 +1918,27 @@ func (e PlanEnv) rectangleAdds(ctx context.Context, changes []PlanChange) (map[i
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, w := range choice.Warnings {
-			params := maps.Clone(w.Params)
-			if params == nil {
-				params = map[string]any{}
-			}
-			params["area"] = id
-			warns = append(warns, PlanWarning{Code: w.Code, Params: params})
-		}
+		warns = append(warns, warningsOfArea(id, choice.Warnings)...)
 		out[i] = Area{
 			ID: id, Kind: AreaKindBBox, Label: c.Area.Label, BBox: b, Features: fs, Categories: cats,
 			SourceIDs: choice.Sources, AutoUpdate: true, DesiredRev: 1,
 		}
 	}
 	return out, warns, nil
+}
+
+// warningsOfArea returns copies of the warnings with param area set to id.
+func warningsOfArea(id string, ws []PlanWarning) []PlanWarning {
+	out := make([]PlanWarning, 0, len(ws))
+	for _, w := range ws {
+		params := maps.Clone(w.Params)
+		if params == nil {
+			params = map[string]any{}
+		}
+		params["area"] = id
+		out = append(out, PlanWarning{Code: w.Code, Params: params})
+	}
+	return out
 }
 
 func (e PlanEnv) maxBBoxSqDeg() float64 {
