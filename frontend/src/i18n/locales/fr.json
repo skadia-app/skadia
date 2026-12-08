@@ -10624,14 +10624,16 @@
       "sources": "Fichiers cartographiques",
       "database": "Données cartographiques dans la base de données",
       "countSize_one": "{{count}} · {{size}}",
-      "countSize_other": "{{count}} · {{size}}"
+      "countSize_other": "{{count}} · {{size}}",
+      "extracts": "Extraits des zones rectangulaires"
     },
     "sections": {
       "statistics": "Statistiques",
       "services": "Services",
       "defaults": "Standard du serveur",
       "elevation": "Détails des données d'altitude",
-      "expert": "Actions expertes"
+      "expert": "Actions expertes",
+      "unassigned": "Données sans zone"
     },
     "defaults": {
       "description": "Présélection pour les nouvelles zones (« Tout (standard du serveur) » dans la boîte de dialogue).",
@@ -10710,6 +10712,83 @@
       "title": "Reprise des géodonnées existantes",
       "message": "Tant que les géodonnées existantes n'ont pas été reprises dans des zones, les zones ne peuvent pas être ajoutées ou modifiées. La reprise est lancée par une instance qui exécute des tâches et a monté tous les volumes de géodonnées (osm, dem, routing, coverage, brouter). Si elle dure, vérifie qu'une telle instance fonctionne."
     },
-    "someFeaturesNotOffered": "Non proposé sur ce serveur : {{features}}. La fonction serveur nécessaire n'est pas configurée."
+    "someFeaturesNotOffered": "Non proposé sur ce serveur : {{features}}. La fonction serveur nécessaire n'est pas configurée.",
+    "cleanup": {
+      "cellsHeading": "Cellules sans zone",
+      "cellsIntro": "Aucune zone n'a besoin de ces données. Tu peux créer une zone par-dessus ou les supprimer.",
+      "noCells": "Toutes les cellules appartiennent à une zone.",
+      "bbox": "longitude {{w}}° à {{e}}°, latitude {{s}}° à {{n}}°",
+      "cellsMore_one": "{{cells}} et {{count}} autre",
+      "cellsMore_other": "{{cells}} et {{count}} autres",
+      "groupSummary_one": "{{count}} cellule · {{size}}",
+      "groupSummary_other": "{{count}} cellules · {{size}}",
+      "adopted": "présentes avant l'introduction des zones",
+      "tooLarge": "Trop grand pour une zone : la boîte de dialogue ouvre un extrait réduit.",
+      "createArea": "Créer une zone ici …",
+      "delete": "Supprimer …",
+      "deleteGroupLabel_one": "Supprimer {{kind}} : {{count}} cellule",
+      "deleteGroupLabel_other": "Supprimer {{kind}} : {{count}} cellules",
+      "intermediateHeading": "Fichiers intermédiaires",
+      "noIntermediate": "Aucun fichier intermédiaire.",
+      "filesSummary_one": "{{count}} fichier · {{size}}",
+      "filesSummary_other": "{{count}} fichiers · {{size}}",
+      "deleteIntermediateLabel": "Supprimer {{label}}",
+      "intermediate": {
+        "source": {
+          "label": "Fichiers cartographiques sans zone",
+          "purpose": "Fichiers cartographiques téléchargés qu'aucune zone n'utilise plus. Une nouvelle zone de la même région les réutiliserait."
+        },
+        "filtered": {
+          "label": "Fichiers cartographiques filtrés",
+          "purpose": "Copies des fichiers cartographiques préparées pour l'import. Un import ultérieur les recrée au besoin."
+        },
+        "extract": {
+          "label": "Extraits des zones rectangulaires",
+          "purpose": "Données des zones rectangulaires découpées dans les fichiers cartographiques. Elles sont supprimées avec leur zone."
+        },
+        "part": {
+          "label": "Téléchargements incomplets",
+          "purpose": "Téléchargements en cours ou interrompus. La prochaine exécution nettoie ceux qui ont été interrompus."
+        },
+        "patched": {
+          "label": "États intermédiaires des mises à jour",
+          "purpose": "Créés lors de la mise à jour d'un fichier cartographique. La prochaine exécution nettoie les restes."
+        },
+        "segment_build": {
+          "label": "Fichiers de construction des segments",
+          "purpose": "Créés lorsque ce serveur construit lui-même les segments de routage. La prochaine exécution nettoie les restes."
+        },
+        "landmark_checkpoint": {
+          "label": "Points de reprise des repères",
+          "purpose": "Permettent à un calcul interrompu des repères de reprendre. La prochaine exécution nettoie les restes."
+        },
+        "tile_temp": {
+          "label": "Tuiles de routage inachevées",
+          "purpose": "Tuiles de routage dont la construction a été interrompue. La prochaine exécution les nettoie."
+        },
+        "dem_source": {
+          "label": "Fichiers sources des données d'altitude",
+          "purpose": "Les données d'altitude ont été importées dans la base de données à partir de ces fichiers. Sans eux, il n'est plus possible de les réimporter plus tard dans la base de données."
+        }
+      },
+      "cellsTitle": "Supprimer {{kind}} ?",
+      "cellsMessage_one": "{{count}} cellule ({{size}}) sera supprimée lors de la prochaine exécution. Aucune zone n'en a besoin ; une zone qui en aura besoin plus tard la téléchargera ou la reconstruira.",
+      "cellsMessage_other": "{{count}} cellules ({{size}}) seront supprimées lors de la prochaine exécution. Aucune zone n'en a besoin ; une zone qui en aura besoin plus tard les téléchargera ou les reconstruira.",
+      "cellList": "Cellules",
+      "elevationWarning": "La correction d'altitude utilise les données d'altitude partout, pas seulement dans les zones. Les activités dans cet extrait ne pourront plus être corrigées avec ces données.",
+      "intermediateTitle": "Supprimer {{label}} ?",
+      "intermediateMessage_one": "{{count}} fichier ({{size}}) sera supprimé lors de la prochaine exécution.",
+      "intermediateMessage_other": "{{count}} fichiers ({{size}}) seront supprimés lors de la prochaine exécution.",
+      "demSourceWarning": "Ensuite, les données d'altitude ne pourront plus être réimportées dans la base de données sans retélécharger les fichiers sources.",
+      "confirm": "Supprimer",
+      "requested": "Suppression demandée. Elle a lieu lors de la prochaine exécution.",
+      "errors": {
+        "invalid_cell": "La cellule {{cell}} n'est pas valide.",
+        "wrong_kind": "La cellule {{cell}} appartient à un autre type de données.",
+        "no_row": "La cellule {{cell}} n'existe plus. La liste est rechargée.",
+        "desired": "Une zone a désormais besoin de la cellule {{cell}} ; elle n'est pas supprimée. La liste est rechargée.",
+        "confirm_required": "La suppression doit être confirmée."
+      }
+    }
   }
 }

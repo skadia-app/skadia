@@ -10,6 +10,7 @@ import type { TaskSchedule } from '@/api/tasks'
 import {
   capabilitiesWith,
   emptyPlanArea,
+  storageWithCleanup,
   makeArea,
   makePlan,
   planFilesystem,
@@ -68,6 +69,13 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 vi.mock('@/components/DEMSettings', () => ({ DEMSettings: () => <div>DEMSettings</div> }))
+
+// The rectangle map is tested in BBoxPicker.test.tsx; here a stand-in shows the rectangle it gets.
+vi.mock('@/lib/maplibre', () => ({}))
+vi.mock('@/components/geodata/BBoxPicker', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/components/geodata/BBoxPicker')>()),
+  default: (props: { value: unknown }) => <div data-testid="bbox-picker" data-value={JSON.stringify(props.value)} />,
+}))
 
 function refreshSchedule(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
   return {
@@ -181,7 +189,14 @@ describe('AdminDataSubTab', () => {
     expect(
       screen.getByText(/30 GB frei \(Kartendaten, Höhe, Routing und Datenbank auf einem Laufwerk\)/),
     ).toBeInTheDocument()
-    for (const name of ['Statistik', 'Dienste', 'Server-Standard', 'Höhendaten-Details', 'Experten-Aktionen']) {
+    for (const name of [
+      'Statistik',
+      'Dienste',
+      'Server-Standard',
+      'Daten ohne Gebiet',
+      'Höhendaten-Details',
+      'Experten-Aktionen',
+    ]) {
       expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false')
     }
     expect(await screen.findByText(/Nächste Aktualisierung: .*\(wöchentlich Mo 04:00 UTC\)/)).toBeInTheDocument()
@@ -199,6 +214,31 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByText('DEMSettings')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Dienste' }))
     expect(screen.getByText('BadRouter')).toBeInTheDocument()
+  })
+
+  it('opens the area dialog on the rectangle tab over data without an area', async () => {
+    mocks.storage = storageWithCleanup()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Daten ohne Gebiet' }))
+    const group = screen.getByText(/2 Zellen · 2 GB/).closest('li') as HTMLElement
+    const create = within(group).getByRole('button', { name: 'Gebiet hier anlegen …' })
+    await waitFor(() => expect(create).toBeEnabled())
+    await userEvent.click(create)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 1.875, min_lat: 50, max_lon: 8.125, max_lat: 54 }),
+    )
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/auf die erlaubte Größe verkleinert/)
+  })
+
+  it('shows the extracts of rectangle areas in the storage details', async () => {
+    mocks.storage = storageWithCleanup()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(screen.getByText('Ausschnitte der Rechteck-Gebiete')).toBeInTheDocument()
+    expect(screen.getByText('1 · 80 MB')).toBeInTheDocument()
   })
 
   it('links the schedule hint to Aufgaben and says when automatic updates are off', async () => {
