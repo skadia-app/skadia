@@ -244,6 +244,56 @@ type PlanEnv struct {
 	Replication ReplicationProber
 	// Now returns the current time; nil: time.Now.
 	Now func() time.Time
+
+	// budget bounds the outbound probes of one preview (nil: unbounded).
+	budget *probeBudget
+}
+
+// Bounds of the outbound probes (sizes, replication states) of one preview,
+// so that a large preview does not block its request for minutes. Beyond
+// them the catalogue's size estimate and the age of the data stand in.
+// Variables for tests.
+var (
+	maxPlanProbes    = 10
+	maxPlanProbeTime = 10 * time.Second
+)
+
+// probeBudget is what is left of the outbound probes of one preview.
+type probeBudget struct {
+	left     int
+	deadline time.Time // wall clock
+}
+
+// withProbeBudget returns env with a fresh probe budget.
+func (e PlanEnv) withProbeBudget() PlanEnv {
+	e.budget = &probeBudget{left: maxPlanProbes, deadline: time.Now().Add(maxPlanProbeTime)}
+	return e
+}
+
+// probeContext returns the context for one outbound probe, bounded by the
+// budget's deadline; false when the budget is used up.
+func (e PlanEnv) probeContext(ctx context.Context) (context.Context, context.CancelFunc, bool) {
+	b := e.budget
+	if b == nil {
+		return ctx, func() {}, true
+	}
+	if b.left <= 0 || !time.Now().Before(b.deadline) {
+		return nil, nil, false
+	}
+	b.left--
+	c, cancel := context.WithDeadline(ctx, b.deadline)
+	return c, cancel, true
+}
+
+// contentLength probes the size of url within the budget.
+func (e PlanEnv) contentLength(ctx context.Context, url string) (int64, bool) {
+	pctx, cancel, ok := e.probeContext(ctx)
+	if !ok {
+		return 0, false
+	}
+	defer cancel()
+	n, err := e.Sizes.ContentLength(pctx, url)
+	return n, err == nil && n > 0
 }
 
 func (e PlanEnv) now() time.Time {
@@ -470,7 +520,7 @@ func (e PlanEnv) sourceSize(ctx context.Context, id string, s Source, exists boo
 		url = cat.URL
 	}
 	if e.Sizes != nil && url != "" {
-		if n, err := e.Sizes.ContentLength(ctx, url); err == nil && n > 0 {
+		if n, ok := e.contentLength(ctx, url); ok {
 			if exists {
 				if err := storeKnownSize(ctx, e.DB, id, n, now); err != nil {
 					return planSize{}, err
@@ -502,11 +552,16 @@ func storeKnownSize(ctx context.Context, q Querier, id string, n int64, at time.
 
 // tooOldToPatch reports whether a refresh of the source would need a new
 // download: more than maxPatchDiffs behind the replication server, or, when
-// that cannot be asked, data older than maxPatchDiffs days.
+// that cannot be asked (or the probe budget is used up), data older than
+// maxPatchDiffs days.
 func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
 	if e.Replication != nil && s.ReplicationURL != nil && *s.ReplicationURL != "" && s.Sequence != nil {
-		if cur, err := e.Replication.CurrentSequence(ctx, *s.ReplicationURL); err == nil {
-			return cur-*s.Sequence > maxPatchDiffs
+		if pctx, cancel, ok := e.probeContext(ctx); ok {
+			cur, err := e.Replication.CurrentSequence(pctx, *s.ReplicationURL)
+			cancel()
+			if err == nil {
+				return cur-*s.Sequence > maxPatchDiffs
+			}
 		}
 	}
 	if s.SourceTimestamp == nil {
@@ -882,6 +937,7 @@ func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 // it has done. The apply run checks DiskNeed() of the result before the area
 // and TimeLimit uses its duration.
 func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
+	env = env.withProbeBudget()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return AreaPlan{}, err
@@ -900,10 +956,13 @@ func PlanArea(ctx context.Context, env PlanEnv, a Area) (AreaPlan, error) {
 
 // BuildPlan returns, for hypothetical changes, the steps per changed area
 // that the apply run would execute, with estimates, totals per file system,
-// the disk check result and warnings. Nothing is changed except remembered
+// the disk check result and warnings. Outbound probes are bounded to
+// maxPlanProbes requests within maxPlanProbeTime; beyond that the
+// catalogue's estimates stand in. Nothing is changed except remembered
 // remote sizes on existing source rows that are not on disk (no row is
 // created).
 func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, error) {
+	env = env.withProbeBudget()
 	areas, err := ListAreas(ctx, env.DB)
 	if err != nil {
 		return Plan{}, err
