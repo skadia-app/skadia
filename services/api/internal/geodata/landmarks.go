@@ -41,11 +41,13 @@ const (
 // present with its input version, or failed. A failed row keeps the version
 // it was computed for, so that the next attempt reuses the checkpoints of a
 // stopped preprocessing only while the tiles are still the same. lm nil or
-// no routing directory: the phase does nothing.
+// no routing directory: the phase does nothing. It is a LastPhase: in a
+// reconcile run it runs after every other phase, so that it also sees the
+// routing tiles the cleanup phase deleted.
 func (s *Steps) LandmarksPhase(lm LandmarkBuilder) RunPhase {
-	return func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (bool, error) {
+	return LastPhase(func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (bool, error) {
 		return s.s.landmarks(ctx, rep, wrote, lm)
-	}
+	})
 }
 
 func (s *steps) landmarks(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool, lm LandmarkBuilder) (bool, error) {
