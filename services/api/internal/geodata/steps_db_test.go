@@ -16,6 +16,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -637,8 +638,12 @@ func TestSteps_CoverageBuildRecordsCellsAndReloads(t *testing.T) {
 	if err != nil || res.Stats.Cells != 2 || res.Stats.VolumeBytes[tasks.VolumeCoverage] != int64(100*len(CoverageLayers)) {
 		t.Fatalf("coverage: %+v %v", res, err)
 	}
+	// Exactly the missing cells are built; discovery covers their whole box.
 	o := e.covOpts[0]
-	if o.BaseDir != e.dirs.Coverage || o.BBox == nil || *o.BBox != a.BBox.LatLon() || !o.KeepNewerThan.Equal(started) {
+	wantBox := BBox{MinLon: 10, MinLat: 46, MaxLon: 12, MaxLat: 47}.LatLon()
+	wantCells := []uint32{graph.TileIDFromCoord(46.5, 10.5), graph.TileIDFromCoord(46.5, 11.5)}
+	if o.BaseDir != e.dirs.Coverage || o.BBox == nil || *o.BBox != wantBox || !slices.Equal(o.Cells, wantCells) ||
+		!o.KeepNewerThan.Equal(started) {
 		t.Fatalf("options %+v", o)
 	}
 	rows, _ := ListArtifacts(context.Background(), e.h.tx, KindCoverageTile, nil)
@@ -691,8 +696,26 @@ func TestSteps_BuildStepsStoppedWithoutErrorAreNotDone(t *testing.T) {
 			t.Fatalf("%s: %+v %v", step, res, err)
 		}
 	}
-	if len(e.covOpts) != 1 || len(e.tiles.opts) != 1 {
+	// The run was stopped before the steps read which cells to build.
+	if len(e.covOpts) != 0 || len(e.tiles.opts) != 0 {
 		t.Fatalf("builds: coverage %d tiles %d", len(e.covOpts), len(e.tiles.opts))
+	}
+	// A builder that misses the stop and returns nil.
+	e.covCells = []Cell{{Kind: KindCoverageTile, Lat: 46, Lon: 10}}
+	for _, step := range []StepID{StepCoverageBuild, StepRoutingTiles} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		stopping := NewSteps(StepsConfig{
+			DB: e.h.tx, Dirs: e.dirs, Coverage: e.cov,
+			Tiles: stopTiles{cancel: cancel},
+			BuildCoverage: func(context.Context, coverage.BuildCoverageOptions, func(int64, int64)) error {
+				cancel(tasks.ErrCauseShutdown)
+				return nil
+			},
+		})
+		res, err := stopping.RunStep(ctx, step, StepInput{Area: a})
+		if !errors.Is(err, tasks.ErrCauseShutdown) || res.Wrote {
+			t.Fatalf("%s: %+v %v", step, res, err)
+		}
 	}
 	// Nothing was recorded for the stopped builds.
 	for _, k := range []CellKind{KindCoverageTile, KindRoutingTile} {
@@ -703,6 +726,14 @@ func TestSteps_BuildStepsStoppedWithoutErrorAreNotDone(t *testing.T) {
 	if len(e.reloads) != 0 {
 		t.Fatalf("reloads %v", e.reloads)
 	}
+}
+
+// stopTiles is a tile builder that stops the run and returns nil.
+type stopTiles struct{ cancel context.CancelCauseFunc }
+
+func (s stopTiles) RebuildTilesOpts(context.Context, *pgxpool.Pool, routing.RebuildOptions) error {
+	s.cancel(tasks.ErrCauseShutdown)
+	return nil
 }
 
 func TestSteps_RoutingTilesRefuseWithoutCoverage(t *testing.T) {
@@ -739,12 +770,13 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if err != nil || res.Stats.Cells != 2 {
 		t.Fatalf("tiles: %+v %v", res, err)
 	}
-	// The first build of an area rebuilds existing tiles too: a tile on the
-	// edge of the bbox may have been built for a neighbouring area without
-	// this area's ways. Tiles written since the step began are kept.
+	// Exactly the cells to build (not the inclusive bbox filter), replacing
+	// existing files; tiles written since the step began are kept; the
+	// landmarks are left to the run's phase.
 	o := e.tiles.opts[0]
-	if o.TileDir != e.dirs.Routing || o.FilterBBox != a.BBox.LonLat() || !o.Force || !o.KeepNewerThan.Equal(started) ||
-		!o.RequireCoverage || len(o.HGTDirs) == 0 {
+	wantCells := []uint32{graph.TileIDFromCoord(46.5, 10.5), graph.TileIDFromCoord(46.5, 11.5)}
+	if o.TileDir != e.dirs.Routing || o.FilterBBox != [4]float64{} || !slices.Equal(o.Cells, wantCells) || !o.Force ||
+		!o.KeepNewerThan.Equal(started) || !o.RequireCoverage || !o.SkipLandmarks || len(o.HGTDirs) == 0 {
 		t.Fatalf("options %+v", o)
 	}
 	rows, _ := ListArtifacts(context.Background(), e.h.tx, KindRoutingTile, nil)
@@ -755,10 +787,21 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if slices.Contains(e.reloads, ReloadRouting) {
 		t.Fatalf("reloads %v", e.reloads)
 	}
-	// An area built before is rebuilt with force.
-	in.Area.DerivedGeneration = map[Feature]int64{FeatureRoutingBadRouter: 1}
-	if _, err := e.run(StepRoutingTiles, in); err != nil || !e.tiles.opts[1].Force {
-		t.Fatalf("rebuild: %v force %v", err, e.tiles.opts[1].Force)
+	// Both cells carry the version they were built from.
+	for id, r := range rows {
+		if r.InputVersion == nil {
+			t.Fatalf("%s without version", id)
+		}
+	}
+	// Nothing changed: the step builds nothing.
+	if res, err := e.run(StepRoutingTiles, in); err != nil || !res.NoWork || len(e.tiles.opts) != 1 {
+		t.Fatalf("current: %+v %v, builds %d", res, err, len(e.tiles.opts))
+	}
+	// The rebuild op builds every cell of the bbox with force.
+	in.Work = Work{Ops: []Op{OpRebuild}}
+	if _, err := e.run(StepRoutingTiles, in); err != nil || len(e.tiles.opts) != 2 ||
+		!slices.Equal(e.tiles.opts[1].Cells, wantCells) || !e.tiles.opts[1].Force {
+		t.Fatalf("rebuild: %v, builds %+v", err, e.tiles.opts)
 	}
 	e.tiles.err = routing.ErrRebuildInProgress
 	if _, err := e.run(StepRoutingTiles, in); stepCode(err) != CodeRebuildInProgress {

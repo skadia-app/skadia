@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
+	"github.com/skadia-app/skadia/services/api/internal/routing/graph"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -219,7 +223,12 @@ func (s *steps) brouterSegments(ctx context.Context, in StepInput) (StepResult, 
 
 // scanBytes returns the bytes of the present cells of kind in the bbox.
 func (s *steps) scanBytes(kind CellKind, b BBox) int64 {
-	inv, err := ScanInventory(s.cfg.Dirs, ScanScope{Kinds: []CellKind{kind}, BBox: &b})
+	return s.cellBytes(kind, CellIDsFor(kind, b))
+}
+
+// cellBytes returns the bytes of the present cells among ids.
+func (s *steps) cellBytes(kind CellKind, ids []string) int64 {
+	inv, err := scanCells(s.cfg.Dirs, kind, ids)
 	if err != nil {
 		return 0
 	}
@@ -230,19 +239,53 @@ func (s *steps) scanBytes(kind CellKind, b BBox) int64 {
 	return n
 }
 
-// recordBuild records the cells of a build that succeeded for the bbox: the
-// cells with files present, the desired cells without one empty (the builder
-// was asked for them and found no data). It returns the bytes of the present
-// cells.
-func (s *steps) recordBuild(ctx context.Context, kind CellKind, b BBox) (int64, error) {
-	inv, err := ScanInventory(s.cfg.Dirs, ScanScope{Kinds: []CellKind{kind}, BBox: &b})
+// scanCells is ScanInventory for the given cells of one kind. A missing
+// directory leaves the kind out of the result (see ScanInventory).
+func scanCells(d Dirs, kind CellKind, ids []string) (Inventory, error) {
+	inv := Inventory{Cells: map[CellKind]map[string]InventoryCell{}, Scanned: map[CellKind][]string{}}
+	dir, ok := d.KindDir(kind)
+	if !ok {
+		return inv, nil
+	}
+	exists, err := kindDirExists(kind, dir)
 	if err != nil {
-		return 0, err
+		return Inventory{}, err
+	}
+	if !exists {
+		slog.Warn("geodata: grid directory missing, its cells are not scanned", "kind", kind, "dir", dir)
+		return inv, nil
+	}
+	cells, err := statCells(kind, dir, ids)
+	if err != nil {
+		return Inventory{}, err
+	}
+	inv.Cells[kind], inv.Scanned[kind], inv.Kinds = cells, slices.Clone(ids), []CellKind{kind}
+	return inv, nil
+}
+
+// recordBuild records the cells of a build that succeeded for the bbox (see
+// recordCells).
+func (s *steps) recordBuild(ctx context.Context, kind CellKind, b BBox) (int64, error) {
+	bytes, _, err := s.recordCells(ctx, kind, CellIDsFor(kind, b))
+	return bytes, err
+}
+
+// recordCells records the cells of a build that succeeded: the cells with
+// files present, the others empty (the builder was asked for them and found
+// no data). It returns the bytes of the present cells and the cells recorded
+// (none when the kind's directory is missing).
+func (s *steps) recordCells(ctx context.Context, kind CellKind, ids []string) (int64, []string, error) {
+	inv, err := scanCells(s.cfg.Dirs, kind, ids)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !slices.Contains(inv.Kinds, kind) {
+		return 0, nil, nil
 	}
 	rctx, cancel := recordContext(ctx)
 	defer cancel()
 	if err := RecordInventory(rctx, s.cfg.DB, inv, OriginBuild); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	now := time.Now().UTC()
 	origin := OriginBuild
@@ -253,16 +296,110 @@ func (s *steps) recordBuild(ctx context.Context, kind CellKind, b BBox) (int64, 
 	for _, c := range inv.Cells[kind] {
 		bytes += c.SizeBytes
 	}
-	for _, id := range inv.Scanned[kind] {
+	for _, id := range ids {
 		if _, ok := inv.Cells[kind][id]; ok {
 			continue
 		}
 		empty = append(empty, Artifact{Kind: kind, Cell: id, State: ArtifactEmpty, Origin: &origin, BuiltAt: &now})
 	}
 	if err := UpsertArtifacts(rctx, s.cfg.DB, empty); err != nil {
-		return bytes, fmt.Errorf("record empty %s cells: %w", kind, err)
+		return bytes, nil, fmt.Errorf("record empty %s cells: %w", kind, err)
 	}
-	return bytes, nil
+	return bytes, ids, nil
+}
+
+// storeVersions stores the input versions of cells just recorded: what they
+// were built from. It runs after the cells' rows were written (a row that
+// turns present loses its version in RecordInventory) and, for routing
+// tiles, after the coverage cells of the run were recorded (their built_at
+// is part of the tile version).
+func (s *steps) storeVersions(ctx context.Context, kind CellKind, ids []string, areas []Area) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rctx, cancel := recordContext(ctx)
+	defer cancel()
+	vers, err := InputVersions(rctx, s.cfg.DB, s.versionEnv(), kind, ids, areas)
+	if err != nil {
+		return fmt.Errorf("input versions of %s cells: %w", kind, err)
+	}
+	return SetInputVersions(rctx, s.cfg.DB, kind, vers)
+}
+
+// versionEnv is what the input versions of coverage cells and routing tiles
+// read besides the database.
+func (s *steps) versionEnv() VersionEnv { return VersionEnv{Dirs: s.cfg.Dirs} }
+
+// cellsToBuild returns the cells of kind in the area's bbox that its build
+// step builds, and all areas (the input of the versions). With the rebuild
+// op every cell is built (an admin asked for it); otherwise the missing,
+// failed and outdated ones: a cell another area's run already built from
+// the current inputs is not built again.
+func (s *steps) cellsToBuild(ctx context.Context, kind CellKind, in StepInput) ([]string, []Area, error) {
+	areas, err := ListAreas(ctx, s.cfg.DB)
+	if err != nil {
+		return nil, nil, stoppedOr(ctx, err)
+	}
+	ids := CellIDsFor(kind, in.Area.BBox)
+	if in.Work.HasOp(OpRebuild) {
+		return ids, areas, nil
+	}
+	st, err := CellsToBuild(ctx, s.cfg.DB, s.versionEnv(), kind, ids, areas)
+	if err != nil {
+		return nil, nil, stoppedOr(ctx, err)
+	}
+	return st.All(), areas, nil
+}
+
+// stoppedOr returns the stop of a step whose context ended, else err.
+func stoppedOr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return stopped(ctx)
+	}
+	return err
+}
+
+// noCellsToBuild is the result of a build step that found every cell
+// current. The step still counts as done when the area's feature was not
+// built from its current import (the cells are current because another
+// area's run built them since), so that the area records the generation.
+func noCellsToBuild(a Area, f Feature) StepResult {
+	if a.DerivedGeneration[f] < a.OSMGeneration {
+		return StepResult{}
+	}
+	return StepResult{NoWork: true}
+}
+
+// tileIDs returns the routing tile ids of cells of a 1° kind.
+func tileIDs(kind CellKind, ids []string) ([]uint32, error) {
+	out := make([]uint32, len(ids))
+	for i, id := range ids {
+		c, err := ParseCell(kind, id)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = graph.TileIDFromCoord(float64(c.Lat)+0.5, float64(c.Lon)+0.5)
+	}
+	return out, nil
+}
+
+// cellsBBox returns the box covering the cells of a kind.
+func cellsBBox(kind CellKind, ids []string) (BBox, error) {
+	var b BBox
+	for i, id := range ids {
+		c, err := ParseCell(kind, id)
+		if err != nil {
+			return BBox{}, err
+		}
+		cb := c.BBox()
+		if i == 0 {
+			b = cb
+			continue
+		}
+		b = BBox{MinLon: min(b.MinLon, cb.MinLon), MinLat: min(b.MinLat, cb.MinLat),
+			MaxLon: max(b.MaxLon, cb.MaxLon), MaxLat: max(b.MaxLat, cb.MaxLat)}
+	}
+	return b, nil
 }
 
 // buildResult returns the result of a build step from the bytes before and
@@ -279,22 +416,37 @@ func buildResult(kind CellKind, cells int, before, after int64) StepResult {
 // Step 6: coverage_build
 // ---------------------------------------------------------------------------
 
-// coverageBuild builds the coverage grids of the bbox. A continued build
-// keeps the cells written since the step first began. Afterwards the
-// coverage reload hooks of this process run once; they re-open the coverage
-// handle (routing_tiles needs it), so a failing hook fails the step. Without
-// reload hooks the step re-opens the handle itself.
+// coverageBuild builds the coverage cells of the area's bbox that are
+// missing, failed or outdated (all of them with the rebuild op), and stores
+// what each was built from. A continued build keeps the cells written since
+// the step first began. Afterwards the coverage reload hooks of this process
+// run once; they re-open the coverage handle (routing_tiles needs it), so a
+// failing hook fails the step. Without reload hooks the step re-opens the
+// handle itself.
 func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, error) {
 	if s.cfg.Dirs.Coverage == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeCoverage)
 	}
-	b := in.Area.BBox
-	ll := b.LatLon()
-	cells := len(CellsFor(KindCoverageTile, b))
-	before := s.scanBytes(KindCoverageTile, b)
+	ids, areas, err := s.cellsToBuild(ctx, KindCoverageTile, in)
+	if err != nil {
+		return StepResult{}, err
+	}
+	if len(ids) == 0 {
+		return noCellsToBuild(in.Area, FeatureCoverage), nil
+	}
+	tiles, err := tileIDs(KindCoverageTile, ids)
+	if err != nil {
+		return StepResult{}, err
+	}
+	box, err := cellsBBox(KindCoverageTile, ids)
+	if err != nil {
+		return StepResult{}, err
+	}
+	ll := box.LatLon()
+	before := s.cellBytes(KindCoverageTile, ids)
 	prog := newStepProgress(in.Reporter)
-	err := s.cfg.BuildCoverage(ctx, coverage.BuildCoverageOptions{
-		BaseDir: s.cfg.Dirs.Coverage, BBox: &ll, Workers: s.cfg.CoverageWorkers,
+	err = s.cfg.BuildCoverage(ctx, coverage.BuildCoverageOptions{
+		BaseDir: s.cfg.Dirs.Coverage, BBox: &ll, Cells: tiles, Workers: s.cfg.CoverageWorkers,
 		KeepNewerThan: in.Attempt.StepStarted[string(StepCoverageBuild)],
 	}, prog.report)
 	// A stop is checked also after a build that returned nil: a builder
@@ -306,11 +458,14 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 	if err != nil {
 		return StepResult{}, &StepError{Code: CodeCoverageFailed, Message: err.Error(), Err: err}
 	}
-	after, err := s.recordBuild(ctx, KindCoverageTile, b)
+	after, recorded, err := s.recordCells(ctx, KindCoverageTile, ids)
 	if err != nil {
 		return StepResult{}, err
 	}
-	res := buildResult(KindCoverageTile, cells, before, after)
+	res := buildResult(KindCoverageTile, len(ids), before, after)
+	if err := s.storeVersions(ctx, KindCoverageTile, recorded, areas); err != nil {
+		return res, err
+	}
 	var rerr error
 	switch {
 	case s.cfg.Reload != nil:
@@ -328,17 +483,19 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 // Step 7: routing_tiles
 // ---------------------------------------------------------------------------
 
-// routingTiles builds the routing tiles of the bbox. It refuses to start
+// routingTiles builds the routing tiles of the area's bbox that are
+// missing, failed or outdated (all of them with the rebuild op), exactly
+// those cells, and stores what each was built from. A tile's version holds
+// the map data of every area around it, its elevation cells and its coverage
+// cell, so a tile on the edge of the bbox that a neighbouring area built
+// without this area's ways is outdated and rebuilt. It refuses to start
 // when the coverage grids are not loaded (tiles would carry zero landscape
-// weights). Existing tiles of the bbox are always rebuilt (force): the step
-// runs because the data under them changed (new OSM data, new elevation
-// cells, a rebuild), and a tile on the edge of the bbox may have been built
-// for a neighbouring area, or before the area's map data was removed and
-// imported again, without this area's ways. A continued build keeps the
-// tiles written since the step first began. The builder reloads this
-// process's tile reader, which is the only routing reload hook, so the step
-// runs no routing hook of its own; other processes reload on the version
-// bump.
+// weights). Existing tiles are replaced (force); a continued build keeps the
+// tiles written since the step first began. The landmark preprocessing is
+// left to the run's landmark phase, once after all areas. The builder
+// reloads this process's tile reader, which is the only routing reload hook,
+// so the step runs no routing hook of its own; other processes reload on the
+// version bump.
 func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, error) {
 	if s.cfg.Tiles == nil {
 		return StepResult{}, unavailable(StepRoutingTiles, "routing tile builder")
@@ -349,21 +506,31 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	if s.cfg.Coverage == nil || !s.cfg.Coverage.Loaded() {
 		return StepResult{}, coverageNotLoaded()
 	}
-	a := in.Area
-	b := a.BBox
+	ids, areas, err := s.cellsToBuild(ctx, KindRoutingTile, in)
+	if err != nil {
+		return StepResult{}, err
+	}
+	if len(ids) == 0 {
+		return noCellsToBuild(in.Area, FeatureRoutingBadRouter), nil
+	}
+	tiles, err := tileIDs(KindRoutingTile, ids)
+	if err != nil {
+		return StepResult{}, err
+	}
 	var hgtDirs []string
 	if s.cfg.Dirs.DEM != "" {
 		hgtDirs = dem.HGTDirsForConfig(s.cfg.Dirs.DEM)
 	}
-	cells := len(CellsFor(KindRoutingTile, b))
-	before := s.scanBytes(KindRoutingTile, b)
+	before := s.cellBytes(KindRoutingTile, ids)
 	prog := newStepProgress(in.Reporter)
-	err := s.cfg.Tiles.RebuildTilesOpts(ctx, s.cfg.Pool, routing.RebuildOptions{
+	began := time.Now()
+	err = s.cfg.Tiles.RebuildTilesOpts(ctx, s.cfg.Pool, routing.RebuildOptions{
 		TileDir: s.cfg.Dirs.Routing, CacheBytes: s.cfg.TileCacheBytes, HGTDirs: hgtDirs,
-		Workers: s.cfg.TileWorkers, FilterBBox: b.LonLat(),
+		Workers: s.cfg.TileWorkers, Cells: tiles,
 		Force:           true,
 		KeepNewerThan:   in.Attempt.StepStarted[string(StepRoutingTiles)],
 		RequireCoverage: true,
+		SkipLandmarks:   true,
 		Progress: func(_ uint32, _ string, pct int) {
 			if pct > 0 {
 				prog.report(int64(pct), 100)
@@ -380,13 +547,36 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	case errors.Is(err, routing.ErrRebuildInProgress):
 		return StepResult{}, &StepError{Code: CodeRebuildInProgress, Message: err.Error(), Err: err}
 	default:
-		return StepResult{}, &StepError{Code: CodeRoutingTilesFailed, Message: err.Error(), Err: err}
+		// Tiles written before the failure have no landmark sections yet:
+		// reporting them makes the run's landmark phase run.
+		res := StepResult{Wrote: s.tilesWrittenSince(ids, began)}
+		return res, &StepError{Code: CodeRoutingTilesFailed, Message: err.Error(), Err: err}
 	}
-	after, err := s.recordBuild(ctx, KindRoutingTile, b)
+	after, recorded, err := s.recordCells(ctx, KindRoutingTile, ids)
 	if err != nil {
 		return StepResult{}, err
 	}
-	return buildResult(KindRoutingTile, cells, before, after), nil
+	res := buildResult(KindRoutingTile, len(ids), before, after)
+	if err := s.storeVersions(ctx, KindRoutingTile, recorded, areas); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// tilesWrittenSince reports whether a tile of cells was written at or after
+// t.
+func (s *steps) tilesWrittenSince(ids []string, t time.Time) bool {
+	for _, id := range ids {
+		c, err := ParseCell(KindRoutingTile, id)
+		if err != nil {
+			continue
+		}
+		name, _ := c.FileName()
+		if fi, err := os.Stat(filepath.Join(s.cfg.Dirs.Routing, name)); err == nil && !fi.ModTime().Before(t) {
+			return true
+		}
+	}
+	return false
 }
 
 func coverageNotLoaded() error {

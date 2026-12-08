@@ -83,7 +83,21 @@ type ReconcileConfig struct {
 	// step reads them; it returns the rows changed. nil: none. A failure is
 	// logged and the run goes on with the stored URLs.
 	RefreshSourceURLs func(ctx context.Context, q Querier) (int, error)
+	// Phases run after the areas, in order (the landmark phase, then the
+	// cleanup phase), also when no area was eligible. A stopped run skips
+	// them.
+	Phases []RunPhase
 }
+
+// RunPhase is work of a reconcile run after the areas: it reads what the
+// run changed and may change more. wrote holds the grid kinds the steps of
+// this run wrote, also those of a step that failed after it wrote cells;
+// a phase may add the kinds it writes for the phases after it. A phase
+// that works starts its own unit (rep.BeginUnit), so it does not run on the
+// clock of the last area. wroteAny reports that the phase changed files or
+// rows other instances read: the run bumps geodata.version once after the
+// phases. An error fails the run; the following phases still run.
+type RunPhase func(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) (wroteAny bool, err error)
 
 // NewReconcileConfig returns the configuration of the apply run with the
 // three estimate and inventory hooks over the work preview: NewDiskPlanner(env),
@@ -333,13 +347,14 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 	rep.SetTotal(int64(len(queue)))
 
 	attempted := map[string]Work{}
+	wrote := map[CellKind]bool{}
 	failed, applied := 0, 0
 	var runErr error
 	for i, a := range queue {
 		if ctx.Err() != nil {
 			break
 		}
-		out, work, err := r.applyArea(ctx, rc, rep, a.ID)
+		out, work, err := r.applyArea(ctx, rc, rep, a.ID, wrote)
 		if work != nil {
 			attempted[a.ID] = *work
 		}
@@ -362,6 +377,11 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 		}
 	}
 
+	var phaseErr error
+	if runErr == nil && ctx.Err() == nil {
+		phaseErr = r.runPhases(ctx, rep, wrote)
+	}
+
 	stopCause := error(nil)
 	if ctx.Err() != nil {
 		stopCause = context.Cause(ctx)
@@ -382,9 +402,31 @@ func (r *Reconciler) Run(ctx context.Context, rc tasks.RunContext) error {
 	case stopCause != nil:
 		return stopCause
 	case failed > 0:
-		return fmt.Errorf("geodata: %d of %d areas failed", failed, failed+applied)
+		return errors.Join(fmt.Errorf("geodata: %d of %d areas failed", failed, failed+applied), phaseErr)
 	}
-	return nil
+	return phaseErr
+}
+
+// runPhases runs the run phases in order and bumps geodata.version once when
+// one of them changed anything. It returns their errors joined.
+func (r *Reconciler) runPhases(ctx context.Context, rep tasks.Reporter, wrote map[CellKind]bool) error {
+	var (
+		errs     []error
+		wroteAny bool
+	)
+	for _, ph := range r.cfg.Phases {
+		if ctx.Err() != nil {
+			break
+		}
+		w, err := ph(ctx, rep, wrote)
+		wroteAny = wroteAny || w
+		if err != nil {
+			slog.Warn("geodata: run phase failed", "error", err)
+			errs = append(errs, err)
+		}
+	}
+	r.bumpVersion(ctx, wroteAny)
+	return errors.Join(errs...)
 }
 
 // requestForLeftovers requests a run when eligible areas remain that this
@@ -452,8 +494,9 @@ type areaRun struct {
 	step       *StepID
 	wrote      bool
 	failure    *ErrorInfo
-	broken     map[StepID]bool // failed, or skipped because a prerequisite failed
-	kinds      []CellKind      // grid kinds of the steps executed in this pass
+	broken     map[StepID]bool   // failed, or skipped because a prerequisite failed
+	kinds      []CellKind        // grid kinds of the steps executed in this pass
+	runWrote   map[CellKind]bool // grid kinds written in this run (shared by its areas; nil: not tracked)
 }
 
 // errAreaLost reports that the area is no longer marked as applied by this
@@ -518,7 +561,8 @@ func (r *Reconciler) claimArea(ctx context.Context, jobID, id string, windowOpen
 // applyArea applies one area. It returns the work it captured (nil when the
 // area was not started) and an error only for failures that stop the run
 // (database errors outside an area's steps, a lost area).
-func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string) (areaOutcome, *Work, error) {
+func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tasks.Reporter, id string,
+	wrote map[CellKind]bool) (areaOutcome, *Work, error) {
 	run, out, err := r.claimArea(ctx, rc.JobID, id, r.cfg.WindowOpen())
 	if err != nil {
 		if ctx.Err() != nil {
@@ -533,6 +577,7 @@ func (r *Reconciler) applyArea(ctx context.Context, rc tasks.RunContext, rep tas
 		return out, nil, nil
 	}
 	work := run.work
+	run.runWrote = wrote
 
 	// The estimate is computed once: it bounds the area in time and, after
 	// the removal steps, is checked against the disk. It is decided on the
@@ -812,6 +857,11 @@ func (r *Reconciler) execute(ctx context.Context, rep tasks.Reporter, run *areaR
 	})
 	elapsed := time.Since(started)
 	run.wrote = run.wrote || res.Wrote
+	if res.Wrote && run.runWrote != nil {
+		for _, k := range step.CellKinds() {
+			run.runWrote[k] = true
+		}
+	}
 	if res.CellsAdded > 0 {
 		run.attempt.DEMAdded = true
 	}
