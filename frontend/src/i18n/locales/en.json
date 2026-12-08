@@ -1272,7 +1272,11 @@
       "shadowfsReconcile": "File storage consistency check",
       "shadowfsRename": "File storage rename",
       "compressionToggle": "Toggle data compression",
-      "deviceOrphanCleanup": "Clean up orphaned devices"
+      "deviceOrphanCleanup": "Clean up orphaned devices",
+      "valueCheck": "Value check",
+      "streamRecompute": "Recompute stream data",
+      "valueTransition": "Change value",
+      "valueBulk": "Bulk value changes"
     },
     "status": {
       "running": "Running",
@@ -7872,7 +7876,8 @@
       "to": "To",
       "countries": "Countries",
       "reset": "Reset filters",
-      "removeFilter": "Remove filter: {{label}}"
+      "removeFilter": "Remove filter: {{label}}",
+      "valueReviewOpen": "Value check open"
     },
     "lifts": {
       "title": "Lift rides",
@@ -10252,6 +10257,258 @@
         "label": "Commute",
         "description": "Automatically set for detected commute activities."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distance",
+      "elevation": "Elevation",
+      "movingTime": "Moving time"
+    },
+    "source": {
+      "file": "Imported value",
+      "fileDevice": "Imported value (from the device)",
+      "fileUnknown": "Imported value unknown (corrected before the value check)",
+      "gps": "GPS recording",
+      "recordingElevation": "Recorded altitude",
+      "recordingMovingTime": "Computed from the recording",
+      "group": "Value of the matching recording",
+      "dem": "Elevation model (DEM)",
+      "unknownCode": "Unknown source"
+    },
+    "fileOrigin": {
+      "device_session": "Reported by the recording device",
+      "parser_derived": "Computed from the recorded points",
+      "stream_min": "Lowered based on the movement data",
+      "platform": "Taken from the source platform",
+      "edited": "Changed manually",
+      "unknown": "Origin unknown"
+    },
+    "movingMethod": {
+      "displacement": "from the change of position",
+      "device_speed": "from the device speed"
+    },
+    "quality": {
+      "good": "Good",
+      "fair": "Fair",
+      "poor": "Poor"
+    },
+    "qualityReason": {
+      "no_gps": "No usable GPS points",
+      "gps_coverage_low": "GPS covers less than 90 % of the time",
+      "large_gaps": "Gap without GPS points of more than 10 minutes",
+      "gps_rejected_high": "Many GPS points rejected as outliers",
+      "gps_bridged": "Long stretches bridged by straight lines across GPS gaps",
+      "stationary_heavy": "At least half of the time spent standing still",
+      "altitude_gps_only": "Altitude probably comes from GPS",
+      "altitude_source_unknown": "Origin of the altitude cannot be determined",
+      "altitude_steps": "Altitude jumps without matching movement",
+      "altitude_start_drift": "Altitude drifts during the first minutes",
+      "altitude_ambiguous": "Two altitude series under the same timestamps",
+      "window_mismatch": "Recording does not match the activity's time span",
+      "moving_time_device_speed": "Derived from the device speed",
+      "unknownCode": "Unknown note"
+    },
+    "eligibility": {
+      "no_streams": "No recording data available",
+      "manual": "Manually created activity",
+      "multisport_parent": "Multisport activity; the values are on its parts",
+      "pool_swim": "Pool swimming is not checked",
+      "open_water": "Open water: values are only checked as hints",
+      "virtual_or_indoor": "Virtual or indoor activity",
+      "no_gps": "No GPS data",
+      "no_altitude": "No altitude data",
+      "distance_sensor": "The distance comes from a sensor, not from GPS",
+      "unknownCode": "Not checked"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}} corrected automatically: {{from}} → {{to}}",
+        "deviceRule": "{{metric}} corrected by a device rule: {{from}} → {{to}}",
+        "hint": "{{metric}} looks implausible: {{from}}, suggested {{to}}",
+        "hintNoSuggestion": "{{metric}} looks implausible: {{from}}",
+        "fallback": "{{metric}}: chosen source not available, imported value applies",
+        "pending": "{{metric}} is being changed …",
+        "failed": "{{metric}} could not be changed",
+        "split": "Activity is being split …",
+        "splitFailedBefore": "Split failed, the activity is unchanged",
+        "splitFailedAfter": "Split done, but the elevation model could not be applied to part 1 again"
+      },
+      "actions": {
+        "confirm": "Confirm",
+        "undo": "Undo",
+        "details": "Details",
+        "hideDetails": "Hide details",
+        "apply": "Apply",
+        "ignore": "Ignore",
+        "retry": "Try again",
+        "reapplyDem": "Apply elevation model again",
+        "openEditor": "Open in editor",
+        "refreshStatus": "Refresh status"
+      },
+      "liftIncluded": "Values include the lift section; the figures above subtract {{lift}}.",
+      "started": "{{metric}} is being changed in the background."
+    },
+    "reason": {
+      "dist_lower_bound": "The imported distance ({{file_value}}) is shorter than the straight line along the recording ({{lower_bound_m}}).",
+      "dist_frozen": "The distance counter stood still over {{frozen_points}} recorded points while the position changed by {{frozen_distance_m}}.",
+      "elev_gain": "The imported ascent ({{file_value}}) is below the minimum the recording shows ({{elev_bound_m}}); largest rise between two points: {{max_rise_m}}.",
+      "elev_loss": "The imported descent ({{file_value}}) is below the minimum the recording shows ({{elev_bound_m}}); largest drop between two points: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "The imported moving time ({{file_value}}) is longer than the whole recording ({{elapsed_s}}).",
+      "moving_below_recording": "The imported moving time ({{file_value}}) is much shorter than the one computed from the recording ({{candidate_value}}).",
+      "dist_differs": "The imported distance ({{file_value}}) differs from the GPS distance ({{candidate_value}}).",
+      "dist_group_evidence": "The imported distance ({{file_value}}) differs from the distance of the simultaneous recording ({{sibling_value}}).",
+      "elev_gain_differs": "The imported ascent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
+      "elev_gain_differsBand": "The imported ascent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
+      "elev_loss_differs": "The imported descent ({{file_value}}) differs from the recorded value ({{candidate_value}}).",
+      "elev_loss_differsBand": "The imported descent ({{file_value}}) differs from the recorded value, which lies between {{candidate_value}} and {{band_upper_value}}.",
+      "moving_differs": "The imported moving time ({{file_value}}) differs from the one computed from the recording ({{candidate_value}}).",
+      "source_unavailable": "The chosen source is not available for this activity; the imported value applies.",
+      "dem_unavailable": "The elevation model is not available for this activity; the imported value applies.",
+      "migrated": "Carried over from an earlier correction.",
+      "unknownCode": "The value looks implausible."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "The elevation model is not available on this server.",
+      "no_gps": "The activity has no GPS data.",
+      "coverage_partial": "The elevation model does not cover the whole route.",
+      "source_unavailable": "The chosen source is no longer available.",
+      "not_applicable": "Not applicable to this activity.",
+      "no_original_file": "The original file is missing.",
+      "parse_failed": "The original file could not be read.",
+      "unsupported": "This change is not supported.",
+      "split_invalid": "The activity no longer allows splitting at this point.",
+      "unknownCode": "The change failed."
+    },
+    "demReason": {
+      "capability_unavailable": "The elevation model is not set up on this server.",
+      "not_checked": "Not checked yet.",
+      "no_gps": "No GPS data.",
+      "no_original_file": "The original file is missing.",
+      "coverage_partial": "Elevation model not fully loaded for this region ({{pct}} %)",
+      "coverage_none": "No elevation model is loaded for this region.",
+      "unknownCode": "The elevation model is not available."
+    },
+    "selector": {
+      "title": "Source of the value",
+      "recordingRequiresSwitchBack": "The recorded altitude is restored; the elevation model is removed in the process.",
+      "demValueAfterApply": "The value is known once the model has been applied.",
+      "groupMember": "Matching recording",
+      "splitPending": "The elevation changes once the split has finished."
+    },
+    "details": {
+      "title": "Check details",
+      "source": "Source",
+      "value": "Value",
+      "quality": "Quality",
+      "reasons": "Notes",
+      "fileOrigin": "Origin of the imported value",
+      "current": "Current",
+      "method": "Method"
+    },
+    "derived": {
+      "charts_one": "Charts: {{fields}} follows the chosen source.",
+      "charts_other": "Charts: {{fields}} follow the chosen source.",
+      "laps_one": "Laps: {{fields}} follows the chosen source.",
+      "laps_other": "Laps: {{fields}} follow the chosen source.",
+      "field": {
+        "distance_m": "Distance",
+        "speed_ms": "Speed",
+        "grade_pct": "Grade",
+        "gap_speed_ms": "Grade-adjusted pace",
+        "vertical_speed_ms": "Vertical speed",
+        "ascent_rate_ms": "Ascent rate"
+      }
+    },
+    "badge": {
+      "computed": "computed"
+    },
+    "recomputePending": "Derived values (best efforts, segments, climbs) are being recomputed …",
+    "pollingStopped": "The status is no longer updated automatically",
+    "deviceRule": {
+      "offerStrict": "Apply this correction to all future activities from this device?",
+      "offerTrust": "Trust the imported values of this device from now on?",
+      "accept": "Create rule",
+      "dismiss": "No, thanks",
+      "created": "Device rule saved",
+      "deleted": "Device rule removed",
+      "applyTitle": "Apply rule to existing activities",
+      "applyConfirm": "Apply",
+      "applyRunning": "Checking activities …",
+      "applyDone": "The rule has been applied.",
+      "applyBusy": "A check is already running. Please wait until it has finished.",
+      "noActivities": "There are no activities for this device.",
+      "count": {
+        "deviceRule_one": "{{count}} activity will be corrected by the rule",
+        "deviceRule_other": "{{count}} activities will be corrected by the rule",
+        "auto_one": "{{count}} activity will be corrected automatically",
+        "auto_other": "{{count}} activities will be corrected automatically",
+        "hints_one": "{{count}} activity will get a hint",
+        "hints_other": "{{count}} activities will get a hint",
+        "removals_one": "{{count}} activity will be reset to the imported value",
+        "removals_other": "{{count}} activities will be reset to the imported value"
+      }
+    },
+    "deviceRules": {
+      "title": "Value check for this device",
+      "description": "Choose how distance, elevation and moving time from this device are handled.",
+      "policy": {
+        "none": "No rule",
+        "strict": "Strict",
+        "trust": "Trust"
+      },
+      "policyHelp": {
+        "strict": "Corrects impossible and implausible values automatically to the computed source when its quality is good, even if automatic correction is switched off in general.",
+        "trust": "Corrects nothing automatically and only shows a hint for impossible values."
+      },
+      "firmware": "Firmware"
+    },
+    "settings": {
+      "title": "Value check",
+      "description": "Checks distance, elevation and moving time of imported activities for impossible values.",
+      "autoCorrection": "Correct impossible values automatically",
+      "autoCorrectionHelp": "If this is off, only hints appear. Every correction can be undone in the activity.",
+      "revertAll": "Undo automatic corrections",
+      "revertAllConfirm": "Reset all automatically corrected values to the imported value? Your own decisions and device rules are kept.",
+      "revertAllRunning": "Undoing corrections …",
+      "revertAllNone": "There are no automatic corrections.",
+      "revertAllDone_one": "{{count}} value reset",
+      "revertAllDone_other": "{{count}} values reset"
+    },
+    "list": {
+      "filter": "Value check open",
+      "bulkConfirm": "Confirm automatic corrections",
+      "bulkConfirmHelp": "Confirms all open automatic corrections; hints stay unchanged.",
+      "bulkApply": "Apply suggestions",
+      "bulkApplyHelp": "Applies the suggestion of every open hint; automatic corrections stay unchanged.",
+      "bulkIgnore": "Ignore hints",
+      "bulkIgnoreHelp": "Keeps the imported value for every open hint; automatic corrections stay unchanged.",
+      "bulkRunning": "Processing values …",
+      "bulkNone": "There is nothing to process.",
+      "allOpen": "All open items",
+      "bulkDone_one": "{{count}} value processed",
+      "bulkDone_other": "{{count}} values processed"
+    },
+    "split": {
+      "requiresRecorded": "The elevation of this activity comes from the elevation model. To split it, the recorded altitude is restored and the elevation model is then applied to part 1 again.",
+      "requiresRecordedPending": "The elevation model is currently being applied to this activity. You can split it once that has finished.",
+      "oneStep": "Split and apply elevation model again",
+      "oneStepNoDem": "Split (elevation model not available afterwards)",
+      "oneStepUnavailable": "Splitting is not possible: the original file is missing.",
+      "running": "Activity is being split …",
+      "notFound": "The second part was not found; please check the activity.",
+      "alreadySplit": "The activity is already split at this point.",
+      "inProgress": "The activity is currently being split."
+    },
+    "errors": {
+      "versionConflict": "The value was changed in the meantime. The display has been refreshed.",
+      "demUnavailable": "The elevation model is not available for this activity.",
+      "noOriginalFile": "The original file is missing.",
+      "sourceUnavailable": "The chosen source is not available.",
+      "notApplicable": "No value check is performed for this activity.",
+      "generic": "The value could not be changed.",
+      "alreadyRunning": "A job of this kind is already running.",
+      "splitInProgress": "The activity is currently being split; the elevation can be changed again afterwards."
     }
   },
   "placeSearch": {

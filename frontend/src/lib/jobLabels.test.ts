@@ -43,6 +43,17 @@ describe('jobLabels', () => {
     }
   })
 
+  it('labels the value plausibility job types', async () => {
+    expect(getJobTypeLabel('value_check')).toBe('Wertprüfung')
+    expect(getJobTypeLabel('stream_recompute')).toBe('Verlaufsdaten neu berechnen')
+    expect(getJobTypeLabel('value_transition')).toBe('Wert umstellen')
+    expect(getJobTypeLabel('value_bulk')).toBe('Werte gesammelt bearbeiten')
+
+    await i18n.changeLanguage('en')
+
+    expect(getJobTypeLabel('value_bulk')).toBe('Bulk value changes')
+  })
+
   it('labels unknown job types without exposing backend codes', async () => {
     expect(getJobTypeLabel('unknown_private_job')).toBe('Hintergrundjob')
 

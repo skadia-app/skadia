@@ -34,6 +34,7 @@ export interface ActivityFilterParams {
   gearId?: string
   search?: string
   liftReview?: 'pending'
+  valueReview?: 'open'
   includeTags?: string[]
   excludeTags?: string[]
   includeGear?: string[]
@@ -71,6 +72,7 @@ export async function fetchActivities(
   if (filters?.gearId) params.set('gear_id', filters.gearId)
   if (filters?.search) params.set('search', filters.search)
   if (filters?.liftReview) params.set('lift_review', filters.liftReview)
+  if (filters?.valueReview) params.set('value_review', filters.valueReview)
   if (filters?.includeTags?.length) params.set('include_tags', filters.includeTags.join(','))
   if (filters?.excludeTags?.length) params.set('exclude_tags', filters.excludeTags.join(','))
   if (filters?.includeGear?.length) params.set('include_gear', filters.includeGear.join(','))
@@ -269,6 +271,9 @@ export async function trimActivity(id: string, req: TrimRequest): Promise<Activi
 
 export interface SplitRequest {
   split_at: string // RFC3339
+  // Restore the recorded altitude for the split and apply the elevation model
+  // to part 1 again, as one background job (202).
+  reapply_elevation_model?: boolean
 }
 
 export interface SplitResponse {
@@ -276,8 +281,27 @@ export interface SplitResponse {
   new_activity_id: string
 }
 
-export async function splitActivity(id: string, req: SplitRequest): Promise<SplitResponse> {
-  return apiClient<SplitResponse>(`/activities/${id}/split`, { method: 'POST', body: req })
+export interface SplitAcceptedResponse {
+  job_id: string
+  status: 'started'
+  activity_id: string
+  new_activity_id: string
+  split_at: string
+}
+
+// 201 SplitResponse, 200 already_split, 202 SplitAcceptedResponse.
+export type SplitResult = SplitResponse | { status: 'already_split' } | SplitAcceptedResponse
+
+export function isSplitAccepted(r: SplitResult): r is SplitAcceptedResponse {
+  return 'job_id' in r
+}
+
+export function isAlreadySplit(r: SplitResult): r is { status: 'already_split' } {
+  return 'status' in r && r.status === 'already_split'
+}
+
+export async function splitActivity(id: string, req: SplitRequest): Promise<SplitResult> {
+  return apiClient<SplitResult>(`/activities/${id}/split`, { method: 'POST', body: req })
 }
 
 // ── Data Corrections ──────────────────────────────────────────────────────────

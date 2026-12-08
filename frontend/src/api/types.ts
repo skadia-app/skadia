@@ -576,6 +576,7 @@ export interface EnrichmentSettings {
   enable_difficulty_scales: boolean
   enable_interval_detection: boolean
   enable_embeddings: boolean
+  enable_value_auto_correction: boolean
   // Non-detection features
   enable_weather_enrichment: boolean
   enable_auto_naming: boolean

@@ -1272,7 +1272,11 @@
       "shadowfsReconcile": "Controllo coerenza archiviazione file",
       "shadowfsRename": "Rinomina archiviazione file",
       "compressionToggle": "Attiva/disattiva compressione dati",
-      "deviceOrphanCleanup": "Pulisci dispositivi orfani"
+      "deviceOrphanCleanup": "Pulisci dispositivi orfani",
+      "valueCheck": "Controllo dei valori",
+      "streamRecompute": "Ricalcolo dei dati del percorso",
+      "valueTransition": "Modifica del valore",
+      "valueBulk": "Modifica collettiva dei valori"
     },
     "status": {
       "running": "In esecuzione",
@@ -7872,7 +7876,8 @@
       "to": "A",
       "countries": "Paesi",
       "reset": "Reimposta filtri",
-      "removeFilter": "Rimuovi filtro: {{label}}"
+      "removeFilter": "Rimuovi filtro: {{label}}",
+      "valueReviewOpen": "Controllo dei valori aperto"
     },
     "lifts": {
       "title": "Tratte in impianto",
@@ -10252,6 +10257,258 @@
         "label": "Pendolarismo",
         "description": "Impostata automaticamente per attività di pendolarismo rilevate."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distanza",
+      "elevation": "Dislivello",
+      "movingTime": "Tempo in movimento"
+    },
+    "source": {
+      "file": "Valore importato",
+      "fileDevice": "Valore importato (dal dispositivo)",
+      "fileUnknown": "Valore importato sconosciuto (corretto prima del controllo dei valori)",
+      "gps": "Registrazione GPS",
+      "recordingElevation": "Altitudine registrata",
+      "recordingMovingTime": "Calcolato dalla registrazione",
+      "group": "Valore della registrazione associata",
+      "dem": "Modello altimetrico (DEM)",
+      "unknownCode": "Fonte sconosciuta"
+    },
+    "fileOrigin": {
+      "device_session": "Indicato dal dispositivo di registrazione",
+      "parser_derived": "Calcolato dai punti registrati",
+      "stream_min": "Ridotto in base ai dati di movimento",
+      "platform": "Ripreso dalla piattaforma di origine",
+      "edited": "Modificato manualmente",
+      "unknown": "Origine sconosciuta"
+    },
+    "movingMethod": {
+      "displacement": "dal cambio di posizione",
+      "device_speed": "dalla velocità del dispositivo"
+    },
+    "quality": {
+      "good": "Buona",
+      "fair": "Media",
+      "poor": "Scarsa"
+    },
+    "qualityReason": {
+      "no_gps": "Nessun punto GPS utilizzabile",
+      "gps_coverage_low": "Il GPS copre meno del 90 % del tempo",
+      "large_gaps": "Intervallo senza punti GPS di oltre 10 minuti",
+      "gps_rejected_high": "Molti punti GPS scartati come anomali",
+      "gps_bridged": "Lunghi tratti collegati in linea retta sopra interruzioni del GPS",
+      "stationary_heavy": "Almeno metà del tempo da fermo",
+      "altitude_gps_only": "L'altitudine proviene probabilmente dal GPS",
+      "altitude_source_unknown": "L'origine dell'altitudine non è determinabile",
+      "altitude_steps": "Salti di altitudine senza movimento corrispondente",
+      "altitude_start_drift": "L'altitudine deriva nei primi minuti",
+      "altitude_ambiguous": "Due serie di altitudine con gli stessi timestamp",
+      "window_mismatch": "La registrazione non corrisponde al periodo dell'attività",
+      "moving_time_device_speed": "Dedotto dalla velocità del dispositivo",
+      "unknownCode": "Nota sconosciuta"
+    },
+    "eligibility": {
+      "no_streams": "Nessun dato di registrazione disponibile",
+      "manual": "Attività creata manualmente",
+      "multisport_parent": "Attività multisport; i valori si trovano sulle sue parti",
+      "pool_swim": "Il nuoto in piscina non viene controllato",
+      "open_water": "Acque libere: i valori vengono controllati solo come segnalazioni",
+      "virtual_or_indoor": "Attività virtuale o indoor",
+      "no_gps": "Nessun dato GPS",
+      "no_altitude": "Nessun dato di altitudine",
+      "distance_sensor": "La distanza proviene da un sensore, non dal GPS",
+      "unknownCode": "Non controllato"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}}: correzione automatica, {{from}} → {{to}}",
+        "deviceRule": "{{metric}}: correzione tramite regola del dispositivo, {{from}} → {{to}}",
+        "hint": "{{metric}} sembra poco plausibile: {{from}}, suggerito {{to}}",
+        "hintNoSuggestion": "{{metric}} sembra poco plausibile: {{from}}",
+        "fallback": "{{metric}}: la fonte scelta non è disponibile, vale il valore importato",
+        "pending": "{{metric}}: modifica in corso …",
+        "failed": "{{metric}}: la modifica non è riuscita",
+        "split": "Divisione dell'attività in corso …",
+        "splitFailedBefore": "Divisione non riuscita, l'attività è invariata",
+        "splitFailedAfter": "Attività divisa, ma il modello altimetrico non ha potuto essere riapplicato alla parte 1"
+      },
+      "actions": {
+        "confirm": "Conferma",
+        "undo": "Annulla",
+        "details": "Dettagli",
+        "hideDetails": "Nascondi dettagli",
+        "apply": "Applica",
+        "ignore": "Ignora",
+        "retry": "Riprova",
+        "reapplyDem": "Riapplica il modello altimetrico",
+        "openEditor": "Apri nell'editor",
+        "refreshStatus": "Aggiorna stato"
+      },
+      "liftIncluded": "I valori includono il tratto in impianto; gli indicatori sopra ne sottraggono {{lift}}.",
+      "started": "{{metric}}: modifica in corso in background."
+    },
+    "reason": {
+      "dist_lower_bound": "La distanza importata ({{file_value}}) è più corta della linea retta lungo la registrazione ({{lower_bound_m}}).",
+      "dist_frozen": "Il contatore della distanza è rimasto fermo per {{frozen_points}} punti registrati mentre la posizione cambiava di {{frozen_distance_m}}.",
+      "elev_gain": "Il dislivello positivo importato ({{file_value}}) è inferiore al minimo indicato dalla registrazione ({{elev_bound_m}}); salita massima tra due punti: {{max_rise_m}}.",
+      "elev_loss": "Il dislivello negativo importato ({{file_value}}) è inferiore al minimo indicato dalla registrazione ({{elev_bound_m}}); discesa massima tra due punti: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "Il tempo in movimento importato ({{file_value}}) supera la durata totale della registrazione ({{elapsed_s}}).",
+      "moving_below_recording": "Il tempo in movimento importato ({{file_value}}) è molto più breve di quello calcolato dalla registrazione ({{candidate_value}}).",
+      "dist_differs": "La distanza importata ({{file_value}}) differisce dalla distanza GPS ({{candidate_value}}).",
+      "dist_group_evidence": "La distanza importata ({{file_value}}) differisce da quella della registrazione simultanea ({{sibling_value}}).",
+      "elev_gain_differs": "Il dislivello positivo importato ({{file_value}}) differisce dal valore registrato ({{candidate_value}}).",
+      "elev_gain_differsBand": "Il dislivello positivo importato ({{file_value}}) differisce dal valore registrato, compreso tra {{candidate_value}} e {{band_upper_value}}.",
+      "elev_loss_differs": "Il dislivello negativo importato ({{file_value}}) differisce dal valore registrato ({{candidate_value}}).",
+      "elev_loss_differsBand": "Il dislivello negativo importato ({{file_value}}) differisce dal valore registrato, compreso tra {{candidate_value}} e {{band_upper_value}}.",
+      "moving_differs": "Il tempo in movimento importato ({{file_value}}) differisce da quello calcolato dalla registrazione ({{candidate_value}}).",
+      "source_unavailable": "La fonte scelta non è disponibile per questa attività; vale il valore importato.",
+      "dem_unavailable": "Il modello altimetrico non è disponibile per questa attività; vale il valore importato.",
+      "migrated": "Ripreso da una correzione precedente.",
+      "unknownCode": "Il valore sembra poco plausibile."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "Il modello altimetrico non è disponibile su questo server.",
+      "no_gps": "L'attività non ha dati GPS.",
+      "coverage_partial": "Il modello altimetrico non copre l'intero percorso.",
+      "source_unavailable": "La fonte scelta non è più disponibile.",
+      "not_applicable": "Non applicabile a questa attività.",
+      "no_original_file": "Il file originale manca.",
+      "parse_failed": "Il file originale non ha potuto essere letto.",
+      "unsupported": "Questa modifica non è supportata.",
+      "split_invalid": "L'attività non consente più la divisione in questo punto.",
+      "unknownCode": "La modifica non è riuscita."
+    },
+    "demReason": {
+      "capability_unavailable": "Il modello altimetrico non è configurato su questo server.",
+      "not_checked": "Non ancora controllato.",
+      "no_gps": "Nessun dato GPS.",
+      "no_original_file": "Il file originale manca.",
+      "coverage_partial": "Modello altimetrico non completamente caricato per questa regione ({{pct}} %)",
+      "coverage_none": "Per questa regione non è caricato alcun modello altimetrico.",
+      "unknownCode": "Il modello altimetrico non è disponibile."
+    },
+    "selector": {
+      "title": "Fonte del valore",
+      "recordingRequiresSwitchBack": "L'altitudine registrata viene ripristinata; il modello altimetrico viene rimosso.",
+      "demValueAfterApply": "Il valore è noto dopo l'applicazione del modello.",
+      "groupMember": "Registrazione associata",
+      "splitPending": "Il dislivello cambia al termine della divisione."
+    },
+    "details": {
+      "title": "Dettagli del controllo",
+      "source": "Fonte",
+      "value": "Valore",
+      "quality": "Qualità",
+      "reasons": "Note",
+      "fileOrigin": "Origine del valore importato",
+      "current": "Attuale",
+      "method": "Metodo"
+    },
+    "derived": {
+      "charts_one": "Grafici: {{fields}} segue la fonte scelta.",
+      "charts_other": "Grafici: {{fields}} seguono la fonte scelta.",
+      "laps_one": "Giri: {{fields}} segue la fonte scelta.",
+      "laps_other": "Giri: {{fields}} seguono la fonte scelta.",
+      "field": {
+        "distance_m": "Distanza",
+        "speed_ms": "Velocità",
+        "grade_pct": "Pendenza",
+        "gap_speed_ms": "Ritmo corretto per la pendenza",
+        "vertical_speed_ms": "Velocità verticale",
+        "ascent_rate_ms": "Velocità di salita"
+      }
+    },
+    "badge": {
+      "computed": "calcolato"
+    },
+    "recomputePending": "I valori derivati (migliori prestazioni, segmenti, salite) vengono ricalcolati …",
+    "pollingStopped": "Lo stato non viene più aggiornato automaticamente",
+    "deviceRule": {
+      "offerStrict": "Applicare questa correzione a tutte le future attività di questo dispositivo?",
+      "offerTrust": "Fidarsi d'ora in poi dei valori importati da questo dispositivo?",
+      "accept": "Crea regola",
+      "dismiss": "No, grazie",
+      "created": "Regola del dispositivo salvata",
+      "deleted": "Regola del dispositivo rimossa",
+      "applyTitle": "Applica la regola alle attività esistenti",
+      "applyConfirm": "Applica",
+      "applyRunning": "Controllo delle attività in corso …",
+      "applyDone": "La regola è stata applicata.",
+      "applyBusy": "Un controllo è già in corso. Attendi che sia terminato.",
+      "noActivities": "Questo dispositivo non ha attività.",
+      "count": {
+        "deviceRule_one": "{{count}} attività verrà corretta dalla regola",
+        "deviceRule_other": "{{count}} attività verranno corrette dalla regola",
+        "auto_one": "{{count}} attività verrà corretta automaticamente",
+        "auto_other": "{{count}} attività verranno corrette automaticamente",
+        "hints_one": "{{count}} attività riceverà una segnalazione",
+        "hints_other": "{{count}} attività riceveranno una segnalazione",
+        "removals_one": "{{count}} attività verrà riportata al valore importato",
+        "removals_other": "{{count}} attività verranno riportate al valore importato"
+      }
+    },
+    "deviceRules": {
+      "title": "Controllo dei valori per questo dispositivo",
+      "description": "Scegli come vengono trattati distanza, dislivello e tempo in movimento di questo dispositivo.",
+      "policy": {
+        "none": "Nessuna regola",
+        "strict": "Rigorosa",
+        "trust": "Fiducia"
+      },
+      "policyHelp": {
+        "strict": "Corregge automaticamente i valori impossibili e poco plausibili con la fonte calcolata se la sua qualità è buona, anche se la correzione automatica è disattivata in generale.",
+        "trust": "Non corregge nulla automaticamente e mostra una segnalazione solo per i valori impossibili."
+      },
+      "firmware": "Firmware"
+    },
+    "settings": {
+      "title": "Controllo dei valori",
+      "description": "Controlla distanza, dislivello e tempo in movimento delle attività importate alla ricerca di valori impossibili.",
+      "autoCorrection": "Correggi automaticamente i valori impossibili",
+      "autoCorrectionHelp": "Se l'opzione è disattivata compaiono solo segnalazioni. Ogni correzione può essere annullata nell'attività.",
+      "revertAll": "Annulla le correzioni automatiche",
+      "revertAllConfirm": "Riportare tutti i valori corretti automaticamente al valore importato? Le tue decisioni e le regole dei dispositivi restano invariate.",
+      "revertAllRunning": "Annullamento delle correzioni in corso …",
+      "revertAllNone": "Non ci sono correzioni automatiche.",
+      "revertAllDone_one": "{{count}} valore ripristinato",
+      "revertAllDone_other": "{{count}} valori ripristinati"
+    },
+    "list": {
+      "filter": "Controllo dei valori aperto",
+      "bulkConfirm": "Conferma le correzioni automatiche",
+      "bulkConfirmHelp": "Conferma tutte le correzioni automatiche aperte; le segnalazioni restano invariate.",
+      "bulkApply": "Applica i suggerimenti",
+      "bulkApplyHelp": "Applica il suggerimento di ogni segnalazione aperta; le correzioni automatiche restano invariate.",
+      "bulkIgnore": "Ignora le segnalazioni",
+      "bulkIgnoreHelp": "Mantiene il valore importato per ogni segnalazione aperta; le correzioni automatiche restano invariate.",
+      "bulkRunning": "Elaborazione dei valori in corso …",
+      "bulkNone": "Non c'è nulla da elaborare.",
+      "allOpen": "Tutte le voci aperte",
+      "bulkDone_one": "{{count}} valore elaborato",
+      "bulkDone_other": "{{count}} valori elaborati"
+    },
+    "split": {
+      "requiresRecorded": "Il dislivello di questa attività proviene dal modello altimetrico. Per dividerla, l'altitudine registrata viene ripristinata e il modello altimetrico viene poi riapplicato alla parte 1.",
+      "requiresRecordedPending": "Il modello altimetrico è in fase di applicazione a questa attività. Potrai dividerla al termine.",
+      "oneStep": "Dividi e riapplica il modello altimetrico",
+      "oneStepNoDem": "Dividi (modello altimetrico non disponibile in seguito)",
+      "oneStepUnavailable": "La divisione non è possibile: il file originale manca.",
+      "running": "Divisione dell'attività in corso …",
+      "notFound": "La seconda parte non è stata trovata; controlla l'attività.",
+      "alreadySplit": "L'attività è già divisa in questo punto.",
+      "inProgress": "L'attività è in fase di divisione."
+    },
+    "errors": {
+      "versionConflict": "Il valore è stato modificato nel frattempo. La visualizzazione è stata aggiornata.",
+      "demUnavailable": "Il modello altimetrico non è disponibile per questa attività.",
+      "noOriginalFile": "Il file originale manca.",
+      "sourceUnavailable": "La fonte scelta non è disponibile.",
+      "notApplicable": "Per questa attività non viene eseguito alcun controllo dei valori.",
+      "generic": "Il valore non ha potuto essere modificato.",
+      "alreadyRunning": "Un'operazione di questo tipo è già in corso.",
+      "splitInProgress": "L'attività è in fase di divisione; il dislivello potrà essere modificato in seguito."
     }
   },
   "placeSearch": {

@@ -67,6 +67,11 @@ export interface ActiveJob {
     | 'pmc_recalc'
     | 'best_efforts_recalc'
     | 'segment_matching'
+    // Value plausibility
+    | 'value_check'
+    | 'stream_recompute'
+    | 'value_transition'
+    | 'value_bulk'
     | string
   entity_id?: string
   entity_name?: string

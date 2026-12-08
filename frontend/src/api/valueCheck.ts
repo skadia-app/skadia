@@ -1,0 +1,280 @@
+import { ApiError, apiClient } from './client'
+import type { Activity } from './types'
+
+export type ValueSource = 'file' | 'gps' | 'recording' | 'dem' | 'group'
+export type ValueMetricName = 'distance' | 'elevation' | 'moving_time'
+export type ValueOrigin = 'auto' | 'user' | 'device_rule'
+export type ValueVerdict = 'impossible' | 'impossible_unverified' | 'notable' | 'plausible' | 'unknown'
+export type QualityTier = 'good' | 'fair' | 'poor'
+export type ValuePolicy = 'strict' | 'trust'
+export type MovingMethod = 'displacement' | 'device_speed'
+
+export const VALUE_METRICS: readonly ValueMetricName[] = ['distance', 'elevation', 'moving_time']
+
+export interface ValueQuality {
+  tier: QualityTier
+  reasons?: string[]
+}
+
+export interface ValueCandidate {
+  source: ValueSource
+  source_activity_id?: string
+  value: number
+  loss_value?: number
+  method?: MovingMethod
+  quality: ValueQuality
+}
+
+export interface ValueEligibility {
+  status: 'checked' | 'hint_only' | 'unknown'
+  reason?: string
+}
+
+export interface ValueTransitionSplit {
+  split_at: string
+  new_activity_id: string
+  done: boolean
+}
+
+export interface ValueTransition {
+  target_source: ValueSource | null
+  clear: boolean
+  state: 'pending' | 'failed'
+  failed_code: string | null
+  requested_at: string
+  split?: ValueTransitionSplit
+}
+
+export interface DEMAvailability {
+  available: boolean
+  applied: boolean
+  reason?: string
+  coverage_pct?: number
+}
+
+export interface ValueSuggestion {
+  source: ValueSource
+  source_activity_id?: string
+}
+
+export interface ValueDecision {
+  source: ValueSource
+  origin: ValueOrigin
+  source_activity_id?: string
+  rule_device_id?: string
+}
+
+export interface ValueMetricState {
+  effective_source: ValueSource
+  effective_value: number | null
+  effective_loss_value?: number | null
+  file_value: number | null
+  file_loss_value?: number | null
+  file_origin: string | null
+  eligibility?: ValueEligibility
+  candidates: ValueCandidate[]
+  suggested: ValueSuggestion | null
+  verdict: ValueVerdict | null
+  reason_code: string | null
+  reason_params?: Record<string, number>
+  decision: ValueDecision | null
+  fallback: boolean
+  review_state: string | null
+  acknowledged_at: string | null
+  version: number
+  transition: ValueTransition | null
+  split_pending: boolean
+  dem_availability?: DEMAvailability
+}
+
+export interface ValueCheck {
+  stale: boolean
+  derived_fields: string[]
+  recompute_pending: boolean
+  algorithm_version: number
+  distance: ValueMetricState
+  elevation: ValueMetricState
+  moving_time: ValueMetricState
+}
+
+export interface ValueMetricStatus {
+  version: number
+  transition: ValueTransition | null
+}
+
+export interface ValueCheckStatus {
+  recompute_pending: boolean
+  /** Null for an activity without a value check (a multisport parent). */
+  metrics: Record<ValueMetricName, ValueMetricStatus> | null
+}
+
+export interface ValueMetricCounts {
+  auto: number
+  device_rule: number
+  hints: number
+  removals: number
+}
+
+export interface ValueCheckJobCounts {
+  dry_run: boolean
+  processed: number
+  changed: number
+  errors: number
+  activities: ValueMetricCounts
+  metrics?: Record<ValueMetricName, ValueMetricCounts>
+}
+
+export type ValueBulkAction = 'acknowledge' | 'apply_suggested' | 'ignore' | 'revert_auto'
+
+export interface ValueBulkJobCounts {
+  action: ValueBulkAction
+  processed: number
+  changed: number
+  queued: number
+  skipped: number
+  errors: number
+}
+
+export interface ValueJob {
+  id: string
+  job_type: string
+  status: string
+  progress_current: number
+  progress_total: number
+  error: string | null
+  value_check?: ValueCheckJobCounts
+  value_bulk?: ValueBulkJobCounts
+}
+
+export interface DeviceValueRule {
+  metric: ValueMetricName
+  policy: ValuePolicy
+  firmware: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ValueJobStarted {
+  job_id: string
+  status: 'started'
+}
+
+export interface ValueBulkRequest {
+  action: ValueBulkAction
+  activity_ids?: string[]
+  metrics?: ValueMetricName[]
+}
+
+// An empty job_id with zero activities means nothing matched and no job started.
+export interface ValueJobAccepted {
+  job_id: string
+  activities: number
+}
+
+// Only for seeding the value-check query from a detail response: Activity
+// itself carries no value_check because detail-cache writers replace the
+// object with bodies that lack it.
+export type ActivityDetail = Activity & { value_check?: ValueCheck | null }
+
+export function isValueJobStarted(x: ValueCheck | ValueJobStarted): x is ValueJobStarted {
+  return 'job_id' in x
+}
+
+const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set([
+  'completed',
+  'completed_with_errors',
+  'failed',
+  'cancelled',
+])
+
+export function isTerminalJobStatus(status: string): boolean {
+  return TERMINAL_JOB_STATUSES.has(status)
+}
+
+/** Machine code of a problem response: `code` (problem+json), else `error_code`. */
+export function valueErrorCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null
+  const code = err.json?.code ?? err.json?.error_code
+  return typeof code === 'string' ? code : null
+}
+
+const decisionPath = (id: string, metric: ValueMetricName) => `/activities/${id}/value-decisions/${metric}`
+
+// The explicit If-Match (the metric's version) wins over any cached ETag, which
+// goes stale after background transitions.
+const ifMatch = (version: number) => ({ 'If-Match': String(version) })
+
+export async function fetchValueCheck(id: string): Promise<ValueCheck | null> {
+  const res = await apiClient<{ value_check: ValueCheck | null }>(`/activities/${id}/value-check`)
+  return res.value_check
+}
+
+export function fetchValueCheckStatus(id: string): Promise<ValueCheckStatus> {
+  return apiClient<ValueCheckStatus>(`/activities/${id}/value-check/status`)
+}
+
+export function putValueDecision(
+  id: string,
+  metric: ValueMetricName,
+  body: { source: ValueSource; source_activity_id?: string },
+  version: number,
+): Promise<ValueCheck | ValueJobStarted> {
+  return apiClient<ValueCheck | ValueJobStarted>(decisionPath(id, metric), {
+    method: 'PUT',
+    body,
+    headers: ifMatch(version),
+  })
+}
+
+export function deleteValueDecision(
+  id: string,
+  metric: ValueMetricName,
+  version: number,
+): Promise<ValueCheck | ValueJobStarted> {
+  return apiClient<ValueCheck | ValueJobStarted>(decisionPath(id, metric), {
+    method: 'DELETE',
+    headers: ifMatch(version),
+  })
+}
+
+export function acknowledgeValueDecision(id: string, metric: ValueMetricName, version: number): Promise<ValueCheck> {
+  return apiClient<ValueCheck>(`${decisionPath(id, metric)}/acknowledge`, {
+    method: 'POST',
+    headers: ifMatch(version),
+  })
+}
+
+export function bulkValueDecisions(body: ValueBulkRequest): Promise<ValueJobAccepted> {
+  return apiClient<ValueJobAccepted>('/activities/value-decisions/bulk', { method: 'POST', body })
+}
+
+export function fetchValueJob(id: string): Promise<ValueJob> {
+  return apiClient<ValueJob>(`/value-jobs/${id}`)
+}
+
+export async function listDeviceValueRules(deviceId: string): Promise<DeviceValueRule[]> {
+  const res = await apiClient<{ rules: DeviceValueRule[] }>(`/hardware/${deviceId}/value-rules`)
+  return res.rules
+}
+
+export function putDeviceValueRule(
+  deviceId: string,
+  metric: ValueMetricName,
+  policy: ValuePolicy,
+): Promise<DeviceValueRule> {
+  return apiClient<DeviceValueRule>(`/hardware/${deviceId}/value-rules/${metric}`, {
+    method: 'PUT',
+    body: { policy },
+  })
+}
+
+export async function deleteDeviceValueRule(deviceId: string, metric: ValueMetricName): Promise<void> {
+  await apiClient<null>(`/hardware/${deviceId}/value-rules/${metric}`, { method: 'DELETE' })
+}
+
+export function applyDeviceValueRules(deviceId: string, dryRun: boolean): Promise<ValueJobAccepted> {
+  return apiClient<ValueJobAccepted>(`/hardware/${deviceId}/value-rules/apply`, {
+    method: 'POST',
+    body: { dry_run: dryRun },
+  })
+}
