@@ -642,6 +642,41 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	}
 }
 
+func TestChatPersistSinkStoresStopReasonAndNotExecutedCalls(t *testing.T) {
+	rec := httptest.NewRecorder()
+	sink := &chatPersistSink{SSESink: agent.NewHTTPSSESink(rec, rec)}
+	notExecuted := `{"status":"not_executed","reason":"per_step_limit"}`
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Summary: "5 rows"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-2", Tool: "query_activities"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolResult, ID: "m1", ToolCallID: "tc-2", Tool: "query_activities", Summary: notExecuted})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventChunk, ID: "m1", Delta: "Antwort."})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventDone, ID: "m1", Sources: []string{"llm"}, Hops: 6, StopReason: agent.StopReasonHopLimit})
+
+	snap := sink.snapshot()
+	if len(snap.toolCalls) != 2 || snap.toolCalls[1].ID != "tc-2" || snap.toolCalls[1].Result != notExecuted {
+		t.Fatalf("tool calls = %+v, want the not_executed call stored with its result", snap.toolCalls)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(snap.metadataJSON(), &meta); err != nil {
+		t.Fatalf("metadata JSON: %v", err)
+	}
+	if meta["stop_reason"] != agent.StopReasonHopLimit || meta["hops"] != float64(6) {
+		t.Fatalf("metadata = %v, want stop_reason hop_limit and hops 6", meta)
+	}
+	if !strings.Contains(rec.Body.String(), `"stop_reason":"hop_limit"`) {
+		t.Fatalf("SSE stream = %s, want stop_reason in chat.done", rec.Body.String())
+	}
+
+	// A stop reason alone is enough to store metadata; nothing yields nil.
+	if raw := (chatPersistSnapshot{stopReason: agent.StopReasonCompleted}).metadataJSON(); string(raw) != `{"stop_reason":"completed"}` {
+		t.Fatalf("metadata = %s, want only stop_reason", raw)
+	}
+	if raw := (chatPersistSnapshot{}).metadataJSON(); raw != nil {
+		t.Fatalf("empty metadata = %s, want nil", raw)
+	}
+}
+
 func TestChatRateLimitSharedAcrossTwoHandlersInPostgres(t *testing.T) {
 	pool := fusionTestPool(t)
 	userID := insertTestUser(t, pool)

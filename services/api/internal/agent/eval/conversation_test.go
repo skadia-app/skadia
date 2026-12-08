@@ -144,8 +144,21 @@ func TestConversationHarnessRunsAllScenarios(t *testing.T) {
 			total[key]++
 			if turn.ScriptDone {
 				reached[key]++
-			} else if outcome.Language == "de" {
-				t.Logf("not reached: %s/%s turn %d: missing %v, error %q, hops %d", outcome.Profile, outcome.Scenario, turn.Turn, turn.Missing, turn.Error, turn.Hops)
+			} else {
+				t.Logf("not reached: %s/%s/%s turn %d: missing %v, error %q, hops %d, stop_reason %q", outcome.Profile, outcome.Scenario, outcome.Language, turn.Turn, turn.Missing, turn.Error, turn.Hops, turn.StopReason)
+			}
+		}
+	}
+	// Lower bound per preset, checked for every UI language: a change to the
+	// loop or the tool offer must not make a scripted turn unreachable.
+	// tiny misses S5 (four tool rounds, one call per step) and S7 (the bulk
+	// write tool with its required preview tool does not fit 4096 tokens).
+	minReached := map[string]int{"tiny": 10, "small": 12, "medium": 12, "large": 12}
+	for _, preset := range deterministicPresets {
+		for _, lang := range model.SupportedUserLocales {
+			key := preset + "/" + lang
+			if reached[key] < minReached[preset] {
+				t.Errorf("%s: %d/%d scripted turns reachable, want at least %d", key, reached[key], total[key], minReached[preset])
 			}
 		}
 	}

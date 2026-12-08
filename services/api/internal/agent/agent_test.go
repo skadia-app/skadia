@@ -305,7 +305,8 @@ func TestAgentStreamRejectsUnplannedToolCallBeforeRuntime(t *testing.T) {
 
 func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 	agent := New(Config{})
-	profile := defaultProfiles["small"]
+	// tiny allows one registry call per step, so parallel calls are disabled.
+	profile := defaultProfiles["tiny"]
 	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
 
 	openAIParams := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, []llmwire.ToolDefinition{{Name: "query_activities"}}, true, "", profile.MaxResponseTokens)
@@ -330,6 +331,42 @@ func TestAgentChatParamsUsesProviderSpecificOptionalFlags(t *testing.T) {
 	}
 	if llamaParams.DisableParallelToolCalls {
 		t.Fatal("llama_server chat params sent provider-specific parallel tool control")
+	}
+}
+
+func TestAgentChatParamsDisablesParallelToolCallsOnlyForOneCallPerStep(t *testing.T) {
+	agent := New(Config{})
+	messages := []conversationMessage{{Role: "user", Content: "Hallo"}}
+	tools := []llmwire.ToolDefinition{{Name: "query_activities"}}
+	for _, tc := range []struct {
+		name            string
+		maxToolsPerTurn int
+		backend         string
+		toolChoice      string
+		want            bool
+	}{
+		{name: "one call openai", maxToolsPerTurn: 1, backend: model.LLMBackendOpenAI, want: true},
+		{name: "one call anthropic", maxToolsPerTurn: 1, backend: model.LLMBackendAnthropic, want: true},
+		{name: "unset limit counts as one", maxToolsPerTurn: 0, backend: model.LLMBackendOpenAI, want: true},
+		{name: "two calls openai", maxToolsPerTurn: 2, backend: model.LLMBackendOpenAI, want: false},
+		{name: "five calls anthropic", maxToolsPerTurn: 5, backend: model.LLMBackendAnthropic, want: false},
+		{name: "one call tool choice none", maxToolsPerTurn: 1, backend: model.LLMBackendOpenAI, toolChoice: "none", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := defaultProfiles["small"]
+			profile.MaxToolsPerTurn = tc.maxToolsPerTurn
+			params := agent.chatParams(LLMConfig{Model: "model", BackendType: tc.backend}, &profile, messages, tools, true, tc.toolChoice, profile.MaxResponseTokens)
+			if params.DisableParallelToolCalls != tc.want {
+				t.Fatalf("DisableParallelToolCalls = %v, want %v", params.DisableParallelToolCalls, tc.want)
+			}
+		})
+	}
+	for _, preset := range []string{"small", "medium", "large"} {
+		profile := defaultProfiles[preset]
+		params := agent.chatParams(LLMConfig{Model: "model", BackendType: model.LLMBackendOpenAI}, &profile, messages, tools, true, "", profile.MaxResponseTokens)
+		if params.DisableParallelToolCalls {
+			t.Fatalf("%s preset disabled parallel tool calls", preset)
+		}
 	}
 }
 
@@ -1068,18 +1105,20 @@ func TestAgentFinalHopSetsToolChoiceNoneForAnthropicAndOmitsToolsForOllama(t *te
 		{name: "ollama", backend: model.LLMBackendOllama, baseURL: "http://ollama:11434/v1", wantTools: false, wantToolChoice: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			const maxHops = 4
 			var requests []llmwire.ChatRequest
 			hopCount := 0
 			runtime := &fakeToolRuntime{
 				result: ToolRuntimeResult{Result: map[string]any{"activities": []any{}}, Summary: `{"activities":[]}`},
 			}
 			a := New(Config{
-				LLMResolver: NewLLMResolver(backendLLMConfigStore{backend: tc.backend, baseURL: tc.baseURL}, LLMResolverConfig{}),
-				Tools:       runtime,
+				LLMResolver:  NewLLMResolver(backendLLMConfigStore{backend: tc.backend, baseURL: tc.baseURL}, LLMResolverConfig{}),
+				ProfileStore: fakeProfileStore{value: fmt.Appendf(nil, `{"base_profile":"small","overrides":{"max_hops":%d}}`, maxHops)},
+				Tools:        runtime,
 				StreamChat: func(_ context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
 					requests = append(requests, params)
 					hopCount++
-					if hopCount < defaultMaxHops {
+					if hopCount < maxHops {
 						return &fakeStream{events: []llmwire.ChatStreamEvent{{
 							ToolCalls:    []llmwire.ToolCallDelta{{Index: 0, ID: fmt.Sprintf("c%d", hopCount), Name: "query_activities", Args: `{}`}},
 							FinishReason: "tool_calls",
@@ -1097,8 +1136,8 @@ func TestAgentFinalHopSetsToolChoiceNoneForAnthropicAndOmitsToolsForOllama(t *te
 			}, sink); err != nil {
 				t.Fatalf("Stream: %v", err)
 			}
-			if len(requests) != defaultMaxHops {
-				t.Fatalf("hops = %d, want %d", len(requests), defaultMaxHops)
+			if len(requests) != maxHops {
+				t.Fatalf("hops = %d, want %d", len(requests), maxHops)
 			}
 			finalReq := requests[len(requests)-1]
 			if (len(finalReq.Tools) > 0) != tc.wantTools {
@@ -1418,5 +1457,260 @@ func TestSafeToolErrorSummaryRedactsInternalErrors(t *testing.T) {
 	}
 	if got := safeToolErrorSummary(context.DeadlineExceeded); got != "Error: tool execution timed out" {
 		t.Fatalf("timeout summary = %q", got)
+	}
+}
+
+// --- round limit, per-step limit, stop reason -------------------------------
+
+// loopModel answers each model request with the next scripted step; a step
+// is a list of tool calls. Without steps left it answers with text. When
+// alwaysCall is set it repeats the last step forever.
+type loopModel struct {
+	steps      [][]llmwire.ToolCallDelta
+	alwaysCall bool
+	requests   []llmwire.ChatRequest
+}
+
+func (m *loopModel) stream(_ context.Context, _ LLMConfig, params llmwire.ChatRequest) ChatStream {
+	m.requests = append(m.requests, params)
+	idx := len(m.requests) - 1
+	if m.alwaysCall && idx >= len(m.steps) {
+		idx = len(m.steps) - 1
+	}
+	if idx < len(m.steps) {
+		calls := slices.Clone(m.steps[idx])
+		for i := range calls {
+			calls[i].ID = fmt.Sprintf("%s-r%d", calls[i].ID, len(m.requests))
+		}
+		return &fakeStream{events: []llmwire.ChatStreamEvent{{ToolCalls: calls, FinishReason: "tool_calls"}}}
+	}
+	return &fakeStream{events: []llmwire.ChatStreamEvent{{Delta: "Fertig.", FinishReason: "stop"}}}
+}
+
+func loopCall(id, name, args string) llmwire.ToolCallDelta {
+	return llmwire.ToolCallDelta{ID: id, Name: name, Args: args}
+}
+
+func repeatStep(n int, step []llmwire.ToolCallDelta) [][]llmwire.ToolCallDelta {
+	out := make([][]llmwire.ToolCallDelta, n)
+	for i := range out {
+		out[i] = step
+	}
+	return out
+}
+
+func newLoopTestAgent(overrides string, runtime *fakeToolRuntime, lm *loopModel) *Agent {
+	return New(Config{
+		LLMResolver:  NewLLMResolver(backendLLMConfigStore{backend: model.LLMBackendOpenAI, baseURL: "http://llm.test/v1"}, LLMResolverConfig{}),
+		ProfileStore: fakeProfileStore{value: []byte(`{"base_profile":"small","overrides":` + overrides + `}`)},
+		Tools:        runtime,
+		StreamChat:   lm.stream,
+	})
+}
+
+func runLoopTest(t *testing.T, a *Agent) *captureSink {
+	t.Helper()
+	sink := &captureSink{}
+	if err := a.Stream(context.Background(), ChatRequest{UserID: "u1", SessionID: "s1", MessageID: "m1", Message: "zeige meine aktivitaeten"}, sink); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	return sink
+}
+
+func doneEvent(t *testing.T, events []SSEEvent) SSEEvent {
+	t.Helper()
+	for _, event := range events {
+		if event.Type == EventDone {
+			return event
+		}
+	}
+	t.Fatalf("no done event in %#v", events)
+	return SSEEvent{}
+}
+
+func TestAgentStreamRespectsProfileMaxHops(t *testing.T) {
+	for _, maxHops := range []int{2, 12} {
+		t.Run(fmt.Sprint(maxHops), func(t *testing.T) {
+			runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+			// The model asks for a tool in every round that offers tools.
+			lm := &loopModel{steps: repeatStep(maxHops-1, []llmwire.ToolCallDelta{loopCall("c", "query_activities", `{}`)})}
+			sink := runLoopTest(t, newLoopTestAgent(fmt.Sprintf(`{"max_hops":%d}`, maxHops), runtime, lm))
+
+			if len(lm.requests) != maxHops {
+				t.Fatalf("model requests = %d, want %d", len(lm.requests), maxHops)
+			}
+			for idx, req := range lm.requests[:maxHops-1] {
+				if len(req.Tools) == 0 {
+					t.Fatalf("request %d offered no tools", idx)
+				}
+			}
+			if last := lm.requests[maxHops-1]; len(last.Tools) != 0 {
+				t.Fatalf("last round offered %d tools, want none", len(last.Tools))
+			}
+			if len(runtime.calls) != maxHops-1 {
+				t.Fatalf("runtime calls = %d, want %d", len(runtime.calls), maxHops-1)
+			}
+			done := doneEvent(t, sink.events)
+			if done.Hops != maxHops-1 || done.StopReason != StopReasonHopLimit {
+				t.Fatalf("done hops=%d stop_reason=%q, want %d and %q", done.Hops, done.StopReason, maxHops-1, StopReasonHopLimit)
+			}
+			wantStep := fmt.Sprintf(ThinkingHopFmt, 1, maxHops)
+			found := false
+			for _, event := range sink.events {
+				found = found || (event.Type == EventThinking && event.Step == wantStep)
+			}
+			if !found {
+				t.Fatalf("no thinking step %q", wantStep)
+			}
+		})
+	}
+}
+
+func TestMaxHopsForProfileFallsBackWhenUnset(t *testing.T) {
+	if got := maxHopsForProfile(&ModelProfile{}); got != defaultMaxHops {
+		t.Fatalf("maxHopsForProfile(unset) = %d, want %d", got, defaultMaxHops)
+	}
+	if got := maxHopsForProfile(nil); got != defaultMaxHops {
+		t.Fatalf("maxHopsForProfile(nil) = %d, want %d", got, defaultMaxHops)
+	}
+	for preset, want := range map[string]int{"tiny": 5, "small": 6, "medium": 8, "large": 12} {
+		profile := defaultProfiles[preset]
+		if got := maxHopsForProfile(&profile); got != want {
+			t.Fatalf("maxHopsForProfile(%s) = %d, want %d", preset, got, want)
+		}
+	}
+}
+
+func TestAgentStreamMetaStepsDoNotCountAsRounds(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	load := []llmwire.ToolCallDelta{loopCall("load", MetaToolLoadTools, `{"names":["query_activities"]}`)}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{
+		load,
+		load,
+		{loopCall("q", "query_activities", `{}`)},
+	}}
+	sink := runLoopTest(t, newLoopTestAgent(`{"max_hops":2,"tool_exposure":"index"}`, runtime, lm))
+
+	// Two meta steps, one counted round with a registry call, then the last
+	// round without tools.
+	if len(lm.requests) != 4 {
+		t.Fatalf("model requests = %d, want 4", len(lm.requests))
+	}
+	if len(lm.requests[2].Tools) == 0 {
+		t.Fatal("third request offered no tools; meta steps were counted as rounds")
+	}
+	if len(lm.requests[3].Tools) != 0 {
+		t.Fatalf("last round offered %d tools, want none", len(lm.requests[3].Tools))
+	}
+	if len(runtime.calls) != 1 || runtime.calls[0].ToolName != "query_activities" {
+		t.Fatalf("runtime calls = %#v, want one query_activities call", runtime.calls)
+	}
+	done := doneEvent(t, sink.events)
+	if done.Hops != 1 || done.StopReason != StopReasonHopLimit {
+		t.Fatalf("done hops=%d stop_reason=%q, want 1 and %q", done.Hops, done.StopReason, StopReasonHopLimit)
+	}
+}
+
+func TestAgentStreamAnswersCallsOverPerStepLimitWithNotExecuted(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{
+		loopCall("load", MetaToolLoadTools, `{"names":["query_activities"]}`),
+		loopCall("q1", "query_activities", `{"limit":1}`),
+		loopCall("q2", "query_activities", `{"limit":2}`),
+		loopCall("q3", "query_activities", `{"limit":3}`),
+	}}}
+	sink := runLoopTest(t, newLoopTestAgent(`{"max_tools_per_turn":2,"tool_exposure":"index"}`, runtime, lm))
+
+	// Meta calls do not count towards the limit: q1 and q2 run, q3 does not.
+	if len(runtime.calls) != 2 || runtime.calls[0].ToolCallID != "q1-r1" || runtime.calls[1].ToolCallID != "q2-r1" {
+		t.Fatalf("runtime calls = %#v, want q1 and q2 in delivered order", runtime.calls)
+	}
+	if len(lm.requests) != 2 {
+		t.Fatalf("model requests = %d, want 2", len(lm.requests))
+	}
+
+	// The next request carries every call with exactly one result, in order.
+	msgs := lm.requests[1].Messages
+	assistantIdx := -1
+	for idx, msg := range msgs {
+		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
+			assistantIdx = idx
+		}
+	}
+	if assistantIdx < 0 {
+		t.Fatalf("no assistant tool-call message in %#v", msgs)
+	}
+	calls := msgs[assistantIdx].ToolCalls
+	if len(calls) != 4 || len(msgs) < assistantIdx+1+len(calls) {
+		t.Fatalf("assistant calls = %#v, messages = %#v", calls, msgs)
+	}
+	for i, call := range calls {
+		result := msgs[assistantIdx+1+i]
+		if result.Role != "tool" || result.ToolCallID != call.ID {
+			t.Fatalf("result %d = %#v, want tool result for %s", i, result, call.ID)
+		}
+	}
+	if got := msgs[assistantIdx+4].Content; got != `{"status":"not_executed","reason":"per_step_limit"}` {
+		t.Fatalf("q3 result = %q, want not_executed", got)
+	}
+
+	// The skipped call shows in the event stream like a regular call.
+	sawCall, sawResult := false, false
+	for _, event := range sink.events {
+		if event.ToolCallID != "q3-r1" {
+			continue
+		}
+		switch event.Type {
+		case EventToolCall:
+			sawCall = event.Tool == "query_activities"
+		case EventToolResult:
+			sawResult = event.Summary == notExecutedToolResult
+		}
+	}
+	if !sawCall || !sawResult {
+		t.Fatalf("q3 events: call=%v result=%v in %#v", sawCall, sawResult, sink.events)
+	}
+	if done := doneEvent(t, sink.events); done.StopReason != StopReasonCompleted || done.Hops != 1 {
+		t.Fatalf("done hops=%d stop_reason=%q, want 1 and %q", done.Hops, done.StopReason, StopReasonCompleted)
+	}
+}
+
+func TestRegistryCallsOverLimitSkipsMetaCalls(t *testing.T) {
+	calls := []pendingToolCall{
+		{Name: "a"}, {Name: MetaToolLoadTools}, {Name: "b"}, {Name: MetaToolAnswerWithoutTools}, {Name: "c"},
+	}
+	if got, want := registryCallsOverLimit(calls, 1), []bool{false, false, true, false, true}; !slices.Equal(got, want) {
+		t.Fatalf("limit 1: %v, want %v", got, want)
+	}
+	if got, want := registryCallsOverLimit(calls, 0), []bool{false, false, true, false, true}; !slices.Equal(got, want) {
+		t.Fatalf("limit 0: %v, want %v", got, want)
+	}
+	if got, want := registryCallsOverLimit(calls, 3), []bool{false, false, false, false, false}; !slices.Equal(got, want) {
+		t.Fatalf("limit 3: %v, want %v", got, want)
+	}
+}
+
+func TestAgentStreamStopReasonCompletedWhenModelAnswers(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{loopCall("q", "query_activities", `{}`)}}}
+	sink := runLoopTest(t, newLoopTestAgent(`{"max_hops":6}`, runtime, lm))
+	done := doneEvent(t, sink.events)
+	if done.StopReason != StopReasonCompleted || done.Hops != 1 {
+		t.Fatalf("done hops=%d stop_reason=%q, want 1 and %q", done.Hops, done.StopReason, StopReasonCompleted)
+	}
+	raw, err := json.Marshal(done)
+	if err != nil || !strings.Contains(string(raw), `"stop_reason":"completed"`) {
+		t.Fatalf("done JSON = %s (err %v), want stop_reason", raw, err)
+	}
+}
+
+func TestAgentStreamStopReasonHopLimitWhenModelKeepsCallingTools(t *testing.T) {
+	runtime := &fakeToolRuntime{result: ToolRuntimeResult{Summary: `{"activities":[]}`}}
+	// The model returns tool calls even in the last round without tools.
+	lm := &loopModel{steps: [][]llmwire.ToolCallDelta{{loopCall("q", "query_activities", `{}`)}}, alwaysCall: true}
+	sink := runLoopTest(t, newLoopTestAgent(`{"max_hops":2}`, runtime, lm))
+	done := doneEvent(t, sink.events)
+	if done.StopReason != StopReasonHopLimit || done.Hops != 2 {
+		t.Fatalf("done hops=%d stop_reason=%q, want 2 and %q", done.Hops, done.StopReason, StopReasonHopLimit)
 	}
 }
