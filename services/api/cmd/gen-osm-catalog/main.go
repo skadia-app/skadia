@@ -15,7 +15,9 @@
 // three decimals. A ring that is not simple after that is simplified again at
 // a smaller tolerance. The entries of the former hand-written region list
 // keep their id, German label, bbox and size (legacy.go); renamed upstream
-// entries are offered under the legacy id only.
+// entries are offered under the legacy id only. An entry of the catalogue
+// already in -out that vanished upstream stays as source-missing with its
+// old values (no polygon, no updates URL), so installed areas keep their id.
 //
 // It fails on an entry no class rule matches, an id that does not match
 // ^[a-z0-9-]+$ or starts with "area-", an id collision, a subdivision that
@@ -40,9 +42,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -99,7 +103,11 @@ func run(index, out, date string) error {
 	if err != nil {
 		return err
 	}
-	cat, rep, err := build(entries, legacyRegions)
+	previous, err := readPrevious(out)
+	if err != nil {
+		return err
+	}
+	cat, rep, err := build(entries, legacyRegions, previous)
 	if err != nil {
 		return err
 	}
@@ -112,6 +120,46 @@ func run(index, out, date string) error {
 	}
 	printReport(os.Stderr, rep, len(cat), files)
 	return nil
+}
+
+// readPrevious reads the catalogue currently in dir (the committed files) in
+// its order, so entries that vanished upstream can be kept. A directory
+// without meta.json has no previous catalogue.
+func readPrevious(dir string) ([]catalogEntry, error) {
+	data, err := os.ReadFile(filepath.Join(dir, metaFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var meta catalogMeta
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return nil, fmt.Errorf("previous %s: %w", metaFile, err)
+	}
+	byID := map[string]catalogEntry{}
+	for _, name := range meta.Files {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("previous catalogue: %w", err)
+		}
+		var list []catalogEntry
+		if err := json.Unmarshal(data, &list); err != nil {
+			return nil, fmt.Errorf("previous %s: %w", name, err)
+		}
+		for _, c := range list {
+			byID[c.ID] = c
+		}
+	}
+	prev := make([]catalogEntry, 0, len(meta.Order))
+	for _, id := range meta.Order {
+		c, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("previous catalogue: ordered id %q not in its files", id)
+		}
+		prev = append(prev, c)
+	}
+	return prev, nil
 }
 
 // readIndex reads the index from a URL or a file.

@@ -302,8 +302,10 @@ func checkGroupings(entries []*upstream, simplified map[string]multiPolygon) err
 }
 
 // build assembles the catalogue: the legacy entries first in their former
-// order, then the remaining upstream entries in index order.
-func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, error) {
+// order, then the remaining upstream entries in index order, then the
+// entries of the previous catalogue (the committed files, nil on a first
+// run) that vanished upstream, in their former order (see keepVanished).
+func build(entries []*upstream, legacyList []legacy, previous []catalogEntry) ([]catalogEntry, *report, error) {
 	rep := &report{Classes: map[string]int{}, DroppedRings: map[string]int{}, RetriedRings: map[string]int{}, NestedShells: map[string]int{}, Antimeridian: map[string][]bbox{}}
 	rep.UnusedOverrides = applyISOOverrides(entries)
 	if err := classify(entries); err != nil {
@@ -473,8 +475,14 @@ func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, e
 		}
 		out = append(out, c)
 	}
+	out, kept, err := keepVanished(out, previous, notOffered)
+	if err != nil {
+		return nil, nil, err
+	}
+	rep.SourceMissing = append(rep.SourceMissing, kept...)
 	for _, c := range out {
-		if c.BBox.width() > 180 && !slices.Contains(rep.PolarCaps, c.ID) {
+		// A kept entry's bbox was accepted when it was generated.
+		if c.BBox.width() > 180 && !slices.Contains(rep.PolarCaps, c.ID) && !slices.Contains(kept, c.ID) {
 			return nil, nil, fmt.Errorf("entry %q: bbox wider than 180°", c.ID)
 		}
 		if c.BBox[0] >= c.BBox[2] || c.BBox[1] >= c.BBox[3] {
@@ -485,4 +493,48 @@ func build(entries []*upstream, legacyList []legacy) ([]catalogEntry, *report, e
 		}
 	}
 	return out, rep, nil
+}
+
+// keepVanished appends every entry of the previous catalogue whose id the
+// new one lacks, as a source-missing entry: installed areas and rectangles
+// that use the id keep their name, class, ISO codes, parent and bbox and
+// report the missing source instead of an unknown region. Like the
+// source-missing legacy entries it keeps its last download URL (the loader
+// requires one) and has no updates URL, upstream id or polygon. It fails
+// when a vanished id is now offered under a legacy id (a renamed entry
+// needs a legacy target, not a dead copy) and when a kept entry's parent or
+// continent is in neither catalogue.
+func keepVanished(out, previous []catalogEntry, notOffered map[string]bool) ([]catalogEntry, []string, error) {
+	have := make(map[string]bool, len(out)+len(previous))
+	for _, c := range out {
+		have[c.ID] = true
+	}
+	var kept []string
+	for _, p := range previous {
+		if have[p.ID] {
+			continue
+		}
+		if notOffered[p.ID] {
+			return nil, nil, fmt.Errorf("entry %q of the previous catalogue is now offered under a legacy id: keep it as a legacy entry instead", p.ID)
+		}
+		out = append(out, catalogEntry{
+			ID: p.ID, Name: p.Name, Label: p.Label, Parent: p.Parent, Continent: p.Continent,
+			Class: p.Class, ISO: slices.Clone(p.ISO), PBFURL: p.PBFURL, BBox: p.BBox,
+			SizeMB: p.SizeMB, SourceMissing: true,
+		})
+		have[p.ID] = true
+		kept = append(kept, p.ID)
+	}
+	for _, c := range out[len(out)-len(kept):] {
+		if c.Parent != "" && !have[c.Parent] {
+			return nil, nil, fmt.Errorf("kept entry %q: parent %q is in neither catalogue", c.ID, c.Parent)
+		}
+		if !have[c.Continent] {
+			return nil, nil, fmt.Errorf("kept entry %q: continent %q is in neither catalogue", c.ID, c.Continent)
+		}
+		if c.PBFURL == "" {
+			return nil, nil, fmt.Errorf("kept entry %q has no download URL", c.ID)
+		}
+	}
+	return out, kept, nil
 }
