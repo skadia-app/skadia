@@ -43,8 +43,8 @@ type GeodataHandler struct {
 	// a feature is offered only when its capability is. nil offers every
 	// feature.
 	Configured func(capability string) bool
-	// Settings holds geodata.defaults; nil serves the built-in default and
-	// refuses PUT /defaults.
+	// Settings holds geodata.defaults and geodata.max_bbox_sq_deg; nil
+	// serves the built-in defaults and refuses PUT /defaults.
 	Settings GeodataSettings
 	// Sizes and Replication answer plans (one HEAD request per unknown
 	// source size, one state request per refreshed source); nil falls back
@@ -150,13 +150,26 @@ func (g *GeodataHandler) requireAdopted(w http.ResponseWriter, r *http.Request) 
 
 func (g *GeodataHandler) planEnv() geodata.PlanEnv {
 	return geodata.PlanEnv{
-		DB:          g.DB,
-		Volumes:     g.Volumes,
-		CheckDisk:   g.CheckDisk,
-		Sizes:       g.Sizes,
-		Replication: g.Replication,
-		Now:         g.Now,
+		DB:           g.DB,
+		Volumes:      g.Volumes,
+		CheckDisk:    g.CheckDisk,
+		Sizes:        g.Sizes,
+		Replication:  g.Replication,
+		Now:          g.Now,
+		MaxBBoxSqDeg: g.maxBBoxSqDeg(),
 	}
+}
+
+// maxBBoxSqDeg returns the largest rectangle area in square degrees (the
+// setting geodata.max_bbox_sq_deg); the default when the setting is missing
+// or invalid.
+func (g *GeodataHandler) maxBBoxSqDeg() float64 {
+	if g.Settings != nil {
+		if n, err := settings.ParseGeodataMaxBBoxSqDeg(g.Settings.Get(settings.GeodataMaxBBoxSqDegKey).Value); err == nil {
+			return n
+		}
+	}
+	return geodata.DefaultMaxBBoxSqDeg
 }
 
 // offered returns the features this server offers.
@@ -186,6 +199,12 @@ func (g *GeodataHandler) requestRun(ctx context.Context) {
 // 404 unknown area, 409 conflicts with the area's state, 422 a request the
 // rules of areas reject; anything else is logged and answered with 500.
 func writeGeodataError(w http.ResponseWriter, r *http.Request, err error) {
+	// An AreaError wraps ErrInvalidArea: its own code and parameters win
+	// over the generic mapping below.
+	if ae, ok := errors.AsType[*geodata.AreaError](err); ok {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, ae.Code, ae.Error(), ae.Params)
+		return
+	}
 	if fe, ok := errors.AsType[*geodata.FeatureError](err); ok {
 		details := map[string]any{}
 		if fe.Feature != "" {
@@ -256,17 +275,31 @@ func areaPathID(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // GeodataCatalogEntry is one region of the catalogue.
 type GeodataCatalogEntry struct {
-	ID        string       `json:"id"`
-	Label     string       `json:"label"`
-	Continent string       `json:"continent"`
-	BBox      geodata.BBox `json:"bbox"`
-	SizeMB    int          `json:"size_mb"`
-	Installed bool         `json:"installed"`
+	ID string `json:"id"`
+	// Label is the default label of an area of this region (the German
+	// label of a former hand-written entry, else the upstream name).
+	Label string `json:"label"`
+	// Name is the upstream name.
+	Name string `json:"name"`
+	// Continent is the id of the top-level ancestor.
+	Continent string `json:"continent"`
+	// Parent is the id of the parent ("" at the top level).
+	Parent string          `json:"parent"`
+	Class  osm.RegionClass `json:"class"`
+	ISO    []string        `json:"iso"`
+	BBox   geodata.BBox    `json:"bbox"`
+	SizeMB int             `json:"size_mb"` // 0 = unknown
+	// Installed marks a region that is an area.
+	Installed bool `json:"installed"`
+	// SourceMissing marks a region that no longer exists upstream: it is
+	// listed to name existing areas but cannot be added.
+	SourceMissing bool `json:"source_missing"`
 }
 
-// GetCatalog returns the catalogue regions, marking those that are areas.
-// The size is the remembered size of the source file when one is known,
-// else the catalogue's estimate.
+// GetCatalog returns the catalogue regions, marking those that are areas
+// and those that can no longer be added (source_missing). The size is the
+// remembered size of the source file when one is known, else the
+// catalogue's hint (0 = unknown).
 // GET /api/v1/admin/geodata/catalog
 func (g *GeodataHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
@@ -295,9 +328,14 @@ func (g *GeodataHandler) GetCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]GeodataCatalogEntry, 0, len(osm.Regions))
 	for _, reg := range osm.Regions {
+		iso := reg.ISO
+		if iso == nil {
+			iso = []string{}
+		}
 		e := GeodataCatalogEntry{
-			ID: reg.ID, Label: reg.Label, Continent: reg.Continent, BBox: geodata.RegionBBox(reg),
-			SizeMB: reg.SizeMB, Installed: installed[reg.ID],
+			ID: reg.ID, Label: reg.Label, Name: reg.Name, Continent: reg.Continent, Parent: reg.Parent,
+			Class: reg.Class, ISO: iso, BBox: geodata.RegionBBox(reg),
+			SizeMB: reg.SizeMB, Installed: installed[reg.ID], SourceMissing: reg.SourceMissing,
 		}
 		if b, ok := sizes[reg.ID]; ok {
 			e.SizeMB = int(math.Ceil(float64(b) / (1 << 20)))
@@ -340,19 +378,45 @@ func (g *GeodataHandler) writeArea(w http.ResponseWriter, r *http.Request, statu
 	httputil.WriteJSON(w, status, views[0])
 }
 
-// createAreaRequest is the body of POST /areas.
+// createAreaRequest is the body of POST /areas: a catalogue region
+// (kind catalog, region_id) or a rectangle (kind bbox, label, bbox).
 type createAreaRequest struct {
-	Kind            string    `json:"kind"`
-	RegionID        string    `json:"region_id"`
-	Features        []string  `json:"features"`
-	Categories      *[]string `json:"categories"`
-	AutoUpdate      *bool     `json:"auto_update"`
-	IgnoreDiskCheck bool      `json:"ignore_disk_check"`
+	Kind            string        `json:"kind"`
+	RegionID        string        `json:"region_id"`
+	Label           string        `json:"label"`
+	BBox            *geodata.BBox `json:"bbox"`
+	Features        []string      `json:"features"`
+	Categories      *[]string     `json:"categories"`
+	AutoUpdate      *bool         `json:"auto_update"`
+	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
 }
 
-// CreateArea adds a catalogue region as an area and requests a run.
+// offeredRegion returns the catalogue region an add names. A region that
+// no longer exists upstream (source_missing) is not offered for adding.
+func offeredRegion(id string) (osm.Region, error) {
+	reg, ok := osm.RegionByID(id)
+	if !ok || !geodata.ValidID(id) {
+		return osm.Region{}, fmt.Errorf("%w: %q", geodata.ErrUnknownRegion, id)
+	}
+	if reg.SourceMissing {
+		return osm.Region{}, fmt.Errorf("%w: %q no longer exists upstream", geodata.ErrUnknownRegion, id)
+	}
+	return reg, nil
+}
+
+// missingBBox is the error of a rectangle add without a rectangle.
+func (g *GeodataHandler) missingBBox() error {
+	return &geodata.AreaError{Code: geodata.CodeBBoxInvalid,
+		Params:  map[string]any{"rule": geodata.RectangleRuleRange, "max_sq_deg": g.maxBBoxSqDeg()},
+		Message: "rectangle: bbox is required"}
+}
+
+// CreateArea adds a catalogue region or a rectangle as an area and requests
+// a run. A rectangle gets a generated id and the sources the source choice
+// picks.
 // POST /api/v1/admin/geodata/areas → 201 Area; 409 id exists or adoption
-// pending; 422 rules.
+// pending; 422 rules (bbox_invalid, no_source, unknown_region, the feature
+// and category codes).
 func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -364,16 +428,31 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if !decodeGeodataBody(w, r, &req, false) {
 		return
 	}
-	if req.Kind != geodata.AreaKindCatalog {
+	switch req.Kind {
+	case geodata.AreaKindCatalog:
+		if req.Label != "" || req.BBox != nil {
+			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrInvalidArea,
+				"a catalogue area takes its label and bbox from the catalogue", nil)
+			return
+		}
+	case geodata.AreaKindBBox:
+		if req.RegionID != "" {
+			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrInvalidArea,
+				"a rectangle area has no region_id", nil)
+			return
+		}
+	default:
 		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrInvalidArea,
-			fmt.Sprintf("kind must be %q", geodata.AreaKindCatalog), nil)
+			fmt.Sprintf("kind must be %q or %q", geodata.AreaKindCatalog, geodata.AreaKindBBox), nil)
 		return
 	}
-	reg, ok := osm.RegionByID(req.RegionID)
-	if !ok || !geodata.ValidID(req.RegionID) {
-		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrUnknownRegion,
-			fmt.Sprintf("unknown catalogue region %q", req.RegionID), nil)
-		return
+	var reg osm.Region
+	if req.Kind == geodata.AreaKindCatalog {
+		var err error
+		if reg, err = offeredRegion(req.RegionID); err != nil {
+			writeGeodataError(w, r, err)
+			return
+		}
 	}
 	fs, err := geodata.ValidateFeatures(req.Features, g.Configured)
 	if err != nil {
@@ -388,11 +467,23 @@ func (g *GeodataHandler) CreateArea(w http.ResponseWriter, r *http.Request) {
 	if req.Categories != nil {
 		cats = *req.Categories
 	}
-	a, err := geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
-		ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
-		Features: fs, Categories: cats, AutoUpdate: autoUpdate,
-		Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
-	}, geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck})
+	opts := geodata.ActionOptions{IgnoreDisk: req.IgnoreDiskCheck}
+	var a geodata.Area
+	if req.Kind == geodata.AreaKindBBox {
+		if req.BBox == nil {
+			writeGeodataError(w, r, g.missingBBox())
+			return
+		}
+		a, _, err = geodata.CreateRectangleArea(r.Context(), g.DB, geodata.NewRectangle{
+			Label: req.Label, BBox: *req.BBox, Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+		}, g.maxBBoxSqDeg(), opts)
+	} else {
+		a, err = geodata.CreateArea(r.Context(), g.DB, geodata.NewArea{
+			ID: reg.ID, Kind: geodata.AreaKindCatalog, Label: reg.Label, BBox: geodata.RegionBBox(reg),
+			Features: fs, Categories: cats, AutoUpdate: autoUpdate,
+			Sources: []geodata.NewSource{{ID: reg.ID, PBFURL: reg.URL}},
+		}, opts)
+	}
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
@@ -555,16 +646,18 @@ func (g *GeodataHandler) AreaAction(w http.ResponseWriter, r *http.Request) {
 
 // planAreaRequest is the area part of a plan change: the body of POST
 // /areas for add, of PATCH /areas/{id} for update. Fields that do not
-// change the work (label, auto_update, ignore_disk_check) are accepted and
-// ignored.
+// change the work (auto_update, ignore_disk_check, the label of a
+// catalogue area or of an update) are accepted and ignored; the label of a
+// rectangle add is checked as the add would check it.
 type planAreaRequest struct {
-	Kind            string    `json:"kind"`
-	RegionID        string    `json:"region_id"`
-	Features        []string  `json:"features"`
-	Categories      *[]string `json:"categories"`
-	AutoUpdate      *bool     `json:"auto_update"`
-	Label           *string   `json:"label"`
-	IgnoreDiskCheck bool      `json:"ignore_disk_check"`
+	Kind            string        `json:"kind"`
+	RegionID        string        `json:"region_id"`
+	Label           *string       `json:"label"`
+	BBox            *geodata.BBox `json:"bbox"`
+	Features        []string      `json:"features"`
+	Categories      *[]string     `json:"categories"`
+	AutoUpdate      *bool         `json:"auto_update"`
+	IgnoreDiskCheck bool          `json:"ignore_disk_check"`
 }
 
 type planChangeRequest struct {
@@ -614,8 +707,23 @@ func (g *GeodataHandler) Plan(w http.ResponseWriter, r *http.Request) {
 				writeGeodataInvalid(w, "an add change needs area")
 				return
 			}
-			if pc.Area.RegionID == "" {
-				pc.Area.RegionID = c.ID
+			switch pc.Area.Kind {
+			case geodata.AreaKindBBox:
+				// The plan names a new rectangle new-<n>; an id or a region
+				// of the request plays no part.
+				pc.Area.RegionID = ""
+				pc.Area.BBox = c.Area.BBox
+				if c.Area.Label != nil {
+					pc.Area.Label = *c.Area.Label
+				}
+			case "", geodata.AreaKindCatalog:
+				if pc.Area.RegionID == "" {
+					pc.Area.RegionID = c.ID
+				}
+				if _, err := offeredRegion(pc.Area.RegionID); err != nil {
+					writeGeodataError(w, r, err)
+					return
+				}
 			}
 			pc.ID = ""
 			if err := g.checkPlanFeatures(ctx, pc.Area.Features, ""); err != nil {

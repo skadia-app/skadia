@@ -242,6 +242,10 @@ func TestGeodataAPI_CreateArea(t *testing.T) {
 	for _, tc := range []struct{ body, code string }{
 		{`{"kind":"catalog","region_id":"atlantis","features":["osm_data"]}`, geodataErrUnknownRegion},
 		{`{"kind":"bbox","region_id":"austria","features":["osm_data"]}`, geodataErrInvalidArea},
+		{`{"kind":"square","region_id":"austria","features":["osm_data"]}`, geodataErrInvalidArea},
+		{`{"kind":"catalog","region_id":"austria","label":"Mine","features":["osm_data"]}`, geodataErrInvalidArea},
+		// No longer upstream: listed in the catalogue, not offered for adding.
+		{`{"kind":"catalog","region_id":"san-marino","features":["osm_data"]}`, geodataErrUnknownRegion},
 		{`{"kind":"catalog","region_id":"austria","features":["coverage"]}`, geodata.CodeRequirementMissing},
 		{`{"kind":"catalog","region_id":"austria","features":[]}`, geodata.CodeNoFeature},
 		{`{"kind":"catalog","region_id":"austria","features":["teleport"]}`, geodata.CodeUnknownFeature},

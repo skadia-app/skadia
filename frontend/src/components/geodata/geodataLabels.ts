@@ -463,6 +463,11 @@ export function planWarningText(w: GeoPlanWarning, areaLabel: (id: string) => st
       return i18n.t(`geodata.planWarnings.${w.code}`, { area, areas: areaList(params.areas, areaLabel) })
     case 'size_unknown':
       return i18n.t('geodata.planWarnings.size_unknown', { source })
+    // `area` is the new rectangle (`new-<n>`), `inside` the area it lies in.
+    case 'inside_area':
+      return i18n.t('geodata.planWarnings.inside_area', {
+        inside: typeof params.inside === 'string' ? areaLabel(params.inside) : '',
+      })
     default: {
       const key = `geodata.planWarnings.${w.code}`
       return i18n.exists(key) ? i18n.t(key, { area }) : i18n.t('geodata.planWarnings.unknown', { code: w.code })
