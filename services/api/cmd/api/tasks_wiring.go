@@ -131,9 +131,11 @@ const osmIndexRetry = 10 * time.Minute
 // maintenanceDeps are the bodies and switches of the maintenance tasks.
 // A nil body of an optional task leaves the task unregistered.
 type maintenanceDeps struct {
-	importLogCleanup  func(context.Context) error
-	tokenCleanup      func(context.Context) error
-	purgeDeletedUsers func(context.Context) error
+	importLogCleanup   func(context.Context) error
+	gdprArtifacts      func(context.Context) error
+	localTransferFiles func(context.Context) error
+	tokenCleanup       func(context.Context) error
+	purgeDeletedUsers  func(context.Context) error
 	// purgeNeedsLibrary: the purge deletes files of a local store, so only a
 	// worker that mounts the library volume may run it.
 	purgeNeedsLibrary bool
@@ -154,6 +156,8 @@ type maintenanceDeps struct {
 // maintenance task keys.
 const (
 	taskImportLogStaleCleanup = "maintenance.import_log_stale_cleanup"
+	taskGDPRArtifacts         = "maintenance.gdpr_artifacts"
+	taskLocalTransferFiles    = "maintenance.local_transfer_files"
 	taskTokenCleanup          = "maintenance.token_cleanup"
 	taskPurgeDeletedUsers     = "maintenance.purge_deleted_users"
 	taskOSMRequiredIndexes    = "maintenance.osm_required_indexes"
@@ -194,6 +198,18 @@ func lightClusterTask(key string, timing tasks.Timing, runAtStart bool, body fun
 // former background loops of the server process.
 func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps) {
 	register(lightClusterTask(taskImportLogStaleCleanup, intervalTiming(10*time.Minute), false, d.importLogCleanup))
+	register(lightClusterTask(taskGDPRArtifacts, intervalTiming(5*time.Minute), false, d.gdprArtifacts))
+
+	// Local export and import files live in each instance's temp dir: every
+	// instance cleans up its own.
+	register(tasks.Definition{
+		Key:           taskLocalTransferFiles,
+		Scope:         tasks.ScopeSystem,
+		Locality:      tasks.Instance,
+		Hidden:        true,
+		InstanceEvery: 5 * time.Minute,
+		Run:           runOnly(d.localTransferFiles),
+	})
 
 	register(lightClusterTask(taskTokenCleanup, dailyTiming("03:30"), true, d.tokenCleanup))
 
@@ -239,6 +255,8 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 func validateMaintenanceDeps(d maintenanceDeps) error {
 	for name, fn := range map[string]func(context.Context) error{
 		taskImportLogStaleCleanup: d.importLogCleanup,
+		taskGDPRArtifacts:         d.gdprArtifacts,
+		taskLocalTransferFiles:    d.localTransferFiles,
 		taskTokenCleanup:          d.tokenCleanup,
 		taskPurgeDeletedUsers:     d.purgeDeletedUsers,
 		taskOSMRequiredIndexes:    d.osmIndexes,

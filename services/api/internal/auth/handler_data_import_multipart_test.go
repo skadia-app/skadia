@@ -473,7 +473,9 @@ func TestUploadingSessionSurvivesThirtyMinuteStaleRule(t *testing.T) {
 		t.Fatalf("age job: %v", err)
 	}
 
-	h.cleanupStaleImportJobs(context.Background())
+	if err := h.cleanupStaleImportJobs(context.Background()); err != nil {
+		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	}
 
 	var status string
 	if err := h.DB.Pool.QueryRow(context.Background(), `SELECT status FROM background_jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
@@ -496,7 +498,9 @@ func TestExpiredMultipartUploadSessionDeletesArtifacts(t *testing.T) {
 		t.Fatalf("expire job: %v", err)
 	}
 
-	h.cleanupStaleImportJobs(context.Background())
+	if err := h.cleanupStaleImportJobs(context.Background()); err != nil {
+		t.Fatalf("cleanupStaleImportJobs: %v", err)
+	}
 
 	if err := assertImportArtifactPrefixMissing(t, store.LocalStore, userID, jobID); err != nil {
 		t.Fatal(err)
