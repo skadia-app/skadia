@@ -118,7 +118,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	other := adoptedArea(FeatureOSMData)
 	other.ID, other.SourceIDs = "testland-stats", []string{}
 	other.LastRunStats = map[string]StepStats{
-		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb, FilteredBytes: 70 * mb},
+		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 1500 * mb, FilteredBytes: 70 * mb},
 		string(StepOSMEnrich): {Seconds: 100, SourceBytes: 100 * mb},
 	}
 	if err := InsertAreaRow(ctx, tx, other); err != nil {
@@ -131,7 +131,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	}
 	ap := p.Areas[0]
 	imp := findStep(t, ap, StepOSMImport)
-	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 7*4500*mb || imp.DatabasePersistent != 0 {
+	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 15*4500*mb || imp.DatabasePersistent != 0 {
 		t.Fatalf("import = %+v", imp)
 	}
 	// 20 s/MB import + 1 s/MB enrichment, every step measured.
@@ -457,13 +457,15 @@ func TestPlanDB_CellSizeMedianNeedsFiveCells(t *testing.T) {
 func TestPlanDB_FilteredAndEnrichmentRates(t *testing.T) {
 	tx := adoptTestTx(t)
 	r, err := loadRates(context.Background(), tx, []Area{{LastRunStats: map[string]StepStats{
-		string(StepOSMImport): {Seconds: 10, SourceBytes: 100 * mb, FilteredBytes: 70 * mb},
+		string(StepOSMImport): {Seconds: 10, SourceBytes: 100 * mb, FilteredBytes: 70 * mb, DBBytes: 350 * mb},
 		string(StepOSMEnrich): {Seconds: 5, SourceBytes: 100 * mb, DBBytes: 90 * mb},
+	}}, {LastRunStats: map[string]StepStats{
+		string(StepOSMImport): {Seconds: 2, SourceBytes: 40 * mb, DBBytes: 150 * mb},
 	}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.filteredPerByte != 0.7 || r.dbEnrichPerByte != 0.9 {
+	if r.filteredPerByte != 0.7 || r.dbEnrichPerByte != 0.9 || r.dbPerByteMaxSource != 100*mb {
 		t.Fatalf("rates %+v", r)
 	}
 }

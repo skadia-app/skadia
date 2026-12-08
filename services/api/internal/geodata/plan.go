@@ -389,7 +389,10 @@ type rates struct {
 	secPerCell    map[StepID]float64 // the four cell steps
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
-	dbPeakPerByte float64
+	// dbPerByteMaxSource is the largest source of the imports dbPerByte
+	// was measured on.
+	dbPerByteMaxSource int64
+	dbPeakPerByte      float64
 	// dbEnrichPerByte is the database growth of a first enrichment per
 	// source byte.
 	dbEnrichPerByte float64
@@ -449,6 +452,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 			if step == StepOSMImport {
 				if st.DBBytes > 0 {
 					dbF = append(dbF, float64(st.DBBytes)/float64(st.SourceBytes))
+					r.dbPerByteMaxSource = max(r.dbPerByteMaxSource, st.SourceBytes)
 				}
 				if st.DBPeakBytes > 0 {
 					peakF = append(peakF, float64(st.DBPeakBytes)/float64(st.SourceBytes))
@@ -997,17 +1001,41 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 		}
 	}
 	st.Volumes = []PlanVolume{vol}
-	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPeakPerSourceByte)
-	st.dbMeasured = b.r.dbPerByte > 0 && b.r.dbPeakPerByte > 0
-	if st.dbMeasured {
-		persistentF, peakF = b.r.dbPerByte, b.r.dbPeakPerByte
-	}
-	if a.OSMGeneration == 0 {
-		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
-	}
+	// The disk check protects against a full disk, so understating the
+	// database is the dangerous direction: a measured factor may lower an
+	// estimate only where it is representative. The peak grows faster than
+	// the source (5.9 times a 48 MB source, 12.6 times a 308 MB one), so a
+	// measured peak never goes below the start value. The lasting growth
+	// is nearly proportional (3.5 and 3.7 times the source); a measured
+	// factor stands unless every region it comes from is smaller than half
+	// the source planned, then the start value is its floor.
+	peakF, peakMeasured := dbFactor(b.r.dbPeakPerByte, startDBPeakPerSourceByte, true)
+	st.dbMeasured = peakMeasured
 	st.DatabaseTransient = int64(peakF * float64(sourceBytes))
+	if a.OSMGeneration == 0 {
+		small := b.r.dbPerByteMaxSource > 0 && 2*b.r.dbPerByteMaxSource < sourceBytes
+		persistentF, persistentMeasured := dbFactor(b.r.dbPerByte, startDBPerSourceByte, small)
+		st.DatabasePersistent = int64(persistentF * float64(sourceBytes))
+		st.dbMeasured = st.dbMeasured && persistentMeasured
+	}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
 	b.add(st)
+}
+
+// dbFactor returns the database factor of an import: the measured one, or
+// the start value when nothing is measured or, with floor, when the start
+// value is larger. measured reports whether a measured factor exists: a
+// floored figure counts as measured too, because the floor is a deliberate
+// safety value, not a rough guess, and the disk check must not add its
+// margin for rough figures on top of it.
+func dbFactor(measured, start float64, floor bool) (float64, bool) {
+	switch {
+	case measured <= 0:
+		return start, false
+	case floor && start > measured:
+		return start, true
+	}
+	return measured, true
 }
 
 // enrichStep estimates osm_enrich: the first enrichment of an area rewrites
