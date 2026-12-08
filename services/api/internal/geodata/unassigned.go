@@ -280,10 +280,13 @@ type IntermediateKind string
 
 const (
 	// IntermediateSource: source files <id>-latest.osm.pbf that no area
-	// lists in its sources.
+	// lists in its sources, with the files beside them that belong to the
+	// same source (filtered copy, partial download, update output,
+	// temporary output).
 	IntermediateSource IntermediateKind = "source"
 	// IntermediateFiltered: the filtered copies <stem>-filtered.osm.pbf of
-	// source files and extracts, with the filter's temporary output.
+	// the sources the areas use and of the extracts, with the filter's
+	// temporary output.
 	IntermediateFiltered IntermediateKind = "filtered"
 	// IntermediateExtract: the extracts of rectangle areas, their temporary
 	// output and the directories of their parts.
@@ -294,13 +297,14 @@ const (
 	// IntermediatePatched: the output of a source update and the
 	// directories of its diff downloads.
 	IntermediatePatched IntermediateKind = "patched"
-	// IntermediateSegmentBuild: the merged input and the work directory of
-	// the local segment build.
+	// IntermediateSegmentBuild: the work directories of the local segment
+	// build.
 	IntermediateSegmentBuild IntermediateKind = "segment_build"
 	// IntermediateLandmarkCheckpoint: the checkpoints of the landmark
 	// preprocessing in the routing tile directory.
 	IntermediateLandmarkCheckpoint IntermediateKind = "landmark_checkpoint"
-	// IntermediateTileTemp: routing tiles being written.
+	// IntermediateTileTemp: grid files being written: routing tiles and
+	// coverage cells.
 	IntermediateTileTemp IntermediateKind = "tile_temp"
 	// IntermediateDEMSource: the elevation source GeoTIFFs in
 	// DEM_DATA_DIR/glo30_tiles (input of the raster import).
@@ -332,28 +336,20 @@ type IntermediateFile struct {
 	Dir   bool
 }
 
-// Names of the intermediate files that are not built from a source path.
-const (
-	segmentMergedName = "brouter-merged.osm.pbf" // OSM data directory (osm.BuildBRouterSegments)
-	segmentWorkDir    = "brouter-tmp"            // segment directory (osm.BuildBRouterSegments)
-	demSourceSuffix   = ".tif"
-)
-
-// Patterns of the routing tile directory: tiles being written
-// (<tile>.tmp), landmark checkpoints and their temporary files.
-var (
-	tileTempPatterns           = []string{"tile_*.bin.tmp"}
-	landmarkCheckpointPatterns = []string{"landmark_checkpoint_*.bin", "lm_ckpt_*.tmp"}
-)
+// demSourceSuffix ends the elevation source files (any case).
+const demSourceSuffix = ".tif"
 
 // ListIntermediate lists the intermediate files on disk by kind, in the
 // directories that are configured. areas must be the full area list: a
 // source file counts as intermediate only when no area lists its id in
 // SourceIDs, and the extract of a rectangle area is the file named after
-// the area. Only entries directly inside the data directories are listed;
-// symbolic links never. A directory that cannot be read is logged and
-// skipped. Every kind is in the result, nil when nothing was found; entries
-// are ordered by path.
+// the area. The name patterns are those prepareRun clears after killed
+// runs. Only entries directly inside the data directories (for coverage:
+// inside its layer directories) are listed; symbolic links never. A
+// directory that cannot be read is logged and skipped. Every kind is in the
+// result, nil when nothing was found; entries are ordered by path. The
+// cleanup of an intermediate kind deletes exactly what this lists
+// (IntermediateFiles).
 func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateFile {
 	out := map[IntermediateKind][]IntermediateFile{}
 	for _, k := range AllIntermediateKinds {
@@ -380,9 +376,9 @@ func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateF
 	if d.BRouter != "" {
 		listDir(d.BRouter, func(name string, f IntermediateFile) {
 			switch {
-			case f.Dir && name == segmentWorkDir:
+			case f.Dir && matchAny(segmentBuildTempPatterns, name):
 				add(IntermediateSegmentBuild, f)
-			case !f.Dir && matchAny(segmentTempPatterns, name):
+			case !f.Dir && matchAny(segmentDownloadTempPatterns, name):
 				add(IntermediatePart, f)
 			}
 		})
@@ -403,10 +399,23 @@ func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateF
 			case f.Dir:
 			case matchAny(tileTempPatterns, name):
 				add(IntermediateTileTemp, f)
-			case matchAny(landmarkCheckpointPatterns, name):
+			case matchAny(landmarkCheckpointPatterns, name), matchAny(landmarkTempPatterns, name):
 				add(IntermediateLandmarkCheckpoint, f)
 			}
 		})
+	}
+	if d.Coverage != "" {
+		layers, err := coverageLayerDirs(d.Coverage)
+		if err != nil {
+			slog.Warn("geodata: listing intermediate files failed", "dir", d.Coverage, "error", err)
+		}
+		for _, l := range layers {
+			listDir(filepath.Join(d.Coverage, l), func(name string, f IntermediateFile) {
+				if !f.Dir && matchAny(coverageTempPatterns, name) {
+					add(IntermediateTileTemp, f)
+				}
+			})
+		}
 	}
 	for k := range out {
 		slices.SortFunc(out[k], func(a, b IntermediateFile) int { return strings.Compare(a.Path, b.Path) })
@@ -414,8 +423,15 @@ func ListIntermediate(d Dirs, areas []Area) map[IntermediateKind][]IntermediateF
 	return out
 }
 
-// osmIntermediateKind classifies an entry of the OSM data directory.
+// osmIntermediateKind classifies an entry of the OSM data directory. The
+// files of a source no area uses (sourceFilePaths) are all source: deleting
+// that kind removes the source with everything beside it.
 func osmIntermediateKind(name string, dir bool, referenced, extracts map[string]bool) (IntermediateKind, bool) {
+	if !dir {
+		if id, ok := sourceFileOwner(name); ok && !referenced[id] && !extracts[id] {
+			return IntermediateSource, true
+		}
+	}
 	if dir {
 		switch {
 		case strings.HasPrefix(name, extractWorkPrefix):
@@ -434,20 +450,34 @@ func osmIntermediateKind(name string, dir bool, referenced, extracts map[string]
 		return IntermediatePatched, true
 	case strings.HasSuffix(name, SourceFileSuffix+".tmp"):
 		return IntermediateExtract, true
-	case name == segmentMergedName:
-		return IntermediateSegmentBuild, true
 	}
-	id, ok := strings.CutSuffix(name, SourceFileSuffix)
-	if !ok || !ValidID(id) {
-		return "", false
-	}
-	switch {
-	case extracts[id]:
+	if id, ok := strings.CutSuffix(name, SourceFileSuffix); ok && ValidID(id) && extracts[id] {
 		return IntermediateExtract, true
-	case referenced[id]:
-		return "", false
 	}
-	return IntermediateSource, true
+	return "", false
+}
+
+// sourceFileSuffixes are the name endings of the files of one source
+// (sourceFilePaths of <id>-latest.osm.pbf without the id), longest first.
+var sourceFileSuffixes = func() []string {
+	const id = "x"
+	var out []string
+	for _, p := range sourceFilePaths(id + SourceFileSuffix) {
+		out = append(out, strings.TrimPrefix(p, id))
+	}
+	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	return out
+}()
+
+// sourceFileOwner returns the source id a file of the OSM data directory
+// belongs to (one of sourceFilePaths of <id>-latest.osm.pbf).
+func sourceFileOwner(name string) (string, bool) {
+	for _, suf := range sourceFileSuffixes {
+		if id, ok := strings.CutSuffix(name, suf); ok && ValidID(id) {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // listDir calls fn for every regular file and directory directly inside
