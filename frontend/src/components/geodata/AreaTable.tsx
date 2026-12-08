@@ -70,6 +70,8 @@ const NO_RETRY_CODES = new Set<string>([
   GEO_ERROR_CODES.failedBeforeAdoption,
   // The area must be recreated; a retry fails the same way.
   GEO_ERROR_CODES.sourcesInvalid,
+  // The upstream region is gone; the admin replaces the area.
+  GEO_ERROR_CODES.sourceGone,
 ])
 
 interface PrimaryAction {

@@ -10337,7 +10337,8 @@
       "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
       "osm_import_failed": "Importing the map data failed. Check the server log for details.",
       "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
-      "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again."
+      "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again.",
+      "source_gone": "The region is no longer offered: the present map file is kept but can no longer be updated. Replace the area with a rectangle or another region."
     },
     "plan": {
       "title": "What happens",
@@ -10377,9 +10378,10 @@
       "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again.",
       "inside_area": "The section lies entirely within {{inside}}; this is only useful for other functions.",
       "approximate_border": "The border between {{a}} and {{b}} is only approximate. Add one of the countries as a whole region to make it exact.",
-      "source_missingNoSource": "{{area}}: a region of this area no longer exists; its map file can no longer be downloaded. Add the area again.",
-      "source_missing": "{{area}}: the region {{source}} no longer exists; its map file can no longer be downloaded. Add the area again.",
-      "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case)."
+      "source_missingNoSource": "{{area}}: a region of this area is no longer offered, so it is skipped as a source. This part may stay without map data.",
+      "source_missing": "{{area}}: the region {{source}} is no longer offered, so it is skipped as a source. This part may stay without map data.",
+      "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case).",
+      "source_gone": "{{area}}: the region {{source}} is no longer offered. The present data is kept but is no longer updated. Replace the area with a rectangle or another region."
     },
     "presets": {
       "all": "Everything (server standard)",
@@ -10432,7 +10434,8 @@
       "largeGroup": "Large collections",
       "searchResults": "Search results",
       "groupOther": "Other",
-      "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
+      "autoUpdateNeedsMapData": "Automatic updates exist only with map data.",
+      "createWarnings": "Notes on the new area"
     },
     "bboxPicker": {
       "mapLabel": "Map for drawing the section",
@@ -10497,7 +10500,8 @@
       "senegal-and-gambia": "Senegal and Gambia",
       "ireland": "Ireland and Northern Ireland",
       "north-macedonia": "North Macedonia",
-      "south-africa": "South Africa and Lesotho"
+      "south-africa": "South Africa and Lesotho",
+      "ile-de-clipperton": "Clipperton Island"
     },
     "categoryGroups": {
       "pois": "Places",
@@ -10629,7 +10633,13 @@
     "defaults": {
       "description": "Preselection for new areas (\"Everything (server standard)\" in the dialog).",
       "saved": "Server standard saved",
-      "saveFailed": "The server standard could not be saved"
+      "saveFailed": "The server standard could not be saved",
+      "maxBBoxLabel": "Largest rectangle area",
+      "maxBBoxUnit": "square degrees",
+      "maxBBoxHint": "Largest area of a rectangle area in square degrees (width × height).",
+      "maxBBoxInvalid": "Enter a number from {{min}} to {{max}}.",
+      "maxBBoxSaved": "Size limit for rectangle areas saved",
+      "maxBBoxSaveFailed": "Size limit for rectangle areas could not be saved"
     },
     "expert": {
       "intro": "Actions without a counterpart on the areas. They act on all existing data.",
