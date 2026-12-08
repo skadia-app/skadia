@@ -10657,12 +10657,6 @@
         "button": "Build",
         "started": "Building the BRouter segments started"
       },
-      "landmarks": {
-        "title": "Recalculate landmarks",
-        "description": "Recalculates the landmarks of all routing tiles.",
-        "button": "Recalculate",
-        "started": "Landmark calculation started"
-      },
       "enrichment": {
         "title": "Repeat the enrichment",
         "description": "Repeats the enrichment of the ways for all imported map data.",

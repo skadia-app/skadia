@@ -10657,12 +10657,6 @@
         "button": "Construire",
         "started": "Construction des segments BRouter démarrée"
       },
-      "landmarks": {
-        "title": "Recalculer les repères",
-        "description": "Recalcule les repères de toutes les tuiles de routage.",
-        "button": "Recalculer",
-        "started": "Calcul des repères démarré"
-      },
       "enrichment": {
         "title": "Relancer l'enrichissement",
         "description": "Relance l'enrichissement des chemins pour toutes les données cartographiques importées.",

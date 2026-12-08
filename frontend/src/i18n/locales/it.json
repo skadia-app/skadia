@@ -10657,12 +10657,6 @@
         "button": "Costruisci",
         "started": "Costruzione dei segmenti BRouter avviata"
       },
-      "landmarks": {
-        "title": "Ricalcola i punti di riferimento",
-        "description": "Ricalcola i punti di riferimento di tutte le tile di routing.",
-        "button": "Ricalcola",
-        "started": "Calcolo dei punti di riferimento avviato"
-      },
       "enrichment": {
         "title": "Ripeti l'arricchimento",
         "description": "Ripete l'arricchimento dei sentieri per tutti i dati cartografici importati.",
