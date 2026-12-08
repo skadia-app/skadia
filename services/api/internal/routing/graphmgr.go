@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -363,6 +364,13 @@ func (m *GraphManager) runLandmarks(ctx context.Context, pool *pgxpool.Pool, til
 	slog.Info("starting landmark preprocessing (unified CSR)")
 	meta, err := RunUnifiedLandmarkPreprocessing(ctx, tileDir, pool, progress)
 	if err != nil {
+		// A failed or stopped preprocessing returns without closing its
+		// graph over all tiles (several GiB). Return that memory to the
+		// system now, as the successful path does, instead of at some later
+		// collection: the next memory-heavy work of this process (such as
+		// the segment builder, a child process in the same memory limit)
+		// must not start next to it.
+		debug.FreeOSMemory()
 		return 0, fmt.Errorf("landmark preprocessing: %w", err)
 	}
 	n := 0
