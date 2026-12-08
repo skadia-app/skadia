@@ -58,35 +58,35 @@ var featureSteps = map[geodata.Feature][]geodata.StepID{
 	geodata.FeatureRoutingBadRouter: {geodata.StepRoutingTiles},
 }
 
-// derivedFeatures are built from the map data (derived_generation).
-var derivedFeatures = []geodata.Feature{geodata.FeatureCoverage, geodata.FeatureRoutingBadRouter}
-
 // updateSteps are the steps whose duration is the duration of an update.
 var updateSteps = []geodata.StepID{geodata.StepSourceFetch, geodata.StepOSMImport, geodata.StepOSMEnrich}
 
 // GeodataAreaView is an area as the admin overview shows it.
 type GeodataAreaView struct {
-	ID             string                                   `json:"id"`
-	Kind           string                                   `json:"kind"`
-	Label          string                                   `json:"label"`
-	BBox           geodata.BBox                             `json:"bbox"`
-	Features       []string                                 `json:"features"`
-	Categories     []string                                 `json:"categories"`
-	CategoriesAll  []string                                 `json:"categories_all"`
-	AutoUpdate     bool                                     `json:"auto_update"`
-	State          string                                   `json:"state"`
-	OSM            GeodataAreaOSM                           `json:"osm"`
-	Sources        []GeodataAreaSource                      `json:"sources"`
-	FeaturesStatus map[string]GeodataFeatureStatus          `json:"features_status"`
-	RequestedOps   []string                                 `json:"requested_ops"`
-	LastError      *geodata.ErrorInfo                       `json:"last_error"`
-	NextAttemptAt  *time.Time                               `json:"next_attempt_at"`
-	HiresDEMCells  int                                      `json:"hires_dem_cells"`
-	ManualRequest  bool                                     `json:"manual_requested"`
-	ContinuesAt    *string                                  `json:"continues_at,omitempty"`
-	Update         GeodataAreaUpdate                        `json:"update"`
-	sourceStamp    *time.Time                               // osm.source_timestamp, for the user view
-	featureStates  map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
+	ID             string                          `json:"id"`
+	Kind           string                          `json:"kind"`
+	Label          string                          `json:"label"`
+	BBox           geodata.BBox                    `json:"bbox"`
+	Features       []string                        `json:"features"`
+	Categories     []string                        `json:"categories"`
+	CategoriesAll  []string                        `json:"categories_all"`
+	AutoUpdate     bool                            `json:"auto_update"`
+	State          string                          `json:"state"`
+	OSM            GeodataAreaOSM                  `json:"osm"`
+	Sources        []GeodataAreaSource             `json:"sources"`
+	FeaturesStatus map[string]GeodataFeatureStatus `json:"features_status"`
+	RequestedOps   []string                        `json:"requested_ops"`
+	LastError      *geodata.ErrorInfo              `json:"last_error"`
+	NextAttemptAt  *time.Time                      `json:"next_attempt_at"`
+	HiresDEMCells  int                             `json:"hires_dem_cells"`
+	ManualRequest  bool                            `json:"manual_requested"`
+	// WorkingJobID is the job of the run that applies the area right now
+	// (null otherwise); cancelling it stops the area's work.
+	WorkingJobID  *string                                  `json:"working_job_id"`
+	ContinuesAt   *string                                  `json:"continues_at,omitempty"`
+	Update        GeodataAreaUpdate                        `json:"update"`
+	sourceStamp   *time.Time                               // osm.source_timestamp, for the user view
+	featureStates map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
 }
 
 // GeodataAreaOSM is the map data part of an area.
@@ -142,7 +142,7 @@ func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContin
 	if ids != nil {
 		areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return !slices.Contains(ids, a.ID) })
 	}
-	in, err := g.loadViewInputs(ctx, areas)
+	in, err := g.loadViewInputs(ctx, areas, ids != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,10 @@ func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContin
 	return out, nil
 }
 
-func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Area) (areaViewInputs, error) {
+// loadViewInputs reads the shared facts of the views of areas. With subset
+// the cell rows are read for the cells of these areas only (one area after
+// an action), else every row of the kinds.
+func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Area, subset bool) (areaViewInputs, error) {
 	in := areaViewInputs{
 		now:       g.now(),
 		running:   map[string]bool{},
@@ -184,25 +187,11 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 			}
 		}
 	}
-	if len(jobIDs) > 0 {
-		rows, err := g.DB.Query(ctx, `SELECT id::text FROM background_jobs
-			WHERE id = ANY($1::uuid[]) AND status = 'running'`, jobIDs)
-		if err != nil {
-			return in, fmt.Errorf("read running area jobs: %w", err)
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return in, err
-			}
-			in.running[id] = true
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return in, err
-		}
+	running, err := runningAreaJobs(ctx, g.DB, jobIDs)
+	if err != nil {
+		return in, err
 	}
+	in.running = running
 	if len(sourceIDs) > 0 {
 		srcs, err := geodata.ListSources(ctx, g.DB, sourceIDs)
 		if err != nil {
@@ -212,21 +201,77 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 			in.sources[s.ID] = s
 		}
 	}
+	var kindList []geodata.CellKind
 	for _, k := range geodata.AllCellKinds {
-		if !kinds[k] {
-			continue
+		if kinds[k] {
+			kindList = append(kindList, k)
 		}
-		rows, err := geodata.ListArtifacts(ctx, g.DB, k, nil)
-		if err != nil {
-			return in, err
-		}
-		in.artifacts[k] = rows
 	}
+	var forAreas []geodata.Area
+	if subset {
+		forAreas = areas
+	}
+	arts, err := loadAreaArtifacts(ctx, g.DB, kindList, forAreas)
+	if err != nil {
+		return in, err
+	}
+	in.artifacts = arts
 	if kinds[geodata.KindDEMCell] {
 		in.hires = hiresDEMCells(g.Volumes.Dirs)
 	}
 	in.period = g.refreshPeriod(ctx)
 	return in, nil
+}
+
+// loadAreaArtifacts reads the cell rows of kinds, by kind and cell: only
+// the cells of the bboxes of areas, or every row of the kinds for nil areas.
+func loadAreaArtifacts(ctx context.Context, q geodata.Querier, kinds []geodata.CellKind,
+	areas []geodata.Area) (map[geodata.CellKind]map[string]geodata.Artifact, error) {
+	out := make(map[geodata.CellKind]map[string]geodata.Artifact, len(kinds))
+	for _, k := range kinds {
+		var cells []string
+		if areas != nil {
+			cells = []string{}
+			seen := map[string]bool{}
+			for _, a := range areas {
+				for _, c := range geodata.CellIDsFor(k, a.BBox) {
+					if !seen[c] {
+						seen[c] = true
+						cells = append(cells, c)
+					}
+				}
+			}
+		}
+		rows, err := geodata.ListArtifacts(ctx, q, k, cells)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = rows
+	}
+	return out, nil
+}
+
+// runningAreaJobs returns which of the working jobs of areas are running,
+// read in one query.
+func runningAreaJobs(ctx context.Context, q geodata.Querier, jobIDs []string) (map[string]bool, error) {
+	running := map[string]bool{}
+	if len(jobIDs) == 0 {
+		return running, nil
+	}
+	rows, err := q.Query(ctx, `SELECT id::text FROM background_jobs
+		WHERE id = ANY($1::uuid[]) AND status = 'running'`, jobIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read running area jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		running[id] = true
+	}
+	return running, rows.Err()
 }
 
 // hiresDEMCells lists the HGT cells that the higher-resolution elevation
@@ -304,12 +349,14 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		AutoUpdate:     a.AutoUpdate,
 		Sources:        []GeodataAreaSource{},
 		FeaturesStatus: map[string]GeodataFeatureStatus{},
-		featureStates:  map[geodata.Feature]GeodataFeatureStatus{},
 		RequestedOps:   []string{},
 		LastError:      a.LastError,
 		NextAttemptAt:  a.NextAttemptAt,
 		ManualRequest:  a.ManualRequestedAt != nil,
-		sourceStamp:    a.OSMSourceTimestamp,
+	}
+	if working {
+		id := *a.WorkingJobID
+		v.WorkingJobID = &id
 	}
 	for _, op := range a.RequestedOps {
 		v.RequestedOps = append(v.RequestedOps, string(op))
@@ -337,7 +384,6 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 			outdated = true
 		}
 		v.FeaturesStatus[string(f)] = st
-		v.featureStates[f] = st
 	}
 	if a.HasFeature(geodata.FeatureElevation) {
 		for _, c := range geodata.CellIDsFor(geodata.KindDEMCell, a.BBox) {
@@ -408,7 +454,7 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 		}
 		complete = st.CellsPresent+st.CellsEmpty == st.CellsTotal
 	}
-	derived := slices.Contains(derivedFeatures, f)
+	derived := f.IsDerived()
 	built := a.DerivedGeneration[f]
 	switch {
 	case f == geodata.FeatureOSMData:

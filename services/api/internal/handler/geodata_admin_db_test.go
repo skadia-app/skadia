@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -353,13 +354,13 @@ func TestGeodataAPI_AreaStates(t *testing.T) {
 	jobID := uuid.NewString()
 	e.exec(`INSERT INTO background_jobs (id, user_id, job_type, status) VALUES ($1, 'system', 'geodata.reconcile', 'running')`, jobID)
 	e.exec(`UPDATE geo_areas SET working_job_id = $1, working_step = 'dem_download' WHERE id = 'liechtenstein'`, jobID)
-	if s := e.area("liechtenstein").State; s != areaStateWorking {
-		t.Errorf("running job: %q", s)
+	if a := e.area("liechtenstein"); a.State != areaStateWorking || a.WorkingJobID == nil || *a.WorkingJobID != jobID {
+		t.Errorf("running job: state %q, working job %v", a.State, a.WorkingJobID)
 	}
 	// The job ended without the area recording it: no longer working.
 	e.exec(`UPDATE background_jobs SET status = 'failed' WHERE id = $1`, jobID)
-	if s := e.area("liechtenstein").State; s != areaStatePending {
-		t.Errorf("ended job: %q", s)
+	if a := e.area("liechtenstein"); a.State != areaStatePending || a.WorkingJobID != nil {
+		t.Errorf("ended job: state %q, working job %v", a.State, a.WorkingJobID)
 	}
 
 	// Run statistics give the update duration.
@@ -584,7 +585,7 @@ func TestGeodataAPI_StorageAndDefaults(t *testing.T) {
 	e.expect(rr, http.StatusOK, "")
 	var storage map[string]any
 	_ = json.Unmarshal(rr.Body.Bytes(), &storage)
-	for _, k := range []string{"filesystems", "kinds", "sources", "database", "unassigned_osm_rows"} {
+	for _, k := range []string{"filesystems", "kinds", "sources", "database", "unassigned_osm_rows", "adopted"} {
 		if _, ok := storage[k]; !ok {
 			t.Errorf("storage misses %q: %s", k, rr.Body.String())
 		}
@@ -618,6 +619,55 @@ func TestGeodataAPI_StorageAndDefaults(t *testing.T) {
 		http.StatusUnprocessableEntity, geodata.CodeFeatureNotOffered)
 	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"features":["osm_data"]}`),
 		http.StatusBadRequest, geodataErrInvalidRequest)
+}
+
+func TestGeodataAPI_AdoptionPending(t *testing.T) {
+	e := newGeoTestEnv(t)
+	e.create("liechtenstein", "osm_data")
+	adopted := false
+	e.h.Adopted = func(context.Context) (bool, error) { return adopted, nil }
+	runs := e.runs
+
+	// Before adoption every change of areas and the plan answer 409.
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/admin/geodata/areas", `{"kind":"catalog","region_id":"slovenia","features":["osm_data"]}`},
+		{http.MethodPatch, "/api/v1/admin/geodata/areas/liechtenstein", `{"label":"Renamed"}`},
+		{http.MethodDelete, "/api/v1/admin/geodata/areas/liechtenstein?confirm=true", ""},
+		{http.MethodPost, "/api/v1/admin/geodata/areas/liechtenstein/refresh", ""},
+		{http.MethodPost, "/api/v1/admin/geodata/plan", `{"changes":[{"op":"refresh","id":"liechtenstein"}]}`},
+	} {
+		e.expect(e.do(tc.method, tc.path, tc.body), http.StatusConflict, geodataErrAdoptionPending)
+	}
+	if e.runs != runs {
+		t.Errorf("refused requests requested runs: %d", e.runs-runs)
+	}
+	if _, err := geodata.GetArea(context.Background(), e.tx, "slovenia"); !errors.Is(err, geodata.ErrNotFound) {
+		t.Errorf("area written before adoption: %v", err)
+	}
+	// Reading stays open; the storage summary says adoption is pending.
+	for _, path := range []string{"catalog", "areas", "defaults"} {
+		e.expect(e.do(http.MethodGet, "/api/v1/admin/geodata/"+path, ""), http.StatusOK, "")
+	}
+	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"features":["osm_data"],"auto_update":true}`),
+		http.StatusOK, "")
+	st := decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	if st.Adopted {
+		t.Error("storage reports adopted before adoption")
+	}
+
+	// A failed read of the marker is an error, not a refusal.
+	e.h.Adopted = func(context.Context) (bool, error) { return false, errors.New("db down") }
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/liechtenstein/refresh", ""),
+		http.StatusInternalServerError, "")
+
+	// After adoption the routes work again.
+	adopted = true
+	e.h.Adopted = func(context.Context) (bool, error) { return adopted, nil }
+	e.expect(e.do(http.MethodPost, "/api/v1/admin/geodata/areas/liechtenstein/refresh", ""), http.StatusAccepted, "")
+	st = decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	if !st.Adopted {
+		t.Error("storage reports not adopted after adoption")
+	}
 }
 
 func TestGeodataAPI_AvailableAreasForUsers(t *testing.T) {
@@ -660,6 +710,21 @@ func TestGeodataAPI_AvailableAreasForUsers(t *testing.T) {
 	r := mustRegion(t, "liechtenstein")
 	if li.Cells.MinLon != float64(int(r.MinLon)) || li.Cells.MaxLat != float64(int(r.MaxLat)+1) {
 		t.Errorf("cells = %+v for bbox %v,%v,%v,%v", li.Cells, r.MinLon, r.MinLat, r.MaxLon, r.MaxLat)
+	}
+
+	// A reimport that is pending and failed keeps the data that is still
+	// served: slovenia stays listed with its map data.
+	e.exec(`UPDATE geo_areas SET desired_rev = desired_rev + 1, requested_ops = '{reimport}',
+		last_error = '{"code":"osm.import.failed","step":"osm_import"}' WHERE id = 'slovenia'`)
+	list = decodeAs[[]AvailableGeodataArea](t, e.do(http.MethodGet, "/api/v1/geodata/areas", ""))
+	if len(list) != 2 || list[1].Label != mustRegion(t, "slovenia").Label || !slices.Equal(list[1].Features, []string{"osm_data"}) {
+		t.Errorf("reimport pending: %+v", list)
+	}
+	// A pending removal of the map data takes it away.
+	e.exec(`UPDATE geo_areas SET requested_ops = '{remove_osm}', last_error = NULL WHERE id = 'slovenia'`)
+	list = decodeAs[[]AvailableGeodataArea](t, e.do(http.MethodGet, "/api/v1/geodata/areas", ""))
+	if len(list) != 1 || list[0].Label != "Liechtenstein" {
+		t.Errorf("removal pending: %+v", list)
 	}
 
 	// Without a user the route answers 401.

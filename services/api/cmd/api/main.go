@@ -1145,6 +1145,7 @@ func main() {
 		pngCache:       h.PNGCache,
 	})
 	h.Geodata = geo.handler
+	h.GeodataReloader = geo.reloader
 	shutdown.Go("geodata-reloader", geo.reloader.Run)
 
 	// Wire SegmentMatcher callback: runs segment matching + lap detection in
@@ -1246,6 +1247,8 @@ func main() {
 		shutdown.Go("geodata-adoption", func(ctx context.Context) {
 			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
 		})
+	} else {
+		warnGeodataAdoption(context.Background(), db.Pool, taskCfg.RunsTasks, taskCfg.Volumes)
 	}
 
 	// Load built-in profiles from JSON files into memory.

@@ -342,6 +342,7 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 			func(step string, current, total int) {
 				_ = h.DB.UpdateBackgroundJobPhase(ctx, jobID, step)
 			})
+		h.recordGeodataChange(h.DB.Pool, geodataChange{kinds: []geodata.ReloadKind{geodata.ReloadRouting}})
 		if landmarkErr != nil {
 			slog.Error("landmark rebuild failed", "error", landmarkErr, "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, landmarkErr))
@@ -442,10 +443,14 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 		}
 		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
 
-		if err := pipeline.BuildBRouterSegments(ctx, osmregions.BRouterPaths{
+		// Segments are read by the routing service from disk: no reader of
+		// this process to reload.
+		err := pipeline.BuildBRouterSegments(ctx, osmregions.BRouterPaths{
 			ProfilesDir: h.Config.BRouterProfilesDir,
 			DEMDir:      h.Config.DEMDataDir,
-		}, pbfFiles, osmDataDir, segmentsDir, reporter); err != nil {
+		}, pbfFiles, osmDataDir, segmentsDir, reporter)
+		h.recordGeodataChange(h.DB.Pool, geodataChange{segments: true})
+		if err != nil {
 			slog.Error("BRouter segment build failed", "error", err, "job_id", jobID)
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
 		} else {
