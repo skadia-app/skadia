@@ -12,11 +12,12 @@ import (
 )
 
 // valueJobTypes are the job types GET /value-jobs/{id} serves.
-var valueJobTypes = []string{database.JobTypeValueCheck}
+var valueJobTypes = []string{database.JobTypeValueCheck, database.JobTypeValueBulk}
 
-// valueJobResponse is the status of a value job. ValueCheck carries the
-// counts a value_check job stores after every batch (absent before the
-// first batch); the job's raw metadata is never returned.
+// valueJobResponse is the status of a value job. ValueCheck and ValueBulk
+// carry the counts a value_check or value_bulk job stores after every
+// batch (absent before the first batch); the job's raw metadata is never
+// returned.
 type valueJobResponse struct {
 	ID              string                        `json:"id"`
 	JobType         string                        `json:"job_type"`
@@ -25,6 +26,7 @@ type valueJobResponse struct {
 	ProgressTotal   int64                         `json:"progress_total"`
 	Error           *string                       `json:"error"`
 	ValueCheck      *database.ValueCheckJobCounts `json:"value_check,omitempty"`
+	ValueBulk       *database.ValueBulkJobCounts  `json:"value_bulk,omitempty"`
 }
 
 // GetValueJob returns the status of one of the user's value jobs.
@@ -71,6 +73,15 @@ func (h *Handler) GetValueJob(w http.ResponseWriter, r *http.Request) {
 			slog.Error("value job: read value check counts failed", "job_id", job.ID, "error", err)
 		case ok:
 			out.ValueCheck = &counts
+		}
+	}
+	if job.JobType == database.JobTypeValueBulk {
+		counts, ok, err := database.ValueBulkCountsFromMetadata(job.Metadata)
+		switch {
+		case err != nil:
+			slog.Error("value job: read value bulk counts failed", "job_id", job.ID, "error", err)
+		case ok:
+			out.ValueBulk = &counts
 		}
 	}
 	httputil.WriteJSON(w, http.StatusOK, out)

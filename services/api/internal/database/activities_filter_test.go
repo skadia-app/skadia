@@ -73,8 +73,9 @@ func TestBuildFilterSQLIncludesPendingLiftReview(t *testing.T) {
 func TestBuildFilterSQLIncludesOpenValueReview(t *testing.T) {
 	clause, args := buildFilterSQL(model.ActivityFilters{ValueReview: "open"}, 1)
 
-	if !strings.Contains(clause, "FROM activity_value_decisions d") ||
-		!strings.Contains(clause, "d.activity_id = activities.id") ||
+	if !strings.Contains(clause, "activities.id IN (") ||
+		!strings.Contains(clause, "FROM activity_value_decisions d") ||
+		!strings.Contains(clause, "d.user_id = $1") ||
 		!strings.Contains(clause, "d.review_state = 'open'") {
 		t.Fatalf("missing open value review EXISTS in %q", clause)
 	}
