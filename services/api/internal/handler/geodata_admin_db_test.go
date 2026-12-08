@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -619,9 +620,8 @@ func TestGeodataAPI_StorageAndDefaults(t *testing.T) {
 	e.notOffered[capabilities.KeyRoutingTiles] = true
 	rr = e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")
 	e.expect(rr, http.StatusOK, "")
-	d := decodeAs[geodataDefaultsBody](t, rr)
-	if slices.Contains(d.Features, "routing_badrouter") || !slices.Contains(d.Features, "osm_data") ||
-		d.AutoUpdate == nil || !*d.AutoUpdate {
+	d := decodeAs[geodataDefaultsView](t, rr)
+	if slices.Contains(d.Features, "routing_badrouter") || !slices.Contains(d.Features, "osm_data") || !d.AutoUpdate {
 		t.Errorf("defaults = %+v", d)
 	}
 
@@ -630,8 +630,8 @@ func TestGeodataAPI_StorageAndDefaults(t *testing.T) {
 	if got := e.settings.values[geodata.DefaultsKey]; got != `{"features":["osm_data","coverage"],"auto_update":false}` {
 		t.Errorf("stored defaults = %s", got)
 	}
-	d = decodeAs[geodataDefaultsBody](t, rr)
-	if !slices.Equal(d.Features, []string{"osm_data", "coverage"}) || *d.AutoUpdate {
+	d = decodeAs[geodataDefaultsView](t, rr)
+	if !slices.Equal(d.Features, []string{"osm_data", "coverage"}) || d.AutoUpdate {
 		t.Errorf("defaults after PUT = %+v", d)
 	}
 
@@ -640,8 +640,358 @@ func TestGeodataAPI_StorageAndDefaults(t *testing.T) {
 	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults",
 		`{"features":["osm_data","elevation","coverage","routing_badrouter"],"auto_update":true}`),
 		http.StatusUnprocessableEntity, geodata.CodeFeatureNotOffered)
-	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"features":["osm_data"]}`),
-		http.StatusBadRequest, geodataErrInvalidRequest)
+	e.expect(e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", `{"features":[]}`),
+		http.StatusUnprocessableEntity, geodata.CodeNoFeature)
+}
+
+// GET/PUT /defaults carry the derived data policy with the values this
+// server offers; PUT stores only the fields given.
+func TestGeodataAPI_DefaultsPolicy(t *testing.T) {
+	e := newGeoTestEnv(t)
+	put := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodPut, "/api/v1/admin/geodata/defaults", body)
+	}
+
+	// Nothing stored: manual, download; build offered with the capability.
+	d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
+	if d.DerivedRebuild != geodata.DerivedRebuildManual || d.BRouterMode != settings.BRouterModeDownload ||
+		!slices.Equal(d.Offered.DerivedRebuild, geodata.DerivedRebuildOffered()) ||
+		!slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload, settings.BRouterModeBuild}) {
+		t.Fatalf("defaults = %+v", d)
+	}
+	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")
+	for _, key := range []string{`"derived_rebuild":"manual"`, `"brouter_mode":"download"`,
+		`"offered":{"derived_rebuild":["manual","monthly","with_updates"],"brouter_mode":["download","build"]}`} {
+		if !strings.Contains(rr.Body.String(), key) {
+			t.Errorf("defaults JSON lacks %s: %s", key, rr.Body.String())
+		}
+	}
+
+	// Partial bodies: only auto_update; only the policy; offered is ignored.
+	e.expect(put(`{"features":["osm_data","coverage"],"auto_update":true}`), http.StatusOK, "")
+	rr = put(`{"auto_update":false}`)
+	e.expect(rr, http.StatusOK, "")
+	if got := e.settings.values[geodata.DefaultsKey]; got != `{"features":["osm_data","coverage"],"auto_update":false}` {
+		t.Errorf("auto_update only: stored %s", got)
+	}
+	rr = put(`{"features":["osm_data"]}`)
+	e.expect(rr, http.StatusOK, "")
+	if got := e.settings.values[geodata.DefaultsKey]; got != `{"features":["osm_data"],"auto_update":false}` {
+		t.Errorf("features only: stored %s", got)
+	}
+	before := e.settings.values[geodata.DefaultsKey]
+	rr = put(`{"derived_rebuild":"monthly","offered":{"derived_rebuild":["x"]}}`)
+	e.expect(rr, http.StatusOK, "")
+	if e.settings.values[geodata.DerivedRebuildKey] != geodata.DerivedRebuildMonthly ||
+		e.settings.values[geodata.DefaultsKey] != before {
+		t.Errorf("policy only: stored %v", e.settings.values)
+	}
+	if _, ok := e.settings.values[geodata.BRouterModeKey]; ok {
+		t.Error("brouter_mode stored without being sent")
+	}
+	if d := decodeAs[geodataDefaultsView](t, rr); d.DerivedRebuild != geodata.DerivedRebuildMonthly ||
+		d.BRouterMode != settings.BRouterModeDownload || !slices.Equal(d.Features, []string{"osm_data"}) {
+		t.Errorf("after policy PUT = %+v", d)
+	}
+	e.expect(put(`{"brouter_mode":"build","derived_rebuild":"with_updates"}`), http.StatusOK, "")
+	if d := decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", "")); d.BRouterMode != settings.BRouterModeBuild ||
+		d.DerivedRebuild != geodata.DerivedRebuildWithUpdates {
+		t.Errorf("after both = %+v", d)
+	}
+	e.expect(put(`{}`), http.StatusOK, "")
+
+	// Values not offered: 422 value_not_offered naming the field; nothing
+	// of the body is stored.
+	notOffered := func(body, field string) {
+		t.Helper()
+		stored := maps.Clone(e.settings.values)
+		rr := put(body)
+		e.expect(rr, http.StatusUnprocessableEntity, geodataErrValueNotOffered)
+		var me struct {
+			Details map[string]any `json:"details"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &me)
+		if me.Details["field"] != field {
+			t.Errorf("%s: details = %v", body, me.Details)
+		}
+		if !maps.Equal(stored, e.settings.values) {
+			t.Errorf("%s: refused body changed the settings", body)
+		}
+	}
+	notOffered(`{"derived_rebuild":"weekly"}`, "derived_rebuild")
+	notOffered(`{"auto_update":true,"brouter_mode":"local"}`, "brouter_mode")
+	// Without the segment build capability build is neither offered nor
+	// accepted, and a stored build reads as download.
+	e.notOffered[capabilities.KeyBRouterSegmentBuild] = true
+	d = decodeAs[geodataDefaultsView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/defaults", ""))
+	if !slices.Equal(d.Offered.BRouterMode, []string{settings.BRouterModeDownload}) ||
+		d.BRouterMode != settings.BRouterModeDownload {
+		t.Errorf("without capability = %+v", d)
+	}
+	notOffered(`{"brouter_mode":"build"}`, "brouter_mode")
+	e.expect(put(`{"brouter_mode":"download"}`), http.StatusOK, "")
+}
+
+// seedGeoArtifacts inserts present rows of kind.
+func (e *geoTestEnv) seedGeoArtifacts(kind geodata.CellKind, cells ...string) {
+	e.t.Helper()
+	arts := make([]geodata.Artifact, 0, len(cells))
+	for _, c := range cells {
+		arts = append(arts, geodata.Artifact{Kind: kind, Cell: c, State: geodata.ArtifactPresent})
+	}
+	if err := geodata.UpsertArtifacts(context.Background(), e.tx, arts); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// expectCleanupCell asserts a 422 with code that names cell in
+// details.cell.
+func (e *geoTestEnv) expectCleanupCell(rr *httptest.ResponseRecorder, code, cell string) {
+	e.t.Helper()
+	e.expect(rr, http.StatusUnprocessableEntity, code)
+	var me struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &me); err != nil || me.Details["cell"] != cell {
+		e.t.Fatalf("details = %v (%v), want cell %q; body=%s", me.Details, err, cell, rr.Body.String())
+	}
+}
+
+func TestGeodataAPI_Cleanup(t *testing.T) {
+	e := newGeoTestEnv(t)
+	ctx := context.Background()
+	e.create("liechtenstein", "osm_data", "elevation")
+	desired := geodata.CellIDsFor(geodata.KindDEMCell, geodata.RegionBBox(mustRegion(t, "liechtenstein")))[0]
+	e.seedGeoArtifacts(geodata.KindDEMCell, desired, "N80E170")
+	e.seedGeoArtifacts(geodata.KindRoutingTile, "80_170", "80_171")
+	post := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodPost, "/api/v1/admin/geodata/cleanup", body)
+	}
+	runs := e.runs
+
+	e.expect(post(`{"kind":"routing_tile","cells":["80_170"]}`), http.StatusUnprocessableEntity, geodataErrConfirmRequired)
+	e.expect(post(`{"kind":"routing_tile","cells":["80_170"],"confirm":false}`), http.StatusUnprocessableEntity,
+		geodataErrConfirmRequired)
+	e.expect(post(`{"kind":"routing_tile","cells":[],"confirm":true}`), http.StatusBadRequest, geodataErrInvalidRequest)
+	e.expect(post(`{"kind":"routing_tile","cells":["80_170"],"confirm":true,"force":true}`), http.StatusBadRequest,
+		geodataErrInvalidRequest)
+	e.expectCleanupCell(post(`{"kind":"routing_tile","cells":["80_170","../80_171"],"confirm":true}`),
+		geodata.CleanupInvalidCell, "../80_171")
+	e.expectCleanupCell(post(`{"kind":"routing_tile","cells":["N80E170"],"confirm":true}`),
+		geodata.CleanupWrongKind, "N80E170")
+	e.expectCleanupCell(post(`{"kind":"osm","cells":["80_170"],"confirm":true}`), geodata.CleanupWrongKind, "80_170")
+	e.expectCleanupCell(post(`{"kind":"routing_tile","cells":["80_170","80_172"],"confirm":true}`),
+		geodata.CleanupNoRow, "80_172")
+	e.expectCleanupCell(post(`{"kind":"dem_cell","cells":["N80E170","`+desired+`"],"confirm":true}`),
+		geodata.CleanupDesired, desired)
+	if e.runs != runs {
+		t.Fatalf("refused requests requested runs: %d", e.runs-runs)
+	}
+	rows, err := geodata.ListArtifacts(ctx, e.tx, geodata.KindRoutingTile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for c, a := range rows {
+		if a.CleanupRequestedAt != nil {
+			t.Fatalf("refused request marked %s", c)
+		}
+	}
+
+	rr := post(`{"kind":"routing_tile","cells":["80_170","80_171","80_170"],"confirm":true}`)
+	e.expect(rr, http.StatusAccepted, "")
+	if got := rr.Body.String(); strings.TrimSpace(got) != `{"requested":2}` {
+		t.Errorf("body = %s", got)
+	}
+	if e.runs != runs+1 {
+		t.Errorf("runs requested = %d, want 1", e.runs-runs)
+	}
+	rows, err = geodata.ListArtifacts(ctx, e.tx, geodata.KindRoutingTile, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows["80_170"].CleanupRequestedAt == nil || rows["80_171"].CleanupRequestedAt == nil {
+		t.Errorf("cells not marked: %+v", rows)
+	}
+
+	// Before the adoption: 409, nothing marked.
+	e.h.Adopted = func(context.Context) (bool, error) { return false, nil }
+	e.expect(post(`{"kind":"dem_cell","cells":["N80E170"],"confirm":true}`), http.StatusConflict, geodataErrAdoptionPending)
+}
+
+func TestGeodataAPI_CleanupIntermediate(t *testing.T) {
+	e := newGeoTestEnv(t)
+	ctx := context.Background()
+	post := func(body string) *httptest.ResponseRecorder {
+		return e.do(http.MethodPost, "/api/v1/admin/geodata/cleanup-intermediate", body)
+	}
+	runs := e.runs
+	e.expect(post(`{"kind":"source"}`), http.StatusUnprocessableEntity, geodataErrConfirmRequired)
+	for _, kind := range []string{"part", "tile_temp", "", "../source"} {
+		rr := post(`{"kind":"` + kind + `","confirm":true}`)
+		e.expect(rr, http.StatusUnprocessableEntity, geodata.CleanupWrongKind)
+		var me struct {
+			Details map[string]any `json:"details"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &me); err != nil || me.Details["kind"] != kind {
+			t.Errorf("%q: details = %v", kind, me.Details)
+		}
+	}
+	if e.runs != runs {
+		t.Fatalf("refused requests requested runs: %d", e.runs-runs)
+	}
+	if got, err := geodata.RequestedIntermediate(ctx, e.tx); err != nil || len(got) != 0 {
+		t.Fatalf("requested before = %v %v", got, err)
+	}
+
+	for _, kind := range geodata.CleanupKinds {
+		rr := post(`{"kind":"` + kind + `","confirm":true}`)
+		e.expect(rr, http.StatusAccepted, "")
+		if got := strings.TrimSpace(rr.Body.String()); got != `{"kind":"`+kind+`"}` {
+			t.Errorf("body = %s", got)
+		}
+	}
+	got, err := geodata.RequestedIntermediate(ctx, e.tx)
+	if err != nil || !slices.Equal(got, geodata.CleanupKinds) {
+		t.Fatalf("requested = %v %v", got, err)
+	}
+	if e.runs != runs+len(geodata.CleanupKinds) {
+		t.Errorf("runs requested = %d", e.runs-runs)
+	}
+
+	e.h.Adopted = func(context.Context) (bool, error) { return false, nil }
+	e.expect(post(`{"kind":"source","confirm":true}`), http.StatusConflict, geodataErrAdoptionPending)
+}
+
+// GET /storage runs the inventory pass first, so a file no row knows yet
+// is listed as unassigned; intermediate files are listed per kind.
+func TestGeodataAPI_StorageUnassigned(t *testing.T) {
+	e := newGeoTestEnv(t)
+	ctx := context.Background()
+	if _, err := e.tx.Exec(ctx, `DELETE FROM server_settings WHERE key = $1`, geodata.AdoptedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := geodata.MarkAdopted(ctx, e.tx, geodata.AdoptionVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(e.dirs.Routing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dirs.Routing, "tile_80_170.bin"), make([]byte, 40), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dirs.Routing, "tile_80_170.bin.tmp"), make([]byte, 5), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without the pass the file is not known.
+	st := decodeAs[GeodataStorageView](t, e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""))
+	if groups := unassignedGroupsOf(st, geodata.KindRoutingTile); len(groups) != 0 {
+		t.Fatalf("unassigned without pass = %+v", groups)
+	}
+
+	e.h.InventoryPass = geodata.NewInventoryPass(e.tx, e.dirs)
+	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/storage", "")
+	e.expect(rr, http.StatusOK, "")
+	for _, key := range []string{
+		`{"kind":"routing_tile","groups":[{"cells":["80_170"],"bytes":40,"adopted":false,` +
+			`"bbox":{"min_lon":170,"min_lat":80,"max_lon":171,"max_lat":81}}]}`,
+		`{"kind":"tile_temp","count":1,"bytes":5,"deletable":false}`,
+		`{"kind":"source","count":0,"bytes":0,"deletable":true}`,
+	} {
+		if !strings.Contains(rr.Body.String(), key) {
+			t.Errorf("storage JSON lacks %s: %s", key, rr.Body.String())
+		}
+	}
+
+	// A failing pass is only logged.
+	e.h.InventoryPass = geodata.NewInventoryPass(failingQuerier{}, e.dirs)
+	e.expect(e.do(http.MethodGet, "/api/v1/admin/geodata/storage", ""), http.StatusOK, "")
+}
+
+// failingQuerier fails every query.
+type failingQuerier struct{ geodata.Querier }
+
+func (failingQuerier) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("db down")
+}
+
+func (failingQuerier) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failingRow{}
+}
+
+type failingRow struct{}
+
+func (failingRow) Scan(...any) error { return errors.New("db down") }
+
+func unassignedGroupsOf(st GeodataStorageView, kind geodata.CellKind) []geodata.UnassignedGroup {
+	for _, u := range st.Unassigned {
+		if u.Kind == kind {
+			return u.Groups
+		}
+	}
+	return nil
+}
+
+// The overview counts the cells built from inputs that changed since
+// (stored input version differs) and shows the feature as outdated.
+func TestGeodataAPI_CellsOutdated(t *testing.T) {
+	e := newGeoTestEnv(t)
+	ctx := context.Background()
+	e.create("liechtenstein", "osm_data", "elevation", "coverage", "routing_badrouter")
+	e.settle("liechtenstein")
+	tiles := geodata.CellIDsFor(geodata.KindRoutingTile, geodata.RegionBBox(mustRegion(t, "liechtenstein")))
+	e.seedGeoArtifacts(geodata.KindRoutingTile, tiles...)
+
+	// Rows without a version count as current while the derived data was
+	// built from the current import.
+	a := e.area("liechtenstein")
+	if st := a.FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK {
+		t.Fatalf("unversioned = %+v", st)
+	}
+	if a.State != areaStateOK {
+		t.Fatalf("state = %q", a.State)
+	}
+
+	// A stored version that no longer matches: one outdated cell.
+	if err := geodata.SetInputVersions(ctx, e.tx, geodata.KindRoutingTile, map[string]string{tiles[0]: "stale"}); err != nil {
+		t.Fatal(err)
+	}
+	a = e.area("liechtenstein")
+	if st := a.FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 1 || st.State != featureStateOutdated {
+		t.Fatalf("stale version = %+v", st)
+	}
+	if a.State != areaStateAttention {
+		t.Errorf("state = %q", a.State)
+	}
+	if st := a.FeaturesStatus["coverage"]; st.CellsOutdated != 0 {
+		t.Errorf("coverage = %+v", st)
+	}
+	rr := e.do(http.MethodGet, "/api/v1/admin/geodata/areas", "")
+	if !strings.Contains(rr.Body.String(), `"cells_outdated":1`) {
+		t.Errorf("areas JSON lacks cells_outdated: %s", rr.Body.String())
+	}
+
+	// The current version: current again.
+	cur, err := geodata.InputVersions(ctx, e.tx, e.h.versionEnv(geodata.Policy{}), geodata.KindRoutingTile,
+		[]string{tiles[0]}, mustAreas(t, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := geodata.SetInputVersions(ctx, e.tx, geodata.KindRoutingTile, cur); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.area("liechtenstein").FeaturesStatus["routing_badrouter"]; st.CellsOutdated != 0 || st.State != featureStateOK {
+		t.Errorf("current version = %+v", st)
+	}
+}
+
+func mustAreas(t *testing.T, e *geoTestEnv) []geodata.Area {
+	t.Helper()
+	areas, err := geodata.ListAreas(context.Background(), e.tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return areas
 }
 
 func TestGeodataAPI_AdoptionPending(t *testing.T) {
