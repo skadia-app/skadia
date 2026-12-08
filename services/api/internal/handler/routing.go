@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
@@ -301,106 +299,6 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RebuildRoutingTiles triggers a background tile build from PostGIS data.
-// POST /admin/routing/rebuild-tiles
-func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyRoutingTiles) {
-		return
-	}
-	if h.GraphManager == nil {
-		httputil.WriteJSON(w, http.StatusServiceUnavailable, map[string]any{
-			"error": "routing not configured",
-		})
-		return
-	}
-
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		Regions []string `json:"regions"`
-		Force   bool     `json:"force"`
-	}
-	json.NewDecoder(r.Body).Decode(&req) // empty body = all tiles
-
-	// Concurrent-Guard
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "tile_build"); running {
-		httputil.WriteJSON(w, http.StatusOK, adminJobAcceptedResponse("", map[string]any{"status": "already_running"}, adminJobI18n{
-			MessageCode: "admin.routing.tiles.already_running",
-			StatusCode:  "already_running",
-			EntityKey:   "routing.tiles",
-			Params:      map[string]any{"job_type": "tile_build"},
-		}))
-		return
-	}
-
-	// BBox-Union aus Regionen berechnen
-	var filterBBox [4]float64
-	if len(req.Regions) > 0 {
-		filterBBox = [4]float64{180, 90, -180, -90} // inverted start
-		for _, id := range req.Regions {
-			reg, ok := osmregions.RegionByID(id)
-			if !ok {
-				continue
-			}
-			filterBBox[0] = min(filterBBox[0], reg.MinLon)
-			filterBBox[1] = min(filterBBox[1], reg.MinLat)
-			filterBBox[2] = max(filterBBox[2], reg.MaxLon)
-			filterBBox[3] = max(filterBBox[3], reg.MaxLat)
-		}
-	}
-
-	graphPath := h.Config.RoutingGraphPath
-	tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
-
-	entityName := "Routing Tiles"
-	// progress_total = 0 initially; updated to tile count after discovery.
-	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
-		"tile_build", nil, &entityName, 0)
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": "failed to create job",
-		})
-		return
-	}
-	if busy {
-		writeGeodataBusy(w, "tile_build")
-		return
-	}
-	jobMeta := adminJobI18n{
-		MessageCode: "admin.routing.tiles.started",
-		StatusCode:  "started",
-		EntityKey:   "routing.tiles",
-		Params:      map[string]any{"region_count": len(req.Regions), "force": req.Force},
-	}
-	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
-
-	const tileCacheBytes = 4_000_000_000 // 4 GB — consistent with startup default
-
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		hgtDirs := dem.HGTDirsForConfig(h.Config.DEMDataDir)
-		workers := 2
-		err := h.GraphManager.RebuildTiles(ctx, h.DB.Pool, tileDir, tileCacheBytes,
-			hgtDirs, workers, filterBBox, req.Force,
-			newTileBuildProgressCallback(h.DB, jobID))
-		if err != nil {
-			slog.Error("tile build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
-		} else {
-			slog.Info("tile build completed", "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-			capabilities.InvalidateCache()
-		}
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, map[string]any{
-		"status":   "started",
-		"tile_dir": tileDir,
-	}, jobMeta))
-}
-
 // RebuildLandmarks runs ONLY the landmark preprocessing on existing tiles.
 // Does NOT rebuild tiles. Use when tiles exist but landmarks need recomputing.
 // POST /admin/routing/rebuild-landmarks
@@ -585,111 +483,4 @@ func (h *Handler) HandleGetProfileDefaults(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, p)
-}
-
-// DownloadBRouterSegments downloads pre-built BRouter rd5 segments from brouter.de.
-// POST /admin/routing/download-brouter-segments
-func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		Regions []string `json:"regions"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	if len(req.Regions) == 0 {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "regions required", r.URL.Path)
-		return
-	}
-
-	var regions []osmregions.Region
-	for _, id := range req.Regions {
-		reg, ok := osmregions.RegionByID(id)
-		if !ok {
-			httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown region: " + id})
-			return
-		}
-		regions = append(regions, reg)
-	}
-
-	tiles := osmregions.BRouterTileIDs(regions)
-	if len(tiles) == 0 {
-		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{"error": "no tiles for selected regions"})
-		return
-	}
-
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "brouter_segment_download"); running {
-		httputil.WriteJSON(w, http.StatusOK, adminJobAcceptedResponse("", map[string]any{"status": "already_running"}, adminJobI18n{
-			MessageCode: "admin.brouter.segments.download.already_running",
-			StatusCode:  "already_running",
-			EntityKey:   "brouter.segments.download",
-			Params:      map[string]any{"job_type": "brouter_segment_download"},
-		}))
-		return
-	}
-
-	entityName := fmt.Sprintf("BRouter Download: %d Tiles", len(tiles))
-	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
-		"brouter_segment_download", nil, &entityName, int64(len(tiles)))
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
-		return
-	}
-	if busy {
-		writeGeodataBusy(w, "brouter_segment_download")
-		return
-	}
-	jobMeta := adminJobI18n{
-		MessageCode: "admin.brouter.segments.download.started",
-		StatusCode:  "started",
-		EntityKey:   "brouter.segments.download",
-		Params:      map[string]any{"tile_count": len(tiles)},
-	}
-	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
-
-	segmentsDir := h.Config.BRouterSegmentsDir
-
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		res, err := osmregions.DownloadBRouterSegments(ctx, tiles, segmentsDir,
-			func(downloaded, total int) {
-				_ = h.DB.UpdateBackgroundJobProgress(ctx, jobID, int64(downloaded))
-			})
-		bgCtx := context.Background()
-		if err != nil {
-			slog.Error("brouter download failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, legacyJobErrorText(ctx, err))
-		} else {
-			// Update entity_name with actual counts so notification is informative.
-			summary := fmt.Sprintf("%d heruntergeladen", res.Downloaded)
-			if res.Skipped > 0 {
-				summary += fmt.Sprintf(", %d übersprungen (bereits vorhanden)", res.Skipped)
-			}
-			if res.Failed > 0 {
-				summary += fmt.Sprintf(", %d fehlgeschlagen", res.Failed)
-			}
-			_, _ = h.DB.Pool.Exec(bgCtx,
-				"UPDATE background_jobs SET entity_name = $1 WHERE id = $2", summary, jobID)
-			h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
-				MessageCode: "admin.brouter.segments.download.completed",
-				StatusCode:  "completed",
-				EntityKey:   "brouter.segments.download",
-				Params: map[string]any{
-					"downloaded": res.Downloaded,
-					"skipped":    res.Skipped,
-					"failed":     res.Failed,
-				},
-			})
-			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, false, "")
-		}
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, map[string]any{
-		"status": "started",
-		"tiles":  len(tiles),
-	}, jobMeta))
 }

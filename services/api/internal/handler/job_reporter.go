@@ -2,46 +2,10 @@ package handler
 
 import (
 	"context"
-	"math"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/database"
 )
-
-type tileJobProgressUpdater interface {
-	UpdateBackgroundJobTotal(ctx context.Context, jobID string, total int64) error
-	UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string) error
-	UpdateBackgroundJobProgress(ctx context.Context, jobID string, current int64) error
-}
-
-// newTileBuildProgressCallback returns a RebuildTiles progress callback that
-// resets progress_current and sets progress_total on discovery, updates phase
-// for landmark preprocessing, and monotonically increments progress_current
-// once per finished tile with serialized writes across concurrent workers.
-func newTileBuildProgressCallback(updater tileJobProgressUpdater, jobID string) func(tileID uint32, step string, pct int) {
-	var progressMu sync.Mutex
-	var tilesBuilt atomic.Int64
-	var countedTiles sync.Map // tileID -> true, prevents double-counting
-	return func(tileID uint32, step string, pct int) {
-		if step == "discovering" {
-			progressMu.Lock()
-			defer progressMu.Unlock()
-			_ = updater.UpdateBackgroundJobProgress(context.Background(), jobID, 0)
-			_ = updater.UpdateBackgroundJobTotal(context.Background(), jobID, int64(pct))
-		} else if tileID == math.MaxUint32 {
-			_ = updater.UpdateBackgroundJobPhase(context.Background(), jobID, step)
-		} else if pct == 100 {
-			if _, loaded := countedTiles.LoadOrStore(tileID, true); !loaded {
-				progressMu.Lock()
-				defer progressMu.Unlock()
-				n := tilesBuilt.Add(1)
-				_ = updater.UpdateBackgroundJobProgress(context.Background(), jobID, n)
-			}
-		}
-	}
-}
 
 type jobReporterDB interface {
 	UpdateBackgroundJobPhase(ctx context.Context, jobID, phase string) error

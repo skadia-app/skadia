@@ -2,8 +2,6 @@ package handler
 
 import (
 	"context"
-	"math"
-	"slices"
 	"sync"
 	"testing"
 
@@ -117,38 +115,5 @@ func TestJobReporterCompleteWithError_PreservesPartialWarning(t *testing.T) {
 	}
 	if fake.errorText != "1/2 Regionen importiert. Fehlgeschlagen: test-b" {
 		t.Fatalf("errorText = %q", fake.errorText)
-	}
-}
-
-func TestTileBuildProgressCallback_MonotonicAndDeduplicated(t *testing.T) {
-	fake := &fakeJobReporterDB{}
-	cb := newTileBuildProgressCallback(fake, "tiles-job-1")
-
-	cb(0, "discovering", 5)
-
-	// Simulate concurrent workers reporting multiple progress updates and duplicate pct=100 for the same tile.
-	var wg sync.WaitGroup
-	for tileID := uint32(1); tileID <= 5; tileID++ {
-		id := tileID
-		wg.Go(func() {
-			cb(id, "extracting", 50)
-			cb(id, "writing", 100)
-			cb(id, "done", 100) // duplicate 100% for same tile must not double-count
-		})
-	}
-	wg.Wait()
-
-	cb(math.MaxUint32, "landmarks: computing", 0)
-
-	if !slices.Equal(fake.totals, []int64{5}) {
-		t.Fatalf("totals = %v, want [5]", fake.totals)
-	}
-	// Progress must start with reset to 0 on discovering, followed by strictly monotonic 1..5.
-	wantProgresses := []int64{0, 1, 2, 3, 4, 5}
-	if !slices.Equal(fake.progresses, wantProgresses) {
-		t.Fatalf("progresses = %v, want %v (strictly monotonic)", fake.progresses, wantProgresses)
-	}
-	if !slices.Equal(fake.phases, []string{"landmarks: computing"}) {
-		t.Fatalf("phases = %v, want [landmarks: computing]", fake.phases)
 	}
 }
