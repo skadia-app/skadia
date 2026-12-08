@@ -6735,7 +6735,8 @@
         "saveFailed": "Save failed"
       },
       "validation": {
-        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}."
+        "contextTokens": "Max. context tokens must be between {{min}} and {{max}}.",
+        "maxHops": "Max. work steps must be between {{min}} and {{max}}."
       },
       "sections": {
         "basic": "Basic settings",
@@ -6762,10 +6763,6 @@
           "custom": "Custom"
         }
       },
-      "semanticRouting": {
-        "label": "Semantic routing",
-        "description": "Intent-based tool selection"
-      },
       "sqlAgent": {
         "label": "SQL agent",
         "description": "Allow direct DB queries"
@@ -6789,7 +6786,48 @@
       "maxTools": "Max. tools per request",
       "maxContextTokensPlaceholder": "Model context window ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Model context window",
-      "maxContextTokensHint": "Leave empty to automatically use the configured model context window. In \"Custom\" mode you can optionally set a lower cap."
+      "maxContextTokensHint": "Leave empty to automatically use the configured model context window. In \"Custom\" mode you can optionally set a lower cap.",
+      "capability": {
+        "label": "Model class",
+        "hint": "How capable the agent assumes the model to be. Automatic follows the model name.",
+        "disabledHint": "A fixed preset applies to both budget and model class."
+      },
+      "axes": {
+        "budget": "Budget: {{profile}} ({{origin}})",
+        "capability": "Model class: {{profile}} ({{origin}})",
+        "hint": "The budget sets how much room chat history, tool results, and answers get. It follows the context window. The model class sets how detailed the agent's guidance is."
+      },
+      "origin": {
+        "contextWindow": "from context window {{tokens}}",
+        "contextWindowUnknown": "from context window",
+        "modelName": "from model name",
+        "userOverride": "chosen by you"
+      },
+      "toolExposure": {
+        "label": "Tool exposure",
+        "options": {
+          "auto": {
+            "label": "Automatic",
+            "description": "The agent shows the model as many tools as fit into the context window and switches to a more compact form on its own when space runs out."
+          },
+          "full": {
+            "label": "All tools",
+            "description": "The model sees every tool with its full description. Most accurate, but needs the most space."
+          },
+          "index": {
+            "label": "Tool directory",
+            "description": "The model sees a list of all tool names and loads the ones it needs on demand."
+          },
+          "domains": {
+            "label": "Areas",
+            "description": "The model sees only topic areas (e.g. activities, routing) and loads matching tools on demand. Saves the most space."
+          }
+        }
+      },
+      "maxToolsHint": "Only limits how many tools are fully loaded at the same time. It never changes the mode, and it has no effect with \"All tools\".",
+      "maxHops": "Max. work steps",
+      "maxHopsHint": "Maximum work steps per answer (tool call, evaluation, next call, ...).",
+      "contextCapWarning": "This limit ({{cap}}) is well below the model's context window ({{window}}). The agent will only use part of the available context."
     },
     "chatWriteToolSettings": {
       "title": "AI agent permissions",

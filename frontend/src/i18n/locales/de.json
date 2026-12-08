@@ -6735,7 +6735,8 @@
         "saveFailed": "Fehler beim Speichern"
       },
       "validation": {
-        "contextTokens": "Max. Kontext-Tokens muss zwischen {{min}} und {{max}} liegen."
+        "contextTokens": "Max. Kontext-Tokens muss zwischen {{min}} und {{max}} liegen.",
+        "maxHops": "Max. Arbeitsschritte muss zwischen {{min}} und {{max}} liegen."
       },
       "sections": {
         "basic": "Grundeinstellungen",
@@ -6762,10 +6763,6 @@
           "custom": "Benutzerdefiniert"
         }
       },
-      "semanticRouting": {
-        "label": "Semantic Routing",
-        "description": "Intent-basierte Tool-Auswahl"
-      },
       "sqlAgent": {
         "label": "SQL-Agent",
         "description": "Direkte DB-Abfragen erlauben"
@@ -6789,7 +6786,48 @@
       "maxTools": "Max. Tools pro Anfrage",
       "maxContextTokensPlaceholder": "Modell-Kontextfenster ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Modell-Kontextfenster",
-      "maxContextTokensHint": "Leer lassen, um das konfigurierte Modell-Kontextfenster automatisch zu nutzen. Im Modus \"Benutzerdefiniert\" optional als Obergrenze setzbar."
+      "maxContextTokensHint": "Leer lassen, um das konfigurierte Modell-Kontextfenster automatisch zu nutzen. Im Modus \"Benutzerdefiniert\" optional als Obergrenze setzbar.",
+      "capability": {
+        "label": "Modellklasse",
+        "hint": "Wie leistungsfähig der Agent das Modell einstuft. Automatisch richtet sich nach dem Modellnamen.",
+        "disabledHint": "Eine feste Voreinstellung gilt zugleich für Budget und Modellklasse."
+      },
+      "axes": {
+        "budget": "Budget: {{profile}} ({{origin}})",
+        "capability": "Modellklasse: {{profile}} ({{origin}})",
+        "hint": "Das Budget legt fest, wie viel Platz Chat-Verlauf, Tool-Ergebnisse und Antworten bekommen. Es folgt dem Kontextfenster. Die Modellklasse legt fest, wie ausführlich der Agent angeleitet wird."
+      },
+      "origin": {
+        "contextWindow": "aus Kontextfenster {{tokens}}",
+        "contextWindowUnknown": "aus Kontextfenster",
+        "modelName": "aus Modellname",
+        "userOverride": "selbst gewählt"
+      },
+      "toolExposure": {
+        "label": "Tool-Bereitstellung",
+        "options": {
+          "auto": {
+            "label": "Automatisch",
+            "description": "Der Agent zeigt dem Modell so viele Tools wie in das Kontextfenster passen und wechselt bei Platzmangel selbst zur kompakteren Form."
+          },
+          "full": {
+            "label": "Alle Tools",
+            "description": "Das Modell sieht alle Tools mit voller Beschreibung. Am genauesten, braucht aber am meisten Platz."
+          },
+          "index": {
+            "label": "Tool-Verzeichnis",
+            "description": "Das Modell sieht eine Liste aller Tool-Namen und lädt benötigte Tools bei Bedarf nach."
+          },
+          "domains": {
+            "label": "Bereiche",
+            "description": "Das Modell sieht nur Themenbereiche (z. B. Aktivitäten, Routing) und lädt dazu passende Tools nach. Spart am meisten Platz."
+          }
+        }
+      },
+      "maxToolsHint": "Begrenzt nur, wie viele Tools gleichzeitig vollständig geladen sind. Den Modus ändert es nie, und bei „Alle Tools“ wirkt es nicht.",
+      "maxHops": "Max. Arbeitsschritte",
+      "maxHopsHint": "Maximale Arbeitsschritte pro Antwort (Tool-Aufruf, Auswertung, nächster Aufruf …).",
+      "contextCapWarning": "Dieses Limit ({{cap}}) liegt deutlich unter dem Kontextfenster des Modells ({{window}}). Der Agent nutzt nur einen Teil des verfügbaren Kontexts."
     },
     "chatWriteToolSettings": {
       "title": "AI-Agent-Berechtigungen",
