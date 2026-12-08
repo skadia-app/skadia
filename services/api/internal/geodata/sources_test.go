@@ -89,3 +89,22 @@ func TestValidateAreaSources(t *testing.T) {
 		}
 	}
 }
+
+func TestSameFeed(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"https://h.invalid/europe/germany/updates", "https://h.invalid/europe/germany/updates", true},
+		{"https://h.invalid/europe/germany-updates", "https://h.invalid/europe/germany/updates", true},
+		{"http://h.invalid/europe/germany-updates/", "https://h.invalid/europe/germany/updates", true},
+		{"https://h.invalid/europe/north-macedonia-updates", "https://h.invalid/europe/macedonia/updates", false},
+		{"https://h.invalid/old-updates", "https://h.invalid/europe/liechtenstein/updates", false},
+		{"", "https://h.invalid/europe/germany/updates", false},
+		{"", "", false},
+	} {
+		if got := sameFeed(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameFeed(%q, %q) = %v", tc.a, tc.b, got)
+		}
+	}
+}

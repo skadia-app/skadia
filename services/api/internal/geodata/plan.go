@@ -808,18 +808,22 @@ func storeKnownSize(ctx context.Context, q Querier, id string, n int64, at time.
 }
 
 // tooOldToPatch reports whether a refresh of the source would need a new
-// download: more than maxPatchDiffs behind the replication server, or, when
-// that cannot be asked (or the probe budget is used up), data older than
+// download, by the rules of the source_fetch step: no stored replication URL
+// or sequence (never recorded, or reset by RefreshSourceURLs because the
+// feed changed), more than maxPatchDiffs behind the replication server (a
+// server behind the stored sequence leaves the file as it is), or, when the
+// server cannot be asked (or the probe budget is used up), data older than
 // maxPatchDiffs days.
 func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
-	if e.Replication != nil && s.ReplicationURL != nil && *s.ReplicationURL != "" && s.Sequence != nil {
+	if s.ReplicationURL == nil || *s.ReplicationURL == "" || s.Sequence == nil {
+		return true
+	}
+	if e.Replication != nil {
 		if pctx, cancel, ok := e.probeContext(ctx); ok {
 			cur, err := e.Replication.CurrentSequence(pctx, *s.ReplicationURL)
 			cancel()
 			if err == nil {
-				// A server behind the stored sequence is another feed (the
-				// replication URL changed): the diffs cannot continue the file.
-				return cur < *s.Sequence || cur-*s.Sequence > maxPatchDiffs
+				return cur-*s.Sequence > maxPatchDiffs
 			}
 		}
 	}

@@ -2,6 +2,7 @@ package geodata
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -163,5 +164,61 @@ func TestSteps_SourceGoneKeepsTheFile(t *testing.T) {
 	}
 	if s := e.source(id); s.State != SourcePresent || *s.Sequence != 4200 {
 		t.Fatalf("source changed: %+v", s)
+	}
+}
+
+// A changed replication feed clears the stored sequence: the next refresh
+// treats the file as too old (source_too_old, or a new download with
+// redownload_if_too_old), and the clearing alone is no source change.
+func TestSteps_FeedChangeNeedsANewDownload(t *testing.T) {
+	const id = "liechtenstein"
+	e := newStepEnv(t)
+	a := e.h.addArea(id, FeatureOSMData)
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	src := e.source(id)
+	a.OSMGeneration = 1
+	a.OSMImportedSources = map[string]ImportedSource{id: {Sequence: src.Sequence, SourceTimestamp: src.SourceTimestamp}}
+	e.h.exec(`UPDATE geo_sources SET replication_url = 'https://example.invalid/old-updates' WHERE id = $1`, id)
+	if n, err := RefreshSourceURLs(context.Background(), e.h.tx); err != nil || n != 1 {
+		t.Fatalf("refresh URLs: %d %v", n, err)
+	}
+	src = e.source(id)
+	if src.Sequence != nil || src.State != SourcePresent {
+		t.Fatalf("after the feed change: %+v", src)
+	}
+	if sourcesChanged(a, []Source{src}) {
+		t.Fatal("clearing the sequence counts as a source change")
+	}
+
+	now := time.Now()
+	refresh := Work{Rev: 1, RefreshAt: &now}
+	_, err := e.run(StepSourceFetch, StepInput{Area: a, Work: refresh})
+	if se, ok := errors.AsType[*StepError](err); !ok || se.Code != CodeSourceTooOld {
+		t.Fatalf("refresh after the feed change: %v", err)
+	}
+	if len(e.fetch.patches) != 0 || len(e.fetch.downloads) != 1 {
+		t.Fatalf("patches %v downloads %d", e.fetch.patches, len(e.fetch.downloads))
+	}
+	refresh.Ops = []Op{OpRedownloadIfTooOld}
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: refresh}); err != nil || len(e.fetch.downloads) != 2 {
+		t.Fatalf("redownload_if_too_old: %v, downloads %d", err, len(e.fetch.downloads))
+	}
+	if s := e.source(id); s.Sequence == nil || *s.Sequence != 4200 {
+		t.Fatalf("after the download: %+v", s)
+	}
+
+	// The same feed, a server behind the stored sequence: the patch keeps
+	// the file, nothing is downloaded.
+	e.fetch.patchFn = func(_ context.Context, _, _ string, seq int) (osm.PatchResult, error) {
+		return osm.PatchResult{Sequence: seq}, nil
+	}
+	refresh.Ops = nil
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: refresh}); err != nil || len(e.fetch.downloads) != 2 {
+		t.Fatalf("server behind: %v, downloads %d", err, len(e.fetch.downloads))
+	}
+	if s := e.source(id); s.Sequence == nil || *s.Sequence != 4200 || s.SourceTimestamp == nil {
+		t.Fatalf("after a patch with the server behind: %+v", s)
 	}
 }

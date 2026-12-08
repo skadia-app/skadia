@@ -275,7 +275,9 @@ func sourcesPresent(ids []string, sources []Source) bool {
 
 // sourcesChanged reports whether a source's sequence or data timestamp
 // differs from what the area's last import read (a source patched by an
-// earlier, failed run or by another area's run).
+// earlier, failed run or by another area's run). A sequence the source no
+// longer has is not a change by itself: RefreshSourceURLs clears it when the
+// feed changes and leaves the file as it is, whose timestamp then decides.
 func sourcesChanged(a Area, sources []Source) bool {
 	for _, id := range a.SourceIDs {
 		imp, ok := a.OSMImportedSources[id]
@@ -287,7 +289,8 @@ func sourcesChanged(a Area, sources []Source) bool {
 			return true
 		}
 		src := sources[i]
-		if !equalInt64Ptr(src.Sequence, imp.Sequence) || !equalTimePtr(src.SourceTimestamp, imp.SourceTimestamp) {
+		seqChanged := src.Sequence != nil && !equalInt64Ptr(src.Sequence, imp.Sequence)
+		if seqChanged || !equalTimePtr(src.SourceTimestamp, imp.SourceTimestamp) {
 			return true
 		}
 	}

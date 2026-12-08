@@ -568,16 +568,28 @@ type fakeReplication struct{ cur int64 }
 
 func (f fakeReplication) CurrentSequence(context.Context, string) (int64, error) { return f.cur, nil }
 
-// A replication server behind the stored sequence serves another feed: the
-// source is too old to patch.
-func TestPlan_TooOldWhenServerIsBehind(t *testing.T) {
+// tooOldToPatch follows the source_fetch step: a server behind the stored
+// sequence leaves the file as it is; a source without stored sequence or
+// replication URL (a changed feed resets the sequence) needs a download.
+func TestPlan_TooOldToPatch(t *testing.T) {
 	url := "https://example.invalid/updates"
 	s := Source{ID: "tl", ReplicationURL: &url, Sequence: ptr(int64(5000)), State: SourcePresent}
-	for cur, want := range map[int64]bool{4990: true, 5000: false, 5090: false, 5091: true} {
+	for cur, want := range map[int64]bool{4990: false, 5000: false, 5090: false, 5091: true} {
 		e := PlanEnv{Replication: fakeReplication{cur: cur}}
 		if got := e.tooOldToPatch(context.Background(), s); got != want {
 			t.Errorf("server at %d: too old = %v", cur, got)
 		}
+	}
+	e := PlanEnv{Replication: fakeReplication{cur: 5000}}
+	reset := s
+	reset.Sequence = nil
+	if !e.tooOldToPatch(context.Background(), reset) {
+		t.Error("source without sequence is not too old")
+	}
+	noURL := s
+	noURL.ReplicationURL = nil
+	if !e.tooOldToPatch(context.Background(), noURL) {
+		t.Error("source without replication URL is not too old")
 	}
 }
 
