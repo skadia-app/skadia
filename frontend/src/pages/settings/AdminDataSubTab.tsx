@@ -42,6 +42,7 @@ import {
   type GeoPlanOp,
   deleteGeoArea,
   dependentsOf,
+  geodataApiErrorCode,
   fetchGeoAreas,
   fetchGeodataDefaults,
   fetchGeodataStorage,
@@ -183,6 +184,8 @@ interface PendingAction {
   action: WorkAction
   plan: GeoPlan | undefined
   planFailed: boolean
+  /** Error of the failed plan request; a refused change names its reason. */
+  planError?: unknown
   ignoreDisk: boolean
 }
 
@@ -336,10 +339,12 @@ export default function AdminDataSubTab() {
     setBusyAreaId(area.id)
     let plan: GeoPlan | undefined
     let planFailed = false
+    let planError: unknown
     try {
       plan = await planGeodataChanges([planChangeFor(area, action)])
-    } catch {
+    } catch (err) {
       planFailed = true
+      planError = err
     }
     // Informational warnings (database_unchecked, size_unknown, …) alone do
     // not ask: updating an area stays one click.
@@ -355,7 +360,7 @@ export default function AdminDataSubTab() {
       return
     }
     setBusyAreaId(null)
-    setPending({ area, action, plan, planFailed, ignoreDisk: false })
+    setPending({ area, action, plan, planFailed, planError, ignoreDisk: false })
   }
 
   const areaLabel = (id: string) => areas.find(a => a.id === id)?.label ?? id
@@ -386,7 +391,11 @@ export default function AdminDataSubTab() {
             </p>
           )}
           {p.planFailed ? (
-            <p className="text-sm text-amber-700 dark:text-amber-400">{t('geodata.plan.loadError')}</p>
+            <p className="text-sm text-amber-700 dark:text-amber-400">
+              {geodataApiErrorCode(p.planError)
+                ? t('geodata.plan.rejected', { reason: geodataApiErrorText(p.planError) })
+                : t('geodata.plan.loadError')}
+            </p>
           ) : (
             <PlanPreview
               plan={p.plan}
