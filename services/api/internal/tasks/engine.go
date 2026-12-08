@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/observability"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 )
@@ -140,7 +141,7 @@ type Config struct {
 	// on this worker; nil = every capability counts as configured.
 	CapabilityConfigured func(key string) bool
 	// LegacyGeodataJobTypes are job types of handler-started jobs that hold
-	// the geodata resource.
+	// the geodata resource; nil = database.LegacyGeodataJobTypes.
 	LegacyGeodataJobTypes []string
 	// Spawner nil = the shutdown package's default manager.
 	Spawner Spawner
@@ -188,6 +189,12 @@ type Hooks struct {
 	// UserPermitted reports whether the owner of a user-scope schedule may
 	// still run def. nil = permitted.
 	UserPermitted func(ctx context.Context, tx pgx.Tx, userID string, def *Definition) (bool, error)
+}
+
+// NotifyAdminsOfSystemFailure is the production NotifySystemFailure hook:
+// one job_error notification per active admin, deduplicated per job type.
+func NotifyAdminsOfSystemFailure(ctx context.Context, tx pgx.Tx, f SystemFailure) error {
+	return database.NotifyAdminsOfSystemJobFailure(ctx, tx, f.JobType, nil, f.ErrorText)
 }
 
 // Engine runs the catalogue for one API process.
