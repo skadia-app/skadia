@@ -10303,6 +10303,14 @@
         "label": "Aggiorna i dati cartografici",
         "description": "Aggiorna una dopo l'altra tutte le regioni OSM importate."
       }
+    },
+    "errors": {
+      "disabled": "La pianificazione è disattivata.",
+      "required": "Questa attività è necessaria al funzionamento e non può essere disattivata.",
+      "timing_locked": "La pianificazione di questa attività è definita dalla configurazione del server.",
+      "rate_limited": "Questa attività è stata avviata da poco. Riprova più tardi.",
+      "invalid_timing": "La pianificazione non è valida.",
+      "unknown_task": "Il server non conosce questa attività."
     }
   }
 }

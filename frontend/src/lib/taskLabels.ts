@@ -1,6 +1,6 @@
 // Localized labels and formatting for the admin tasks view.
 import { i18n } from '@/i18n/i18n'
-import type { ScheduleTiming, TaskRun } from '@/api/tasks'
+import { taskApiErrorCode, type ScheduleTiming, type TaskRun } from '@/api/tasks'
 
 /** i18n prefix of a task: dots in the key become underscores. */
 export function taskCatalogPrefix(taskKey: string): string {
@@ -164,4 +164,11 @@ export function formatDateOnly(date: string): string {
     year: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
+/** Localized text for an error of the admin task API, else the error's own message. */
+export function getTaskApiErrorText(err: unknown): string | undefined {
+  const code = taskApiErrorCode(err)
+  if (code && i18n.exists(`tasks.errors.${code}`)) return i18n.t(`tasks.errors.${code}`)
+  return err instanceof Error ? err.message : undefined
 }
