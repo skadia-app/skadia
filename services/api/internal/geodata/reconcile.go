@@ -1008,7 +1008,16 @@ func (r *Reconciler) finalize(ctx context.Context, run *areaRun) (areaOutcome, e
 			return outcomeFailed, err
 		}
 	}
-	stats, err := marshalJSON(run.attempt.Stats, "{}")
+	// The figures of this attempt carry one marker, so that the last run
+	// can be told apart from the steps that earlier runs left in the merged
+	// last_run_stats.
+	runAt := time.Now().UTC()
+	marked := make(map[string]StepStats, len(run.attempt.Stats))
+	for k, st := range run.attempt.Stats {
+		st.RunAt = &runAt
+		marked[k] = st
+	}
+	stats, err := marshalJSON(marked, "{}")
 	if err != nil {
 		return outcomeFailed, err
 	}
