@@ -34,8 +34,8 @@ func TestGeodataHandlersAnswerConflictWhileSlotBusy(t *testing.T) {
 		req     *http.Request
 		call    func(http.ResponseWriter, *http.Request)
 	}{
-		{"osm import", "osm_import", httptest.NewRequest(http.MethodPost, "/api/v1/admin/osm-import/start",
-			strings.NewReader(`{"regions":["austria"],"categories":["ways"]}`)), h.StartOSMImport},
+		{"segment build", "brouter_segment_build", httptest.NewRequest(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments",
+			strings.NewReader(`{"regions":["austria"]}`)), h.BuildBRouterSegments},
 		{"dem download", "dem_download", httptest.NewRequest(http.MethodPost, "/api/v1/admin/dem/download",
 			strings.NewReader(`{"regions":["austria"]}`)), h.DownloadDEM},
 	} {
