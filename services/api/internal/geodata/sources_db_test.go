@@ -75,6 +75,15 @@ func TestChooseSourcesDB(t *testing.T) {
 		// of Belgium; germany comes from its subdivision.
 		{"BE/LU/DE border", BBox{MinLon: 5.70, MinLat: 49.95, MaxLon: 6.20, MaxLat: 50.20},
 			[]string{"belgium", "luxembourg", "rheinland-pfalz"}, nil},
+		// The azores have no country code and their polygon lies inside
+		// portugal's: they count as Portugal, so rule 4a keeps only one of
+		// the two files. On the islands the azores cover portugal's part.
+		{"azores island", BBox{MinLon: -25.9, MinLat: 37.7, MaxLon: -25.1, MaxLat: 37.9}, []string{"azores"}, nil},
+		// portugal's polygon reaches farther out to sea than the azores'
+		// (4.5 % and 79 % of its part here): portugal holds the azores' data
+		// too and stays alone.
+		{"azores west edge", BBox{MinLon: -31.6, MinLat: 39.3, MaxLon: -31.0, MaxLat: 39.8}, []string{"portugal"}, nil},
+		{"sea north of the azores", BBox{MinLon: -30, MinLat: 40, MaxLon: -29, MaxLat: 41}, []string{"portugal"}, []string{WarnOutsideCoverage}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := ChooseSources(ctx, tx, tc.box)
@@ -114,6 +123,29 @@ func TestChooseSourcesDB(t *testing.T) {
 }
 
 // A country file on disk is used instead of its subdivisions (rule 3).
+// Only the azores lie inside a country's polygon; every other territory
+// stays a country of its own.
+func TestEnclosingCountryDB(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	for _, r := range osm.Regions {
+		if r.Class != osm.ClassTerritory {
+			continue
+		}
+		got, err := enclosingCountry(ctx, tx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if r.ID == "azores" {
+			want = "portugal"
+		}
+		if got != want {
+			t.Errorf("%s: enclosing country %q, want %q", r.ID, got, want)
+		}
+	}
+}
+
 func TestChooseSourcesDB_PresentCountryFile(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
