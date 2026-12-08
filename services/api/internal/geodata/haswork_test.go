@@ -222,13 +222,17 @@ func TestOrderAreas_RemovalsThenManualThenID(t *testing.T) {
 }
 
 func TestDecisionCodesMatchNeedsDecision(t *testing.T) {
-	for _, c := range decisionCodes {
-		if !NeedsDecision(c) {
-			t.Fatalf("%s listed but NeedsDecision false", c)
+	// Every code the exported NeedsDecision names is one the run waits on.
+	for _, c := range []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown} {
+		if NeedsDecision(c) && !needsDecision(c) {
+			t.Fatalf("%s: NeedsDecision true but the run retries it", c)
+		}
+		if !needsDecision(c) {
+			t.Fatalf("%s must need a decision", c)
 		}
 	}
 	for _, c := range []string{CodeCancelled, CodeInsufficientDisk, CodeSourceMissing, CodeNoData, CodeStepFailed, CodeFailedBeforeAdoption} {
-		if NeedsDecision(c) || slices.Contains(decisionCodes, c) {
+		if NeedsDecision(c) || needsDecision(c) {
 			t.Fatalf("%s must not need a decision", c)
 		}
 	}

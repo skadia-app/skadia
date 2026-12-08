@@ -34,6 +34,10 @@ const (
 	CodeRoutingTilesFailed = "routing_tiles_failed"        // the routing tile build failed
 	CodeRebuildInProgress  = "routing_rebuild_in_progress" // another tile build runs in this process
 	CodeOSMRemoveFailed    = "osm_remove_failed"           // removing the area's map data failed
+	// CodeCategoriesUnknown: the area's stored category list names no
+	// category this version knows. Importing it would import every
+	// category, so the area waits for an admin to choose categories.
+	CodeCategoriesUnknown = "categories_unknown"
 )
 
 // OSMPipeline is the OSM import pipeline the steps drive. *osm.Pipeline
@@ -558,6 +562,12 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	a := in.Area
 	if s.cfg.Pipeline == nil {
 		return StepResult{}, unavailable(StepOSMImport, "OSM pipeline")
+	}
+	if len(a.Categories) > 0 && len(a.EffectiveCategories()) == 0 {
+		// An explicit selection whose ids this version does not know
+		// expands to nothing, and the import reads an empty list as "all".
+		return StepResult{}, &StepError{Code: CodeCategoriesUnknown,
+			Message: fmt.Sprintf("area %s selects no category this version knows: %v", a.ID, a.Categories)}
 	}
 	if len(a.SourceIDs) != 1 {
 		return StepResult{}, &StepError{Code: CodeStepFailed, Params: map[string]any{"sources": len(a.SourceIDs)},
