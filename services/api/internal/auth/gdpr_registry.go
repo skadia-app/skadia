@@ -74,6 +74,7 @@ var GDPRRegistry = map[string]TableCategory{
 	"tag_zones":                    Export,
 	"tags":                         Export,
 	"training_zones":               Export,
+	"task_schedules":               Export, // user-scope task schedules (Mig task_engine); system rows have no user_id
 	"user_enrichment_settings":     Export,
 	"user_file_schemas":            Export,
 	"user_files":                   Export, // Metadaten; Binaries via ShadowFS
@@ -228,6 +229,8 @@ var GDPRRegistry = map[string]TableCategory{
 	// sport_taxonomy removed — table never existed in DB (stale aspirational entry, Mig cleanup)
 	"activity_trait_projection": Global,
 	"system_flags":              Global,
+	// Task engine worker registry — one row per API process, no user_id.
+	"task_workers": Global,
 }
 
 // ExportedTables lists all tables exported via exportTable() in handler_data_export.go.
@@ -280,6 +283,7 @@ var ExportedTables = []string{
 	"user_readiness_preferences",
 	"file_attachments",
 	"training_zones",
+	"task_schedules",
 	"activity_edits",
 	"tag_zones",
 	"route_tags",
