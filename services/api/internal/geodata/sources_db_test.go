@@ -34,7 +34,12 @@ func TestChooseSourcesDB(t *testing.T) {
 		{"across three subdivisions", BBox{MinLon: 9.0, MinLat: 49.3, MaxLon: 10.5, MaxLat: 49.9}, []string{"germany"}, nil},
 		// Rule 4a: the covered candidates are dropped.
 		{"inside liechtenstein", BBox{MinLon: 9.51, MinLat: 47.13, MaxLon: 9.56, MaxLat: 47.18}, []string{"liechtenstein"}, nil},
-		{"monaco", BBox{MinLon: 7.40, MinLat: 43.72, MaxLon: 7.44, MaxLat: 43.76}, []string{"provence-alpes-cote-d-azur"}, nil},
+		// Monaco is a country of its own: its file stays although the French
+		// subdivision covers the rectangle (a country is never dropped).
+		{"monaco", BBox{MinLon: 7.40, MinLat: 43.72, MaxLon: 7.44, MaxLat: 43.76}, []string{"monaco", "provence-alpes-cote-d-azur"}, nil},
+		// The south edge crosses into Austria by a sliver that lies inside
+		// bayern's buffer: austria stays, it is the only source of its country.
+		{"edge just across DE/AT", BBox{MinLon: 12.05, MinLat: 47.62, MaxLon: 12.15, MaxLat: 47.80}, []string{"austria", "bayern"}, nil},
 		{"berlin enclave", BBox{MinLon: 13.3, MinLat: 52.45, MaxLon: 13.5, MaxLat: 52.55}, []string{"berlin"}, nil},
 		{"coast", BBox{MinLon: 4.0, MinLat: 52.9, MaxLon: 5.0, MaxLat: 53.5}, []string{"netherlands"}, []string{WarnOutsideCoverage}},
 		{"two countries from subdivisions", BBox{MinLon: 10.5, MinLat: 46.6, MaxLon: 12.5, MaxLat: 47.5},
