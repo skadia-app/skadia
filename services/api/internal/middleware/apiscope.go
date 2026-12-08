@@ -354,6 +354,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 		"/api/v1/hardware",
 		"/api/v1/hardware/{id}",
 		"/api/v1/hardware/{id}/activities",
+		"/api/v1/hardware/{id}/value-rules",
 	} {
 		add(http.MethodGet, path, userScope(ScopeGearRead))
 	}
@@ -391,6 +392,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPost, "/api/v1/hardware/merge", userScope(ScopeGearWrite))
 	add(http.MethodPatch, "/api/v1/hardware/{id}", userScope(ScopeGearWrite))
 	add(http.MethodDelete, "/api/v1/hardware/{id}", userScope(ScopeGearWrite))
+	add(http.MethodPut, "/api/v1/hardware/{id}/value-rules/{metric}", userScope(ScopeGearWrite))
+	add(http.MethodDelete, "/api/v1/hardware/{id}/value-rules/{metric}", userScope(ScopeGearWrite))
 
 	// ── routes:read ──────────────────────────────────────────────────────────
 	for _, path := range []string{

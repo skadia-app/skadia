@@ -848,6 +848,10 @@ func mountAPIRoutes(
 			r.Patch("/hardware/{id}", h.PatchHardware)
 			r.Delete("/hardware/{id}", h.DeleteHardware)
 			r.Get("/hardware/{id}/activities", h.ListHardwareActivities)
+			r.Get("/hardware/{id}/value-rules", h.ListDeviceValueRules)
+			r.Post("/hardware/{id}/value-rules/apply", h.ApplyDeviceValueRules)
+			r.Put("/hardware/{id}/value-rules/{metric}", h.PutDeviceValueRule)
+			r.Delete("/hardware/{id}/value-rules/{metric}", h.DeleteDeviceValueRule)
 
 			// Mobile: Health Data Ingest
 			r.Post("/import/health-data", h.IngestHealthData)
