@@ -159,8 +159,7 @@ func TestReapplyDEMToParsedStreams_Applied(t *testing.T) {
 	}
 }
 
-// Partial coverage, no tile at all and a tile too far from every recorded
-// altitude leave every row, including those without a position, at the
+// Partial coverage and no tile at all leave every row, including those without a position, at the
 // parsed altitude: a partial rewrite is never stored.
 func TestReapplyDEMToParsedStreams_Uncorrected(t *testing.T) {
 	e := newVTEnv(t)
@@ -175,7 +174,6 @@ func TestReapplyDEMToParsedStreams_Uncorrected(t *testing.T) {
 	}{
 		{"no tile", 0, 0, func(s DEMRewriteStats) bool { return s.Uncovered == s.GPSPoints && s.Corrected == 0 }},
 		{"half covered", demApplyFlatElev, 0.5, func(s DEMRewriteStats) bool { return s.Uncovered > 0 && s.Corrected > 0 }},
-		{"too far", demApplyFlatElev + 500, 1, func(s DEMRewriteStats) bool { return s.Uncovered == 0 && s.Corrected == 0 && s.Rejected > 0 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.share > 0 {

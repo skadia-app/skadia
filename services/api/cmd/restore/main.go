@@ -302,7 +302,7 @@ func restoreValueDecisions(ctx context.Context, db *database.DB, activityID stri
 // restoreDEMDecision re-applies the elevation model to a restored activity
 // (the decision dem is valid only with the rewrite). When the model cannot
 // be applied now, because a GPS point lies outside the loaded tiles (also
-// when no tile is loaded at all) or every point deviates too far, the
+// when no tile is loaded at all), the
 // user's choice is kept as a dem decision with the dem_unavailable fallback:
 // the file value applies, and the next reprocess that rewrites the stream
 // applies the elevation model. Best-effort.
@@ -311,7 +311,7 @@ func restoreDEMDecision(ctx context.Context, db *database.DB, activityID string)
 	switch {
 	case err == nil:
 		return
-	case errors.Is(err, database.ErrDEMCoverageIncomplete), errors.Is(err, database.ErrDEMNothingCorrected):
+	case errors.Is(err, database.ErrDEMCoverageIncomplete):
 		slog.Info("restore: elevation model not applicable now, keeping the dem decision as fallback",
 			"activity_id", activityID, "reason", err)
 		if err := db.RecordDEMFallbackDecision(ctx, activityID); err != nil {
