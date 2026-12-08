@@ -37,7 +37,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
-	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
 // recomputeJobState tracks the in-memory state of an async recompute-all job.
@@ -689,31 +688,24 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	// activity's stream lock, so a failure keeps both as stored. While the
 	// elevation decision is dem, the elevation model is re-applied to the
 	// re-parsed altitude before it is stored, and the totals are
-	// re-evaluated in the same transaction: when the model corrects no
-	// point, the decision falls back to the file value (dem_unavailable).
+	// re-evaluated in the same transaction: when the model does not cover
+	// every GPS point or corrects none, the recorded altitude is stored and
+	// the decision falls back to the file value (dem_unavailable).
 	if doStreams {
 		var demTotals database.TotalsChange
 		err := h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-			elevSource, err := database.ElevationDecisionSourceTx(ctx, tx, activityID)
+			demStream, _, err := h.DB.ReapplyDEMToParsedStreamsTx(ctx, tx, activityID, data.Streams)
 			if err != nil {
 				return err
-			}
-			demStream := database.DEMStreamUnchanged
-			if elevSource == valuecheck.SourceDEM {
-				stats, err := h.DB.ApplyDEMCorrectionToStreamsTx(ctx, tx, data.Streams, database.SelectedDEMPolicy())
-				if err != nil {
-					return fmt.Errorf("re-apply DEM elevation: %w", err)
-				}
-				demStream = database.DEMStreamUncorrected
-				if stats.Corrected > 0 {
-					demStream = database.DEMStreamApplied
-				}
 			}
 			if err := h.replaceStreamsAndTrackTx(ctx, tx, activityID, userID, data); err != nil {
 				return err
 			}
 			if demStream != database.DEMStreamUnchanged {
-				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{DEMStream: demStream})
+				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{
+					DEMStream:         demStream,
+					AltitudeRewritten: true,
+				})
 				if err != nil {
 					return fmt.Errorf("apply totals after DEM: %w", err)
 				}
