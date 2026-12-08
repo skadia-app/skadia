@@ -189,6 +189,60 @@ func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
 	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
 }
 
+// Settings of the derived geodata (stage 1d): when coverage, routing tiles
+// and segments follow map data updates, and where segments come from.
+const (
+	GeodataDerivedRebuildKey = "geodata.derived_rebuild"
+	GeodataBRouterModeKey    = "geodata.brouter_mode"
+)
+
+// Values of geodata.derived_rebuild.
+const (
+	DerivedRebuildManual      = "manual"       // only the admin action rebuilds outdated cells
+	DerivedRebuildMonthly     = "monthly"      // the monthly built-in task rebuilds outdated cells
+	DerivedRebuildWithUpdates = "with_updates" // a refresh pass continues with the outdated cells
+)
+
+// Values of geodata.brouter_mode.
+const (
+	BRouterModeDownload = "download" // segments come from upstream
+	BRouterModeBuild    = "build"    // segments are built from the areas' map data
+)
+
+// OfferedDerivedRebuild lists the values of geodata.derived_rebuild this
+// version offers, in display order. It carries the outcome of the
+// measurement gate: with_updates is offered only when a weekly full cycle
+// fits a maintenance night. A value not listed is refused on write and read
+// as the default.
+var OfferedDerivedRebuild = []string{DerivedRebuildManual, DerivedRebuildMonthly, DerivedRebuildWithUpdates}
+
+// OfferedBRouterModes lists the values of geodata.brouter_mode this version
+// offers (outcome of the measurement gate: build only when one segment
+// builds within the memory limit of the API container). The build mode
+// additionally needs the segment build capability of the server; the
+// geodata package checks it.
+var OfferedBRouterModes = []string{BRouterModeDownload, BRouterModeBuild}
+
+// ParseGeodataDerivedRebuild validates a geodata.derived_rebuild value: one
+// of OfferedDerivedRebuild.
+func ParseGeodataDerivedRebuild(v string) (string, error) {
+	if !slices.Contains(OfferedDerivedRebuild, v) {
+		return "", fmt.Errorf("%s must be one of %s, got %q", GeodataDerivedRebuildKey,
+			strings.Join(OfferedDerivedRebuild, ", "), v)
+	}
+	return v, nil
+}
+
+// ParseGeodataBRouterMode validates a geodata.brouter_mode value: one of
+// OfferedBRouterModes.
+func ParseGeodataBRouterMode(v string) (string, error) {
+	if !slices.Contains(OfferedBRouterModes, v) {
+		return "", fmt.Errorf("%s must be one of %s, got %q", GeodataBRouterModeKey,
+			strings.Join(OfferedBRouterModes, ", "), v)
+	}
+	return v, nil
+}
+
 func boolString(key string) func(string) error {
 	return func(v string) error {
 		if v != "true" && v != "false" {
@@ -470,6 +524,20 @@ var AllKeys = []KeyDef{
 		Key: GeodataMaxBBoxSqDegKey, Default: DefaultGeodataMaxBBoxSqDeg, Group: "geodata",
 		Validate: func(v string) error {
 			_, err := ParseGeodataMaxBBoxSqDeg(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataDerivedRebuildKey, Default: DerivedRebuildManual, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataDerivedRebuild(v)
+			return err
+		},
+	},
+	{
+		Key: GeodataBRouterModeKey, Default: BRouterModeDownload, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataBRouterMode(v)
 			return err
 		},
 	},
