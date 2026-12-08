@@ -158,6 +158,13 @@ type Capabilities struct {
 	CoverageTiles               bool `json:"coverage_tiles"`
 	PhotoEmbeddings             bool `json:"photo_embeddings"`
 	PhotoEmbeddingStorageAccess bool `json:"photo_embedding_storage_access"`
+
+	// GeodataVersion is the geodata version (server setting geodata.version):
+	// it changes with every change of the OSM tables or the geodata files,
+	// and clients append it to tile requests. It is never cached: the
+	// capabilities handler reads it per request. Nil when it could not be
+	// read.
+	GeodataVersion *int64 `json:"geodata_version,omitempty"`
 }
 
 // RuntimeProbeState contains runtime artifact/service checks before profile and
@@ -324,11 +331,16 @@ func (c Capabilities) FeatureEnabled(key string) bool {
 	return ok && state.Configured && state.Available
 }
 
-// Clone returns a deep copy that shares no mutable state with c. Features is
-// the only reference-typed field; FeatureState holds only value fields.
+// Clone returns a deep copy that shares no mutable state with c. Features and
+// GeodataVersion are the reference-typed fields; FeatureState holds only
+// value fields.
 func (c Capabilities) Clone() Capabilities {
 	out := c
 	out.Features = maps.Clone(c.Features)
+	if c.GeodataVersion != nil {
+		v := *c.GeodataVersion
+		out.GeodataVersion = &v
+	}
 	return out
 }
 

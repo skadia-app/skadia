@@ -102,7 +102,8 @@ func TestCloneCopiesFeatureMap(t *testing.T) {
 // Clone (and the allow-list below) before adding such a field.
 func TestCloneCoversAllReferenceFields(t *testing.T) {
 	handledByClone := map[string]bool{
-		"Capabilities.Features": true, // maps.Clone; FeatureState values are copied
+		"Capabilities.Features":       true, // maps.Clone; FeatureState values are copied
+		"Capabilities.GeodataVersion": true, // the value is copied
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[Capabilities](), reflect.TypeFor[FeatureState]()} {
 		for i := range typ.NumField() {
