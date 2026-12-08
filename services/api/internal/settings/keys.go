@@ -5,9 +5,11 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // KeyDef describes a single configurable setting.
@@ -74,6 +76,48 @@ func nonNegativeInt64(key string) func(string) error {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
 			return fmt.Errorf("%s must be a non-negative integer, got %q", key, v)
+		}
+		return nil
+	}
+}
+
+// MaintenanceWindow is the value of the tasks.maintenance_window setting:
+// geodata work that no admin requested starts only between Start and End
+// (local times "HH:MM" in the tasks.timezone zone) while Enabled is set.
+type MaintenanceWindow struct {
+	Enabled bool   `json:"enabled"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+}
+
+// DefaultMaintenanceWindow is the stored default of tasks.maintenance_window.
+const DefaultMaintenanceWindow = `{"enabled":false,"start":"00:00","end":"06:00"}`
+
+// ParseMaintenanceWindow parses and validates a tasks.maintenance_window
+// value. Start and end must be distinct "HH:MM" times; an end before the
+// start spans midnight.
+func ParseMaintenanceWindow(v string) (MaintenanceWindow, error) {
+	var w MaintenanceWindow
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return w, fmt.Errorf("tasks.maintenance_window must be JSON {enabled,start,end}: %v", err)
+	}
+	for _, s := range []string{w.Start, w.End} {
+		if _, err := time.Parse("15:04", s); err != nil {
+			return w, fmt.Errorf("tasks.maintenance_window times must be HH:MM, got %q", s)
+		}
+	}
+	if w.Start == w.End {
+		return w, fmt.Errorf("tasks.maintenance_window start and end must differ")
+	}
+	return w, nil
+}
+
+func boolString(key string) func(string) error {
+	return func(v string) error {
+		if v != "true" && v != "false" {
+			return fmt.Errorf("%s must be 'true' or 'false', got %q", key, v)
 		}
 		return nil
 	}
@@ -298,6 +342,45 @@ var AllKeys = []KeyDef{
 		Default:  "",
 		Group:    "library",
 		Validate: defaultSchemaValidate,
+	},
+
+	// ── Background job engine (central scheduling) ──────────────────────
+	{
+		Key: "tasks.timezone", Default: "UTC", Group: "tasks",
+		Validate: func(v string) error {
+			if v == "" {
+				return fmt.Errorf("tasks.timezone must not be empty")
+			}
+			if _, err := time.LoadLocation(v); err != nil {
+				return fmt.Errorf("tasks.timezone: unknown time zone %q", v)
+			}
+			return nil
+		},
+	},
+	{
+		Key: "tasks.maintenance_window", Default: DefaultMaintenanceWindow, Group: "tasks",
+		Validate: func(v string) error {
+			_, err := ParseMaintenanceWindow(v)
+			return err
+		},
+	},
+	{
+		Key: "tasks.min_free_disk_gb", Default: "10", Group: "tasks",
+		Validate: nonNegativeInt64("tasks.min_free_disk_gb"),
+	},
+	{
+		Key: "tasks.database_on_data_volume", Default: "true", Group: "tasks",
+		Validate: boolString("tasks.database_on_data_volume"),
+	},
+	{
+		Key: "tasks.geodata_max_runtime_hours", Default: "24", Group: "tasks",
+		Validate: func(v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > 720 {
+				return fmt.Errorf("tasks.geodata_max_runtime_hours must be integer 0-720, got %q", v)
+			}
+			return nil
+		},
 	},
 }
 

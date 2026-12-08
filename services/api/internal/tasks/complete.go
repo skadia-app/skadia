@@ -1,0 +1,423 @@
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type outcomeKind int
+
+const (
+	outcomeSuccess outcomeKind = iota
+	outcomeSkipped
+	outcomeFailed
+	outcomeShutdown
+)
+
+// outcome is how a run ended.
+type outcome struct {
+	kind outcomeKind
+	code string // engine error code for failures (cancelled, timeout, …); "" for an ordinary error
+	text string // error text of an ordinary failure
+	skip *SkippedError
+}
+
+func (o outcome) errorText() string {
+	switch o.kind {
+	case outcomeShutdown:
+		return CodeShutdown
+	case outcomeFailed:
+		if o.code != "" {
+			return o.code
+		}
+		return truncate(o.text, 2000)
+	}
+	return ""
+}
+
+func (o outcome) runStatus() string {
+	if o.kind == outcomeFailed || o.kind == outcomeShutdown {
+		return "failed"
+	}
+	return "completed"
+}
+
+func (o outcome) metricStatus() string {
+	switch o.kind {
+	case outcomeSkipped:
+		return "skipped"
+	case outcomeFailed:
+		return "failed"
+	case outcomeShutdown:
+		return "shutdown"
+	}
+	return "completed"
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// classify derives the outcome from Run's result and the run context.
+func classify(runErr error, panicked bool, ctx context.Context) outcome {
+	if panicked {
+		return outcome{kind: outcomeFailed, code: CodePanic}
+	}
+	if runErr == nil {
+		return outcome{kind: outcomeSuccess}
+	}
+	if se, ok := errors.AsType[*SkippedError](runErr); ok {
+		return outcome{kind: outcomeSkipped, skip: se}
+	}
+	if ctx.Err() != nil {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, ErrCauseShutdown):
+			return outcome{kind: outcomeShutdown}
+		case errors.Is(cause, ErrCauseOwnershipLost):
+			return outcome{kind: outcomeFailed, code: CodeInterrupted}
+		case errors.Is(cause, ErrCauseCancelled):
+			return outcome{kind: outcomeFailed, code: CodeCancelled}
+		case errors.Is(cause, ErrCauseTimeout):
+			return outcome{kind: outcomeFailed, code: CodeTimeout}
+		case errors.Is(cause, ErrCauseDiskLow):
+			return outcome{kind: outcomeFailed, code: CodeDiskLow}
+		}
+	}
+	return outcome{kind: outcomeFailed, text: runErr.Error()}
+}
+
+// runInfo is what completion knows about the run row it ended.
+type runInfo struct {
+	jobID       string
+	userID      string
+	taskKey     string
+	jobType     string
+	triggeredBy string
+	event       []byte
+	startedAt   time.Time
+}
+
+// schedUpdate is the new state of a schedule after a completion.
+type schedUpdate struct {
+	next                *time.Time
+	nextTrigger         *string
+	ignoreWindowOnce    bool
+	rerunRequested      bool
+	retryAttempt        int
+	consecutiveFailures int
+	lastStatus          *string
+	lastError           *string
+	enabled             bool
+	pendingEvent        []byte
+	requestedBy         *string
+	notify              bool // final failure of a run that should notify
+}
+
+// retryAllowed reports whether a failed attempt gets another one.
+func retryAllowed(def *Definition, o outcome, attempt int) bool {
+	if def == nil || o.kind != outcomeFailed || o.code == CodeCancelled {
+		return false
+	}
+	if o.code == CodeInterrupted && !def.RetryInterrupted {
+		return false
+	}
+	return attempt < len(def.Retry)
+}
+
+// regularNext is the schedule's own next run after a run ended at now.
+func regularNext(s scheduleRow, def *Definition, now time.Time) *time.Time {
+	switch s.Timing.Kind {
+	case KindInterval, KindCalendar:
+		next, err := NextRun(s.Timing, now)
+		if err != nil || next.IsZero() {
+			slog.Warn("tasks: cannot compute next run", "schedule_id", s.ID, "error", err)
+			return nil
+		}
+		return &next
+	case KindEvent:
+		if s.PendingEvent == nil {
+			return nil
+		}
+		next := now.Add(10 * time.Minute)
+		if def != nil && s.LastRunAt != nil {
+			if alt := s.LastRunAt.Add(def.EventMinInterval); alt.After(next) {
+				next = alt
+			}
+		}
+		return &next
+	}
+	return nil // once
+}
+
+// mergeEvents merges the payload of a stopped run with one that arrived
+// meanwhile (object keys of the newer win; non-objects: the newer wins).
+func mergeEvents(stopped, arrived []byte) []byte {
+	if len(stopped) == 0 || string(stopped) == "null" {
+		return nilIfNull(arrived)
+	}
+	if len(arrived) == 0 || string(arrived) == "null" {
+		return stopped
+	}
+	var a, b map[string]any
+	if json.Unmarshal(stopped, &a) != nil || json.Unmarshal(arrived, &b) != nil {
+		return arrived
+	}
+	maps.Copy(a, b)
+	return mustJSON(a)
+}
+
+func nilIfNull(b []byte) []byte {
+	if len(b) == 0 || string(b) == "null" {
+		return nil
+	}
+	return b
+}
+
+// planCompletion computes the schedule update of §4.9.
+func planCompletion(s scheduleRow, def *Definition, o outcome, run runInfo, now time.Time) schedUpdate {
+	u := schedUpdate{
+		next:                s.NextRunAt,
+		nextTrigger:         s.NextTrigger,
+		ignoreWindowOnce:    s.IgnoreWindowOnce,
+		rerunRequested:      s.RerunRequested,
+		retryAttempt:        s.RetryAttempt,
+		consecutiveFailures: s.ConsecutiveFailures,
+		lastStatus:          s.LastStatus,
+		lastError:           s.LastError,
+		enabled:             s.Enabled,
+		pendingEvent:        s.PendingEvent,
+		requestedBy:         s.RequestedBy,
+	}
+	final := false
+	retrying := false
+	switch o.kind {
+	case outcomeShutdown:
+		manual := run.triggeredBy == TriggerManual || (s.RerunRequested && s.IgnoreWindowOnce)
+		n := now
+		u.next = &n
+		if manual {
+			u.nextTrigger = new(TriggerManual)
+			u.ignoreWindowOnce = true
+		} else {
+			u.nextTrigger = new(TriggerStart)
+		}
+		u.rerunRequested = false
+		u.pendingEvent = mergeEvents(run.event, s.PendingEvent)
+	case outcomeSuccess, outcomeSkipped:
+		u.consecutiveFailures = 0
+		u.retryAttempt = 0
+		u.lastError = nil
+		u.nextTrigger = nil
+		if o.kind == outcomeSkipped {
+			u.lastStatus = new("skipped")
+			var after time.Duration
+			if o.skip != nil {
+				after = o.skip.RetryAfter
+				u.lastError = new(truncate(o.skip.Reason, 2000))
+			}
+			n := now.Add(after)
+			u.next = &n
+		} else {
+			u.lastStatus = new("completed")
+			u.next = regularNext(s, def, now)
+			final = true
+		}
+	case outcomeFailed:
+		u.lastStatus = new("failed")
+		u.lastError = new(o.errorText())
+		if retryAllowed(def, o, s.RetryAttempt) {
+			retrying = true
+			n := now.Add(def.Retry[s.RetryAttempt])
+			u.next = &n
+			u.retryAttempt = s.RetryAttempt + 1
+			u.nextTrigger = new(TriggerRetry)
+			if ev := nilIfNull(run.event); ev != nil {
+				u.pendingEvent = mergeEvents(ev, s.PendingEvent)
+			}
+		} else {
+			final = true
+			u.consecutiveFailures = s.ConsecutiveFailures + 1
+			u.retryAttempt = 0
+			u.nextTrigger = nil
+			u.next = regularNext(s, def, now)
+			u.notify = o.code != CodeCancelled
+		}
+	}
+	// A request made during the run wins in every branch but shutdown,
+	// which has already folded it in.
+	if o.kind != outcomeShutdown && s.RerunRequested {
+		n := now
+		u.next = &n
+		if s.IgnoreWindowOnce {
+			u.nextTrigger = new(TriggerManual)
+		} else {
+			u.nextTrigger = new(TriggerTask)
+		}
+		u.rerunRequested = false
+	}
+	// once: disabled after success or final failure unless a follow-up is due.
+	if s.Timing.Kind == KindOnce && final && !s.RerunRequested && !retrying {
+		u.enabled = false
+		u.next = nil
+		u.nextTrigger = nil
+	}
+	if !s.Enabled || s.Retired {
+		u.next = nil
+		u.nextTrigger = nil
+		u.rerunRequested = false
+	}
+	if u.nextTrigger == nil || *u.nextTrigger != TriggerManual {
+		u.requestedBy = nil
+		if u.next == nil || u.nextTrigger == nil {
+			u.ignoreWindowOnce = false
+		}
+	}
+	return u
+}
+
+// completion is one call of completeRun.
+type completion struct {
+	jobID          string
+	expectedWorker string
+	out            outcome
+	progress       *int64
+	meta           map[string]any
+}
+
+// completeRun ends a run row and updates its schedule in one transaction
+// (§4.9). The run transition is conditional on status running and the
+// expected worker; when it matches no row nothing else is written and false
+// is returned.
+func (e *Engine) completeRun(ctx context.Context, c completion) (bool, error) {
+	meta := c.meta
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	if c.out.kind == outcomeSkipped {
+		meta["skipped"] = true
+		if c.out.skip != nil {
+			meta["skip_reason"] = c.out.skip.Reason
+		}
+	}
+	var errText *string
+	if t := c.out.errorText(); t != "" {
+		errText = &t
+	}
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var (
+		run        runInfo
+		scheduleID *string
+		taskKey    *string
+		trig       *string
+		now        time.Time
+	)
+	err = tx.QueryRow(ctx, `
+		UPDATE background_jobs
+		   SET status = $3, finished_at = now(), error = $4,
+		       metadata = COALESCE(metadata, '{}'::jsonb) || $5::jsonb,
+		       progress_current = COALESCE($6, progress_current),
+		       updated_at = now()
+		 WHERE id = $1::uuid AND status = 'running' AND worker_id = $2
+		RETURNING id::text, user_id, job_type, task_key, schedule_id::text, triggered_by, metadata->'event', started_at, now()`,
+		c.jobID, c.expectedWorker, c.out.runStatus(), errText, mustJSON(meta), c.progress,
+	).Scan(&run.jobID, &run.userID, &run.jobType, &taskKey, &scheduleID, &trig, &run.event, &run.startedAt, &now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("complete run: %w", err)
+	}
+	if taskKey != nil {
+		run.taskKey = *taskKey
+	}
+	if trig != nil {
+		run.triggeredBy = *trig
+	}
+	def, _ := e.cat.Lookup(run.taskKey)
+
+	notify := false
+	deleteRow := false
+	if scheduleID != nil {
+		s, serr := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+` FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, *scheduleID))
+		switch {
+		case errors.Is(serr, pgx.ErrNoRows):
+		case serr != nil:
+			return false, fmt.Errorf("load schedule: %w", serr)
+		default:
+			u := planCompletion(s, def, c.out, run, now)
+			notify = u.notify
+			if _, err := tx.Exec(ctx, `
+				UPDATE task_schedules
+				   SET next_run_at = $2, next_trigger = $3, ignore_window_once = $4, rerun_requested = $5,
+				       retry_attempt = $6, consecutive_failures = $7, last_status = $8, last_error = $9,
+				       enabled = $10, pending_event = $11::jsonb, requested_by = $12::uuid, updated_at = now()
+				 WHERE id = $1::uuid`,
+				s.ID, u.next, u.nextTrigger, u.ignoreWindowOnce, u.rerunRequested, u.retryAttempt,
+				u.consecutiveFailures, u.lastStatus, u.lastError, u.enabled, u.pendingEvent, u.requestedBy,
+			); err != nil {
+				return false, fmt.Errorf("update schedule: %w", err)
+			}
+			if c.out.kind == outcomeSuccess && def != nil && def.Hidden {
+				if p := periodOf(s.Timing); s.Timing.Kind == KindInterval && p > 0 && p < time.Hour {
+					deleteRow = true
+				}
+			}
+		}
+	} else if c.out.kind == outcomeFailed && c.out.code != CodeCancelled {
+		notify = true
+	}
+	if deleteRow {
+		if _, err := tx.Exec(ctx, `DELETE FROM background_jobs WHERE id = $1::uuid`, run.jobID); err != nil {
+			return false, fmt.Errorf("delete hidden run: %w", err)
+		}
+	}
+	if notify && run.userID == SystemUserID && e.hooks.NotifySystemFailure != nil {
+		if err := e.hooks.NotifySystemFailure(ctx, tx, SystemFailure{
+			JobID: run.jobID, TaskKey: run.taskKey, JobType: run.jobType, ErrorText: c.out.errorText(),
+		}); err != nil {
+			return false, fmt.Errorf("notify system failure: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	label := run.taskKey
+	e.metrics.RunsTotal.WithLabelValues(label, c.out.metricStatus()).Inc()
+	e.metrics.RunDuration.WithLabelValues(label).Observe(now.Sub(run.startedAt).Seconds())
+	return true, nil
+}
+
+// completeWithRetry retries completeRun a few times on transient errors;
+// the reaper covers what still fails.
+func (e *Engine) completeWithRetry(c completion) bool {
+	for attempt := range 5 {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ok, err := e.completeRun(ctx, c)
+		cancel()
+		if err == nil {
+			return ok
+		}
+		slog.Warn("tasks: completing run failed", "job_id", c.jobID, "attempt", attempt+1, "error", err)
+		time.Sleep(time.Duration(attempt+1) * time.Second)
+	}
+	return false
+}
