@@ -160,6 +160,10 @@ describe('geodata area runs', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-areas'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-catalog'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['geodata-available-areas'] })
+    // The capabilities carry the geodata version that keys tile requests.
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['capabilities'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dem-region-status'] })
   })
 
   it('recognises geodata runs by task key or job type', () => {

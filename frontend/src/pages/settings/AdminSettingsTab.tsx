@@ -7,7 +7,7 @@ import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminSystemTab from '@/pages/settings/AdminSystemTab'
 import AdminSystemStatusTab from '@/pages/settings/AdminSystemStatusTab'
 import AdminDataSubTab from '@/pages/settings/AdminDataSubTab'
-import AdminMapTilesSubTab from '@/pages/settings/AdminMapTilesSubTab'
+import AdminMapLayersSubTab from '@/pages/settings/AdminMapLayersSubTab'
 import AdminTasksSubTab from '@/pages/settings/AdminTasksSubTab'
 
 const SUB_TABS = [
@@ -89,7 +89,7 @@ export default function AdminSettingsTab() {
       {activeSubTab === 'library' && <AdminLibrarySettingsTab />}
       {activeSubTab === 'data' && <AdminDataSubTab />}
       {activeSubTab === 'tasks' && <AdminTasksSubTab />}
-      {activeSubTab === 'layers' && <AdminMapTilesSubTab />}
+      {activeSubTab === 'layers' && <AdminMapLayersSubTab />}
     </div>
   )
 }

@@ -58,6 +58,8 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   device_orphan_cleanup: 'deviceOrphanCleanup',
   osm_delete: 'osmDelete',
   'geodata.osm_update': 'geodataOsmUpdate',
+  'geodata.reconcile': 'geodataReconcile',
+  'geodata.refresh': 'geodataRefresh',
   'maintenance.purge_deleted_users': 'maintenancePurgeDeletedUsers',
 }
 
@@ -111,6 +113,9 @@ export function getJobStatusLabel(status: string): string {
 export function getJobPhaseLabel(phase: string): string {
   const labelKey = JOB_PHASE_LABEL_KEYS[phase]
   if (labelKey) return i18n.t(`jobs.phase.${labelKey}`)
+  // Steps of applying a geodata area report their step id as the phase.
+  const geodataStepKey = `geodata.steps.${phase}`
+  if (phase !== 'unknown' && i18n.exists(geodataStepKey)) return i18n.t(geodataStepKey)
   if (phase.startsWith('landmarks:')) return i18n.t('jobs.phase.landmarks')
   if (phase.startsWith('region_')) return i18n.t('jobs.phase.region')
   if (phase.startsWith('brouter_')) return i18n.t('jobs.phase.brouterDynamic')

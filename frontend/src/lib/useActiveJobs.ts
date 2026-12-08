@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import { GEODATA_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
+import { GEODATA_AREAS_KEY, GEODATA_AVAILABLE_AREAS_KEY, GEODATA_CATALOG_KEY, GEODATA_STORAGE_KEY } from '@/api/geodata'
 import { fetchActiveJobs } from '@/api/jobs'
+import { CAPABILITIES_QUERY_KEY } from '@/hooks/useCapabilities'
 import type { ActiveJob } from '@/api/jobs'
 import { getJobNotificationTitle } from '@/lib/jobLabels'
 
@@ -16,12 +17,18 @@ export function isGeodataAreaJob(job: Pick<ActiveJob, 'job_type' | 'task_key'>):
   return GEODATA_AREA_TASKS.has(job.task_key ?? '') || GEODATA_AREA_TASKS.has(job.job_type)
 }
 
-/** Refetches the area overview and what a geodata run changes. */
+/**
+ * Refetches the area overview and what a geodata run changes, including the
+ * capabilities: their geodata version keys the tile requests.
+ */
 export function invalidateGeodataAreaQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: GEODATA_AREAS_KEY })
+  queryClient.invalidateQueries({ queryKey: GEODATA_AVAILABLE_AREAS_KEY })
   queryClient.invalidateQueries({ queryKey: GEODATA_STORAGE_KEY })
   queryClient.invalidateQueries({ queryKey: GEODATA_CATALOG_KEY })
+  queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY })
   queryClient.invalidateQueries({ queryKey: ['osm-status'] })
+  queryClient.invalidateQueries({ queryKey: ['dem-region-status'] })
 }
 
 export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: ActiveJob) {
@@ -95,15 +102,8 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     return
   }
 
-  if (job.job_type === 'osm_import') {
+  if (job.job_type === 'osm_import' || job.job_type === 'osm_enrichment') {
     queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions-status'] })
-    return
-  }
-
-  if (job.job_type === 'osm_enrichment') {
-    queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions'] })
     return
   }
 
