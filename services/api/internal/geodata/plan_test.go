@@ -651,6 +651,18 @@ func TestPlan_ExtractStep(t *testing.T) {
 	if imp.Volumes[0].Transient != int64(startFilteredPerSourceByte*60*mb) {
 		t.Fatalf("import after extract = %+v", imp)
 	}
+	// A stale file without osm_extract: the import cuts it again and books
+	// the extract's need and time; the filtered copy is not reused.
+	in.extract.stale = true
+	b = &stepBuilder{r: rates{secPerMB: map[StepID]float64{StepOSMExtract: 0.1, StepOSMImport: 1}}}
+	b.importStep(a, in, in.importBytes(a))
+	imp, _ = b.plan.Step(StepOSMImport)
+	ex := extractNeed(in.extract)
+	if imp.Volumes[0].Persistent != ex.Persistent ||
+		imp.Volumes[0].Transient != max(ex.Transient, int64(startFilteredPerSourceByte*60*mb)) ||
+		imp.Seconds != 60+0.1*1080 {
+		t.Fatalf("import with re-cut = %+v (extract %+v)", imp, ex)
+	}
 }
 
 // A refresh or reimport of an installed area whose source no longer exists
