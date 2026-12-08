@@ -54,6 +54,9 @@ export interface ActiveJob {
     | 'recompute_all_tss'
     | 'fusion_queue_compute'
     // Admin
+    | 'osm_delete'
+    | 'geodata.osm_update'
+    | 'maintenance.purge_deleted_users'
     | 'device_orphan_cleanup'
     | 'compression_toggle'
     | 'segment_publish'
@@ -118,6 +121,10 @@ export interface ActiveJob {
   status_code?: string
   entity_key?: string
   params?: Record<string, unknown>
+  /** Set when an admin may cancel the job (engine runs and converted legacy jobs). */
+  cancellable?: boolean
+  /** Task key of an engine run; absent for legacy jobs. */
+  task_key?: string
 }
 
 export interface ActiveJobsResponse {

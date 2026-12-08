@@ -1269,7 +1269,11 @@
       "shadowfsReconcile": "Dateispeicher-Konsistenzprüfung",
       "shadowfsRename": "Dateispeicher-Umbenennung",
       "compressionToggle": "Datenkompression umschalten",
-      "deviceOrphanCleanup": "Verwaiste Geräte bereinigen"
+      "deviceOrphanCleanup": "Verwaiste Geräte bereinigen",
+      "geodataOsmUpdate": "Kartendaten aktualisieren",
+      "maintenancePurgeDeletedUsers": "Gelöschte Konten endgültig entfernen",
+      "osmDelete": "OSM-Region löschen",
+      "maintenance": "Systemwartung"
     },
     "status": {
       "running": "Läuft",
@@ -1368,7 +1372,8 @@
         "done": "Fertig",
         "error": "Fehler"
       }
-    }
+    },
+    "cancelJob": "Job abbrechen"
   },
   "notifications": {
     "panelTitle": "Benachrichtigungen",
@@ -1572,7 +1577,8 @@
       "status": "Status",
       "storage": "Speicher",
       "system": "System",
-      "maps": "Karten & Tiles"
+      "maps": "Karten & Tiles",
+      "tasks": "Aufgaben"
     },
     "mlService": {
       "title": "ML-Service",
@@ -10031,6 +10037,271 @@
       "commute_auto": {
         "label": "Pendeln",
         "description": "Automatisch für erkannte Pendelaktivitäten gesetzt."
+      }
+    }
+  },
+  "tasks": {
+    "loadError": "Aufgaben konnten nicht geladen werden.",
+    "noWorkerBanner": "Keine Instanz führt Aufgaben aus",
+    "noWorkerBannerHint": "Geplante Aufgaben bleiben fällig und starten, sobald eine Instanz Aufgaben ausführt.",
+    "empty": "–",
+    "scheduled": {
+      "title": "Geplant",
+      "emptyList": "Keine geplanten Aufgaben.",
+      "columns": {
+        "name": "Name",
+        "schedule": "Zeitplan",
+        "nextRun": "Nächster Lauf",
+        "lastRun": "Letzter Lauf",
+        "result": "Ergebnis",
+        "actions": "Aktionen"
+      },
+      "disabled": "Deaktiviert",
+      "running": "Läuft gerade",
+      "never": "Noch nie",
+      "rerunPending": "Folgelauf angefordert",
+      "maintenanceGroup": "Systemwartung ({{count}})",
+      "maintenanceAllOk": "alle in Ordnung",
+      "maintenanceFailed_one": "{{count}} fehlgeschlagen",
+      "maintenanceFailed_other": "{{count}} fehlgeschlagen"
+    },
+    "status": {
+      "running": "Läuft",
+      "completed": "Erfolgreich",
+      "failed": "Fehlgeschlagen",
+      "queued": "Wartet",
+      "pending": "Wartet",
+      "unknown": "Unbekannt"
+    },
+    "actions": {
+      "runNow": "Jetzt ausführen",
+      "runNowFor": "Jetzt ausführen: {{name}}",
+      "edit": "Bearbeiten",
+      "editFor": "Bearbeiten: {{name}}",
+      "cancelRun": "Abbrechen",
+      "cancelRunFor": "Lauf abbrechen: {{name}}",
+      "loadMore": "Mehr laden"
+    },
+    "runNow": {
+      "requested": "Lauf angefordert",
+      "queued": "Läuft gerade – folgt danach",
+      "failed": "Lauf konnte nicht angefordert werden",
+      "disabled": "Der Zeitplan ist deaktiviert."
+    },
+    "history": {
+      "title": "Verlauf",
+      "description": "Die letzten {{count}} Läufe, neueste zuerst.",
+      "showMaintenance": "Systemwartung einblenden",
+      "emptyList": "Noch keine Läufe.",
+      "columns": {
+        "task": "Aufgabe",
+        "start": "Start",
+        "duration": "Dauer",
+        "result": "Ergebnis",
+        "trigger": "Auslöser",
+        "actions": "Aktionen"
+      },
+      "attempt": "Versuch {{attempt}}"
+    },
+    "triggeredBy": {
+      "schedule": "Zeitplan",
+      "manual": "Manuell",
+      "retry": "Wiederholung",
+      "event": "Ereignis",
+      "start": "Serverstart",
+      "task": "Andere Aufgabe",
+      "unknown": "Unbekannt"
+    },
+    "cancel": {
+      "requested": "Abbruch angefordert",
+      "notRunning": "Der Lauf ist bereits beendet.",
+      "notCancellable": "Dieser Lauf kann nicht abgebrochen werden.",
+      "failed": "Abbruch fehlgeschlagen"
+    },
+    "duration": {
+      "seconds": "{{seconds}} s",
+      "minutes": "{{minutes}} min {{seconds}} s",
+      "hours": "{{hours}} h {{minutes}} min"
+    },
+    "timing": {
+      "minutes_one": "jede Minute",
+      "minutes_other": "alle {{count}} Minuten",
+      "hours_one": "stündlich",
+      "hours_other": "alle {{count}} Stunden",
+      "days_one": "alle 24 Stunden",
+      "days_other": "alle {{count}} Tage",
+      "daily_one": "täglich {{time}} {{zone}}",
+      "daily_other": "alle {{count}} Tage {{time}} {{zone}}",
+      "weekly_one": "wöchentlich {{weekday}} {{time}} {{zone}}",
+      "weekly_other": "alle {{count}} Wochen {{weekday}} {{time}} {{zone}}",
+      "monthly_one": "monatlich am {{day}}. {{time}} {{zone}}",
+      "monthly_other": "alle {{count}} Monate am {{day}}. {{time}} {{zone}}",
+      "once": "einmalig {{datetime}} {{zone}}",
+      "event": "bei Ereignis",
+      "since": "{{schedule}} ab {{date}}"
+    },
+    "window": {
+      "note": "Arbeit beginnt im Wartungsfenster ab {{time}} ({{zone}})",
+      "affectedTitle": "Diese Zeitpläne liegen außerhalb des Wartungsfensters. Ihre Arbeit beginnt jeweils bei der nächsten Öffnung:"
+    },
+    "settings": {
+      "title": "Einstellungen",
+      "timezone": "Zeitzone",
+      "timezoneHint": "Standard für neue Zeitpläne und Zeitzone des Wartungsfensters.",
+      "window": "Wartungsfenster",
+      "windowHint": "Automatische Kartenarbeit startet nur innerhalb des Fensters. Läufe, die du selbst startest, sind davon ausgenommen.",
+      "windowStart": "Beginn",
+      "windowEnd": "Ende",
+      "windowInvalid": "Beginn und Ende dürfen nicht gleich sein.",
+      "minFreeDisk": "Mindest-Speicherreserve (GB)",
+      "minFreeDiskHint": "Freier Speicher, der pro Dateisystem nach einem Lauf bleiben muss.",
+      "minFreeDiskInvalid": "Bitte eine Zahl ab 0 eingeben.",
+      "dbOnDataVolume": "Datenbank liegt auf dem Datenlaufwerk",
+      "dbOnDataVolumeHint": "Wenn aktiv, zählt das erwartete Wachstum der Datenbank gegen den freien Speicher des Kartenlaufwerks.",
+      "geodataLimit": "Zeitlimit für Kartenarbeit (Stunden)",
+      "geodataLimitHint": "Untergrenze pro Region: Größere Regionen erhalten automatisch mehr Zeit. 0 schaltet das Limit ab.",
+      "geodataLimitInvalid": "Erlaubt sind 0 bis 720 Stunden.",
+      "save": "Speichern",
+      "saved": "Einstellungen gespeichert",
+      "saveFailed": "Einstellungen konnten nicht gespeichert werden"
+    },
+    "workers": {
+      "title": "Instanzen",
+      "summary_one": "{{count}} Instanz führt Aufgaben aus",
+      "summary_other": "{{count}} Instanzen führen Aufgaben aus",
+      "emptyList": "Keine Instanz registriert.",
+      "columns": {
+        "host": "Host",
+        "started": "Gestartet",
+        "heartbeat": "Letztes Lebenszeichen",
+        "state": "Zustand",
+        "runsTasks": "Führt Aufgaben aus",
+        "volumes": "Laufwerke"
+      },
+      "alive": "Erreichbar",
+      "dead": "Nicht erreichbar",
+      "yes": "Ja",
+      "no": "Nein",
+      "noVolumes": "keine"
+    },
+    "editor": {
+      "title": "Zeitplan bearbeiten",
+      "frequency": "Häufigkeit",
+      "frequencies": {
+        "once": "Einmalig",
+        "interval": "Intervall",
+        "daily": "Täglich",
+        "weekly": "Wöchentlich",
+        "monthly": "Monatlich"
+      },
+      "every": "Alle",
+      "everyUnit": {
+        "daily_one": "Tag",
+        "daily_other": "Tage",
+        "weekly_one": "Woche",
+        "weekly_other": "Wochen",
+        "monthly_one": "Monat",
+        "monthly_other": "Monate"
+      },
+      "anchor": "ab",
+      "anchorHint": "Erster Tag des Rhythmus.",
+      "time": "Uhrzeit",
+      "weekday": "Wochentag",
+      "day": "Tag im Monat",
+      "dayHint": "In kürzeren Monaten am letzten Tag.",
+      "timezone": "Zeitzone",
+      "intervalValue": "Alle",
+      "intervalUnit": "Einheit",
+      "intervalUnits": {
+        "minutes": "Minuten",
+        "hours": "Stunden",
+        "days": "Tage"
+      },
+      "onceDate": "Datum",
+      "preview": "Nächste Läufe",
+      "previewLoading": "Wird berechnet …",
+      "previewError": "Vorschau nicht verfügbar.",
+      "previewEmpty": "Kein weiterer Lauf.",
+      "lockedTiming": "Der Zeitplan dieser Aufgabe wird von der Serverkonfiguration vorgegeben und lässt sich hier nicht ändern.",
+      "eventTiming": "Diese Aufgabe startet bei Ereignissen; ihr Zeitpunkt lässt sich nicht einstellen.",
+      "enabled": "Aktiv",
+      "requiredHint": "Diese Aufgabe ist für den Betrieb nötig und kann nicht deaktiviert werden.",
+      "params": "Optionen",
+      "save": "Speichern",
+      "cancel": "Abbrechen",
+      "saved": "Zeitplan gespeichert",
+      "saveFailed": "Zeitplan konnte nicht gespeichert werden",
+      "errors": {
+        "time": "Bitte eine Uhrzeit angeben.",
+        "weekday": "Bitte einen Wochentag wählen.",
+        "day": "Bitte einen Tag zwischen 1 und 31 angeben.",
+        "every": "Bitte eine Zahl zwischen 1 und 99 angeben.",
+        "anchor": "Bitte ein Startdatum angeben.",
+        "timezone": "Unbekannte Zeitzone.",
+        "interval": "Bitte eine ganze Zahl ab 1 angeben.",
+        "intervalMin": "Das Intervall muss mindestens eine Minute betragen.",
+        "onceDate": "Bitte ein Datum angeben."
+      }
+    },
+    "messages": {
+      "cancelled": "Abgebrochen",
+      "timeout": "Zeitlimit überschritten",
+      "disk_low": "Gestoppt, weil der Speicherplatz knapp wurde",
+      "ownership_lost": "Die Instanz hat die Verbindung zur Datenbank verloren",
+      "shutdown": "Durch einen Neustart unterbrochen; wird danach fortgesetzt",
+      "interrupted": "Unterbrochen, weil die Instanz beendet wurde",
+      "panic": "Interner Fehler",
+      "insufficient_disk": "Nicht genug Speicherplatz"
+    },
+    "catalog": {
+      "maintenance_import_log_stale_cleanup": {
+        "label": "Hängende Importprotokolle bereinigen",
+        "description": "Markiert Importprotokolle ohne Fortschritt als fehlgeschlagen."
+      },
+      "maintenance_gdpr_artifacts": {
+        "label": "Datenexporte aufräumen",
+        "description": "Entfernt abgelaufene und fehlgeschlagene Exportdateien und beendet hängende Export- und Importaufträge."
+      },
+      "maintenance_local_transfer_files": {
+        "label": "Lokale Transferdateien aufräumen",
+        "description": "Löscht temporäre Export- und Importdateien jeder Instanz."
+      },
+      "maintenance_token_cleanup": {
+        "label": "Abgelaufene Tokens löschen",
+        "description": "Entfernt abgelaufene Anmelde- und Bestätigungstokens."
+      },
+      "maintenance_purge_deleted_users": {
+        "label": "Gelöschte Konten endgültig entfernen",
+        "description": "Entfernt gelöschte Konten nach Ablauf der Frist samt ihren Dateien."
+      },
+      "maintenance_osm_required_indexes": {
+        "label": "Indizes der Kartendaten prüfen",
+        "description": "Legt fehlende Datenbankindizes für die OSM-Daten an."
+      },
+      "maintenance_job_retention": {
+        "label": "Alte Jobeinträge löschen",
+        "description": "Entfernt abgeschlossene Hintergrundjobs nach der Aufbewahrungsfrist."
+      },
+      "maintenance_shadowfs_reconcile": {
+        "label": "Bibliotheksordner abgleichen",
+        "description": "Gleicht die Ordnerstruktur der Bibliothek mit den gespeicherten Dateien ab."
+      },
+      "maintenance_readiness_reconcile": {
+        "label": "Auswertungsstand abgleichen",
+        "description": "Stößt fehlende Auswertungen von Aktivitäten erneut an.",
+        "timingSource": "Das Intervall wird über RECONCILE_TICK_INTERVAL_HOURS festgelegt."
+      },
+      "maintenance_device_orphan_cleanup": {
+        "label": "Verwaiste Geräte bereinigen",
+        "description": "Entfernt Geräte, denen keine Aktivität mehr zugeordnet ist."
+      },
+      "maintenance_idempotency_keys": {
+        "label": "Abgelaufene Anfrageschlüssel löschen",
+        "description": "Entfernt Schlüssel, die doppelt gesendete Anfragen erkennen, nach ihrem Ablauf."
+      },
+      "geodata_osm_update": {
+        "label": "Kartendaten aktualisieren",
+        "description": "Aktualisiert alle importierten OSM-Regionen nacheinander."
       }
     }
   }
