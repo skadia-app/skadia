@@ -107,14 +107,14 @@ func TestPlan_MeasuredRates(t *testing.T) {
 		secPerMBFetch: map[string]float64{FetchDownload: 1, FetchPatch: 50},
 		secPerCell:    map[StepID]float64{StepDEMDownload: 30},
 		bytesPerCell:  map[CellKind]float64{KindDEMCell: 20 * mb},
-		dbPerByte:     4, dbPeakPerByte: 6, filteredPerByte: 0.7, dbEnrichPerByte: 1.2,
+		dbPerByte:     4, dbPeakPerByte: 15, filteredPerByte: 0.7, dbEnrichPerByte: 1.2,
 	}
 	p, _ := planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 600*mb {
+	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1500*mb {
 		t.Fatalf("import = %+v", imp)
 	}
 	if dem := findStep(t, p, StepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
@@ -507,5 +507,43 @@ func TestLastRunPicksTheLatestMarker(t *testing.T) {
 	legacy := map[string]StepStats{"osm_import": {Seconds: 2}, "osm_enrich": {Seconds: 1}}
 	if got := LastRun(legacy); len(got) != 2 {
 		t.Fatalf("legacy = %v", got)
+	}
+}
+
+// A measured database factor may lower the estimate only where it is
+// representative: the peak never goes below its start value, the lasting
+// growth only when it was measured on regions at least half the size of
+// the source planned.
+func TestPlan_DatabaseFactorsAreFloored(t *testing.T) {
+	a := newPlanArea(FeatureOSMData) // first import of a 100 MB source
+	imp := func(r rates) PlanStep {
+		p, _ := planSteps(a, planTestInputs(false), r, nil)
+		return findStep(t, p, StepOSMImport)
+	}
+	// Measured on a 60 MB region (at least half of 100 MB): the lasting
+	// factor stands, the low peak is raised to the start value.
+	s := imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb, dbPeakPerByte: 6})
+	if s.DatabasePersistent != 300*mb || s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || !s.dbMeasured {
+		t.Fatalf("representative: %+v", s)
+	}
+	// Measured on a 40 MB region only: the start value is the floor.
+	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.DatabaseTransient != 1500*mb || !s.dbMeasured {
+		t.Fatalf("small regions: %+v", s)
+	}
+	// A larger measured factor from small regions stands.
+	s = imp(rates{dbPerByte: 6, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
+	if s.DatabasePersistent != 600*mb || !s.dbMeasured {
+		t.Fatalf("larger measured factor: %+v", s)
+	}
+	// A floored figure is measured; only a factor without any measurement
+	// is a start value.
+	s = imp(rates{dbPeakPerByte: 6})
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.dbMeasured {
+		t.Fatalf("persistent not measured: %+v", s)
+	}
+	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb})
+	if s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || s.dbMeasured {
+		t.Fatalf("peak not measured: %+v", s)
 	}
 }
