@@ -439,10 +439,11 @@ func (db *DB) ListStaleRunningJobs(ctx context.Context) ([]BackgroundJob, error)
 	return jobs, rows.Err()
 }
 
-// FailBackgroundJob marks a single job as failed.
+// FailBackgroundJob marks a single running job as failed. A job that already
+// reached a terminal state is left unchanged.
 func (db *DB) FailBackgroundJob(ctx context.Context, jobID string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1`,
+		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1 AND status = 'running'`,
 		jobID,
 	)
 	return err
