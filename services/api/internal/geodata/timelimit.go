@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"context"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -28,4 +29,27 @@ func TimeLimit(src tasks.SettingsSource, p AreaPlan) time.Duration {
 	}
 	est := time.Duration(3 * p.Seconds * float64(time.Second))
 	return max(lower, est)
+}
+
+// AreaEstimator is the apply run's Planner and TimeLimiter over the work
+// preview: both estimate the area as it is stored.
+type AreaEstimator struct {
+	Env PlanEnv
+	// Settings holds tasks.geodata_max_runtime_hours; nil reads the
+	// registered default.
+	Settings tasks.SettingsSource
+}
+
+// PlanArea implements Planner.
+func (e AreaEstimator) PlanArea(ctx context.Context, a Area) (AreaPlan, error) {
+	return PlanArea(ctx, e.Env, a)
+}
+
+// TimeLimit implements TimeLimiter.
+func (e AreaEstimator) TimeLimit(ctx context.Context, a Area) (time.Duration, error) {
+	p, err := PlanArea(ctx, e.Env, a)
+	if err != nil {
+		return 0, err
+	}
+	return TimeLimit(e.Settings, p), nil
 }

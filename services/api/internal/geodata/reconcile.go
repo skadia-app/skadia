@@ -74,6 +74,29 @@ type ReconcileConfig struct {
 	VersionChanged func(ctx context.Context, version int64)
 }
 
+// NewReconcileConfig returns the configuration of the apply run that uses the
+// work preview of env as its disk and time estimate (AreaEstimator) and scans
+// the data directories of env.Volumes after each area (AreaInventory). The
+// disk check is env.CheckDisk; the other hooks keep their defaults. env.DB
+// defaults to db.
+func NewReconcileConfig(db DB, steps StepRunner, env PlanEnv, settings tasks.SettingsSource) ReconcileConfig {
+	if env.DB == nil {
+		env.DB = db
+	}
+	est := AreaEstimator{Env: env, Settings: settings}
+	return ReconcileConfig{
+		DB: db, Steps: steps, Planner: est, TimeLimiter: est,
+		Inventory: AreaInventory{DB: db, Dirs: env.Volumes.Dirs},
+		CheckDisk: env.CheckDisk,
+	}
+}
+
+var (
+	_ Planner          = AreaEstimator{}
+	_ TimeLimiter      = AreaEstimator{}
+	_ InventoryScanner = AreaInventory{}
+)
+
 // Reconciler applies areas: the run of geodata.reconcile.
 type Reconciler struct {
 	cfg ReconcileConfig
