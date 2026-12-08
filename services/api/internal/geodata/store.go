@@ -639,11 +639,79 @@ func notDeleting(a *Area) error {
 	return nil
 }
 
+// reRequested reports whether an admin request asks again for work that the
+// running attempt has already captured: the op, or (refresh) the refresh.
+// The run serves it, and its successful end would drop the request with
+// the captured one, so such a request is refused with ErrAreaWorking.
+func reRequested(running *Attempt, op Op, refresh bool) bool {
+	if running == nil {
+		return false
+	}
+	if refresh {
+		return running.RefreshAt != nil
+	}
+	return slices.Contains(running.Ops, op)
+}
+
+// removeOSMNeeded reports whether taking osm_data away from an area has
+// anything to delete: map data imported (or an import running), or a source
+// file on disk that no other area lists.
+func removeOSMNeeded(a Area, working, ownSourcePresent bool) bool {
+	return a.OSMGeneration > 0 || working || ownSourcePresent
+}
+
+// refuseReRequest returns ErrAreaWorking when a run applying the area has
+// captured op (or, with refresh, a refresh) already (reRequested).
+func refuseReRequest(ctx context.Context, q Querier, a *Area, op Op, refresh bool) error {
+	if a.WorkingJobID == nil {
+		return nil
+	}
+	running, err := runningAttempt(ctx, q, *a)
+	if err != nil {
+		return err
+	}
+	if reRequested(running, op, refresh) {
+		return ErrAreaWorking
+	}
+	return nil
+}
+
+// runningAttempt returns the attempt of the run applying the area, nil when
+// no running job applies it.
+func runningAttempt(ctx context.Context, q Querier, a Area) (*Attempt, error) {
+	working, err := AreaWorking(ctx, q, a)
+	if err != nil || !working {
+		return nil, err
+	}
+	at := a.Attempt
+	return &at, nil
+}
+
+// ownSourcePresent reports whether one of the area's sources is on disk and
+// listed by no other area (the source removal would delete its file).
+func ownSourcePresent(ctx context.Context, q Querier, a Area) (bool, error) {
+	if len(a.SourceIDs) == 0 {
+		return false, nil
+	}
+	var ok bool
+	if err := q.QueryRow(ctx, `
+		SELECT EXISTS (
+		    SELECT 1 FROM geo_sources s
+		     WHERE s.id = ANY($2::text[]) AND s.state = 'present'
+		       AND NOT EXISTS (SELECT 1 FROM geo_areas o WHERE o.id <> $1 AND s.id = ANY(o.source_ids)))`,
+		a.ID, a.SourceIDs).Scan(&ok); err != nil {
+		return false, fmt.Errorf("sources of area %s: %w", a.ID, err)
+	}
+	return ok, nil
+}
+
 // PatchArea edits an area. A change of features or of the effective
 // categories bumps the revision; removing osm_data also adds remove_osm
-// (and needs ConfirmRemoveOSM); selecting osm_data again takes a waiting
-// remove_osm back. Label and auto_update never bump and never set the
-// manual marker.
+// (and needs ConfirmRemoveOSM) unless there is nothing to delete (never
+// imported, no run applying the area, no source file of its own on disk);
+// selecting osm_data again takes a waiting remove_osm back, and is refused
+// with ErrAreaWorking while a running attempt already removes the data.
+// Label and auto_update never bump and never set the manual marker.
 func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOptions) (Area, error) {
 	var cats []string
 	if p.Categories != nil {
@@ -665,7 +733,7 @@ func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOp
 			return Area{}, err
 		}
 	}
-	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
@@ -678,14 +746,28 @@ func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOp
 		}
 		if p.Features != nil && !SameFeatures(a.Features, p.Features) {
 			had, wants := a.HasFeature(FeatureOSMData), slices.Contains(p.Features, FeatureOSMData)
-			if had && !wants {
-				if !p.ConfirmRemoveOSM {
-					return actionResult{}, ErrConfirmRequired
+			if had != wants {
+				running, err := runningAttempt(ctx, tx, *a)
+				if err != nil {
+					return actionResult{}, err
 				}
-				res.addOps = append(res.addOps, OpRemoveOSM)
-			}
-			if wants && !had {
-				res.removeOps = append(res.removeOps, OpRemoveOSM)
+				if had {
+					own, err := ownSourcePresent(ctx, tx, *a)
+					if err != nil {
+						return actionResult{}, err
+					}
+					if removeOSMNeeded(*a, running != nil, own) {
+						if !p.ConfirmRemoveOSM {
+							return actionResult{}, ErrConfirmRequired
+						}
+						res.addOps = append(res.addOps, OpRemoveOSM)
+					}
+				} else {
+					if reRequested(running, OpRemoveOSM, false) {
+						return actionResult{}, ErrAreaWorking
+					}
+					res.removeOps = append(res.removeOps, OpRemoveOSM)
+				}
 			}
 			a.Features = SortFeatures(p.Features)
 			res.bump, res.work = true, true
@@ -702,26 +784,34 @@ func PatchArea(ctx context.Context, db DB, id string, p AreaPatch, opts ActionOp
 
 // RequestRefresh is the row action "Aktualisieren": it flags the area for
 // a refresh now, whatever auto_update says, and sets the manual marker.
+// ErrAreaWorking while a running attempt serves a refresh already.
 func RequestRefresh(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
-	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
 		if !a.HasFeature(FeatureOSMData) {
 			return actionResult{}, ErrNoOSMData
+		}
+		if err := refuseReRequest(ctx, tx, a, "", true); err != nil {
+			return actionResult{}, err
 		}
 		return actionResult{refresh: true, work: true}, nil
 	})
 }
 
 // RequestRedownload is "Neu laden": it adds redownload and flags a refresh.
+// ErrAreaWorking while a running attempt holds redownload already.
 func RequestRedownload(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
-	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
 		if !a.HasFeature(FeatureOSMData) {
 			return actionResult{}, ErrNoOSMData
+		}
+		if err := refuseReRequest(ctx, tx, a, OpRedownload, false); err != nil {
+			return actionResult{}, err
 		}
 		return actionResult{addOps: []Op{OpRedownload}, refresh: true, work: true}, nil
 	})
@@ -729,28 +819,34 @@ func RequestRedownload(ctx context.Context, db DB, id string, opts ActionOptions
 
 // RequestRebuild is "Abgeleitete Daten neu bauen": it adds rebuild and
 // bumps the revision. ErrNothingToBuild for an area without coverage or
-// routing tiles.
+// routing tiles; ErrAreaWorking while a running attempt holds rebuild.
 func RequestRebuild(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
-	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
 		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
 			return actionResult{}, ErrNothingToBuild
 		}
+		if err := refuseReRequest(ctx, tx, a, OpRebuild, false); err != nil {
+			return actionResult{}, err
+		}
 		return actionResult{addOps: []Op{OpRebuild}, bump: true, work: true}, nil
 	})
 }
 
 // RequestReimport is "Neu importieren": it adds reimport and bumps the
-// revision.
+// revision. ErrAreaWorking while a running attempt holds reimport.
 func RequestReimport(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
-	return applyAction(ctx, db, id, opts, func(_ context.Context, _ pgx.Tx, a *Area) (actionResult, error) {
+	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
 		if !a.HasFeature(FeatureOSMData) {
 			return actionResult{}, ErrNoOSMData
+		}
+		if err := refuseReRequest(ctx, tx, a, OpReimport, false); err != nil {
+			return actionResult{}, err
 		}
 		return actionResult{addOps: []Op{OpReimport}, bump: true, work: true}, nil
 	})
