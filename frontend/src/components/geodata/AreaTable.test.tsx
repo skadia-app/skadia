@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { GeoArea } from '@/api/geodata'
 import type { ActiveJob } from '@/api/jobs'
 import AreaTable, { type AreaTableProps } from './AreaTable'
-import { makeArea } from './geodataTestData'
+import { ALL_CATEGORIES, makeArea } from './geodataTestData'
 
 const NOW = new Date('2026-12-08T12:00:00Z')
 
@@ -135,7 +135,7 @@ describe('AreaTable', () => {
         id: 'region-d',
         label: 'Region D',
         state: 'attention',
-        last_error: { code: 'timeout', params: { limit_hours: 38 } },
+        last_error: { code: 'timeout', params: { limit_seconds: 38 * 3600 } },
       }),
       makeArea({
         id: 'region-e',
@@ -153,7 +153,9 @@ describe('AreaTable', () => {
         'Nicht genug Speicherplatz: es fehlen 3 GB auf dem Laufwerk für Kartendaten und Datenbank',
       ),
     ).toBeInTheDocument()
-    expect(within(row('Region D')).getByText('Zeitlimit von 38 h überschritten')).toBeInTheDocument()
+    expect(
+      within(row('Region D')).getByText(/^Zeitlimit \(38 h\) überschritten\. Erhöhe unter Aufgaben/),
+    ).toBeInTheDocument()
     expect(within(row('Region E')).getByText('Abgebrochen bei Höhendaten')).toBeInTheDocument()
   })
 
@@ -189,6 +191,87 @@ describe('AreaTable', () => {
     expect(screen.getByText('automatische Updates aus (Zeitplan ausgeschaltet)')).toBeInTheDocument()
   })
 
+  it('says automatic updates are off when the server reports no refresh period', async () => {
+    const onOpenTasks = vi.fn()
+    renderTable([makeArea({ update: { last_seconds: 1200, period_seconds: null } })], { onOpenTasks })
+    expect(screen.getByText('automatische Updates aus (Zeitplan ausgeschaltet)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'ändern unter Aufgaben' }))
+    expect(onOpenTasks).toHaveBeenCalled()
+  })
+
+  it('appends "Daten vorhanden" only to failures of the map data', () => {
+    renderTable([
+      makeArea({ state: 'failed', last_error: { code: 'cells_failed', params: { failed: 2 }, step: 'dem_download' } }),
+      makeArea({
+        id: 'region-b',
+        label: 'Region B',
+        state: 'failed',
+        last_error: { code: 'source_fetch_failed', step: 'source_fetch' },
+      }),
+    ])
+    expect(within(row('Region A')).getByText(/^Fehlgeschlagen bei Höhendaten: 2 Zellen/)).not.toHaveTextContent(
+      'Daten vorhanden',
+    )
+    expect(within(row('Region B')).getByText(/— Daten vorhanden$/)).toBeInTheDocument()
+  })
+
+  it('shows the next attempt of a cancelled area and that space is checked again', () => {
+    renderTable([
+      makeArea({
+        state: 'attention',
+        last_error: { code: 'cancelled', step: 'osm_import' },
+        next_attempt_at: '2026-12-09T12:00:00Z',
+      }),
+      makeArea({
+        id: 'region-b',
+        label: 'Region B',
+        state: 'attention',
+        last_error: { code: 'insufficient_disk', params: { missing: [{ volumes: ['osm'], bytes: 1024 ** 3 }] } },
+        next_attempt_at: '2026-12-09T12:00:00Z',
+      }),
+    ])
+    expect(within(row('Region A')).getByText(/nächster automatischer Versuch/)).toBeInTheDocument()
+    expect(
+      within(row('Region B')).getByText('Der Speicherplatz wird bei jedem automatischen Versuch erneut geprüft.'),
+    ).toBeInTheDocument()
+  })
+
+  it('links a timeout to the time limit under Aufgaben', async () => {
+    const onOpenTasks = vi.fn()
+    renderTable([makeArea({ state: 'attention', last_error: { code: 'timeout', params: { limit_seconds: 3600 } } })], {
+      onOpenTasks,
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'ändern unter Aufgaben' }))
+    expect(onOpenTasks).toHaveBeenCalled()
+  })
+
+  it('hides the category hint when the stored list holds every category', () => {
+    renderTable([makeArea({ categories: [...ALL_CATEGORIES] })])
+    expect(screen.queryByText(/von 28 Kategorien/)).not.toBeInTheDocument()
+  })
+
+  it('offers cancelling a running area', async () => {
+    const h = renderTable([makeArea({ state: 'working', working_job_id: 'job-1' })])
+    await userEvent.click(within(row('Region A')).getByRole('button', { name: 'Abbrechen' }))
+    expect(h.onAction).toHaveBeenCalledWith(expect.anything(), 'cancel')
+  })
+
+  it('blocks every row action while actions are disabled', () => {
+    renderTable([makeArea()], { actionsDisabled: true })
+    expect(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' })).toBeDisabled()
+    expect(within(row('Region A')).getByRole('button', { name: 'Weitere Aktionen für Region A' })).toBeDisabled()
+  })
+
+  it('announces a state change of a row', () => {
+    const handlers = { onAction: vi.fn(), onEdit: vi.fn(), onToggleAutoUpdate: vi.fn(), onDelete: vi.fn() }
+    const { rerender } = render(
+      <AreaTable areas={[makeArea({ state: 'working' })]} refreshEnabled now={NOW} {...handlers} />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('')
+    rerender(<AreaTable areas={[makeArea({ state: 'ok' })]} refreshEnabled now={NOW} {...handlers} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Region A: aktuell')
+  })
+
   it('warns when an update takes longer than the schedule leaves', () => {
     renderTable([makeArea({ update: { last_seconds: 3 * 86400, period_seconds: 86400 } })])
     expect(
@@ -216,6 +299,17 @@ describe('AreaTable', () => {
     await userEvent.click(within(menu).getByRole('menuitem', { name: 'Entfernen' }))
     expect(h.onDelete).toHaveBeenCalled()
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('opens the row menu from the keyboard and returns the focus', async () => {
+    renderTable([makeArea()])
+    const trigger = screen.getByRole('button', { name: 'Weitere Aktionen für Region A' })
+    trigger.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
   })
 
   it('shows a deleting area without actions other than the menu', () => {

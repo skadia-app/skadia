@@ -1,5 +1,93 @@
-// Synthetic areas and plans for the geodata component tests.
-import type { GeoArea, GeoCatalogEntry, GeoPlan } from '@/api/geodata'
+// Synthetic areas and plans for the geodata component tests. The shapes
+// follow the JSON of the geodata handlers (field and param names included).
+import type { GeoArea, GeoCatalogEntry, GeoPlan, GeoPlanArea, GeoPlanFilesystem } from '@/api/geodata'
+
+/**
+ * Every plan warning code the backend emits (`geodata.Warn*`), with its params.
+ * Each needs a localized text.
+ */
+export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unknown> }[] = [
+  { code: 'long_run', params: { area: 'region-b', seconds: 3 * 86400 } },
+  { code: 'redownload_needed', params: { area: 'region-b', source: 'region-b', download_bytes: 4.9 * 1024 ** 3 } },
+  { code: 'source_shared', params: { area: 'region-b', source: 'region-b', areas: ['region-c'] } },
+  { code: 'size_unknown', params: { source: 'region-b' } },
+  { code: 'database_unchecked', params: { bytes: 2 * 1024 ** 3 } },
+  { code: 'disk_check_failed', params: { errors: ['statfs /data/osm: permission denied'] } },
+  { code: 'shared_cells', params: { area: 'region-b', kind: 'coverage_cell', areas: ['region-c'] } },
+  { code: 'categories_unknown', params: { area: 'region-b' } },
+]
+
+/**
+ * Every area error code the backend records in `last_error.code`
+ * (`geodata.Code*` of the steps and the run, and the `osm.*` pipeline codes).
+ * Each needs a localized text.
+ */
+export const BACKEND_AREA_ERROR_CODES: readonly string[] = [
+  'interrupted',
+  'cancelled',
+  'timeout',
+  'disk_low',
+  'insufficient_disk',
+  'source_too_old',
+  'source_missing',
+  'no_data',
+  'failed_before_adoption',
+  'categories_unknown',
+  'step_failed',
+  'step_unavailable',
+  'volume_not_configured',
+  'source_not_in_catalog',
+  'source_fetch_failed',
+  'cells_failed',
+  'coverage_build_failed',
+  'coverage_not_loaded',
+  'routing_tiles_failed',
+  'routing_rebuild_in_progress',
+  'osm_remove_failed',
+  'osm.import.advisory_lock_failed',
+  'osm.import.data_dir_create_failed',
+  'osm.import.download_failed',
+  'osm.import.failed',
+  'osm.import.insufficient_disk_space',
+  'osm.import.invalid_staging_schema',
+  'osm.import.lock_connection_unavailable',
+  'osm.import.lua_write_failed',
+  'osm.import.merge_failed',
+  'osm.import.osm2pgsql_failed',
+  'osm.import.osm2pgsql_start_failed',
+  'osm.import.osmium_preprocess_failed',
+  'osm.import.region_already_running',
+  'osm.import.source_missing',
+  'osm.import.staging_schema_create_failed',
+  'osm.enrichment.empty_extent',
+  'osm.enrichment.spatial_failed',
+]
+
+/** Every error code of the geodata admin API (`{"error": code}`). */
+export const BACKEND_API_ERROR_CODES: readonly string[] = [
+  'adoption_pending',
+  'geodata_unavailable',
+  'invalid_request',
+  'body_too_large',
+  'not_found',
+  'area_exists',
+  'area_working',
+  'area_deleting',
+  'confirm_required',
+  'nothing_pending',
+  'no_osm_data',
+  'nothing_to_build',
+  'unknown_region',
+  'invalid_area',
+  'settings_unavailable',
+  'unknown_feature',
+  'duplicate_feature',
+  'no_feature',
+  'requirement_missing',
+  'feature_not_offered',
+  'unknown_category',
+  'duplicate_category',
+]
 
 export const ALL_CATEGORIES = [
   'summits',
@@ -57,6 +145,24 @@ export function makeArea(overrides: Partial<GeoArea> = {}): GeoArea {
     manual_requested: false,
     continues_at: null,
     update: { last_seconds: 1200, period_seconds: 604800 },
+    working_job_id: null,
+    ...overrides,
+  }
+}
+
+/** Plan entry of an area without work. */
+export function emptyPlanArea(id: string): GeoPlanArea {
+  return { id, steps: [], seconds: 0, basis: 'default' }
+}
+
+/** File system of a plan; `missing_bytes` is the shortfall with margin and reserve. */
+export function planFilesystem(overrides: Partial<GeoPlanFilesystem> = {}): GeoPlanFilesystem {
+  return {
+    volumes: ['osm', 'dem', 'database'],
+    need_bytes: 5 * 1024 ** 3,
+    free_bytes: 30 * 1024 ** 3,
+    missing_bytes: 0,
+    ok: true,
     ...overrides,
   }
 }
@@ -66,6 +172,10 @@ export function makePlan(overrides: Partial<GeoPlan> = {}): GeoPlan {
     areas: [
       {
         id: 'region-b',
+        // Larger than the step sum: the area estimate also covers the
+        // per-megabyte lower bound of the source.
+        seconds: 1800,
+        basis: 'default',
         steps: [
           {
             step: 'source_fetch',
@@ -94,9 +204,7 @@ export function makePlan(overrides: Partial<GeoPlan> = {}): GeoPlan {
     ],
     totals: {
       download_bytes: 380 * 1024 * 1024,
-      filesystems: [
-        { volumes: ['osm', 'dem', 'database'], need_bytes: 5 * 1024 ** 3, free_bytes: 30 * 1024 ** 3, ok: true },
-      ],
+      filesystems: [planFilesystem()],
       database_bytes: 1.9 * 1024 ** 3,
     },
     ok: true,

@@ -166,6 +166,17 @@ describe('geodata area runs', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dem-region-status'] })
   })
 
+  it('refreshes the area overview when an expert geodata job ends', () => {
+    for (const jobType of ['brouter_segment_build', 'tile_build', 'osm_enrichment', 'dem_import']) {
+      const queryClient = new QueryClient()
+      const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+      invalidateQueriesForCompletedJob(queryClient, makeJob({ job_type: jobType }))
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['geodata-areas'] })
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['geodata-storage'] })
+      expect(invalidateSpy, jobType).toHaveBeenCalledWith({ queryKey: ['osm-status'] })
+    }
+  })
+
   it('recognises geodata runs by task key or job type', () => {
     expect(isGeodataAreaJob({ job_type: 'other', task_key: 'geodata.refresh' })).toBe(true)
     expect(isGeodataAreaJob({ job_type: 'geodata.reconcile' })).toBe(true)

@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GeoArea, GeoFeature, GeoPlan } from '@/api/geodata'
 import AreaDialog from './AreaDialog'
-import { ALL_CATEGORIES, CATALOG, makeArea, makePlan } from './geodataTestData'
+import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
 const mocks = vi.hoisted(() => ({
   plan: vi.fn(),
@@ -69,21 +69,21 @@ describe('AreaDialog', () => {
 
   it('lists catalogue regions with installed ones marked and not selectable, filtered by search and continent', async () => {
     renderDialog()
-    const installed = await screen.findByRole('radio', { name: /Region A/ })
+    const installed = await screen.findByRole('checkbox', { name: /Region A/ })
     expect(installed).toBeDisabled()
     expect(screen.getByText('bereits vorhanden')).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText('Kontinent'), 'Asia')
-    expect(screen.queryByRole('radio', { name: /Region B/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /Region C/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Region B/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /Region C/ })).toBeInTheDocument()
     await userEvent.selectOptions(screen.getByLabelText('Kontinent'), '')
     await userEvent.type(screen.getByLabelText('Region suchen'), 'region b')
-    expect(screen.getByRole('radio', { name: /Region B/ })).toBeInTheDocument()
-    expect(screen.queryByRole('radio', { name: /Region C/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /Region B/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Region C/ })).not.toBeInTheDocument()
   })
 
   it('starts from the server standard and applies the presets', async () => {
     renderDialog()
-    await screen.findByRole('radio', { name: /Region B/ })
+    await screen.findByRole('checkbox', { name: /Region B/ })
     expect(checkbox(/^Kartendaten/)).toBeChecked()
     expect(checkbox(/^Routenplanung mit Vorschlägen/)).not.toBeChecked()
     expect(checkbox(/^Automatisch aktuell halten/)).toBeChecked()
@@ -98,8 +98,9 @@ describe('AreaDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
     expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
     expect(checkbox(/^Kartendaten/)).not.toBeChecked()
-    // "Nur Routing" leaves the automatic updates switch alone.
-    expect(checkbox(/^Automatisch aktuell halten/)).not.toBeChecked()
+    // Without map data there is nothing to keep up to date.
+    expect(screen.queryByRole('checkbox', { name: /^Automatisch aktuell halten/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Automatische Updates gibt es nur mit Kartendaten.')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Alles (Server-Standard)' }))
     expect(checkbox(/^Umgebungsdaten/)).toBeChecked()
@@ -108,7 +109,7 @@ describe('AreaDialog', () => {
 
   it('adds requirements and locks a required feature while a dependent one is selected', async () => {
     renderDialog()
-    await screen.findByRole('radio', { name: /Region B/ })
+    await screen.findByRole('checkbox', { name: /Region B/ })
     await userEvent.click(screen.getByRole('button', { name: 'Nur Routing' }))
     await userEvent.click(checkbox(/^Routenplanung mit Vorschlägen/))
     expect(checkbox(/^Kartendaten/)).toBeChecked()
@@ -123,7 +124,7 @@ describe('AreaDialog', () => {
 
   it('offers only the features this server offers', async () => {
     renderDialog({ offered: ['routing_brouter'] })
-    await screen.findByRole('radio', { name: /Region B/ })
+    await screen.findByRole('checkbox', { name: /Region B/ })
     expect(screen.queryByRole('checkbox', { name: /^Kartendaten/ })).not.toBeInTheDocument()
     expect(checkbox(/^Routenplanung \(BRouter\)/)).toBeChecked()
     expect(screen.getByRole('button', { name: 'Nur Auswertung' })).toBeDisabled()
@@ -131,7 +132,7 @@ describe('AreaDialog', () => {
 
   it('shows the plan of the chosen region and adds the area', async () => {
     const { onClose } = renderDialog()
-    await userEvent.click(await screen.findByRole('radio', { name: /Region B/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
     expect(await screen.findByText(/Download 380 MB/, undefined, PLAN_WAIT)).toBeInTheDocument()
     expect(mocks.plan).toHaveBeenLastCalledWith([
       {
@@ -164,14 +165,22 @@ describe('AreaDialog', () => {
       ok: false,
       totals: {
         download_bytes: 380 * 1024 * 1024,
-        filesystems: [{ volumes: ['osm'], need_bytes: 20 * 1024 ** 3, free_bytes: 5 * 1024 ** 3, ok: false }],
+        filesystems: [
+          planFilesystem({
+            volumes: ['osm'],
+            need_bytes: 20 * 1024 ** 3,
+            free_bytes: 5 * 1024 ** 3,
+            missing_bytes: 16 * 1024 ** 3,
+            ok: false,
+          }),
+        ],
         database_bytes: 0,
       },
     })
     mocks.plan.mockImplementation(async () => tight)
     renderDialog()
-    await userEvent.click(await screen.findByRole('radio', { name: /Region B/ }))
-    expect(await screen.findByText(/es fehlen 15 GB/, undefined, PLAN_WAIT)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    expect(await screen.findByText(/es fehlen 16 GB/, undefined, PLAN_WAIT)).toBeInTheDocument()
     const add = screen.getByRole('button', { name: 'Hinzufügen' })
     expect(add).toBeDisabled()
     await userEvent.click(screen.getByLabelText(/Trotzdem starten/))
@@ -182,7 +191,7 @@ describe('AreaDialog', () => {
 
   it('sends an explicit category list and names what a deselected category disables', async () => {
     renderDialog()
-    await userEvent.click(await screen.findByRole('radio', { name: /Region B/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Erweitert: Kategorien' }))
     await userEvent.click(checkbox('Alle Kategorien'))
     await userEvent.click(checkbox('Gipfel'))
@@ -212,7 +221,16 @@ describe('AreaDialog', () => {
   it('asks before removing the map data and sends the confirmation', async () => {
     const area = makeArea({ features: ['osm_data', 'elevation'] })
     mocks.plan.mockImplementation(async () =>
-      makePlan({ areas: [{ id: 'region-a', steps: [{ step: 'osm_remove', volumes: [], basis: 'default' }] }] }),
+      makePlan({
+        areas: [
+          {
+            id: 'region-a',
+            seconds: 60,
+            basis: 'default',
+            steps: [{ step: 'osm_remove', volumes: [], basis: 'default' }],
+          },
+        ],
+      }),
     )
     renderDialog({ mode: 'edit', area })
     await userEvent.click(checkbox(/^Kartendaten/))
@@ -231,12 +249,106 @@ describe('AreaDialog', () => {
     const { ApiError } = await import('@/api/client')
     mocks.create.mockRejectedValue(new ApiError(409, '{}', { error: 'area_exists' }))
     renderDialog()
-    await userEvent.click(await screen.findByRole('radio', { name: /Region B/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
     await screen.findByText(/Download 380 MB/, undefined, PLAN_WAIT)
     const add = screen.getByRole('button', { name: 'Hinzufügen' })
     await waitFor(() => expect(add).toBeEnabled())
     await userEvent.click(add)
     const dialog = screen.getAllByRole('dialog')[0]
-    expect(await within(dialog).findByText('Dieses Gebiet gibt es bereits.')).toBeInTheDocument()
+    expect(
+      await within(dialog).findByText('Region B konnte nicht hinzugefügt werden: Dieses Gebiet gibt es bereits.'),
+    ).toBeInTheDocument()
+  })
+
+  it('adds several regions with one combined preview, one request per region', async () => {
+    mocks.create.mockImplementation(async (req: { region_id: string }) => makeArea({ id: req.region_id }))
+    const { onClose } = renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Region C/ }))
+    expect(screen.getByText('Ausgewählt: Region B und Region C')).toBeInTheDocument()
+    await waitFor(() => expect(mocks.plan).toHaveBeenCalled(), PLAN_WAIT)
+    const lastPlan = mocks.plan.mock.calls.at(-1)?.[0] as { op: string; id: string }[]
+    expect(lastPlan.map(c => [c.op, c.id])).toEqual([
+      ['add', 'region-b'],
+      ['add', 'region-c'],
+    ])
+    const add = screen.getByRole('button', { name: 'Hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled())
+    await userEvent.click(add)
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mocks.create.mock.calls.map(c => c[0].region_id)).toEqual(['region-b', 'region-c'])
+    expect(mocks.addToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '2 Gebiete hinzugefügt; sie werden im Hintergrund angewendet.' }),
+    )
+  })
+
+  it('stops at the first refused region and keeps only the regions not added', async () => {
+    const { ApiError } = await import('@/api/client')
+    mocks.create.mockImplementation(async (req: { region_id: string }) => {
+      if (req.region_id === 'region-c') throw new ApiError(409, '', { error: 'area_exists' })
+      return makeArea({ id: req.region_id })
+    })
+    const { onClose } = renderDialog()
+    await userEvent.click(await screen.findByRole('button', { name: 'Alle angezeigten auswählen' }))
+    const add = screen.getByRole('button', { name: 'Hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+    await userEvent.click(add)
+    expect(
+      await screen.findByText(
+        'Bereits hinzugefügt: Region B. Region C konnte nicht hinzugefügt werden: Dieses Gebiet gibt es bereits.',
+      ),
+    ).toBeInTheDocument()
+    expect(mocks.create).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('checkbox', { name: /Region B/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Region C/ })).toBeChecked()
+  })
+
+  it('sends "all categories" when every category is ticked again', async () => {
+    renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erweitert: Kategorien' }))
+    await userEvent.click(checkbox('Alle Kategorien'))
+    await userEvent.click(checkbox('Gipfel'))
+    await userEvent.click(checkbox('Gipfel'))
+    expect(screen.queryByText(/von 28 Kategorien/)).not.toBeInTheDocument()
+    const add = screen.getByRole('button', { name: 'Hinzufügen' })
+    await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+    await userEvent.click(add)
+    await waitFor(() => expect(mocks.create).toHaveBeenCalled())
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('categories')
+  })
+
+  it('treats a stored full category list as all categories', async () => {
+    renderDialog({ mode: 'edit', area: makeArea({ categories: [...ALL_CATEGORIES] }) })
+    await userEvent.click(screen.getByRole('button', { name: 'Erweitert: Kategorien' }))
+    expect(screen.queryByText(/von 28 Kategorien/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+  })
+
+  it('names why the server refuses a change and blocks submitting it', async () => {
+    const { ApiError } = await import('@/api/client')
+    mocks.plan.mockRejectedValue(new ApiError(422, '', { error: 'feature_not_offered' }))
+    renderDialog()
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    expect(
+      await screen.findByText(
+        'So nicht möglich: Eine gewählte Funktion bietet dieser Server nicht an.',
+        undefined,
+        PLAN_WAIT,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+  })
+
+  it('keeps submitting possible while the area is busy for a moment', async () => {
+    const { ApiError } = await import('@/api/client')
+    mocks.plan.mockRejectedValue(new ApiError(409, '', { error: 'area_working' }))
+    renderDialog({ mode: 'edit', area: makeArea() })
+    await userEvent.click(checkbox(/^Umgebungsdaten/))
+    expect(
+      await screen.findByText(/So nicht möglich: Das Gebiet wird gerade angewendet/, undefined, PLAN_WAIT),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
   })
 })

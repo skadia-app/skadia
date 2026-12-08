@@ -588,7 +588,7 @@
       "hgtTiles": "Tile HGT",
       "statusUnknown": "Stato dei dati altimetrici sconosciuto – verrà determinato alla prossima esecuzione delle zone con dati altimetrici",
       "incomplete": "Dati DEM incompleti - necessari per le tile di routing",
-      "noImportedRegions": "Nessuna regione importata. Le tile DEM saranno disponibili dopo l’import OSM.",
+      "noImportedRegions": "Nessun dato altimetrico ancora installato. Scegli la funzione «Dati altimetrici» per una zona nella scheda «Dati».",
       "sourcesSummary": "Fonti altimetriche ({{count}} tile raster DB)",
       "source": "Fonte",
       "resolution": "Risoluzione",
@@ -1718,7 +1718,7 @@
       "dem": {
         "description": "Modello digitale di elevazione per correzione altimetrica e routing.",
         "active": "DEM attivo",
-        "missingArtifacts": "I dati altimetrici sono configurati, ma gli artefatti di correzione non sono disponibili al momento. I download restano disponibili."
+        "missingArtifacts": "I dati altimetrici sono configurati, ma non ancora installati. Scegli la funzione «Dati altimetrici» per una zona per caricarli."
       },
       "offline": {
         "title": "Server dei tile e mappa offline",
@@ -10189,16 +10189,16 @@
       "failed_other": "({{count}} non riuscite)"
     },
     "state": {
-      "ok": "aggiornato",
+      "ok": "aggiornata",
       "working": "in corso",
       "workingStep": "in corso: {{step}}",
       "pending": "in attesa della prossima esecuzione",
-      "pendingManual": "verrà applicato a breve",
+      "pendingManual": "verrà applicata a breve",
       "continuesAt": "riprende dopo il riavvio dal passaggio {{step}}",
       "deleting": "rimozione in corso",
       "deleteFailed": "Rimozione non riuscita: {{reason}}",
-      "failed": "Non riuscito al passaggio {{step}}: {{reason}}",
-      "failedNoStep": "Non riuscito: {{reason}}",
+      "failed": "Non riuscita al passaggio {{step}}: {{reason}}",
+      "failedNoStep": "Non riuscita: {{reason}}",
       "withData": "{{text}} — dati presenti",
       "attention": "richiede attenzione",
       "oldData": "Dati cartografici vecchi di {{age}}",
@@ -10211,7 +10211,9 @@
       "derivedFrom": "I dati di routing si basano sui dati cartografici del {{date}}",
       "derivedOutdated": "I dati di routing si basano su dati cartografici più vecchi",
       "slowUpdate": "Un aggiornamento dura circa {{duration}}, più della pianificazione (ogni {{period}}): aggiornato circa ogni {{every}}",
-      "nextAttempt": "prossimo tentativo automatico: {{time}}"
+      "nextAttempt": "prossimo tentativo automatico: {{time}}",
+      "timeLimit": "Limite di tempo per il lavoro cartografico:",
+      "diskRechecked": "Lo spazio su disco viene ricontrollato a ogni tentativo automatico."
     },
     "age": {
       "days_one": "{{count}} giorno",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Disattiva aggiornamenti automatici",
       "delete": "Rimuovi",
       "allCategories": "tutte le categorie",
-      "more": "Altre azioni per {{label}}"
+      "more": "Altre azioni per {{label}}",
+      "cancelRun": "Annulla"
     },
     "steps": {
       "source_fetch": "Caricare il file cartografico",
@@ -10281,10 +10284,10 @@
       "missingOn": "{{amount}} sul disco per {{volumes}}"
     },
     "errors": {
-      "interrupted": "Interrotto al passaggio {{step}}",
-      "cancelled": "Annullato al passaggio {{step}}",
-      "timeout": "Limite di tempo di {{hours}} h superato",
-      "timeoutNoLimit": "Limite di tempo superato",
+      "interrupted": "Interrotta al passaggio {{step}}",
+      "cancelled": "Annullata al passaggio {{step}}",
+      "timeout": "Limite di tempo ({{duration}}) superato. Aumenta il limite di tempo per il lavoro cartografico in Attività o disattivalo (0), poi «Riprova».",
+      "timeoutNoLimit": "Limite di tempo superato. Aumenta il limite di tempo per il lavoro cartografico in Attività o disattivalo (0), poi «Riprova».",
       "disk_low": "Interrotto perché lo spazio su disco stava finendo ({{free}} liberi)",
       "disk_lowNoAmount": "Interrotto perché lo spazio su disco stava finendo",
       "insufficient_disk": "Spazio su disco insufficiente: mancano {{missing}}",
@@ -10323,7 +10326,13 @@
       "routing_tiles_failed": "La creazione dei riquadri di routing non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
       "routing_rebuild_in_progress": "Su questo server è già in corso la creazione di riquadri di routing. Attendi che termini, poi riprova.",
       "osm_remove_failed": "La rimozione dei dati della mappa non è riuscita. Riprova; se continua a fallire, controlla il log del server.",
-      "step_failed": "Il passaggio «{{step}}» non è riuscito. I dettagli sono nel log del server."
+      "step_failed": "Il passaggio «{{step}}» non è riuscito. I dettagli sono nel log del server.",
+      "interruptedNoStep": "Interrotta",
+      "cancelledNoStep": "Annullata",
+      "step_failedNoStep": "Un passaggio non è riuscito. I dettagli sono nel log del server.",
+      "step_unavailableNoStep": "Un passaggio non è disponibile su questo server, perché questa istanza funziona senza la funzione necessaria. Esegui l’aggiornamento su un’istanza che la offre.",
+      "osm_import_failed": "Importazione dei dati cartografici non riuscita. I dettagli sono nel log del server.",
+      "categories_unknown": "Nessuna delle categorie scelte esiste in questa versione. Scegli di nuovo le categorie in «Modifica funzioni»."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10338,16 +10347,25 @@
       "duration": "circa {{duration}}",
       "basisDefault": "Stima approssimativa",
       "basisMeasured": "Stima basata sulle esecuzioni precedenti su questo server",
-      "notEnoughSpace": "Spazio insufficiente sul disco per {{volumes}}: mancano {{missing}} (necessari {{need}}, liberi {{free}}).",
+      "notEnoughSpace": "Spazio insufficiente sul disco per {{volumes}}: mancano {{missing}} (liberi {{free}}; riserva di sicurezza inclusa).",
       "ignoreDisk": "Avvia comunque (salta il controllo dello spazio su disco)",
-      "ignoreDiskHint": "Vale solo per questo tentativo. Se il disco si riempie nel frattempo, l'esecuzione viene interrotta."
+      "ignoreDiskHint": "Vale solo per questo tentativo. Se il disco si riempie nel frattempo, l'esecuzione viene interrotta.",
+      "notEnoughSpaceNoAmount": "Spazio insufficiente sul disco per {{volumes}} (liberi {{free}}; riserva di sicurezza inclusa).",
+      "freed": "libera {{size}}",
+      "conditional": "(solo con nuovi dati)",
+      "conditionalNote": "I passaggi «solo con nuovi dati» vengono eseguiti solo se l'aggiornamento porta nuovi dati cartografici; i valori sono una stima massima.",
+      "rejected": "Non è possibile così: {{reason}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dura circa {{duration}}. Nel frattempo non viene eseguito nessun altro lavoro sui geodati; un riavvio del server durante l'importazione o l'arricchimento fa ricominciare quel passaggio.",
       "redownload_needed": "{{area}}: file cartografico troppo vecchio per un aggiornamento — viene scaricato di nuovo per intero ({{size}}).",
-      "shared_cells": "{{area}}: le celle vicine di altre zone potrebbero essere ricostruite.",
+      "shared_cells": "{{area}}: le celle usate anche da {{areas}} vengono ricostruite.",
       "database_unchecked": "Lo spazio su disco del database non può essere controllato; i valori del database sono solo indicativi.",
-      "unknown": "Nota: {{code}}"
+      "unknown": "Nota: {{code}}",
+      "source_shared": "{{area}}: il file cartografico viene mantenuto perché lo usa {{areas}}.",
+      "size_unknown": "La dimensione del file cartografico {{source}} è sconosciuta; download e spazio su disco sono calcolati senza di esso.",
+      "disk_check_failed": "Non è stato possibile controllare lo spazio libero su ogni disco.",
+      "categories_unknown": "{{area}}: nessuna delle categorie scelte esiste in questa versione; l'importazione non riesce finché non scegli di nuovo le categorie."
     },
     "presets": {
       "all": "Tutto (standard del server)",
@@ -10380,7 +10398,14 @@
       "add": "Aggiungi",
       "save": "Salva",
       "added": "Zona aggiunta; viene applicata in background.",
-      "saved": "Modifica salvata."
+      "saved": "Modifica salvata.",
+      "addedMany_one": "{{count}} zona aggiunta; viene applicata in background.",
+      "addedMany_other": "{{count}} zone aggiunte; vengono applicate in background.",
+      "addFailed": "Impossibile aggiungere {{label}}: {{reason}}",
+      "addedBefore": "Già aggiunte: {{labels}}.",
+      "selectVisible": "Seleziona tutte quelle mostrate",
+      "clearSelection": "Annulla selezione",
+      "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici."
     },
     "categoryGroups": {
       "pois": "Luoghi",
@@ -10473,7 +10498,13 @@
       "unknown_category": "Categoria sconosciuta.",
       "duplicate_category": "Una categoria è indicata due volte.",
       "unknown_region": "Questa regione non è nel catalogo.",
-      "unexpected": "Errore imprevisto. Riprova."
+      "unexpected": "Errore imprevisto. Riprova.",
+      "adoption_pending": "I geodati esistenti sono ancora in fase di acquisizione. Solo dopo si possono aggiungere o modificare zone.",
+      "geodata_unavailable": "La gestione dei geodati non è disponibile su questo server.",
+      "invalid_request": "La richiesta non era valida.",
+      "invalid_area": "La zona non è valida.",
+      "body_too_large": "La richiesta è troppo grande.",
+      "settings_unavailable": "Non è stato possibile leggere le impostazioni dei geodati."
     },
     "storage": {
       "label": "Spazio:",
@@ -10551,6 +10582,26 @@
     },
     "source_remove": {
       "file_kept": "Il file della mappa {{source}} non ha potuto essere eliminato ed è rimasto sul server. L’area è stata comunque rimossa. Elimina il file manualmente per liberare spazio."
-    }
+    },
+    "cancelRun": {
+      "title": "Annullare il lavoro sui geodati per {{label}}?",
+      "message": "Interrompe il lavoro in corso sui geodati. I passaggi già completati vengono mantenuti; le zone in attesa vengono applicate con la prossima esecuzione.",
+      "confirm": "Annulla esecuzione",
+      "requested": "Annullamento richiesto"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "aggiornata",
+      "working": "in corso",
+      "pending": "in attesa",
+      "attention": "richiede attenzione",
+      "failed": "non riuscita",
+      "deleting": "rimozione in corso"
+    },
+    "adoption": {
+      "title": "Acquisizione dei geodati esistenti",
+      "message": "Finché i geodati esistenti non sono stati acquisiti in zone, non è possibile aggiungere o modificare zone. L'acquisizione viene avviata da un'istanza che esegue attività e ha montato tutti i volumi dei geodati (osm, dem, routing, coverage, brouter). Se richiede molto tempo, controlla che una tale istanza sia in esecuzione."
+    },
+    "someFeaturesNotOffered": "Non offerto su questo server: {{features}}. La funzione del server necessaria non è configurata."
   }
 }
