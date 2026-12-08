@@ -1452,6 +1452,8 @@
         "already_running": "La actualización OSM por lote ya está en curso",
         "completed": "Actualización OSM por lote completada",
         "completed_tiles_skipped_missing_dem": "Actualización OSM por lote completada; tiles omitidos porque falta el DEM",
+        "enrichment_failed": "El enriquecimiento OSM falló tras actualizar {{patched_regions}} regiones",
+        "failed": "La actualización OSM falló en {{failed_regions}} regiones",
         "no_regions_patched": "No se parcheó ninguna región OSM",
         "started": "Actualización OSM por lote iniciada"
       }
