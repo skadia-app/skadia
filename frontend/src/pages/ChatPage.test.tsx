@@ -575,4 +575,97 @@ describe('ChatPage', () => {
     expect(screen.getByText('Zeitlimit überschritten.')).toBeInTheDocument()
     expect(screen.queryByText(/NaN%/)).not.toBeInTheDocument()
   })
+
+  it('renders chat.error from its code and retry_after_s', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.error',
+            error: 'Rate limited',
+            code: 'rate_limited',
+            params: { retry_after_s: 12 },
+          },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage('Analysiere sehr viel')
+
+    expect((await screen.findAllByText(/Bitte versuche es in 12 s noch einmal/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Rate limited')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the error text when chat.error carries no code', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sseResponse([{ type: 'chat.error', error: 'Plain failure text' }])),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect((await screen.findAllByText('Plain failure text')).length).toBeGreaterThan(0)
+  })
+
+  it('renders chat.thinking hop codes with their parameters', async () => {
+    const deferredStream = createDeferredSSE()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => deferredStream.response),
+    )
+
+    renderPage()
+    await sendMessage()
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalled()
+    })
+
+    deferredStream.emit({ type: 'chat.thinking', step: 'Step 2/8...', code: 'hop', params: { n: 2, max: 8 } })
+    expect(await screen.findByText(/Schritt 2\/8/)).toBeInTheDocument()
+    expect(screen.queryByText(/Step 2/)).not.toBeInTheDocument()
+    deferredStream.emit({ type: 'chat.done' })
+    deferredStream.close()
+  })
+
+  it('renders persisted error messages from metadata.code', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-err-code',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Rate limited',
+        is_error: true,
+        metadata: { code: 'rate_limited', params: { retry_after_s: 30 } },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText(/Bitte versuche es in 30 s noch einmal/)).toBeInTheDocument()
+    expect(screen.queryByText('Rate limited')).not.toBeInTheDocument()
+  })
+
+  it('keeps the partial answer and translates only the stored error text', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-err-partial',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Partial answer line\n\nModel request timed out',
+        is_error: true,
+        metadata: { code: 'timeout', error_text: 'Model request timed out' },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText(/Partial answer line/)).toBeInTheDocument()
+    expect(screen.getByText(/Zeitlimit überschritten/)).toBeInTheDocument()
+    expect(screen.queryByText(/Model request timed out/)).not.toBeInTheDocument()
+  })
 })
