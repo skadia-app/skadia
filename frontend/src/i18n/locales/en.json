@@ -1578,8 +1578,9 @@
       "status": "Status",
       "storage": "Storage",
       "system": "System",
-      "maps": "Maps & tiles",
-      "tasks": "Tasks"
+      "data": "Data",
+      "tasks": "Tasks",
+      "layers": "Map layers"
     },
     "mlService": {
       "title": "ML service",
@@ -10307,6 +10308,24 @@
       "geodata_osm_update": {
         "label": "Update map data",
         "description": "Updates all imported OSM regions one after another."
+      },
+      "geodata_reconcile": {
+        "label": "Apply areas",
+        "description": "Brings every area to its wanted state: downloads, imports, enriches and builds the chosen data. Every action of the Data tab needs this task."
+      },
+      "geodata_refresh": {
+        "label": "Update map data",
+        "description": "Marks areas with automatic updates for an update; \"Apply areas\" carries them out.",
+        "params": {
+          "redownload": "When the map file is too old for an update"
+        },
+        "paramOptions": {
+          "redownload": {
+            "never": "ask",
+            "when_too_old": "download again automatically when needed",
+            "always": "always download in full"
+          }
+        }
       }
     },
     "errors": {
@@ -10343,6 +10362,409 @@
       "job_retention_off": "Switched off by the server configuration (both retention periods are 0).",
       "server_config": "Switched off by the server configuration.",
       "unknown": "Switched off by the server configuration."
+    }
+  },
+  "geodata": {
+    "title": "Data",
+    "description": "Areas for which this server provides map data, elevation data and routing data. Changes are applied in the background.",
+    "addRegion": "Add region",
+    "empty": "No areas yet. Add a region to provide map data, elevation data or routing for it.",
+    "loadError": "The areas could not be loaded.",
+    "noFeatureOffered": "This server offers no geodata function.",
+    "none": "—",
+    "unassignedRows_one": "{{count}} map data record belongs to no area (an earlier import without a region). Add the region as an area; such data cannot be assigned to an area or removed on its own.",
+    "unassignedRows_other": "{{count}} map data records belong to no area (an earlier import without a region). Add the region as an area; such data cannot be assigned to an area or removed on its own.",
+    "nextUpdate": "Next update: {{time}} ({{schedule}})",
+    "nextUpdateUnknown": "Next update: not scheduled yet",
+    "autoUpdatesOff": "Automatic updates are switched off.",
+    "changeInTasks": "change under Tasks",
+    "hiresDem_one": "higher resolution available for {{count}} cell",
+    "hiresDem_other": "higher resolution available for {{count}} cells",
+    "categoriesCount_one": "{{count}} of {{total}} categories",
+    "categoriesCount_other": "{{count}} of {{total}} categories",
+    "table": {
+      "area": "Area",
+      "features": "Functions",
+      "dataDate": "Data as of",
+      "state": "State",
+      "actions": "Actions"
+    },
+    "features": {
+      "osm_data": {
+        "label": "Map data",
+        "short": "Map",
+        "help": "Places, summits, ways and land areas for analysis, search and the map."
+      },
+      "elevation": {
+        "label": "Elevation data",
+        "short": "Elevation",
+        "help": "Elevation model for correcting elevation profiles and for route planning."
+      },
+      "routing_brouter": {
+        "label": "Route planning (BRouter)",
+        "short": "BRouter",
+        "help": "Routing segments are downloaded."
+      },
+      "routing_badrouter": {
+        "label": "Route planning with suggestions (BadRouter)",
+        "short": "BadRouter",
+        "help": "Routing tiles for route suggestions and reachable areas; needs map data, elevation data and surroundings data."
+      },
+      "coverage": {
+        "label": "Surroundings data",
+        "short": "Surroundings",
+        "help": "Landscape layers of the map (forest, water, protected areas, noise, traffic …) and the landscape preferences of route suggestions."
+      }
+    },
+    "featureState": {
+      "ok": "✓",
+      "working": "running",
+      "pending": "pending",
+      "outdated": "outdated",
+      "failed": "failed"
+    },
+    "cells": {
+      "count": "{{present}}/{{total}}",
+      "partial": "{{present}} of {{total}} cells, the rest without data or never built",
+      "empty_one": "({{count}} without data)",
+      "empty_other": "({{count}} without data)",
+      "failed_one": "({{count}} failed)",
+      "failed_other": "({{count}} failed)"
+    },
+    "state": {
+      "ok": "up to date",
+      "working": "running",
+      "workingStep": "running: {{step}}",
+      "pending": "waiting for the next run",
+      "pendingManual": "will be applied shortly",
+      "continuesAt": "continues after the restart at {{step}}",
+      "deleting": "being removed",
+      "deleteFailed": "Removal failed: {{reason}}",
+      "failed": "Failed at {{step}}: {{reason}}",
+      "failedNoStep": "Failed: {{reason}}",
+      "withData": "{{text}} — data present",
+      "attention": "needs attention",
+      "oldData": "Map data {{age}} old",
+      "derivedOutdated": "Derived data outdated"
+    },
+    "hints": {
+      "autoOff": "automatic updates off",
+      "scheduleOff": "automatic updates off (schedule switched off)",
+      "oldAutoOff": "Map data {{age}} old, automatic updates off",
+      "derivedFrom": "Routing data is based on map data from {{date}}",
+      "derivedOutdated": "Routing data is based on older map data",
+      "slowUpdate": "An update takes about {{duration}}, longer than the schedule (every {{period}}): updated about every {{every}}",
+      "nextAttempt": "next automatic attempt: {{time}}"
+    },
+    "age": {
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months"
+    },
+    "duration": {
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} h",
+      "hours_other": "{{count}} h",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days"
+    },
+    "actions": {
+      "refresh": "Update",
+      "retry": "Try again",
+      "reimport": "Import again",
+      "rebuild": "Rebuild derived data",
+      "redownload": "Download again",
+      "redownloadSize": "Download again ({{size}})",
+      "editFeatures": "Change functions",
+      "autoUpdateOn": "Automatic updates on",
+      "autoUpdateOff": "Automatic updates off",
+      "delete": "Remove",
+      "allCategories": "all categories",
+      "more": "More actions for {{label}}"
+    },
+    "steps": {
+      "source_fetch": "Load map file",
+      "osm_import": "Import map data",
+      "osm_enrich": "Enrich",
+      "dem_download": "Elevation data",
+      "brouter_segments": "BRouter segments",
+      "coverage_build": "Surroundings data",
+      "routing_tiles": "Routing tiles",
+      "finalize": "Finish",
+      "osm_remove": "Remove map data",
+      "source_remove": "Delete map file",
+      "unknown": "an unknown step"
+    },
+    "planSteps": {
+      "source_fetch": "Load map file",
+      "osm_import": "Import map data",
+      "osm_enrich": "Enrich",
+      "dem_download_one": "Elevation data ({{count}} cell)",
+      "dem_download_other": "Elevation data ({{count}} cells)",
+      "brouter_segments_one": "BRouter segments ({{count}})",
+      "brouter_segments_other": "BRouter segments ({{count}})",
+      "coverage_build_one": "Surroundings data ({{count}} cell)",
+      "coverage_build_other": "Surroundings data ({{count}} cells)",
+      "routing_tiles_one": "Routing tiles ({{count}})",
+      "routing_tiles_other": "Routing tiles ({{count}})",
+      "osm_remove": "Remove map data",
+      "source_remove": "Delete map file"
+    },
+    "volumes": {
+      "osm": "map data",
+      "dem": "elevation",
+      "brouter": "BRouter",
+      "routing": "routing",
+      "coverage": "surroundings data",
+      "database": "database"
+    },
+    "space": {
+      "missingOn": "{{amount}} on the drive for {{volumes}}"
+    },
+    "errors": {
+      "interrupted": "Interrupted at {{step}}",
+      "cancelled": "Cancelled at {{step}}",
+      "timeout": "Time limit of {{hours}} h exceeded",
+      "timeoutNoLimit": "Time limit exceeded",
+      "disk_low": "Stopped because disk space ran low ({{free}} free)",
+      "disk_lowNoAmount": "Stopped because disk space ran low",
+      "insufficient_disk": "Not enough disk space: {{missing}} missing",
+      "insufficient_diskNoAmount": "Not enough disk space",
+      "source_too_old": "Map file too old for an update",
+      "source_missing": "The map file is missing on the server",
+      "source_not_in_catalog": "Source no longer in the catalogue",
+      "no_data": "Import without data: the area contains no matching map data",
+      "failed_before_adoption": "Last import failed (reason from before this version unknown)",
+      "osm_import_download_failed": "Downloading the map file failed",
+      "osm_import_insufficient_disk_space": "Not enough disk space for the import",
+      "osm_import_osm2pgsql_failed": "Importing the map data failed",
+      "osm_import_osm2pgsql_start_failed": "The import program could not be started",
+      "osm_import_osmium_preprocess_failed": "Preparing the map file failed",
+      "osm_import_merge_failed": "Taking over the imported map data failed",
+      "osm_import_clear_data_failed": "Removing the old map data failed",
+      "osm_import_region_already_running": "An import is already running for this region",
+      "osm_import_advisory_lock_failed": "The database lock for the import could not be taken",
+      "osm_import_lock_connection_unavailable": "No database connection for the import lock",
+      "osm_import_data_dir_create_failed": "The data directory could not be created",
+      "osm_import_lua_write_failed": "The import configuration could not be written",
+      "osm_import_invalid_staging_schema": "Invalid staging schema for the import",
+      "osm_import_staging_schema_create_failed": "The staging schema for the import could not be created",
+      "osm_enrichment_spatial_failed": "Enriching the map data failed",
+      "withMessage": "Error: {{message}}",
+      "unknown": "Unknown error {{code}}"
+    },
+    "plan": {
+      "title": "What happens",
+      "loading": "Calculating …",
+      "loadError": "The preview could not be calculated. Disk space is still checked when the change is applied.",
+      "nothing": "No preview available.",
+      "noWork": "No work needed.",
+      "download": "Download {{size}}",
+      "disk": "Drive +{{persistent}} lasting, +{{transient}} temporary",
+      "database": "Database approx. +{{size}}",
+      "free": "{{size}} free",
+      "duration": "approx. {{duration}}",
+      "basisDefault": "Rough estimate",
+      "basisMeasured": "Estimate from earlier runs on this server",
+      "notEnoughSpace": "Not enough space on the drive for {{volumes}}: {{missing}} missing (needed {{need}}, free {{free}}).",
+      "ignoreDisk": "Start anyway (skip the disk space check)",
+      "ignoreDiskHint": "Applies to this attempt only. If the drive fills up meanwhile, the run is stopped."
+    },
+    "planWarnings": {
+      "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
+      "redownload_needed": "{{area}}: map file too old for an update — it is downloaded again in full ({{size}}).",
+      "shared_cells": "{{area}}: neighbouring cells of other areas may be rebuilt.",
+      "database_unchecked": "The database's disk space cannot be checked; the database figures are only a hint.",
+      "unknown": "Note: {{code}}"
+    },
+    "presets": {
+      "all": "Everything (server standard)",
+      "analysis": "Analysis only",
+      "routing": "Routing only"
+    },
+    "dialog": {
+      "addTitle": "Add region",
+      "editTitle": "Change functions – {{label}}",
+      "region": "Region",
+      "search": "Search region",
+      "searchPlaceholder": "Search …",
+      "continent": "Continent",
+      "allContinents": "All continents",
+      "catalogLoading": "Loading regions …",
+      "noRegions": "No matching region.",
+      "installed": "already present",
+      "selected": "Selected: {{label}}",
+      "chooseRegion": "Choose a region.",
+      "features": "Functions",
+      "requiredBy": "Needed by: {{features}}",
+      "notOffered": "Not offered on this server",
+      "noFeatureOffered": "This server offers no function.",
+      "removesMapData": "Without map data, the map data of this area is deleted.",
+      "autoUpdate": "Keep up to date automatically",
+      "advancedCategories": "Advanced: categories",
+      "allCategories": "All categories",
+      "noCategory": "Choose at least one category.",
+      "categoryImpact": "Without {{categories}}, data is missing for: {{use}}",
+      "add": "Add",
+      "save": "Save",
+      "added": "Area added; it is applied in the background.",
+      "saved": "Change saved."
+    },
+    "categoryGroups": {
+      "pois": "Places",
+      "ways": "Ways",
+      "areas": "Land areas"
+    },
+    "categoryUses": {
+      "routing_badrouter": "Route planning with suggestions (BadRouter)",
+      "coverage": "Surroundings data",
+      "summit_collection": "Summit collection"
+    },
+    "categories": {
+      "summits": "Summits",
+      "passes": "Passes",
+      "settlements": "Settlements",
+      "gastronomy": "Food and drink",
+      "accommodation": "Accommodation",
+      "infrastructure": "Infrastructure",
+      "transport": "Transport",
+      "viewpoints": "Viewpoints",
+      "shops": "Shops",
+      "sport": "Sport",
+      "camping": "Camping",
+      "information": "Information",
+      "landmarks": "Landmarks",
+      "religion": "Religion",
+      "wind_turbines": "Wind turbines",
+      "ways": "Ways",
+      "lifts": "Lifts",
+      "pistes": "Pistes",
+      "climbing": "Climbing",
+      "ferries": "Ferries",
+      "routes": "Routes",
+      "waterways": "Waterways",
+      "forests": "Forests",
+      "glaciers": "Glaciers",
+      "wetlands": "Wetlands",
+      "boundaries": "Boundaries",
+      "landuse": "Land use",
+      "railways": "Railways"
+    },
+    "confirm": {
+      "titles": {
+        "refresh": "Update {{label}}",
+        "redownload": "Download the map file of {{label}} again",
+        "rebuild": "Rebuild derived data of {{label}}",
+        "reimport": "Import {{label}} again",
+        "all_categories": "All categories for {{label}}",
+        "retry": "Try {{label}} again"
+      },
+      "tooOldTitle": "Map file too old for an update",
+      "tooOldMessage": "The map file of {{label}} is too old for an update and must be downloaded again in full ({{size}}).",
+      "tooOldMessageNoSize": "The map file of {{label}} is too old for an update and must be downloaded again in full.",
+      "allCategoriesMessage": "The area then imports all categories; its map data is imported again for this.",
+      "start": "Start",
+      "startAnyway": "Start anyway"
+    },
+    "delete": {
+      "title": "Remove {{label}}?",
+      "message": "The area's map data is deleted. Visited summits, places and surfaces of activities in this area lose their map data.",
+      "sourceFreed": "The map file ({{size}}) is deleted.",
+      "sourceShared": "The map file stays because {{label}} uses it.",
+      "gridsKept": "Elevation data and routing files are kept.",
+      "confirm": "Remove"
+    },
+    "removeOSM": {
+      "title": "Delete the map data of {{label}}?",
+      "message": "The area's map data is deleted. Visited summits, places and surfaces of activities in this area lose their map data. The area and its other files stay.",
+      "confirm": "Delete map data"
+    },
+    "toasts": {
+      "requested": "Requested; applied in the background.",
+      "deleteRequested": "The area is being removed in the background.",
+      "actionFailed": "The action could not be carried out"
+    },
+    "apiErrors": {
+      "area_exists": "This area already exists.",
+      "area_working": "The area is being applied right now. Try again after the run.",
+      "area_deleting": "The area is being removed.",
+      "confirm_required": "Deleting the map data must be confirmed.",
+      "nothing_pending": "No work is pending for this area.",
+      "no_osm_data": "The area has no map data.",
+      "nothing_to_build": "The area has no derived data.",
+      "not_found": "The area no longer exists.",
+      "unknown_feature": "Unknown function.",
+      "duplicate_feature": "A function is given twice.",
+      "no_feature": "Choose at least one function.",
+      "requirement_missing": "A chosen function needs another one that is missing.",
+      "feature_not_offered": "This server does not offer a chosen function.",
+      "unknown_category": "Unknown category.",
+      "duplicate_category": "A category is given twice.",
+      "unknown_region": "This region is not in the catalogue.",
+      "unexpected": "Unexpected error. Please try again."
+    },
+    "storage": {
+      "label": "Storage:",
+      "freeOneDrive": "{{free}} free ({{volumes}} on one drive)",
+      "freeOn": "{{free}} free for {{volumes}}",
+      "showDetails": "Details",
+      "hideDetails": "Hide details",
+      "kinds": {
+        "dem_cell": "Elevation cells",
+        "brouter_segment": "BRouter segments",
+        "routing_tile": "Routing tiles",
+        "coverage_tile": "Surroundings cells",
+        "routing_landmarks": "Routing landmarks"
+      },
+      "sources": "Map files",
+      "database": "Map data in the database",
+      "countSize_one": "{{count}} · {{size}}",
+      "countSize_other": "{{count}} · {{size}}"
+    },
+    "sections": {
+      "statistics": "Statistics",
+      "services": "Services",
+      "defaults": "Server standard",
+      "elevation": "Elevation details",
+      "expert": "Expert actions"
+    },
+    "defaults": {
+      "description": "Preselection for new areas (\"Everything (server standard)\" in the dialog).",
+      "saved": "Server standard saved",
+      "saveFailed": "The server standard could not be saved"
+    },
+    "expert": {
+      "intro": "Actions without a counterpart on the areas. They act on all existing data.",
+      "none": "There are no expert actions on this server.",
+      "needsMapData": "Needs imported map data.",
+      "startFailed": "The action could not be started",
+      "segments": {
+        "title": "Build BRouter segments locally",
+        "description": "Builds the routing segments from the map files on this server instead of downloading them.",
+        "button": "Build",
+        "started": "Building the BRouter segments started"
+      },
+      "landmarks": {
+        "title": "Recalculate landmarks",
+        "description": "Recalculates the landmarks of all routing tiles.",
+        "button": "Recalculate",
+        "started": "Landmark calculation started"
+      },
+      "enrichment": {
+        "title": "Repeat the enrichment",
+        "description": "Repeats the enrichment of the ways for all imported map data.",
+        "button": "Repeat",
+        "started": "Enrichment started"
+      },
+      "lifts": {
+        "title": "Import lift segments",
+        "description": "Creates segments from the lifts in the map data.",
+        "button": "Import",
+        "imported_one": "{{count}} lift segment imported",
+        "imported_other": "{{count}} lift segments imported"
+      }
     }
   }
 }

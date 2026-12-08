@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import AdminStorageDashboard from '@/components/AdminStorageDashboard'
@@ -6,6 +6,7 @@ import { AdminLibrarySettingsTab } from '@/components/AdminLibrarySettingsTab'
 import AdminUsersPage from '@/pages/admin/AdminUsersPage'
 import AdminSystemTab from '@/pages/settings/AdminSystemTab'
 import AdminSystemStatusTab from '@/pages/settings/AdminSystemStatusTab'
+import AdminDataSubTab from '@/pages/settings/AdminDataSubTab'
 import AdminMapTilesSubTab from '@/pages/settings/AdminMapTilesSubTab'
 import AdminTasksSubTab from '@/pages/settings/AdminTasksSubTab'
 
@@ -15,19 +16,38 @@ const SUB_TABS = [
   { id: 'storage' as const, labelKey: 'settings.adminTabs.storage' },
   { id: 'system' as const, labelKey: 'settings.adminTabs.system' },
   { id: 'library' as const, labelKey: 'admin.library.title' },
-  { id: 'maps' as const, labelKey: 'settings.adminTabs.maps' },
+  { id: 'data' as const, labelKey: 'settings.adminTabs.data' },
   { id: 'tasks' as const, labelKey: 'settings.adminTabs.tasks' },
+  { id: 'layers' as const, labelKey: 'settings.adminTabs.layers' },
 ] as const
 
 type SubTab = (typeof SUB_TABS)[number]['id']
 
-const VALID_SUBS = new Set<SubTab>(['users', 'status', 'storage', 'system', 'library', 'maps', 'tasks'])
+const VALID_SUBS = new Set<SubTab>(['users', 'status', 'storage', 'system', 'library', 'data', 'tasks', 'layers'])
+
+/** Former section ids that now live in another sub-tab. */
+const REDIRECTS: Record<string, SubTab> = { maps: 'data' }
 
 export default function AdminSettingsTab() {
   const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const rawSection = searchParams.get('section')
-  const activeSubTab: SubTab = VALID_SUBS.has(rawSection as SubTab) ? (rawSection as SubTab) : 'users'
+  const redirect = rawSection ? REDIRECTS[rawSection] : undefined
+  const section = redirect ?? rawSection
+  const activeSubTab: SubTab = VALID_SUBS.has(section as SubTab) ? (section as SubTab) : 'users'
+
+  // Old links (e.g. `section=maps`) are rewritten to their new sub-tab.
+  useEffect(() => {
+    if (!redirect) return
+    setSearchParams(
+      prev => {
+        const next = new URLSearchParams(prev)
+        next.set('section', redirect)
+        return next
+      },
+      { replace: true },
+    )
+  }, [redirect, setSearchParams])
 
   const setSubTab = useCallback(
     (sub: SubTab) => {
@@ -67,8 +87,9 @@ export default function AdminSettingsTab() {
       {activeSubTab === 'storage' && <AdminStorageDashboard />}
       {activeSubTab === 'system' && <AdminSystemTab />}
       {activeSubTab === 'library' && <AdminLibrarySettingsTab />}
-      {activeSubTab === 'maps' && <AdminMapTilesSubTab />}
+      {activeSubTab === 'data' && <AdminDataSubTab />}
       {activeSubTab === 'tasks' && <AdminTasksSubTab />}
+      {activeSubTab === 'layers' && <AdminMapTilesSubTab />}
     </div>
   )
 }

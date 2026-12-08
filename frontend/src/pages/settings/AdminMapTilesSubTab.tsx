@@ -2,7 +2,7 @@
 // Sections in order (grouped by data flow: raw geodata first, derived layers next):
 //   1. MapLayersAdminSection             — system layer CRUD
 //   2. SystemLayerVisibilityAdminSection — overlay-key toggles
-//   3. Routing services                  — capability badges
+//   3. Routing services                  — capability badges (RoutingServicesPanel)
 //   4. OSM geodata                       — stats, regions, scheduler, primary-action row
 //   5. Elevation data (DEM)              — coverage + bottom-anchored download action
 //   6. Offline map                       — combined tile server + PMTiles card
@@ -11,11 +11,13 @@ import { useQuery, useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { MapLayersAdminSection } from '@/components/admin/MapLayersAdminSection'
 import { SystemLayerVisibilityAdminSection } from '@/components/admin/SystemLayerVisibilityAdminSection'
-import { DEMSettings } from '@/components/DEMSettings'
 import { OfflineMapSettings } from '@/components/OfflineMapSettings'
 import { OSMRegionManager, type OSMRegionManagerBatchUpdateProps } from '@/components/OSMRegionManager'
 import OSMImportModal from '@/components/OSMImportModal'
-import { osmCategoryLabel } from '@/lib/osmCategoryLabels'
+import { CapBadge, type CapBadgeStatus } from '@/components/geodata/CapBadge'
+import { ElevationDetailsPanel } from '@/components/geodata/ElevationDetailsPanel'
+import { OSMStatisticsPanel } from '@/components/geodata/OSMStatisticsPanel'
+import { RoutingServicesPanel } from '@/components/geodata/RoutingServicesPanel'
 import { useCapabilities } from '@/hooks/useCapabilities'
 import { featureAvailable, featureConfigured } from '@/lib/deploymentCapabilities'
 import { useToast } from '@/lib/toast'
@@ -30,39 +32,6 @@ import {
   type OSMSchedule,
 } from '@/api/osm'
 
-// ── Small presentational helpers ─────────────────────────────────────────────
-
-type CapBadgeStatus = 'active' | 'inactive' | 'loading' | 'warning'
-
-function CapBadge({ status, label }: { status: CapBadgeStatus; label: string }) {
-  const containerClass =
-    status === 'active'
-      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-      : status === 'warning'
-        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
-        : 'bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400'
-  const dotClass = status === 'active' ? 'bg-emerald-500' : status === 'warning' ? 'bg-amber-500' : 'bg-neutral-400'
-  return (
-    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${containerClass}`}>
-      <span
-        className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${dotClass}${status === 'loading' ? ' animate-pulse' : ''}`}
-      />
-      {label}
-    </span>
-  )
-}
-
-function OsmStatCard({ value, label, labelClassName }: { value: number; label: string; labelClassName?: string }) {
-  return (
-    <div className="bg-neutral-50 dark:bg-neutral-800/50 rounded-lg py-2 px-1">
-      <div className="text-base font-bold text-neutral-900 dark:text-neutral-100">{value.toLocaleString()}</div>
-      <div className={`text-xs text-neutral-500 dark:text-neutral-400${labelClassName ? ` ${labelClassName}` : ''}`}>
-        {label}
-      </div>
-    </div>
-  )
-}
-
 // ── Main component ───────────────────────────────────────────────────────────
 
 export default function AdminMapTilesSubTab() {
@@ -70,19 +39,13 @@ export default function AdminMapTilesSubTab() {
   const { addToast } = useToast()
 
   // Capabilities (powers routing-service badges + DEM badge)
-  const { data: caps, isLoading: capsLoading } = useCapabilities()
+  const { data: caps } = useCapabilities()
   const osmImportConfigured = featureConfigured(caps, 'osm_import')
   const osmImportAvailable = featureAvailable(caps, 'osm_import')
   const osmImportEnabled = osmImportConfigured
   const demConfigured = featureConfigured(caps, 'dem_correction')
-  const demAvailable = featureAvailable(caps, 'dem_correction')
   const offlineMapConfigured = featureConfigured(caps, 'offline_map')
   const offlineMapAvailable = featureAvailable(caps, 'offline_map')
-  const brouterAvailable = featureAvailable(caps, 'brouter')
-  const badrouterAvailable = featureAvailable(caps, 'badrouter')
-  const isochroneAvailable = featureAvailable(caps, 'isochrone')
-  const surfaceEnrichmentAvailable = featureAvailable(caps, 'surface_enrichment')
-  const routeSuggestionAvailable = featureAvailable(caps, 'route_suggestion')
   const segmentLiftImportAvailable = featureAvailable(caps, 'segment_osm_lift_import')
   const tileProbeConfigured =
     featureConfigured(caps, 'routing_tiles') || featureConfigured(caps, 'system_layers_vector') || offlineMapConfigured
@@ -244,41 +207,7 @@ export default function AdminMapTilesSubTab() {
             {t('settings.adminMapTiles.routing.description')}
           </p>
         </div>
-        {capsLoading ? (
-          <p className="text-xs text-neutral-400">{t('settings.adminMapTiles.checkingAvailability')}</p>
-        ) : (
-          <>
-            <div className="flex flex-wrap gap-2">
-              <CapBadge status={brouterAvailable ? 'active' : 'inactive'} label="BRouter" />
-              <CapBadge status={badrouterAvailable ? 'active' : 'inactive'} label="BadRouter" />
-              <CapBadge
-                status={isochroneAvailable ? 'active' : 'inactive'}
-                label={t('settings.adminMapTiles.capabilities.isochrone')}
-              />
-              <CapBadge
-                status={demAvailable ? 'active' : 'inactive'}
-                label={t('settings.adminMapTiles.capabilities.demCorrection')}
-              />
-              <CapBadge
-                status={surfaceEnrichmentAvailable ? 'active' : 'inactive'}
-                label={t('settings.adminMapTiles.capabilities.surfaceEnrichment')}
-              />
-              <CapBadge
-                status={routeSuggestionAvailable ? 'active' : 'inactive'}
-                label={t('settings.adminMapTiles.capabilities.routeSuggestion')}
-              />
-              <CapBadge
-                status={offlineMapAvailable ? 'active' : 'inactive'}
-                label={t('settings.adminMapTiles.capabilities.offlineMap')}
-              />
-            </div>
-            {!brouterAvailable && !badrouterAvailable && (
-              <p className="text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
-                {t('settings.adminMapTiles.routing.unavailableHint')}
-              </p>
-            )}
-          </>
-        )}
+        <RoutingServicesPanel />
       </section>
 
       {/* 4. Geodata region manager + BRouter segment download */}
@@ -295,103 +224,7 @@ export default function AdminMapTilesSubTab() {
         </div>
 
         {/* OSM stats grid */}
-        {osmImportConfigured && osmStatus && (
-          <div className="space-y-3">
-            {osmStatus.categories && Object.keys(osmStatus.categories).length > 0 && (
-              <div>
-                <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
-                  {t('settings.adminMapTiles.osm.stats.pois')}
-                </p>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  {Object.entries(osmStatus.categories).map(([key, count]) => (
-                    <OsmStatCard key={key} value={count} label={osmCategoryLabel(key)} />
-                  ))}
-                </div>
-              </div>
-            )}
-            {(osmStatus.lifts > 0 ||
-              osmStatus.pistes > 0 ||
-              osmStatus.ways > 0 ||
-              osmStatus.routes > 0 ||
-              osmStatus.railways > 0) && (
-              <div>
-                <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
-                  {t('settings.adminMapTiles.osm.stats.paths')}
-                </p>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  {(
-                    [
-                      osmStatus.ways > 0
-                        ? { value: osmStatus.ways, label: t('settings.adminMapTiles.osm.stats.ways') }
-                        : null,
-                      osmStatus.routes > 0
-                        ? { value: osmStatus.routes, label: t('settings.adminMapTiles.osm.stats.routes') }
-                        : null,
-                      osmStatus.lifts > 0
-                        ? { value: osmStatus.lifts, label: t('settings.adminMapTiles.osm.stats.lifts') }
-                        : null,
-                      osmStatus.pistes > 0
-                        ? { value: osmStatus.pistes, label: t('settings.adminMapTiles.osm.stats.pistes') }
-                        : null,
-                      osmStatus.railways > 0
-                        ? { value: osmStatus.railways, label: t('settings.adminMapTiles.osm.stats.railways') }
-                        : null,
-                    ] as const
-                  )
-                    .filter((item): item is NonNullable<typeof item> => item !== null)
-                    .map(item => (
-                      <OsmStatCard key={item.label} value={item.value} label={item.label} />
-                    ))}
-                </div>
-              </div>
-            )}
-            {(osmStatus.waterways > 0 ||
-              osmStatus.forests > 0 ||
-              osmStatus.glaciers > 0 ||
-              osmStatus.wetlands > 0 ||
-              osmStatus.boundaries > 0 ||
-              osmStatus.landuse > 0) && (
-              <div>
-                <p className="text-xs font-semibold text-neutral-500 dark:text-neutral-400 uppercase tracking-wide mb-2">
-                  {t('settings.adminMapTiles.osm.stats.areas')}
-                </p>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  {(
-                    [
-                      osmStatus.waterways > 0
-                        ? { value: osmStatus.waterways, label: t('settings.adminMapTiles.osm.stats.waterways') }
-                        : null,
-                      osmStatus.forests > 0
-                        ? { value: osmStatus.forests, label: t('settings.adminMapTiles.osm.stats.forests') }
-                        : null,
-                      osmStatus.glaciers > 0
-                        ? { value: osmStatus.glaciers, label: t('settings.adminMapTiles.osm.stats.glaciers') }
-                        : null,
-                      osmStatus.wetlands > 0
-                        ? { value: osmStatus.wetlands, label: t('settings.adminMapTiles.osm.stats.wetlands') }
-                        : null,
-                      osmStatus.boundaries > 0
-                        ? { value: osmStatus.boundaries, label: t('settings.adminMapTiles.osm.stats.boundaries') }
-                        : null,
-                      osmStatus.landuse > 0
-                        ? { value: osmStatus.landuse, label: t('settings.adminMapTiles.osm.stats.landuse') }
-                        : null,
-                    ] as const
-                  )
-                    .filter((item): item is NonNullable<typeof item> => item !== null)
-                    .map(item => (
-                      <OsmStatCard key={item.label} value={item.value} label={item.label} />
-                    ))}
-                </div>
-              </div>
-            )}
-            {!osmStatus.has_data && (
-              <p className="text-xs text-neutral-400 dark:text-neutral-500 text-center py-2">
-                {t('settings.adminMapTiles.osm.empty')}
-              </p>
-            )}
-          </div>
-        )}
+        {osmImportConfigured && osmStatus && <OSMStatisticsPanel status={osmStatus} />}
 
         <OSMRegionManager
           hasOsmData={hasOsmData}
@@ -567,30 +400,10 @@ export default function AdminMapTilesSubTab() {
       {/* 5. DEM height data — narrative content first, primary action anchored at bottom of DEMSettings */}
       {demConfigured && (
         <section className="rounded-xl border border-neutral-200 dark:border-neutral-800 p-5 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                {t('settings.adminMapTiles.dem.title')}
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                {t('settings.adminMapTiles.dem.description')}
-              </p>
-            </div>
-            <CapBadge
-              status={demAvailable ? 'active' : 'warning'}
-              label={
-                demAvailable
-                  ? t('settings.adminMapTiles.dem.active')
-                  : t('settings.adminMapTiles.tileStatus.unavailable')
-              }
-            />
-          </div>
-          <DEMSettings />
-          {!demAvailable && (
-            <p className="text-xs text-amber-600 dark:text-amber-400 leading-relaxed">
-              {t('settings.adminMapTiles.dem.missingArtifacts')}
-            </p>
-          )}
+          <h3 className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+            {t('settings.adminMapTiles.dem.title')}
+          </h3>
+          <ElevationDetailsPanel />
         </section>
       )}
 
