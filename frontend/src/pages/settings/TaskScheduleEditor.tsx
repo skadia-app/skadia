@@ -31,6 +31,7 @@ import {
   getTaskLabel,
   getTaskParamLabel,
   getTaskParamOptionLabel,
+  getTaskApiErrorText,
   getTaskTimingSource,
   weekdayName,
 } from '@/lib/taskLabels'
@@ -158,7 +159,7 @@ export default function TaskScheduleEditor({
       addToast({
         type: 'error',
         title: t('tasks.editor.saveFailed'),
-        message: err instanceof Error ? err.message : undefined,
+        message: getTaskApiErrorText(err),
         duration: 0,
       })
     } finally {

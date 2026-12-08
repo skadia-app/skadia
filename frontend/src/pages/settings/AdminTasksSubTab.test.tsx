@@ -289,4 +289,21 @@ describe('AdminTasksSubTab', () => {
     expect(mocks.runTaskScheduleNow).toHaveBeenCalledWith('osm')
     expect(await screen.findByText('Läuft gerade – folgt danach')).toBeInTheDocument()
   })
+
+  it('explains a refused run-now with the localized error code', async () => {
+    mocks.runTaskScheduleNow.mockRejectedValueOnce(
+      new ApiError(429, '{"error":"rate_limited"}', { error: 'rate_limited' }),
+    )
+    render(<AdminTasksSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt ausführen: Kartendaten aktualisieren' }))
+    await waitFor(() =>
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          title: 'Lauf konnte nicht angefordert werden',
+          message: 'Diese Aufgabe wurde gerade erst gestartet. Bitte versuche es später erneut.',
+        }),
+      ),
+    )
+  })
 })

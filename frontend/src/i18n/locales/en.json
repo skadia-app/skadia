@@ -10303,6 +10303,14 @@
         "label": "Update map data",
         "description": "Updates all imported OSM regions one after another."
       }
+    },
+    "errors": {
+      "disabled": "The schedule is disabled.",
+      "required": "This task is required for operation and cannot be disabled.",
+      "timing_locked": "This task's schedule is set by the server configuration.",
+      "rate_limited": "This task was started only recently. Please try again later.",
+      "invalid_timing": "The schedule is invalid.",
+      "unknown_task": "The server does not know this task."
     }
   }
 }
