@@ -54,6 +54,7 @@ type geodataRuntime struct {
 	reloader   *geodata.Reloader
 	reconciler *geodata.Reconciler
 	refresher  *geodata.Refresher
+	rebuilder  *geodata.DerivedRebuilder
 	gate       *geodata.AdoptionGate
 	handler    *handler.GeodataHandler
 	adoptEnv   geodata.AdoptEnv
@@ -118,11 +119,15 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	if d.graphMgr != nil {
 		stepsCfg.Tiles = d.graphMgr
 	}
+	versions := geodata.VersionEnv{Dirs: dirs, ProfilesDir: d.cfg.BRouterProfilesDir, BRouterJar: geodataBRouterJar}
+	policy := geodata.PolicyReader(d.settings, configured)
 	env := geodata.PlanEnv{
 		DB:          pool,
 		Volumes:     volumes,
 		Sizes:       geodata.HeadSizeProber{Client: download},
 		Replication: replicationProber{client: download},
+		Versions:    versions,
+		Policy:      policy,
 	}
 	rc := geodata.NewReconcileConfig(pool, geodata.NewSteps(stepsCfg), env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
@@ -132,7 +137,10 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		reloader:   reloader,
 		reconciler: geodata.NewReconciler(rc),
 		refresher:  geodata.NewRefresher(geodata.RefreshConfig{DB: pool}),
-		gate:       gate,
+		rebuilder: geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{
+			DB: pool, Policy: policy, Versions: versions,
+		}),
+		gate: gate,
 		handler: &handler.GeodataHandler{
 			DB:          pool,
 			Volumes:     volumes,
@@ -145,6 +153,11 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
 }
+
+// geodataBRouterJar is the segment builder of the API image (the jar the
+// local segment build runs); its hash is part of a built segment's input
+// version.
+const geodataBRouterJar = "/brouter/brouter.jar"
 
 // geodataAdopted reports whether the existing installation was adopted
 // into areas, for the geodata API. The gate answers from memory once it saw
@@ -166,12 +179,14 @@ func geodataAdopted(gate *geodata.AdoptionGate, q geodata.Querier) func(context.
 	}
 }
 
-// registerGeodataTasks registers geodata.reconcile and geodata.refresh;
-// both stay disabled until the existing installation was adopted.
+// registerGeodataTasks registers geodata.reconcile, geodata.refresh and
+// geodata.rebuild_derived; all stay disabled until the existing
+// installation was adopted.
 func registerGeodataTasks(register func(tasks.Definition), rec *geodata.Reconciler, ref *geodata.Refresher,
-	gate *geodata.AdoptionGate) {
+	reb *geodata.DerivedRebuilder, gate *geodata.AdoptionGate) {
 	register(geodata.ReconcileDefinition(rec, gate))
 	register(geodata.RefreshDefinition(ref, gate))
+	register(geodata.RebuildDerivedDefinition(reb, gate))
 }
 
 // adoptsGeodata reports whether this process adopts the existing
