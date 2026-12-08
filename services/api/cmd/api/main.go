@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -60,10 +59,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-const (
-	metricsAddrEnv             = "SKADIA_METRICS_ADDR"
-	importLogProcessingTimeout = 30 * time.Minute
-)
+const metricsAddrEnv = "SKADIA_METRICS_ADDR"
 
 func exitIfMaintenanceMode(ctx context.Context, pool *pgxpool.Pool) {
 	var maintenanceValue string
@@ -699,29 +695,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Clean up stale processing entries from previous runs (crash recovery).
-	if cleaned, cleanErr := db.CleanupStaleProcessing(ctx, importLogProcessingTimeout); cleanErr == nil && cleaned > 0 {
-		slog.Info("import_log: cleaned stale processing entries", "count", cleaned)
-	}
-
-	// Periodic cleanup of stale import_log 'processing' entries.
-	go func() {
-		ticker := time.NewTicker(10 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if n, err := db.CleanupStaleProcessing(ctx, importLogProcessingTimeout); err != nil {
-					slog.Warn("import_log: periodic cleanup stale processing", "error", err)
-				} else if n > 0 {
-					slog.Info("import_log: periodic cleanup stale processing", "count", n)
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
 	// PMC service — always created; used by event consumer and recompute endpoint.
 	pmcService := &pmc.Service{DB: db}
 
@@ -880,22 +853,6 @@ func main() {
 
 	confirmMgr := agent.NewConfirmationManagerWithPool(db.Pool, 5*time.Minute)
 	shutdown.Go("agent-confirmation-gc", confirmMgr.RunGC)
-	shutdown.Go("agent-rate-limit-gc", func(ctx context.Context) {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if err := db.CleanupExpiredAgentRateLimits(ctx); err != nil {
-					if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-						slog.Warn("agent_rate_limits: hourly cleanup failed", "error", err)
-					}
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
 	llmResolver := agent.NewLLMResolver(db, agent.LLMResolverConfig{
 		EncryptionKey:  cfg.LLMEncryptionKey,
 		ContextWindow:  cfg.LLMContextWindow,
@@ -1202,188 +1159,45 @@ func main() {
 		shutdown.Go("library-watcher", func(ctx context.Context) { watcher.Run(ctx) })
 	}
 
-	// Token cleanup (daily, graceful shutdown)
-	shutdown.Go("token-cleanup", func(ctx context.Context) {
-		// Run once immediately at startup
-		if err := db.CleanupExpiredTokens(ctx); err != nil {
-			slog.Error("initial token cleanup failed", "error", err)
-		} else {
-			slog.Info("token cleanup completed at startup")
-		}
-
-		// M17: Run GDPR purge once at startup before entering the 24h ticker loop.
-		if err := db.PurgeDeletedUsers(ctx, func(ctx context.Context, userID string) error {
-			return store.DeleteAllForUser(ctx, userID)
-		}); err != nil {
-			slog.Error("startup GDPR purge failed", "error", err)
-		}
-
-		ticker := time.NewTicker(24 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				if err := db.CleanupExpiredTokens(ctx); err != nil {
-					slog.Error("token cleanup failed", "error", err)
-				} else {
-					slog.Info("periodic token cleanup completed")
-				}
-				if err := db.PurgeDeletedUsers(ctx, func(ctx context.Context, userID string) error {
-					return store.DeleteAllForUser(ctx, userID)
-				}); err != nil {
-					slog.Error("GDPR purge failed", "error", err)
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
-
-	// Required OSM indexes: tables replaced by a create-mode import or the
-	// corruption repair lose their indexes. Check them in the background
-	// after a random delay (replicas started together do not race; the run
-	// takes a cluster-wide advisory lock and skips during region imports),
-	// then daily.
-	// SKADIA_OSM_INDEX_MAINTENANCE=off turns it off.
-	if cfg.OSMIndexMaintenance {
-		shutdown.Go("osm-required-indexes", func(ctx context.Context) {
-			osm.RunRequiredIndexMaintenance(ctx, db.Pool, osm.MaintenanceOptions{
-				StartDelay: rand.N(osmRequiredIndexesStartJitter),
-				SchemaCurrent: func(ctx context.Context) error {
-					return migrate.RequireCurrentSchema(ctx, db.Pool)
-				},
-			})
-		})
-	} else {
-		slog.Info("osm required index maintenance disabled")
+	// Maintenance runs as scheduled jobs of the task engine (one run per due
+	// time across all instances).
+	maintenance := maintenanceDeps{
+		importLogCleanup:  runImportLogStaleCleanup(db),
+		tokenCleanup:      db.CleanupExpiredTokens,
+		purgeDeletedUsers: runPurgeDeletedUsers(db, store.DeleteAllForUser),
+		// The purge deletes files of a local store: only a worker that
+		// mounts the library may run it.
+		purgeNeedsLibrary:   cfg.LibraryBasePath != "" || cfg.StorageBackend == "local",
+		osmIndexes:          runOSMRequiredIndexes(db.Pool),
+		osmIndexMaintenance: cfg.OSMIndexMaintenance,
+		deviceOrphanCleanup: h.CleanupOrphanDevices,
+		idempotencyKeys:     runIdempotencyKeyCleanup(db),
+		agentRateLimits:     db.CleanupExpiredAgentRateLimits,
 	}
-
-	// Finished background jobs retention: first run after a random delay so
-	// replicas started together do not all run it at once, then daily. Each
-	// run takes a cluster-wide advisory lock; a replica that finds it held
-	// skips that run.
 	jobRetention := database.BackgroundJobRetention{
 		Days:       cfg.BackgroundJobRetentionDays,
 		ReportDays: cfg.BackgroundJobReportRetentionDays,
 	}
-	if jobRetention.Days == 0 && jobRetention.ReportDays == 0 {
-		slog.Info("background job retention disabled")
-	} else {
-		shutdown.Go("background-job-retention", func(ctx context.Context) {
-			run := func() {
-				deleted, ran, err := db.RunBackgroundJobRetention(ctx, jobRetention)
-				if err != nil {
-					if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-						slog.Error("background job retention cleanup failed", "deleted", deleted, "error", err)
-					}
-					return
-				}
-				if !ran {
-					slog.Info("background job retention cleanup skipped: running on another instance")
-					return
-				}
-				slog.Info("background job retention cleanup", "deleted", deleted,
-					"retention_days", jobRetention.Days, "report_retention_days", jobRetention.ReportDays)
-			}
-			firstRun := time.NewTimer(rand.N(backgroundJobRetentionStartJitter))
-			defer firstRun.Stop()
-			select {
-			case <-firstRun.C:
-				run()
-			case <-ctx.Done():
-				return
-			}
-			ticker := time.NewTicker(24 * time.Hour)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					run()
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
-
-	// ShadowFS reconciliation (daily, graceful shutdown)
+	maintenance.jobRetention = runJobRetention(db, jobRetention)
+	maintenance.jobRetentionEnabled = jobRetention.Days != 0 || jobRetention.ReportDays != 0
 	if cfg.LibraryBasePath != "" {
-		reconcileRenderer := shadowfs.NewSchemaRenderer()
-		reconcileJob := shadowfs.NewReconcileJob(db.Pool, localBE, s3BE, cfg.LibraryBasePath, store.BucketFor, reconcileRenderer, settingsStore, cfg.LibraryKeepVersions)
-		shutdown.Go("shadowfs-reconciliation", func(ctx context.Context) {
-			doReconcile := func() {
-				slog.Info("shadowfs reconcile: starting run")
-				result, err := reconcileJob.Run(ctx, nil)
-				if err != nil {
-					slog.Error("shadowfs reconcile: run failed", "error", err)
-				} else {
-					slog.Info("shadowfs reconcile: run complete",
-						"orphaned", result.OrphanedFiles,
-						"dangling", result.DanglingRecords,
-						"dangling_cleaned", result.DanglingCleaned,
-						"size_fixes", result.SizeMismatches,
-						"archived_cleaned", result.ArchivedCleaned,
-						"temp_cleaned", result.TempCleaned,
-						"duplicates", result.DuplicatePaths,
-						"purging_cleaned", result.PurgingCleaned,
-						"rename_fixed", result.RenameFixed,
-						"orphan_warnings", result.OrphanWarnings,
-						"archive_warnings", len(result.ArchiveWarnings),
-					)
-				}
-			}
-
-			// L27: Run one immediate reconciliation on first startup.
-			doReconcile()
-
-			ticker := time.NewTicker(24 * time.Hour)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ticker.C:
-					doReconcile()
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
+		reconcileJob := shadowfs.NewReconcileJob(db.Pool, localBE, s3BE, cfg.LibraryBasePath, store.BucketFor, shadowfs.NewSchemaRenderer(), settingsStore, cfg.LibraryKeepVersions)
+		maintenance.shadowfsReconcile = runShadowfsReconcile(reconcileJob)
 	}
-
-	// gear_idempotency_keys TTL cleanup fallback.
-	// pg_cron handles this when available (registered in migration 000355).
-	// On dev/test instances without pg_cron, start a Go-side hourly ticker
-	// that deletes rows older than 24 hours so the table stays bounded.
-	startGearIdempotencyCleanupIfNoPgCron(ctx, db)
-	startAPIIdempotencyCleanupIfNoPgCron(ctx, db)
-
-	// Readiness reconcile (daily, 5-minute initial delay, graceful shutdown).
-	// Finds active users whose readiness cache is stale and triggers recomputation.
-	// Skipped when NATS is unavailable (pub == nil).
-	// All tuning knobs (delays, limits) are read once via analytics.LoadReconcileConfig;
-	// see reconcile_config.go for env var documentation.
+	// Readiness reconcile needs NATS; its cadence stays env-driven
+	// (RECONCILE_TICK_INTERVAL_HOURS, see analytics.LoadReconcileConfig).
 	if pub != nil {
-		reconcileCfg := analytics.LoadReconcileConfig()
-		shutdown.Go("readiness-reconcile", func(ctx context.Context) {
-			select {
-			case <-time.After(reconcileCfg.InitialDelay):
-			case <-ctx.Done():
-				return
-			}
-			ticker := time.NewTicker(reconcileCfg.TickInterval)
-			defer ticker.Stop()
-			for {
-				slog.Info("readiness reconcile: starting run")
-				if err := analytics.ReconcileReadiness(ctx, db.Pool, pub); err != nil {
-					slog.Error("readiness reconcile: run failed", "error", err)
-				}
-				select {
-				case <-ticker.C:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
+		maintenance.readinessReconcile = func(ctx context.Context) error {
+			return analytics.ReconcileReadiness(ctx, db.Pool, pub)
+		}
+		maintenance.readinessInterval = analytics.LoadReconcileConfig().TickInterval
 	}
+	if err := validateMaintenanceDeps(maintenance); err != nil {
+		slog.Error("maintenance wiring failed", "error", err)
+		os.Exit(1)
+	}
+	registerMaintenanceTasks(tasks.Register, maintenance)
+	registerGeodataTasks(tasks.Register, h)
 
 	// Load built-in profiles from JSON files into memory.
 	profileDir := os.Getenv("BADROUTER_PROFILE_DIR")
@@ -1450,12 +1264,6 @@ func main() {
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
-
-	// Start OSM update scheduler (checks every hour whether any region update is due).
-	h.StartOSMUpdateScheduler(ctx)
-
-	// Start weekly cleanup of hardware devices no longer linked to any activity.
-	h.StartDeviceOrphanCleanupScheduler(ctx)
 
 	// Clean up orphaned ZIP-scan temp directories from previous server runs.
 	// These are created by UploadGarminZIPScan / UploadStravaZIPScan and only
@@ -1668,107 +1476,6 @@ func parseDuration(s string, defaultVal time.Duration) time.Duration {
 	return d
 }
 
-// osmRequiredIndexesStartJitter bounds the random delay before the first
-// required OSM index check after startup.
-const osmRequiredIndexesStartJitter = 2 * time.Minute
-
-// backgroundJobRetentionStartJitter bounds the random delay before the first
-// finished-job cleanup after startup.
-const backgroundJobRetentionStartJitter = 10 * time.Minute
-
 func apiWriteTimeout() time.Duration {
 	return 10 * time.Minute
-}
-
-// gearIdempotencyCleanupEnabled reports whether the Go-side fallback cleanup
-// goroutine should be started. Returns true (enable) when pg_cron is absent.
-// Separated from startGearIdempotencyCleanupIfNoPgCron for unit testability.
-func gearIdempotencyCleanupEnabled(ctx context.Context, pool *pgxpool.Pool) bool {
-	var hasCron bool
-	err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='pg_cron')`).Scan(&hasCron)
-	if err != nil {
-		slog.Warn("gear_idempotency_keys: pg_cron check failed, assuming absent", "error", err)
-		return true // assume absent on error so cleanup still runs
-	}
-	return !hasCron
-}
-
-// startGearIdempotencyCleanupIfNoPgCron starts a Go-side hourly cleanup
-// goroutine for gear_idempotency_keys when pg_cron is not installed.
-// The pg_cron job is registered in migration 000355; this goroutine acts as a
-// best-effort fallback so dev/test instances without pg_cron stay bounded.
-// Uses shutdown.Go so the goroutine participates in graceful server shutdown.
-func startGearIdempotencyCleanupIfNoPgCron(ctx context.Context, db *database.DB) {
-	if !gearIdempotencyCleanupEnabled(ctx, db.Pool) {
-		slog.Info("gear_idempotency_keys: pg_cron present, skipping Go-side fallback cleanup")
-		return
-	}
-	slog.Info("gear_idempotency_keys: pg_cron absent — starting Go-side hourly TTL cleanup goroutine")
-	shutdown.Go("gear-idempotency-cleanup", func(ctx context.Context) {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				res, execErr := db.Pool.Exec(ctx,
-					`DELETE FROM gear_idempotency_keys WHERE created_at < NOW() - INTERVAL '24 hours'`)
-				if execErr != nil {
-					// context.Canceled/DeadlineExceeded means the server is shutting down — not an error worth logging.
-					if !errors.Is(execErr, context.Canceled) && !errors.Is(execErr, context.DeadlineExceeded) {
-						slog.Warn("gear_idempotency_keys: hourly cleanup failed", "error", execErr)
-					}
-				} else {
-					slog.Info("gear_idempotency_keys: hourly cleanup", "deleted", res.RowsAffected())
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
-}
-
-// apiIdempotencyCleanupEnabled reports whether the Go-side fallback cleanup
-// goroutine for api_idempotency_keys should be started. Returns true whenever
-// the 'api_idemp_gc' pg_cron job is absent, inactive, or unreadable by the API
-// DB role (e.g. pg_cron installed post-migration or managed Postgres without
-// USAGE ON SCHEMA cron).
-func apiIdempotencyCleanupEnabled(ctx context.Context, pool *pgxpool.Pool) bool {
-	var hasActiveJob bool
-	err := pool.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM cron.job WHERE jobname = 'api_idemp_gc' AND active = true)`,
-	).Scan(&hasActiveJob)
-	if err != nil {
-		// cron.job does not exist (pg_cron absent) or app role lacks privileges — run Go fallback.
-		return true
-	}
-	return !hasActiveJob
-}
-
-// startAPIIdempotencyCleanupIfNoPgCron starts a Go-side hourly cleanup goroutine
-// for api_idempotency_keys when the pg_cron job is absent or inactive.
-func startAPIIdempotencyCleanupIfNoPgCron(ctx context.Context, db *database.DB) {
-	if !apiIdempotencyCleanupEnabled(ctx, db.Pool) {
-		slog.Info("api_idempotency_keys: pg_cron job api_idemp_gc active, skipping Go-side fallback cleanup")
-		return
-	}
-	slog.Info("api_idempotency_keys: pg_cron job absent or inactive — starting Go-side hourly TTL cleanup goroutine")
-	shutdown.Go("api-idempotency-cleanup", func(ctx context.Context) {
-		ticker := time.NewTicker(1 * time.Hour)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				deleted, execErr := db.CleanupExpiredAPIIdempotencyKeys(ctx)
-				if execErr != nil {
-					if !errors.Is(execErr, context.Canceled) && !errors.Is(execErr, context.DeadlineExceeded) {
-						slog.Warn("api_idempotency_keys: hourly cleanup failed", "error", execErr)
-					}
-				} else {
-					slog.Info("api_idempotency_keys: hourly cleanup", "deleted", deleted)
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	})
 }
