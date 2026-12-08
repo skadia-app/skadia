@@ -57,6 +57,7 @@ type liveReport struct {
 	Aborted       string                     `json:"aborted,omitempty"`
 	ModelCalls    int                        `json:"model_calls"`
 	RateLimited   int                        `json:"rate_limited_calls"`
+	LastError     string                     `json:"last_upstream_error,omitempty"`
 	Summary       map[string]map[string]rate `json:"summary"`
 	Runs          []scenarioOutcome          `json:"runs"`
 }
@@ -230,6 +231,7 @@ type livePacer struct {
 	calls       int
 	rateLimited int
 	turn429     bool
+	lastError   string
 }
 
 func (p *livePacer) wait(ctx context.Context) {
@@ -246,6 +248,20 @@ func (p *livePacer) wait(ctx context.Context) {
 	p.last = time.Now()
 	p.calls++
 	p.mu.Unlock()
+}
+
+func (p *livePacer) noteError(msg string) {
+	p.mu.Lock()
+	p.lastError = truncateRunes(msg, 400)
+	p.mu.Unlock()
+}
+
+func truncateRunes(value string, max int) string {
+	runes := []rune(value)
+	if len(runes) <= max {
+		return value
+	}
+	return string(runes[:max])
 }
 
 func (p *livePacer) note429() {
@@ -272,16 +288,22 @@ func (s *pacedStream) Next() bool { return s.inner.Next() }
 
 func (s *pacedStream) Current() llmwire.ChatStreamEvent {
 	event := s.inner.Current()
-	if event.Error != nil && strings.Contains(event.Error.Message, "429") {
-		s.pacer.note429()
+	if event.Error != nil {
+		s.pacer.noteError(event.Error.Message)
+		if strings.Contains(event.Error.Message, "429") {
+			s.pacer.note429()
+		}
 	}
 	return event
 }
 
 func (s *pacedStream) Err() error {
 	err := s.inner.Err()
-	if err != nil && strings.Contains(err.Error(), "429") {
-		s.pacer.note429()
+	if err != nil {
+		s.pacer.noteError(err.Error())
+		if strings.Contains(err.Error(), "429") {
+			s.pacer.note429()
+		}
 	}
 	return err
 }
@@ -403,6 +425,7 @@ run:
 					report.Runs = append(report.Runs, outcome)
 					report.ModelCalls = pacer.calls
 					report.RateLimited = pacer.rateLimited
+					report.LastError = pacer.lastError
 					writeLiveReport(t, reportPath, report)
 					t.Logf("%s %s %s passed=%v", profile, scenario.ID, lang, outcome.Passed)
 					if pacer.takeTurn429() {
