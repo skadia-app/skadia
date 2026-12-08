@@ -10247,6 +10247,7 @@
     },
     "steps": {
       "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
       "osm_import": "Import map data",
       "osm_enrich": "Enrich",
       "dem_download": "Elevation data",
@@ -10260,6 +10261,7 @@
     },
     "planSteps": {
       "source_fetch": "Load map file",
+      "osm_extract": "Create the section",
       "osm_import": "Import map data",
       "osm_enrich": "Enrich",
       "dem_download_one": "Elevation data ({{count}} cell)",
@@ -10333,7 +10335,8 @@
       "step_failedNoStep": "A step failed. Check the server log for details.",
       "step_unavailableNoStep": "A step is not available on this server because this instance runs without the needed function. Run the update on an instance that provides it.",
       "osm_import_failed": "Importing the map data failed. Check the server log for details.",
-      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”."
+      "categories_unknown": "None of the chosen categories exists in this version. Choose the categories again under “Change functions”.",
+      "sources_invalid": "The map files of this area do not fit its kind, so it is no longer applied. Remove the area and add it again."
     },
     "plan": {
       "title": "What happens",
@@ -10433,6 +10436,45 @@
         "side": "Each side must be at least {{min}}° long.",
         "area": "The section covers {{area}} square degrees; at most {{max}} are allowed."
       }
+    },
+    "regions": {
+      "africa": "Africa",
+      "antarctica": "Antarctica",
+      "asia": "Asia",
+      "australia-oceania": "Australia and Oceania",
+      "central-america": "Central America",
+      "europe": "Europe",
+      "north-america": "North America",
+      "russia": "Russia",
+      "south-america": "South America",
+      "alps": "Alps",
+      "britain-and-ireland": "Britain and Ireland",
+      "central-asia": "Central Asia",
+      "dach": "Germany, Austria, Switzerland",
+      "east-africa": "East Africa",
+      "great-britain": "Great Britain",
+      "north-africa": "North Africa",
+      "southeast-asia": "Southeast Asia",
+      "us-midwest": "USA – Midwest",
+      "us-northeast": "USA – Northeast",
+      "us-pacific": "USA – Pacific",
+      "us-south": "USA – South",
+      "us-west": "USA – West",
+      "american-oceania": "American Oceania",
+      "azores": "Azores",
+      "canary-islands": "Canary Islands",
+      "comores": "Comoros",
+      "guernsey-jersey": "Guernsey and Jersey",
+      "isle-of-man": "Isle of Man",
+      "kosovo": "Kosovo",
+      "gcc-states": "Gulf States",
+      "haiti-and-domrep": "Haiti and Dominican Republic",
+      "israel-and-palestine": "Israel and Palestine",
+      "malaysia-singapore-brunei": "Malaysia, Singapore and Brunei",
+      "senegal-and-gambia": "Senegal and Gambia",
+      "ireland": "Ireland and Northern Ireland",
+      "north-macedonia": "North Macedonia",
+      "south-africa": "South Africa and Lesotho"
     },
     "categoryGroups": {
       "pois": "Places",
