@@ -72,6 +72,14 @@ type Reloader struct {
 	versionMu sync.Mutex
 	seen      int64
 	known     bool
+	// failed is set while the last reload of this process failed (a hook
+	// returned an error): the readers may be stale, so the next check runs
+	// every hook again, whether or not the version changed.
+	failed bool
+	// readFailed is set when a version read failed before the first
+	// successful one: another process may have bumped in between, so the
+	// first successful read reloads everything.
+	readFailed bool
 }
 
 // NewReloader returns a reloader without hooks.
@@ -103,6 +111,9 @@ func (r *Reloader) Reload(ctx context.Context, kind ReloadKind) error {
 	r.runMu.Lock()
 	defer r.runMu.Unlock()
 	err := r.runKind(ctx, kind)
+	if err != nil {
+		r.setFailed(true)
+	}
 	r.invalidate()
 	return err
 }
@@ -116,8 +127,16 @@ func (r *Reloader) ReloadAll(ctx context.Context) error {
 	for _, k := range ReloadKinds {
 		errs = append(errs, r.runKind(ctx, k))
 	}
+	err := errors.Join(errs...)
+	r.setFailed(err != nil)
 	r.invalidate()
-	return errors.Join(errs...)
+	return err
+}
+
+func (r *Reloader) setFailed(failed bool) {
+	r.versionMu.Lock()
+	r.failed = failed
+	r.versionMu.Unlock()
 }
 
 func (r *Reloader) runKind(ctx context.Context, kind ReloadKind) error {
@@ -147,10 +166,11 @@ func runHook(ctx context.Context, h namedHook) (err error) {
 // as ReconcileConfig.VersionChanged): the steps of this process reloaded
 // their kinds already, so the next check does not run every hook again.
 // When the new value is not the next one after the last seen, another
-// process changed geodata in between and the next check reloads all.
+// process changed geodata in between and the next check reloads all; so
+// does a local reload that failed.
 func (r *Reloader) VersionBumped(_ context.Context, v int64) {
 	r.versionMu.Lock()
-	if r.known && v == r.seen+1 {
+	if r.known && !r.failed && v == r.seen+1 {
 		r.seen = v
 	}
 	r.versionMu.Unlock()
@@ -158,26 +178,41 @@ func (r *Reloader) VersionBumped(_ context.Context, v int64) {
 }
 
 // CheckVersion reads geodata.version once and runs every hook when it
-// changed since the last check. The first successful read only records the
-// value: the readers of a starting process are fresh. It reports whether
-// the hooks ran.
+// changed since the last check, or when the last reload of this process
+// failed. The first successful read only records the value (the readers of
+// a starting process are fresh), unless an earlier read failed: then a bump
+// may have been missed, and every hook runs. It reports whether the hooks
+// ran.
 func (r *Reloader) CheckVersion(ctx context.Context) (bool, error) {
 	rctx, cancel := context.WithTimeout(ctx, versionReadTimeout)
 	v, err := ReadVersion(rctx, r.db)
 	cancel()
 	if err != nil {
+		r.versionMu.Lock()
+		if !r.known {
+			r.readFailed = true
+		}
+		r.versionMu.Unlock()
 		return false, err
 	}
 	r.versionMu.Lock()
-	if !r.known || v == r.seen {
-		r.seen, r.known = v, true
-		r.versionMu.Unlock()
-		return false, nil
+	var reason string
+	switch {
+	case !r.known && r.readFailed:
+		reason = "first version read after a failed one"
+	case !r.known:
+	case r.failed:
+		reason = "an earlier reload failed"
+	case v != r.seen:
+		reason = "version changed"
 	}
 	prev := r.seen
-	r.seen = v
+	r.seen, r.known, r.readFailed = v, true, false
 	r.versionMu.Unlock()
-	slog.Info("geodata: version changed, reloading readers", "from", prev, "to", v)
+	if reason == "" {
+		return false, nil
+	}
+	slog.Info("geodata: reloading readers", "reason", reason, "from", prev, "to", v)
 	return true, r.ReloadAll(ctx)
 }
 
