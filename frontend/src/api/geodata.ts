@@ -343,7 +343,7 @@ export interface GeoCellsBox {
 export interface AvailableGeoArea {
   label: string
   kind: GeoAreaKind
-  /** Features whose state is `ok`. */
+  /** Features whose data is in place; they stay listed while a refresh or re-import runs. */
   features: GeoFeature[]
   source_timestamp: string | null
   cells: GeoCellsBox | null
