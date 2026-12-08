@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useQueryClient, useMutation } from '@tanstack/react-query'
 import type { Activity } from '@/api/types'
+import type { ValueCheck } from '@/api/valueCheck'
 import {
   correctActivityElevation,
   resetActivityElevation,
@@ -14,6 +15,8 @@ import { useUnitFormatters } from '@/lib/useUnitFormatters'
 
 interface DataCorrectionsSectionProps {
   activity: Activity
+  /** From useActivityValueCheck; null for a multisport parent. */
+  valueCheck?: ValueCheck | null
 }
 
 export function DataCorrectionsSection({ activity }: DataCorrectionsSectionProps) {

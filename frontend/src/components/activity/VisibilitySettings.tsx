@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient, useMutation } from '@tanstack/react-query'
+import { setActivityDetail } from '@/lib/activityDetailCache'
 import type { Activity } from '@/api/types'
 import { updateActivity } from '@/api/activities'
 
@@ -15,7 +16,7 @@ export function VisibilitySettings({ activity }: VisibilitySettingsProps) {
   const visibilityMut = useMutation({
     mutationFn: (visibility: Activity['visibility']) => updateActivity(activity.id, { visibility }),
     onSuccess: updated => {
-      queryClient.setQueryData(['activity', activity.id], updated)
+      setActivityDetail(queryClient, activity.id, updated)
     },
   })
 
