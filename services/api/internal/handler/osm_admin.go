@@ -597,9 +597,15 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	if len(req.Regions) > 0 {
 		entityName = "Enrichment: " + strings.Join(req.Regions, ", ")
 	}
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "osm_enrichment", nil, &entityName, 100)
+	// Enrichment writes the OSM tables: it holds the geodata slot, so it
+	// cannot run beside an import, an update or another geodata job.
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "osm_enrichment", nil, &entityName, 100)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "osm_enrichment")
 		return
 	}
 	jobMeta := adminJobI18n{
