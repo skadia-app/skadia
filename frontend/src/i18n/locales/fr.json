@@ -5457,6 +5457,14 @@
       "previewSuffix": "(Aperçu)",
       "reset": "Réinitialiser",
       "resetAll": "Réinitialiser toutes les couleurs"
+    },
+    "geosearchOnline": {
+      "title": "Recherche en ligne",
+      "description": "La recherche de lieux sur la carte peut chercher en ligne des numéros de rue, codes postaux et lieux que les données cartographiques locales ne connaissent pas.",
+      "toggle": "Utiliser la recherche en ligne",
+      "unavailable": "La recherche en ligne est désactivée sur cette instance.",
+      "privacyNotice": "Avec la recherche en ligne activée, le serveur envoie ton texte de recherche et la position approximative de la carte (≈ 10 km) au service en ligne ({{host}}) – seulement quand tu choisis « Chercher en ligne » dans la liste des résultats, une requête par choix. Pendant la saisie, la recherche reste locale.",
+      "saved": "Recherche en ligne enregistrée"
     }
   },
   "routesPage": {
@@ -10036,5 +10044,19 @@
         "description": "Définie automatiquement pour les trajets domicile-travail détectés."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "En ligne",
+    "onlineResult": "Résultat en ligne",
+    "onlineLoading": "Recherche en ligne …",
+    "rateLimitedUntil": "Limite en ligne atteinte, de nouveau disponible à {{time}}",
+    "rateLimited": "Limite en ligne atteinte, réessaie plus tard",
+    "unreachable": "La recherche en ligne est actuellement indisponible",
+    "onlineNothingNew": "Rien de plus trouvé en ligne",
+    "searchOnline": "Chercher en ligne",
+    "addressHint": "Les numéros de rue et codes postaux sont trouvés par la recherche en ligne (Paramètres).",
+    "addressHintLink": "Les numéros de rue et codes postaux sont trouvés par la recherche en ligne (<settings>Paramètres</settings>).",
+    "nothingFound": "Aucun résultat",
+    "resultsLabel": "Résultats de recherche"
   }
 }

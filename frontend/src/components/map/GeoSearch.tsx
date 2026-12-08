@@ -1,19 +1,29 @@
-import { useEffect, useRef, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, type ChangeEvent, type KeyboardEvent } from 'react'
 import type * as maplibregl from 'maplibre-gl'
 import { useTranslation } from 'react-i18next'
+import PlaceSearchList, { placeSearchComboboxProps } from '@/components/PlaceSearchList'
 import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
+import { placeSearchZoom } from '@/lib/placeSearchArea'
 
 export default function GeoSearch({
   mapRef,
   embedded,
+  settingsLink,
 }: {
   mapRef: React.RefObject<maplibregl.Map | null>
   embedded?: boolean
+  /** Lets the hint about house numbers link to the setting; only where leaving loses no work. */
+  settingsLink?: boolean
 }) {
-  const { t } = useTranslation()
-  const { query, results, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
-    usePlaceSearch()
+  const { t, i18n } = useTranslation()
+  const search = usePlaceSearch({
+    getReference: () => mapRef.current?.getCenter?.() ?? null,
+    lang: i18n.language.slice(0, 2),
+  })
+  const { query, items, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
+    search
   const containerRef = useRef<HTMLDivElement>(null)
+  const listId = useId()
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -33,7 +43,7 @@ export default function GeoSearch({
   const handleSelect = (result: PlaceSearchResult) => {
     const map = mapRef.current
     if (!map) return
-    map.flyTo({ center: [result.lng, result.lat], zoom: 14, duration: 1500 })
+    map.flyTo({ center: [result.lng, result.lat], zoom: placeSearchZoom(result, 14), duration: 1500 })
     choose(result)
   }
 
@@ -42,7 +52,7 @@ export default function GeoSearch({
       dismiss()
       return
     }
-    if (!isOpen || results.length === 0) return
+    if (!isOpen || items.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       moveActive(1)
@@ -51,7 +61,10 @@ export default function GeoSearch({
       moveActive(-1)
     } else if (e.key === 'Enter' && activeIndex >= 0) {
       e.preventDefault()
-      handleSelect(results[activeIndex])
+      const item = items[activeIndex]
+      if (!item) return
+      if (item.kind === 'result') handleSelect(item.result)
+      else search.searchOnline()
     }
   }
 
@@ -67,16 +80,17 @@ export default function GeoSearch({
       <div className="relative">
         <input
           type="text"
+          {...placeSearchComboboxProps(search, listId)}
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onFocus={() => {
-            if (results.length > 0) setOpen(true)
+            setOpen(true)
           }}
           placeholder={t('mapEditor.geoSearch.placeholder')}
           className="w-full px-3 py-2 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/90 dark:bg-neutral-800/90 backdrop-blur-sm shadow-md text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
-        {isLoading && (
+        {(isLoading || search.isOnlineLoading) && (
           <div className="absolute right-8 top-1/2 -translate-y-1/2">
             <div className="w-4 h-4 border-2 border-neutral-300 border-t-orange-500 rounded-full animate-spin" />
           </div>
@@ -93,24 +107,13 @@ export default function GeoSearch({
           </button>
         )}
       </div>
-      {isOpen && results.length > 0 && (
-        <ul className="mt-1 max-h-60 overflow-y-auto rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg">
-          {results.map((r, i) => (
-            <li key={`${r.source ?? 'local'}-${r.type}-${r.lat}-${r.lng}-${i}`}>
-              <button
-                onClick={() => handleSelect(r)}
-                className={`w-full text-left px-3 py-2 text-sm cursor-pointer transition-colors ${
-                  i === activeIndex
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                <span className="line-clamp-2">{r.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PlaceSearchList
+        search={search}
+        onSelect={handleSelect}
+        listId={listId}
+        settingsLink={settingsLink}
+        className="mt-1 rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white/95 dark:bg-neutral-800/95 backdrop-blur-sm shadow-lg"
+      />
     </div>
   )
 }

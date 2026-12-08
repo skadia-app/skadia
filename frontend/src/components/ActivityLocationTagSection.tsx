@@ -1,4 +1,13 @@
-import { useState, useEffect, useRef, useCallback, useTransition, type ChangeEvent, type KeyboardEvent } from 'react'
+import {
+  useState,
+  useEffect,
+  useId,
+  useRef,
+  useCallback,
+  useTransition,
+  type ChangeEvent,
+  type KeyboardEvent,
+} from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import * as maplibregl from '@/lib/maplibre'
@@ -13,6 +22,8 @@ import { useToast } from '@/lib/toast'
 import ColorPicker from '@/components/ColorPicker'
 import { useBaseMapStyle } from '@/hooks/useBaseMapStyle'
 import { type PlaceSearchResult, usePlaceSearch } from '@/hooks/usePlaceSearch'
+import PlaceSearchList, { placeSearchComboboxProps } from '@/components/PlaceSearchList'
+import { placeSearchZoom } from '@/lib/placeSearchArea'
 
 // ---------------------------------------------------------------------------
 // Inline geocoder — emits a coordinate callback on selection
@@ -24,10 +35,15 @@ interface GeoSearchInlineProps {
 }
 
 function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
-  const { t } = useTranslation()
-  const { query, results, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
-    usePlaceSearch()
+  const { t, i18n } = useTranslation()
+  const search = usePlaceSearch({
+    getReference: () => mapRef.current?.getCenter?.() ?? null,
+    lang: i18n.language.slice(0, 2),
+  })
+  const { query, items, isOpen, isLoading, activeIndex, changeQuery, choose, clear, dismiss, setOpen, moveActive } =
+    search
   const containerRef = useRef<HTMLDivElement>(null)
+  const listId = useId()
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -46,7 +62,7 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
   const handleSelect = (result: PlaceSearchResult) => {
     const lat = result.lat
     const lng = result.lng
-    mapRef.current?.flyTo({ center: [lng, lat], zoom: 15, duration: 1000 })
+    mapRef.current?.flyTo({ center: [lng, lat], zoom: placeSearchZoom(result, 15), duration: 1000 })
     choose(result)
     onSelect?.(lat, lng, result.name)
   }
@@ -56,7 +72,7 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
       dismiss()
       return
     }
-    if (!isOpen || results.length === 0) return
+    if (!isOpen || items.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       moveActive(1)
@@ -65,7 +81,10 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
       moveActive(-1)
     } else if (e.key === 'Enter' && activeIndex >= 0) {
       e.preventDefault()
-      handleSelect(results[activeIndex])
+      const item = items[activeIndex]
+      if (!item) return
+      if (item.kind === 'result') handleSelect(item.result)
+      else search.searchOnline()
     }
   }
 
@@ -74,16 +93,17 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
       <div className="relative">
         <input
           type="text"
+          {...placeSearchComboboxProps(search, listId)}
           value={query}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           onFocus={() => {
-            if (results.length > 0) setOpen(true)
+            setOpen(true)
           }}
           placeholder={t('activityLocationTags.searchPlacePlaceholder')}
           className="w-full px-3 py-1.5 pr-8 text-sm rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-accent-DEFAULT focus:border-transparent"
         />
-        {isLoading && (
+        {(isLoading || search.isOnlineLoading) && (
           <div className="absolute right-8 top-1/2 -translate-y-1/2">
             <div className="w-4 h-4 border-2 border-neutral-300 border-t-orange-500 rounded-full animate-spin" />
           </div>
@@ -100,24 +120,13 @@ function GeoSearchInline({ mapRef, onSelect }: GeoSearchInlineProps) {
           </button>
         )}
       </div>
-      {isOpen && results.length > 0 && (
-        <ul className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 shadow-lg">
-          {results.map((r, i) => (
-            <li key={`${r.source ?? 'local'}-${r.type}-${r.lat}-${r.lng}-${i}`}>
-              <button
-                onClick={() => handleSelect(r)}
-                className={`w-full text-left px-3 py-2 text-xs cursor-pointer transition-colors ${
-                  i === activeIndex
-                    ? 'bg-accent-DEFAULT text-white'
-                    : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700'
-                }`}
-              >
-                <span className="line-clamp-2">{r.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PlaceSearchList
+        search={search}
+        onSelect={handleSelect}
+        listId={listId}
+        size="xs"
+        className="absolute z-20 mt-1 w-full rounded-lg border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 shadow-lg"
+      />
     </div>
   )
 }

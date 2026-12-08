@@ -5457,6 +5457,14 @@
       "previewSuffix": "(Preview)",
       "reset": "Reset",
       "resetAll": "Reset all colors"
+    },
+    "geosearchOnline": {
+      "title": "Online search",
+      "description": "The place search on the map can search online for house numbers, postcodes and places the local map data does not know.",
+      "toggle": "Use online search",
+      "unavailable": "Online search is turned off on this instance.",
+      "privacyNotice": "With online search turned on, the server sends your search text and the approximate map position (≈ 10 km) to the online service ({{host}}) – only when you choose “Search online” in the result list, one request per choice. While you type, the search stays local.",
+      "saved": "Online search saved"
     }
   },
   "routesPage": {
@@ -10036,5 +10044,19 @@
         "description": "Automatically set for detected commute activities."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "Online",
+    "onlineResult": "Online result",
+    "onlineLoading": "Searching online …",
+    "rateLimitedUntil": "Online limit reached, available again at {{time}}",
+    "rateLimited": "Online limit reached, please try again later",
+    "unreachable": "Online search is currently unavailable",
+    "onlineNothingNew": "Nothing more found online",
+    "searchOnline": "Search online",
+    "addressHint": "House numbers and postcodes are found by the online search (Settings).",
+    "addressHintLink": "House numbers and postcodes are found by the online search (<settings>Settings</settings>).",
+    "nothingFound": "Nothing found",
+    "resultsLabel": "Search results"
   }
 }

@@ -5457,6 +5457,14 @@
       "previewSuffix": "(Vorschau)",
       "reset": "Zurücksetzen",
       "resetAll": "Alle Farben zurücksetzen"
+    },
+    "geosearchOnline": {
+      "title": "Online-Suche",
+      "description": "Die Ortssuche auf der Karte kann online nach Hausnummern, Postleitzahlen und Orten suchen, die die lokalen Kartendaten nicht kennen.",
+      "toggle": "Online-Suche verwenden",
+      "unavailable": "Die Online-Suche ist auf dieser Instanz abgeschaltet.",
+      "privacyNotice": "Bei eingeschalteter Online-Suche sendet der Server deinen Suchtext und die ungefähre Kartenposition (≈ 10 km) an den Online-Dienst ({{host}}) – nur wenn du in der Trefferliste „Online weitersuchen“ wählst, eine Anfrage je Wahl. Beim Tippen bleibt die Suche lokal.",
+      "saved": "Online-Suche gespeichert"
     }
   },
   "routesPage": {
@@ -10036,5 +10044,19 @@
         "description": "Automatisch für erkannte Pendelaktivitäten gesetzt."
       }
     }
+  },
+  "placeSearch": {
+    "onlineDivider": "Online",
+    "onlineResult": "Online-Treffer",
+    "onlineLoading": "Online-Suche läuft …",
+    "rateLimitedUntil": "Online-Limit erreicht, wieder ab {{time}}",
+    "rateLimited": "Online-Limit erreicht, bitte später erneut versuchen",
+    "unreachable": "Online-Suche gerade nicht erreichbar",
+    "onlineNothingNew": "Online nichts weiter gefunden",
+    "searchOnline": "Online weitersuchen",
+    "addressHint": "Hausnummern und Postleitzahlen findet die Online-Suche (Einstellungen).",
+    "addressHintLink": "Hausnummern und Postleitzahlen findet die Online-Suche (<settings>Einstellungen</settings>).",
+    "nothingFound": "Nichts gefunden",
+    "resultsLabel": "Suchtreffer"
   }
 }
