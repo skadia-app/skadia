@@ -271,3 +271,36 @@ func insertRouteLocationTagWithoutCoords(t *testing.T, pool *pgxpool.Pool, userI
 	}
 	return id
 }
+
+// Candidates of the place search keep the order of the search, which ranks
+// a far city before a near hamlet of the same name; they are not sorted by
+// distance again.
+func TestGeocodePlaceKeepsSearchOrder(t *testing.T) {
+	far, near := 800000.0, 5000.0
+	provider := &geocodePlaceForwardProvider{results: []geosearch.Result{
+		{Name: "Synthetic Twin", Type: "place", Subtype: "city", Lat: 55, Lng: 11, DistanceM: &far, Source: geosearch.SourceExternal,
+			Area: &geosearch.Area{State: "Synthetic State"}},
+		{Name: "Synthetic Twin", Type: "place", Subtype: "hamlet", Lat: 48, Lng: 11, DistanceM: &near, Source: geosearch.SourceExternal},
+	}}
+	deps := &Deps{
+		GeoSearchExternal: provider,
+		GeoSearchPolicy:   geosearch.ExternalPolicyAllowed,
+		GeoSearchCache:    geosearch.NewCache(time.Minute),
+		GeoSearchQuota:    geosearch.NewLimiter(10, time.Hour, geocodePlaceFixedClock()),
+	}
+	result, err := executeGeocodePlace(context.Background(), deps, "user-a", json.RawMessage(`{
+		"query": "Synthetic Twin",
+		"sources": "external",
+		"limit": 5
+	}`))
+	if err != nil {
+		t.Fatalf("executeGeocodePlace: %v", err)
+	}
+	candidates := result.(map[string]any)["candidates"].([]map[string]any)
+	if len(candidates) != 2 || candidates[0]["subtype"] != "city" || candidates[1]["subtype"] != "hamlet" {
+		t.Fatalf("candidates = %#v, want the city first", candidates)
+	}
+	if area, _ := candidates[0]["area"].(*geosearch.Area); area == nil || area.State != "Synthetic State" {
+		t.Fatalf("candidate area = %#v, want the area of the result", candidates[0]["area"])
+	}
+}

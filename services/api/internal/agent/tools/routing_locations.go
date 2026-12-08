@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/geo"
 	"github.com/skadia-app/skadia/services/api/internal/geosearch"
+	"github.com/skadia-app/skadia/services/api/internal/geosearch/geoareas"
 )
 
 type resolveUserLocationArgs struct {
@@ -212,11 +213,16 @@ func executeGeocodePlace(ctx context.Context, deps *Deps, userID string, raw jso
 			}
 		}
 		searchResult.Count = len(searchResult.Results)
-		for _, result := range searchResult.Results {
-			candidates = append(candidates, geocodePlaceCandidate(userID, result))
-		}
 	}
+	// Saved user locations are ordered by distance; map search candidates
+	// follow in the order of the search, which already weighs distance
+	// against how well and how prominent a place matches. Sorting them by
+	// distance again would put a near hamlet before a far city of the same
+	// name.
 	sortRouteCandidateRows(candidates)
+	for _, result := range searchResult.Results {
+		candidates = append(candidates, geocodePlaceCandidate(userID, result))
+	}
 	if len(candidates) > limit {
 		candidates = candidates[:limit]
 	}
@@ -334,7 +340,13 @@ func geosearchPoint(ref *routeResolverRef) *geosearch.Point {
 func geocodePlaceService(deps *Deps) *geosearch.Service {
 	var local geosearch.LocalSearcher
 	if queryer := geocodePlaceQueryer(deps); queryer != nil {
-		local = geosearch.NewLocalDBSearcher(queryer)
+		searcher := geosearch.NewLocalDBSearcher(queryer)
+		// Areas read the boundary data, which the read-only role of the
+		// search queries may not read; they run on the main pool.
+		if deps.DB != nil && deps.DB.Pool != nil {
+			searcher.Areas = geoareas.New(deps.DB)
+		}
+		local = searcher
 	}
 	return geosearch.NewService(geosearch.ServiceConfig{
 		Local:        local,
@@ -496,6 +508,10 @@ func geocodePlaceCandidate(userID string, result geosearch.Result) map[string]an
 	}
 	if result.DistanceM != nil {
 		row["distance_m"] = *result.DistanceM
+	}
+	if result.Area != nil {
+		// Where the place lies, to tell places of the same name apart.
+		row["area"] = result.Area
 	}
 	return row
 }

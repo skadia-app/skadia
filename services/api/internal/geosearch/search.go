@@ -1,19 +1,19 @@
 package geosearch
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -76,6 +76,9 @@ type SearchOptions struct {
 	PrivateInput     bool
 	ConsentToken     string
 	ConsentConfirmed bool
+	// Lang is the language for online results (de, en, fr, it or es); ""
+	// leaves the choice to the online service.
+	Lang string
 }
 
 type Result struct {
@@ -87,10 +90,15 @@ type Result struct {
 	Similarity float64  `json:"similarity,omitempty"`
 	DistanceM  *float64 `json:"distance_m,omitempty"`
 	Source     Source   `json:"source"`
+	Area       *Area    `json:"area,omitempty"`
 
 	// match is how the name matches the query; it ranks local results
-	// (rankLocalResults) and is not part of the response.
-	match matchKind
+	// (rankLocalResults) and is not part of the response, like population
+	// (of a place, 0 when unknown) and osmID (of a place, or the lowest of
+	// the segments of a street), which also rank them.
+	match      matchKind
+	population int64
+	osmID      int64
 }
 
 type SearchResult struct {
@@ -100,6 +108,23 @@ type SearchResult struct {
 	ExternalStatus ExternalStatus  `json:"external_status"`
 	Quota          *QuotaState     `json:"rate_limit,omitempty"`
 	ConsentRequest *ConsentRequest `json:"consent_request,omitempty"`
+	// Online reports whether online search is on for the user and whether
+	// this local search suggests it (local requests only).
+	Online *OnlineState `json:"online,omitempty"`
+	// AddressDetected reports a house number or postcode in the query; the
+	// local map data has neither.
+	AddressDetected bool `json:"address_detected"`
+	// ReferenceCountryCode is the country of the reference point, so a list
+	// can leave out the country of results in the same country.
+	ReferenceCountryCode string `json:"reference_country_code,omitempty"`
+}
+
+// OnlineState says whether online search is available to the user (Enabled)
+// and whether the local results call for it (Suggested): the query holds an
+// address part, its locality was not found, or no name matched well.
+type OnlineState struct {
+	Enabled   bool `json:"enabled"`
+	Suggested bool `json:"suggested"`
 }
 
 type QuotaState struct {
@@ -116,7 +141,22 @@ type ConsentRequest struct {
 }
 
 type LocalSearcher interface {
-	SearchLocal(context.Context, SearchOptions) ([]Result, error)
+	SearchLocal(context.Context, SearchOptions) (LocalResult, error)
+}
+
+// LocalResult is the outcome of a local search.
+type LocalResult struct {
+	Results []Result
+	// AddressDetected: the query holds a house number or postcode.
+	AddressDetected bool
+	// LocalityUnresolved: the query names a locality ("Street, Town") that
+	// was not found or is ambiguous, so the results are not limited to it.
+	LocalityUnresolved bool
+	// ReferenceCountryCode is the country of the reference point.
+	ReferenceCountryCode string
+	// HasStrongMatch: a result matches exactly, by prefix or as a whole
+	// word.
+	HasStrongMatch bool
 }
 
 type ForwardSearcher interface {
@@ -136,14 +176,18 @@ type ServiceConfig struct {
 	Cache        *Cache
 	Quota        *Limiter
 	QuotaLimiter QuotaLimiter
+	// OnlineEnabled: online search is available on the instance and on for
+	// the user; reported to the client with the local results.
+	OnlineEnabled bool
 }
 
 type Service struct {
-	local    LocalSearcher
-	external ForwardSearcher
-	policy   ExternalPolicy
-	cache    *Cache
-	quota    QuotaLimiter
+	local         LocalSearcher
+	external      ForwardSearcher
+	policy        ExternalPolicy
+	cache         *Cache
+	quota         QuotaLimiter
+	onlineEnabled bool
 }
 
 func NewService(cfg ServiceConfig) *Service {
@@ -156,11 +200,12 @@ func NewService(cfg ServiceConfig) *Service {
 		quota = NewLimiterQuotaAdapter(cfg.Quota)
 	}
 	return &Service{
-		local:    cfg.Local,
-		external: cfg.External,
-		policy:   policy,
-		cache:    cfg.Cache,
-		quota:    quota,
+		local:         cfg.Local,
+		external:      cfg.External,
+		policy:        policy,
+		cache:         cfg.Cache,
+		quota:         quota,
+		onlineEnabled: cfg.OnlineEnabled,
 	}
 }
 
@@ -171,15 +216,23 @@ func (s *Service) Search(ctx context.Context, opts SearchOptions) (SearchResult,
 		ExternalStatus: ExternalStatusSkipped,
 	}
 
-	if s.local != nil && opts.Type != "external" {
-		results, err := s.local.SearchLocal(ctx, opts)
-		if err != nil {
+	if opts.Type != "external" {
+		var local LocalResult
+		if s.local == nil {
+			out.LocalStatus = LocalStatusUnavailable
+		} else if res, err := s.local.SearchLocal(ctx, opts); err != nil {
 			out.LocalStatus = LocalStatusUnavailable
 		} else {
-			out.Results = append(out.Results, results...)
+			local = res
+			out.Results = append(out.Results, res.Results...)
+			out.AddressDetected = res.AddressDetected
+			out.ReferenceCountryCode = res.ReferenceCountryCode
 		}
-	} else if opts.Type != "external" {
-		out.LocalStatus = LocalStatusUnavailable
+		out.Online = &OnlineState{
+			Enabled: s.onlineEnabled,
+			Suggested: s.onlineEnabled &&
+				(local.AddressDetected || local.LocalityUnresolved || !local.HasStrongMatch),
+		}
 	}
 
 	if opts.IncludeExternal && (opts.Type == "all" || opts.Type == "external" || opts.Type == "place") {
@@ -269,6 +322,9 @@ func normalizeOptions(opts SearchOptions) SearchOptions {
 	return opts
 }
 
+// externalCacheKey identifies an online search. The reference point is
+// rounded as the online searcher sends it (RoundOnlinePoint), so nearby
+// reference points share an entry.
 func externalCacheKey(opts SearchOptions) string {
 	scope := "global"
 	if opts.UserID != "" {
@@ -276,7 +332,8 @@ func externalCacheKey(opts SearchOptions) string {
 	}
 	near := ""
 	if opts.Near != nil {
-		near = fmt.Sprintf("%.5f,%.5f", opts.Near.Lat, opts.Near.Lng)
+		p := RoundOnlinePoint(*opts.Near)
+		near = fmt.Sprintf("%.1f,%.1f", p.Lat, p.Lng)
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		scope,
@@ -284,102 +341,406 @@ func externalCacheKey(opts SearchOptions) string {
 		opts.Type,
 		near,
 		fmt.Sprintf("%d", opts.Limit),
+		opts.Lang,
 	}, "|")))
 	return hex.EncodeToString(sum[:])
 }
 
+// RoundOnlinePoint rounds a reference point to one decimal (about 11 km)
+// before it is sent to an online service: it only weighs results there, and
+// the exact map position stays on the server.
+func RoundOnlinePoint(p Point) Point {
+	return Point{Lat: math.Round(p.Lat*10) / 10, Lng: math.Round(p.Lng*10) / 10}
+}
+
+// Queryer runs the search queries. Each query runs in its own read-only
+// transaction (Begin) so it gets its own statement timeout; a pool begins a
+// transaction, a transaction a savepoint.
 type Queryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
+	Begin(context.Context) (pgx.Tx, error)
 }
 
 type LocalDBSearcher struct {
 	DB Queryer
+	// Areas describes the results and resolves localities; optional.
+	Areas AreaResolver
 }
 
 func NewLocalDBSearcher(db Queryer) *LocalDBSearcher {
 	return &LocalDBSearcher{DB: db}
 }
 
-func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) ([]Result, error) {
+// Time budget of one local search. Typing sends a search per pause, so a
+// search must answer quickly even when a query is slow (a cold cache, a
+// common name): every query gets what is left of searchBudget as statement
+// timeout, and a query that runs out is dropped with its results while the
+// others are kept. Exact and prefix queries use the name indexes and always
+// run, with at least minIndexQueryBudget. Similarity queries leave
+// areaBudgetReserve for the areas of the results and only start with at
+// least minSimilarQueryBudget; the place similarity query is cheap on its
+// index and gets at most maxPlaceSimilarQueryBudget, so the search stays
+// fast while the index is still being built after an upgrade.
+const (
+	searchBudget               = 1800 * time.Millisecond
+	hardSearchLimit            = 2000 * time.Millisecond
+	minQueryTimeout            = 50 * time.Millisecond
+	minIndexQueryBudget        = 300 * time.Millisecond
+	minSimilarQueryBudget      = 400 * time.Millisecond
+	maxPlaceSimilarQueryBudget = 600 * time.Millisecond
+	areaBudgetReserve          = 200 * time.Millisecond
+)
+
+// queryInput is the text one round of queries searches for.
+type queryInput struct {
+	text  string
+	limit int
+	// near is the reference point, nil for none.
+	near *Point
+	// area restricts the results to a geometry (WKB, EPSG:4326), nil for
+	// none.
+	area []byte
+	// streets and places select the kinds of results.
+	streets, places bool
+}
+
+// localSearch is one SearchLocal call.
+type localSearch struct {
+	s *LocalDBSearcher
+	// deadline ends the search budget (searchBudget); hard is the limit no
+	// query or lookup runs past (hardSearchLimit).
+	deadline, hard time.Time
+}
+
+func (l *localSearch) remaining() time.Duration {
+	return time.Until(l.deadline)
+}
+
+func (l *localSearch) hardRemaining() time.Duration {
+	return time.Until(l.hard)
+}
+
+// SearchLocal searches the street and place names of the local map data:
+//
+//  1. The whole query as a name, exact and prefix matches only (name
+//     indexes). A name that itself ends in a number is found here.
+//  2. Without a match, the query split into its address parts (parseQuery):
+//     the name, limited to the area of a locality typed after a comma or a
+//     postcode. A house number or postcode cannot be matched locally and is
+//     reported as AddressDetected.
+//  3. Similar names (trigram indexes) when nothing matched well and the
+//     query holds no address parts.
+//
+// The results are ranked (rankLocalResults), cut to the limit and described
+// with their area.
+func (s *LocalDBSearcher) SearchLocal(ctx context.Context, opts SearchOptions) (LocalResult, error) {
+	out := LocalResult{Results: []Result{}}
 	if s == nil || s.DB == nil {
-		return []Result{}, nil
+		return out, nil
 	}
 	opts = normalizeOptions(opts)
-	streets := opts.Type == "all" || opts.Type == "street"
-	places := opts.Type == "all" || opts.Type == "place"
-	runes := utf8.RuneCountInString(opts.Query)
-	var results []Result
-	// streetCapped: a street name filled its segment budget
-	// (streetSegmentsPerName), so it may have more streets than it returned.
-	streetCapped := false
-
-	// Exact and prefix matches come from the name btree indexes and are
-	// cheap for any query length.
-	if streets {
-		query, args := buildStreetNameQuery(opts)
-		found, capped, err := s.queryStreets(ctx, query, args, streetSegmentsPerName(opts.Limit))
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, found...)
-		streetCapped = capped
+	start := time.Now()
+	l := &localSearch{s: s, deadline: start.Add(searchBudget), hard: start.Add(hardSearchLimit)}
+	in := queryInput{
+		text:    opts.Query,
+		limit:   opts.Limit,
+		near:    opts.Near,
+		streets: opts.Type == "all" || opts.Type == "street",
+		places:  opts.Type == "all" || opts.Type == "place",
 	}
-	if places {
-		query, args := buildPlaceNameQuery(opts)
-		found, err := s.queryPlaces(ctx, query, args)
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, found...)
 
+	results, streetCapped, err := l.nameQueries(ctx, in)
+	if err != nil {
+		return out, err
+	}
+	// localityResolved: the queries ranked by distance from the locality,
+	// not from the reference point.
+	localityResolved := false
+	if len(results) == 0 {
+		if parsed := parseQuery(opts.Query); parsed != (parsedQuery{name: opts.Query}) {
+			out.AddressDetected = parsed.addressDetected()
+			in.text = parsed.name
+			var localityPlaces []Result
+			if parsed.locality != "" {
+				places, area, ok := l.resolveLocality(ctx, parsed.locality, opts.Near)
+				if ok {
+					localityPlaces, in.area, localityResolved = places, area, true
+					in.near = &Point{Lat: places[0].Lat, Lng: places[0].Lng}
+				} else {
+					out.LocalityUnresolved = true
+				}
+			}
+			switch {
+			case in.text == "":
+				// Only a locality (and postcode): the locality is the result.
+				results = localityPlaces
+			default:
+				results, streetCapped, err = l.nameQueries(ctx, in)
+				if err != nil {
+					return out, err
+				}
+			}
+		}
+	}
+
+	if !out.AddressDetected && in.text != "" {
+		runes := utf8.RuneCountInString(in.text)
 		// Places that contain the query as a whole word ("Bad Example" for
 		// "Example") rank with the prefix matches, so the place similarity
-		// query runs even when prefix matches already fill the limit.
-		if runes >= minPlaceSimilarRunes {
-			query, args := buildPlaceSearchQuery(opts)
-			found, err := s.queryPlaces(ctx, query, args)
+		// query runs even when prefix matches already fill the limit. On the
+		// place name trigram index it takes milliseconds.
+		if in.places && runes >= minPlaceSimilarRunes {
+			found, err := l.queryPlaces(ctx, buildPlaceSearchQuery(in), true)
 			if err != nil {
-				return nil, err
+				return out, err
+			}
+			results = append(results, found...)
+		}
+		// Similar street names are the most expensive query (seconds for
+		// common names), so they only run when nothing matched exactly, by
+		// prefix or as a whole word, and no street name filled its segment
+		// budget (such a name has more streets than were read).
+		if in.streets && runes >= minStreetSimilarRunes && !streetCapped && !hasStrongMatch(results) {
+			found, _, err := l.queryStreets(ctx, buildStreetSearchQuery(in), true)
+			if err != nil {
+				return out, err
 			}
 			results = append(results, found...)
 		}
 	}
 
-	// Similar street names rank behind every exact, prefix and whole-word
-	// match and are the most expensive query (seconds for common names), so
-	// they only run when those leave room in the result and the search found
-	// neither an exact match nor a name with more segments than were read.
-	// An exact match means the user typed a full name; a name that filled its
-	// segment budget has more streets than the result shows. In both cases
-	// typo candidates add little. Merging street segments leaves room in the
-	// result more often than listing every segment did, so without this
-	// check a full street name such as "Example Street" would search similar
-	// names although it found its street.
-	if streets && runes >= minStreetSimilarRunes && !streetCapped &&
-		countRankedAbove(results, matchMajorPlace) == 0 &&
-		countRankedAbove(results, matchSimilar) < opts.Limit {
-		query, args := buildStreetSearchQuery(opts)
-		found, _, err := s.queryStreets(ctx, query, args, streetSegmentsPerName(opts.Limit))
-		if err != nil {
-			return nil, err
-		}
-		results = append(results, found...)
-	}
-
+	out.HasStrongMatch = hasStrongMatch(results)
 	// Each query returns up to Limit rows; merge them into one ranking so an
 	// exact place is not listed behind street matches and the response
 	// honours Limit.
-	return rankLocalResults(results, opts.Limit), nil
-}
-
-func countRankedAbove(results []Result, kind matchKind) int {
-	n := 0
-	for _, r := range results {
-		if r.match < kind {
-			n++
+	out.Results = rankLocalResults(results, opts.Limit)
+	if localityResolved {
+		// The response reports the distance from the reference point, as
+		// for every other search.
+		for i := range out.Results {
+			out.Results[i].DistanceM = nil
+			if opts.Near != nil {
+				d := haversineM(*opts.Near, Point{Lat: out.Results[i].Lat, Lng: out.Results[i].Lng})
+				out.Results[i].DistanceM = &d
+			}
 		}
 	}
-	return n
+	l.describe(ctx, out.Results)
+	if opts.Near != nil && s.Areas != nil {
+		if actx, cancel, ok := l.areaContext(ctx); ok {
+			if code, err := s.Areas.CountryCode(actx, *opts.Near); err == nil {
+				out.ReferenceCountryCode = code
+			}
+			cancel()
+		}
+	}
+	return out, nil
+}
+
+// hasStrongMatch reports a result that matches exactly, by prefix or as a
+// whole word.
+func hasStrongMatch(results []Result) bool {
+	for _, r := range results {
+		if r.match < matchSimilar {
+			return true
+		}
+	}
+	return false
+}
+
+// nameQueries runs the exact and prefix queries. streetCapped reports that a
+// street name filled its segment budget (streetSegmentsPerName), so it may
+// have more streets than it returned.
+func (l *localSearch) nameQueries(ctx context.Context, in queryInput) (results []Result, streetCapped bool, err error) {
+	if in.text == "" {
+		return nil, false, nil
+	}
+	if in.streets {
+		found, capped, err := l.queryStreets(ctx, buildStreetNameQuery(in), false)
+		if err != nil {
+			return nil, false, err
+		}
+		results = append(results, found...)
+		streetCapped = capped
+	}
+	if in.places {
+		found, err := l.queryPlaces(ctx, buildPlaceNameQuery(in), false)
+		if err != nil {
+			return nil, false, err
+		}
+		results = append(results, found...)
+	}
+	return results, streetCapped, nil
+}
+
+// maxLocalityPlaces is how many settlements of a locality name restrict the
+// search: of several places of the same name the meant one is usually among
+// the most prominent or the nearest.
+const maxLocalityPlaces = 3
+
+// resolveLocality finds the settlements a locality name means and the area
+// they cover. ok is false when the locality is unknown, ambiguous (several
+// names start with it), or cannot be resolved (no resolver, an error, no
+// budget).
+func (l *localSearch) resolveLocality(ctx context.Context, name string, near *Point) (places []Result, area []byte, ok bool) {
+	if l.s.Areas == nil {
+		return nil, nil, false
+	}
+	timeout := min(max(l.remaining(), minIndexQueryBudget), l.hardRemaining())
+	if timeout < minQueryTimeout {
+		return nil, nil, false
+	}
+	actx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	found, err := l.s.Areas.LocalityCandidates(actx, name)
+	if err != nil || found.Ambiguous || len(found.Places) == 0 {
+		return nil, nil, false
+	}
+	match := matchExact
+	if !found.Exact {
+		match = matchPrefix
+	}
+	for _, c := range found.Places {
+		r := Result{
+			Name: c.Name, Type: "settlement", Subtype: c.Subtype, Lat: c.Lat, Lng: c.Lng,
+			Similarity: 1, Source: SourceLocal, match: match, population: c.Population, osmID: c.OsmID,
+		}
+		if near != nil {
+			d := haversineM(*near, Point{Lat: c.Lat, Lng: c.Lng})
+			r.DistanceM = &d
+		}
+		places = append(places, r)
+	}
+	places = rankLocalResults(places, maxLocalityPlaces)
+	chosen := make([]LocalityCandidate, len(places))
+	for i, p := range places {
+		chosen[i] = LocalityCandidate{Name: p.Name, Subtype: p.Subtype, Lat: p.Lat, Lng: p.Lng, Population: p.population, OsmID: p.osmID}
+	}
+	area, err = l.s.Areas.LocalityArea(actx, chosen)
+	if err != nil || len(area) == 0 {
+		return nil, nil, false
+	}
+	return places, area, true
+}
+
+// areaContext bounds an area lookup by the rest of the search budget; ok is
+// false when nothing is left.
+func (l *localSearch) areaContext(ctx context.Context) (context.Context, context.CancelFunc, bool) {
+	rem := l.remaining()
+	if rem <= 0 {
+		return nil, nil, false
+	}
+	actx, cancel := context.WithTimeout(ctx, rem)
+	return actx, cancel, true
+}
+
+// describe sets the area of each result. Without resolver or budget, or when
+// the lookup fails, the results stay without area.
+func (l *localSearch) describe(ctx context.Context, results []Result) {
+	if l.s.Areas == nil || len(results) == 0 {
+		return
+	}
+	actx, cancel, ok := l.areaContext(ctx)
+	if !ok {
+		return
+	}
+	defer cancel()
+	points := make([]AreaPoint, len(results))
+	for i, r := range results {
+		points[i] = AreaPoint{Point: Point{Lat: r.Lat, Lng: r.Lng}, Street: r.Type == "street"}
+	}
+	areas, err := l.s.Areas.Areas(actx, points)
+	if err != nil || len(areas) != len(results) {
+		return
+	}
+	for i := range results {
+		results[i].Area = areas[i]
+	}
+}
+
+// haversineM is the great-circle distance in metres.
+func haversineM(a, b Point) float64 {
+	const r = 6371008.8
+	la1, la2 := a.Lat*math.Pi/180, b.Lat*math.Pi/180
+	dLat, dLng := la2-la1, (b.Lng-a.Lng)*math.Pi/180
+	h := math.Sin(dLat/2)*math.Sin(dLat/2) + math.Cos(la1)*math.Cos(la2)*math.Sin(dLng/2)*math.Sin(dLng/2)
+	return 2 * r * math.Asin(math.Min(1, math.Sqrt(h)))
+}
+
+// query runs one search query in a read-only transaction whose statement
+// timeout is the rest of the search budget, and calls scan for each row.
+// ran is false when the query was skipped (a similarity query without
+// enough budget) or ran out of time; its rows must then be dropped. The
+// transaction is always rolled back, which also ends the statement timeout
+// when Begin opened a savepoint.
+func (l *localSearch) query(ctx context.Context, q builtQuery, similar bool, scan func(pgx.Rows) error) (ran bool, err error) {
+	rem := l.remaining()
+	if similar {
+		rem -= areaBudgetReserve
+		if q.maxTimeout > 0 {
+			rem = min(rem, q.maxTimeout)
+		}
+		if rem < minSimilarQueryBudget {
+			return false, nil
+		}
+	} else {
+		rem = max(rem, minIndexQueryBudget)
+	}
+	// No query runs past the hard limit, the connection wait included.
+	rem = min(rem, l.hardRemaining())
+	if rem < minQueryTimeout {
+		return false, nil
+	}
+	qctx, cancel := context.WithDeadline(ctx, l.hard)
+	defer cancel()
+	tx, err := l.s.DB.Begin(qctx)
+	if err != nil {
+		return false, ownTimeoutOrErr(ctx, qctx, err)
+	}
+	// Rolled back on the caller's context: the query context may be done.
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Custom plans only: the connection caches the prepared statements of
+	// the search, and a generic plan does not know the area or reference
+	// point a parameter holds (a locality search fell from 0.2 s to its
+	// timeout once the server switched to a generic plan).
+	if _, err := tx.Exec(qctx, fmt.Sprintf("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout = %d; SET LOCAL plan_cache_mode = force_custom_plan", rem.Milliseconds())); err != nil {
+		return false, ownTimeoutOrErr(ctx, qctx, err)
+	}
+	rows, err := tx.Query(qctx, q.sql, q.args...)
+	if err != nil {
+		return false, ownTimeoutOrErr(ctx, qctx, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return false, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, ownTimeoutOrErr(ctx, qctx, err)
+	}
+	return true, nil
+}
+
+// timeoutOrErr returns nil for a statement timeout (the query ran out of
+// budget) and err otherwise. A cancellation by the caller also ends in
+// SQLSTATE 57014, but then the context is done and the error is returned.
+func timeoutOrErr(ctx context.Context, err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "57014" && ctx.Err() == nil {
+		return nil
+	}
+	return err
+}
+
+// ownTimeoutOrErr is timeoutOrErr for a query on qctx, a context derived
+// from ctx with the hard limit of the search: when the hard limit, not the
+// caller, ended the query, the query only drops its results.
+func ownTimeoutOrErr(ctx, qctx context.Context, err error) error {
+	if ctx.Err() == nil && qctx.Err() != nil {
+		return nil
+	}
+	return timeoutOrErr(ctx, err)
 }
 
 // streetSegment is one osm_ways row of a street result before
@@ -415,30 +776,27 @@ func (b bbox) diagonalM() float64 {
 
 // queryStreets runs a street query (streetSegmentsQuery) and merges the
 // segments of each street. capped reports whether a name returned
-// perName segments, the most the query reads for one name.
-func (s *LocalDBSearcher) queryStreets(ctx context.Context, query string, args []any, perName int) (results []Result, capped bool, err error) {
-	rows, err := s.DB.Query(ctx, query, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
+// streetSegmentsPerName segments, the most the query reads for one name.
+func (l *localSearch) queryStreets(ctx context.Context, q builtQuery, similar bool) (results []Result, capped bool, err error) {
+	perName := q.perName
 	var segments []streetSegment
 	perNameCount := map[string]int{}
-	for rows.Next() {
+	ran, err := l.query(ctx, q, similar, func(rows pgx.Rows) error {
 		seg := streetSegment{result: Result{Type: "street", Source: SourceLocal}}
 		r := &seg.result
 		b := &seg.box
 		if err := rows.Scan(&r.Name, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM, &r.match,
 			&seg.osmID, &seg.lengthM, &b.minLng, &b.minLat, &b.maxLng, &b.maxLat, &seg.near); err != nil {
-			return nil, false, err
+			return err
 		}
 		segments = append(segments, seg)
 		perNameCount[r.Name]++
 		if perNameCount[r.Name] >= perName {
 			capped = true
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil || !ran {
 		return nil, false, err
 	}
 	return collapseStreetSegments(segments), capped, nil
@@ -506,11 +864,14 @@ func collapseStreetSegments(segments []streetSegment) []Result {
 		k, ok := slot[root]
 		if !ok {
 			slot[root] = len(results)
-			results = append(results, seg.result)
+			r := seg.result
+			r.osmID = seg.osmID
+			results = append(results, r)
 			longest = append(longest, seg.lengthM)
 			continue
 		}
 		r := &results[k]
+		r.osmID = min(r.osmID, seg.osmID)
 		if seg.lengthM > longest[k] {
 			longest[k] = seg.lengthM
 			r.Subtype, r.Lat, r.Lng = seg.result.Subtype, seg.result.Lat, seg.result.Lng
@@ -522,21 +883,21 @@ func collapseStreetSegments(segments []streetSegment) []Result {
 	return results
 }
 
-func (s *LocalDBSearcher) queryPlaces(ctx context.Context, query string, args []any) ([]Result, error) {
-	rows, err := s.DB.Query(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func (l *localSearch) queryPlaces(ctx context.Context, q builtQuery, similar bool) ([]Result, error) {
 	var results []Result
-	for rows.Next() {
+	ran, err := l.query(ctx, q, similar, func(rows pgx.Rows) error {
 		r := Result{Source: SourceLocal}
-		if err := rows.Scan(&r.Name, &r.Type, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.match); err != nil {
-			return nil, err
+		if err := rows.Scan(&r.Name, &r.Type, &r.Subtype, &r.Lat, &r.Lng, &r.Similarity, &r.DistanceM,
+			&r.match, &r.population, &r.osmID); err != nil {
+			return err
 		}
 		results = append(results, r)
+		return nil
+	})
+	if err != nil || !ran {
+		return nil, err
 	}
-	return results, rows.Err()
+	return results, nil
 }
 
 // matchKind says how a local result's name matches the query. Lower kinds
@@ -546,9 +907,10 @@ type matchKind int
 const (
 	// matchExact: the name equals the query, ignoring case.
 	matchExact matchKind = iota
-	// matchMajorPlace: a city or town whose name starts with the query or
-	// contains it as a whole word ("Bad Example" for "Example"). It ranks
-	// before smaller places and streets that only start with the query.
+	// matchMajorPlace: a major place (majorPlaceSQL) whose name starts with
+	// the query or contains it as a whole word ("Bad Example" for
+	// "Example"). It ranks before smaller places and streets that only
+	// start with the query.
 	matchMajorPlace
 	// matchPrefix: the name starts with the query, ignoring case, or (places
 	// only) contains it as a whole word.
@@ -568,14 +930,15 @@ func (k matchKind) sql() string {
 // for short queries the index finds every name with a word that starts with
 // the same two or three letters. On a large map extract that is hundreds of
 // thousands of street names (seconds to tens of seconds without cache), but
-// only tens of thousands of place names (well below a second).
+// only tens of thousands of place names (milliseconds on the place name
+// trigram index idx_osm_pois_place_name_trgm).
 const (
 	// minPlaceSimilarRunes: from four characters the place similarity query
-	// always runs; it finds the places that contain the query as a whole
-	// word, and a typo in the last letter still matches.
+	// runs; it finds the places that contain the query as a whole word, and
+	// a typo in the last letter still matches.
 	minPlaceSimilarRunes = 4
 	// minStreetSimilarRunes: similar street names only from six characters,
-	// and only when the result has room left.
+	// and only when nothing matched well.
 	minStreetSimilarRunes = 6
 )
 
@@ -606,43 +969,13 @@ func streetSegmentsPerName(limit int) int {
 	return min(max(4*limit, 20), 40)
 }
 
-// rankLocalResults orders street and place matches and returns at most limit
-// results. Exact name matches come first, then cities and towns that start
-// with the query or contain it as a whole word, then the other prefix and
-// whole-word matches, then similar names. Within each group a higher
-// similarity ranks first; on equal similarity places come before streets,
-// and of two streets the nearer one comes first when the search had a
-// reference point (places carry no distance). The sort is stable, so equal
-// results keep the query order (larger places first among places of the
-// same name).
-func rankLocalResults(results []Result, limit int) []Result {
-	ranked := slices.Clone(results)
-	slices.SortStableFunc(ranked, func(a, b Result) int {
-		if c := cmp.Compare(a.match, b.match); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(b.Similarity, a.Similarity); c != 0 {
-			return c
-		}
-		if aStreet, bStreet := a.Type == "street", b.Type == "street"; aStreet != bStreet {
-			if aStreet {
-				return 1
-			}
-			return -1
-		}
-		if a.DistanceM != nil && b.DistanceM != nil {
-			return cmp.Compare(*a.DistanceM, *b.DistanceM)
-		}
-		return 0
-	})
-	if limit > 0 && len(ranked) > limit {
-		ranked = ranked[:limit]
-	}
-	if ranked == nil {
-		ranked = []Result{}
-	}
-	return ranked
-}
+// nearRingsDeg are the distances (degrees, planar) of the rings in which a
+// street name reads its nearest segments (streetSegmentsQuery): the nearest
+// ring that holds enough segments ends the search, so a common name does not
+// sort all its segments by distance. Distances in degrees order like the
+// geometry distance operator, so the segments read are the same as with one
+// sort over all segments.
+var nearRingsDeg = []float64{0.3, 1.5}
 
 // Name conditions shared by the queries. $1 is the query. They compare
 // lower(name) in the "C" collation, the leading column of the name btree
@@ -651,91 +984,155 @@ func rankLocalResults(results []Result, limit int) []Result {
 // in "C" is code point order for UTF-8, the encoding the map data needs, so
 // every name that starts with the query sorts below the query followed by
 // U+10FFFF (chr(1114111)), the highest code point.
-const (
-	namePrefixRange = `lower(name) COLLATE "C" >= lower($1) AND lower(name) COLLATE "C" < lower($1) || chr(1114111)`
-	// distinctPrefixNames lists each distinct name in the prefix range once,
-	// read from the index in key order.
-	distinctPrefixNames = `SELECT DISTINCT lower(name) COLLATE "C" AS lname, name
-	                       FROM %s
-	                       WHERE name IS NOT NULL AND %s` + namePrefixRange
-)
+const namePrefixRange = `lower(name) COLLATE "C" >= lower($1) AND lower(name) COLLATE "C" < lower($1) || chr(1114111)`
+
+// distinctPrefixNames lists each distinct name of table in the prefix range
+// once, read from the index in key order. cond is an extra condition ("" for
+// none).
+func distinctPrefixNames(table, cond string) string {
+	return `SELECT DISTINCT lower(name) COLLATE "C" AS lname, name
+	        FROM ` + table + `
+	        WHERE name IS NOT NULL AND ` + namePrefixRange + cond
+}
 
 // placeCategories are the osm_pois categories the place search covers; the
-// partial index idx_osm_pois_place_name_lower has the same filter.
+// partial indexes idx_osm_pois_place_name_lower and
+// idx_osm_pois_place_name_trgm have the same filter.
 const placeCategories = `category IN ('settlement', 'summit', 'pass')`
-
-// placeSizeRank lists cities, towns and villages before smaller places.
-const placeSizeRank = `CASE subtype WHEN 'city' THEN 0 WHEN 'town' THEN 1 WHEN 'village' THEN 2 ELSE 3 END`
-
-// majorPlace selects the places that rank as matchMajorPlace: cities and
-// towns. Villages do not; a village that contains the query as a word
-// ("Lower Example") is no better a match than a village that starts with it
-// ("Exampleton").
-const majorPlace = `category = 'settlement' AND subtype IN ('city', 'town')`
 
 // exactOrPrefixKind is the match kind of a name in the prefix range of the
 // query, from its lower-case form lname.
 var exactOrPrefixKind = `CASE WHEN lname = lower($1) THEN ` + matchExact.sql() + ` ELSE ` + matchPrefix.sql() + ` END`
 
+// builtQuery is an SQL statement with its arguments.
+type builtQuery struct {
+	sql  string
+	args []any
+	// perName is the segment budget of a street query
+	// (streetSegmentsPerName).
+	perName int
+	// maxTimeout bounds the statement timeout of the query; 0 for the rest
+	// of the search budget.
+	maxTimeout time.Duration
+}
+
+// queryArgs collects the arguments of a query; $1 is the search text and $2
+// the limit.
+type queryArgs struct {
+	args []any
+}
+
+func newQueryArgs(in queryInput) *queryArgs {
+	return &queryArgs{args: []any{in.text, in.limit}}
+}
+
+// add appends an argument and returns its placeholder.
+func (a *queryArgs) add(v any) string {
+	a.args = append(a.args, v)
+	return "$" + strconv.Itoa(len(a.args))
+}
+
+// point returns the reference point as geometry, "" without one.
+func (a *queryArgs) point(in queryInput) string {
+	if in.near == nil {
+		return ""
+	}
+	return `ST_SetSRID(ST_MakePoint(` + a.add(in.near.Lng) + `::float8, ` + a.add(in.near.Lat) + `::float8), 4326)`
+}
+
+// areaCond returns the condition that restricts rows to the locality area,
+// "" without one.
+func (a *queryArgs) areaCond(in queryInput) string {
+	if in.area == nil {
+		return ""
+	}
+	return ` AND ST_Intersects(geom, ST_GeomFromWKB(` + a.add(in.area) + `::bytea, 4326))`
+}
+
+// distanceSQL is the distance in metres from geom to the reference point
+// pt, NULL without one.
+func distanceSQL(pt string) string {
+	if pt == "" {
+		return `NULL::float8`
+	}
+	return `ST_Distance(geom::geography, ` + pt + `::geography)`
+}
+
 // buildStreetNameQuery returns the segments of the streets whose name equals
 // or starts with the query. The distinct names come from an index-only scan
-// and are ranked first (exact before prefix, then similarity, scored once
-// per name); only the chosen names fetch their segments (see
-// streetSegmentsQuery).
-func buildStreetNameQuery(opts SearchOptions) (string, []any) {
-	opts = normalizeOptions(opts)
-	return streetSegmentsQuery(opts, `
+// (without locality area) and are ranked first (exact before prefix, then
+// similarity, scored once per name); only the chosen names fetch their
+// segments (see streetSegmentsQuery).
+func buildStreetNameQuery(in queryInput) builtQuery {
+	a := newQueryArgs(in)
+	area := a.areaCond(in)
+	return streetSegmentsQuery(in, a, area, `
 				SELECT lname, name,
 				       `+exactOrPrefixKind+` AS match_kind,
 				       similarity(name, $1) AS sim
-				FROM (`+fmt.Sprintf(distinctPrefixNames, "osm_ways", "")+`) d
+				FROM (`+distinctPrefixNames("osm_ways", area)+`) d
 				ORDER BY match_kind, sim DESC, name
-				LIMIT {limit}`)
+				LIMIT $2`)
 }
 
 // buildStreetSearchQuery returns the segments of the streets with a name
 // similar to the query that does not start with it (buildStreetNameQuery
-// covers those), the most similar names first. With a reference point the
-// names are still chosen by similarity, and each name reads its segments
-// nearest first; the final ranking also orders by similarity before
-// distance, so a nearer but less similar name could not rank higher anyway.
-func buildStreetSearchQuery(opts SearchOptions) (string, []any) {
-	opts = normalizeOptions(opts)
-	return streetSegmentsQuery(opts, `
+// covers those), the most similar names first.
+func buildStreetSearchQuery(in queryInput) builtQuery {
+	a := newQueryArgs(in)
+	area := a.areaCond(in)
+	return streetSegmentsQuery(in, a, area, `
 				SELECT lower(name) COLLATE "C" AS lname, name,
 				       `+matchSimilar.sql()+` AS match_kind,
 				       similarity(name, $1) AS sim
 				FROM (SELECT DISTINCT name
 				      FROM osm_ways
 				      WHERE name % $1 AND name IS NOT NULL
-				        AND NOT (`+namePrefixRange+`)) d
+				        AND NOT (`+namePrefixRange+`)`+area+`) d
 				ORDER BY sim DESC, name
-				LIMIT {limit}`)
+				LIMIT $2`)
 }
 
 // streetSegmentsQuery completes a street query. names selects up to limit
-// street names (columns lname, name, match_kind, sim) and contains {limit}
-// for the limit parameter. Each name reads at most streetSegmentsPerName
-// segments with the name index: in osm_id order, or the nearest ones when the
-// search has a reference point. Every segment lists the segments of its name
-// with a lower osm_id within streetSegmentGapM, for collapseStreetSegments
-// (the pairs are joined within a name only); the bounding box test (the gap
-// in degrees, wider in longitude away from the equator) skips the distance
-// for segments far apart. The length comes from osm_ways.length_m, computed
-// on import, and from the geometry where it is missing.
-func streetSegmentsQuery(opts SearchOptions, names string) (string, []any) {
-	limitParam, segmentsParam := "$2", "$3"
-	order, dist := `osm_id`, `NULL::float8`
-	args := []any{opts.Query, opts.Limit, streetSegmentsPerName(opts.Limit)}
-	if opts.Near != nil {
-		limitParam, segmentsParam = "$4", "$5"
-		order = `geom <-> ST_SetSRID(ST_MakePoint($2,$3), 4326), osm_id`
-		dist = `ST_Distance(w.geom::geography, ST_Point($2,$3)::geography)`
-		args = []any{opts.Query, opts.Near.Lng, opts.Near.Lat, opts.Limit, streetSegmentsPerName(opts.Limit)}
+// street names (columns lname, name, match_kind, sim). Each name reads at
+// most streetSegmentsPerName segments with the name index: in osm_id order,
+// or the nearest ones when the search has a reference point, ring by ring
+// (nearRingsDeg). Every segment lists the segments of its name with a lower
+// osm_id within streetSegmentGapM, for collapseStreetSegments (the pairs are
+// joined within a name only); the bounding box test (the gap in degrees,
+// wider in longitude away from the equator) skips the distance for segments
+// far apart. The length comes from osm_ways.length_m, computed on import,
+// and from the geometry where it is missing.
+func streetSegmentsQuery(in queryInput, a *queryArgs, area, names string) builtQuery {
+	perName := streetSegmentsPerName(in.limit)
+	segments := a.add(perName)
+	pt := a.point(in)
+	from := `SELECT osm_id, highway, geom, length_m
+	         FROM osm_ways
+	         WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name` + area
+	lateral := from + ` ORDER BY osm_id LIMIT ` + segments
+	if pt != "" {
+		ring := func(cond string) string {
+			return `(` + from + ` AND ` + cond + ` ORDER BY geom <-> ` + pt + `, osm_id LIMIT ` + segments + `)`
+		}
+		var parts []string
+		inner := ""
+		for _, d := range nearRingsDeg {
+			// The box test uses the spatial index; the distance test keeps the
+			// ring exact (the box corners lie farther than d).
+			cond := `geom && ST_Expand(` + pt + `, ` + sqlFloat(d) + `) AND (geom <-> ` + pt + `) <= ` + sqlFloat(d)
+			if inner != "" {
+				cond += ` AND NOT ` + inner
+			}
+			parts = append(parts, ring(cond))
+			inner = `(geom <-> ` + pt + `) <= ` + sqlFloat(d)
+		}
+		parts = append(parts, ring(`NOT `+inner))
+		lateral = `SELECT * FROM (` + strings.Join(parts, "\n UNION ALL ") + `) rings LIMIT ` + segments
 	}
 	gap := strconv.Itoa(streetSegmentGapM)
-	return `
-				WITH names AS (` + strings.ReplaceAll(names, "{limit}", limitParam) + `
+	return builtQuery{sql: `
+				WITH names AS (` + names + `
 				),
 				segs AS MATERIALIZED (
 				    SELECT n.lname, n.name, n.match_kind, n.sim,
@@ -744,14 +1141,10 @@ func streetSegmentsQuery(opts SearchOptions, names string) (string, []any) {
 				           ST_Expand(w.geom,
 				                     ` + gap + ` / (111320 * cos(radians(least(abs(ST_Y(ST_StartPoint(w.geom))), 80)))),
 				                     ` + gap + ` / 111320.0) AS box,
-				           ` + dist + ` AS dist_m
+				           ` + strings.ReplaceAll(distanceSQL(pt), "geom::", "w.geom::") + ` AS dist_m
 				    FROM names n
 				    CROSS JOIN LATERAL (
-				        SELECT osm_id, highway, geom, length_m
-				        FROM osm_ways
-				        WHERE name IS NOT NULL AND lower(name) COLLATE "C" = n.lname AND name = n.name
-				        ORDER BY ` + order + `
-				        LIMIT ` + segmentsParam + `
+				        ` + lateral + `
 				    ) w
 				),
 				neighbours AS (
@@ -770,74 +1163,110 @@ func streetSegmentsQuery(opts SearchOptions, names string) (string, []any) {
 				       COALESCE(n.ids, '{}') AS near
 				FROM segs s
 				LEFT JOIN neighbours n ON n.osm_id = s.osm_id
-				ORDER BY s.match_kind, s.sim DESC, s.name, s.dist_m, s.osm_id`, args
+				ORDER BY s.match_kind, s.sim DESC, s.name, s.dist_m, s.osm_id`, args: a.args, perName: perName}
+}
+
+// placeRowsSQL selects the place rows of cond with the ranking columns
+// (category, subtype, lat, lng, dist_m, pop, prom, major, big, osm_id). A
+// place imported with two overlapping regions is stored twice; it is read
+// once.
+func placeRowsSQL(pt, cond string) string {
+	return `SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id,
+	               ` + prominenceSQL("pop") + ` AS prom,
+	               ` + majorPlaceSQL("pop") + ` AS major,
+	               ` + bigCitySQL("pop") + ` AS big
+	        FROM (SELECT DISTINCT ON (osm_type, osm_id) name, category, subtype, osm_id,
+	                     ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+	                     ` + distanceSQL(pt) + ` AS dist_m,
+	                     ` + populationSQL + ` AS pop
+	              FROM osm_pois
+	              WHERE name IS NOT NULL AND ` + placeCategories + cond + `) rows`
 }
 
 // buildPlaceNameQuery returns the places whose name equals or starts with
-// the query, exact matches first, then cities and towns, then the best
-// similarity. Places that share a name list cities, towns and villages
-// before smaller places. The names come from two branches: the best names
-// by similarity (an index-only scan), and the best names of cities and
-// towns, which a broad query ("Saint") would otherwise cut behind many more
-// similar village names before their size is known. The second branch reads
-// the rows of the prefix range from the table to check their size; for a
-// two-letter query that is a few thousand rows, tens of milliseconds.
-func buildPlaceNameQuery(opts SearchOptions) (string, []any) {
-	opts = normalizeOptions(opts)
-	return `
+// the query, ranked like rankLocalResults ranks places. The names come from
+// two branches: the best names by similarity (an index-only scan without
+// locality area), and the names of the best major places by rank (with
+// distance), which a broad query ("Saint") would otherwise cut behind many
+// more similar village names before their size and distance are known. The second branch reads the rows of the
+// prefix range from the table to check their size; for a two-letter query
+// that is a few thousand rows, tens of milliseconds. Each name then ranks
+// all its places (at most a few hundred) and keeps the best limit, so a
+// near hamlet is not cut behind distant villages of the same name.
+func buildPlaceNameQuery(in queryInput) builtQuery {
+	a := newQueryArgs(in)
+	area := a.areaCond(in)
+	pt := a.point(in)
+	names := func(cond string) string {
+		return `(SELECT lname, name,
+		                ` + exactOrPrefixKind + ` AS match_kind,
+		                similarity(name, $1) AS sim
+		         FROM (` + distinctPrefixNames("osm_pois", " AND "+placeCategories+cond+area) + `) d
+		         ORDER BY match_kind, sim DESC, name
+		         LIMIT $2)`
+	}
+	// The names of the best major places by rank (big cities, then score
+	// with distance), read from their rows in the prefix range.
+	majorNames := `(SELECT lname, name, match_kind, sim
+	        FROM (SELECT lower(name) COLLATE "C" AS lname, name, match_kind, sim, big, pop, dist_m, osm_id,
+	                     ` + scoreSQL + ` AS score
+	              FROM (SELECT name, big, pop, prom, dist_m, osm_id,
+	                           similarity(name, $1) AS sim,
+	                           CASE WHEN lower(name) = lower($1) THEN ` + matchExact.sql() + ` ELSE ` + matchPrefix.sql() + ` END AS match_kind
+	                    FROM (` + placeRowsSQL(pt, ` AND `+namePrefixRange+` AND `+majorPlaceSQL(populationSQL)+area) + `) r
+	                   ) scored
+	             ) ranked
+	        ORDER BY match_kind, ` + placeOrderSQL + `
+	        LIMIT $2)`
+	return builtQuery{sql: `
 			WITH names AS (
-			    (SELECT lname, name,
-			            ` + exactOrPrefixKind + ` AS match_kind,
-			            similarity(name, $1) AS sim
-			     FROM (` + fmt.Sprintf(distinctPrefixNames, "osm_pois", placeCategories+" AND ") + `) d
-			     ORDER BY match_kind, sim DESC, name
-			     LIMIT $2)
+			    ` + names("") + `
 			    UNION
-			    (SELECT lname, name,
-			            ` + exactOrPrefixKind + ` AS match_kind,
-			            similarity(name, $1) AS sim
-			     FROM (` + fmt.Sprintf(distinctPrefixNames, "osm_pois", placeCategories+" AND "+majorPlace+" AND ") + `) d
-			     ORDER BY match_kind, sim DESC, name
-			     LIMIT $2)
+			    ` + majorNames + `
 			)
-			SELECT n.name, p.category, p.subtype, p.lat, p.lng, n.sim,
-			       CASE WHEN n.match_kind = ` + matchPrefix.sql() + ` AND p.major
-			            THEN ` + matchMajorPlace.sql() + ` ELSE n.match_kind END AS match_kind
-			FROM names n
-			CROSS JOIN LATERAL (
-			    SELECT category, subtype,
-			           ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-			           ` + placeSizeRank + ` AS size_rank,
-			           (` + majorPlace + `) AS major,
-			           osm_id
-			    FROM osm_pois
-			    WHERE name IS NOT NULL AND ` + placeCategories + `
-			      AND lower(name) COLLATE "C" = n.lname AND name = n.name
-			    ORDER BY size_rank, osm_id
-			    LIMIT $2
-			) p
-			ORDER BY match_kind, n.sim DESC, p.size_rank, n.name, p.osm_id
-			LIMIT $2`, []any{opts.Query, opts.Limit}
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id
+			FROM (
+			    SELECT n.name, p.category, p.subtype, p.lat, p.lng, p.sim, p.dist_m, p.match_kind,
+			           p.pop, p.osm_id, p.big, p.score
+			    FROM names n
+			    CROSS JOIN LATERAL (
+			        SELECT *, ` + scoreSQL + ` AS score
+			        FROM (SELECT category, subtype, lat, lng, dist_m, pop, osm_id, prom, big,
+			                     n.sim AS sim,
+			                     CASE WHEN n.match_kind = ` + matchPrefix.sql() + ` AND major
+			                          THEN ` + matchMajorPlace.sql() + ` ELSE n.match_kind END AS match_kind
+			              FROM (` + placeRowsSQL(pt, ` AND lower(name) COLLATE "C" = n.lname AND name = n.name`+area) + `) r
+			             ) ranked
+			        ORDER BY match_kind, ` + placeOrderSQL + `
+			        LIMIT $2
+			    ) p
+			) c
+			ORDER BY match_kind, ` + placeOrderSQL + `, name
+			LIMIT $2`, args: a.args}
 }
 
 // buildPlaceSearchQuery returns places with a name similar to the query
 // that does not start with it (buildPlaceNameQuery covers those). A place
 // whose name contains the query as a whole word (strict word similarity 1,
-// "Bad Example" for "Example") ranks with the prefix matches, a city or town
-// before them; the others are similar names.
-func buildPlaceSearchQuery(opts SearchOptions) (string, []any) {
-	opts = normalizeOptions(opts)
-	return `
-			SELECT name, category, subtype,
-			       ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
-			       similarity(name, $1) AS sim,
-			       CASE WHEN strict_word_similarity($1, name) < 1 THEN ` + matchSimilar.sql() + `
-			            WHEN ` + majorPlace + ` THEN ` + matchMajorPlace.sql() + `
-			            ELSE ` + matchPrefix.sql() + ` END AS match_kind
-			FROM osm_pois
-			WHERE name % $1 AND name IS NOT NULL
-			  AND ` + placeCategories + `
-			  AND NOT (` + namePrefixRange + `)
-			ORDER BY match_kind, similarity(name, $1) DESC, ` + placeSizeRank + `, osm_id
-			LIMIT $2`, []any{opts.Query, opts.Limit}
+// "Bad Example" for "Example") ranks with the prefix matches, a major place
+// before them; the others are similar names. The conditions imply the
+// predicate of the place name trigram index.
+func buildPlaceSearchQuery(in queryInput) builtQuery {
+	a := newQueryArgs(in)
+	area := a.areaCond(in)
+	pt := a.point(in)
+	return builtQuery{sql: `
+			SELECT name, category, subtype, lat, lng, sim, dist_m, match_kind, pop, osm_id
+			FROM (
+			    SELECT *, ` + scoreSQL + ` AS score
+			    FROM (SELECT name, category, subtype, lat, lng, dist_m, pop, osm_id, prom, big,
+			                 similarity(name, $1) AS sim,
+			                 CASE WHEN strict_word_similarity($1, name) < 1 THEN ` + matchSimilar.sql() + `
+			                      WHEN major THEN ` + matchMajorPlace.sql() + `
+			                      ELSE ` + matchPrefix.sql() + ` END AS match_kind
+			          FROM (` + placeRowsSQL(pt, ` AND name % $1 AND NOT (`+namePrefixRange+`)`+area) + `) r
+			         ) ranked
+			) c
+			ORDER BY match_kind, ` + placeOrderSQL + `, name
+			LIMIT $2`, args: a.args, maxTimeout: maxPlaceSimilarQueryBudget}
 }

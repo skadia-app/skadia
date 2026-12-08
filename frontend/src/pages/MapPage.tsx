@@ -3900,7 +3900,7 @@ export default function MapPage() {
               ref={searchRef}
               className={`absolute ${topOverlap ? 'top-12' : 'top-3'} left-1/2 -translate-x-1/2 z-[9]`}
             >
-              <GeoSearch mapRef={mapRef} embedded />
+              <GeoSearch mapRef={mapRef} embedded settingsLink />
             </div>
 
             {/* Toggle buttons — top-right, above search (z-10 > z-[9]) */}

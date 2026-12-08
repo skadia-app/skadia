@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/automation"
@@ -732,7 +733,29 @@ func (h *Handler) GetEnrichmentSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, settings)
+	httputil.WriteJSON(w, http.StatusOK, h.enrichmentSettingsResponse(settings))
+}
+
+// enrichmentSettingsResponse adds what the instance offers to the user's
+// enrichment settings.
+type enrichmentSettingsResponse struct {
+	*model.EnrichmentSettings
+	// GeosearchOnlineAvailable: the instance allows online place search
+	// (SKADIA_GEOSEARCH_ONLINE_URL is not off).
+	GeosearchOnlineAvailable bool `json:"geosearch_online_available"`
+	// GeosearchOnlineHost is the host the online search sends queries to.
+	GeosearchOnlineHost string `json:"geosearch_online_host,omitempty"`
+}
+
+func (h *Handler) enrichmentSettingsResponse(s *model.EnrichmentSettings) enrichmentSettingsResponse {
+	out := enrichmentSettingsResponse{EnrichmentSettings: s}
+	if raw := h.geoSearchOnlineURL(); raw != "" {
+		out.GeosearchOnlineAvailable = true
+		if u, err := url.Parse(raw); err == nil {
+			out.GeosearchOnlineHost = u.Hostname()
+		}
+	}
+	return out
 }
 
 // UpdateEnrichmentSettings updates the user's enrichment settings.
@@ -809,7 +832,7 @@ func (h *Handler) UpdateEnrichmentSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	httputil.WriteJSON(w, http.StatusOK, settings)
+	httputil.WriteJSON(w, http.StatusOK, h.enrichmentSettingsResponse(&settings))
 }
 
 // clampSummitDetectionRadius enforces the DB CHECK constraint bounds [10, 150]
