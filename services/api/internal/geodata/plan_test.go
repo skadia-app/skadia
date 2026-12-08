@@ -122,6 +122,30 @@ func TestPlan_MeasuredRates(t *testing.T) {
 	}
 }
 
+// An area without osm_data has no OSM step: its duration rests on the grid
+// steps, not on the size of a source file it never reads.
+func TestPlan_NoOSMDataIgnoresSourceSize(t *testing.T) {
+	a := newPlanArea(FeatureElevation)
+	in := planTestInputs(false)
+	in.sizes["tl"] = planSize{bytes: 4500 * mb, measured: true} // a large country file
+	p, _ := planSteps(a, in, rates{}, nil)
+	if !slices.Equal(stepNames(p), []StepID{StepDEMDownload}) {
+		t.Fatalf("steps = %v", stepNames(p))
+	}
+	want := 2 * startSecondsPerCell[StepDEMDownload]
+	if p.Basis != BasisDefault || p.Seconds != want {
+		t.Fatalf("duration = %v %s, want %v from the per-cell start value", p.Seconds, p.Basis, want)
+	}
+	if dem := findStep(t, p, StepDEMDownload); dem.Seconds != want || dem.Basis != BasisDefault {
+		t.Fatalf("dem = %+v", dem)
+	}
+	// A measured rate replaces the start value.
+	p, _ = planSteps(a, in, rates{secPerCell: map[StepID]float64{StepDEMDownload: 5}}, nil)
+	if p.Seconds != 10 {
+		t.Fatalf("measured duration = %v", p.Seconds)
+	}
+}
+
 func adoptedArea(features ...Feature) Area {
 	a := newPlanArea(features...)
 	a.AppliedRev, a.OSMGeneration, a.EnrichedGeneration = 1, 1, 1

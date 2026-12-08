@@ -327,6 +327,17 @@ const (
 	startDBPerSourceByte       = 5 // OSM tables per source byte (first import; transient for any import)
 )
 
+// Start values of the duration per cell of the grid steps, used while a step
+// has no rate measured on this installation and the area's plan has no OSM
+// step (whose per-megabyte start value covers the whole area). Rough: no
+// complete measurement exists yet.
+var startSecondsPerCell = map[StepID]float64{
+	StepDEMDownload:     20,  // one elevation cell (about 25 MB) downloaded and converted
+	StepBRouterSegments: 30,  // one 5° segment (about 40 MB) downloaded
+	StepCoverageBuild:   120, // every layer of one cell built from the OSM tables
+	StepRoutingTiles:    120, // one routing tile built from the OSM tables
+}
+
 // sourceRefreshAfter is the age after which a remembered remote size is asked
 // again.
 const sourceRefreshAfter = 7 * 24 * time.Hour
@@ -463,7 +474,13 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 	for _, s := range srcs {
 		in.sources[s.ID] = s
 	}
-	for _, id := range a.SourceIDs {
+	// Only osm_data has a source step (fetch, import, enrichment read the
+	// file); without it the area's sources are neither sized nor probed.
+	var sized []string
+	if a.HasFeature(FeatureOSMData) {
+		sized = a.SourceIDs
+	}
+	for _, id := range sized {
 		s, ok := in.sources[id]
 		size, err := e.sourceSize(ctx, id, s, ok)
 		if err != nil {
@@ -621,6 +638,8 @@ func (b *stepBuilder) cellStep(step StepID, kind CellKind, cells, newCells int, 
 	}
 	if rate, ok := b.r.secPerCell[step]; ok {
 		s.Seconds, s.secondsMeasured = rate*float64(cells), true
+	} else {
+		s.Seconds = startSecondsPerCell[step] * float64(cells)
 	}
 	b.add(s)
 }
@@ -898,33 +917,48 @@ func (b *stepBuilder) removalStep(step StepID, a Area, in areaInputs, others []A
 	return warns
 }
 
-// finish computes the area's duration estimate.
+// finish computes the area's duration estimate: the sum of the steps when
+// every step has a measured figure. Otherwise, when the plan has an OSM step,
+// the larger of the measured sum and StartSecondsPerSourceMB per megabyte of
+// the area's source files (§ time limit); without an OSM step the sources
+// are not read, so the grid steps' start values per cell stand in for the
+// steps without a measured figure.
 func (b *stepBuilder) finish(a Area, in areaInputs) AreaPlan {
 	p := b.plan
 	if p.Steps == nil {
 		p.Steps = []PlanStep{}
 	}
-	var sum float64
-	all := true
+	var measured, withStart float64
+	all, osmStep := true, false
 	for _, s := range p.Steps {
 		if s.removal {
 			continue
 		}
+		switch s.Step {
+		case StepSourceFetch, StepOSMImport, StepOSMEnrich:
+			osmStep = true
+		}
+		withStart += s.Seconds
 		if s.secondsMeasured {
-			sum += s.Seconds
+			measured += s.Seconds
 		} else {
 			all = false
 		}
 	}
-	p.Seconds, p.Basis = sum, BasisMeasured
-	if !all {
-		var bytes int64
-		for _, id := range a.SourceIDs {
-			bytes += in.sizes[id].bytes
-		}
-		p.Seconds = max(sum, StartSecondsPerSourceMB*float64(bytes)/mb)
-		p.Basis = BasisDefault
+	p.Seconds, p.Basis = measured, BasisMeasured
+	if all {
+		return p
 	}
+	p.Basis = BasisDefault
+	if !osmStep {
+		p.Seconds = withStart
+		return p
+	}
+	var bytes int64
+	for _, id := range a.SourceIDs {
+		bytes += in.sizes[id].bytes
+	}
+	p.Seconds = max(measured, StartSecondsPerSourceMB*float64(bytes)/mb)
 	return p
 }
 
