@@ -156,10 +156,8 @@ describe('StatsGrid value sources', () => {
     ])
   })
 
-  it('takes the DEM badge from the value check, not the legacy column', () => {
-    const { rerender } = render(
-      <StatsGrid activity={activity({ elevation_source: 'dem' })} valueCheck={valueCheck({})} />,
-    )
+  it('takes the DEM badge from the value check', () => {
+    const { rerender } = render(<StatsGrid activity={activity()} valueCheck={valueCheck({})} />)
     expect(screen.queryByText('DEM')).not.toBeInTheDocument()
     rerender(<StatsGrid activity={activity()} valueCheck={valueCheck({ elevation: 'dem' })} />)
     expect(screen.getByText('DEM')).toBeInTheDocument()

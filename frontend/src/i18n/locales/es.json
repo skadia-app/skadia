@@ -4095,34 +4095,7 @@
       }
     },
     "dataCorrections": {
-      "title": "Correcciones de datos",
-      "elevation": "Altitud",
-      "distance": "Distancia",
-      "source": "Fuente",
-      "device": "Dispositivo",
-      "applyDemTitle": "Corregir altitud mediante raster DEM (EEA-10)",
-      "applyDem": "Aplicar corrección DEM",
-      "resetElevationTitle": "Restaurar valores de altitud GPS desde el archivo original",
-      "resetToGps": "Restablecer a GPS",
-      "computeDistanceTitle": "Recalcular distancia desde el track GPS mediante Haversine",
-      "computeFromGps": "Calcular desde GPS",
-      "resetDistanceTitle": "Restaurar la distancia original desde el archivo de actividad",
-      "reset": "Restablecer",
-      "toasts": {
-        "elevationCorrectionStarted": "Corrección de altitud DEM iniciada",
-        "elevationCorrectionMessage": "La altitud se está corrigiendo en segundo plano.",
-        "elevationCorrectionFailed": "Error en la corrección DEM",
-        "elevationResetStarted": "Restableciendo altitud",
-        "elevationResetMessage": "Los valores de altitud GPS se están restaurando desde el archivo original.",
-        "elevationResetFailed": "Error al restablecer la altitud",
-        "distanceCorrectionStarted": "Corrección de distancia iniciada",
-        "distanceCorrectionMessage": "La distancia se está recalculando desde el track GPS.",
-        "distanceCorrectionFailed": "Error en la corrección de distancia",
-        "distanceResetStarted": "Restableciendo distancia",
-        "distanceResetMessage": "Se está restaurando la distancia original del archivo.",
-        "distanceResetFailed": "Error al restablecer la distancia",
-        "retry": "Vuelve a intentarlo."
-      }
+      "title": "Correcciones de datos"
     },
     "radarSummary": {
       "detected": "Radar: {{count}} vehículos detectados",
