@@ -1171,8 +1171,8 @@ export default function ActivityDetailPage() {
         onToggleModule={toggleModule}
       />
 
-      {/* Data corrections (elevation + distance) */}
-      <DataCorrectionsSection activity={activity} valueCheck={valueCheck} />
+      {/* Source of distance, elevation and moving time */}
+      <DataCorrectionsSection activity={activity} valueCheck={valueCheck} recordingGroup={recordingGroup} />
 
       {/* Detected laps */}
       <DetectedLapsTable activityId={activity.id} sportType={activity.sport_type} />

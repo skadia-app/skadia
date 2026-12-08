@@ -10396,7 +10396,9 @@
       "recordingRequiresSwitchBack": "Se restablece la altitud grabada; el modelo de elevación se elimina.",
       "demValueAfterApply": "El valor se conoce una vez aplicado el modelo.",
       "groupMember": "Grabación asociada",
-      "splitPending": "El desnivel cambia cuando termina la división."
+      "splitPending": "El desnivel cambia cuando termina la división.",
+      "applyDem": "Aplicar el modelo de elevación",
+      "applyRecording": "Restaurar la altitud grabada"
     },
     "details": {
       "title": "Detalles de la comprobación",
@@ -10430,6 +10432,7 @@
     "deviceRule": {
       "offerStrict": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo?",
       "offerTrust": "¿Confiar a partir de ahora en los valores importados de este dispositivo?",
+      "replacesRule": "Esto sustituye la regla actual del dispositivo para este valor ({{current}}).",
       "accept": "Crear regla",
       "dismiss": "No, gracias",
       "created": "Regla del dispositivo guardada",

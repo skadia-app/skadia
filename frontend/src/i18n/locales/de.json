@@ -10396,7 +10396,9 @@
       "recordingRequiresSwitchBack": "Die aufgezeichnete Höhe wird wiederhergestellt; das Höhenmodell wird dabei entfernt.",
       "demValueAfterApply": "Der Wert steht nach dem Anwenden fest.",
       "groupMember": "Zugehörige Aufzeichnung",
-      "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist."
+      "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist.",
+      "applyDem": "Höhenmodell anwenden",
+      "applyRecording": "Aufgezeichnete Höhe wiederherstellen"
     },
     "details": {
       "title": "Details zur Prüfung",
@@ -10430,6 +10432,7 @@
     "deviceRule": {
       "offerStrict": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden?",
       "offerTrust": "Den importierten Werten dieses Geräts künftig vertrauen?",
+      "replacesRule": "Damit wird die bestehende Regel des Geräts für diesen Wert ersetzt ({{current}}).",
       "accept": "Regel anlegen",
       "dismiss": "Nein, danke",
       "created": "Geräteregel gespeichert",
