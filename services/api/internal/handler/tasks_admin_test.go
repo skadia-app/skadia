@@ -125,7 +125,7 @@ func (f *fakeTasksAdmin) PutSettings(_ context.Context, in tasks.SettingsInput, 
 }
 
 // tasksAdminTestRouter mounts the admin job routes the way the live router
-// does: under /api/v1/admin behind RequireAdmin, with the OSM cancel alias.
+// does: under /api/v1/admin behind RequireAdmin.
 func tasksAdminTestRouter(ta *TasksAdminHandler, isAdmin bool) http.Handler {
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -135,7 +135,6 @@ func tasksAdminTestRouter(ta *TasksAdminHandler, isAdmin bool) http.Handler {
 	})
 	r.Route("/api/v1/admin", func(r chi.Router) {
 		r.Use(middleware.RequireAdmin())
-		r.Post("/osm-import/cancel/{jobID}", ta.CancelOSMImportJob)
 		ta.Routes(r)
 	})
 	return r
@@ -183,7 +182,6 @@ func TestTasksAdmin_NonAdminForbidden(t *testing.T) {
 		{http.MethodPost, "/api/v1/admin/task-schedules/" + tasksTestScheduleID + "/run-now"},
 		{http.MethodGet, "/api/v1/admin/task-runs"},
 		{http.MethodPost, "/api/v1/admin/task-runs/" + tasksTestRunID + "/cancel"},
-		{http.MethodPost, "/api/v1/admin/osm-import/cancel/" + tasksTestRunID},
 		{http.MethodGet, "/api/v1/admin/task-workers"},
 		{http.MethodGet, "/api/v1/admin/task-settings"},
 		{http.MethodPut, "/api/v1/admin/task-settings"},
@@ -413,13 +411,12 @@ func TestTasksAdmin_ListRunsQuery(t *testing.T) {
 	}
 }
 
-func TestTasksAdmin_CancelAndAlias(t *testing.T) {
+func TestTasksAdmin_Cancel(t *testing.T) {
 	fake := &fakeTasksAdmin{}
 	h := tasksAdminTestRouter(&TasksAdminHandler{Service: fake}, true)
 
 	for _, path := range []string{
 		"/api/v1/admin/task-runs/" + tasksTestRunID + "/cancel",
-		"/api/v1/admin/osm-import/cancel/" + tasksTestRunID,
 	} {
 		fake.err, fake.cancelID = nil, ""
 		rec := doTasksAdmin(t, h, http.MethodPost, path, "")
@@ -437,9 +434,9 @@ func TestTasksAdmin_CancelAndAlias(t *testing.T) {
 	}
 
 	fake.err, fake.cancelID = nil, ""
-	rec := doTasksAdmin(t, h, http.MethodPost, "/api/v1/admin/osm-import/cancel/job-1", "")
+	rec := doTasksAdmin(t, h, http.MethodPost, "/api/v1/admin/task-runs/job-1/cancel", "")
 	if rec.Code != http.StatusNotFound || fake.cancelID != "" {
-		t.Fatalf("alias non-uuid: %d", rec.Code)
+		t.Fatalf("non-uuid id: %d", rec.Code)
 	}
 }
 

@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
 )
 
@@ -214,23 +217,51 @@ func (h *Handler) collectOSMComponent(ctx context.Context, caps capabilities.Cap
 	if disabled, ok := disabledComponentFromCapability(caps, capabilities.KeyOSMImport, "osm", "OSM geodata"); ok {
 		return disabled
 	}
-	snap := systemstatus.OSMSnapshot{CheckedAt: time.Now().UTC()}
+	snap := systemstatus.OSMSnapshot{}
 	if h.DB != nil && h.DB.Pool != nil {
-		_ = h.DB.Pool.QueryRow(ctx, `
-			SELECT COUNT(*),
-			       COUNT(*) FILTER (WHERE status = 'imported'),
-			       COUNT(*) FILTER (WHERE status = 'failed'),
-			       COUNT(*) FILTER (WHERE status = 'importing'),
-			       COUNT(*) FILTER (WHERE status = 'needs_redownload')
-			FROM osm_import_regions`).Scan(
-			&snap.RegionCount,
-			&snap.ImportedCount,
-			&snap.FailedCount,
-			&snap.ImportingCount,
-			&snap.NeedsRedownloadCount,
-		)
+		var err error
+		if snap, err = osmSnapshotFromAreas(ctx, h.DB.Pool); err != nil {
+			slog.Warn("system status: read areas", "error", err)
+		}
 	}
+	snap.CheckedAt = time.Now().UTC()
 	return systemstatus.OSMStatusFromSnapshot(snap)
+}
+
+// osmSnapshotFromAreas counts the areas with map data from the area list:
+// every area with the osm_data feature that is not being deleted, those whose
+// map data is imported, those a run is applying, those whose last error is a
+// failure (not one of the attention codes), and those whose source is too old
+// to update and must be downloaded again.
+func osmSnapshotFromAreas(ctx context.Context, q geodata.Querier) (systemstatus.OSMSnapshot, error) {
+	var snap systemstatus.OSMSnapshot
+	areas, err := geodata.ListAreas(ctx, q)
+	if err != nil {
+		return systemstatus.OSMSnapshot{}, err
+	}
+	for _, a := range areas {
+		if !a.HasFeature(geodata.FeatureOSMData) || a.HasOp(geodata.OpDelete) {
+			continue
+		}
+		snap.RegionCount++
+		if a.OSMGeneration > 0 {
+			snap.ImportedCount++
+		}
+		working, err := geodata.AreaWorking(ctx, q, a)
+		if err != nil {
+			return systemstatus.OSMSnapshot{}, err
+		}
+		switch {
+		case working:
+			snap.ImportingCount++
+		case a.LastError == nil:
+		case a.LastError.Code == geodata.CodeSourceTooOld:
+			snap.NeedsRedownloadCount++
+		case !slices.Contains(attentionCodes, a.LastError.Code):
+			snap.FailedCount++
+		}
+	}
+	return snap, nil
 }
 
 func (h *Handler) collectDEMComponent(ctx context.Context, caps capabilities.Capabilities) systemstatus.ComponentStatus {

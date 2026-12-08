@@ -11,14 +11,14 @@ func TestCategoryIDsCoverPipelineMappings(t *testing.T) {
 		}
 		seen[id] = true
 	}
-	for id := range categoryToPOI {
+	for id := range categoryEnvVars {
 		if !IsCategory(id) {
-			t.Errorf("POI category %q missing from CategoryIDs", id)
+			t.Errorf("import category %q missing from CategoryIDs", id)
 		}
 	}
-	for id := range categoryToTable {
-		if !IsCategory(id) {
-			t.Errorf("table category %q missing from CategoryIDs", id)
+	for _, id := range ids {
+		if _, ok := categoryEnvVars[id]; !ok {
+			t.Errorf("category %q has no import switch", id)
 		}
 	}
 	ids[0] = "changed"

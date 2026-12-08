@@ -184,7 +184,7 @@ func (m *GraphManager) Reload(tileDir string, cacheBytes int64) (bool, error) {
 }
 
 // UnifiedRouter returns the UnifiedRouter.
-// Lazily recreates from tiledReader after a Flush/RebuildTiles cycle.
+// Lazily recreates from tiledReader after a Flush/RebuildTilesOpts cycle.
 // Returns nil if InitTiledReader has not been called or no tiles are available.
 func (m *GraphManager) UnifiedRouter() *UnifiedRouter {
 	m.routerMu.Lock()
@@ -265,18 +265,6 @@ type RebuildOptions struct {
 	// coverage grids are loaded, instead of building with zero weights.
 	RequireCoverage bool
 	Progress        func(tileID uint32, step string, pct int)
-}
-
-// RebuildTiles builds all tiles from PostGIS data and (re-)initializes
-// tile mode. Returns an error if a rebuild is already in progress.
-func (m *GraphManager) RebuildTiles(ctx context.Context, pool *pgxpool.Pool,
-	tileDir string, cacheSize int64, hgtDirs []string, workers int,
-	filterBBox [4]float64, force bool,
-	progressFn func(tileID uint32, step string, pct int)) error {
-	return m.RebuildTilesOpts(ctx, pool, RebuildOptions{
-		TileDir: tileDir, CacheBytes: cacheSize, HGTDirs: hgtDirs, Workers: workers,
-		FilterBBox: filterBBox, Force: force, Progress: progressFn,
-	})
 }
 
 // RebuildTilesOpts builds the tiles, runs the landmark preprocessing over all
