@@ -197,6 +197,45 @@ func TestActivityCountriesOfRectangleArea(t *testing.T) {
 	}
 }
 
+// A catalogue shape counts for a track only where the track leaves the real
+// boundaries it intersects.
+func TestVisitedCountriesShapeOnlyOutsideRealBoundaries(t *testing.T) {
+	f := newSummitCountryFixture(t)
+	for _, tc := range []struct {
+		name, track string
+		want        []string
+	}{
+		// Inside XA, but within the XB shape's overlap.
+		{"inside XA in the shape overlap", "LINESTRING(-25.4 11, -25.1 11)", []string{"XA"}},
+		// Crosses from XA into XB.
+		{"crossing into XB", "LINESTRING(-25.4 11, -23 11)", []string{"XA", "XB"}},
+		// Only in the XB shape, no real boundary.
+		{"inside the XB shape only", "LINESTRING(-23 11, -22 11)", []string{"XB"}},
+		// Inside the untagged real boundary U within the XB shape.
+		{"inside untagged U", "LINESTRING(-20.8 11, -20.2 11)", nil},
+		// From the XB shape into U: the part before U is outside every real
+		// boundary.
+		{"from XB into U", "LINESTRING(-22 11, -20.5 11)", []string{"XB"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := f.tx.Exec(f.ctx, `UPDATE activity_tracks SET track_full = ST_GeomFromText($2, 4326) WHERE activity_id = $1`,
+				f.activityID, tc.track); err != nil {
+				t.Fatalf("update track: %v", err)
+			}
+			if err := refreshActivityVisitedCountries(f.ctx, f.tx, f.cols, f.activityID); err != nil {
+				t.Fatalf("refresh: %v", err)
+			}
+			got := visitedCountries(t, f.ctx, f.tx, f.activityID)
+			if len(got) == 0 {
+				got = nil
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("visited_country_codes = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Without osm_boundaries a summit of a rectangle area has no country, and
 // the area id is never returned as a code.
 func TestSummitCollectionWithoutBoundaryTable(t *testing.T) {
