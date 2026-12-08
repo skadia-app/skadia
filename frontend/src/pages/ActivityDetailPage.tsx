@@ -67,6 +67,7 @@ import { RadarSummary } from '@/components/activity/RadarSummary'
 import { RadarDensityChart } from '@/components/activity/RadarDensityChart'
 import { SensorList } from '@/components/activity/SensorList'
 import ActivityOverview from '@/components/activity/ActivityOverview'
+import { DerivedValuesNote } from '@/components/activity/DerivedValuesNote'
 import { useActivityValueCheck, useValueCheckSettle } from '@/hooks/useActivityValueCheck'
 import TrackMap, {
   type HighlightedPoi,
@@ -1051,25 +1052,28 @@ export default function ActivityDetailPage() {
 
       {/* Charts */}
       {streams && streams.length > 0 && (
-        <ChartTabs streams={streams}>
-          {activeTab => (
-            <ActivityCharts
-              streams={streams}
-              onHover={setHoverIndex}
-              onZoomChange={setZoomRange}
-              sunriseAt={activity.sunrise_at}
-              sunsetAt={activity.sunset_at}
-              defaultXMode={!activity.has_gps ? 'time' : 'distance'}
-              highlightRange={hoveredClimbRange}
-              speedMode={speedMode}
-              onSpeedModeChange={handleSpeedModeChange}
-              sportType={activity.sport_type}
-              activeTab={activeTab}
-              gearEvents={events}
-              activityId={activity.id}
-            />
-          )}
-        </ChartTabs>
+        <>
+          <DerivedValuesNote variant="charts" valueCheck={valueCheck} />
+          <ChartTabs streams={streams}>
+            {activeTab => (
+              <ActivityCharts
+                streams={streams}
+                onHover={setHoverIndex}
+                onZoomChange={setZoomRange}
+                sunriseAt={activity.sunrise_at}
+                sunsetAt={activity.sunset_at}
+                defaultXMode={!activity.has_gps ? 'time' : 'distance'}
+                highlightRange={hoveredClimbRange}
+                speedMode={speedMode}
+                onSpeedModeChange={handleSpeedModeChange}
+                sportType={activity.sport_type}
+                activeTab={activeTab}
+                gearEvents={events}
+                activityId={activity.id}
+              />
+            )}
+          </ChartTabs>
+        </>
       )}
 
       {/* Strength training sets */}
@@ -1079,17 +1083,25 @@ export default function ActivityDetailPage() {
       {(activity.jump_count ?? 0) > 0 && <JumpSection jumpCount={activity.jump_count!} jumps={jumps} />}
 
       {/* Laps */}
-      {laps && laps.length > 0 && <LapTable laps={laps} sportType={activity.sport_type} speedMode={speedMode} />}
+      {laps && laps.length > 0 && (
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <LapTable laps={laps} sportType={activity.sport_type} speedMode={speedMode} />
+        </>
+      )}
 
       {/* Splits (climbing first) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type === 'rock_climbing' && (
-        <SplitTable
-          splits={splitsData.splits}
-          summaries={splitsData.summaries ?? []}
-          sportType="rock_climbing"
-          subType={activity.sub_type ?? undefined}
-          activityId={activity.id}
-        />
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <SplitTable
+            splits={splitsData.splits}
+            summaries={splitsData.summaries ?? []}
+            sportType="rock_climbing"
+            subType={activity.sub_type ?? undefined}
+            activityId={activity.id}
+          />
+        </>
       )}
 
       {/* Lengths */}
@@ -1097,12 +1109,15 @@ export default function ActivityDetailPage() {
 
       {/* Splits (all others) */}
       {splitsData && splitsData.splits.length > 0 && activity.sport_type !== 'rock_climbing' && (
-        <SplitTable
-          splits={splitsData.splits}
-          summaries={splitsData.summaries ?? []}
-          sportType={activity.sport_type}
-          activityId={activity.id}
-        />
+        <>
+          <DerivedValuesNote variant="laps" valueCheck={valueCheck} />
+          <SplitTable
+            splits={splitsData.splits}
+            summaries={splitsData.summaries ?? []}
+            sportType={activity.sport_type}
+            activityId={activity.id}
+          />
+        </>
       )}
 
       {/* ClimbPro */}
