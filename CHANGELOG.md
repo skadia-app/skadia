@@ -8,18 +8,25 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ### Added
 
+- Administrators manage map data, elevation data and routing data per area in the new admin settings tab `Daten` (Data). `Region hinzufügen` offers the region catalogue with several regions at once; per area the administrator chooses which functions the server provides (map data, elevation data, route planning with BRouter, route planning with suggestions, surroundings data for the landscape layers) and, as an expert option, which map categories are imported. Before anything starts, a preview shows the steps, the download size, the space on every drive, the database growth and the expected duration, with a note when the figures are only a rough estimate. The server applies the change in the background, shows the state of every area and function, continues after a restart, and offers `Aktualisieren`, `Neu laden`, `Neu importieren`, `Abgeleitete Daten neu bauen`, `Erneut versuchen`, `Abbrechen` and `Entfernen` per area. Space problems and other warnings that need a decision are shown before the start and can be overridden once with `Trotzdem starten`.
+- Existing installations are taken over automatically: the regions, map files, elevation cells, routing segments and tiles that are already on the server become areas on the first start of an instance that runs scheduled jobs and has all geodata volumes mounted. Until then the tab shows a notice and areas cannot be changed.
+- Every signed-in user sees under `Einstellungen` > `Karte` which areas the server provides and for which functions (analysis, route planning).
+- Areas keep themselves up to date: the schedule `geodata.refresh` (weekly, Monday 03:00, edited under `Aufgaben`) updates areas with automatic updates switched on, and the area apply run is a second schedule `geodata.reconcile` that works through waiting areas inside the maintenance window. The `Daten` tab shows the next update and a hint when updates are switched off.
+- Open maps and other server instances pick up new map and routing data without a restart: the server counts a geodata version, every instance reloads its readers when it changes, and open maps request tiles with the new version.
+- `api geodata-adopt --dry-run` prints what the takeover of an existing installation would write, without changing anything.
 - Administrators get a new tab `Aufgaben` in the admin settings that lists everything Skadia does on a schedule in the background, such as the automatic map data update and the cleanup of expired files and tokens. It shows the next and last run of each schedule with its result and a history of all runs, lets administrators run a schedule at once, change its timing (once, at an interval, daily, weekly or monthly, in a chosen time zone, with a preview of the next runs), switch it off, and add further schedules for the map data update. Settings for a daily maintenance window, a minimum free disk reserve and a time limit for map work, and a list of the running server instances belong to the tab.
 - Administrators can cancel running background jobs (map data import and update, tile and coverage builds and other jobs that support it) from the job indicator or the history; the job stops within seconds, is not repeated and sends no notification.
 - Several server instances can share one database: scheduled jobs run once per due time on one instance, a restarted or crashed instance no longer disturbs the jobs of the others, and the environment variables `SKADIA_TASK_WORKER` and `SKADIA_TASK_VOLUMES` choose which instances run scheduled jobs and which data volumes they have.
 - A job that a restart interrupts continues or starts again after the restart without being reported as a failure.
-- The automatic map data update skips regions that were updated recently, processes the oldest region first, gives every region its own time limit that grows with the size of the region, and starts new regions only inside the maintenance window.
+- The automatic update skips areas that were updated recently, gives every area its own time limit that grows with the estimated duration of its work, and starts only inside the maintenance window. A map file that is too old for an incremental update waits for a decision (`Neu laden`) unless the schedule is set to download it again.
 
 ### Changed
 
-- The automatic map data update schedule moved into the new `Aufgaben` tab. The timing set under `Karten & Tiles` stays in effect and can be edited in both places. Existing weekly or monthly schedules are carried over; their hour is read as UTC until you change the time zone.
+- The automatic map data update is now the schedule `geodata.refresh` in the `Aufgaben` tab. The weekly or monthly timing of the former update is carried over (disabled stays disabled on installations that had regions; an installation without regions starts with the weekly default switched on); its hour is read as UTC until you change the time zone. Further schedules for the update can be added there.
+- The admin settings tab `Karten & Tiles` is split into two tabs: `Daten` (Data) holds the areas, the statistics, the routing services and the expert actions; `Karten-Layer` (Map layers) holds the map layer sources, the system layer visibility, the tile server status and the offline map.
 - The `Neu verarbeiten` page of the workshop is shown to administrators only, because bulk reprocessing was already restricted to them.
-- Starting a map data update, import or other map job while another one runs is refused with a clear message instead of queueing a second one.
-- Cancelling a map data import now stops it at its next heartbeat and answers that the cancellation is requested; the job is then reported as cancelled.
+- Starting a map data job (expert actions such as rebuilding landmarks or repeating the enrichment) while another map job runs is refused with a clear message instead of queueing a second one. Areas queue up instead and are applied one after another.
+- Cancelling map work now stops it at its next heartbeat and answers that the cancellation is requested; the job is then reported as cancelled. Steps an area has finished stay done.
 - Failure notifications for system jobs go to each administrator at most once per job type and day; cancelled jobs and jobs stopped by a restart send none.
 
 ### Removed
@@ -31,6 +38,8 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 - Jobs left over from a stopped server no longer stay marked as running forever and no longer block new map jobs; they are ended automatically once their server instance is gone.
 - Restarting one server instance no longer ends the database sessions or jobs of other instances or command-line runs.
+- A region whose map work was cut short by a crash shows "unterbrochen" (interrupted) right after the cleanup, instead of waiting as if it would continue by itself.
+- A route request without loaded route profiles now answers 503 (service unavailable) instead of failing as an unknown profile.
 
 ### Upgrade notes
 
@@ -38,6 +47,29 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 - The route for the post-import DEM maintenance moved from `POST /api/v1/dem/import` to `POST /api/v1/admin/dem/import` and requires an administrator. Update scripts that call it.
 - The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them.
 - Check the time of the automatic map data update under `Aufgaben` after the upgrade and set your time zone under `Einstellungen`.
+- The first start after the upgrade takes over the existing map data into areas. The takeover needs one instance that runs scheduled jobs (`SKADIA_TASK_WORKER=all`) and mounts every geodata volume: `osm`, `dem`, `routing`, `coverage` and `brouter` (`SKADIA_TASK_VOLUMES` empty or listing all five). An instance that does not qualify logs a warning; until some instance takes over, areas cannot be added or changed (the API answers `409` with `adoption_pending`) and the area schedules stay disabled. `api geodata-adopt --dry-run` shows the result beforehand.
+- The geodata work starts external programs (`osm2pgsql`, `osmium`). They stop when the work is cancelled or the server shuts down in an orderly way. If the API process itself is killed, the programs only stop together with it when the container runtime or service manager kills the whole process group of the service (a container does; a service manager must be set to stop the whole control group).
+- Importing a mid-sized region needs far more temporary database space than the data keeps: the measured peak was about 2.8 times the size the imported tables end up with (about 12 times the size of the map file). Keep that much free space on the database drive, and expect a reimport to leave unused table space behind until the database vacuums it.
+- `scripts/import-osm.sh` is removed. Add regions under `Einstellungen` > `Admin` > `Daten`.
+
+### Breaking (API)
+
+Removed routes (all under `/api/v1/admin`; use the area routes under `/geodata`):
+
+- `POST /osm-import/start` and `GET /osm-regions`: use `POST /geodata/areas` and `GET /geodata/catalog`.
+- `POST /osm-import/cancel/{jobID}`: use `POST /task-runs/{id}/cancel`.
+- `DELETE /osm-regions/{regionID}`: use `DELETE /geodata/areas/{id}?confirm=true`.
+- `POST /osm-regions/{regionID}/update` and `POST /osm-regions/update-all`: use `POST /geodata/areas/{id}/refresh`, or run the schedule `geodata.refresh` from `Aufgaben`.
+- `GET /osm-schedule` and `POST /osm-schedule`: use the schedules of `geodata.refresh` under `/task-schedules`.
+- `POST /dem/download`, `POST /routing/rebuild-tiles`, `POST /routing/download-brouter-segments` and `POST /build-coverage`: enable the matching function on an area (`POST /geodata/areas`, `PATCH /geodata/areas/{id}`) or use `POST /geodata/areas/{id}/rebuild`.
+
+Changed:
+
+- `GET /osm-regions/status` no longer returns `update_interval`; the timing belongs to the schedules of `geodata.refresh`.
+- `POST /routing/build-brouter-segments`: `regions` now names area ids (the former region ids that are areas keep their id); an unknown id answers `400`.
+- `GET /dem/status` reports the areas that have the elevation function.
+- `GET /api/v1/capabilities` gains `geodata_version`; tile requests of the web app carry it as the query parameter `v`.
+- New: `GET /api/v1/geodata/areas` (every signed-in user, session only) and the admin routes `GET /geodata/catalog`, `GET`/`POST /geodata/areas`, `PATCH`/`DELETE /geodata/areas/{id}`, `POST /geodata/areas/{id}/{refresh|redownload|rebuild|reimport|retry}`, `POST /geodata/plan`, `GET /geodata/storage`, `GET`/`PUT /geodata/defaults`. While an installation is not yet taken over, the routes that change areas answer `409` with `adoption_pending`.
 
 ---
 
