@@ -10336,12 +10336,12 @@
       "locked": "Another instance is doing this work right now.",
       "import_running": "A map data import is running.",
       "schema_outdated": "The map database is still on an older version.",
-      "lock_busy": "Another instance is cleaning up right now.",
-      "unknown": "Nothing to do."
+      "lock_busy": "Another instance is cleaning up right now."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
       "job_retention_off": "Switched off by the server configuration (both retention periods are 0).",
+      "server_config": "Switched off by the server configuration.",
       "unknown": "Switched off by the server configuration."
     }
   }

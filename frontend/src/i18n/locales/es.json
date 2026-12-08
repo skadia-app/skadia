@@ -10336,12 +10336,12 @@
       "locked": "Otra instancia está haciendo este trabajo ahora.",
       "import_running": "Hay una importación de datos cartográficos en curso.",
       "schema_outdated": "La base de datos cartográfica aún tiene una versión anterior.",
-      "lock_busy": "Otra instancia está haciendo limpieza ahora.",
-      "unknown": "No había nada que hacer."
+      "lock_busy": "Otra instancia está haciendo limpieza ahora."
     },
     "disabledReasons": {
       "osm_index_maintenance_off": "Desactivada por la configuración del servidor (el mantenimiento de los índices de datos cartográficos está apagado).",
       "job_retention_off": "Desactivada por la configuración del servidor (los dos periodos de conservación son 0).",
+      "server_config": "Desactivada por la configuración del servidor.",
       "unknown": "Desactivada por la configuración del servidor."
     }
   }

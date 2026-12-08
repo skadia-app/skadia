@@ -57,10 +57,14 @@ export function runDisplayStatus(run: Pick<TaskRun, 'status' | 'skipped'>): stri
   return run.status === 'completed' && run.skipped ? 'skipped' : run.status
 }
 
-/** Localized reason of a skipped run, a generic text for unknown reasons. */
-export function getSkipReasonText(reason: string | null | undefined): string {
-  const key = reason ? `tasks.skipReasons.${reason}` : ''
-  return key && i18n.exists(key) ? i18n.t(key) : i18n.t('tasks.skipReasons.unknown')
+/**
+ * Reason of a skipped run: the localized text for a known reason, else the
+ * reason as the server wrote it, or nothing when there is none.
+ */
+export function getSkipReasonText(reason: string | null | undefined): string | null {
+  if (!reason) return null
+  const key = `tasks.skipReasons.${reason}`
+  return i18n.exists(key) ? i18n.t(key) : reason
 }
 
 /**
