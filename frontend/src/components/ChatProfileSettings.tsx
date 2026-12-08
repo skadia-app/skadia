@@ -13,9 +13,10 @@ import Toggle from '@/components/Toggle'
 interface ChatProfile {
   // Tools & Routing
   max_tools: number
-  use_router: boolean
+  tool_exposure: ToolExposure
   max_tools_per_turn: number
   tool_result_limit: number
+  max_hops: number
 
   // Schema & SQL
   enable_sql_agent: boolean
@@ -30,22 +31,32 @@ interface ChatProfile {
   top_p?: number
   presence_penalty: number
   max_response_tokens: number
+  replay_turns?: number
 }
 
+type ToolExposure = 'auto' | 'full' | 'index' | 'domains'
 type ConcreteProfilePreset = 'tiny' | 'small' | 'medium' | 'large'
 type ProfilePreset = 'auto' | ConcreteProfilePreset | 'custom'
 type BackendDefaultProfile = 'auto' | ConcreteProfilePreset
+type CapabilityChoice = '' | ConcreteProfilePreset
+type ResolvedFrom = 'context_window' | 'model_name' | 'user_override'
 
 interface ChatUserSetting {
   enabled: boolean
   model?: string
   base_profile: ProfilePreset
+  capability_profile: CapabilityChoice
   overrides: Partial<ChatProfile>
 }
 
 interface ChatProfileDefaults {
   default_profile: BackendDefaultProfile
   auto_resolved_profile?: ConcreteProfilePreset
+  auto_budget_profile?: ConcreteProfilePreset
+  budget_profile?: ConcreteProfilePreset
+  budget_resolved_from?: ResolvedFrom
+  capability_profile?: ConcreteProfilePreset
+  capability_resolved_from?: ResolvedFrom
   active_context_window?: number
   presets: Record<ConcreteProfilePreset, ChatProfile>
 }
@@ -53,23 +64,87 @@ interface ChatProfileDefaults {
 const DEFAULT_SETTING: ChatUserSetting = {
   enabled: true,
   base_profile: 'auto',
+  capability_profile: '',
   overrides: {},
 }
+
+const CONCRETE_PRESETS: ConcreteProfilePreset[] = ['tiny', 'small', 'medium', 'large']
+const TOOL_EXPOSURES: ToolExposure[] = ['auto', 'full', 'index', 'domains']
+const MAX_HOPS_MIN = 2
+const MAX_HOPS_MAX = 16
+const MAX_HOPS_FALLBACK = 6
+// A context cap below this share of the model window triggers a hint.
+const CONTEXT_CAP_WARN_RATIO = 0.5
+
+// Fields that follow the budget preset (derived from the context window); everything else follows
+// the model class.
+const BUDGET_FIELDS = [
+  'max_tools',
+  'history_messages',
+  'tool_result_limit',
+  'max_response_tokens',
+  'max_context_tokens',
+  'replay_turns',
+] as const satisfies readonly (keyof ChatProfile)[]
 
 const CONTEXT_WINDOW_MIN = 1024
 const CONTEXT_WINDOW_MAX = 2000000
 
-function resolveBasePresetKey(baseProfile: ProfilePreset, autoResolved?: ConcreteProfilePreset): ConcreteProfilePreset {
-  if (baseProfile === 'auto' || baseProfile === 'custom') {
-    return autoResolved ?? 'small'
+interface ProfileAxes {
+  budget: ConcreteProfilePreset
+  budgetFrom: ResolvedFrom
+  capability: ConcreteProfilePreset
+  capabilityFrom: ResolvedFrom
+}
+
+// Mirrors the backend's two-axis resolution so unsaved changes can be previewed.
+function resolveAxes(setting: ChatUserSetting, defaults: ChatProfileDefaults): ProfileAxes {
+  if (setting.base_profile !== 'auto' && setting.base_profile !== 'custom') {
+    return {
+      budget: setting.base_profile,
+      budgetFrom: 'user_override',
+      capability: setting.base_profile,
+      capabilityFrom: 'user_override',
+    }
   }
-  return baseProfile
+  const budget = defaults.auto_budget_profile ?? defaults.auto_resolved_profile ?? 'small'
+  const budgetFrom: ResolvedFrom =
+    defaults.budget_resolved_from && defaults.budget_resolved_from !== 'user_override'
+      ? defaults.budget_resolved_from
+      : defaults.active_context_window
+        ? 'context_window'
+        : 'model_name'
+  if (setting.capability_profile) {
+    return { budget, budgetFrom, capability: setting.capability_profile, capabilityFrom: 'user_override' }
+  }
+  return {
+    budget,
+    budgetFrom,
+    capability: defaults.auto_resolved_profile ?? budget,
+    capabilityFrom: 'model_name',
+  }
 }
 
 function resolveProfile(setting: ChatUserSetting, defaults: ChatProfileDefaults): ChatProfile {
-  const baseKey = resolveBasePresetKey(setting.base_profile, defaults.auto_resolved_profile)
-  const base = defaults.presets[baseKey] ?? defaults.presets.small
-  return { ...base, ...setting.overrides }
+  const axes = resolveAxes(setting, defaults)
+  const classPreset = defaults.presets[axes.capability] ?? defaults.presets.small
+  const budgetPreset = defaults.presets[axes.budget] ?? defaults.presets.small
+  const merged: Record<string, unknown> = { ...classPreset }
+  for (const field of BUDGET_FIELDS) {
+    if (field in budgetPreset) merged[field] = budgetPreset[field]
+    else delete merged[field]
+  }
+  return { ...merged, ...setting.overrides } as unknown as ChatProfile
+}
+
+// Older saved settings carry use_router instead of tool_exposure.
+function normalizeOverrides(raw: unknown): Partial<ChatProfile> {
+  if (!raw || typeof raw !== 'object') return {}
+  const { use_router: legacyRouter, ...rest } = raw as Partial<ChatProfile> & { use_router?: boolean }
+  if (typeof legacyRouter === 'boolean' && rest.tool_exposure === undefined) {
+    rest.tool_exposure = legacyRouter ? 'auto' : 'full'
+  }
+  return rest
 }
 
 interface ProfileTranslator {
@@ -78,6 +153,10 @@ interface ProfileTranslator {
 }
 
 function validateChatProfileSetting(setting: ChatUserSetting, t: ProfileTranslator): string | null {
+  const hops = setting.overrides.max_hops
+  if (hops !== undefined && (!Number.isInteger(hops) || hops < MAX_HOPS_MIN || hops > MAX_HOPS_MAX)) {
+    return t('components.chatProfile.validation.maxHops', { min: MAX_HOPS_MIN, max: MAX_HOPS_MAX })
+  }
   const value = setting.overrides.max_context_tokens
   if (value === undefined) return null
   if (!Number.isInteger(value) || value < CONTEXT_WINDOW_MIN || value > CONTEXT_WINDOW_MAX) {
@@ -92,6 +171,16 @@ async function fetchJSON<T>(path: string): Promise<T> {
     throw new Error(`request failed with status ${res.status}`)
   }
   return res.json() as Promise<T>
+}
+
+function describeOrigin(from: ResolvedFrom, contextWindow: number | undefined, t: ProfileTranslator): string {
+  if (from === 'context_window') {
+    return contextWindow !== undefined
+      ? t('components.chatProfile.origin.contextWindow', { tokens: contextWindow })
+      : t('components.chatProfile.origin.contextWindowUnknown')
+  }
+  if (from === 'model_name') return t('components.chatProfile.origin.modelName')
+  return t('components.chatProfile.origin.userOverride')
 }
 
 async function saveChatProfile(value: ChatUserSetting): Promise<void> {
@@ -116,6 +205,7 @@ function SliderRow({
   max,
   step = 1,
   format,
+  hint,
   onChange,
   disabled,
 }: {
@@ -125,17 +215,22 @@ function SliderRow({
   max: number
   step?: number
   format?: (v: number) => string
+  hint?: string
   onChange: (v: number) => void
   disabled: boolean
 }) {
+  const id = useId()
   const display = format ? format(value) : String(value)
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between">
-        <label className="text-sm text-neutral-700 dark:text-neutral-300">{label}</label>
+        <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300">
+          {label}
+        </label>
         <span className="text-sm font-mono text-neutral-500 dark:text-neutral-400 w-12 text-right">{display}</span>
       </div>
       <input
+        id={id}
         type="range"
         min={min}
         max={max}
@@ -151,6 +246,7 @@ function SliderRow({
             : `linear-gradient(to right, var(--color-accent-DEFAULT, #f97316) 0%, var(--color-accent-DEFAULT, #f97316) ${((value - min) / (max - min)) * 100}%, var(--track-color) ${((value - min) / (max - min)) * 100}%, var(--track-color) 100%)`,
         }}
       />
+      {hint && <p className="text-xs text-neutral-500 dark:text-neutral-400">{hint}</p>}
     </div>
   )
 }
@@ -168,10 +264,14 @@ function SelectRow<T extends string>({
   onChange: (v: T) => void
   disabled: boolean
 }) {
+  const id = useId()
   return (
     <div className="flex items-center justify-between gap-4">
-      <label className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">{label}</label>
+      <label htmlFor={id} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
+        {label}
+      </label>
       <select
+        id={id}
         value={value}
         disabled={disabled}
         onChange={e => onChange(e.target.value as T)}
@@ -326,13 +426,19 @@ export default function ChatProfileSettings() {
     ...DEFAULT_SETTING,
     base_profile: profileDefaults?.default_profile ?? DEFAULT_SETTING.base_profile,
   }
+  const profileSelectId = useId()
+  const capabilitySelectId = useId()
   const rawSaved = allUserSettings?.['chat_profile'] as Partial<ChatUserSetting> | undefined
   const savedSetting: ChatUserSetting = rawSaved
     ? {
         enabled: typeof rawSaved.enabled === 'boolean' ? rawSaved.enabled : fallbackSetting.enabled,
         model: rawSaved.model,
         base_profile: rawSaved.base_profile || fallbackSetting.base_profile,
-        overrides: rawSaved.overrides && typeof rawSaved.overrides === 'object' ? rawSaved.overrides : {},
+        capability_profile:
+          rawSaved.capability_profile && CONCRETE_PRESETS.includes(rawSaved.capability_profile)
+            ? rawSaved.capability_profile
+            : '',
+        overrides: normalizeOverrides(rawSaved.overrides),
       }
     : fallbackSetting
 
@@ -341,6 +447,8 @@ export default function ChatProfileSettings() {
 
   const isCustom = setting.base_profile === 'custom'
   const profile = profileDefaults ? resolveProfile(setting, profileDefaults) : null
+  const axes = profileDefaults ? resolveAxes(setting, profileDefaults) : null
+  const capabilityEditable = setting.base_profile === 'auto' || isCustom
 
   function patchSetting(patch: Partial<ChatUserSetting>) {
     setLocal(prev => ({ ...(prev ?? savedSetting), ...patch }))
@@ -365,12 +473,18 @@ export default function ChatProfileSettings() {
     if (preset === 'custom') {
       // Switch to custom — copy current preset values except max_context_tokens so
       // no unintended context cap is created unless explicitly entered by the user.
-      const { max_context_tokens: _unused, ...customOverrides } = profile
+      // replay_turns is budget-derived and not user-tunable, so it is not frozen either.
+      const { max_context_tokens: _unused, replay_turns: _replay, ...customOverrides } = profile
       void _unused
+      void _replay
       patchSetting({ base_profile: 'custom', overrides: customOverrides })
     } else {
-      // Switch to preset — clear overrides
-      patchSetting({ base_profile: preset, overrides: {} })
+      // Switch to preset — clear overrides; an explicit preset covers both axes
+      patchSetting({
+        base_profile: preset,
+        overrides: {},
+        capability_profile: preset === 'auto' ? setting.capability_profile : '',
+      })
     }
   }
 
@@ -425,7 +539,7 @@ export default function ChatProfileSettings() {
     )
   }
 
-  if (defaultsError || !profileDefaults || !profile) {
+  if (defaultsError || !profileDefaults || !profile || !axes) {
     return (
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-xl p-6">
         <h2 className="text-lg font-medium text-neutral-900 dark:text-neutral-100">
@@ -465,11 +579,12 @@ export default function ChatProfileSettings() {
         />
 
         <div className="flex items-center justify-between gap-4">
-          <label className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
+          <label htmlFor={profileSelectId} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
             {t('components.chatProfile.profile.label')}
           </label>
           <div className="flex items-center gap-2">
             <select
+              id={profileSelectId}
               value={setting.base_profile}
               onChange={e => handlePresetChange(e.target.value as ProfilePreset)}
               className="text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1"
@@ -500,6 +615,53 @@ export default function ChatProfileSettings() {
           </div>
         </div>
 
+        <div className="flex items-center justify-between gap-4">
+          <label htmlFor={capabilitySelectId} className="text-sm text-neutral-700 dark:text-neutral-300 flex-1">
+            {t('components.chatProfile.capability.label')}
+          </label>
+          <select
+            id={capabilitySelectId}
+            value={capabilityEditable ? setting.capability_profile : ''}
+            disabled={!capabilityEditable}
+            onChange={e => patchSetting({ capability_profile: e.target.value as CapabilityChoice })}
+            className="text-sm rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-2 py-1 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <option value="">
+              {profileDefaults.auto_resolved_profile
+                ? t('components.chatProfile.profile.options.autoResolved', {
+                    preset: t(`components.chatProfile.profile.options.${profileDefaults.auto_resolved_profile}`),
+                  })
+                : t('components.chatProfile.profile.options.auto')}
+            </option>
+            {CONCRETE_PRESETS.map(preset => (
+              <option key={preset} value={preset}>
+                {t(`components.chatProfile.profile.options.${preset}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {capabilityEditable
+            ? t('components.chatProfile.capability.hint')
+            : t('components.chatProfile.capability.disabledHint')}
+        </p>
+
+        <div className="rounded-lg bg-neutral-50 dark:bg-neutral-800/50 px-3 py-2 space-y-1">
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            {t('components.chatProfile.axes.budget', {
+              profile: axes.budget,
+              origin: describeOrigin(axes.budgetFrom, profileDefaults.active_context_window, t),
+            })}
+          </p>
+          <p className="text-sm text-neutral-700 dark:text-neutral-300">
+            {t('components.chatProfile.axes.capability', {
+              profile: axes.capability,
+              origin: describeOrigin(axes.capabilityFrom, undefined, t),
+            })}
+          </p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('components.chatProfile.axes.hint')}</p>
+        </div>
+
         {!isCustom && (
           <p className="text-xs text-neutral-400 dark:text-neutral-500 italic">
             {t('components.chatProfile.profile.hint')}
@@ -509,19 +671,40 @@ export default function ChatProfileSettings() {
 
       {/* Tools & Routing */}
       <CollapsibleSection title={t('components.chatProfile.sections.tools')}>
-        <ToggleRow
-          label={t('components.chatProfile.semanticRouting.label')}
-          description={t('components.chatProfile.semanticRouting.description')}
-          value={profile.use_router}
-          onChange={v => patchProfile({ use_router: v })}
+        <SelectRow
+          label={t('components.chatProfile.toolExposure.label')}
+          value={profile.tool_exposure ?? 'auto'}
+          options={TOOL_EXPOSURES.map(mode => ({
+            value: mode,
+            label: t(`components.chatProfile.toolExposure.options.${mode}.label`),
+          }))}
+          onChange={v => patchProfile({ tool_exposure: v })}
           disabled={!isCustom}
         />
+        <ul className="text-xs text-neutral-500 dark:text-neutral-400 space-y-0.5 list-disc pl-4">
+          {TOOL_EXPOSURES.map(mode => (
+            <li key={mode}>
+              <span className="font-medium">{t(`components.chatProfile.toolExposure.options.${mode}.label`)}:</span>{' '}
+              {t(`components.chatProfile.toolExposure.options.${mode}.description`)}
+            </li>
+          ))}
+        </ul>
         <SliderRow
           label={t('components.chatProfile.maxTools')}
           value={profile.max_tools}
           min={1}
           max={30}
+          hint={t('components.chatProfile.maxToolsHint')}
           onChange={v => patchProfile({ max_tools: v })}
+          disabled={!isCustom}
+        />
+        <SliderRow
+          label={t('components.chatProfile.maxHops')}
+          value={profile.max_hops ?? MAX_HOPS_FALLBACK}
+          min={MAX_HOPS_MIN}
+          max={MAX_HOPS_MAX}
+          hint={t('components.chatProfile.maxHopsHint')}
+          onChange={v => patchProfile({ max_hops: v })}
           disabled={!isCustom}
         />
         <SliderRow
@@ -595,6 +778,20 @@ export default function ChatProfileSettings() {
           onChange={v => patchProfile({ max_context_tokens: v })}
           disabled={!isCustom}
         />
+        {isCustom &&
+          profileDefaults.active_context_window !== undefined &&
+          setting.overrides.max_context_tokens !== undefined &&
+          setting.overrides.max_context_tokens < profileDefaults.active_context_window * CONTEXT_CAP_WARN_RATIO && (
+            <p
+              role="note"
+              className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-lg px-3 py-2"
+            >
+              {t('components.chatProfile.contextCapWarning', {
+                cap: setting.overrides.max_context_tokens,
+                window: profileDefaults.active_context_window,
+              })}
+            </p>
+          )}
         <SliderRow
           label={t('components.chatProfile.historyMessages')}
           value={profile.history_messages}

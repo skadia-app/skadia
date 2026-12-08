@@ -6735,7 +6735,8 @@
         "saveFailed": "Salvataggio non riuscito"
       },
       "validation": {
-        "contextTokens": "I token massimi di contesto devono essere tra {{min}} e {{max}}."
+        "contextTokens": "I token massimi di contesto devono essere tra {{min}} e {{max}}.",
+        "maxHops": "I passaggi di lavoro max. devono essere tra {{min}} e {{max}}."
       },
       "sections": {
         "basic": "Impostazioni di base",
@@ -6762,10 +6763,6 @@
           "custom": "Personalizzato"
         }
       },
-      "semanticRouting": {
-        "label": "Routing semantico",
-        "description": "Selezione strumenti in base all'intento"
-      },
       "sqlAgent": {
         "label": "Agente SQL",
         "description": "Consenti query dirette al database"
@@ -6789,7 +6786,48 @@
       "maxTools": "Max. strumenti per richiesta",
       "maxContextTokensPlaceholder": "Finestra di contesto del modello ({{tokens}})",
       "maxContextTokensPlaceholderDefault": "Finestra di contesto del modello",
-      "maxContextTokensHint": "Lascia vuoto per usare automaticamente la finestra di contesto configurata del modello. In modalità \"Personalizzato\" puoi impostare un limite inferiore opzionale."
+      "maxContextTokensHint": "Lascia vuoto per usare automaticamente la finestra di contesto configurata del modello. In modalità \"Personalizzato\" puoi impostare un limite inferiore opzionale.",
+      "capability": {
+        "label": "Classe del modello",
+        "hint": "Quanto l'agente ritiene capace il modello. Automatico segue il nome del modello.",
+        "disabledHint": "Un preset fisso vale sia per il budget sia per la classe del modello."
+      },
+      "axes": {
+        "budget": "Budget: {{profile}} ({{origin}})",
+        "capability": "Classe del modello: {{profile}} ({{origin}})",
+        "hint": "Il budget stabilisce quanto spazio hanno cronologia chat, risultati degli strumenti e risposte. Segue la finestra di contesto. La classe del modello stabilisce quanto sono dettagliate le istruzioni all'agente."
+      },
+      "origin": {
+        "contextWindow": "dalla finestra di contesto {{tokens}}",
+        "contextWindowUnknown": "dalla finestra di contesto",
+        "modelName": "dal nome del modello",
+        "userOverride": "scelto da te"
+      },
+      "toolExposure": {
+        "label": "Esposizione degli strumenti",
+        "options": {
+          "auto": {
+            "label": "Automatica",
+            "description": "L'agente mostra al modello tanti strumenti quanti ne stanno nella finestra di contesto e passa da solo a una forma più compatta quando manca spazio."
+          },
+          "full": {
+            "label": "Tutti gli strumenti",
+            "description": "Il modello vede tutti gli strumenti con la descrizione completa. Il più preciso, ma richiede più spazio."
+          },
+          "index": {
+            "label": "Elenco strumenti",
+            "description": "Il modello vede un elenco di tutti i nomi degli strumenti e carica quelli necessari al bisogno."
+          },
+          "domains": {
+            "label": "Aree",
+            "description": "Il modello vede solo le aree tematiche (ad es. attività, percorsi) e carica gli strumenti corrispondenti. Risparmia più spazio."
+          }
+        }
+      },
+      "maxToolsHint": "Limita solo quanti strumenti sono caricati completamente allo stesso tempo. Non cambia mai la modalità e non ha effetto con \"Tutti gli strumenti\".",
+      "maxHops": "Passaggi di lavoro max.",
+      "maxHopsHint": "Passaggi di lavoro massimi per risposta (chiamata allo strumento, valutazione, chiamata successiva ...).",
+      "contextCapWarning": "Questo limite ({{cap}}) è molto inferiore alla finestra di contesto del modello ({{window}}). L'agente userà solo una parte del contesto disponibile."
     },
     "chatWriteToolSettings": {
       "title": "Autorizzazioni agente AI",
