@@ -89,8 +89,13 @@ func scriptedStreamFor(suite conversationSuite) func(conversationTurn, string) (
 }
 
 // runDeterministicMatrix plays every scenario in every UI language and preset
-// with the scripted model.
+// with the scripted model and the default first-step policy.
 func runDeterministicMatrix(t *testing.T) []scenarioOutcome {
+	t.Helper()
+	return runDeterministicMatrixWith(t, "")
+}
+
+func runDeterministicMatrixWith(t *testing.T, firstStep string) []scenarioOutcome {
 	t.Helper()
 	suite := loadConversationSuite(t)
 	reg := newFixtureRegistry()
@@ -107,6 +112,7 @@ func runDeterministicMatrix(t *testing.T) []scenarioOutcome {
 					Skills:     skills,
 					Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
 					StreamFor:  scriptedStreamFor(suite),
+					FirstStep:  firstStep,
 				}
 				outcomes = append(outcomes, runScenario(context.Background(), run, scenario, lang))
 			}
@@ -200,5 +206,93 @@ func TestFollowUpTurnOffersWriteToolsOfThePreviousArea(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no follow-up turn ran in index or domains mode")
+	}
+}
+
+// firstToolsLoaded returns the tools of a turn's first tools_loaded event.
+func firstToolsLoaded(events []agent.SSEEvent) []string {
+	for _, event := range events {
+		if event.Type == agent.EventToolsLoaded {
+			return event.Tools
+		}
+	}
+	return nil
+}
+
+// TestToolChoiceStepInConversations plays the matrix with the route policy:
+// outside full mode the first request of a turn offers the meta tools (in a
+// follow-up turn also the tools carried over) and requires a call, the
+// request after a load_tools call requires a call from the whole offer, and
+// the scripted turns stay as reachable as with the
+// default policy.
+func TestToolChoiceStepInConversations(t *testing.T) {
+	reachedDefault := map[string]int{}
+	for _, outcome := range runDeterministicMatrix(t) {
+		for _, turn := range outcome.Turns {
+			if turn.ScriptDone {
+				reachedDefault[outcome.Profile+"/"+outcome.Language]++
+			}
+		}
+	}
+	reached := map[string]int{}
+	routed := 0
+	for _, outcome := range runDeterministicMatrixWith(t, agent.FirstStepRoute) {
+		for _, turn := range outcome.Turns {
+			where := fmt.Sprintf("%s/%s/%s turn %d", outcome.Profile, outcome.Scenario, outcome.Language, turn.Turn)
+			if turn.ScriptDone {
+				reached[outcome.Profile+"/"+outcome.Language]++
+			}
+			if len(turn.Requests) < 2 {
+				continue
+			}
+			first, second := turn.Requests[0], turn.Requests[1]
+			if !slices.Contains(first.Tools, agent.MetaToolLoadTools) {
+				continue // full mode has no choice step
+			}
+			routed++
+			// The choice step offers the meta tools first; only a follow-up
+			// turn adds the tools carried over from the previous answer.
+			meta := []string{agent.MetaToolLoadTools, agent.MetaToolAnswerWithoutTools}
+			if len(first.Tools) < 2 || !slices.Equal(first.Tools[:2], meta) || first.ToolChoice != "required" ||
+				(turn.Turn == 0 && len(first.Tools) != 2) {
+				t.Errorf("%s: choice step offers %v with tool_choice %q", where, first.Tools, first.ToolChoice)
+			}
+			if second.ToolChoice == "none" || len(second.Tools) == 0 {
+				continue // after answer_without_tools no tool can be called
+			}
+			if len(second.Tools) <= 2 {
+				t.Errorf("%s: step after the choice offers %v, want the whole offer", where, second.Tools)
+			}
+			// Only a choice step that called meta tools alone leaves the
+			// required call to the next step.
+			metaOnly := !slices.ContainsFunc(first.Called, func(name string) bool { return !slices.Contains(meta, name) })
+			if want := map[bool]string{true: "required", false: ""}[metaOnly]; second.ToolChoice != want {
+				t.Errorf("%s: choice step called %v, next step has tool_choice %q, want %q", where, first.Called, second.ToolChoice, want)
+			}
+			// The choice step is reported only when it offers more than the
+			// meta tools, and then with exactly its offer.
+			for _, event := range turn.Events {
+				if event.Type != agent.EventToolsLoaded {
+					continue
+				}
+				if slices.Equal(event.Tools, meta) {
+					t.Errorf("%s: a choice step with only the meta tools was reported as the tool offer", where)
+				}
+				break
+			}
+			if len(first.Tools) > 2 {
+				if got := firstToolsLoaded(turn.Events); !slices.Equal(got, first.Tools) {
+					t.Errorf("%s: first tools_loaded %v, want the choice offer %v", where, got, first.Tools)
+				}
+			}
+		}
+	}
+	if routed == 0 {
+		t.Fatal("no turn ran with a choice step")
+	}
+	for key, want := range reachedDefault {
+		if reached[key] < want {
+			t.Errorf("%s: %d scripted turns reachable with the choice step, %d without", key, reached[key], want)
+		}
 	}
 }

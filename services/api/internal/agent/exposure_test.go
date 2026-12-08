@@ -49,7 +49,7 @@ func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
 	base := strings.Repeat("rule ", 100)
 	profile := testProfile(10)
 
-	full, err := selectExposure(catalog, nil, profile, 64000, base, TurnContext{}, true)
+	full, err := selectExposure(catalog, nil, profile, 64000, base, TurnContext{}, FirstStepTool)
 	if err != nil || full.mode != ExposureFull {
 		t.Fatalf("64k: mode %v err %v, want full", full, err)
 	}
@@ -60,20 +60,20 @@ func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
 		t.Errorf("full offers %d of %d visible tools", len(full.allowedNames()), len(catalog.Visible))
 	}
 
-	index, err := selectExposure(catalog, nil, profile, 12000, base, TurnContext{}, true)
+	index, err := selectExposure(catalog, nil, profile, 12000, base, TurnContext{}, FirstStepTool)
 	if err != nil || index.mode != ExposureIndex {
 		t.Fatalf("12k: mode %+v err %v, want index", index, err)
 	}
 	// Each mode's requirement equals F + P_min + R + V.
-	want := index.requiredTokens(ExposureIndex, true)
+	want := index.requiredTokens(ExposureIndex, FirstStepTool)
 	if want > 12000 {
 		t.Errorf("index requires %d > window", want)
 	}
-	if full.requiredTokens(ExposureFull, false) <= 12000 {
+	if full.requiredTokens(ExposureFull, FirstStepNone) <= 12000 {
 		t.Error("full should not fit 12000")
 	}
 
-	_, err = selectExposure(catalog, nil, profile, 1500, base, TurnContext{}, true)
+	_, err = selectExposure(catalog, nil, profile, 1500, base, TurnContext{}, FirstStepTool)
 	var tooSmall *ContextWindowTooSmallError
 	if !errors.As(err, &tooSmall) || tooSmall.Configured != 1500 || tooSmall.Required <= 1500 {
 		t.Fatalf("1500: err %v, want ContextWindowTooSmallError", err)
@@ -84,7 +84,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(10)
 	profile.ToolExposure = ExposureFull
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 		t.Errorf("mode %s reason %s, want auto fallback with reason", state.mode, state.reason)
 	}
 	profile.ToolExposure = ExposureDomains
-	state, err = selectExposure(catalog, nil, profile, 64000, "rules", TurnContext{}, true)
+	state, err = selectExposure(catalog, nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureDomains || state.reason != "profile_setting" {
 		t.Errorf("explicit domains: %+v %v", state, err)
 	}
@@ -101,7 +101,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 func TestPreselectOrderAndWriteRule(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(6)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode == ExposureFull {
 		t.Fatalf("want index/domains, got %+v %v", state, err)
 	}
@@ -135,7 +135,7 @@ func TestPreselectOrderAndWriteRule(t *testing.T) {
 
 	// Without a previous turn in its area a write tool is never preloaded,
 	// not even when the core fill names it.
-	other, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	other, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestFollowUpWritesNeedEnabledTools(t *testing.T) {
 	catalog.Visible = slices.DeleteFunc(catalog.Visible, func(info ToolInfo) bool { return info.Name == "update_gear_metadata" })
 	profile := testProfile(6)
 	profile.ToolExposure = ExposureIndex
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureIndex {
 		t.Fatalf("err %v, want index mode", err)
 	}
@@ -171,7 +171,7 @@ func TestFollowUpWritesNeedEnabledTools(t *testing.T) {
 func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(4)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 func TestEvictionKeepsPreviousTurnToolsOverCoreFill(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(5)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,10 +238,56 @@ func TestEvictionKeepsPreviousTurnToolsOverCoreFill(t *testing.T) {
 	}
 }
 
+// TestToolChoiceStepOffersOnlyMetaTools checks the route policy: the choice
+// step offers the two meta tools, the directory tells the model about it, and
+// full mode is not affected.
+func TestToolChoiceStepOffersOnlyMetaTools(t *testing.T) {
+	catalog := testCatalog(200)
+	for _, mode := range []string{ExposureIndex, ExposureDomains} {
+		profile := testProfile(6)
+		profile.ToolExposure = mode
+		state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepRoute)
+		if err != nil || state.mode != mode {
+			t.Fatalf("mode %v err %v, want %s", state, err, mode)
+		}
+		if !state.routeFirst || !state.forceFirstTool || state.firstStep() != FirstStepRoute {
+			t.Errorf("%s: routeFirst %v forceFirstTool %v", mode, state.routeFirst, state.forceFirstTool)
+		}
+		if got := toolDefinitionNames(state.choiceDefs()); !slices.Equal(got, []string{MetaToolLoadTools, MetaToolAnswerWithoutTools}) {
+			t.Errorf("%s: choice step without a previous answer offers %v", mode, got)
+		}
+		// Tools carried over from the previous answer are offered in the
+		// choice step; the core fill is not.
+		state.preselect(preselection{PreviousTurn: []string{"gear_read_1"}, CoreFill: []string{"activity_read_0"}})
+		want := []string{MetaToolLoadTools, MetaToolAnswerWithoutTools, "gear_read_1", "update_gear_metadata"}
+		if got := toolDefinitionNames(state.choiceDefs()); !slices.Equal(got, want) {
+			t.Errorf("%s: choice step after a gear answer offers %v, want %v", mode, got, want)
+		}
+		if !strings.Contains(state.fixedPrompt(), "Your first step in every answer") {
+			t.Errorf("%s: directory does not describe the choice step", mode)
+		}
+		plain, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plain.routeFirst || strings.Contains(plain.fixedPrompt(), "Your first step in every answer") {
+			t.Errorf("%s: tool policy describes a choice step", mode)
+		}
+	}
+	profile := testProfile(6)
+	full, err := selectExposure(catalog, nil, profile, 64000, "rules", TurnContext{}, FirstStepRoute)
+	if err != nil || full.mode != ExposureFull {
+		t.Fatalf("mode %v err %v, want full", full, err)
+	}
+	if full.routeFirst || full.forceFirstTool {
+		t.Error("full mode must not get a choice step")
+	}
+}
+
 func TestLoadToolsFailureKeepsOffer(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(3)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +309,7 @@ func TestLoadToolsFailureKeepsOffer(t *testing.T) {
 func TestLoadToolsAreasAndCallLimit(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(30)
-	state, err := selectExposure(catalog, map[string]*Skill{"gear": {Name: "gear", Description: "gear skill"}}, profile, 30000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, map[string]*Skill{"gear": {Name: "gear", Description: "gear skill"}}, profile, 30000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +343,7 @@ func TestLoadToolsAreasAndCallLimit(t *testing.T) {
 func TestDisabledWritesHintInEveryMode(t *testing.T) {
 	catalog := testCatalog(1200)
 	for _, window := range []int{64000, 12000} {
-		state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", TurnContext{}, true)
+		state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", TurnContext{}, FirstStepTool)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,7 +351,7 @@ func TestDisabledWritesHintInEveryMode(t *testing.T) {
 			t.Errorf("%s mode prompt lacks the disabled write tools hint", state.mode)
 		}
 	}
-	state, _ := selectExposure(catalog, nil, testProfile(10), 12000, "rules", TurnContext{}, true)
+	state, _ := selectExposure(catalog, nil, testProfile(10), 12000, "rules", TurnContext{}, FirstStepTool)
 	prompt := state.systemPrompt()
 	if !strings.Contains(prompt, "- update_gear_metadata [write]: update_gear_metadata does things.") {
 		t.Errorf("index directory lacks marked write line:\n%s", prompt)
@@ -342,7 +388,7 @@ func TestEverySkillFileBelongsToExactlyOneArea(t *testing.T) {
 
 func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
 	catalog := testCatalog(1200)
-	state, err := selectExposure(catalog, nil, testProfile(5), 64000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, testProfile(5), 64000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureFull {
 		t.Fatalf("%+v %v", state, err)
 	}
@@ -361,7 +407,7 @@ func TestLoadToolsKeepsToolsOfTheSameCall(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(4)
 	profile.ToolExposure = ExposureDomains
-	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureDomains {
 		t.Fatalf("mode %v err %v, want domains", state, err)
 	}
@@ -394,7 +440,7 @@ func TestLoadToolsGroupMayExceedMaxTools(t *testing.T) {
 	catalog := testCatalog(200)
 	profile := testProfile(2)
 	profile.ToolExposure = ExposureIndex
-	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureIndex {
 		t.Fatalf("mode %v err %v, want index", state, err)
 	}
@@ -416,7 +462,7 @@ func TestLoadToolsSkillTextsCountTowardTheBudget(t *testing.T) {
 		"activities": {Name: "activities", Description: "activities skill", DomainKnowledge: strings.Repeat("a", 3000)},
 	}
 	profile.ToolExposure = ExposureDomains
-	state, err := selectExposure(catalog, skills, profile, 30000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, skills, profile, 30000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureDomains {
 		t.Fatalf("mode %v err %v, want domains", state, err)
 	}
@@ -442,7 +488,7 @@ func TestCoreFillHasItsOwnSource(t *testing.T) {
 	catalog := testCatalog(200)
 	profile := testProfile(6)
 	profile.ToolExposure = ExposureIndex
-	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, true)
+	state, err := selectExposure(catalog, nil, profile, 30000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil || state.mode != ExposureIndex {
 		t.Fatalf("mode %v err %v, want index", state, err)
 	}
@@ -458,7 +504,7 @@ func TestCoreFillHasItsOwnSource(t *testing.T) {
 func TestLoadingACoreFillToolKeepsIt(t *testing.T) {
 	profile := testProfile(6)
 	profile.ToolExposure = ExposureIndex
-	state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, true)
+	state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
 	if err != nil {
 		t.Fatal(err)
 	}

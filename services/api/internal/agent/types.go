@@ -94,8 +94,10 @@ type SSEEvent struct {
 	Mode            string            `json:"mode,omitempty"`
 	PreselectedFrom map[string]string `json:"preselected_from,omitempty"`
 	Evicted         []string          `json:"evicted,omitempty"`
-	Sources         []string          `json:"sources,omitempty"`
-	Hops            int               `json:"hops,omitempty"`
+	// FirstStep is the first-step policy in effect (index/domains).
+	FirstStep string   `json:"first_step,omitempty"`
+	Sources   []string `json:"sources,omitempty"`
+	Hops      int      `json:"hops,omitempty"`
 	// ToolStep, ModelArgs and ModelResult are for storing a tool call for
 	// replay (chat.tool_call / chat.tool_result); they never reach the
 	// browser. ToolStep counts the turn's steps with registry calls from 1.

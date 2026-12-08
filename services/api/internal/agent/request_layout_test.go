@@ -119,7 +119,7 @@ func TestIndexModeKeepsFewShotsAndSkillsInVariablePart(t *testing.T) {
 	profile.FewShotCount = 2
 	profile.ToolExposure = ExposureIndex
 	turn := TurnContext{Today: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
-	state, err := selectExposure(catalog, layoutTestSkills(), profile, 64000, "rules", turn, true)
+	state, err := selectExposure(catalog, layoutTestSkills(), profile, 64000, "rules", turn, FirstStepTool)
 	if err != nil || state.mode != ExposureIndex {
 		t.Fatalf("mode %v err %v, want index", state, err)
 	}
@@ -147,7 +147,7 @@ func TestToolOrderIsStableWithinATurn(t *testing.T) {
 	t.Run("full", func(t *testing.T) {
 		catalog := testCatalog(10)
 		slices.Reverse(catalog.Visible)
-		state, err := selectExposure(catalog, nil, testProfile(6), 64000, "rules", TurnContext{}, true)
+		state, err := selectExposure(catalog, nil, testProfile(6), 64000, "rules", TurnContext{}, FirstStepTool)
 		if err != nil || state.mode != ExposureFull {
 			t.Fatalf("mode %v err %v, want full", state, err)
 		}
@@ -164,7 +164,7 @@ func TestToolOrderIsStableWithinATurn(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			profile := testProfile(8)
 			profile.ToolExposure = mode
-			state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, true)
+			state, err := selectExposure(testCatalog(10), nil, profile, 64000, "rules", TurnContext{}, FirstStepTool)
 			if err != nil || state.mode != mode {
 				t.Fatalf("mode %v err %v, want %s", state, err, mode)
 			}
