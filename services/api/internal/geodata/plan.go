@@ -137,7 +137,11 @@ type PlanFileSystem struct {
 	Volumes   []string `json:"volumes"`
 	NeedBytes int64    `json:"need_bytes"` // Σ persistent + largest transient, without margin and reserve
 	FreeBytes int64    `json:"free_bytes"`
-	OK        bool     `json:"ok"`
+	// MissingBytes is what the disk check misses on this file system, with
+	// its margins and reserve (0 when OK). It can be positive while
+	// NeedBytes < FreeBytes.
+	MissingBytes int64 `json:"missing_bytes"`
+	OK           bool  `json:"ok"`
 }
 
 // PlanTotals sums a plan.
@@ -1141,7 +1145,8 @@ func BuildPlan(ctx context.Context, env PlanEnv, changes []PlanChange) (Plan, er
 }
 
 // planFileSystems sums the need per file system; a file system is ok when
-// the disk check reports nothing missing for any of its volumes.
+// the disk check reports nothing missing for any of its volumes, and its
+// missing bytes are those of the shortfalls on its volumes.
 func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskCheck) []PlanFileSystem {
 	out := []PlanFileSystem{}
 	for _, fs := range fss {
@@ -1161,6 +1166,7 @@ func planFileSystems(fss []FileSystem, need tasks.DiskNeed, check tasks.DiskChec
 		for _, m := range check.Missing {
 			if slices.ContainsFunc(m.Volumes, func(v string) bool { return slices.Contains(fs.Volumes, v) }) {
 				p.OK = false
+				p.MissingBytes += max(m.Bytes, 0)
 			}
 		}
 		out = append(out, p)

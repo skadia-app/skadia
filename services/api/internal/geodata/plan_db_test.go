@@ -65,6 +65,11 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
 		t.Fatalf("file systems = %+v", p.Totals.FileSystems)
 	}
+	// The shortfall of the disk check (margins and reserve included) is
+	// reported although the need without them fits the free space.
+	if fs := p.Totals.FileSystems[0]; fs.MissingBytes != 1 || fs.NeedBytes >= fs.FreeBytes {
+		t.Fatalf("missing bytes = %+v", fs)
+	}
 	if seen.DatabasePersistent != 15*mb || len(seen.Volumes) == 0 {
 		t.Fatalf("checked need = %+v", seen)
 	}
