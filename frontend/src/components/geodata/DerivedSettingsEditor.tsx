@@ -1,0 +1,129 @@
+// Server settings for derived data in "Server-Standard": when outdated
+// derived cells are rebuilt (geodata.derived_rebuild) and whether routing
+// segments are downloaded or built here (geodata.brouter_mode). Only the
+// values the server offers are selectable.
+import { useId, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { AlertTriangle } from 'lucide-react'
+import {
+  GEODATA_DEFAULTS_KEY,
+  type GeoBRouterMode,
+  type GeoDefaults,
+  type GeoDefaultsUpdate,
+  type GeoDerivedRebuild,
+  putGeodataDefaults,
+} from '@/api/geodata'
+import { useToast } from '@/lib/toast'
+import { geodataApiErrorText } from './geodataLabels'
+
+const selectClass =
+  'rounded-md border border-neutral-300 dark:border-neutral-600 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-accent-DEFAULT'
+const primaryButtonClass =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-accent-DEFAULT hover:bg-accent-600 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed'
+
+/** Offered values, plus the stored one when the server no longer offers it (shown, marked). */
+function choices<T extends string>(offered: readonly T[] | undefined, current: T | undefined): T[] {
+  const list = [...(offered ?? [])]
+  if (current && !list.includes(current)) list.push(current)
+  return list
+}
+
+export default function DerivedSettingsEditor({ defaults }: { defaults: GeoDefaults | undefined }) {
+  const { t } = useTranslation()
+  const { addToast } = useToast()
+  const queryClient = useQueryClient()
+  const rebuildId = useId()
+  const modeId = useId()
+  const [draft, setDraft] = useState<GeoDefaultsUpdate>({})
+
+  const save = useMutation({
+    mutationFn: putGeodataDefaults,
+    onSuccess: saved => {
+      queryClient.setQueryData(GEODATA_DEFAULTS_KEY, saved)
+      setDraft({})
+      addToast({ type: 'success', title: t('geodata.derivedSettings.saved') })
+    },
+    onError: err =>
+      addToast({
+        type: 'error',
+        title: t('geodata.derivedSettings.saveFailed'),
+        message: geodataApiErrorText(err),
+        duration: 0,
+      }),
+  })
+
+  const offered = defaults?.offered
+  const rebuildOffered = offered?.derived_rebuild ?? []
+  const modeOffered = offered?.brouter_mode ?? []
+  if (!defaults || (rebuildOffered.length === 0 && modeOffered.length === 0)) return null
+
+  const rebuild = draft.derived_rebuild ?? defaults.derived_rebuild
+  const mode = draft.brouter_mode ?? defaults.brouter_mode
+  const changes: GeoDefaultsUpdate = {}
+  if (rebuild !== undefined && rebuild !== defaults.derived_rebuild) changes.derived_rebuild = rebuild
+  if (mode !== undefined && mode !== defaults.brouter_mode) changes.brouter_mode = mode
+  const changed = Object.keys(changes).length > 0
+  const offeredLabel = (label: string, isOffered: boolean) =>
+    isOffered ? label : t('geodata.derivedSettings.notOffered', { label })
+
+  return (
+    <div className="space-y-3 border-t border-neutral-200 dark:border-neutral-800 pt-3">
+      {rebuildOffered.length > 0 && (
+        <div className="space-y-1">
+          <label htmlFor={rebuildId} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
+            {t('geodata.derivedSettings.rebuildLabel')}
+          </label>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.derivedSettings.rebuildHint')}</p>
+          <select
+            id={rebuildId}
+            className={selectClass}
+            value={rebuild ?? ''}
+            onChange={e => setDraft({ ...draft, derived_rebuild: e.target.value as GeoDerivedRebuild })}
+          >
+            {rebuild === undefined && <option value="" disabled />}
+            {choices(rebuildOffered, defaults.derived_rebuild).map(v => (
+              <option key={v} value={v} disabled={!rebuildOffered.includes(v)}>
+                {offeredLabel(t(`geodata.derivedSettings.rebuild.${v}`), rebuildOffered.includes(v))}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {modeOffered.length > 0 && (
+        <div className="space-y-1">
+          <label htmlFor={modeId} className="block text-sm font-medium text-neutral-800 dark:text-neutral-200">
+            {t('geodata.derivedSettings.modeLabel')}
+          </label>
+          <select
+            id={modeId}
+            className={selectClass}
+            value={mode ?? ''}
+            onChange={e => setDraft({ ...draft, brouter_mode: e.target.value as GeoBRouterMode })}
+          >
+            {mode === undefined && <option value="" disabled />}
+            {choices(modeOffered, defaults.brouter_mode).map(v => (
+              <option key={v} value={v} disabled={!modeOffered.includes(v)}>
+                {offeredLabel(t(`geodata.derivedSettings.mode.${v}`), modeOffered.includes(v))}
+              </option>
+            ))}
+          </select>
+          {changes.brouter_mode === 'build' && (
+            <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+              <AlertTriangle size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+              {t('geodata.derivedSettings.buildWarning')}
+            </p>
+          )}
+        </div>
+      )}
+      <button
+        type="button"
+        className={primaryButtonClass}
+        disabled={!changed || save.isPending}
+        onClick={() => save.mutate(changes)}
+      >
+        {t('common.save')}
+      </button>
+    </div>
+  )
+}

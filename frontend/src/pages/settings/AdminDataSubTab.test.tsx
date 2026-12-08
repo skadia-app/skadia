@@ -10,6 +10,8 @@ import type { TaskSchedule } from '@/api/tasks'
 import {
   capabilitiesWith,
   emptyPlanArea,
+  defaultsWithPolicy,
+  storageWithCleanup,
   makeArea,
   makePlan,
   planFilesystem,
@@ -28,13 +30,16 @@ const mocks = vi.hoisted(() => ({
   cancelRun: vi.fn(),
   addToast: vi.fn(),
   putSettings: vi.fn(async () => ({ status: 'ok', changed: [] })),
+  defaults: null as unknown,
+  putDefaults: vi.fn(),
 }))
 
 vi.mock('@/api/geodata', async importOriginal => ({
   ...(await importOriginal<typeof import('@/api/geodata')>()),
   fetchGeoAreas: vi.fn(async () => mocks.areas),
   fetchGeodataStorage: vi.fn(async () => mocks.storage),
-  fetchGeodataDefaults: vi.fn(async () => ({ features: ['osm_data', 'elevation'], auto_update: true })),
+  fetchGeodataDefaults: vi.fn(async () => mocks.defaults ?? { features: ['osm_data', 'elevation'], auto_update: true }),
+  putGeodataDefaults: mocks.putDefaults,
   fetchGeodataCatalog: vi.fn(async () => []),
   planGeodataChanges: mocks.plan,
   requestGeoAreaAction: mocks.action,
@@ -68,6 +73,13 @@ vi.mock('@/lib/toast', () => ({
 }))
 
 vi.mock('@/components/DEMSettings', () => ({ DEMSettings: () => <div>DEMSettings</div> }))
+
+// The rectangle map is tested in BBoxPicker.test.tsx; here a stand-in shows the rectangle it gets.
+vi.mock('@/lib/maplibre', () => ({}))
+vi.mock('@/components/geodata/BBoxPicker', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/components/geodata/BBoxPicker')>()),
+  default: (props: { value: unknown }) => <div data-testid="bbox-picker" data-value={JSON.stringify(props.value)} />,
+}))
 
 function refreshSchedule(overrides: Partial<TaskSchedule> = {}): TaskSchedule {
   return {
@@ -150,6 +162,9 @@ describe('AdminDataSubTab', () => {
     mocks.cancelRun.mockReset()
     mocks.cancelRun.mockResolvedValue(undefined)
     mocks.addToast.mockReset()
+    mocks.defaults = null
+    mocks.putDefaults.mockReset()
+    mocks.putDefaults.mockImplementation(async (u: object) => ({ ...defaultsWithPolicy(), ...u }))
   })
 
   it('edits the largest rectangle area in the server defaults', async () => {
@@ -174,6 +189,18 @@ describe('AdminDataSubTab', () => {
     await waitFor(() => expect(mocks.putSettings).toHaveBeenCalledWith({ 'geodata.max_bbox_sq_deg': '100' }))
   })
 
+  it('saves the feature standard and the derived-data settings separately', async () => {
+    mocks.defaults = defaultsWithPolicy()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Server-Standard' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Kartendaten' }))
+    const [featureSave] = screen.getAllByRole('button', { name: 'Speichern' })
+    await userEvent.click(featureSave)
+    await waitFor(() => expect(mocks.putDefaults).toHaveBeenCalled())
+    expect(mocks.putDefaults.mock.lastCall?.[0]).toEqual({ features: ['elevation'], auto_update: true })
+    expect(screen.getByLabelText('Abgeleitete Daten neu bauen')).toHaveValue('manual')
+  })
+
   it('has a place for every part of the former map page', async () => {
     render(<AdminDataSubTab />, { wrapper })
     expect(await screen.findByRole('rowheader', { name: 'Region A' })).toBeInTheDocument()
@@ -181,24 +208,53 @@ describe('AdminDataSubTab', () => {
     expect(
       screen.getByText(/30 GB frei \(Kartendaten, Höhe, Routing und Datenbank auf einem Laufwerk\)/),
     ).toBeInTheDocument()
-    for (const name of ['Statistik', 'Dienste', 'Server-Standard', 'Höhendaten-Details', 'Experten-Aktionen']) {
+    for (const name of [
+      'Statistik',
+      'Dienste',
+      'Server-Standard',
+      'Daten ohne Gebiet',
+      'Höhendaten-Details',
+      'Experten-Aktionen',
+    ]) {
       expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false')
     }
     expect(await screen.findByText(/Nächste Aktualisierung: .*\(wöchentlich Mo 04:00 UTC\)/)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Experten-Aktionen' }))
-    for (const name of [
-      'BRouter-Segmente lokal bauen',
-      'Landmarken neu berechnen',
-      'Anreichern wiederholen',
-      'Lift-Segmente importieren',
-    ]) {
+    for (const name of ['BRouter-Segmente lokal bauen', 'Anreichern wiederholen', 'Lift-Segmente importieren']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
+    // Landmarks are rebuilt with the derived data of an area.
+    expect(screen.queryByRole('button', { name: 'Landmarken neu berechnen' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Höhendaten-Details' }))
     expect(screen.getByText('DEMSettings')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Dienste' }))
     expect(screen.getByText('BadRouter')).toBeInTheDocument()
+  })
+
+  it('opens the area dialog on the rectangle tab over data without an area', async () => {
+    mocks.storage = storageWithCleanup()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Daten ohne Gebiet' }))
+    const group = screen.getByText(/2 Zellen · 2 GB/).closest('li') as HTMLElement
+    const create = within(group).getByRole('button', { name: 'Gebiet hier anlegen …' })
+    await waitFor(() => expect(create).toBeEnabled())
+    await userEvent.click(create)
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(dialog).getByTestId('bbox-picker')).toHaveAttribute(
+      'data-value',
+      JSON.stringify({ min_lon: 1.875, min_lat: 50, max_lon: 8.125, max_lat: 54 }),
+    )
+    expect(within(dialog).getByRole('note')).toHaveTextContent(/auf die erlaubte Größe verkleinert/)
+  })
+
+  it('shows the extracts of rectangle areas in the storage details', async () => {
+    mocks.storage = storageWithCleanup()
+    render(<AdminDataSubTab />, { wrapper })
+    await userEvent.click(await screen.findByRole('button', { name: 'Details' }))
+    expect(screen.getByText('Ausschnitte der Rechteck-Gebiete')).toBeInTheDocument()
+    expect(screen.getByText('1 · 80 MB')).toBeInTheDocument()
   })
 
   it('links the schedule hint to Aufgaben and says when automatic updates are off', async () => {

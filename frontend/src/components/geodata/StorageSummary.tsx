@@ -45,6 +45,17 @@ export default function StorageSummary({ storage }: { storage: GeoStorage | unde
           <dd className="tabular-nums">
             {t('geodata.storage.countSize', { count: storage.sources.count, size: formatBytes(storage.sources.bytes) })}
           </dd>
+          {storage.extracts && storage.extracts.count > 0 && (
+            <>
+              <dt>{t('geodata.storage.extracts')}</dt>
+              <dd className="tabular-nums">
+                {t('geodata.storage.countSize', {
+                  count: storage.extracts.count,
+                  size: formatBytes(storage.extracts.bytes),
+                })}
+              </dd>
+            </>
+          )}
           <dt>{t('geodata.storage.database')}</dt>
           <dd className="tabular-nums">{formatBytes(storage.database.osm_bytes)}</dd>
         </dl>
