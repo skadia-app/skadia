@@ -36,6 +36,7 @@ export interface StreamMessage {
   usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
   contextUsage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
   hops?: number
+  stopReason?: 'completed' | 'hop_limit'
   contextWindow?: number
 }
 
@@ -199,6 +200,11 @@ export default function ChatMessageList({ messages, thinking }: ChatMessageListP
                     <span className="inline-block w-1 h-4 bg-current ml-0.5 animate-pulse align-bottom" />
                   )}
                 </div>
+                {!msg.isStreaming && msg.stopReason === 'hop_limit' && (
+                  <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
+                    {t('chatPage.messages.hopLimit')}
+                  </div>
+                )}
                 {!msg.isStreaming &&
                   (msg.contextUsage ?? msg.usage) &&
                   (() => {

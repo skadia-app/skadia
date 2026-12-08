@@ -44,6 +44,7 @@ export interface PersistedChatMetadata {
   usage?: ChatTokenUsage
   context_usage?: ChatTokenUsage
   hops?: number
+  stop_reason?: 'completed' | 'hop_limit'
   context_window?: number
 }
 
