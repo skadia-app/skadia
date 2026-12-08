@@ -54,13 +54,7 @@ const (
 
 // NeedsDecision reports whether an area with this last_error code waits for
 // an admin action instead of being retried automatically.
-func NeedsDecision(code string) bool {
-	switch code {
-	case CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout:
-		return true
-	}
-	return false
-}
+func NeedsDecision(code string) bool { return slices.Contains(decisionCodes, code) }
 
 // ErrorInfo is a structured error: {code, params, message, step, at}.
 type ErrorInfo struct {
