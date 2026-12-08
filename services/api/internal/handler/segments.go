@@ -724,7 +724,7 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	// no longer include other users' efforts. Track as background_job (ActiveJobsIndicator).
 	if update.Visibility != nil && *update.Visibility == "private" && existing.Visibility == "public" {
 		entityName := existing.Name
-		jID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "segment_recompute", &id, &entityName, 1)
+		jID, err := h.insertSegmentRanksJob(r.Context(), userID, id, entityName)
 		if err != nil {
 			// Without a row (e.g. another recompute of this user is running)
 			// the counts are still refreshed, just not shown as a job.
@@ -742,6 +742,40 @@ func (h *Handler) UpdateSegment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, segment)
+}
+
+// segmentRecomputeKindKey marks a segment_recompute row in its metadata
+// with what it recomputes; without it the row re-matches all of the user's
+// activities on the segment.
+const segmentRecomputeKindKey = "segment_recompute_kind"
+
+// segmentRecomputeEffortRanks is the kind of a row that only refreshes the
+// ranks and counts of a segment (public→private switch).
+const segmentRecomputeEffortRanks = "effort_ranks"
+
+// insertSegmentRanksJob inserts the running segment_recompute row of a
+// rank refresh, marked so that a takeover resumes it as a rank refresh and
+// not as the full re-match the job type otherwise stands for.
+func (h *Handler) insertSegmentRanksJob(ctx context.Context, userID, segmentID, name string) (string, error) {
+	tx, err := h.DB.Pool.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	jobID, err := h.DB.InsertBackgroundJobTx(ctx, tx, userID, "segment_recompute", &segmentID, &name, 1)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE background_jobs
+		   SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object($2::text, $3::text)
+		 WHERE id = $1`, jobID, segmentRecomputeKindKey, segmentRecomputeEffortRanks); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", err
+	}
+	return jobID, nil
 }
 
 // runSegmentToPrivateRecompute refreshes ranks and counts of a segment that
