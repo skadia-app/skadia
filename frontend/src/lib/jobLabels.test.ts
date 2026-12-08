@@ -51,6 +51,14 @@ describe('jobLabels', () => {
     expect(getJobTypeLabel('unknown_private_job')).toBe('Background job')
   })
 
+  it('labels visible task job types and falls back to system maintenance for hidden ones', () => {
+    expect(getJobTypeLabel('geodata.osm_update')).toBe('Kartendaten aktualisieren')
+    expect(getJobTypeLabel('maintenance.purge_deleted_users')).toBe('Gelöschte Konten endgültig entfernen')
+    expect(getJobTypeLabel('osm_delete')).toBe('OSM-Region löschen')
+    expect(getJobTypeLabel('maintenance.token_cleanup')).toBe('Systemwartung')
+    expect(getJobTypeLabel('maintenance.some_future_task')).toBe('Systemwartung')
+  })
+
   it('labels unknown job status and phase values without exposing backend codes', () => {
     expect(getJobStatusLabel('paused')).toBe('Unbekannter Status')
     expect(getJobPhaseLabel('private_backend_phase')).toBe('Unbekannte Phase')

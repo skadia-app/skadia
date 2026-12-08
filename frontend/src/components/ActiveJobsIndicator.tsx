@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
+import { useToast } from '@/lib/toast'
+import { cancelTaskRun, taskApiErrorCode } from '@/api/tasks'
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -31,8 +33,14 @@ function formatElapsed(startedAt: string, t: JobTranslator): string {
   return t('jobs.elapsed.hoursMinutes', { hours, minutes: remainMins.toString().padStart(2, '0') })
 }
 
-function JobRow({ job }: { job: ActiveJob }) {
+/** Admins may cancel running jobs the backend marks as cancellable. */
+export function canCancelJob(job: Pick<ActiveJob, 'status' | 'cancellable'>, isAdmin: boolean): boolean {
+  return isAdmin && job.status === 'running' && job.cancellable === true
+}
+
+export function JobRow({ job, isAdmin }: { job: ActiveJob; isAdmin: boolean }) {
   const { t } = useTranslation()
+  const { addToast } = useToast()
   const isOSMJob = job.job_type === 'osm_import' || job.job_type === 'osm_enrichment'
   const isDataImport =
     job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
@@ -220,21 +228,32 @@ function JobRow({ job }: { job: ActiveJob }) {
           </p>
         )}
       </div>
-      {isOSMJob && job.status === 'running' && (
+      {canCancelJob(job, isAdmin) && (
         <button
+          type="button"
           onClick={async e => {
             e.stopPropagation()
             try {
-              const { apiClient } = await import('@/api/client')
-              await apiClient(`/admin/osm-import/cancel/${job.id}`, { method: 'POST' })
+              await cancelTaskRun(job.id)
+              addToast({ type: 'info', title: t('tasks.cancel.requested') })
             } catch (err) {
-              console.error('Cancel job failed:', err)
+              const code = taskApiErrorCode(err)
+              addToast({
+                type: code === 'not_running' ? 'info' : 'error',
+                title:
+                  code === 'not_running'
+                    ? t('tasks.cancel.notRunning')
+                    : code === 'not_cancellable'
+                      ? t('tasks.cancel.notCancellable')
+                      : t('tasks.cancel.failed'),
+              })
             }
           }}
           className="flex-shrink-0 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors"
-          title={t('jobs.cancelImport')}
+          title={t('jobs.cancelJob')}
+          aria-label={t('jobs.cancelJob')}
         >
-          <X size={12} />
+          <X size={12} aria-hidden="true" />
         </button>
       )}
     </div>
@@ -344,7 +363,7 @@ export function isEnrichmentActive(entry: EnrichmentActivityProgress): boolean {
 
 export default function ActiveJobsIndicator() {
   const { t } = useTranslation()
-  const { user } = useUser()
+  const { user, isAdmin } = useUser()
   useJobStream(user?.user_id ?? '')
   const { jobs, isAnyActive } = useActiveJobs()
   const [open, setOpen] = useState(false)
@@ -417,7 +436,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {runningJobs.map(job => (
-                  <JobRow key={job.id} job={job} />
+                  <JobRow key={job.id} job={job} isAdmin={isAdmin} />
                 ))}
               </div>
             )}
@@ -435,7 +454,7 @@ export default function ActiveJobsIndicator() {
                   <EnrichmentRow key={entry.activityId} entry={entry} />
                 ))}
                 {recentJobs.map(job => (
-                  <JobRow key={job.id} job={job} />
+                  <JobRow key={job.id} job={job} isAdmin={isAdmin} />
                 ))}
               </div>
             )}
