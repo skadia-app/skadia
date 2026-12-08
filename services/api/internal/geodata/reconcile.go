@@ -29,12 +29,9 @@ const retryDelay = 24 * time.Hour
 const recordTimeout = 10 * time.Second
 
 // decisionCodes are the last_error codes that wait for an admin action
-// instead of an automatic retry. The run reads them through needsDecision.
+// instead of an automatic retry; NeedsDecision and the run's queries read
+// them from here.
 var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown}
-
-// needsDecision reports whether an area with this last_error code waits for
-// an admin action instead of being retried automatically.
-func needsDecision(code string) bool { return slices.Contains(decisionCodes, code) }
 
 // DiskPlanner estimates the work an area has to do (the work preview
 // restricted to the area as it stands): the run checks the need of the whole
@@ -151,7 +148,7 @@ func Eligible(a Area, now time.Time) bool {
 	if a.NextAttemptAt != nil && a.NextAttemptAt.After(now) {
 		return false
 	}
-	return a.LastError == nil || !needsDecision(a.LastError.Code)
+	return a.LastError == nil || !NeedsDecision(a.LastError.Code)
 }
 
 // removing reports whether the area waits for a removal.
@@ -1066,7 +1063,7 @@ func (r *Reconciler) recordFailure(ctx context.Context, run *areaRun, info Error
 	if err != nil {
 		return err
 	}
-	retry := !needsDecision(info.Code) && info.Code != CodeInsufficientDisk
+	retry := !NeedsDecision(info.Code) && info.Code != CodeInsufficientDisk
 	tag, err := r.cfg.DB.Exec(ctx, `
 		UPDATE geo_areas a
 		   SET last_error = $3::jsonb,
