@@ -585,15 +585,8 @@
       "tagLabel": "Tag"
     },
     "dem": {
-      "toasts": {
-        "downloadStarted": "DEM-Download gestartet",
-        "downloadFailed": "DEM-Download fehlgeschlagen"
-      },
-      "downloadRunning": "Download läuft...",
-      "updateTiles": "DEM-Kacheln aktualisieren",
-      "downloadTiles": "DEM-Kacheln herunterladen",
       "hgtTiles": "HGT-Kacheln",
-      "statusUnknown": "DEM-Status unbekannt - einmal herunterladen, um Abdeckung zu ermitteln",
+      "statusUnknown": "Höhendaten-Status unbekannt – er wird beim nächsten Lauf der Gebiete mit Höhendaten ermittelt",
       "incomplete": "DEM-Daten unvollständig - für Routing-Tiles erforderlich",
       "noImportedRegions": "Keine importierten Regionen. DEM-Kacheln werden nach dem OSM-Import verfügbar.",
       "sourcesSummary": "Elevation-Datenquellen ({{count}} DB-Raster-Kacheln)",
@@ -1687,7 +1680,6 @@
     },
     "adminMapTiles": {
       "checkingAvailability": "Prüfe Verfügbarkeit...",
-      "scheduleSaveError": "Fehler beim Speichern des Update-Zeitplans",
       "capabilities": {
         "demCorrection": "DEM-Höhenkorrektur",
         "surfaceEnrichment": "Oberflächen-Anreicherung",
@@ -1701,21 +1693,11 @@
         "unavailable": "Nicht verfügbar"
       },
       "routing": {
-        "title": "Routing-Dienste",
         "description": "Verfügbare Routing-Engines und abhängige Karten-Features.",
         "unavailableHint": "Kein Routing-Dienst verfügbar. BRouter benötigt rd5-Segmente und .brf-Profile. BadRouter benötigt Routing-Tiles (mit DEM)."
       },
       "osm": {
-        "title": "OSM-Geodaten",
-        "brouterTitle": "BRouter-Segmente",
-        "description": "Regionen importieren, Lift-Segmente aktualisieren und Statistiken einsehen.",
-        "brouterDescription": "RD5-Segmente für das Core-Routing herunterladen.",
         "empty": "Keine OSM-Daten importiert.",
-        "missingArtifacts": "OSM-Geodaten sind konfiguriert, aber Laufzeit-Artefakte fehlen aktuell. Import- und Aktualisierungsaktionen bleiben verfügbar.",
-        "importAssistant": "Import-Assistent",
-        "importing": "Importiere...",
-        "importLiftSegments": "Lift-Segmente importieren",
-        "importedLiftSegments": "{{count}} Lift-Segmente importiert.",
         "stats": {
           "pois": "POIs",
           "paths": "Wege",
@@ -1733,38 +1715,13 @@
           "landuse": "Landnutzung"
         }
       },
-      "schedule": {
-        "title": "Automatische Karten-Updates",
-        "interval": "Intervall",
-        "weekday": "Wochentag",
-        "dayOfMonth": "Tag des Monats",
-        "time": "Uhrzeit",
-        "nextUpdate": "Nächstes Update: {{date}}",
-        "customHint": "Der Zeitplan wurde unter Admin › Aufgaben festgelegt und lässt sich hier nicht genau darstellen. Die Auswahl zeigt den nächstliegenden Wert; eine Änderung hier ersetzt den Zeitplan.",
-        "runsHint": "Nächste Läufe und Verlauf zeigt Admin › Aufgaben.",
-        "options": {
-          "manual": "Aus (manuell)",
-          "weekly": "Wöchentlich",
-          "monthly": "Monatlich"
-        },
-        "weekdays": {
-          "monday": "Montag",
-          "tuesday": "Dienstag",
-          "wednesday": "Mittwoch",
-          "thursday": "Donnerstag",
-          "friday": "Freitag",
-          "saturday": "Samstag",
-          "sunday": "Sonntag"
-        }
-      },
       "dem": {
-        "title": "Höhendaten (DEM)",
         "description": "Digitales Höhenmodell für Höhenkorrektur und Routing.",
         "active": "DEM aktiv",
         "missingArtifacts": "Höhendaten sind konfiguriert, aber die Korrektur-Artefakte sind aktuell nicht verfügbar. Downloads bleiben verfügbar."
       },
       "offline": {
-        "title": "Offline-Karte",
+        "title": "Kachel-Server und Offline-Karte",
         "description": "Quellen für Vektorkacheln und Offline-Basemap.",
         "tileServer": "Vektorkachel-Server",
         "tileServerDescription": "Lokaler Vektorkachel-Server, erreichbar über den authentifizierten API-Proxy unter",
@@ -1772,30 +1729,6 @@
         "basemap": "Offline-Basemap (PMTiles)",
         "basemapDescription": "PMTiles-Datei als Offline-Basemap für die Kartenansicht.",
         "missingArtifacts": "Offline-Karten sind konfiguriert, aber die PMTiles-Artefakte sind aktuell nicht verfügbar."
-      },
-      "osmCategories": {
-        "summit": "Gipfel",
-        "pass": "Pässe",
-        "settlement": "Siedlungen",
-        "gastronomy": "Gastronomie",
-        "accommodation": "Unterkünfte",
-        "shelter": "Schutzhütten",
-        "water_supply": "Wasserversorgung",
-        "infrastructure": "Infrastruktur",
-        "parking": "Parkplätze",
-        "barrier": "Sperren",
-        "transport": "Transport",
-        "aerodrome": "Flugplätze",
-        "viewpoint": "Aussichtspunkte",
-        "shop": "Läden",
-        "sport": "Sport",
-        "shooting_range": "Schießstände",
-        "wind_turbine": "Windkraftanlagen",
-        "camping": "Campingplätze",
-        "information": "Informationsstellen",
-        "landmark": "Sehenswürdigkeiten",
-        "religious": "Religiöse Stätten",
-        "unknown": "Unbekannte Kategorie"
       }
     },
     "adminStorageLimits": {
@@ -5943,185 +5876,6 @@
     "powerPhaseLegend": {
       "left": "Linke Power Phase",
       "right": "Rechte Power Phase"
-    }
-  },
-  "osm": {
-    "import": {
-      "title": "OSM-Import",
-      "download_failed": "OSM-Download fehlgeschlagen",
-      "regions": "Regionen",
-      "loadingRegions": "Regionen werden geladen...",
-      "largeRegionTitleSuffix": " - große Region",
-      "dataCategories": "Datenkategorien",
-      "selectAll": "Alle auswählen",
-      "deselectAll": "Alle abwählen",
-      "deselectGroup": "Gruppe abwählen",
-      "afterImport": "Nach dem Import",
-      "selectionSummary": "{{regions}} Regionen, {{categories}} Kategorien ausgewählt",
-      "start": "Import starten",
-      "starting": "Starte...",
-      "groups": {
-        "pois": "POIs",
-        "ways": "Wege",
-        "areas": "Flächen"
-      },
-      "categories": {
-        "summits": "Gipfel",
-        "passes": "Pässe",
-        "settlements": "Siedlungen",
-        "gastronomy": "Gastronomie",
-        "accommodation": "Unterkünfte",
-        "infrastructure": "Infrastruktur",
-        "transport": "Transport",
-        "viewpoints": "Aussichtspunkte",
-        "shops": "Geschäfte",
-        "sport": "Sport",
-        "camping": "Camping",
-        "information": "Information",
-        "landmarks": "Landmarken",
-        "religion": "Religion",
-        "windTurbines": "Windräder",
-        "ways": "Wege",
-        "lifts": "Lifte",
-        "pistes": "Pisten",
-        "climbing": "Klettern",
-        "ferries": "Fähren",
-        "routes": "Routen",
-        "waterways": "Gewässer",
-        "forests": "Wälder",
-        "glaciers": "Gletscher",
-        "wetlands": "Feuchtgebiete",
-        "boundaries": "Grenzen",
-        "landuse": "Landnutzung",
-        "railways": "Bahnen"
-      },
-      "dependencies": {
-        "requiresEnrichment": "Benötigt Route-Membership",
-        "requiresDemDownload": "Benötigt DEM-Download"
-      },
-      "toasts": {
-        "started": "OSM-Import gestartet",
-        "statusHint": "Der Fortschritt erscheint in den aktiven Jobs.",
-        "startFailed": "OSM-Import konnte nicht gestartet werden"
-      },
-      "options": {
-        "routeMembership": "Route-Membership berechnen",
-        "routeMembershipHint": "für POI-/Routen-Zuordnung",
-        "downloadDem": "DEM herunterladen",
-        "downloadDemHint": "für Höhen- und Routing-Tiles",
-        "alreadyAvailable": "bereits verfügbar",
-        "buildCoverage": "Coverage-Grids bauen",
-        "buildCoverageHint": "für Terra Incognita",
-        "buildRoutingTiles": "Routing-Tiles bauen",
-        "buildRoutingTilesHint": "für Offline-Routing",
-        "buildBrouter": "BRouter-Segmente bauen",
-        "buildBrouterHint": "für BRouter-Routing"
-      },
-      "storage": {
-        "title": "Speicherabschätzung",
-        "pbfDownload": "PBF-Download",
-        "demElevation": "DEM-Höhenkacheln",
-        "tileEstimate": "({{count}} Kacheln geschätzt)",
-        "routingCoverage": "Routing/Coverage",
-        "total": "Gesamt",
-        "available": "Verfügbar",
-        "multiplierHint": "Schätzung inklusive Importtabellen und abgeleiteter Routing-/Coverage-Daten."
-      },
-      "warnings": {
-        "replaceCategories": "Vorhandene Daten gleicher Kategorien in gewählten Regionen werden ersetzt.",
-        "largeRegions": "Große Regionen können lange laufen und viel Speicher benötigen.",
-        "resourceUsage": "Importe, DEM und Routing-Tiles können CPU, RAM und I/O stark belasten."
-      }
-    },
-    "regions": {
-      "toasts": {
-        "regionRemoved": "Region entfernt",
-        "regionRemoveFailed": "Region konnte nicht entfernt werden",
-        "importCanceled": "Import abgebrochen",
-        "importCancelFailed": "Import konnte nicht abgebrochen werden",
-        "enrichmentStarted": "Route-Membership gestartet",
-        "enrichmentStartFailed": "Route-Membership konnte nicht gestartet werden",
-        "tileBuildStarted": "Tile-Build gestartet",
-        "tileBuildStartFailed": "Tile-Build konnte nicht gestartet werden",
-        "brouterBuildStarted": "BRouter-Build gestartet",
-        "brouterBuildStartFailed": "BRouter-Build konnte nicht gestartet werden",
-        "brouterDownloadStarted": "BRouter-Download gestartet",
-        "brouterDownloadStartFailed": "BRouter-Download konnte nicht gestartet werden",
-        "coverageBuildStarted": "Coverage-Build gestartet",
-        "coverageBuildStartFailed": "Coverage-Build konnte nicht gestartet werden",
-        "incrementalUpdateStarted": "Inkrementelles Update gestartet",
-        "updateStartFailed": "Update konnte nicht gestartet werden",
-        "batchUpdateStarted": "Batch-Update gestartet",
-        "batchUpdateStartFailed": "Batch-Update konnte nicht gestartet werden"
-      },
-      "batchUpdate": {
-        "title": "Alle Regionen aktualisieren?",
-        "message": "Alle importierten Regionen mit Replication-URL aktualisieren. Routing-Tiles optional danach neu bauen.",
-        "no": "Nur OSM aktualisieren",
-        "yesBuildTiles": "Aktualisieren + Tiles bauen",
-        "running": "Aktualisierung läuft...",
-        "allRegions": "Alle Regionen aktualisieren"
-      },
-      "brouter": {
-        "title": "BRouter-Segmente",
-        "downloadCatalogDescription": "BRouter-Segmente können ohne vollständige lokale Geodaten geladen werden.",
-        "rd5Download": "RD5-Download",
-        "description": "BRouter-Segmente lokal erzeugen oder vorgebaute RD5-Dateien laden.",
-        "localGenerate": "Lokal erzeugen",
-        "downloadFromBrouter": "Von brouter.de herunterladen"
-      },
-      "actions": {
-        "download": "Herunterladen",
-        "generate": "Generieren",
-        "build": "Bauen",
-        "buildTiles": "Tiles bauen",
-        "calculate": "Berechnen",
-        "incrementalUpdate": "Inkrementelles Update",
-        "reimportRegion": "Region erneut importieren",
-        "remove": "Entfernen",
-        "removeFromTracking": "Aus Tracking entfernen"
-      },
-      "hints": {
-        "allCatalogRegions": "Alle Regionen aus dem Katalog verfügbar.",
-        "noImportedRegions": "Keine importierten Regionen verfügbar.",
-        "onlyImportedRegions": "Nur importierte Regionen auswählbar.",
-        "onlyRegionsWithPbf": "Nur Regionen mit lokalem PBF auswählbar."
-      },
-      "importRunning": "OSM-Import läuft",
-      "incompleteImportWarning": "OSM-Daten sind markiert, aber keine importierten Regionen gefunden. Prüfe den Importstatus.",
-      "importedRegions": "Importierte Regionen",
-      "osmDataSize": "OSM-Daten: {{size}}",
-      "total": "Gesamt",
-      "empty": "Noch keine OSM-Regionen importiert.",
-      "table": {
-        "region": "Region",
-        "continent": "Kontinent",
-        "imported": "Importiert",
-        "dataDate": "Datenstand",
-        "categories": "Kategorien",
-        "size": "Größe",
-        "status": "Status",
-        "actions": "Aktionen"
-      },
-      "status": {
-        "imported": "Importiert",
-        "importing": "Importiert...",
-        "needsRedownload": "Update verfügbar",
-        "error": "Fehler"
-      },
-      "delete": {
-        "title": "Region entfernen?",
-        "message": "\"{{label}}\" aus dem OSM-Tracking entfernen?"
-      },
-      "pipelineActions": "Pipeline-Aktionen",
-      "pipeline": {
-        "routeMembershipDescription": "OSM-Objekte Routen, Segmenten und Aktivitäten zuordnen.",
-        "routingTilesDescription": "Routing-Tiles aus importierten OSM- und DEM-Daten bauen.",
-        "coverageDescription": "Coverage-Grids für erkundete und unbekannte Kartenbereiche bauen.",
-        "routeMembershipTitle": "Route-Membership",
-        "routingTilesTitle": "Routing-Tiles",
-        "coverageTitle": "Coverage-Grids"
-      }
     }
   },
   "lift": {

@@ -95,15 +95,8 @@ export function invalidateQueriesForCompletedJob(queryClient: QueryClient, job: 
     return
   }
 
-  if (job.job_type === 'osm_import') {
+  if (job.job_type === 'osm_import' || job.job_type === 'osm_enrichment') {
     queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions-status'] })
-    return
-  }
-
-  if (job.job_type === 'osm_enrichment') {
-    queryClient.invalidateQueries({ queryKey: ['osm-status'] })
-    queryClient.invalidateQueries({ queryKey: ['osm-regions'] })
     return
   }
 
