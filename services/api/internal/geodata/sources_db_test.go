@@ -5,7 +5,9 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -163,10 +165,14 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 	ctx := context.Background()
 	li, _ := osm.RegionByID("liechtenstein")
 	ie, _ := osm.RegionByID("ireland") // alias of the upstream entry
+	at, _ := osm.RegionByID("austria")
 	old := "https://example.invalid/old-updates"
+	// The same feed under the older path scheme.
+	atOld := strings.TrimSuffix(at.UpdatesURL, "/updates") + "-updates"
 	for _, s := range []Source{
 		{ID: "liechtenstein", PBFURL: "https://example.invalid/li.osm.pbf", ReplicationURL: &old, State: SourcePresent,
-			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700))},
+			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700)), SourceTimestamp: ptr(time.Now().UTC())},
+		{ID: "austria", PBFURL: at.URL, ReplicationURL: &atOld, State: SourcePresent, Sequence: ptr(int64(4800))},
 		{ID: "ireland", PBFURL: "https://example.invalid/ie.osm.pbf", State: SourceKnown},
 		{ID: "testland", PBFURL: "https://example.invalid/tl.osm.pbf", ReplicationURL: &old, State: SourceKnown},
 	} {
@@ -175,13 +181,20 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 		}
 	}
 	n, err := RefreshSourceURLs(ctx, tx)
-	if err != nil || n != 2 {
+	if err != nil || n != 3 {
 		t.Fatalf("changed %d, %v", n, err)
 	}
+	// Another feed: the sequence counted in the old one is cleared, the
+	// file stays present with its timestamp.
 	s, _ := GetSource(ctx, tx, "liechtenstein")
 	if s.PBFURL != li.URL || s.ReplicationURL == nil || *s.ReplicationURL != li.UpdatesURL ||
-		s.State != SourcePresent || s.Sequence == nil || *s.Sequence != 4700 {
+		s.State != SourcePresent || s.Sequence != nil || s.SourceTimestamp == nil {
 		t.Fatalf("liechtenstein = %+v", s)
+	}
+	// The same feed under the older path scheme keeps its sequence.
+	s, _ = GetSource(ctx, tx, "austria")
+	if s.ReplicationURL == nil || *s.ReplicationURL != at.UpdatesURL || s.Sequence == nil || *s.Sequence != 4800 {
+		t.Fatalf("austria = %+v", s)
 	}
 	s, _ = GetSource(ctx, tx, "ireland")
 	if s.PBFURL != ie.URL || s.ReplicationURL == nil || *s.ReplicationURL != ie.UpdatesURL {

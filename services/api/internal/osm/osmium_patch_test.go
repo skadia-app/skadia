@@ -86,17 +86,17 @@ func TestPatchPBFFromTooOld(t *testing.T) {
 	}
 }
 
-// A server behind the stored sequence is another feed (the replication URL
-// changed): the file needs a new download, nothing is patched.
-func TestPatchPBFFromServerBehindIsTooOld(t *testing.T) {
+// A server behind the stored sequence (a mirror briefly behind) leaves the
+// file as it is: up to date at the stored sequence, without timestamp.
+func TestPatchPBFFromServerBehindKeepsTheFile(t *testing.T) {
 	srv, client, diffs := replicationServer(t, 99)
 	pbf := filepath.Join(t.TempDir(), "area-latest.osm.pbf")
 	if err := os.WriteFile(pbf, []byte("pbf"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := PatchPBFFrom(context.Background(), client, pbf, srv.URL+"/updates", 100)
-	if !errors.Is(err, ErrTooOld) {
-		t.Fatalf("err = %v, want ErrTooOld", err)
+	res, err := PatchPBFFrom(context.Background(), client, pbf, srv.URL+"/updates", 100)
+	if err != nil || res.Patched || res.Sequence != 100 || !res.Timestamp.IsZero() {
+		t.Fatalf("result = %+v, %v", res, err)
 	}
 	if diffs.Load() != 0 {
 		t.Fatalf("diffs requested: %d", diffs.Load())

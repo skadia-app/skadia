@@ -120,10 +120,11 @@ func CleanupMergedPBF(dataDir string) {
 	os.Remove(filepath.Join(dataDir, "import-ready.osm.pbf"))
 }
 
-// ErrTooOld is returned by PatchPBFFrom when the PBF is more than 90 diffs behind
-// the replication server, making incremental update impractical, or when the
-// server is behind the PBF (another feed); the file must be downloaded again.
-var ErrTooOld = fmt.Errorf("PBF too old for incremental update (>90 days)")
+// ErrTooOld is returned by PatchPBFFrom when the PBF is more than
+// maxPatchDiffs diffs behind the replication server, making incremental
+// update impractical; the file must be downloaded again.
+var ErrTooOld = fmt.Errorf("PBF too old for incremental update (more than %d diffs behind the replication server)",
+	maxPatchDiffs)
 
 // formatSequence converts an integer sequence number to the replication
 // server's three-level directory path format, e.g. 4722 → "000/004/722".
@@ -220,20 +221,22 @@ type PatchResult struct {
 // replication base URL, sequence and timestamp in its header, and replaces
 // pbfPath by rename.
 //
-// Returns ErrTooOld when more than 90 diffs are missing or when the server's
-// sequence is below lastSeq (another feed). On any error pbfPath is
-// unchanged.
+// Returns ErrTooOld when more than maxPatchDiffs diffs are missing. A server
+// whose sequence is below lastSeq (a mirror or cache briefly behind) leaves
+// the file as it is, reported up to date at lastSeq without timestamp; the
+// caller resets the stored sequence when the feed itself changes. On any
+// error pbfPath is unchanged.
 func PatchPBFFrom(ctx context.Context, client *httpfetch.Client, pbfPath, replicationURL string, lastSeq int) (PatchResult, error) {
 	state, err := FetchReplicationState(ctx, client, replicationURL)
 	if err != nil {
 		return PatchResult{}, fmt.Errorf("patchPBF: %w", err)
 	}
 	if state.Sequence < lastSeq {
-		// A server behind the stored sequence is another feed (the
-		// replication URL changed): its diffs cannot continue the file.
-		slog.Warn("osm patch: replication server is behind the file, a new download is needed",
+		// Behind the file on the same feed: nothing to apply. Its
+		// timestamp belongs to the older state and is not returned.
+		slog.Warn("osm patch: replication server is behind the file, keeping the file as it is",
 			"server_seq", state.Sequence, "file_seq", lastSeq)
-		return PatchResult{}, ErrTooOld
+		return PatchResult{Sequence: lastSeq}, nil
 	}
 	if state.Sequence == lastSeq {
 		slog.Info("osm patch: PBF already up to date", "seq", lastSeq)
