@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
@@ -70,43 +69,6 @@ type osmImportRequest struct {
 
 func (r osmImportRequest) shouldRunEnrichment() bool {
 	return r.RunEnrichment == nil || *r.RunEnrichment
-}
-
-// CancelOSMImport bricht einen laufenden OSM-Import ab.
-// POST /api/v1/admin/osm-import/cancel/{jobID}
-func (h *Handler) CancelOSMImport(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyOSMImport) {
-		return
-	}
-	jobID := chi.URLParam(r, "jobID")
-	if jobID == "" {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "missing job ID", r.URL.Path)
-		return
-	}
-	// With the scheduler running, the cancel request reaches the job on
-	// whichever instance owns it; the job then ends its own row.
-	if e := tasks.Default(); e != nil {
-		if err := e.CancelRun(r.Context(), jobID); err != nil {
-			if te, ok := tasks.AsError(err); ok {
-				httputil.WriteJSON(w, te.HTTPStatus(), map[string]string{"error": te.Code})
-				return
-			}
-			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-			return
-		}
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
-		return
-	}
-	_, err := h.DB.Pool.Exec(r.Context(),
-		`UPDATE background_jobs SET status = 'failed',
-		 finished_at = now(), error = COALESCE(error, 'cancelled')
-		 WHERE id = $1 AND status IN ('running', 'pending')`, jobID)
-	if err != nil {
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
-		return
-	}
-	shutdown.Cancel(jobID)
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "cancelled"})
 }
 
 // ListOSMRegions gibt den Regions-Katalog zurück.
