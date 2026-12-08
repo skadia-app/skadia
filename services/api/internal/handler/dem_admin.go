@@ -14,7 +14,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // DownloadDEM triggers a background DEM download for specified or all imported regions.
@@ -123,19 +123,26 @@ func (h *Handler) DownloadDEM(w http.ResponseWriter, r *http.Request) {
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		result, err := dem.DownloadMissingTiles(ctx, cfg, allCells, func(completed, total int64) {
 			h.DB.UpdateBackgroundJobProgress(ctx, jobID, completed)
 		})
+		// The row is ended with a fresh context: ctx may be cancelled.
+		bgCtx := context.Background()
+		if code := legacyJobStopCode(ctx); code != "" {
+			slog.Info("dem download stopped", "job_id", jobID, "reason", code)
+			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, code)
+			return
+		}
 		if err != nil {
 			slog.Error("dem download failed", "error", err)
-			h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+			h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 				MessageCode: "admin.dem.download.failed",
 				StatusCode:  "failed",
 				EntityKey:   "dem.download",
 				Params:      map[string]any{"error": err.Error()},
 			})
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, err.Error())
 			return
 		}
 
@@ -146,7 +153,7 @@ func (h *Handler) DownloadDEM(w http.ResponseWriter, r *http.Request) {
 			// More than 50% non-ocean failures = mark as failed
 			nonOcean := len(allCells) - result.OceanSkip - result.Skipped
 			if nonOcean > 0 && result.Failed > nonOcean/2 {
-				h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+				h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 					MessageCode: "admin.dem.download.failed",
 					StatusCode:  "failed",
 					EntityKey:   "dem.download",
@@ -157,13 +164,13 @@ func (h *Handler) DownloadDEM(w http.ResponseWriter, r *http.Request) {
 						"failed":     result.Failed,
 					},
 				})
-				h.DB.CompleteBackgroundJob(ctx, jobID, true, msg)
+				_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, true, msg)
 				return
 			}
 		}
 		slog.Info("dem download complete", "downloaded", result.Downloaded, "skipped", result.Skipped,
 			"ocean", result.OceanSkip, "failed", result.Failed)
-		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
+		h.setBackgroundJobI18nMetadata(bgCtx, jobID, adminJobI18n{
 			MessageCode: "admin.dem.download.completed",
 			StatusCode:  "completed",
 			EntityKey:   "dem.download",
@@ -174,7 +181,7 @@ func (h *Handler) DownloadDEM(w http.ResponseWriter, r *http.Request) {
 				"failed":     result.Failed,
 			},
 		})
-		h.DB.CompleteBackgroundJob(ctx, jobID, false, msg)
+		_ = h.DB.CompleteBackgroundJob(bgCtx, jobID, false, msg)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
