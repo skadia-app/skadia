@@ -10358,7 +10358,11 @@
       "freed": "libera {{size}}",
       "conditional": "(solo con nuovi dati)",
       "conditionalNote": "I passaggi «solo con nuovi dati» vengono eseguiti solo se l'aggiornamento porta nuovi dati cartografici; i valori sono una stima massima.",
-      "rejected": "Non è possibile così: {{reason}}"
+      "rejected": "Non è possibile così: {{reason}}",
+      "sourceSizeUnknown": "dimensione sconosciuta",
+      "sourcePresent": "presente",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Fonti: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dura circa {{duration}}. Nel frattempo non viene eseguito nessun altro lavoro sui geodati; un riavvio del server durante l'importazione o l'arricchimento fa ricominciare quel passaggio.",
@@ -10369,7 +10373,12 @@
       "source_shared": "{{area}}: il file cartografico viene mantenuto perché lo usa {{areas}}.",
       "size_unknown": "La dimensione del file cartografico {{source}} è sconosciuta; download e spazio su disco sono calcolati senza di esso.",
       "disk_check_failed": "Non è stato possibile controllare lo spazio libero su ogni disco.",
-      "categories_unknown": "{{area}}: nessuna delle categorie scelte esiste in questa versione; l'importazione non riesce finché non scegli di nuovo le categorie."
+      "categories_unknown": "{{area}}: nessuna delle categorie scelte esiste in questa versione; l'importazione non riesce finché non scegli di nuovo le categorie.",
+      "inside_area": "Il ritaglio si trova interamente in {{area}}; ha senso solo per altre funzioni.",
+      "approximate_border": "Il confine tra {{a}} e {{b}} è solo approssimativo. Aggiungi uno dei paesi come regione intera per renderlo esatto.",
+      "source_missingNoSource": "{{area}}: una regione di questa zona non esiste più; il suo file cartografico non può più essere scaricato. Aggiungi di nuovo la zona.",
+      "source_missing": "{{area}}: la regione {{source}} non esiste più; il suo file cartografico non può più essere scaricato. Aggiungi di nuovo la zona.",
+      "outside_coverage": "Parti del ritaglio si trovano al di fuori dei dati cartografici disponibili (il mare aperto è il caso normale)."
     },
     "presets": {
       "all": "Tutto (standard del server)",

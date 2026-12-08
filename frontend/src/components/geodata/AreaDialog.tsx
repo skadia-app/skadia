@@ -665,6 +665,7 @@ export default function AreaDialog({ mode, area, areas, offered, defaults, allCa
                 error={planQuery.isError ? planQuery.error : undefined}
                 errorText={errorText}
                 areaLabel={areaLabel}
+                sourceName={src => regionName(catalogEntry(src.id) ?? { id: src.id, label: src.label })}
                 ignoreDisk={ignoreDisk}
                 onIgnoreDiskChange={setIgnoreDisk}
               />

@@ -15,6 +15,10 @@ export const BACKEND_PLAN_WARNINGS: { code: string; params: Record<string, unkno
   { code: 'disk_check_failed', params: { errors: ['statfs /data/osm: permission denied'] } },
   { code: 'shared_cells', params: { area: 'region-b', kind: 'coverage_cell', areas: ['region-c'] } },
   { code: 'categories_unknown', params: { area: 'region-b' } },
+  { code: 'outside_coverage', params: { area: 'region-b' } },
+  { code: 'source_missing', params: { area: 'region-b', source: 'region-c' } },
+  { code: 'approximate_border', params: { area: 'region-b', a: 'AT', b: 'IT' } },
+  { code: 'inside_area', params: { area: 'region-c' } },
 ]
 
 /**

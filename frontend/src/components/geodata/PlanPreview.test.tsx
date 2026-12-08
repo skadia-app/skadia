@@ -20,6 +20,41 @@ describe('PlanPreview', () => {
     expect(screen.getByText('Höhendaten (18 Zellen)')).toBeInTheDocument()
   })
 
+  it('lists the sources of a rectangle with download size or presence, and the rectangle warnings', () => {
+    const plan = makePlan()
+    plan.areas[0].id = 'new-1'
+    plan.areas[0].steps.splice(1, 0, {
+      step: 'osm_extract',
+      volumes: [{ name: 'osm', persistent: 10 * 1024 ** 2, transient: 10 * 1024 ** 2 }],
+      seconds: 60,
+      basis: 'default',
+    })
+    plan.areas[0].sources = [
+      { id: 'region-b-north', label: 'Region B North', state: 'known', download_bytes: 380 * 1024 * 1024 },
+      { id: 'austria', label: 'Österreich', state: 'present', download_bytes: 0 },
+      { id: 'region-x', label: 'Region X', state: 'known' },
+    ]
+    plan.warnings = [
+      { code: 'outside_coverage', params: { area: 'new-1' } },
+      { code: 'approximate_border', params: { area: 'new-1', a: 'AT', b: 'IT' } },
+      { code: 'inside_area', params: { area: 'region-b' } },
+    ]
+    render(
+      <PlanPreview
+        plan={plan}
+        areaLabel={id => (id === 'new-1' ? 'Dolomiten' : label(id))}
+        sourceName={src => (src.id === 'austria' ? 'Österreich' : src.label)}
+      />,
+    )
+    expect(screen.getByText('Ausschnitt erstellen')).toBeInTheDocument()
+    expect(
+      screen.getByText('Quellen: Region B North (380 MB), Österreich (vorhanden) und Region X (Größe unbekannt)'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten/)).toBeInTheDocument()
+    expect(screen.getByText(/Ländergrenze zwischen Österreich und Italien ist nur näherungsweise/)).toBeInTheDocument()
+    expect(screen.getByText(/vollständig in Region B;/)).toBeInTheDocument()
+  })
+
   it('names figures from earlier runs as such', () => {
     const plan = makePlan()
     plan.areas[0].basis = 'measured'
