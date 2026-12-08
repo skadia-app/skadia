@@ -1269,7 +1269,11 @@
       "shadowfsReconcile": "Controllo coerenza archiviazione file",
       "shadowfsRename": "Rinomina archiviazione file",
       "compressionToggle": "Attiva/disattiva compressione dati",
-      "deviceOrphanCleanup": "Pulisci dispositivi orfani"
+      "deviceOrphanCleanup": "Pulisci dispositivi orfani",
+      "geodataOsmUpdate": "Aggiorna i dati cartografici",
+      "maintenancePurgeDeletedUsers": "Rimuovi definitivamente gli account eliminati",
+      "osmDelete": "Elimina regione OSM",
+      "maintenance": "Manutenzione di sistema"
     },
     "status": {
       "running": "In esecuzione",
@@ -1368,7 +1372,8 @@
         "done": "Completato",
         "error": "Errore"
       }
-    }
+    },
+    "cancelJob": "Annulla job"
   },
   "notifications": {
     "panelTitle": "Notifiche",
@@ -1572,7 +1577,8 @@
       "status": "Stato",
       "storage": "Storage",
       "system": "Sistema",
-      "maps": "Mappe & tiles"
+      "maps": "Mappe & tiles",
+      "tasks": "Attività"
     },
     "mlService": {
       "title": "Servizio ML",
@@ -10031,6 +10037,271 @@
       "commute_auto": {
         "label": "Pendolarismo",
         "description": "Impostata automaticamente per attività di pendolarismo rilevate."
+      }
+    }
+  },
+  "tasks": {
+    "loadError": "Impossibile caricare le attività.",
+    "noWorkerBanner": "Nessuna istanza esegue attività",
+    "noWorkerBannerHint": "Le attività pianificate restano in sospeso e partono non appena un'istanza esegue attività.",
+    "empty": "–",
+    "scheduled": {
+      "title": "Pianificate",
+      "emptyList": "Nessuna attività pianificata.",
+      "columns": {
+        "name": "Nome",
+        "schedule": "Pianificazione",
+        "nextRun": "Prossima esecuzione",
+        "lastRun": "Ultima esecuzione",
+        "result": "Risultato",
+        "actions": "Azioni"
+      },
+      "disabled": "Disattivata",
+      "running": "In esecuzione",
+      "never": "Mai",
+      "rerunPending": "Nuova esecuzione richiesta",
+      "maintenanceGroup": "Manutenzione di sistema ({{count}})",
+      "maintenanceAllOk": "tutto in ordine",
+      "maintenanceFailed_one": "{{count}} non riuscita",
+      "maintenanceFailed_other": "{{count}} non riuscite"
+    },
+    "status": {
+      "running": "In esecuzione",
+      "completed": "Riuscita",
+      "failed": "Non riuscita",
+      "queued": "In attesa",
+      "pending": "In attesa",
+      "unknown": "Sconosciuto"
+    },
+    "actions": {
+      "runNow": "Esegui ora",
+      "runNowFor": "Esegui ora: {{name}}",
+      "edit": "Modifica",
+      "editFor": "Modifica: {{name}}",
+      "cancelRun": "Annulla",
+      "cancelRunFor": "Annulla esecuzione: {{name}}",
+      "loadMore": "Carica altri"
+    },
+    "runNow": {
+      "requested": "Esecuzione richiesta",
+      "queued": "In esecuzione – seguirà un'altra esecuzione",
+      "failed": "Impossibile richiedere l'esecuzione",
+      "disabled": "La pianificazione è disattivata."
+    },
+    "history": {
+      "title": "Cronologia",
+      "description": "Le ultime {{count}} esecuzioni, dalla più recente.",
+      "showMaintenance": "Mostra manutenzione di sistema",
+      "emptyList": "Ancora nessuna esecuzione.",
+      "columns": {
+        "task": "Attività",
+        "start": "Inizio",
+        "duration": "Durata",
+        "result": "Risultato",
+        "trigger": "Avvio",
+        "actions": "Azioni"
+      },
+      "attempt": "Tentativo {{attempt}}"
+    },
+    "triggeredBy": {
+      "schedule": "Pianificazione",
+      "manual": "Manuale",
+      "retry": "Nuovo tentativo",
+      "event": "Evento",
+      "start": "Avvio del server",
+      "task": "Altra attività",
+      "unknown": "Sconosciuto"
+    },
+    "cancel": {
+      "requested": "Annullamento richiesto",
+      "notRunning": "L'esecuzione è già terminata.",
+      "notCancellable": "Questa esecuzione non può essere annullata.",
+      "failed": "Annullamento non riuscito"
+    },
+    "duration": {
+      "seconds": "{{seconds}} s",
+      "minutes": "{{minutes}} min {{seconds}} s",
+      "hours": "{{hours}} h {{minutes}} min"
+    },
+    "timing": {
+      "minutes_one": "ogni minuto",
+      "minutes_other": "ogni {{count}} minuti",
+      "hours_one": "ogni ora",
+      "hours_other": "ogni {{count}} ore",
+      "days_one": "ogni 24 ore",
+      "days_other": "ogni {{count}} giorni",
+      "daily_one": "ogni giorno {{time}} {{zone}}",
+      "daily_other": "ogni {{count}} giorni {{time}} {{zone}}",
+      "weekly_one": "ogni settimana {{weekday}} {{time}} {{zone}}",
+      "weekly_other": "ogni {{count}} settimane {{weekday}} {{time}} {{zone}}",
+      "monthly_one": "ogni mese il giorno {{day}} {{time}} {{zone}}",
+      "monthly_other": "ogni {{count}} mesi il giorno {{day}} {{time}} {{zone}}",
+      "once": "una volta {{datetime}} {{zone}}",
+      "event": "su evento",
+      "since": "{{schedule}} dal {{date}}"
+    },
+    "window": {
+      "note": "Il lavoro inizia nella finestra di manutenzione dalle {{time}} ({{zone}})",
+      "affectedTitle": "Queste pianificazioni sono fuori dalla finestra di manutenzione. Il loro lavoro inizia alla prossima apertura:"
+    },
+    "settings": {
+      "title": "Impostazioni",
+      "timezone": "Fuso orario",
+      "timezoneHint": "Predefinito per le nuove pianificazioni e fuso orario della finestra di manutenzione.",
+      "window": "Finestra di manutenzione",
+      "windowHint": "Il lavoro cartografico automatico parte solo all'interno della finestra. Le esecuzioni che avvii tu stesso ne sono escluse.",
+      "windowStart": "Inizio",
+      "windowEnd": "Fine",
+      "windowInvalid": "Inizio e fine devono essere diversi.",
+      "minFreeDisk": "Riserva minima di spazio (GB)",
+      "minFreeDiskHint": "Spazio libero che deve restare su ogni file system dopo un'esecuzione.",
+      "minFreeDiskInvalid": "Inserisci un numero maggiore o uguale a 0.",
+      "dbOnDataVolume": "Il database si trova sul volume dati",
+      "dbOnDataVolumeHint": "Se attivo, la crescita prevista del database conta sullo spazio libero del volume cartografico.",
+      "geodataLimit": "Limite di tempo per il lavoro cartografico (ore)",
+      "geodataLimitHint": "Minimo per regione: le regioni più grandi ricevono automaticamente più tempo. 0 disattiva il limite.",
+      "geodataLimitInvalid": "Sono consentite da 0 a 720 ore.",
+      "save": "Salva",
+      "saved": "Impostazioni salvate",
+      "saveFailed": "Impossibile salvare le impostazioni"
+    },
+    "workers": {
+      "title": "Istanze",
+      "summary_one": "{{count}} istanza esegue attività",
+      "summary_other": "{{count}} istanze eseguono attività",
+      "emptyList": "Nessuna istanza registrata.",
+      "columns": {
+        "host": "Host",
+        "started": "Avviata",
+        "heartbeat": "Ultimo segnale",
+        "state": "Stato",
+        "runsTasks": "Esegue attività",
+        "volumes": "Volumi"
+      },
+      "alive": "Raggiungibile",
+      "dead": "Non raggiungibile",
+      "yes": "Sì",
+      "no": "No",
+      "noVolumes": "nessuno"
+    },
+    "editor": {
+      "title": "Modifica pianificazione",
+      "frequency": "Frequenza",
+      "frequencies": {
+        "once": "Una volta",
+        "interval": "Intervallo",
+        "daily": "Giornaliera",
+        "weekly": "Settimanale",
+        "monthly": "Mensile"
+      },
+      "every": "Ogni",
+      "everyUnit": {
+        "daily_one": "giorno",
+        "daily_other": "giorni",
+        "weekly_one": "settimana",
+        "weekly_other": "settimane",
+        "monthly_one": "mese",
+        "monthly_other": "mesi"
+      },
+      "anchor": "dal",
+      "anchorHint": "Primo giorno del ritmo.",
+      "time": "Ora",
+      "weekday": "Giorno della settimana",
+      "day": "Giorno del mese",
+      "dayHint": "Nei mesi più brevi l'ultimo giorno.",
+      "timezone": "Fuso orario",
+      "intervalValue": "Ogni",
+      "intervalUnit": "Unità",
+      "intervalUnits": {
+        "minutes": "minuti",
+        "hours": "ore",
+        "days": "giorni"
+      },
+      "onceDate": "Data",
+      "preview": "Prossime esecuzioni",
+      "previewLoading": "Calcolo in corso …",
+      "previewError": "Anteprima non disponibile.",
+      "previewEmpty": "Nessuna ulteriore esecuzione.",
+      "lockedTiming": "La pianificazione di questa attività è definita dalla configurazione del server e non può essere modificata qui.",
+      "eventTiming": "Questa attività parte su eventi; il suo orario non si può impostare.",
+      "enabled": "Attiva",
+      "requiredHint": "Questa attività è necessaria al funzionamento e non può essere disattivata.",
+      "params": "Opzioni",
+      "save": "Salva",
+      "cancel": "Annulla",
+      "saved": "Pianificazione salvata",
+      "saveFailed": "Impossibile salvare la pianificazione",
+      "errors": {
+        "time": "Inserisci un orario.",
+        "weekday": "Scegli un giorno della settimana.",
+        "day": "Inserisci un giorno tra 1 e 31.",
+        "every": "Inserisci un numero tra 1 e 99.",
+        "anchor": "Inserisci una data di inizio.",
+        "timezone": "Fuso orario sconosciuto.",
+        "interval": "Inserisci un numero intero maggiore o uguale a 1.",
+        "intervalMin": "L'intervallo deve essere di almeno un minuto.",
+        "onceDate": "Inserisci una data."
+      }
+    },
+    "messages": {
+      "cancelled": "Annullata",
+      "timeout": "Limite di tempo superato",
+      "disk_low": "Interrotta perché lo spazio su disco stava finendo",
+      "ownership_lost": "L'istanza ha perso la connessione al database",
+      "shutdown": "Interrotta da un riavvio; riprende dopo",
+      "interrupted": "Interrotta perché l'istanza si è arrestata",
+      "panic": "Errore interno",
+      "insufficient_disk": "Spazio su disco insufficiente"
+    },
+    "catalog": {
+      "maintenance_import_log_stale_cleanup": {
+        "label": "Pulisci i log di importazione bloccati",
+        "description": "Segna come non riusciti i log di importazione senza avanzamento."
+      },
+      "maintenance_gdpr_artifacts": {
+        "label": "Pulisci le esportazioni di dati",
+        "description": "Rimuove i file di esportazione scaduti o non riusciti e termina esportazioni e importazioni bloccate."
+      },
+      "maintenance_local_transfer_files": {
+        "label": "Pulisci i file di trasferimento locali",
+        "description": "Elimina i file temporanei di esportazione e importazione di ogni istanza."
+      },
+      "maintenance_token_cleanup": {
+        "label": "Elimina i token scaduti",
+        "description": "Rimuove i token di accesso e di conferma scaduti."
+      },
+      "maintenance_purge_deleted_users": {
+        "label": "Rimuovi definitivamente gli account eliminati",
+        "description": "Rimuove gli account eliminati e i loro file al termine del periodo previsto."
+      },
+      "maintenance_osm_required_indexes": {
+        "label": "Controlla gli indici dei dati cartografici",
+        "description": "Crea gli indici di database mancanti per i dati OSM."
+      },
+      "maintenance_job_retention": {
+        "label": "Elimina le voci dei job vecchie",
+        "description": "Rimuove i job in background conclusi dopo il periodo di conservazione."
+      },
+      "maintenance_shadowfs_reconcile": {
+        "label": "Allinea le cartelle della libreria",
+        "description": "Allinea la struttura delle cartelle della libreria ai file salvati."
+      },
+      "maintenance_readiness_reconcile": {
+        "label": "Allinea lo stato delle analisi",
+        "description": "Riavvia le analisi mancanti delle attività sportive.",
+        "timingSource": "L'intervallo è definito da RECONCILE_TICK_INTERVAL_HOURS."
+      },
+      "maintenance_device_orphan_cleanup": {
+        "label": "Pulisci i dispositivi orfani",
+        "description": "Rimuove i dispositivi a cui non è più associata alcuna attività sportiva."
+      },
+      "maintenance_idempotency_keys": {
+        "label": "Elimina le chiavi di richiesta scadute",
+        "description": "Rimuove alla scadenza le chiavi che riconoscono le richieste inviate due volte."
+      },
+      "geodata_osm_update": {
+        "label": "Aggiorna i dati cartografici",
+        "description": "Aggiorna una dopo l'altra tutte le regioni OSM importate."
       }
     }
   }
