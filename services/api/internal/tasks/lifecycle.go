@@ -53,11 +53,14 @@ func (e *Engine) seedBuiltin(ctx context.Context, def *Definition, b *BuiltinSch
 		ON CONFLICT (builtin_key) DO NOTHING`, args...); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
-	var runningJob *string
-	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`
-		FROM task_schedules s WHERE s.builtin_key = $1 FOR UPDATE`, b.Key), &runningJob)
+	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`
+		FROM task_schedules s WHERE s.builtin_key = $1 FOR UPDATE`, b.Key))
 	if err != nil {
 		return fmt.Errorf("load: %w", err)
+	}
+	runningJob, err := activeRunID(ctx, tx, s.ID)
+	if err != nil {
+		return fmt.Errorf("load running job: %w", err)
 	}
 	if s.Retired {
 		return tx.Commit(ctx)

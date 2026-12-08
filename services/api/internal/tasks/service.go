@@ -380,13 +380,16 @@ func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleI
 		return Schedule{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	var running *string
 	var now time.Time
-	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, now()
-		FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, id), &running, &now)
+	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, now()
+		FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, id), &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Schedule{}, notFound(ErrCodeNotFound)
 	}
+	if err != nil {
+		return Schedule{}, err
+	}
+	running, err := activeRunID(ctx, tx, s.ID)
 	if err != nil {
 		return Schedule{}, err
 	}
