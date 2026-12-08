@@ -205,7 +205,7 @@ func sourceServer(t *testing.T, body []byte, etag string) (*httptest.Server, *ht
 	}))
 	t.Cleanup(srv.Close)
 	return srv, httpfetch.New(httpfetch.Options{
-		AllowedHosts: []string{"127.0.0.1"},
+		AllowedHosts: []string{httpfetch.HostOf(srv.URL)},
 		TLSConfig:    srv.Client().Transport.(*http.Transport).TLSClientConfig,
 	})
 }
@@ -291,7 +291,7 @@ func TestDownloadSourceInterruptedKeepsPart(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	client := httpfetch.New(httpfetch.Options{
-		AllowedHosts: []string{"127.0.0.1"},
+		AllowedHosts: []string{httpfetch.HostOf(srv.URL)},
 		TLSConfig:    srv.Client().Transport.(*http.Transport).TLSClientConfig,
 	})
 	path := filepath.Join(t.TempDir(), "area-latest.osm.pbf")
