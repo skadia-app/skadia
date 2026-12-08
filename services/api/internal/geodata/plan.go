@@ -338,6 +338,10 @@ const (
 	// startDBPerSourceByte is the growth of the OSM tables per source byte
 	// of a first import (measured 4.6 to 4.9 with the enrichment).
 	startDBPerSourceByte = 5
+	// startFilteredPerSourceByte is the size of the filtered copy the
+	// import keeps beside a source, per source byte (measured 0.67 and
+	// 0.79).
+	startFilteredPerSourceByte = 0.8
 	// startDBPeakPerSourceByte is the database's peak growth during any
 	// import per source byte: the staging import exists beside the tables
 	// it replaces. Measured 5.9 for a 48 MB source and 12.6 to 12.7 for a
@@ -381,6 +385,9 @@ type rates struct {
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
 	dbPeakPerByte float64
+	// filteredPerByte is the size of the import's filtered copy per source
+	// byte.
+	filteredPerByte float64
 }
 
 func median(v []float64) (float64, bool) {
@@ -407,7 +414,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	perMB := map[StepID][]float64{}
 	perMBFetch := map[string][]float64{}
 	perCell := map[StepID][]float64{}
-	var dbF, peakF []float64
+	var dbF, peakF, filteredF []float64
 	for _, a := range areas {
 		for key, st := range a.LastRunStats {
 			step := StepID(key)
@@ -435,6 +442,9 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 				if st.DBPeakBytes > 0 {
 					peakF = append(peakF, float64(st.DBPeakBytes)/float64(st.SourceBytes))
 				}
+				if st.FilteredBytes > 0 {
+					filteredF = append(filteredF, float64(st.FilteredBytes)/float64(st.SourceBytes))
+				}
 			}
 		}
 	}
@@ -449,6 +459,7 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	}
 	r.dbPerByte, _ = median(dbF)
 	r.dbPeakPerByte, _ = median(peakF)
+	r.filteredPerByte, _ = median(filteredF)
 
 	// Before the first run of this version the import duration recorded by
 	// the pipeline, scaled by the source size, stands for the import step.
@@ -500,6 +511,14 @@ type areaInputs struct {
 	importedCats []string // osm_import_regions.categories; nil without row
 	cells        map[CellKind]CellCounts
 	tooOld       map[string]bool // source id → too old to patch
+	// filtered is the state of each source's filtered copy on disk.
+	filtered map[string]filteredCopy
+}
+
+// filteredCopy is the filtered copy of a source the import keeps.
+type filteredCopy struct {
+	exists bool
+	fresh  bool // newer than the source: the import reuses it
 }
 
 type planSize struct {
@@ -509,7 +528,7 @@ type planSize struct {
 
 func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarning, error) {
 	in := areaInputs{sources: map[string]Source{}, sizes: map[string]planSize{}, tooOld: map[string]bool{},
-		cells: map[CellKind]CellCounts{}}
+		cells: map[CellKind]CellCounts{}, filtered: map[string]filteredCopy{}}
 	var warns []PlanWarning
 	srcs, err := ListSources(ctx, e.DB, a.SourceIDs)
 	if err != nil {
@@ -534,6 +553,7 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 			warns = append(warns, PlanWarning{Code: WarnSizeUnknown, Params: map[string]any{"source": id}})
 		}
 		in.sizes[id] = size
+		in.filtered[id] = e.filteredCopy(id)
 		if ok && s.State == SourcePresent && a.RefreshRequestedAt != nil {
 			in.tooOld[id] = e.tooOldToPatch(ctx, s)
 		}
@@ -561,6 +581,18 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 		in.cells[kind] = c
 	}
 	return in, warns, nil
+}
+
+// filteredCopy returns the state of the filtered copy of source id on the
+// osm volume (none without the volume).
+func (e PlanEnv) filteredCopy(id string) filteredCopy {
+	path, err := e.Volumes.Dirs.SourcePath(id)
+	if err != nil {
+		return filteredCopy{}
+	}
+	_, srcMod, srcOK, _ := statFile(path)
+	_, mod, ok, _ := statFile(osm.FilteredPath(path))
+	return filteredCopy{exists: ok, fresh: ok && srcOK && mod.After(srcMod)}
 }
 
 // sourceSize returns the size a download of the source would have: the file
@@ -924,14 +956,37 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 
 // importStep estimates osm_import: the filtered copy of the sources on the
 // osm volume, the tables' growth on a first import and their peak on any.
+// The import keeps the filtered copy: a new one is persistent, one that
+// replaces a stale copy exists beside it until the rename, and a copy newer
+// than its source (not fetched in this plan) is reused.
 func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
-	st := PlanStep{Step: StepOSMImport, sizeMeasured: true,
-		Volumes: []PlanVolume{{Name: tasks.VolumeOSM, Transient: sourceBytes}}}
+	filteredF, filteredMeasured := b.r.filteredPerByte, b.r.filteredPerByte > 0
+	if !filteredMeasured {
+		filteredF = startFilteredPerSourceByte
+	}
+	fetched := b.plan.HasStep(StepSourceFetch)
+	vol := PlanVolume{Name: tasks.VolumeOSM}
+	st := PlanStep{Step: StepOSMImport, sizeMeasured: true}
 	for _, id := range a.SourceIDs {
-		if !in.sizes[id].measured {
+		size := in.sizes[id]
+		if !size.measured {
+			st.sizeMeasured = false
+		}
+		f := in.filtered[id]
+		copyBytes := int64(filteredF * float64(size.bytes))
+		switch {
+		case f.fresh && !fetched:
+			continue
+		case f.exists:
+			vol.Transient = max(vol.Transient, copyBytes)
+		default:
+			vol.Persistent += copyBytes
+		}
+		if !filteredMeasured {
 			st.sizeMeasured = false
 		}
 	}
+	st.Volumes = []PlanVolume{vol}
 	persistentF, peakF := float64(startDBPerSourceByte), float64(startDBPeakPerSourceByte)
 	st.dbMeasured = b.r.dbPerByte > 0 && b.r.dbPeakPerByte > 0
 	if st.dbMeasured {

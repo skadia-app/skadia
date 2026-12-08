@@ -81,7 +81,10 @@ type StepStats struct {
 	DBBytes     int64            `json:"db_bytes,omitempty"`
 	DBPeakBytes int64            `json:"db_peak_bytes,omitempty"`
 	SourceBytes int64            `json:"source_bytes,omitempty"`
-	Cells       int              `json:"cells,omitempty"`
+	// FilteredBytes is the size of the filtered copy of the sources that
+	// osm_import keeps on the osm volume (written or reused).
+	FilteredBytes int64 `json:"filtered_bytes,omitempty"`
+	Cells         int   `json:"cells,omitempty"`
 	// Fetch is how source_fetch got every source of the step: FetchDownload
 	// or FetchPatch; empty when the sources were handled differently, so
 	// that the rate of each kind is learned only from runs of that kind.

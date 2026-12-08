@@ -118,7 +118,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	other := adoptedArea(FeatureOSMData)
 	other.ID, other.SourceIDs = "testland-stats", []string{}
 	other.LastRunStats = map[string]StepStats{
-		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
+		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb, FilteredBytes: 70 * mb},
 		string(StepOSMEnrich): {Seconds: 100, SourceBytes: 100 * mb},
 	}
 	if err := InsertAreaRow(ctx, tx, other); err != nil {
