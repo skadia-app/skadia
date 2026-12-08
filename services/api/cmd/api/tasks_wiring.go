@@ -261,8 +261,10 @@ func registerMaintenanceTasks(register func(tasks.Definition), d maintenanceDeps
 		register(reconcile)
 	}
 
+	// The readiness reconcile also runs shortly after every start, as the
+	// former loop did after its start delay.
 	if d.readinessReconcile != nil {
-		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), false, d.readinessReconcile)
+		readiness := lightClusterTask(taskReadinessReconcile, intervalTiming(d.readinessInterval), true, d.readinessReconcile)
 		readiness.Builtin.TimingFromConfig = true
 		register(readiness)
 	}
