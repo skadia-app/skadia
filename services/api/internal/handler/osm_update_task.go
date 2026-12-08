@@ -99,11 +99,16 @@ func (h *Handler) runOSMUpdate(ctx context.Context, rc OSMUpdateRunContext, regi
 		rc.RequestRunAutomatic()
 	}
 
+	// A region stopped by an admin's cancel or an orderly shutdown has not
+	// failed: the run's cause says why it ended, and a run after a shutdown
+	// takes the region up again. A region stopped by its time limit counts as
+	// failed (and is listed as timed out).
 	updated, needsRedownload, failed := 0, 0, 0
 	for _, o := range outcomes {
 		switch {
 		case !o.failed():
 			updated++
+		case o.Stopped && !stoppedByLimit:
 		case o.Result == regionNeedsRedownload:
 			needsRedownload++
 			failed++

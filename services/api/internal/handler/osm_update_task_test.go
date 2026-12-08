@@ -269,3 +269,36 @@ func TestRunOSMUpdateReportsFailedRegionAndContinues(t *testing.T) {
 		t.Fatalf("messages = %v", rc.reporter.messages)
 	}
 }
+
+// A region stopped by an orderly shutdown is not a failed region: the run
+// carries no failure message, so its history shows the shutdown cause.
+func TestRunOSMUpdateShutdownIsNoRegionFailure(t *testing.T) {
+	pool := testdb.Open(t)
+	h := osmUpdateTestHandler(t, pool)
+	suffix := uuid.NewString()[:8]
+	past := time.Now().Add(-30 * 24 * time.Hour)
+	a := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-s1-"+suffix, []string{"summit"}, past)
+	b := seedUpdateRegion(t, pool, h.Config.OSMDataDir, "upd-s2-"+suffix, []string{"summit"}, past)
+
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	backend := &fakeUpdateBackend{imported: map[string][]string{}, onImport: func(_ context.Context, id string) bool {
+		if id == a.RegionID {
+			cancel(tasks.ErrCauseShutdown)
+			return false
+		}
+		return true
+	}}
+	useFakeUpdateBackend(t, backend)
+
+	rc := &fakeRunContext{triggeredBy: "manual", reporter: &nopUpdateReporter{}}
+	if err := h.runOSMUpdate(ctx, rc, []osmUpdateRegion{a, b}, time.Now()); err == nil {
+		t.Fatal("runOSMUpdate succeeded, want the stop error")
+	}
+	if slices.Contains(rc.reporter.messages, "admin.osm.update_all.failed") {
+		t.Fatalf("messages = %v, want no failure message for a shutdown", rc.reporter.messages)
+	}
+	if rc.rerunRequests != 0 {
+		t.Fatalf("rerun requests = %d, want none (the engine resumes a shutdown run)", rc.rerunRequests)
+	}
+}
