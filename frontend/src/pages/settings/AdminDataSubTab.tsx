@@ -138,7 +138,9 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
   const toggle = (f: GeoFeature, checked: boolean) =>
     setDraft({
       ...value,
-      features: checked ? withRequirements([...value.features, f]) : value.features.filter(x => x !== f),
+      features: checked
+        ? withRequirements([...value.features, f], value.brouter_mode)
+        : value.features.filter(x => x !== f),
     })
 
   return (
@@ -146,7 +148,7 @@ function DefaultsEditor({ offered, defaults }: { offered: GeoFeature[]; defaults
       <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('geodata.defaults.description')}</p>
       <ul className="space-y-1">
         {offered.map(f => {
-          const locked = value.features.includes(f) && dependentsOf(f, value.features).length > 0
+          const locked = value.features.includes(f) && dependentsOf(f, value.features, value.brouter_mode).length > 0
           return (
             <li key={f}>
               <label className="flex items-center gap-2 text-sm">

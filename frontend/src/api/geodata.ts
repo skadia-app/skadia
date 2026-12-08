@@ -611,21 +611,35 @@ export function geodataApiStatus(err: unknown): number | null {
   return err instanceof ApiError ? err.status : null
 }
 
+/**
+ * Requirements of a feature on this server: when routing segments are built
+ * here (`brouter_mode` = build), BRouter routing also needs the map data the
+ * segments are built from.
+ */
+export function featureRequirements(feature: GeoFeature, brouterMode?: GeoBRouterMode): readonly GeoFeature[] {
+  if (feature === 'routing_brouter' && brouterMode === 'build') return ['osm_data']
+  return GEO_FEATURE_REQUIRES[feature]
+}
+
 /** Features of `selected` plus every feature they require, in canonical order. */
-export function withRequirements(selected: readonly GeoFeature[]): GeoFeature[] {
+export function withRequirements(selected: readonly GeoFeature[], brouterMode?: GeoBRouterMode): GeoFeature[] {
   const set = new Set<GeoFeature>()
   const add = (f: GeoFeature) => {
     if (set.has(f)) return
     set.add(f)
-    for (const r of GEO_FEATURE_REQUIRES[f]) add(r)
+    for (const r of featureRequirements(f, brouterMode)) add(r)
   }
   for (const f of selected) add(f)
   return GEO_FEATURES.filter(f => set.has(f))
 }
 
 /** Selected features that require `feature` (it cannot be removed while they are selected). */
-export function dependentsOf(feature: GeoFeature, selected: readonly GeoFeature[]): GeoFeature[] {
-  return GEO_FEATURES.filter(f => selected.includes(f) && GEO_FEATURE_REQUIRES[f].includes(feature))
+export function dependentsOf(
+  feature: GeoFeature,
+  selected: readonly GeoFeature[],
+  brouterMode?: GeoBRouterMode,
+): GeoFeature[] {
+  return GEO_FEATURES.filter(f => selected.includes(f) && featureRequirements(f, brouterMode).includes(feature))
 }
 
 /** Features of `fs` in canonical order without repeats. */
