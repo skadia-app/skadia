@@ -6,19 +6,14 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/database"
-	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/routing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // RoutingGraphStatus returns the current routing status based on tile availability.
@@ -272,171 +267,6 @@ func (h *Handler) RouteCalculate(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(result.ToGeoJSONWithExtras(extras)); err != nil {
 		slog.Warn("route response write failed", "error", err)
 	}
-}
-
-// BuildBRouterSegments builds BRouter rd5 segment files from the local source
-// files of the requested areas (all areas when none are named).
-// This is a standalone endpoint — does NOT trigger OSM reimport or enrichment.
-// POST /admin/routing/build-brouter-segments
-func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
-	if !h.requireFeatureConfigured(w, r, capabilities.KeyBRouterSegmentBuild) {
-		return
-	}
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-
-	var req struct {
-		// Regions names areas by id; empty = every area whose source files
-		// are on disk.
-		Regions []string `json:"regions"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		// No body is fine — build from all available source files
-		req.Regions = nil
-	}
-
-	labels, pbfFiles, err := segmentBuildSources(r.Context(), h.DB.Pool,
-		geodata.Dirs{OSM: h.Config.OSMDataDir}, req.Regions)
-	var unknown unknownAreaError
-	switch {
-	case errors.As(err, &unknown):
-		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "unknown area: " + string(unknown),
-		})
-		return
-	case err != nil:
-		slog.Error("brouter segment build: resolve areas", "error", err)
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": "could not list areas",
-		})
-		return
-	case len(pbfFiles) == 0:
-		httputil.WriteJSON(w, http.StatusBadRequest, map[string]any{
-			"error": "no PBF files found for any area",
-		})
-		return
-	}
-
-	// Concurrent-Guard
-	if running, _ := h.DB.HasRunningJobGlobal(r.Context(), "brouter_segment_build"); running {
-		httputil.WriteJSON(w, http.StatusOK, adminJobAcceptedResponse("", map[string]any{"status": "already_running"}, adminJobI18n{
-			MessageCode: "admin.brouter.segments.build.already_running",
-			StatusCode:  "already_running",
-			EntityKey:   "brouter.segments.build",
-			Params:      map[string]any{"job_type": "brouter_segment_build"},
-		}))
-		return
-	}
-
-	entityName := "BRouter Segments: " + strings.Join(labels, ", ")
-	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
-		"brouter_segment_build", nil, &entityName, 100)
-	if err != nil {
-		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
-			"error": "failed to create job",
-		})
-		return
-	}
-	if busy {
-		writeGeodataBusy(w, "brouter_segment_build")
-		return
-	}
-	jobMeta := adminJobI18n{
-		MessageCode: "admin.brouter.segments.build.started",
-		StatusCode:  "started",
-		EntityKey:   "brouter.segments.build",
-		Params:      map[string]any{"region_count": len(labels)},
-	}
-	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
-
-	tasks.GoJob(jobID, func(ctx context.Context) {
-		osmDataDir := h.Config.OSMDataDir
-		segmentsDir := h.Config.BRouterSegmentsDir
-
-		pipeline := &osmregions.Pipeline{
-			Pool:    h.DB.Pool,
-			DataDir: osmDataDir,
-			DBURL:   os.Getenv("DATABASE_URL"),
-		}
-		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
-
-		// Segments are read by the routing service from disk: no reader of
-		// this process to reload.
-		err := pipeline.BuildBRouterSegments(ctx, osmregions.BRouterPaths{
-			ProfilesDir: h.Config.BRouterProfilesDir,
-			DEMDir:      h.Config.DEMDataDir,
-		}, pbfFiles, osmDataDir, segmentsDir, reporter)
-		h.recordGeodataChange(h.DB.Pool, geodataChange{segments: true})
-		if err != nil {
-			slog.Error("BRouter segment build failed", "error", err, "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
-		} else {
-			slog.Info("BRouter segment build completed", "job_id", jobID)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
-		}
-	})
-
-	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, map[string]any{
-		"status":  "started",
-		"regions": labels,
-	}, jobMeta))
-}
-
-// unknownAreaError names an area id that is not in the area list.
-type unknownAreaError string
-
-func (e unknownAreaError) Error() string { return "unknown area: " + string(e) }
-
-// segmentBuildSources resolves the areas of a segment build to their labels
-// and the source files on disk. ids names areas (unknownAreaError for an id
-// not in the list); empty ids takes every area. Areas being deleted are left
-// out, and so are source files missing or empty on disk. A source shared by
-// several areas is listed once.
-func segmentBuildSources(ctx context.Context, q geodata.Querier, dirs geodata.Dirs, ids []string) (labels, pbfFiles []string, err error) {
-	var areas []geodata.Area
-	if len(ids) == 0 {
-		if areas, err = geodata.ListAreas(ctx, q); err != nil {
-			return nil, nil, err
-		}
-	} else {
-		for _, id := range ids {
-			a, getErr := geodata.GetArea(ctx, q, id)
-			if errors.Is(getErr, geodata.ErrNotFound) {
-				return nil, nil, unknownAreaError(id)
-			}
-			if getErr != nil {
-				return nil, nil, getErr
-			}
-			areas = append(areas, a)
-		}
-	}
-	seen := map[string]bool{}
-	for _, a := range areas {
-		if a.HasOp(geodata.OpDelete) {
-			continue
-		}
-		found := false
-		for _, src := range a.SourceIDs {
-			path, pathErr := dirs.SourcePath(src)
-			if pathErr != nil {
-				continue
-			}
-			if info, statErr := os.Stat(path); statErr != nil || info.Size() == 0 {
-				continue
-			}
-			found = true
-			if !seen[path] {
-				seen[path] = true
-				pbfFiles = append(pbfFiles, path)
-			}
-		}
-		if found {
-			labels = append(labels, a.Label)
-		}
-	}
-	return labels, pbfFiles, nil
 }
 
 // HandleGetProfileDefaults returns the full default ProfileConfig for a profile.

@@ -338,9 +338,9 @@ func TestCollectOSMComponentDegradesOnFailedRegion(t *testing.T) {
 		t.Fatalf("read existing areas: %v", err)
 	}
 	suffix := uuid.NewString()[:8]
-	okArea := segmentTestArea("ok-area-"+suffix, "OK Area", "ok-area-"+suffix)
+	okArea := catalogTestArea("ok-area-"+suffix, "OK Area", "ok-area-"+suffix)
 	okArea.OSMGeneration = 1
-	failedArea := segmentTestArea("failed-area-"+suffix, "Failed Area", "failed-area-"+suffix)
+	failedArea := catalogTestArea("failed-area-"+suffix, "Failed Area", "failed-area-"+suffix)
 	failedArea.LastError = &geodata.ErrorInfo{Code: "step_failed"}
 	t.Cleanup(func() {
 		_, _ = h.DB.Pool.Exec(context.Background(), `DELETE FROM geo_areas WHERE id = ANY($1)`,
@@ -688,5 +688,15 @@ func TestCollectBRouterComponentUsesProvidedCapabilities(t *testing.T) {
 	got = h.collectBRouterComponent(context.Background(), caps)
 	if got.State != systemstatus.StatusUnavailable || got.ReasonCode != "brouter_unreachable" {
 		t.Fatalf("BRouter status = %+v, want unavailable brouter_unreachable", got)
+	}
+}
+
+// catalogTestArea is a catalogue area row with map data of the handler tests.
+func catalogTestArea(id, label string, sources ...string) geodata.Area {
+	return geodata.Area{
+		ID: id, Kind: geodata.AreaKindCatalog, Label: label,
+		BBox:      geodata.BBox{MinLon: 10, MinLat: 40, MaxLon: 11, MaxLat: 41},
+		Features:  []geodata.Feature{geodata.FeatureOSMData},
+		SourceIDs: sources,
 	}
 }

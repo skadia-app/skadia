@@ -524,7 +524,6 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
 	// Routing infrastructure
 	add(http.MethodGet, "/api/v1/admin/routing/vf-encoding-coverage", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/routing/cache-budget", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/routing/brouter-profiles", adminScope(ScopeAdminOps))
 	add(http.MethodDelete, "/api/v1/admin/routing/brouter-profiles/{name}", adminScope(ScopeAdminOps))

@@ -212,7 +212,8 @@ const (
 // OfferedDerivedRebuild lists the values of geodata.derived_rebuild this
 // version offers, in display order. It carries the outcome of the
 // measurement gate: with_updates is offered only when a weekly full cycle
-// fits a maintenance night. A value not listed is refused on write and read
+// fits a maintenance night, which holds with downloaded segments only (see
+// GeodataPolicyExclusions). A value not listed is refused on write and read
 // as the default.
 var OfferedDerivedRebuild = []string{DerivedRebuildManual, DerivedRebuildMonthly, DerivedRebuildWithUpdates}
 
@@ -222,6 +223,28 @@ var OfferedDerivedRebuild = []string{DerivedRebuildManual, DerivedRebuildMonthly
 // additionally needs the segment build capability of the server; the
 // geodata package checks it.
 var OfferedBRouterModes = []string{BRouterModeDownload, BRouterModeBuild}
+
+// GeodataPolicyPair is one combination of geodata.derived_rebuild and
+// geodata.brouter_mode.
+type GeodataPolicyPair struct {
+	DerivedRebuild string `json:"derived_rebuild"`
+	BRouterMode    string `json:"brouter_mode"`
+}
+
+// GeodataPolicyExclusions lists the combinations of two offered values this
+// version does not offer together (outcome of the measurement gate: with
+// segments built here, the weekly full cycle of with_updates outlasts a
+// maintenance night).
+var GeodataPolicyExclusions = []GeodataPolicyPair{
+	{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeBuild},
+}
+
+// GeodataPolicyExcluded reports whether the combination of derivedRebuild
+// and brouterMode is one of GeodataPolicyExclusions.
+func GeodataPolicyExcluded(derivedRebuild, brouterMode string) bool {
+	return slices.Contains(GeodataPolicyExclusions,
+		GeodataPolicyPair{DerivedRebuild: derivedRebuild, BRouterMode: brouterMode})
+}
 
 // ParseGeodataDerivedRebuild validates a geodata.derived_rebuild value: one
 // of OfferedDerivedRebuild.

@@ -99,6 +99,9 @@ const (
 	geodataErrSettingsMissing = "settings_unavailable"
 	geodataErrAdoptionPending = "adoption_pending"
 	geodataErrValueNotOffered = "value_not_offered"
+	// geodataErrCombinationNotOffered: two policy values offered on their
+	// own but not together (details.derived_rebuild, details.brouter_mode).
+	geodataErrCombinationNotOffered = "value_combination_not_offered"
 )
 
 // Routes registers the admin routes on r, the router of /api/v1/admin (the
@@ -908,10 +911,13 @@ type geodataDefaultsView struct {
 	Offered        geodataDefaultsOffered `json:"offered"`
 }
 
-// geodataDefaultsOffered are the values the policy settings accept here.
+// geodataDefaultsOffered are the values the policy settings accept here,
+// and the combinations of them not accepted together (each value of a pair
+// is offered on its own).
 type geodataDefaultsOffered struct {
-	DerivedRebuild []string `json:"derived_rebuild"`
-	BRouterMode    []string `json:"brouter_mode"`
+	DerivedRebuild []string                     `json:"derived_rebuild"`
+	BRouterMode    []string                     `json:"brouter_mode"`
+	Excluded       []settings.GeodataPolicyPair `json:"excluded"`
 }
 
 // geodataDefaultsUpdate is the body of PUT /defaults. Every field is
@@ -935,6 +941,7 @@ func (g *GeodataHandler) defaultsView() geodataDefaultsView {
 		Offered: geodataDefaultsOffered{
 			DerivedRebuild: geodata.DerivedRebuildOffered(),
 			BRouterMode:    geodata.BRouterModesOffered(g.Configured),
+			Excluded:       geodata.PolicyExclusions(g.Configured),
 		},
 	}
 }
@@ -959,9 +966,12 @@ func writeNotOffered(w http.ResponseWriter, field, value string, err error) {
 // PutDefaults stores the fields given: the server standard for new areas
 // (a field left out keeps its value; the features must be offered by this
 // server and include their requirements) and the policy settings (only
-// offered values).
-// PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules or
-// value_not_offered (details.field names the setting).
+// offered values, and only combinations offered together: a policy field
+// left out counts with its value as it applies now).
+// PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules,
+// value_not_offered (details.field names the setting) or
+// value_combination_not_offered (details.derived_rebuild,
+// details.brouter_mode name the combination).
 func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
@@ -1009,6 +1019,21 @@ func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		updates[geodata.BRouterModeKey] = req.BRouterMode
+	}
+	if req.DerivedRebuild != nil || req.BRouterMode != nil {
+		cur := g.policyReader()()
+		derived, mode := cur.DerivedRebuild, cur.BRouterMode
+		if req.DerivedRebuild != nil {
+			derived = *req.DerivedRebuild
+		}
+		if req.BRouterMode != nil {
+			mode = *req.BRouterMode
+		}
+		if err := geodata.CheckPolicyCombination(derived, mode); err != nil {
+			httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrCombinationNotOffered, err.Error(),
+				map[string]any{"derived_rebuild": derived, "brouter_mode": mode})
+			return
+		}
 	}
 	if g.Settings == nil {
 		httputil.WriteMachineError(w, http.StatusServiceUnavailable, geodataErrSettingsMissing,
