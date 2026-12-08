@@ -357,12 +357,16 @@ func (h *Handler) RebuildRoutingTiles(w http.ResponseWriter, r *http.Request) {
 
 	entityName := "Routing Tiles"
 	// progress_total = 0 initially; updated to tile count after discovery.
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"tile_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
 			"error": "failed to create job",
 		})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "tile_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -417,9 +421,13 @@ func (h *Handler) RebuildLandmarks(w http.ResponseWriter, r *http.Request) {
 	tileDir := filepath.Join(filepath.Dir(graphPath), "tiles")
 
 	entityName := "Landmarks"
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "tile_build", nil, &entityName, 0)
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "tile_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "tile_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -515,12 +523,16 @@ func (h *Handler) BuildBRouterSegments(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := "BRouter Segments: " + strings.Join(labels, ", ")
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"brouter_segment_build", nil, &entityName, 100)
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{
 			"error": "failed to create job",
 		})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "brouter_segment_build")
 		return
 	}
 	jobMeta := adminJobI18n{
@@ -622,10 +634,14 @@ func (h *Handler) DownloadBRouterSegments(w http.ResponseWriter, r *http.Request
 	}
 
 	entityName := fmt.Sprintf("BRouter Download: %d Tiles", len(tiles))
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"brouter_segment_download", nil, &entityName, int64(len(tiles)))
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "failed to create job"})
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "brouter_segment_download")
 		return
 	}
 	jobMeta := adminJobI18n{

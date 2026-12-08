@@ -69,14 +69,14 @@ func (h *Handler) BuildCoverage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := "Coverage-Grids"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"coverage_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
 		return
 	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	if busy {
+		writeGeodataBusy(w, "coverage_build")
 		return
 	}
 

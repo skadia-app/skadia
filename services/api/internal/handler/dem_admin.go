@@ -105,14 +105,13 @@ func (h *Handler) DownloadDEM(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := fmt.Sprintf("DEM Download (%d Kacheln)", len(allCells))
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID, "dem_download", nil, &entityName, int64(len(allCells)))
-	if err != nil || !created {
-		httputil.WriteJSON(w, http.StatusConflict, adminJobConflictResponse("DEM download already running", adminJobI18n{
-			MessageCode: "admin.dem.download.already_running",
-			StatusCode:  "already_running",
-			EntityKey:   "dem.download",
-			Params:      map[string]any{"job_type": "dem_download"},
-		}))
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "dem_download", nil, &entityName, int64(len(allCells)))
+	if err != nil {
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "dem_download")
 		return
 	}
 	jobMeta := adminJobI18n{
