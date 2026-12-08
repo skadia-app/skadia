@@ -247,6 +247,8 @@ func (db *DB) GetRunningBackgroundJobID(ctx context.Context, userID, jobType str
 
 // CompleteBackgroundJobWithOptions transitions a running or pending job to
 // 'completed' or 'failed' and optionally emits a completion/failure notification.
+// Runs of the scheduler (task_key set) are left alone: only the scheduler
+// ends them, together with their schedule.
 func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string, failed bool, errorText string, opts CompleteJobOptions) error {
 	status := "completed"
 	if failed {
@@ -255,7 +257,7 @@ func (db *DB) CompleteBackgroundJobWithOptions(ctx context.Context, jobID string
 	tag, err := db.Pool.Exec(ctx,
 		`UPDATE background_jobs
 		 SET status = $1, finished_at = NOW(), error = NULLIF($3, '')
-		 WHERE id = $2 AND status IN ('running', 'pending')`,
+		 WHERE id = $2 AND status IN ('running', 'pending') AND task_key IS NULL`,
 		status, jobID, errorText,
 	)
 	if err != nil {
@@ -539,42 +541,11 @@ func (db *DB) ListActiveBackgroundJobs(ctx context.Context, userID string, inclu
 	return jobs, rows.Err()
 }
 
-// ListStaleRunningJobs returns all jobs with status='running' — these are leftovers
-// from a previous server process and need to be either resumed or cancelled.
-func (db *DB) ListStaleRunningJobs(ctx context.Context) ([]BackgroundJob, error) {
-	rows, err := db.Pool.Query(ctx, `
-			SELECT id, user_id, job_type, entity_id, entity_name, status, phase,
-			       progress_current, progress_total, started_at, finished_at, COALESCE(metadata, '{}'::jsonb)
-		FROM background_jobs
-		WHERE status = 'running'
-		ORDER BY started_at ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var jobs []BackgroundJob
-	for rows.Next() {
-		var j BackgroundJob
-		if err := rows.Scan(
-			&j.ID, &j.UserID, &j.JobType, &j.EntityID, &j.EntityName,
-			&j.Status, &j.Phase,
-			&j.ProgressCurrent, &j.ProgressTotal, &j.StartedAt, &j.FinishedAt, &j.Metadata,
-		); err != nil {
-			return nil, err
-		}
-		applyBackgroundJobI18nMetadata(&j)
-		jobs = append(jobs, j)
-	}
-	return jobs, rows.Err()
-}
-
 // FailBackgroundJob marks a single running job as failed. A job that already
-// reached a terminal state is left unchanged.
+// reached a terminal state, and a run of the scheduler, are left unchanged.
 func (db *DB) FailBackgroundJob(ctx context.Context, jobID string) error {
 	_, err := db.Pool.Exec(ctx,
-		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1 AND status = 'running'`,
+		`UPDATE background_jobs SET status = 'failed', finished_at = NOW() WHERE id = $1 AND status = 'running' AND task_key IS NULL`,
 		jobID,
 	)
 	return err
@@ -589,12 +560,13 @@ func (db *DB) ResetBackgroundJobProgress(ctx context.Context, jobID string, newT
 	return err
 }
 
-// CancelRunningJobsForEntity setzt alle laufenden Jobs für eine entity auf 'failed'.
-// Wird aufgerufen bevor ein neuer Job für dieselbe Entity gestartet wird.
+// CancelRunningJobsForEntity marks every running job of an entity as failed
+// before a new job for the same entity starts. Runs of the scheduler are
+// left to the scheduler.
 func (db *DB) CancelRunningJobsForEntity(ctx context.Context, userID, entityID string) error {
 	_, err := db.Pool.Exec(ctx,
 		`UPDATE background_jobs SET status = 'failed', finished_at = NOW()
-		 WHERE user_id = $1 AND entity_id = $2 AND status = 'running'`,
+		 WHERE user_id = $1 AND entity_id = $2 AND status = 'running' AND task_key IS NULL`,
 		userID, entityID,
 	)
 	return err
