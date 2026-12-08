@@ -1242,7 +1242,7 @@ func main() {
 		exitStartup(1)
 	}
 	registerMaintenanceTasks(tasks.Register, maintenance)
-	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.gate)
+	registerGeodataTasks(tasks.Register, geo.reconciler, geo.refresher, geo.rebuilder, geo.gate)
 	if adoptsGeodata(taskCfg.RunsTasks, taskCfg.Volumes) {
 		shutdown.Go("geodata-adoption", func(ctx context.Context) {
 			runGeodataAdoption(ctx, db.Pool, geo.adoptEnv, geo.gate, geodataAdoptionRetry)
