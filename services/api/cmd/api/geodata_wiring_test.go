@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -119,3 +120,82 @@ func TestRunGeodataAdoption_StopsWithContext(t *testing.T) {
 type failingDB struct{ geodata.Querier }
 
 func (failingDB) Begin(context.Context) (pgx.Tx, error) { return nil, context.Canceled }
+
+// TestGeodataAdopted_ReadsTheMarkerUntilFound checks the adoption state the
+// geodata API uses: it reads the marker on every call until it exists, then
+// opens the gate of the tasks.
+func TestGeodataAdopted_ReadsTheMarkerUntilFound(t *testing.T) {
+	ctx := context.Background()
+	tx := geodataWiringTx(t)
+	gate := geodata.NewAdoptionGate(tx)
+	adopted := geodataAdopted(gate, tx)
+
+	if ok, err := adopted(ctx); err != nil || ok {
+		t.Fatalf("before the marker: ok=%v err=%v", ok, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ($1, 'test', false, now())`, geodata.AdoptedKey); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	// Found at once, not only after the gate's recheck interval.
+	if ok, err := adopted(ctx); err != nil || !ok {
+		t.Fatalf("after the marker: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := gate.Enabled(); !ok {
+		t.Error("the marker found by the API did not open the gate")
+	}
+	if _, err := geodataAdopted(geodata.NewAdoptionGate(failingDB{errorQuerier{}}), errorQuerier{})(ctx); err == nil {
+		t.Error("a failed read of the marker is not reported")
+	}
+}
+
+func TestWarnGeodataAdoption(t *testing.T) {
+	ctx := context.Background()
+	tx := geodataWiringTx(t)
+	all := []string{tasks.VolumeOSM, tasks.VolumeDEM, tasks.VolumeRouting, tasks.VolumeBRouter, tasks.VolumeCoverage}
+
+	if !warnGeodataAdoption(ctx, tx, true, []string{tasks.VolumeOSM}) {
+		t.Error("a task worker without every geodata volume did not warn before the adoption")
+	}
+	if warnGeodataAdoption(ctx, tx, true, all) {
+		t.Error("the adopting worker warned")
+	}
+	if warnGeodataAdoption(ctx, tx, false, nil) {
+		t.Error("a process without tasks warned")
+	}
+	if !warnGeodataAdoption(ctx, errorQuerier{}, true, nil) {
+		t.Error("a failed read of the marker did not warn")
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO server_settings (key, value, encrypted, updated_at)
+		VALUES ($1, 'test', false, now())`, geodata.AdoptedKey); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	if warnGeodataAdoption(ctx, tx, true, []string{tasks.VolumeOSM}) {
+		t.Error("warned after the adoption")
+	}
+}
+
+// geodataWiringTx returns a transaction without the adoption marker that
+// is rolled back when the test ends.
+func geodataWiringTx(t *testing.T) pgx.Tx {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := testdb.Open(t).Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(ctx, `DELETE FROM server_settings WHERE key = $1`, geodata.AdoptedKey); err != nil {
+		t.Fatalf("clear adoption marker: %v", err)
+	}
+	return tx
+}
+
+// errorQuerier is a geodata.Querier whose reads fail.
+type errorQuerier struct{ geodata.Querier }
+
+func (errorQuerier) QueryRow(context.Context, string, ...any) pgx.Row { return errorRow{} }
+
+type errorRow struct{}
+
+func (errorRow) Scan(...any) error { return errors.New("database unavailable") }
