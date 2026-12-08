@@ -66,27 +66,30 @@ var updateSteps = []geodata.StepID{geodata.StepSourceFetch, geodata.StepOSMImpor
 
 // GeodataAreaView is an area as the admin overview shows it.
 type GeodataAreaView struct {
-	ID             string                                   `json:"id"`
-	Kind           string                                   `json:"kind"`
-	Label          string                                   `json:"label"`
-	BBox           geodata.BBox                             `json:"bbox"`
-	Features       []string                                 `json:"features"`
-	Categories     []string                                 `json:"categories"`
-	CategoriesAll  []string                                 `json:"categories_all"`
-	AutoUpdate     bool                                     `json:"auto_update"`
-	State          string                                   `json:"state"`
-	OSM            GeodataAreaOSM                           `json:"osm"`
-	Sources        []GeodataAreaSource                      `json:"sources"`
-	FeaturesStatus map[string]GeodataFeatureStatus          `json:"features_status"`
-	RequestedOps   []string                                 `json:"requested_ops"`
-	LastError      *geodata.ErrorInfo                       `json:"last_error"`
-	NextAttemptAt  *time.Time                               `json:"next_attempt_at"`
-	HiresDEMCells  int                                      `json:"hires_dem_cells"`
-	ManualRequest  bool                                     `json:"manual_requested"`
-	ContinuesAt    *string                                  `json:"continues_at,omitempty"`
-	Update         GeodataAreaUpdate                        `json:"update"`
-	sourceStamp    *time.Time                               // osm.source_timestamp, for the user view
-	featureStates  map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
+	ID             string                          `json:"id"`
+	Kind           string                          `json:"kind"`
+	Label          string                          `json:"label"`
+	BBox           geodata.BBox                    `json:"bbox"`
+	Features       []string                        `json:"features"`
+	Categories     []string                        `json:"categories"`
+	CategoriesAll  []string                        `json:"categories_all"`
+	AutoUpdate     bool                            `json:"auto_update"`
+	State          string                          `json:"state"`
+	OSM            GeodataAreaOSM                  `json:"osm"`
+	Sources        []GeodataAreaSource             `json:"sources"`
+	FeaturesStatus map[string]GeodataFeatureStatus `json:"features_status"`
+	RequestedOps   []string                        `json:"requested_ops"`
+	LastError      *geodata.ErrorInfo              `json:"last_error"`
+	NextAttemptAt  *time.Time                      `json:"next_attempt_at"`
+	HiresDEMCells  int                             `json:"hires_dem_cells"`
+	ManualRequest  bool                            `json:"manual_requested"`
+	// WorkingJobID is the job of the run that applies the area right now
+	// (null otherwise); cancelling it stops the area's work.
+	WorkingJobID  *string                                  `json:"working_job_id"`
+	ContinuesAt   *string                                  `json:"continues_at,omitempty"`
+	Update        GeodataAreaUpdate                        `json:"update"`
+	sourceStamp   *time.Time                               // osm.source_timestamp, for the user view
+	featureStates map[geodata.Feature]GeodataFeatureStatus // keyed by feature, for the user view
 }
 
 // GeodataAreaOSM is the map data part of an area.
@@ -319,6 +322,10 @@ func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 		NextAttemptAt:  a.NextAttemptAt,
 		ManualRequest:  a.ManualRequestedAt != nil,
 		sourceStamp:    a.OSMSourceTimestamp,
+	}
+	if working {
+		id := *a.WorkingJobID
+		v.WorkingJobID = &id
 	}
 	for _, op := range a.RequestedOps {
 		v.RequestedOps = append(v.RequestedOps, string(op))

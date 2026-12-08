@@ -353,13 +353,13 @@ func TestGeodataAPI_AreaStates(t *testing.T) {
 	jobID := uuid.NewString()
 	e.exec(`INSERT INTO background_jobs (id, user_id, job_type, status) VALUES ($1, 'system', 'geodata.reconcile', 'running')`, jobID)
 	e.exec(`UPDATE geo_areas SET working_job_id = $1, working_step = 'dem_download' WHERE id = 'liechtenstein'`, jobID)
-	if s := e.area("liechtenstein").State; s != areaStateWorking {
-		t.Errorf("running job: %q", s)
+	if a := e.area("liechtenstein"); a.State != areaStateWorking || a.WorkingJobID == nil || *a.WorkingJobID != jobID {
+		t.Errorf("running job: state %q, working job %v", a.State, a.WorkingJobID)
 	}
 	// The job ended without the area recording it: no longer working.
 	e.exec(`UPDATE background_jobs SET status = 'failed' WHERE id = $1`, jobID)
-	if s := e.area("liechtenstein").State; s != areaStatePending {
-		t.Errorf("ended job: %q", s)
+	if a := e.area("liechtenstein"); a.State != areaStatePending || a.WorkingJobID != nil {
+		t.Errorf("ended job: state %q, working job %v", a.State, a.WorkingJobID)
 	}
 
 	// Run statistics give the update duration.
