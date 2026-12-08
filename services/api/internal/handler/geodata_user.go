@@ -12,8 +12,9 @@ import (
 // AvailableGeodataArea is an area as every signed-in user sees it: no id, no
 // exact bounds, no sizes, paths or errors.
 type AvailableGeodataArea struct {
-	Label           string       `json:"label"`
-	Kind            string       `json:"kind"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
+	GeodataAreaNaming
 	Features        []string     `json:"features"`
 	SourceTimestamp *time.Time   `json:"source_timestamp"`
 	Cells           geodata.BBox `json:"cells"`
@@ -52,7 +53,7 @@ func (g *GeodataHandler) ListAvailableAreas(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		out = append(out, AvailableGeodataArea{
-			Label: a.Label, Kind: a.Kind, Features: geodata.FeatureStrings(fs),
+			Label: a.Label, Kind: a.Kind, GeodataAreaNaming: areaNaming(a), Features: geodata.FeatureStrings(fs),
 			SourceTimestamp: a.OSMSourceTimestamp, Cells: a.BBox.Outward(),
 		})
 	}

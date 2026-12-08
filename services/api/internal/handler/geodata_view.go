@@ -14,6 +14,7 @@ import (
 
 	"github.com/skadia-app/skadia/services/api/internal/dem"
 	"github.com/skadia-app/skadia/services/api/internal/geodata"
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -49,23 +50,56 @@ var attentionCodes = []string{
 }
 
 // featureSteps are the steps whose failure is a failure of the feature.
+// osm_extract runs for rectangle areas only; a catalogue area never fails
+// in it.
 var featureSteps = map[geodata.Feature][]geodata.StepID{
-	geodata.FeatureOSMData: {geodata.StepSourceFetch, geodata.StepOSMImport, geodata.StepOSMEnrich,
-		geodata.StepOSMRemove, geodata.StepSourceRemove},
+	geodata.FeatureOSMData: {geodata.StepSourceFetch, geodata.StepOSMExtract, geodata.StepOSMImport,
+		geodata.StepOSMEnrich, geodata.StepOSMRemove, geodata.StepSourceRemove},
 	geodata.FeatureElevation:        {geodata.StepDEMDownload},
 	geodata.FeatureRoutingBRouter:   {geodata.StepBRouterSegments},
 	geodata.FeatureCoverage:         {geodata.StepCoverageBuild},
 	geodata.FeatureRoutingBadRouter: {geodata.StepRoutingTiles},
 }
 
-// updateSteps are the steps whose duration is the duration of an update.
-var updateSteps = []geodata.StepID{geodata.StepSourceFetch, geodata.StepOSMImport, geodata.StepOSMEnrich}
+// updateSteps are the steps whose duration is the duration of an update
+// (geodata's refresh steps). A catalogue area has no osm_extract figure, so
+// the sum is that of its other steps.
+var updateSteps = []geodata.StepID{geodata.StepSourceFetch, geodata.StepOSMExtract, geodata.StepOSMImport,
+	geodata.StepOSMEnrich}
+
+// GeodataAreaNaming are the fields that name an area in the user's
+// language: a catalogue area is shown with the localized name of its
+// region while its label is the catalogue default.
+type GeodataAreaNaming struct {
+	// RegionID is the catalogue region of a catalogue area whose id the
+	// catalogue knows; nil otherwise (rectangles).
+	RegionID *string `json:"region_id"`
+	// LabelDefault reports that the label equals the catalogue default (not
+	// renamed by an admin); false for areas without a catalogue region.
+	LabelDefault bool `json:"label_default"`
+	// ISO lists the ISO 3166-1 alpha-2 codes of the catalogue region.
+	ISO []string `json:"iso,omitempty"`
+}
+
+// areaNaming derives the naming fields of an area from the catalogue.
+func areaNaming(a geodata.Area) GeodataAreaNaming {
+	if a.Kind != geodata.AreaKindCatalog {
+		return GeodataAreaNaming{}
+	}
+	reg, ok := osm.RegionByID(a.ID)
+	if !ok {
+		return GeodataAreaNaming{}
+	}
+	id := reg.ID
+	return GeodataAreaNaming{RegionID: &id, LabelDefault: a.Label == reg.Label, ISO: reg.ISO}
+}
 
 // GeodataAreaView is an area as the admin overview shows it.
 type GeodataAreaView struct {
-	ID             string                          `json:"id"`
-	Kind           string                          `json:"kind"`
-	Label          string                          `json:"label"`
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	GeodataAreaNaming
 	BBox           geodata.BBox                    `json:"bbox"`
 	Features       []string                        `json:"features"`
 	Categories     []string                        `json:"categories"`
@@ -342,7 +376,7 @@ func (g *GeodataHandler) refreshPeriod(ctx context.Context) *int64 {
 func buildAreaView(a geodata.Area, in areaViewInputs) GeodataAreaView {
 	working := a.WorkingJobID != nil && in.running[*a.WorkingJobID]
 	v := GeodataAreaView{
-		ID: a.ID, Kind: a.Kind, Label: a.Label, BBox: a.BBox,
+		ID: a.ID, Kind: a.Kind, Label: a.Label, GeodataAreaNaming: areaNaming(a), BBox: a.BBox,
 		Features:       geodata.FeatureStrings(a.Features),
 		Categories:     a.Categories,
 		CategoriesAll:  geodata.AllCategories(),
