@@ -49,6 +49,11 @@ const workerAppNamePrefix = "skadia-api:"
 // identifier limit, so application_name is never truncated.
 const maxWorkerIDLen = 63 - len(workerAppNamePrefix)
 
+// WorkerAliveLease is how long a task_workers row counts as alive after its
+// last heartbeat. The scheduler and every other judge of worker liveness use
+// this value.
+const WorkerAliveLease = 90 * time.Second
+
 // WorkerApplicationName returns the application_name used by the sessions of
 // the worker with the given id.
 func WorkerApplicationName(workerID string) string {
