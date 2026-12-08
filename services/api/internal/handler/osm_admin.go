@@ -97,6 +97,10 @@ func (r *jobReporter) SetMessageCode(code string, params map[string]any) {
 	if r == nil || r.db == nil || r.db.Pool == nil || r.jobID == "" {
 		return
 	}
+	if r.stopCode() != "" {
+		// A stopped job keeps no failure message of its own (see Fail).
+		return
+	}
 	meta := adminJobI18n{MessageCode: code, StatusCode: "failed", Params: params}
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -619,9 +623,10 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	regionFilter := strings.Join(req.Regions, ",")
 	tasks.GoJob(jobID, func(ctx context.Context) {
 		defer capabilities.InvalidateCache()
-		reporter := &jobReporter{db: h.DB, jobID: jobID}
+		reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
 		pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
 		pipeline.RunEnrichmentAndSplitting(ctx, regionFilter, reporter)
+		failStoppedJob(ctx, reporter)
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
@@ -704,19 +709,25 @@ func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request)
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
 	tasks.GoJob(jobID, func(jobCtx context.Context) {
-		progress := legacyUpdateProgress{r: &jobReporter{db: h.DB, jobID: jobID}}
+		progress := legacyUpdateProgress{r: &jobReporter{db: h.DB, jobID: jobID, stop: jobCtx}}
 		out, _ := h.updateRegion(jobCtx, region, progress)
-		h.finishRegionUpdateJob(jobID, out)
+		h.finishRegionUpdateJob(jobID, out, legacyJobStopCode(jobCtx))
 	})
 
 	httputil.WriteJSON(w, http.StatusAccepted, adminJobAcceptedResponse(jobID, nil, jobMeta))
 }
 
 // finishRegionUpdateJob ends the legacy job row of a single-region update
-// with the outcome's message and status.
-func (h *Handler) finishRegionUpdateJob(jobID string, out regionUpdateOutcome) {
+// with the outcome's message and status. A job whose context ended (stopCode
+// set) and whose region did not finish ends with the stop code and no
+// failure message of its own.
+func (h *Handler) finishRegionUpdateJob(jobID string, out regionUpdateOutcome, stopCode string) {
 	ctx, cancel := shortDBContext()
 	defer cancel()
+	if out.failed() && stopCode != "" {
+		_ = h.DB.CompleteBackgroundJob(ctx, jobID, true, stopCode)
+		return
+	}
 	if !out.failed() {
 		h.setBackgroundJobI18nMetadata(ctx, jobID, adminJobI18n{
 			MessageCode: out.MessageCode,
@@ -813,7 +824,7 @@ func (h *Handler) BatchUpdateAllRegions(w http.ResponseWriter, r *http.Request) 
 // runBatchUpdate runs the "update all" job: updateRegions, then the optional
 // coverage and tile rebuild. It ends the job row itself.
 func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []osmUpdateRegion, rebuildTiles bool) {
-	reporter := &jobReporter{db: h.DB, jobID: jobID}
+	reporter := &jobReporter{db: h.DB, jobID: jobID, stop: ctx}
 	outcomes, _ := h.updateRegions(ctx, targets, legacyUpdateProgress{r: reporter}, updateRegionsOptions{})
 
 	finish := func(failed bool, meta *adminJobI18n, errText string) {
@@ -825,9 +836,9 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []os
 		_ = h.DB.CompleteBackgroundJob(dbCtx, jobID, failed, errText)
 	}
 
-	if ctx.Err() != nil {
-		slog.Info("batch update: cancelled", "job_id", jobID)
-		finish(true, nil, "cancelled")
+	if code := legacyJobStopCode(ctx); code != "" {
+		slog.Info("batch update: stopped", "job_id", jobID, "reason", code)
+		finish(true, nil, code)
 		return
 	}
 
@@ -907,9 +918,9 @@ func (h *Handler) runBatchUpdate(ctx context.Context, jobID string, targets []os
 		}
 	}
 
-	if ctx.Err() != nil {
-		slog.Info("batch update: cancelled during post-processing", "job_id", jobID)
-		finish(true, nil, "cancelled")
+	if code := legacyJobStopCode(ctx); code != "" {
+		slog.Info("batch update: stopped during post-processing", "job_id", jobID, "reason", code)
+		finish(true, nil, code)
 		return
 	}
 
