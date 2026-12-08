@@ -679,8 +679,11 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if err != nil || res.Stats.Cells != 2 {
 		t.Fatalf("tiles: %+v %v", res, err)
 	}
+	// The first build of an area rebuilds existing tiles too: a tile on the
+	// edge of the bbox may have been built for a neighbouring area without
+	// this area's ways. Tiles written since the step began are kept.
 	o := e.tiles.opts[0]
-	if o.TileDir != e.dirs.Routing || o.FilterBBox != a.BBox.LonLat() || o.Force || !o.KeepNewerThan.Equal(started) ||
+	if o.TileDir != e.dirs.Routing || o.FilterBBox != a.BBox.LonLat() || !o.Force || !o.KeepNewerThan.Equal(started) ||
 		!o.RequireCoverage || len(o.HGTDirs) == 0 {
 		t.Fatalf("options %+v", o)
 	}
