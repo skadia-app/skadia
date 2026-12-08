@@ -616,6 +616,12 @@ type EnrichmentSettings struct {
 	EnableIntervalDetection      bool `json:"enable_interval_detection"`
 	EnableEmbeddings             bool `json:"enable_embeddings"`
 
+	// Automatic correction of physically impossible device totals (default
+	// true). Affects new imports and re-checks; existing automatic decisions
+	// stay. The value check reads the column directly
+	// (database/value_totals.go).
+	EnableValueAutoCorrection bool `json:"enable_value_auto_correction"`
+
 	// Photo preview size: "2048" (default), "4k", or "original" (Migration 000120).
 	PhotoPreviewSize string `json:"photo_preview_size"`
 

@@ -1099,6 +1099,7 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			// re_enrich.go path for the same reason.
 			surfSettings, _ := h.DB.GetEnrichmentSettings(ctx, userID)
 			if surfSettings == nil {
+				// Surface settings only; not a full settings value.
 				surfSettings = &model.EnrichmentSettings{}
 			}
 			surfSettings.EnableSurfaceDetection = true
