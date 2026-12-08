@@ -238,7 +238,7 @@ func (db *DB) GetEnrichmentSettings(ctx context.Context, userID string) (*model.
 			geocode_fallback_provider, geocode_fallback_url, geocode_fallback_timeout_s,
 			summit_detection_radius_m, enable_difficulty_scales,
 			enable_lift_detection_osm, enable_lift_detection_heuristic,
-			geosearch_online_enabled`,
+			enable_value_auto_correction, geosearch_online_enabled`,
 		userID,
 	).Scan(
 		&s.UserID, &s.EnableSummitDetection, &s.EnableWeatherEnrichment,
@@ -254,7 +254,7 @@ func (db *DB) GetEnrichmentSettings(ctx context.Context, userID string) (*model.
 		&s.GeocodeFallbackProvider, &s.GeocodeFallbackURL, &s.GeocodeFallbackTimeoutS,
 		&s.SummitDetectionRadiusM, &s.EnableDifficultyScales,
 		&s.EnableLiftDetectionOSM, &s.EnableLiftDetectionHeuristic,
-		&s.GeosearchOnlineEnabled,
+		&s.EnableValueAutoCorrection, &s.GeosearchOnlineEnabled,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get enrichment settings: %w", err)
@@ -280,13 +280,13 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 			geocode_fallback_provider, geocode_fallback_url, geocode_fallback_timeout_s,
 			summit_detection_radius_m, enable_difficulty_scales,
 			enable_lift_detection_osm, enable_lift_detection_heuristic,
-			geosearch_online_enabled
+			enable_value_auto_correction, geosearch_online_enabled
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, $17, $18, $19, $20,
 			$21, $22, $23, $24, $25, $26,
 			$27, $28, $29, $30, $31,
-			$32, $33, $34, $35
+			$32, $33, $34, $35, $36
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
 			enable_summit_detection = $2,
@@ -322,7 +322,8 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 			enable_difficulty_scales = $32,
 			enable_lift_detection_osm = $33,
 			enable_lift_detection_heuristic = $34,
-			geosearch_online_enabled = $35`,
+			enable_value_auto_correction = $35,
+			geosearch_online_enabled = $36`,
 		userID, s.EnableSummitDetection, s.EnableWeatherEnrichment,
 		s.EnableStopDetection, s.EnableAscentDetection,
 		s.EnableAutoNaming, s.AutoTitleDisplayPolicy, s.EnableLapDetection, s.ClimbMinGradientPct, s.ClimbMinElevationM,
@@ -336,7 +337,7 @@ func (db *DB) UpdateEnrichmentSettings(ctx context.Context, userID string, s *mo
 		s.GeocodeFallbackProvider, s.GeocodeFallbackURL, s.GeocodeFallbackTimeoutS,
 		s.SummitDetectionRadiusM, s.EnableDifficultyScales,
 		s.EnableLiftDetectionOSM, s.EnableLiftDetectionHeuristic,
-		s.GeosearchOnlineEnabled,
+		s.EnableValueAutoCorrection, s.GeosearchOnlineEnabled,
 	)
 	if err != nil {
 		return fmt.Errorf("update enrichment settings: %w", err)
