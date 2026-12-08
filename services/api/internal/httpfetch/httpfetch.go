@@ -11,7 +11,9 @@
 //   - follows at most MaxRedirects redirects in its own loop;
 //   - gives up when the response header does not arrive within HeaderTimeout
 //     or when the body stalls for IdleTimeout;
-//   - can continue a partial download with Range and If-Range (GetRange).
+//   - can continue a partial download with Range and If-Range (GetRange);
+//   - can ask whether a resource changed since a validator (GetIfChanged),
+//     where 304 Not Modified is an answer, not an error.
 package httpfetch
 
 import (
@@ -348,6 +350,67 @@ func (c *Client) expect2xx(ctx context.Context, method, rawURL string, header ht
 		return nil, &StatusError{StatusCode: resp.StatusCode, URL: rawURL}
 	}
 	return resp, nil
+}
+
+// Validator is what a server said about the version of a resource: its
+// ETag and Last-Modified response headers, as sent. A conditional request
+// sends them back.
+type Validator struct {
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"last_modified,omitempty"`
+}
+
+// IsZero reports whether v holds neither header.
+func (v Validator) IsZero() bool { return v.ETag == "" && v.LastModified == "" }
+
+// ValidatorOf returns the validator headers of a response.
+func ValidatorOf(h http.Header) Validator {
+	return Validator{ETag: h.Get("ETag"), LastModified: h.Get("Last-Modified")}
+}
+
+// Conditional is the outcome of GetIfChanged.
+type Conditional struct {
+	// Response is the 2xx response (the resource changed, or the request
+	// was unconditional); nil when NotModified. The caller closes its body.
+	Response *http.Response
+	// NotModified reports a 304 Not Modified: the resource still matches
+	// the validator sent.
+	NotModified bool
+	// Validator is the validator of the response. For a 304 that carried
+	// none it is the validator sent.
+	Validator Validator
+}
+
+// GetIfChanged sends a GET conditional on v: If-None-Match with its ETag,
+// If-Modified-Since with its LastModified (a server that knows the ETag
+// ignores the date). A zero v sends a plain GET. A 304 Not Modified is not
+// an error: it returns NotModified. Any other final status outside 2xx is
+// closed and returned as *StatusError.
+func (c *Client) GetIfChanged(ctx context.Context, rawURL string, v Validator) (Conditional, error) {
+	h := http.Header{}
+	if v.ETag != "" {
+		h.Set("If-None-Match", v.ETag)
+	}
+	if v.LastModified != "" {
+		h.Set("If-Modified-Since", v.LastModified)
+	}
+	resp, err := c.Do(ctx, http.MethodGet, rawURL, h)
+	if err != nil {
+		return Conditional{}, err
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotModified && !v.IsZero():
+		resp.Body.Close()
+		got := ValidatorOf(resp.Header)
+		if got.IsZero() {
+			got = v
+		}
+		return Conditional{NotModified: true, Validator: got}, nil
+	case resp.StatusCode < 200 || resp.StatusCode > 299:
+		resp.Body.Close()
+		return Conditional{}, &StatusError{StatusCode: resp.StatusCode, URL: rawURL}
+	}
+	return Conditional{Response: resp, Validator: ValidatorOf(resp.Header)}, nil
 }
 
 // GetMetadata fetches a small document (a state file) and returns its body.
