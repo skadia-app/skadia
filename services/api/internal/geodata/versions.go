@@ -109,19 +109,24 @@ func inputBox(c Cell) (BBox, bool) {
 	return BBox{MinLon: b.MinLon - m, MinLat: b.MinLat - m, MaxLon: b.MaxLon + m, MaxLat: b.MaxLat + m}, true
 }
 
-// InputAreas returns the areas whose map data a cell of kind is built from:
-// areas whose map data is in the tables (mapDataInTables) and whose bbox
-// intersects the cell's input box (the cell and its eight neighbours for
-// coverage and routing tiles, the cell plus SegmentSourceBuffer for
-// segments), sorted by id. Elevation cells and landmarks have none.
+// InputAreas returns the areas whose map data a cell of kind is built from,
+// sorted by id: for coverage and routing tiles the areas whose map data is
+// in the tables (mapDataInTables) and whose bbox intersects the cell and
+// its eight neighbours; for segments the areas whose source file the build
+// reads (segmentSourceArea) and whose bbox intersects the cell plus
+// SegmentSourceBuffer. Elevation cells and landmarks have none.
 func InputAreas(c Cell, areas []Area) []Area {
 	box, ok := inputBox(c)
 	if !ok {
 		return nil
 	}
+	feeds := mapDataInTables
+	if c.Kind == KindBRouterSegment {
+		feeds = segmentSourceArea
+	}
 	var out []Area
 	for _, a := range areas {
-		if mapDataInTables(a) && a.BBox.Intersects(box) {
+		if feeds(a) && a.BBox.Intersects(box) {
 			out = append(out, a)
 		}
 	}
@@ -141,6 +146,16 @@ func mapDataInTables(a Area) bool {
 		return false
 	}
 	return a.HasFeature(FeatureOSMData) || a.HasOp(OpRemoveOSM) || a.HasOp(OpDelete)
+}
+
+// segmentSourceArea reports whether the segment build reads the area's
+// source file: it was imported (osm_generation > 0), has osm_data and no
+// removal (remove_osm, delete) is pending. The build reads files, not the
+// tables, so an area on its way out feeds no segment: its file may be gone
+// already, or go with the removal, and a segment built from it would keep
+// the removed map data.
+func segmentSourceArea(a Area) bool {
+	return a.OSMGeneration > 0 && a.HasFeature(FeatureOSMData) && !a.removing()
 }
 
 // Version documents. Hashed as JSON; field order is fixed by the structs and
