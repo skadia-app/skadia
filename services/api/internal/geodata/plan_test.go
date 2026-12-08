@@ -1,6 +1,7 @@
 package geodata
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -350,5 +351,15 @@ func TestTimeLimit(t *testing.T) {
 	set[tasks.SettingGeodataMaxRuntimeH] = "0"
 	if got := TimeLimit(set, large); got != tasks.NoLimit {
 		t.Fatalf("off = %v", got)
+	}
+	// Estimates that are not a finite positive number count as unknown; a
+	// huge one is bounded instead of overflowing.
+	for _, sec := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -5} {
+		if got := TimeLimit(nil, AreaPlan{Seconds: sec}); got != 24*time.Hour {
+			t.Fatalf("estimate %v: limit %v, want the lower bound", sec, got)
+		}
+	}
+	if got := TimeLimit(nil, AreaPlan{Seconds: 1e300}); got != 3*maxEstimate {
+		t.Fatalf("huge estimate: limit %v, want %v", got, 3*maxEstimate)
 	}
 }
