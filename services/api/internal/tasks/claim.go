@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
 )
 
-// resourceLockKey is the advisory-lock key of a resource class; legacy
-// handlers (database.BeginGeodataJob) must use the same key.
-func resourceLockKey(class string) string { return "skadia.tasks.resource." + class }
+// resourceLockKey is the advisory-lock key of a resource class, shared with
+// database.BeginGeodataJob.
+func resourceLockKey(class string) string { return database.ResourceLockName(class) }
 
 type claimResult int
 
@@ -312,7 +314,7 @@ func (e *Engine) resourceFree(ctx context.Context, tx pgx.Tx, class string) (boo
 
 func (e *Engine) legacyGeodataTypes() []string {
 	if e.cfg.LegacyGeodataJobTypes == nil {
-		return []string{}
+		return database.LegacyGeodataJobTypes
 	}
 	return e.cfg.LegacyGeodataJobTypes
 }
