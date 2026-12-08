@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Activity } from '@/api/types'
+import type { ValueCheck, ValueMetricName } from '@/api/valueCheck'
+import { sourceKey } from '@/lib/valueCheckLabels'
 import { formatDuration } from '@/lib/utils'
 import { fieldLabel, fieldUnit, formatSpeedValue, cyclesLabel, defaultSpeedMode } from '@/lib/sportFieldLabels'
 import { getSegmentGroup } from '@/lib/sportTaxonomy'
@@ -18,6 +20,8 @@ import {
 interface StatsGridProps {
   activity: Activity
   variant?: 'default' | 'overview'
+  /** From useActivityValueCheck: marks values from another source than the imported one. */
+  valueCheck?: ValueCheck | null
 }
 
 interface StatItem {
@@ -50,7 +54,7 @@ function formatSignedElevation(
   return `${sign}${formatElevation(meters, options)}`
 }
 
-export function StatsGrid({ activity, variant = 'default' }: StatsGridProps) {
+export function StatsGrid({ activity, variant = 'default', valueCheck }: StatsGridProps) {
   const { t } = useTranslation()
   const { locale, units } = useUser()
   const unitOptions = { locale: localeForLanguage(locale), units }
@@ -58,28 +62,53 @@ export function StatsGrid({ activity, variant = 'default' }: StatsGridProps) {
   const net = getNetActivityTotals(activity)
   const gain = formatSignedElevation(net.elevationGainM, '+', unitOptions)
   const loss = formatSignedElevation(net.elevationLossM, '−', unitOptions)
-  const isDEM = activity.elevation_source === 'dem'
+  const isDEM = valueCheck?.elevation.effective_source === 'dem'
+
+  // "computed" label when the effective value comes neither from the file nor
+  // from the elevation model (which keeps its own DEM label); same shape as
+  // the DEM label, in neutral because it marks a source, not a state.
+  const computedBadge = (metric: ValueMetricName): ReactNode => {
+    const state = valueCheck?.[metric]
+    if (!state || state.effective_source === 'file' || state.effective_source === 'dem') return undefined
+    const fileOrigin = state.file_value == null ? null : state.file_origin
+    return (
+      <span
+        className="ml-1 text-xs font-normal text-neutral-500 dark:text-neutral-400"
+        title={t(sourceKey(metric, state.effective_source, fileOrigin))}
+      >
+        {t('valueCheck.badge.computed')}
+      </span>
+    )
+  }
+  const elevationBadge = isDEM ? (
+    <span
+      className="text-xs text-emerald-600 dark:text-emerald-400 ml-1 font-normal"
+      title={t('activityStats.demCorrectedElevation')}
+    >
+      DEM
+    </span>
+  ) : (
+    computedBadge('elevation')
+  )
 
   const stats: (StatItem | null)[] = [
-    { label: t('activityStats.distance'), value: formatDistance(net.distanceM, unitOptions) },
+    {
+      label: t('activityStats.distance'),
+      value: formatDistance(net.distanceM, unitOptions),
+      badge: computedBadge('distance'),
+    },
     { label: t('activityStats.duration'), value: formatDuration(activity.elapsed_time_s ?? 0) },
     {
       label: t('activityStats.movingTime'),
       value: activity.moving_time_s ? formatDuration(activity.moving_time_s) : null,
+      badge: computedBadge('moving_time'),
     },
     {
       label: t('activityStats.ascent'),
       value: gain,
-      badge: isDEM ? (
-        <span
-          className="text-xs text-emerald-600 dark:text-emerald-400 ml-1 font-normal"
-          title={t('activityStats.demCorrectedElevation')}
-        >
-          DEM
-        </span>
-      ) : undefined,
+      badge: elevationBadge,
     },
-    { label: t('activityStats.descent'), value: loss },
+    { label: t('activityStats.descent'), value: loss, badge: isDEM ? undefined : computedBadge('elevation') },
 
     // Pace-native sports show pace primary plus speed secondary.
     activity.avg_speed_ms != null

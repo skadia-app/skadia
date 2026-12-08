@@ -10344,10 +10344,12 @@
         "retry": "Erneut versuchen",
         "reapplyDem": "Höhenmodell erneut anwenden",
         "openEditor": "Im Editor öffnen",
-        "refreshStatus": "Status aktualisieren"
+        "refreshStatus": "Status aktualisieren",
+        "openPart2": "Teil 2 öffnen"
       },
       "liftIncluded": "Werte inklusive Liftstrecke; die Kennzahlen oben ziehen {{lift}} ab.",
-      "started": "{{metric}} wird im Hintergrund umgestellt."
+      "started": "{{metric}} wird im Hintergrund umgestellt.",
+      "lossLine": "Abstieg: {{from}} → {{to}}"
     },
     "reason": {
       "dist_lower_bound": "Die importierte Distanz ({{file_value}}) ist kürzer als die Luftlinie entlang der Aufzeichnung ({{lower_bound_m}}).",
@@ -10447,7 +10449,11 @@
         "hints_other": "{{count}} Aktivitäten erhalten einen Hinweis",
         "removals_one": "{{count}} Aktivität wird auf den importierten Wert zurückgesetzt",
         "removals_other": "{{count}} Aktivitäten werden auf den importierten Wert zurückgesetzt"
-      }
+      },
+      "noChanges": "An den vorhandenen Aktivitäten ändert sich nichts.",
+      "applyFailed": "Die Regel konnte nicht auf die vorhandenen Aktivitäten angewendet werden.",
+      "saveFailed": "Die Geräteregel konnte nicht gespeichert werden.",
+      "close": "Schließen"
     },
     "deviceRules": {
       "title": "Wertprüfung für dieses Gerät",

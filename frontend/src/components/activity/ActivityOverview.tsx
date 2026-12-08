@@ -6,6 +6,7 @@ import ActivityActionBar from '@/components/activity/ActivityActionBar'
 import ActivityContextCard from '@/components/activity/ActivityContextCard'
 import ActivitySourceTabs from '@/components/activity/ActivitySourceTabs'
 import { StatsGrid } from '@/components/activity/StatsGrid'
+import { ValueCheckNotice } from '@/components/activity/ValueCheckNotice'
 
 interface ActivityOverviewProps {
   activity: Activity
@@ -22,6 +23,7 @@ interface ActivityOverviewProps {
 export default function ActivityOverview({
   activity,
   recordingGroup,
+  valueCheck,
   activeActivityId,
   onActiveActivityChange,
   bestEfforts,
@@ -62,8 +64,17 @@ export default function ActivityOverview({
 
         {activity.sport_type !== 'multisport' && (
           <div className="mt-3">
-            <StatsGrid activity={activity} variant="overview" />
+            <StatsGrid activity={activity} variant="overview" valueCheck={valueCheck} />
           </div>
+        )}
+
+        {valueCheck && (
+          <ValueCheckNotice
+            key={activity.id}
+            activity={activity}
+            valueCheck={valueCheck}
+            recordingGroup={recordingGroup}
+          />
         )}
       </div>
     </section>
