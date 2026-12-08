@@ -99,8 +99,8 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	other := adoptedArea(FeatureOSMData)
 	other.ID, other.SourceIDs = "testland-stats", []string{}
 	other.LastRunStats = map[string]StepStats{
-		planStepOSMImport: {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
-		planStepOSMEnrich: {Seconds: 100, SourceBytes: 100 * mb},
+		string(StepOSMImport): {Seconds: 2000, SourceBytes: 100 * mb, DBBytes: 300 * mb, DBPeakBytes: 700 * mb},
+		string(StepOSMEnrich): {Seconds: 100, SourceBytes: 100 * mb},
 	}
 	if err := InsertAreaRow(ctx, tx, other); err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	ap := p.Areas[0]
-	imp := findStep(t, ap, planStepOSMImport)
+	imp := findStep(t, ap, StepOSMImport)
 	if imp.Basis != BasisMeasured || imp.DatabaseTransient != 7*4500*mb || imp.DatabasePersistent != 0 {
 		t.Fatalf("import = %+v", imp)
 	}

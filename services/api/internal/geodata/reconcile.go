@@ -533,7 +533,11 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 
 	var plan AreaPlan
 	if r.cfg.Planner != nil && !run.ignoreDisk {
-		p, err := r.cfg.Planner.PlanArea(ctx, run.area)
+		// The plan decides the steps on the attempt as it stands now (the
+		// removal steps of this pass are done).
+		a := run.area
+		a.Attempt = cloneAttempt(run.attempt)
+		p, err := r.cfg.Planner.PlanArea(ctx, a)
 		if err != nil {
 			if ctx.Err() != nil {
 				return outcomeStopped, nil
@@ -595,7 +599,7 @@ func (r *Reconciler) removal(ctx context.Context, rep tasks.Reporter, run *areaR
 			run.broken[step] = true
 			continue
 		}
-		if run.attempt.IsDone(string(step)) {
+		if !HasWork(step, WorkState{Area: run.area, Work: run.work, Attempt: run.attempt}) {
 			continue
 		}
 		if err := r.execute(ctx, rep, run, step); err != nil || ctx.Err() != nil {

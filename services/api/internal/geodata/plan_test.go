@@ -9,15 +9,15 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
-func stepNames(p AreaPlan) []string {
-	var out []string
+func stepNames(p AreaPlan) []StepID {
+	var out []StepID
 	for _, s := range p.Steps {
 		out = append(out, s.Step)
 	}
 	return out
 }
 
-func findStep(t *testing.T, p AreaPlan, step string) PlanStep {
+func findStep(t *testing.T, p AreaPlan, step StepID) PlanStep {
 	t.Helper()
 	for _, s := range p.Steps {
 		if s.Step == step {
@@ -52,26 +52,26 @@ func newPlanArea(features ...Feature) Area {
 func TestPlan_AddAllFeatures(t *testing.T) {
 	a := newPlanArea(AllFeatures...)
 	p, warns := planSteps(a, planTestInputs(false), rates{}, nil)
-	want := []string{planStepSourceFetch, planStepOSMImport, planStepOSMEnrich, planStepDEMDownload,
-		planStepBRouterSegments, planStepCoverageBuild, planStepRoutingTiles}
+	want := []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich, StepDEMDownload,
+		StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}
 	if !slices.Equal(stepNames(p), want) || len(warns) != 0 {
 		t.Fatalf("steps = %v warns %v", stepNames(p), warns)
 	}
-	fetch := findStep(t, p, planStepSourceFetch)
+	fetch := findStep(t, p, StepSourceFetch)
 	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 100 * mb}) {
 		t.Fatalf("fetch = %+v", fetch)
 	}
-	imp := findStep(t, p, planStepOSMImport)
+	imp := findStep(t, p, StepOSMImport)
 	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 500*mb || imp.Basis != BasisDefault ||
 		imp.Volumes[0].Transient != 100*mb {
 		t.Fatalf("import = %+v", imp)
 	}
-	dem := findStep(t, p, planStepDEMDownload)
+	dem := findStep(t, p, StepDEMDownload)
 	if dem.Cells != 2 || dem.Volumes[0] != (PlanVolume{Name: tasks.VolumeDEM, Persistent: 2 * startDEMCellBytes,
 		Transient: startDEMCellTransientBytes}) {
 		t.Fatalf("dem = %+v", dem)
 	}
-	seg := findStep(t, p, planStepBRouterSegments)
+	seg := findStep(t, p, StepBRouterSegments)
 	if seg.Volumes[0].Name != tasks.VolumeBRouter || seg.Volumes[0].Persistent != startSegmentBytes {
 		t.Fatalf("segments = %+v", seg)
 	}
@@ -88,8 +88,8 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 func TestPlan_MeasuredRates(t *testing.T) {
 	a := newPlanArea(FeatureOSMData, FeatureElevation)
 	r := rates{
-		secPerMB:     map[string]float64{planStepSourceFetch: 1, planStepOSMImport: 2, planStepOSMEnrich: 0.5},
-		secPerCell:   map[string]float64{planStepDEMDownload: 30},
+		secPerMB:     map[StepID]float64{StepSourceFetch: 1, StepOSMImport: 2, StepOSMEnrich: 0.5},
+		secPerCell:   map[StepID]float64{StepDEMDownload: 30},
 		bytesPerCell: map[CellKind]float64{KindDEMCell: 20 * mb},
 		dbPerByte:    4, dbPeakPerByte: 6,
 	}
@@ -97,11 +97,11 @@ func TestPlan_MeasuredRates(t *testing.T) {
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
-	imp := findStep(t, p, planStepOSMImport)
+	imp := findStep(t, p, StepOSMImport)
 	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 600*mb {
 		t.Fatalf("import = %+v", imp)
 	}
-	if dem := findStep(t, p, planStepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
+	if dem := findStep(t, p, StepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
 		t.Fatalf("dem = %+v", dem)
 	}
 	if !p.DiskNeed().DatabaseMeasured {
@@ -135,14 +135,14 @@ func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	a := adoptedArea(AllFeatures...)
 	a.RefreshRequestedAt = ptr(time.Now())
 	p, warns := planSteps(a, planTestInputs(true), rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepSourceFetch, planStepOSMImport, planStepOSMEnrich}) || len(warns) != 0 {
+	if !slices.Equal(stepNames(p), []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich}) || len(warns) != 0 {
 		t.Fatalf("refresh steps = %v %v", stepNames(p), warns)
 	}
-	fetch := findStep(t, p, planStepSourceFetch)
+	fetch := findStep(t, p, StepSourceFetch)
 	if fetch.DownloadBytes != 0 || fetch.Volumes[0].Transient != 100*mb || fetch.Volumes[0].Persistent != 0 {
 		t.Fatalf("patch = %+v", fetch)
 	}
-	if imp := findStep(t, p, planStepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
+	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
 		t.Fatalf("reimport database = %+v", imp)
 	}
 
@@ -150,7 +150,7 @@ func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	in := planTestInputs(true)
 	in.tooOld["tl"] = true
 	p, warns = planSteps(a, in, rates{}, nil)
-	fetch = findStep(t, p, planStepSourceFetch)
+	fetch = findStep(t, p, StepSourceFetch)
 	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0].Transient != 100*mb || len(warns) != 1 ||
 		warns[0].Code != WarnRedownloadNeeded {
 		t.Fatalf("too old: %+v %v", fetch, warns)
@@ -170,10 +170,10 @@ func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
 	a := adoptedArea(AllFeatures...)
 	a.DesiredRev, a.RequestedOps = 2, []Op{OpRebuild}
 	p, _ := planSteps(a, in, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepBRouterSegments, planStepCoverageBuild, planStepRoutingTiles}) {
+	if !slices.Equal(stepNames(p), []StepID{StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}) {
 		t.Fatalf("rebuild steps = %v", stepNames(p))
 	}
-	if rt := findStep(t, p, planStepRoutingTiles); rt.Cells != 2 || rt.Volumes[0].Persistent != startRoutingTileBytes {
+	if rt := findStep(t, p, StepRoutingTiles); rt.Cells != 2 || rt.Volumes[0].Persistent != startRoutingTileBytes {
 		t.Fatalf("tiles = %+v", rt)
 	}
 
@@ -181,15 +181,23 @@ func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
 	a = adoptedArea(FeatureOSMData, FeatureCoverage)
 	a.DesiredRev, a.Categories = 2, []string{"summits"}
 	p, _ = planSteps(a, in, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepOSMImport, planStepOSMEnrich, planStepCoverageBuild}) {
+	if !slices.Equal(stepNames(p), []StepID{StepOSMImport, StepOSMEnrich, StepCoverageBuild}) {
 		t.Fatalf("category steps = %v", stepNames(p))
+	}
+
+	// Without an import record there is nothing to compare the categories
+	// with: the step rules plan no import.
+	noRecord := planTestInputs(true)
+	noRecord.importedCats = nil
+	if p, _ = planSteps(a, noRecord, rates{}, nil); len(p.Steps) != 0 {
+		t.Fatalf("category steps without import record = %v", stepNames(p))
 	}
 
 	// Feature added: only its own step.
 	a = adoptedArea(FeatureOSMData, FeatureRoutingBRouter)
 	a.DesiredRev = 2
 	p, _ = planSteps(a, in, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepBRouterSegments}) {
+	if !slices.Equal(stepNames(p), []StepID{StepBRouterSegments}) {
 		t.Fatalf("feature steps = %v", stepNames(p))
 	}
 
@@ -201,24 +209,24 @@ func TestPlan_ChangesOfAnAdoptedArea(t *testing.T) {
 	a = adoptedArea(FeatureOSMData)
 	a.DesiredRev = 2
 	p, _ = planSteps(a, in2, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepOSMImport, planStepOSMEnrich}) {
+	if !slices.Equal(stepNames(p), []StepID{StepOSMImport, StepOSMEnrich}) {
 		t.Fatalf("changed source steps = %v", stepNames(p))
 	}
 }
 
 func TestPlan_ContinuedAttemptSkipsDoneSteps(t *testing.T) {
 	a := newPlanArea(FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
-	a.Attempt = Attempt{Rev: 1, Done: []string{planStepSourceFetch, planStepOSMImport, planStepDEMDownload}, DEMAdded: true}
+	a.Attempt = Attempt{Rev: 1, Done: []string{string(StepSourceFetch), string(StepOSMImport), string(StepDEMDownload)}, DEMAdded: true}
 	a.OSMGeneration = 1
 	in := planTestInputs(true)
 	p, _ := planSteps(a, in, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepOSMEnrich, planStepCoverageBuild, planStepRoutingTiles}) {
+	if !slices.Equal(stepNames(p), []StepID{StepOSMEnrich, StepCoverageBuild, StepRoutingTiles}) {
 		t.Fatalf("continued steps = %v", stepNames(p))
 	}
 	// A new revision starts a new attempt from step 1.
 	a.DesiredRev = 2
 	p, _ = planSteps(a, in, rates{}, nil)
-	if !p.HasStep(planStepDEMDownload) {
+	if !p.HasStep(StepDEMDownload) {
 		t.Fatalf("new attempt steps = %v", stepNames(p))
 	}
 }
@@ -227,10 +235,10 @@ func TestPlan_Removal(t *testing.T) {
 	a := adoptedArea(AllFeatures...)
 	a.DesiredRev, a.RequestedOps = 2, []Op{OpDelete}
 	p, warns := planSteps(a, planTestInputs(true), rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepOSMRemove, planStepSourceRemove}) || len(warns) != 0 {
+	if !slices.Equal(stepNames(p), []StepID{StepOSMRemove, StepSourceRemove}) || len(warns) != 0 {
 		t.Fatalf("delete steps = %v %v", stepNames(p), warns)
 	}
-	if fr := findStep(t, p, planStepSourceRemove); fr.FreedBytes != 100*mb {
+	if fr := findStep(t, p, StepSourceRemove); fr.FreedBytes != 100*mb {
 		t.Fatalf("freed = %d", fr.FreedBytes)
 	}
 	if p.Seconds != 0 || p.Basis != BasisMeasured {
@@ -238,7 +246,7 @@ func TestPlan_Removal(t *testing.T) {
 	}
 	other := Area{ID: "other", SourceIDs: []string{"tl"}}
 	p, warns = planSteps(a, planTestInputs(true), rates{}, []Area{a, other})
-	if len(warns) != 1 || warns[0].Code != WarnSourceShared || findStep(t, p, planStepSourceRemove).FreedBytes != 0 {
+	if len(warns) != 1 || warns[0].Code != WarnSourceShared || findStep(t, p, StepSourceRemove).FreedBytes != 0 {
 		t.Fatalf("shared source: %v", warns)
 	}
 
@@ -247,7 +255,7 @@ func TestPlan_Removal(t *testing.T) {
 	b.DesiredRev, b.RequestedOps = 2, []Op{OpRemoveOSM}
 	in := planTestInputs(true)
 	p, _ = planSteps(b, in, rates{}, nil)
-	if !slices.Equal(stepNames(p), []string{planStepOSMRemove, planStepSourceRemove, planStepDEMDownload}) {
+	if !slices.Equal(stepNames(p), []StepID{StepOSMRemove, StepSourceRemove, StepDEMDownload}) {
 		t.Fatalf("remove_osm steps = %v", stepNames(p))
 	}
 }
