@@ -1450,9 +1450,6 @@
       }
     },
     "routing": {
-      "landmarks": {
-        "started": "Build dei landmark avviata"
-      },
       "tiles": {
         "already_running": "La build dei tiles è già in corso",
         "started": "Build dei tiles avviata"
