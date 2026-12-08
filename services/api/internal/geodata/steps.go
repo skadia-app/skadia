@@ -106,6 +106,9 @@ type StepInput struct {
 	// IgnoreDisk is set when an admin confirmed the plan with the override:
 	// a step skips its own disk checks.
 	IgnoreDisk bool
+	// Policy is the derived data policy of the run (read once at its start);
+	// the grid steps pass it to StepCellScope.
+	Policy Policy
 }
 
 // StepResult is the outcome of a step that returned.
@@ -199,19 +202,72 @@ type WorkState struct {
 	// when the area has no such row.
 	ImportedCategories []string
 	// CellsComplete reports, per kind, whether every desired cell of the
-	// area's bbox is present or empty.
+	// area's bbox is present or empty. For coverage and routing tiles a kind
+	// without an entry counts as complete (not read); for elevation and
+	// segments as incomplete.
 	CellsComplete map[CellKind]bool
+	// CellsOutdated reports, per kind, whether a desired cell of the area's
+	// bbox was built from inputs that changed since (CellsToBuild). A kind
+	// without an entry counts as current.
+	CellsOutdated map[CellKind]bool
+	// Policy is the derived data policy of the run.
+	Policy Policy
+}
+
+// CellScope says which desired cells of the area's bbox a grid step works
+// on in a pass.
+type CellScope struct {
+	// All: every desired cell, whatever its state (the admin's forced
+	// rebuild, op rebuild).
+	All bool
+	// Outdated: outdated cells are built besides missing and failed ones.
+	// Without it (elevation) only missing and failed cells are.
+	Outdated bool
+	// CheckUpstream (segments in download mode): present cells are checked
+	// against upstream with conditional requests and replaced when changed.
+	// Downloaded segments are never outdated on read; this pass is how they
+	// follow upstream (rebuild ops and refresh passes under with_updates).
+	CheckUpstream bool
+}
+
+// StepCellScope returns the cells a grid step builds in a pass with the
+// captured work w on area a under policy p (only meaningful when HasWork
+// reports work for the step):
+//   - elevation: missing and failed cells;
+//   - segments built here, coverage, routing tiles: missing, failed and
+//     outdated cells, every desired cell with op rebuild;
+//   - segments downloaded: missing and failed cells, plus the upstream check
+//     of present cells with op rebuild or rebuild_outdated and in a refresh
+//     pass under with_updates.
+func StepCellScope(step StepID, w Work, a Area, p Policy) CellScope {
+	forced := w.HasOp(OpRebuild)
+	switch step {
+	case StepBRouterSegments:
+		if p.BuildsSegments() {
+			return CellScope{All: forced, Outdated: true}
+		}
+		refreshPass := w.RefreshOnly(a.AppliedRev) && p.WithUpdates()
+		return CellScope{CheckUpstream: forced || w.HasOp(OpRebuildOutdated) || refreshPass}
+	case StepCoverageBuild, StepRoutingTiles:
+		return CellScope{All: forced, Outdated: true}
+	}
+	return CellScope{}
 }
 
 // HasWork reports whether step has work for the area (§ step table). A step
 // already in attempt.done never has work in the same attempt. In a
-// refresh-only pass the grid steps (4–7) have none.
+// refresh-only pass the grid steps (4–7) have none, except under the policy
+// with_updates: then steps 5–7 work on missing, failed and outdated cells.
+// The derived steps have work for outdated cells (CellsOutdated) like for
+// missing ones; op rebuild forces them over every desired cell.
 func HasWork(step StepID, s WorkState) bool {
 	if s.Attempt.IsDone(string(step)) {
 		return false
 	}
 	a := s.Area
 	refreshOnly := s.Work.RefreshOnly(a.AppliedRev)
+	// derivedPass: steps 5–7 may work in this pass.
+	derivedPass := !refreshOnly || s.Policy.WithUpdates()
 	switch step {
 	case StepOSMRemove, StepSourceRemove:
 		return s.Work.HasOp(OpDelete) || s.Work.HasOp(OpRemoveOSM)
@@ -251,15 +307,60 @@ func HasWork(step StepID, s WorkState) bool {
 	case StepDEMDownload:
 		return !refreshOnly && a.HasFeature(FeatureElevation) && !s.CellsComplete[KindDEMCell]
 	case StepBRouterSegments:
-		return !refreshOnly && a.HasFeature(FeatureRoutingBRouter) && !s.CellsComplete[KindBRouterSegment]
+		if !derivedPass || !a.HasFeature(FeatureRoutingBRouter) {
+			return false
+		}
+		sc := StepCellScope(step, s.Work, a, s.Policy)
+		return sc.All || sc.CheckUpstream || !s.CellsComplete[KindBRouterSegment] || s.CellsOutdated[KindBRouterSegment]
 	case StepCoverageBuild:
-		return !refreshOnly && a.HasFeature(FeatureCoverage) &&
-			(a.DerivedGeneration[FeatureCoverage] < a.OSMGeneration || s.Work.HasOp(OpRebuild))
+		return derivedPass && a.HasFeature(FeatureCoverage) &&
+			(a.DerivedGeneration[FeatureCoverage] < a.OSMGeneration || s.Work.HasOp(OpRebuild) ||
+				s.cellsDue(KindCoverageTile))
 	case StepRoutingTiles:
-		return !refreshOnly && a.HasFeature(FeatureRoutingBadRouter) &&
-			(a.DerivedGeneration[FeatureRoutingBadRouter] < a.OSMGeneration || s.Attempt.DEMAdded || s.Work.HasOp(OpRebuild))
+		return derivedPass && a.HasFeature(FeatureRoutingBadRouter) &&
+			(a.DerivedGeneration[FeatureRoutingBadRouter] < a.OSMGeneration || s.Attempt.DEMAdded ||
+				s.Work.HasOp(OpRebuild) || s.cellsDue(KindRoutingTile))
 	}
 	return false
+}
+
+// AreaCellStatus returns, per grid kind of the area's features (elevation,
+// segments, coverage, routing tiles; not the landmarks), the desired cells
+// of its bbox that are missing, failed or outdated (CellsToBuild). env.Mode
+// must be the segment mode of the run (Policy.VersionEnv); areas is the full
+// list of areas (ListAreas) the input versions are computed from.
+func AreaCellStatus(ctx context.Context, q Querier, env VersionEnv, a Area, areas []Area) (map[CellKind]CellStatus, error) {
+	out := map[CellKind]CellStatus{}
+	for _, f := range a.Features {
+		kind, ok := f.CellKind()
+		if !ok {
+			continue
+		}
+		st, err := CellsToBuild(ctx, q, env, kind, CellIDsFor(kind, a.BBox), areas)
+		if err != nil {
+			return nil, fmt.Errorf("cells of area %s: %w", a.ID, err)
+		}
+		out[kind] = st
+	}
+	return out, nil
+}
+
+// SetCells sets CellsComplete and CellsOutdated from an AreaCellStatus
+// result: a kind is complete without missing and failed cells.
+func (s *WorkState) SetCells(status map[CellKind]CellStatus) {
+	s.CellsComplete = make(map[CellKind]bool, len(status))
+	s.CellsOutdated = make(map[CellKind]bool, len(status))
+	for kind, st := range status {
+		s.CellsComplete[kind] = len(st.Missing)+len(st.Failed) == 0
+		s.CellsOutdated[kind] = len(st.Outdated) > 0
+	}
+}
+
+// cellsDue reports whether a desired cell of kind is missing, failed or
+// outdated; a kind not read counts as neither.
+func (s WorkState) cellsDue(kind CellKind) bool {
+	complete, read := s.CellsComplete[kind]
+	return (read && !complete) || s.CellsOutdated[kind]
 }
 
 // sourcesPresent reports whether every source of the area is on disk.
