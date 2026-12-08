@@ -168,7 +168,11 @@ const minPartShare = 1e-9
 //     4a. A chosen source is dropped when the other chosen sources cover its
 //     part of the rectangle (≤ 1 % uncovered), tried from the largest
 //     download down: sources not on disk first, then by polygon area
-//     (generated entries have no size, the polygon area stands in).
+//     (generated entries have no size, the polygon area stands in). A
+//     source is never dropped while its country (the source's country
+//     ancestor, or the source itself) is the country of no remaining source:
+//     a buffer of a neighbour reaching over the border would otherwise leave
+//     that country with neither a real boundary nor a catalogue shape.
 //
 // Two countries that both come only from subdivision files add
 // WarnApproximateBorder (their border is the catalogue shape). Geometry runs
@@ -258,6 +262,9 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 			break
 		}
 		others := slices.DeleteFunc(slices.Clone(chosen), func(o string) bool { return o == id })
+		if !countryRemains(id, others) {
+			continue
+		}
 		share, err := uncoveredShare(ctx, q, b, id, others)
 		if err != nil {
 			return SourceChoice{}, err
@@ -333,6 +340,23 @@ func approximateBorders(chosen []string, viaSubdivisions map[string]bool) []Plan
 		}
 	}
 	return warns
+}
+
+// sourceCountry returns the country a source belongs to: its country
+// (regionCountry: itself or its country ancestor), else the source itself
+// (a territory).
+func sourceCountry(id string) string {
+	if c, ok := regionCountry(id); ok {
+		return c.ID
+	}
+	return id
+}
+
+// countryRemains reports whether the country of source id is the country of
+// one of the others.
+func countryRemains(id string, others []string) bool {
+	c := sourceCountry(id)
+	return slices.ContainsFunc(others, func(o string) bool { return sourceCountry(o) == c })
 }
 
 func appendNew(s []string, v string) []string {
