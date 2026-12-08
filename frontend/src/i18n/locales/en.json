@@ -10396,7 +10396,9 @@
       "recordingRequiresSwitchBack": "The recorded altitude is restored; the elevation model is removed in the process.",
       "demValueAfterApply": "The value is known once the model has been applied.",
       "groupMember": "Matching recording",
-      "splitPending": "The elevation changes once the split has finished."
+      "splitPending": "The elevation changes once the split has finished.",
+      "applyDem": "Apply elevation model",
+      "applyRecording": "Restore recorded altitude"
     },
     "details": {
       "title": "Check details",
@@ -10430,6 +10432,7 @@
     "deviceRule": {
       "offerStrict": "Apply this correction to all future activities from this device?",
       "offerTrust": "Trust the imported values of this device from now on?",
+      "replacesRule": "This replaces the device's current rule for this value ({{current}}).",
       "accept": "Create rule",
       "dismiss": "No, thanks",
       "created": "Device rule saved",

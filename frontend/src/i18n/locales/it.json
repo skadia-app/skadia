@@ -10396,7 +10396,9 @@
       "recordingRequiresSwitchBack": "L'altitudine registrata viene ripristinata; il modello altimetrico viene rimosso.",
       "demValueAfterApply": "Il valore è noto dopo l'applicazione del modello.",
       "groupMember": "Registrazione associata",
-      "splitPending": "Il dislivello cambia al termine della divisione."
+      "splitPending": "Il dislivello cambia al termine della divisione.",
+      "applyDem": "Applica il modello altimetrico",
+      "applyRecording": "Ripristina l'altitudine registrata"
     },
     "details": {
       "title": "Dettagli del controllo",
@@ -10430,6 +10432,7 @@
     "deviceRule": {
       "offerStrict": "Applicare questa correzione a tutte le future attività di questo dispositivo?",
       "offerTrust": "Fidarsi d'ora in poi dei valori importati da questo dispositivo?",
+      "replacesRule": "Questo sostituisce la regola attuale del dispositivo per questo valore ({{current}}).",
       "accept": "Crea regola",
       "dismiss": "No, grazie",
       "created": "Regola del dispositivo salvata",

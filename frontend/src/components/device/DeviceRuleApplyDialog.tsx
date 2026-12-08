@@ -111,7 +111,16 @@ export function DeviceRuleApplyDialog({ apply, onClose }: DeviceRuleApplyDialogP
  * applied, then done, no activities, another job running, or failed.
  * Renders nothing in the dialog phases.
  */
-export function DeviceRuleApplyStatus({ apply, className }: { apply: DeviceRuleApply; className?: string }) {
+export function DeviceRuleApplyStatus({
+  apply,
+  onClose,
+  className,
+}: {
+  apply: DeviceRuleApply
+  /** Close button; default: reset the apply state. */
+  onClose?: () => void
+  className?: string
+}) {
   const { t } = useTranslation()
   if (deviceRuleDialogPhase(apply.phase)) return null
   let tone: NoticeTone = 'neutral'
@@ -149,7 +158,7 @@ export function DeviceRuleApplyStatus({ apply, className }: { apply: DeviceRuleA
           className="cursor-pointer rounded p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
           aria-label={t('valueCheck.deviceRule.close')}
           title={t('valueCheck.deviceRule.close')}
-          onClick={apply.reset}
+          onClick={onClose ?? apply.reset}
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

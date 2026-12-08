@@ -10396,7 +10396,9 @@
       "recordingRequiresSwitchBack": "L'altitude enregistrée est rétablie ; le modèle d'élévation est retiré.",
       "demValueAfterApply": "La valeur est connue une fois le modèle appliqué.",
       "groupMember": "Enregistrement associé",
-      "splitPending": "Le dénivelé change une fois la division terminée."
+      "splitPending": "Le dénivelé change une fois la division terminée.",
+      "applyDem": "Appliquer le modèle d'élévation",
+      "applyRecording": "Restaurer l'altitude enregistrée"
     },
     "details": {
       "title": "Détails de la vérification",
@@ -10430,6 +10432,7 @@
     "deviceRule": {
       "offerStrict": "Appliquer cette correction à toutes les activités à venir de cet appareil ?",
       "offerTrust": "Faire désormais confiance aux valeurs importées de cet appareil ?",
+      "replacesRule": "Cela remplace la règle actuelle de l'appareil pour cette valeur ({{current}}).",
       "accept": "Créer la règle",
       "dismiss": "Non, merci",
       "created": "Règle d'appareil enregistrée",

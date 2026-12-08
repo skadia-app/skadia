@@ -627,6 +627,22 @@ describe('device-rule offer', () => {
     expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
   })
 
+  it('says that accepting replaces the device rule of another policy for the metric', async () => {
+    rules = [{ metric: 'distance', policy: 'strict' }]
+    renderNotice(check({ distance: distanceAuto({ decision: { source: 'gps', origin: 'device_rule' } }) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    expect(screen.getByText("This replaces the device's current rule for this value (Strict).")).toBeInTheDocument()
+  })
+
+  it('mentions no replacement when the device has no rule for the metric', async () => {
+    rules = [{ metric: 'elevation', policy: 'strict' }]
+    renderNotice(check({ distance: distanceAuto() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/Trust the imported values of this device/)).toBeInTheDocument()
+    expect(screen.queryByText(/replaces the device's current rule/)).not.toBeInTheDocument()
+  })
+
   it('dismiss hides the offer for this metric', async () => {
     renderNotice(check({ distance: distanceAuto() }))
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
@@ -634,13 +650,14 @@ describe('device-rule offer', () => {
     expect(screen.queryByText(/Trust the imported values/)).not.toBeInTheDocument()
   })
 
-  it('accepting creates the rule and shows the dry-run counts as separate lines, then applies', async () => {
+  it('accepting creates the rule and shows the dry-run counts in a dialog, then applies', async () => {
     jobCounts = { auto: 0, device_rule: 3, hints: 2, removals: 1 }
     renderNotice(check({ distance: distanceHint() }))
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Create rule' }))
 
-    expect(await screen.findByText('3 activities will be corrected by the rule')).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText('3 activities will be corrected by the rule')).toBeInTheDocument()
     expect(screen.getByText('2 activities will get a hint')).toBeInTheDocument()
     expect(screen.getByText('1 activity will be reset to the imported value')).toBeInTheDocument()
     expect(screen.queryByText(/corrected automatically/)).not.toBeInTheDocument()
@@ -649,10 +666,9 @@ describe('device-rule offer', () => {
     ).toEqual({ policy: 'strict' })
     expect(calls.find(c => c.path.endsWith('/value-rules/apply'))?.body).toEqual({ dry_run: true })
 
-    // The hint's own Apply stays (the prop is unchanged); the offer's comes last.
-    const applyButtons = screen.getAllByRole('button', { name: 'Apply' })
-    fireEvent.click(applyButtons[applyButtons.length - 1])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
     expect(await screen.findByText('The rule has been applied.')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(calls.filter(c => c.path.endsWith('/value-rules/apply')).map(c => c.body)).toEqual([
       { dry_run: true },
       { dry_run: false },
