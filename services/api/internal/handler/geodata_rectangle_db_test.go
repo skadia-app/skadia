@@ -210,7 +210,10 @@ func TestGeodataMaxBBoxSettingAgrees(t *testing.T) {
 		settings.MinGeodataMaxBBoxSqDeg > minArea+1e-12 {
 		t.Errorf("settings minimum %v, smallest rectangle %v", settings.MinGeodataMaxBBoxSqDeg, minArea)
 	}
-	if maxArea := 360 * 2 * geodata.MaxRectangleLat; settings.MaxGeodataMaxBBoxSqDeg != maxArea {
-		t.Errorf("settings maximum %v, largest rectangle %v", settings.MaxGeodataMaxBBoxSqDeg, maxArea)
+	if settings.MaxGeodataMaxBBoxSqDeg != geodata.MaxBBoxSqDegLimit {
+		t.Errorf("settings maximum %v, geodata limit %v", settings.MaxGeodataMaxBBoxSqDeg, geodata.MaxBBoxSqDegLimit)
+	}
+	if maxArea := 360 * 2 * geodata.MaxRectangleLat; geodata.MaxBBoxSqDegLimit > maxArea {
+		t.Errorf("limit %v above the largest rectangle %v", geodata.MaxBBoxSqDegLimit, maxArea)
 	}
 }

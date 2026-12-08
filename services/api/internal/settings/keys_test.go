@@ -78,12 +78,12 @@ func TestGeodataMaxBBoxValidation(t *testing.T) {
 	if n, err := ParseGeodataMaxBBoxSqDeg(kd.Default); err != nil || n != 25 {
 		t.Fatalf("default = %v, %v", n, err)
 	}
-	for _, v := range []string{"0.0025", "1", "12.5", "100", "61200"} {
+	for _, v := range []string{"0.0025", "1", "12.5", "100", "400"} {
 		if err := kd.Validate(v); err != nil {
 			t.Errorf("rejected %q: %v", v, err)
 		}
 	}
-	for _, v := range []string{"", "x", "0", "-1", "0.001", "61200.5", "NaN", "Inf", "1e9"} {
+	for _, v := range []string{"", "x", "0", "-1", "0.001", "400.5", "61200", "NaN", "Inf", "1e9"} {
 		if err := kd.Validate(v); err == nil {
 			t.Errorf("accepted %q", v)
 		}
