@@ -90,8 +90,14 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		return err
 	}
 
-	resolvedProfile := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model)
+	resolvedProfile, profileResolution := resolveProfileFromSetting(setting, hasSetting, a.defaultProfile, cfg.Model, cfg.ContextWindow)
 	profile := &resolvedProfile
+	slog.Debug("chat profile resolved",
+		"budget_profile", profileResolution.BudgetProfile,
+		"budget_resolved_from", profileResolution.BudgetResolvedFrom,
+		"capability_profile", profileResolution.CapabilityProfile,
+		"capability_resolved_from", profileResolution.CapabilityResolvedFrom,
+	)
 
 	prefs, err := a.loadPrefs(ctx, req.UserID)
 	if err != nil {

@@ -115,6 +115,15 @@ func validateMLUserSetting(key string, body any) error {
 			return fmt.Errorf("invalid base_profile %q", base)
 		}
 	}
+	if rawCapability, exists := record["capability_profile"]; exists {
+		capability, ok := rawCapability.(string)
+		if !ok {
+			return fmt.Errorf("capability_profile must be a string")
+		}
+		if capability != "" && !agent.IsConcreteProfile(capability) {
+			return fmt.Errorf("invalid capability_profile %q", capability)
+		}
+	}
 	rawOverrides, hasOverrides := record["overrides"]
 	if !hasOverrides || rawOverrides == nil {
 		return nil
@@ -179,7 +188,21 @@ func validateMLUserSetting(key string, body any) error {
 	if err := validateIntRange("max_tools", 1, 30); err != nil {
 		return err
 	}
+	// use_router is still accepted from stored and older clients; the agent
+	// maps it to tool_exposure when tool_exposure is absent.
 	if err := validateBoolField("use_router"); err != nil {
+		return err
+	}
+	if raw, exists := overrides["tool_exposure"]; exists {
+		mode, ok := raw.(string)
+		if !ok {
+			return fmt.Errorf("tool_exposure must be a string")
+		}
+		if !agent.IsValidToolExposure(mode) {
+			return fmt.Errorf("invalid tool_exposure %q", mode)
+		}
+	}
+	if err := validateIntRange("max_hops", agent.MaxHopsOverrideMin, agent.MaxHopsOverrideMax); err != nil {
 		return err
 	}
 	if err := validateIntRange("max_tools_per_turn", 1, 5); err != nil {
@@ -304,6 +327,12 @@ func (h *Handler) GetMLUserSettings(w http.ResponseWriter, r *http.Request) {
 
 // GetChatProfileDefaults returns the backend chat profile defaults used by the Go agent.
 //
+// With a configured tool_agent role the response also carries the two
+// profile axes for the user's stored chat profile (budget from the context
+// window, capability from the model name or the user's choice).
+// auto_resolved_profile is kept for compatibility and equals the model class
+// detected from the model name.
+//
 // GET /api/v1/settings/ml/chat-profile-defaults
 func (h *Handler) GetChatProfileDefaults(w http.ResponseWriter, r *http.Request) {
 	defaultProfile := "auto"
@@ -311,8 +340,13 @@ func (h *Handler) GetChatProfileDefaults(w http.ResponseWriter, r *http.Request)
 		defaultProfile = h.Agent.DefaultProfile()
 	}
 	defaults := agent.ChatProfileDefaults(defaultProfile)
-	if modelName, contextWindow := h.resolveToolAgentProfileMetadata(r.Context(), middleware.GetUserID(r.Context())); modelName != "" {
-		defaults.AutoResolvedProfile = agent.DetectModelSize(modelName)
+	userID := middleware.GetUserID(r.Context())
+	if modelName, contextWindow := h.resolveToolAgentProfileMetadata(r.Context(), userID); modelName != "" {
+		window := 0
+		if contextWindow != nil {
+			window = *contextWindow
+		}
+		defaults = agent.ResolveChatProfileDefaults(r.Context(), h.DB, userID, defaultProfile, modelName, window)
 		defaults.ActiveContextWindow = contextWindow
 	}
 	httputil.WriteJSON(w, http.StatusOK, defaults)
