@@ -640,8 +640,32 @@ func TestSteps_CoverageBuildRecordsCellsAndReloads(t *testing.T) {
 	if rows["46_10"].State != ArtifactPresent || rows["46_11"].State != ArtifactEmpty {
 		t.Fatalf("rows %+v", rows)
 	}
-	if e.cov.reloads != 1 || !slices.Contains(e.reloads, ReloadCoverage) {
+	// The coverage hooks run once (they re-open the handle); the step does
+	// not re-open it a second time itself.
+	if e.cov.reloads != 0 || !slices.Equal(e.reloads, []ReloadKind{ReloadCoverage}) {
 		t.Fatalf("coverage reloads %d, hooks %v", e.cov.reloads, e.reloads)
+	}
+}
+
+// A failing coverage hook fails the step; without hooks the step re-opens
+// the handle itself.
+func TestSteps_CoverageBuildReloadsOnce(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-cov-reload", FeatureOSMData, FeatureCoverage)
+	failing := NewSteps(StepsConfig{
+		DB: e.h.tx, Dirs: e.dirs, Coverage: e.cov,
+		Reload:        func(context.Context, ReloadKind) error { return errors.New("hook failed") },
+		BuildCoverage: func(context.Context, coverage.BuildCoverageOptions, func(int64, int64)) error { return nil },
+	})
+	if _, err := failing.RunStep(context.Background(), StepCoverageBuild, StepInput{Area: a}); stepCode(err) != CodeCoverageFailed {
+		t.Fatalf("failing hook: %v", err)
+	}
+	plain := NewSteps(StepsConfig{
+		DB: e.h.tx, Dirs: e.dirs, Coverage: e.cov,
+		BuildCoverage: func(context.Context, coverage.BuildCoverageOptions, func(int64, int64)) error { return nil },
+	})
+	if _, err := plain.RunStep(context.Background(), StepCoverageBuild, StepInput{Area: a}); err != nil || e.cov.reloads != 1 {
+		t.Fatalf("without hooks: %v, handle reloads %d", err, e.cov.reloads)
 	}
 }
 
@@ -691,7 +715,8 @@ func TestSteps_RoutingTilesBuildTheBBox(t *testing.T) {
 	if rows["46_11"].State != ArtifactPresent || rows["46_10"].State != ArtifactEmpty {
 		t.Fatalf("rows %+v", rows)
 	}
-	if !slices.Contains(e.reloads, ReloadRouting) {
+	// The builder reloaded this process's tile reader: no routing hook runs.
+	if slices.Contains(e.reloads, ReloadRouting) {
 		t.Fatalf("reloads %v", e.reloads)
 	}
 	// An area built before is rebuilt with force.
@@ -771,7 +796,9 @@ func TestSteps_FullRunRecordsEveryStepAndReloads(t *testing.T) {
 	if a.Pending() || a.LastError != nil || a.OSMGeneration != 1 {
 		t.Fatalf("area %+v", a)
 	}
-	if fired[ReloadElevation] != 1 || fired[ReloadCoverage] != 1 || fired[ReloadRouting] != 1 || fired[ReloadOSM] != 1 {
+	// The tile build reloads this process's tile reader itself: the routing
+	// hooks do not run a second time.
+	if fired[ReloadElevation] != 1 || fired[ReloadCoverage] != 1 || fired[ReloadRouting] != 0 || fired[ReloadOSM] != 1 {
 		t.Fatalf("hooks fired %v", fired)
 	}
 	if len(h.versions) != 1 {
