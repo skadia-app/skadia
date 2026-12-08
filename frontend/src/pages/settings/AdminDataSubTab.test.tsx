@@ -382,6 +382,36 @@ describe('AdminDataSubTab', () => {
     expect(screen.getByText(/Die Kartendatei bleibt, weil Region B sie nutzt\./)).toBeInTheDocument()
   })
 
+  it('blocks adding and changing areas until the existing geodata is taken over', async () => {
+    mocks.storage = { ...storage, adopted: false }
+    render(<AdminDataSubTab />, { wrapper })
+    expect(await screen.findByText('Vorhandene Geodaten werden übernommen')).toBeInTheDocument()
+    expect(
+      screen.getByText(/alle Geodaten-Laufwerke eingebunden hat \(osm, dem, routing, coverage, brouter\)/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Region hinzufügen' })).toBeDisabled()
+    expect(within(row('Region A')).getByRole('button', { name: 'Aktualisieren' })).toBeDisabled()
+    expect(within(row('Region A')).getByRole('button', { name: 'Weitere Aktionen für Region A' })).toBeDisabled()
+  })
+
+  it('shows no takeover banner once the geodata is taken over', async () => {
+    mocks.storage = { ...storage, adopted: true }
+    render(<AdminDataSubTab />, { wrapper })
+    await screen.findByRole('rowheader', { name: 'Region A' })
+    expect(screen.queryByText('Vorhandene Geodaten werden übernommen')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Region hinzufügen' })).toBeEnabled()
+  })
+
+  it('names the functions this server does not offer', async () => {
+    mocks.caps = capabilitiesWith(['osm_import', 'dem_correction', 'brouter_segment_download'])
+    render(<AdminDataSubTab />, { wrapper })
+    expect(
+      await screen.findByText(
+        /^Nicht angeboten auf diesem Server: Routenplanung mit Vorschlägen \(BadRouter\), Umgebungsdaten\./,
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('offers only BRouter on a server that offers nothing else', async () => {
     mocks.caps = capabilitiesWith(['brouter_segment_download'])
     mocks.areas = []

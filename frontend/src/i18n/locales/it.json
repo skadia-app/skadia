@@ -10589,6 +10589,11 @@
       "attention": "richiede attenzione",
       "failed": "non riuscita",
       "deleting": "rimozione in corso"
-    }
+    },
+    "adoption": {
+      "title": "Acquisizione dei geodati esistenti",
+      "message": "Finché i geodati esistenti non sono stati acquisiti in zone, non è possibile aggiungere o modificare zone. L'acquisizione viene avviata da un'istanza che esegue attività e ha montato tutti i volumi dei geodati (osm, dem, routing, coverage, brouter). Se richiede molto tempo, controlla che una tale istanza sia in esecuzione."
+    },
+    "someFeaturesNotOffered": "Non offerto su questo server: {{features}}. La funzione del server necessaria non è configurata."
   }
 }

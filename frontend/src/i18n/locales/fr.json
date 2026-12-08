@@ -10589,6 +10589,11 @@
       "attention": "demande ton attention",
       "failed": "en échec",
       "deleting": "suppression en cours"
-    }
+    },
+    "adoption": {
+      "title": "Reprise des géodonnées existantes",
+      "message": "Tant que les géodonnées existantes n'ont pas été reprises dans des zones, les zones ne peuvent pas être ajoutées ou modifiées. La reprise est lancée par une instance qui exécute des tâches et a monté tous les volumes de géodonnées (osm, dem, routing, coverage, brouter). Si elle dure, vérifie qu'une telle instance fonctionne."
+    },
+    "someFeaturesNotOffered": "Non proposé sur ce serveur : {{features}}. La fonction serveur nécessaire n'est pas configurée."
   }
 }
