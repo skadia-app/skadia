@@ -19,14 +19,18 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httpfetch"
 )
 
-// CatalogHosts returns the hosts of the catalogue's download URLs. The
-// replication (update) URLs of catalogue sources live on the same hosts.
+// CatalogHosts returns the hosts of the catalogue's download and replication
+// (update) URLs.
 func CatalogHosts() []string {
 	var hosts []string
-	for _, r := range Regions {
-		if h := httpfetch.HostOf(r.URL); h != "" && !slices.Contains(hosts, h) {
+	add := func(u string) {
+		if h := httpfetch.HostOf(u); h != "" && !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
 		}
+	}
+	for _, r := range Regions {
+		add(r.URL)
+		add(r.UpdatesURL)
 	}
 	return hosts
 }
