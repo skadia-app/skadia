@@ -648,6 +648,16 @@ func importRegion(a Area) osm.Region {
 	return r
 }
 
+// importFileID is the id of the file osm_import of a reads under
+// Dirs.SourcePath: a catalogue area's one source, a rectangle's extract (the
+// file under its own id). Only for an area that passed sourcesInvalid.
+func importFileID(a Area) string {
+	if a.Kind == AreaKindBBox || len(a.SourceIDs) == 0 {
+		return a.ID
+	}
+	return a.SourceIDs[0]
+}
+
 // customContinent is the continent a rectangle area is recorded under in
 // osm_import_regions.
 const customContinent = "custom"
@@ -674,13 +684,7 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	if s.cfg.Dirs.OSM == "" {
 		return StepResult{}, volumeMissing(tasks.VolumeOSM)
 	}
-	// A catalogue area reads its one source, a rectangle its extract (the
-	// file under its own id).
-	fileID := a.SourceIDs[0]
-	if a.Kind == AreaKindBBox {
-		fileID = a.ID
-	}
-	path, err := s.cfg.Dirs.SourcePath(fileID)
+	path, err := s.cfg.Dirs.SourcePath(importFileID(a))
 	if err != nil {
 		return StepResult{}, err
 	}
@@ -825,12 +829,11 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 	if s.cfg.Pipeline == nil {
 		return StepResult{}, unavailable(StepOSMEnrich, "OSM pipeline")
 	}
+	// The byte basis is the file the import read: a rectangle's extract, a
+	// catalogue area's one source (the plan estimates both from it).
 	var sourceBytes int64
-	for _, id := range a.SourceIDs {
-		if p, err := s.cfg.Dirs.SourcePath(id); err == nil {
-			n, _, _ := fileExists(p)
-			sourceBytes += n
-		}
+	if p, err := s.cfg.Dirs.SourcePath(importFileID(a)); err == nil {
+		sourceBytes, _, _ = fileExists(p)
 	}
 	before := s.databaseSize(ctx)
 	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, osm.EnrichmentOptions{NoGlobalFallback: true},
