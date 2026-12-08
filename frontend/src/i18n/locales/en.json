@@ -1342,7 +1342,6 @@
     "segmentFallback": "Segment",
     "phaseProgress": "Phase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Cancel import",
     "runningJobs": "Running jobs",
     "panelTitle": "Jobs",
     "sectionRunning": "Running",
@@ -10065,7 +10064,9 @@
       "maintenanceGroup": "System maintenance ({{count}})",
       "maintenanceAllOk": "all fine",
       "maintenanceFailed_one": "{{count}} failed",
-      "maintenanceFailed_other": "{{count}} failed"
+      "maintenanceFailed_other": "{{count}} failed",
+      "unavailable": "Not available on this server. The schedule is kept but does not run.",
+      "instanceNoHistory": "Runs on each instance by itself; no history entries."
     },
     "status": {
       "running": "Running",
@@ -10073,7 +10074,8 @@
       "failed": "Failed",
       "queued": "Waiting",
       "pending": "Waiting",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "skipped": "Skipped"
     },
     "actions": {
       "runNow": "Run now",
@@ -10087,12 +10089,11 @@
     "runNow": {
       "requested": "Run requested",
       "queued": "Running now – will run again afterwards",
-      "failed": "Run could not be requested",
-      "disabled": "The schedule is disabled."
+      "failed": "Run could not be requested"
     },
     "history": {
       "title": "History",
-      "description": "The last {{count}} runs, newest first.",
+      "description": "Runs, newest first; {{count}} per page.",
       "showMaintenance": "Show system maintenance",
       "emptyList": "No runs yet.",
       "columns": {
@@ -10140,7 +10141,8 @@
       "monthly_other": "every {{count}} months on day {{day}} {{time}} {{zone}}",
       "once": "once {{datetime}} {{zone}}",
       "event": "on event",
-      "since": "{{schedule}} from {{date}}"
+      "since": "{{schedule}} from {{date}}",
+      "perInstance": "on every instance {{interval}}"
     },
     "window": {
       "note": "Work starts in the maintenance window from {{time}} ({{zone}})",
@@ -10157,7 +10159,7 @@
       "windowInvalid": "Start and end must differ.",
       "minFreeDisk": "Minimum free space reserve (GB)",
       "minFreeDiskHint": "Free space that must remain on each file system after a run.",
-      "minFreeDiskInvalid": "Enter a number of 0 or more.",
+      "minFreeDiskInvalid": "Enter a whole number of 0 or more.",
       "dbOnDataVolume": "Database is on the data volume",
       "dbOnDataVolumeHint": "When on, the expected database growth counts against the free space of the map volume.",
       "geodataLimit": "Time limit for map work (hours)",
@@ -10308,11 +10310,38 @@
     },
     "errors": {
       "disabled": "The schedule is disabled.",
+      "task_disabled": "This task is switched off by the server configuration.",
       "required": "This task is required for operation and cannot be disabled.",
       "timing_locked": "This task's schedule is set by the server configuration.",
       "rate_limited": "This task was started only recently. Please try again later.",
       "invalid_timing": "The schedule is invalid.",
-      "unknown_task": "The server does not know this task."
+      "unknown_task": "The server does not know this task.",
+      "invalid_params": "The options are not valid for this task.",
+      "invalid_request": "The request is invalid.",
+      "invalid_settings": "The settings are invalid. Check the start and end of the maintenance window first.",
+      "not_found": "The schedule or run no longer exists.",
+      "retired": "This task no longer exists in this version.",
+      "builtin": "Built-in schedules cannot be deleted.",
+      "user_scope": "User schedules can only be disabled here.",
+      "not_running": "The run has already ended.",
+      "not_cancellable": "This run cannot be cancelled.",
+      "run_now_refused": "The task cannot be started right now.",
+      "run_at_in_past": "The time lies in the past. Choose a later one.",
+      "engine_unavailable": "No background jobs are running on this server right now. Please try again later.",
+      "body_too_large": "The request is too large.",
+      "unexpected": "Unexpected error. Please try again."
+    },
+    "skipReasons": {
+      "locked": "Another instance is doing this work right now.",
+      "import_running": "A map data import is running.",
+      "schema_outdated": "The map database is still on an older version.",
+      "lock_busy": "Another instance is cleaning up right now.",
+      "unknown": "Nothing to do."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Switched off by the server configuration (map data index maintenance is off).",
+      "job_retention_off": "Switched off by the server configuration (both retention periods are 0).",
+      "unknown": "Switched off by the server configuration."
     }
   }
 }

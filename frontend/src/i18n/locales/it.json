@@ -1342,7 +1342,6 @@
     "segmentFallback": "Segmento",
     "phaseProgress": "Fase {{current}} / {{total}} - {{elapsed}}",
     "progressWithElapsed": "{{progress}} - {{elapsed}}",
-    "cancelImport": "Annulla import",
     "runningJobs": "Job in esecuzione",
     "panelTitle": "Jobs",
     "sectionRunning": "In esecuzione",
@@ -10065,7 +10064,9 @@
       "maintenanceGroup": "Manutenzione di sistema ({{count}})",
       "maintenanceAllOk": "tutto in ordine",
       "maintenanceFailed_one": "{{count}} non riuscita",
-      "maintenanceFailed_other": "{{count}} non riuscite"
+      "maintenanceFailed_other": "{{count}} non riuscite",
+      "unavailable": "Non disponibile su questo server. La pianificazione resta, ma non viene eseguita.",
+      "instanceNoHistory": "Viene eseguita su ogni istanza per conto suo; senza voci nella cronologia."
     },
     "status": {
       "running": "In esecuzione",
@@ -10073,7 +10074,8 @@
       "failed": "Non riuscita",
       "queued": "In attesa",
       "pending": "In attesa",
-      "unknown": "Sconosciuto"
+      "unknown": "Sconosciuto",
+      "skipped": "Saltata"
     },
     "actions": {
       "runNow": "Esegui ora",
@@ -10087,12 +10089,11 @@
     "runNow": {
       "requested": "Esecuzione richiesta",
       "queued": "In esecuzione – seguirà un'altra esecuzione",
-      "failed": "Impossibile richiedere l'esecuzione",
-      "disabled": "La pianificazione è disattivata."
+      "failed": "Impossibile richiedere l'esecuzione"
     },
     "history": {
       "title": "Cronologia",
-      "description": "Le ultime {{count}} esecuzioni, dalla più recente.",
+      "description": "Esecuzioni, dalla più recente; {{count}} per pagina.",
       "showMaintenance": "Mostra manutenzione di sistema",
       "emptyList": "Ancora nessuna esecuzione.",
       "columns": {
@@ -10140,7 +10141,8 @@
       "monthly_other": "ogni {{count}} mesi il giorno {{day}} {{time}} {{zone}}",
       "once": "una volta {{datetime}} {{zone}}",
       "event": "su evento",
-      "since": "{{schedule}} dal {{date}}"
+      "since": "{{schedule}} dal {{date}}",
+      "perInstance": "su ogni istanza {{interval}}"
     },
     "window": {
       "note": "Il lavoro inizia nella finestra di manutenzione dalle {{time}} ({{zone}})",
@@ -10157,7 +10159,7 @@
       "windowInvalid": "Inizio e fine devono essere diversi.",
       "minFreeDisk": "Riserva minima di spazio (GB)",
       "minFreeDiskHint": "Spazio libero che deve restare su ogni file system dopo un'esecuzione.",
-      "minFreeDiskInvalid": "Inserisci un numero maggiore o uguale a 0.",
+      "minFreeDiskInvalid": "Inserisci un numero intero da 0 in su.",
       "dbOnDataVolume": "Il database si trova sul volume dati",
       "dbOnDataVolumeHint": "Se attivo, la crescita prevista del database conta sullo spazio libero del volume cartografico.",
       "geodataLimit": "Limite di tempo per il lavoro cartografico (ore)",
@@ -10281,7 +10283,7 @@
         "description": "Crea gli indici di database mancanti per i dati OSM."
       },
       "maintenance_job_retention": {
-        "label": "Elimina le voci dei job vecchie",
+        "label": "Elimina le voci di job obsolete",
         "description": "Rimuove i job in background conclusi dopo il periodo di conservazione."
       },
       "maintenance_shadowfs_reconcile": {
@@ -10308,11 +10310,38 @@
     },
     "errors": {
       "disabled": "La pianificazione è disattivata.",
+      "task_disabled": "Questa attività è disattivata dalla configurazione del server.",
       "required": "Questa attività è necessaria al funzionamento e non può essere disattivata.",
       "timing_locked": "La pianificazione di questa attività è definita dalla configurazione del server.",
       "rate_limited": "Questa attività è stata avviata da poco. Riprova più tardi.",
       "invalid_timing": "La pianificazione non è valida.",
-      "unknown_task": "Il server non conosce questa attività."
+      "unknown_task": "Il server non conosce questa attività.",
+      "invalid_params": "Le opzioni non sono valide per questa attività.",
+      "invalid_request": "La richiesta non è valida.",
+      "invalid_settings": "Le impostazioni non sono valide. Controlla prima inizio e fine della finestra di manutenzione.",
+      "not_found": "La pianificazione o l'esecuzione non esiste più.",
+      "retired": "Questa attività non esiste più in questa versione.",
+      "builtin": "Le pianificazioni integrate non si possono eliminare.",
+      "user_scope": "Qui le pianificazioni degli utenti si possono solo disattivare.",
+      "not_running": "L'esecuzione è già terminata.",
+      "not_cancellable": "Questa esecuzione non può essere annullata.",
+      "run_now_refused": "L'attività non può essere avviata in questo momento.",
+      "run_at_in_past": "L'orario è già passato. Scegline uno successivo.",
+      "engine_unavailable": "Su questo server al momento non girano job in background. Riprova più tardi.",
+      "body_too_large": "La richiesta è troppo grande.",
+      "unexpected": "Errore imprevisto. Riprova."
+    },
+    "skipReasons": {
+      "locked": "Un'altra istanza sta svolgendo questo lavoro.",
+      "import_running": "È in corso un import di dati cartografici.",
+      "schema_outdated": "Il database cartografico è ancora a una versione precedente.",
+      "lock_busy": "Un'altra istanza sta facendo pulizia.",
+      "unknown": "Niente da fare."
+    },
+    "disabledReasons": {
+      "osm_index_maintenance_off": "Disattivata dalla configurazione del server (la manutenzione degli indici dei dati cartografici è spenta).",
+      "job_retention_off": "Disattivata dalla configurazione del server (entrambi i periodi di conservazione sono 0).",
+      "unknown": "Disattivata dalla configurazione del server."
     }
   }
 }

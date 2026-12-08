@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TaskDefinition, TaskSchedule } from '@/api/tasks'
 import TaskScheduleEditor from './TaskScheduleEditor'
 
@@ -89,6 +89,31 @@ describe('TaskScheduleEditor', () => {
       ...patch,
     }))
     mocks.addToast.mockReset()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('names the dialog after its heading and the task', () => {
+    renderEditor(sched())
+    expect(screen.getByRole('dialog', { name: /Zeitplan bearbeiten/ })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: /Kartendaten aktualisieren/ })).toBeInTheDocument()
+  })
+
+  it('prefills the start date with the next matching day still ahead', async () => {
+    // Monday 2026-12-14 10:00 UTC: Monday 03:00 has passed, the next is a week later.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'))
+    renderEditor(sched())
+    const every = screen.getByLabelText('Alle')
+    await userEvent.clear(every)
+    await userEvent.type(every, '2')
+    const anchor = (await screen.findByLabelText('ab')) as HTMLInputElement
+    expect(anchor.value).toBe('2026-12-21')
+    await userEvent.clear(screen.getByLabelText('Uhrzeit'))
+    await userEvent.type(screen.getByLabelText('Uhrzeit'), '23:00')
+    expect(anchor.value).toBe('2026-12-14')
   })
 
   it('previews the next three runs for the current timing', async () => {

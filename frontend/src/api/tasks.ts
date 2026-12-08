@@ -23,8 +23,13 @@ export interface TaskDefinition {
   hidden: boolean
   user_schedulable: boolean
   min_interval_s: number
+  /** False when the server configuration switches the task off. */
   enabled: boolean
+  /** Raw configuration that switches the task off, e.g. an environment setting. */
   disabled_reason?: string
+  /** Stable code of `disabled_reason`, localized under `tasks.disabledReasons`. */
+  disabled_reason_code?: string
+  /** Instance tasks run on every instance at this period and have no schedule row. */
   instance_every_s?: number
   param_fields: TaskParamField[] | null
 }
@@ -66,8 +71,12 @@ export interface TaskSchedule {
   enabled: boolean
   next_run_at: string | null
   last_run_at: string | null
+  /** `completed`, `failed`, `skipped`, … of the last finished run. */
   last_status: string | null
   last_error: string | null
+  /** Message code and params of the last run's failure, localized like a run's. */
+  last_message_code?: string | null
+  last_params?: Record<string, unknown> | null
   last_job_id: string | null
   consecutive_failures: number
   running_job_id: string | null
@@ -94,6 +103,11 @@ export interface TaskRun {
   params: Record<string, unknown> | null
   worker_id: string | null
   cancellable: boolean
+  /** The run completed without doing its work; `skip_reason` says why. */
+  skipped?: boolean
+  skip_reason?: string | null
+  /** An admin asked to cancel; the run stops at its owner's next heartbeat. */
+  cancel_requested?: boolean
 }
 
 export interface TaskWorker {

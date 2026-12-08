@@ -3,7 +3,8 @@ import { useClickOutside } from '@/hooks/useClickOutside'
 import { useUser } from '@/providers/UserProvider'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { cancelTaskRun, taskApiErrorCode } from '@/api/tasks'
+import { cancelTaskRun } from '@/api/tasks'
+import { getCancelErrorToast } from '@/lib/taskLabels'
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
@@ -41,6 +42,9 @@ export function canCancelJob(job: Pick<ActiveJob, 'status' | 'cancellable'>, isA
 export function JobRow({ job, isAdmin }: { job: ActiveJob; isAdmin: boolean }) {
   const { t } = useTranslation()
   const { addToast } = useToast()
+  // 'pending' while the request is in flight, 'requested' once the server took it.
+  const [cancelState, setCancelState] = useState<'idle' | 'pending' | 'requested'>('idle')
+  const cancelRequested = cancelState === 'requested' || job.cancel_requested === true
   const isOSMJob = job.job_type === 'osm_import' || job.job_type === 'osm_enrichment'
   const isDataImport =
     job.job_type === 'garmin_import' || job.job_type === 'strava_import' || job.job_type === 'komoot_import'
@@ -228,34 +232,34 @@ export function JobRow({ job, isAdmin }: { job: ActiveJob; isAdmin: boolean }) {
           </p>
         )}
       </div>
-      {canCancelJob(job, isAdmin) && (
-        <button
-          type="button"
-          onClick={async e => {
-            e.stopPropagation()
-            try {
-              await cancelTaskRun(job.id)
-              addToast({ type: 'info', title: t('tasks.cancel.requested') })
-            } catch (err) {
-              const code = taskApiErrorCode(err)
-              addToast({
-                type: code === 'not_running' ? 'info' : 'error',
-                title:
-                  code === 'not_running'
-                    ? t('tasks.cancel.notRunning')
-                    : code === 'not_cancellable'
-                      ? t('tasks.cancel.notCancellable')
-                      : t('tasks.cancel.failed'),
-              })
-            }
-          }}
-          className="flex-shrink-0 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors"
-          title={t('jobs.cancelJob')}
-          aria-label={t('jobs.cancelJob')}
-        >
-          <X size={12} aria-hidden="true" />
-        </button>
-      )}
+      {canCancelJob(job, isAdmin) &&
+        (cancelRequested ? (
+          <span className="flex-shrink-0 text-xs text-neutral-400 dark:text-neutral-500" aria-live="polite">
+            {t('tasks.cancel.requested')}
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={cancelState === 'pending'}
+            onClick={async e => {
+              e.stopPropagation()
+              setCancelState('pending')
+              try {
+                await cancelTaskRun(job.id)
+                setCancelState('requested')
+                addToast({ type: 'info', title: t('tasks.cancel.requested') })
+              } catch (err) {
+                setCancelState('idle')
+                addToast(getCancelErrorToast(err))
+              }
+            }}
+            className="flex-shrink-0 p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-neutral-400 hover:text-red-500 cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            title={t('jobs.cancelJob')}
+            aria-label={t('jobs.cancelJob')}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        ))}
     </div>
   )
 }
