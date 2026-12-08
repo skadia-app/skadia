@@ -247,3 +247,15 @@ describe('step labels', () => {
     expect(stepLabel('osm_extract')).toBe('Ausschnitt erstellen')
   })
 })
+
+describe('source_gone', () => {
+  it('names the area and the region in the plan warning and explains the error', async () => {
+    await i18n.changeLanguage('de')
+    expect(planWarningText({ code: 'source_gone', params: { area: 'region-b', source: 'region-c' } }, label)).toBe(
+      'Region B: Die Region Region C wird nicht mehr angeboten. Die vorhandenen Daten bleiben, werden aber nicht mehr aktualisiert. Ersetze das Gebiet durch ein Rechteck oder eine andere Region.',
+    )
+    expect(areaErrorText({ code: 'source_gone', params: { area: 'region-b', source: 'region-c' } })).toContain(
+      'nicht mehr angeboten',
+    )
+  })
+})

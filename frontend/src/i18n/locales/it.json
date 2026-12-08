@@ -10337,7 +10337,8 @@
       "step_unavailableNoStep": "Un passaggio non è disponibile su questo server, perché questa istanza funziona senza la funzione necessaria. Esegui l’aggiornamento su un’istanza che la offre.",
       "osm_import_failed": "Importazione dei dati cartografici non riuscita. I dettagli sono nel log del server.",
       "categories_unknown": "Nessuna delle categorie scelte esiste in questa versione. Scegli di nuovo le categorie in «Modifica funzioni».",
-      "sources_invalid": "I file cartografici di questa zona non corrispondono al suo tipo, quindi non viene più applicata. Rimuovi la zona e aggiungila di nuovo."
+      "sources_invalid": "I file cartografici di questa zona non corrispondono al suo tipo, quindi non viene più applicata. Rimuovi la zona e aggiungila di nuovo.",
+      "source_gone": "La regione non è più offerta: il file cartografico presente viene mantenuto, ma non può più essere aggiornato. Sostituisci la zona con un rettangolo o un'altra regione."
     },
     "plan": {
       "title": "Cosa succede",
@@ -10377,9 +10378,10 @@
       "categories_unknown": "{{area}}: nessuna delle categorie scelte esiste in questa versione; l'importazione non riesce finché non scegli di nuovo le categorie.",
       "inside_area": "Il ritaglio si trova interamente in {{inside}}; ha senso solo per altre funzioni.",
       "approximate_border": "Il confine tra {{a}} e {{b}} è solo approssimativo. Aggiungi uno dei paesi come regione intera per renderlo esatto.",
-      "source_missingNoSource": "{{area}}: una regione di questa zona non esiste più; il suo file cartografico non può più essere scaricato. Aggiungi di nuovo la zona.",
-      "source_missing": "{{area}}: la regione {{source}} non esiste più; il suo file cartografico non può più essere scaricato. Aggiungi di nuovo la zona.",
-      "outside_coverage": "Parti del ritaglio si trovano al di fuori dei dati cartografici disponibili (il mare aperto è il caso normale)."
+      "source_missingNoSource": "{{area}}: una regione di questa zona non è più offerta, quindi viene saltata come fonte. Questa parte potrebbe restare senza dati cartografici.",
+      "source_missing": "{{area}}: la regione {{source}} non è più offerta, quindi viene saltata come fonte. Questa parte potrebbe restare senza dati cartografici.",
+      "outside_coverage": "Parti del ritaglio si trovano al di fuori dei dati cartografici disponibili (il mare aperto è il caso normale).",
+      "source_gone": "{{area}}: la regione {{source}} non è più offerta. I dati presenti vengono mantenuti, ma non vengono più aggiornati. Sostituisci la zona con un rettangolo o un'altra regione."
     },
     "presets": {
       "all": "Tutto (standard del server)",
@@ -10432,7 +10434,8 @@
       "largeGroup": "Grandi raggruppamenti",
       "searchResults": "Risultati della ricerca",
       "groupOther": "Altre",
-      "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici."
+      "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici.",
+      "createWarnings": "Avvisi sulla nuova zona"
     },
     "bboxPicker": {
       "mapLabel": "Mappa per disegnare il ritaglio",
@@ -10497,7 +10500,8 @@
       "senegal-and-gambia": "Senegal e Gambia",
       "ireland": "Irlanda e Irlanda del Nord",
       "north-macedonia": "Macedonia del Nord",
-      "south-africa": "Sudafrica e Lesotho"
+      "south-africa": "Sudafrica e Lesotho",
+      "ile-de-clipperton": "Isola di Clipperton"
     },
     "categoryGroups": {
       "pois": "Luoghi",
@@ -10629,7 +10633,13 @@
     "defaults": {
       "description": "Preselezione per le nuove zone («Tutto (standard del server)» nella finestra di dialogo).",
       "saved": "Standard del server salvato",
-      "saveFailed": "Impossibile salvare lo standard del server"
+      "saveFailed": "Impossibile salvare lo standard del server",
+      "maxBBoxLabel": "Superficie massima di un rettangolo",
+      "maxBBoxUnit": "gradi quadrati",
+      "maxBBoxHint": "Superficie massima di una zona rettangolare in gradi quadrati (larghezza × altezza).",
+      "maxBBoxInvalid": "Inserisci un numero da {{min}} a {{max}}.",
+      "maxBBoxSaved": "Limite di dimensione delle zone rettangolari salvato",
+      "maxBBoxSaveFailed": "Impossibile salvare il limite di dimensione delle zone rettangolari"
     },
     "expert": {
       "intro": "Azioni senza equivalente nelle zone. Agiscono su tutti i dati esistenti.",
