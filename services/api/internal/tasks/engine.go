@@ -36,7 +36,8 @@ func ParseWorkerMode(v string) (bool, error) {
 }
 
 // ParseVolumes parses SKADIA_TASK_VOLUMES, a comma list of volume names.
-// Empty means all volumes.
+// Empty means all volumes; a list of only commas and blanks is rejected, as
+// it would silently exclude the instance from every volume job.
 func ParseVolumes(v string) ([]string, error) {
 	if strings.TrimSpace(v) == "" {
 		return slices.Clone(AllVolumes), nil
@@ -53,6 +54,9 @@ func ParseVolumes(v string) ([]string, error) {
 		if !slices.Contains(out, name) {
 			out = append(out, name)
 		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("SKADIA_TASK_VOLUMES: %q names no volume (leave it empty for all volumes)", v)
 	}
 	return out, nil
 }
