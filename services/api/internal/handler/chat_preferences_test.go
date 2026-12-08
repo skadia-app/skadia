@@ -384,6 +384,7 @@ func TestSendChatMessageLoadsNewestMessagesBeyond20(t *testing.T) {
 			api_base = EXCLUDED.api_base,
 			model_name = EXCLUDED.model_name,
 			api_key_enc = NULL,
+			context_window = NULL,
 			enabled = EXCLUDED.enabled,
 			eval_status = EXCLUDED.eval_status,
 			eval_report = EXCLUDED.eval_report
@@ -429,7 +430,7 @@ func TestSendChatMessageLoadsNewestMessagesBeyond20(t *testing.T) {
 		t.Fatalf("send status = %d body=%s", w.Code, w.Body.String())
 	}
 
-	// With large profile (HistoryMessages=30), all 26 prior turns + 1 system + 1 current = 28 messages must reach the LLM.
+	// With a large budget (64000 fallback window, HistoryMessages=30), all 26 prior turns + 1 system + 1 current = 28 messages must reach the LLM.
 	if len(seenMessages) != 28 {
 		t.Fatalf("seenMessages len = %d, want 28 (all 26 recent history messages + system + current)", len(seenMessages))
 	}
