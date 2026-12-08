@@ -196,18 +196,18 @@ func TestCleanup_IntermediateFilesMatchOnlyTheirPattern(t *testing.T) {
 	writeFile(t, filepath.Join(d.DEM, demTempSubdir, "download-1", "x.tif"), "per-call")
 	writeFile(t, filepath.Join(d.DEM, "glo30", "N47E011.hgt"), "cell")
 
-	got, err := IntermediateFiles(t.Context(), nil, d, IntermediateFiltered)
+	got, err := IntermediateFiles(t.Context(), nil, d, string(IntermediateFiltered))
 	if err != nil || !slices.Equal(got, []string{filepath.Join(d.OSM, "alpha-latest-filtered.osm.pbf")}) {
 		t.Fatalf("filtered = %v, %v", got, err)
 	}
-	got, err = IntermediateFiles(t.Context(), nil, d, IntermediateDEMSource)
+	got, err = IntermediateFiles(t.Context(), nil, d, string(IntermediateDEMSource))
 	if err != nil || !slices.Equal(got, []string{filepath.Join(d.DEM, demTempSubdir, "Copernicus_DSM_COG_10_N47_00_E011_00_DEM.tif")}) {
 		t.Fatalf("dem_source = %v, %v", got, err)
 	}
 	if _, err := IntermediateFiles(t.Context(), nil, d, "../osm"); err == nil {
 		t.Fatal("unknown kind must be refused")
 	}
-	if got, err := IntermediateFiles(t.Context(), nil, Dirs{}, IntermediateFiltered); err != nil || got != nil {
+	if got, err := IntermediateFiles(t.Context(), nil, Dirs{}, string(IntermediateFiltered)); err != nil || got != nil {
 		t.Fatalf("unconfigured = %v, %v", got, err)
 	}
 }

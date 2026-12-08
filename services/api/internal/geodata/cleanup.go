@@ -455,15 +455,9 @@ func removeInside(base, p string) (int64, error) {
 // Intermediate files
 // ---------------------------------------------------------------------------
 
-// The intermediate kinds that can be deleted, each as a whole only.
-const (
-	IntermediateSource    = "source"     // source files no area references, with their side files
-	IntermediateFiltered  = "filtered"   // filtered copies of source files and extracts (recreated by the next import)
-	IntermediateDEMSource = "dem_source" // elevation source GeoTIFFs (input of the raster import)
-)
-
 // CleanupKinds are the intermediate kinds CleanupIntermediate accepts.
-var CleanupKinds = []string{IntermediateSource, IntermediateFiltered, IntermediateDEMSource}
+// They are the Deletable kinds of AllIntermediateKinds.
+var CleanupKinds = []string{string(IntermediateSource), string(IntermediateFiltered), string(IntermediateDEMSource)}
 
 // Name patterns of the intermediate kinds, matched against the entries
 // directly inside their directory.
@@ -577,7 +571,7 @@ func IntermediateFiles(ctx context.Context, q Querier, d Dirs, kind string) ([]s
 	if err != nil {
 		return nil, err
 	}
-	if kind != IntermediateSource {
+	if kind != string(IntermediateSource) {
 		out := make([]string, len(names))
 		for i, n := range names {
 			out[i] = filepath.Join(dir, n)
@@ -611,11 +605,11 @@ func IntermediateFiles(ctx context.Context, q Querier, d Dirs, kind string) ([]s
 // when the directory is not configured.
 func intermediateDir(d Dirs, kind string) (dir, pattern string, ok bool, err error) {
 	switch kind {
-	case IntermediateSource:
+	case string(IntermediateSource):
 		dir, pattern = d.OSM, sourcePattern
-	case IntermediateFiltered:
+	case string(IntermediateFiltered):
 		dir, pattern = d.OSM, filteredPattern
-	case IntermediateDEMSource:
+	case string(IntermediateDEMSource):
 		if d.DEM != "" {
 			dir = filepath.Join(d.DEM, demTempSubdir)
 		}
@@ -686,7 +680,7 @@ func (c *Cleanup) CleanupIntermediate(ctx context.Context, kind string) (Interme
 		return res, errors.New("data directory not configured")
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		if kind == IntermediateDEMSource && errors.Is(err, fs.ErrNotExist) {
+		if kind == string(IntermediateDEMSource) && errors.Is(err, fs.ErrNotExist) {
 			// The source directory is created only by the download tools:
 			// nothing was ever placed there.
 			res.Done = true
@@ -694,7 +688,7 @@ func (c *Cleanup) CleanupIntermediate(ctx context.Context, kind string) (Interme
 		}
 		return res, fmt.Errorf("data directory missing: %s", dir)
 	}
-	if kind == IntermediateSource {
+	if kind == string(IntermediateSource) {
 		return c.cleanupSources(ctx, res)
 	}
 	files, err := IntermediateFiles(ctx, c.DB, c.Dirs, kind)
