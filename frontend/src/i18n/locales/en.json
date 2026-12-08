@@ -5151,8 +5151,6 @@
     "map": {
       "title": "Map settings",
       "description": "Settings for the Heatmap and map view.",
-      "adminHintPrefix": "Admin options (DEM, offline maps, OSM regions, layer management) are now under",
-      "adminHintLink": "Settings → Admin → Maps & Tiles",
       "defaultStyle": "Default map style",
       "defaultStyleDescription": "Used the first time the map opens. During a session, the last used style is saved.",
       "missingCapability": "{{name}} (missing capability: {{capability}})",
@@ -10523,6 +10521,19 @@
         "imported_one": "{{count}} lift segment imported",
         "imported_other": "{{count}} lift segments imported"
       }
+    },
+    "available": {
+      "title": "Available areas on this server",
+      "description": "The server provides geodata for these areas: analyses of your activities and route planning use it.",
+      "area": "Area",
+      "analysis": "Analysis",
+      "routing": "Route planning",
+      "asOf": "As of",
+      "available": "available",
+      "unavailable": "not available",
+      "empty": "No areas are set up on this server yet.",
+      "loadError": "The areas could not be loaded.",
+      "adminHint": "Manage the areas and geodata of this server under <a>Admin › Data</a>."
     }
   }
 }

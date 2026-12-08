@@ -310,6 +310,32 @@ export async function requestGeoAreaAction(
   await apiClient(`${BASE}/areas/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: options })
 }
 
+// ── All users ────────────────────────────────────────────────────────────────
+
+/** Whole-degree box around an area, rounded outward; never its exact bounds. */
+export interface GeoCellsBox {
+  min_lon: number
+  min_lat: number
+  max_lon: number
+  max_lat: number
+}
+
+/** An area as `GET /geodata/areas` shows it to every signed-in user. */
+export interface AvailableGeoArea {
+  label: string
+  kind: GeoAreaKind
+  /** Features whose state is `ok`. */
+  features: GeoFeature[]
+  source_timestamp: string | null
+  cells: GeoCellsBox | null
+}
+
+export const GEODATA_AVAILABLE_AREAS_KEY = ['geodata-available-areas'] as const
+
+export async function fetchAvailableGeoAreas(): Promise<AvailableGeoArea[]> {
+  return (await apiClient<AvailableGeoArea[] | null>('/geodata/areas')) ?? []
+}
+
 export async function fetchGeodataStorage(): Promise<GeoStorage> {
   return apiClient<GeoStorage>(`${BASE}/storage`)
 }
