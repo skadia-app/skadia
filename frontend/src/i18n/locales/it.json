@@ -10408,6 +10408,32 @@
       "clearSelection": "Annulla selezione",
       "autoUpdateNeedsMapData": "Gli aggiornamenti automatici esistono solo con i dati cartografici."
     },
+    "bboxPicker": {
+      "mapLabel": "Mappa per disegnare il ritaglio",
+      "mapLoading": "Caricamento mappa …",
+      "mapUnavailable": "La mappa non può essere visualizzata in questo browser. Inserisci le coordinate nei campi.",
+      "draw": "Disegna rettangolo",
+      "drawHint": "Trascina un rettangolo sulla mappa.",
+      "existingArea": "Zona esistente: {{label}}",
+      "fieldsLegend": "Coordinate in gradi",
+      "west": "Ovest – longitudine minima",
+      "westShort": "O",
+      "south": "Sud – latitudine minima",
+      "southShort": "S",
+      "east": "Est – longitudine massima",
+      "eastShort": "E",
+      "north": "Nord – latitudine massima",
+      "northShort": "N",
+      "size": "Dimensione: {{area}} gradi quadrati (al massimo {{max}})",
+      "empty": "Disegna un rettangolo sulla mappa o inserisci le quattro coordinate.",
+      "errors": {
+        "number": "Inserisci un numero, ad esempio {{example}}.",
+        "incomplete": "Inserisci tutte e quattro le coordinate.",
+        "range": "La longitudine deve essere tra −{{lon}} e {{lon}}, la latitudine tra −{{lat}} e {{lat}}; ovest deve essere minore di est e sud minore di nord.",
+        "side": "Ogni lato deve essere lungo almeno {{min}}°.",
+        "area": "Il ritaglio copre {{area}} gradi quadrati; ne sono consentiti al massimo {{max}}."
+      }
+    },
     "categoryGroups": {
       "pois": "Luoghi",
       "ways": "Sentieri",

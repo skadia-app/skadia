@@ -10408,6 +10408,32 @@
       "clearSelection": "Quitar selección",
       "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos."
     },
+    "bboxPicker": {
+      "mapLabel": "Mapa para dibujar el recorte",
+      "mapLoading": "Cargando mapa …",
+      "mapUnavailable": "El mapa no se puede mostrar en este navegador. Introduce las coordenadas en los campos.",
+      "draw": "Dibujar rectángulo",
+      "drawHint": "Arrastra un rectángulo sobre el mapa.",
+      "existingArea": "Zona existente: {{label}}",
+      "fieldsLegend": "Coordenadas en grados",
+      "west": "Oeste – longitud mínima",
+      "westShort": "O",
+      "south": "Sur – latitud mínima",
+      "southShort": "S",
+      "east": "Este – longitud máxima",
+      "eastShort": "E",
+      "north": "Norte – latitud máxima",
+      "northShort": "N",
+      "size": "Tamaño: {{area}} grados cuadrados (como máximo {{max}})",
+      "empty": "Dibuja un rectángulo en el mapa o introduce las cuatro coordenadas.",
+      "errors": {
+        "number": "Introduce un número, por ejemplo {{example}}.",
+        "incomplete": "Introduce las cuatro coordenadas.",
+        "range": "La longitud debe estar entre −{{lon}} y {{lon}}, la latitud entre −{{lat}} y {{lat}}; el oeste debe ser menor que el este y el sur menor que el norte.",
+        "side": "Cada lado debe medir al menos {{min}}°.",
+        "area": "El recorte abarca {{area}} grados cuadrados; se permiten como máximo {{max}}."
+      }
+    },
     "categoryGroups": {
       "pois": "Lugares",
       "ways": "Caminos",

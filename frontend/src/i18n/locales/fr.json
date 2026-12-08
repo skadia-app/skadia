@@ -10408,6 +10408,32 @@
       "clearSelection": "Effacer la sélection",
       "autoUpdateNeedsMapData": "Les mises à jour automatiques n'existent qu'avec des données cartographiques."
     },
+    "bboxPicker": {
+      "mapLabel": "Carte pour dessiner l'extrait",
+      "mapLoading": "Chargement de la carte …",
+      "mapUnavailable": "La carte ne peut pas être affichée dans ce navigateur. Saisis les coordonnées dans les champs.",
+      "draw": "Dessiner un rectangle",
+      "drawHint": "Trace un rectangle sur la carte.",
+      "existingArea": "Zone existante : {{label}}",
+      "fieldsLegend": "Coordonnées en degrés",
+      "west": "Ouest – longitude minimale",
+      "westShort": "O",
+      "south": "Sud – latitude minimale",
+      "southShort": "S",
+      "east": "Est – longitude maximale",
+      "eastShort": "E",
+      "north": "Nord – latitude maximale",
+      "northShort": "N",
+      "size": "Taille : {{area}} degrés carrés (au plus {{max}})",
+      "empty": "Dessine un rectangle sur la carte ou saisis les quatre coordonnées.",
+      "errors": {
+        "number": "Saisis un nombre, par exemple {{example}}.",
+        "incomplete": "Saisis les quatre coordonnées.",
+        "range": "La longitude doit être comprise entre −{{lon}} et {{lon}}, la latitude entre −{{lat}} et {{lat}} ; l'ouest doit être inférieur à l'est et le sud inférieur au nord.",
+        "side": "Chaque côté doit mesurer au moins {{min}}°.",
+        "area": "L'extrait couvre {{area}} degrés carrés ; {{max}} au plus sont autorisés."
+      }
+    },
     "categoryGroups": {
       "pois": "Lieux",
       "ways": "Chemins",
