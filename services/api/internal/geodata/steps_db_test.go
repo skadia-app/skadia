@@ -35,6 +35,10 @@ type fakePipeline struct {
 	importFn func(ctx context.Context, reg osm.Region, cfg osm.PipelineConfig) error
 	// onClear runs before the rows are removed.
 	onClear func()
+	// droppedStaging are the regions whose staging schema was dropped;
+	// sweeps counts the drops of all staging schemas.
+	droppedStaging []string
+	sweeps         int
 }
 
 func (p *fakePipeline) RunPerRegionErr(ctx context.Context, reg osm.Region, cfg osm.PipelineConfig, _ osm.PhaseReporter) error {
@@ -63,6 +67,16 @@ func (p *fakePipeline) ClearRegionData(ctx context.Context, id string) error {
 		}
 	}
 	return nil
+}
+
+func (p *fakePipeline) DropStagingSchema(_ context.Context, id string) error {
+	p.droppedStaging = append(p.droppedStaging, id)
+	return nil
+}
+
+func (p *fakePipeline) DropStagingSchemas(context.Context) ([]string, error) {
+	p.sweeps++
+	return nil, nil
 }
 
 // fakeFetcher stands in for the source downloads.
@@ -148,7 +162,7 @@ type stepEnv struct {
 	segFn    func(tiles []string) []osm.SegmentOutcome
 	covOpts  []coverage.BuildCoverageOptions
 	covCells []Cell
-	steps    StepSet
+	steps    *Steps
 }
 
 func newStepEnv(t *testing.T) *stepEnv {
@@ -222,7 +236,7 @@ func newStepEnv(t *testing.T) *stepEnv {
 // useRealSteps routes the harness's steps to the real ones.
 func (e *stepEnv) useRealSteps(ids ...StepID) {
 	for _, id := range ids {
-		e.h.override[id] = e.steps[id]
+		e.h.override[id] = e.steps.StepSet[id]
 	}
 }
 
