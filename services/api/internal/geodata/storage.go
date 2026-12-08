@@ -116,12 +116,20 @@ type StorageSummary struct {
 	// UnassignedOSMRows counts OSM rows without source_region (imports made
 	// outside the areas); they cannot be assigned or removed per area.
 	UnassignedOSMRows int64 `json:"unassigned_osm_rows"`
+	// Unassigned lists, per grid kind, the present cells no area desires in
+	// connected groups (UnassignedGroups).
+	Unassigned []UnassignedKind `json:"unassigned"`
+	// Intermediate is the space of the intermediate files per kind
+	// (ListIntermediate).
+	Intermediate []StorageIntermediate `json:"intermediate"`
 }
 
 // Storage summarises where the geodata space goes: free and total space per
 // file system, the present cells per kind, the present source files, the
-// extracts of rectangle areas, the size of the OSM tables and the OSM rows
-// without an area.
+// extracts of rectangle areas, the size of the OSM tables, the OSM rows
+// without an area, the cells no area desires and the intermediate files. It
+// reads geo_artifacts as it is; files not recorded yet appear after an
+// InventoryPass.
 func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) {
 	out := StorageSummary{FileSystems: v.FileSystems(), Kinds: []StorageKind{}}
 	if out.FileSystems == nil {
@@ -183,6 +191,16 @@ func Storage(ctx context.Context, q Querier, v Volumes) (StorageSummary, error) 
 		}
 		out.UnassignedOSMRows += n
 	}
+	areas, err := ListAreas(ctx, q)
+	if err != nil {
+		return StorageSummary{}, fmt.Errorf("storage: %w", err)
+	}
+	arts, err := ListAllArtifacts(ctx, q)
+	if err != nil {
+		return StorageSummary{}, fmt.Errorf("storage: %w", err)
+	}
+	out.Unassigned = UnassignedGroups(arts, areas)
+	out.Intermediate = SummarizeIntermediate(ListIntermediate(v.Dirs, areas))
 	return out, nil
 }
 

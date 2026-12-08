@@ -2,8 +2,13 @@ package geodata
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -115,5 +120,147 @@ func TestStorage_SourceRegionTablesAreIndexed(t *testing.T) {
 		if !ok {
 			t.Errorf("%s has no btree index led by source_region", table)
 		}
+	}
+}
+
+// The summary lists the present cells no area desires and the intermediate
+// files of every kind.
+func TestStorage_UnassignedAndIntermediate(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	d := inventoryTestDirs(t)
+	writeGridFile(t, filepath.Join(d.Routing, "tile_47_10.bin"), 10) // desired
+	writeGridFile(t, filepath.Join(d.Routing, "tile_50_13.bin"), 20) // unassigned
+	writeGridFile(t, filepath.Join(d.Routing, "tile_51_14.bin"), 30) // unassigned, same group
+	writeGridFile(t, filepath.Join(d.OSM, "orphan-latest.osm.pbf"), 70)
+	writeGridFile(t, filepath.Join(d.OSM, "st-used-latest.osm.pbf"), 80)
+	inv, err := ScanInventory(d, ScanScope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordInventory(ctx, tx, inv, OriginAdopted); err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertAreaRow(ctx, tx, Area{ID: "st-used", Kind: AreaKindCatalog, Label: "Used",
+		BBox: BBox{MinLon: 10.2, MinLat: 47.1, MaxLon: 10.8, MaxLat: 47.9}, SourceIDs: []string{"st-used"},
+		Features: []Feature{FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter}, DesiredRev: 1}); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := Storage(ctx, tx, Volumes{Dirs: d, Probe: fakeProbe(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiles := unassignedOf(t, sum.Unassigned, KindRoutingTile)
+	if len(tiles) != 1 || !slices.Equal(tiles[0].Cells, []string{"50_13", "51_14"}) || tiles[0].Bytes != 50 ||
+		!tiles[0].Adopted || tiles[0].BBox != (BBox{MinLon: 13, MinLat: 50, MaxLon: 15, MaxLat: 52}) {
+		t.Fatalf("unassigned tiles = %+v", tiles)
+	}
+	if len(sum.Intermediate) != len(AllIntermediateKinds) {
+		t.Fatalf("intermediate = %+v", sum.Intermediate)
+	}
+	src := sum.Intermediate[0]
+	if src != (StorageIntermediate{Kind: IntermediateSource, Count: 1, Bytes: 70, Deletable: true}) {
+		t.Fatalf("intermediate sources = %+v", src)
+	}
+	b, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"unassigned":[{"kind":"dem_cell","groups":[]}`,
+		`{"cells":["50_13","51_14"],"bytes":50,"adopted":true,"bbox":{"min_lon":13,"min_lat":50,"max_lon":15,"max_lat":52}}`,
+		`"intermediate":[{"kind":"source","count":1,"bytes":70,"deletable":true}`} {
+		if !strings.Contains(string(b), key) {
+			t.Fatalf("JSON lacks %s: %s", key, b)
+		}
+	}
+}
+
+// The inventory pass records files outside every area, runs only after the
+// adoption, and at most once per interval when throttled.
+func TestInventoryPass_Throttle(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	d := inventoryTestDirs(t)
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	p := NewInventoryPass(tx, d)
+	p.Now = func() time.Time { return now }
+	rows := func() map[string]Artifact {
+		t.Helper()
+		m, err := ListArtifacts(ctx, tx, KindRoutingTile, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	writeGridFile(t, filepath.Join(d.Routing, "tile_10_20.bin"), 10)
+
+	// Before the adoption nothing is recorded and the throttle stays open.
+	if ran, err := p.RunIfDue(ctx); err != nil || ran {
+		t.Fatalf("before adoption = %v %v", ran, err)
+	}
+	if len(rows()) != 0 {
+		t.Fatal("recorded before the adoption")
+	}
+	if err := MarkAdopted(ctx, tx, AdoptionVersion); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := p.RunIfDue(ctx); err != nil || !ran {
+		t.Fatalf("first pass = %v %v", ran, err)
+	}
+	r := rows()["10_20"]
+	if r.State != ArtifactPresent || r.Origin == nil || *r.Origin != OriginBuild || *r.SizeBytes != 10 {
+		t.Fatalf("row = %+v", r)
+	}
+
+	// Within the interval the throttled pass does not see a new file.
+	writeGridFile(t, filepath.Join(d.Routing, "tile_10_21.bin"), 10)
+	now = now.Add(InventoryPassInterval - time.Second)
+	if ran, err := p.RunIfDue(ctx); err != nil || ran {
+		t.Fatalf("within interval = %v %v", ran, err)
+	}
+	if _, ok := rows()["10_21"]; ok {
+		t.Fatal("throttled pass ran")
+	}
+	// After it, it does.
+	now = now.Add(time.Second)
+	if ran, err := p.RunIfDue(ctx); err != nil || !ran {
+		t.Fatalf("after interval = %v %v", ran, err)
+	}
+	if _, ok := rows()["10_21"]; !ok {
+		t.Fatal("new file not recorded")
+	}
+
+	// Run ignores the throttle and restarts it; a file that is gone loses
+	// its present row.
+	if err := os.Remove(filepath.Join(d.Routing, "tile_10_20.bin")); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if ran, err := p.Run(ctx); err != nil || !ran {
+		t.Fatalf("run = %v %v", ran, err)
+	}
+	if _, ok := rows()["10_20"]; ok {
+		t.Fatal("row of a deleted file kept")
+	}
+	now = now.Add(time.Minute)
+	if ran, err := p.RunIfDue(ctx); err != nil || ran {
+		t.Fatalf("after run = %v %v", ran, err)
+	}
+
+	// Rows of the adoption keep their origin; an elevation cell new to the
+	// table gets origin download.
+	writeGridFile(t, filepath.Join(d.DEM, "glo30", "N10E020.hgt"), 5)
+	if _, err := tx.Exec(ctx, `UPDATE geo_artifacts SET origin = 'adopted' WHERE kind = 'routing_tile'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordFullInventory(ctx, tx, d); err != nil {
+		t.Fatal(err)
+	}
+	if o := rows()["10_21"].Origin; o == nil || *o != OriginAdopted {
+		t.Fatalf("adopted origin lost: %v", o)
+	}
+	dem, err := ListArtifacts(ctx, tx, KindDEMCell, nil)
+	if err != nil || dem["N10E020"].Origin == nil || *dem["N10E020"].Origin != OriginDownload {
+		t.Fatalf("dem rows = %+v %v", dem, err)
 	}
 }
