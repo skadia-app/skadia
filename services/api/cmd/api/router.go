@@ -60,6 +60,7 @@ func mountAPIRoutes(
 	// Single shared authenticator instance for JWTs and scoped personal API keys.
 	authMW := middleware.NewAuthMiddleware(cfg.JWTSecretBytes, db, settingsStore, authRL, shutdownCtx)
 	apiScopeEnforcer := middleware.NewAPIScopeEnforcer(r, middleware.DefaultAPIScopePolicy())
+	tasksAdmin := &handler.TasksAdminHandler{}
 
 	optionalJWTAuth := func(next http.Handler) http.Handler {
 		passwordGate := middleware.RequirePasswordChanged()
@@ -280,6 +281,9 @@ func mountAPIRoutes(
 				r.Get("/dem-status", h.GetDEMStatus)
 				r.Post("/dem/download", h.DownloadDEM)
 				r.Get("/dem/status", h.GetDEMRegionStatus)
+
+				// Background jobs: catalogue, schedules, runs, workers, settings
+				tasksAdmin.Routes(r)
 
 				// Routing infrastructure
 				r.Post("/routing/rebuild-tiles", h.RebuildRoutingTiles)
