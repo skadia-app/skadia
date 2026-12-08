@@ -1,0 +1,687 @@
+package tasks
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/settings"
+)
+
+// ---------------------------------------------------------------------------
+// API shapes (§4.10)
+// ---------------------------------------------------------------------------
+
+// TaskInfo is one entry of GET /tasks.
+type TaskInfo struct {
+	Key             string       `json:"key"`
+	JobType         string       `json:"job_type"`
+	Scope           string       `json:"scope"`
+	Locality        string       `json:"locality"`
+	Resource        string       `json:"resource"`
+	Requests        []string     `json:"requests"`
+	Hidden          bool         `json:"hidden"`
+	UserSchedulable bool         `json:"user_schedulable"`
+	MinIntervalS    int64        `json:"min_interval_s"`
+	Enabled         bool         `json:"enabled"`
+	DisabledReason  string       `json:"disabled_reason,omitempty"`
+	InstanceEveryS  int64        `json:"instance_every_s,omitempty"`
+	ParamFields     []ParamField `json:"param_fields"`
+}
+
+// Schedule is the API shape of a task_schedules row.
+type Schedule struct {
+	ID                  string          `json:"id"`
+	TaskKey             string          `json:"task_key"`
+	Builtin             bool            `json:"builtin"`
+	TimingLocked        bool            `json:"timing_locked"`
+	Required            bool            `json:"required"`
+	Retired             bool            `json:"retired"`
+	Label               *string         `json:"label"`
+	Params              json.RawMessage `json:"params"`
+	Timing              Timing          `json:"timing"`
+	Enabled             bool            `json:"enabled"`
+	NextRunAt           *time.Time      `json:"next_run_at"`
+	LastRunAt           *time.Time      `json:"last_run_at"`
+	LastStatus          *string         `json:"last_status"`
+	LastError           *string         `json:"last_error"`
+	LastJobID           *string         `json:"last_job_id"`
+	ConsecutiveFailures int             `json:"consecutive_failures"`
+	RunningJobID        *string         `json:"running_job_id"`
+	RerunRequested      bool            `json:"rerun_requested"`
+	OwnerUserID         *string         `json:"owner_user_id,omitempty"`
+}
+
+// Run is the API shape of an engine run (background_jobs row with task_key).
+type Run struct {
+	ID              string          `json:"id"`
+	TaskKey         string          `json:"task_key"`
+	ScheduleID      *string         `json:"schedule_id"`
+	TriggeredBy     *string         `json:"triggered_by"`
+	Attempt         int             `json:"attempt"`
+	Status          string          `json:"status"`
+	Phase           *string         `json:"phase"`
+	ProgressCurrent int64           `json:"progress_current"`
+	ProgressTotal   int64           `json:"progress_total"`
+	StartedAt       time.Time       `json:"started_at"`
+	FinishedAt      *time.Time      `json:"finished_at"`
+	Error           *string         `json:"error"`
+	MessageCode     *string         `json:"message_code"`
+	Params          json.RawMessage `json:"params"`
+	WorkerID        *string         `json:"worker_id"`
+	Cancellable     bool            `json:"cancellable"`
+}
+
+// Worker is one entry of GET /task-workers.
+type Worker struct {
+	WorkerID    string    `json:"worker_id"`
+	Hostname    string    `json:"hostname"`
+	StartedAt   time.Time `json:"started_at"`
+	HeartbeatAt time.Time `json:"heartbeat_at"`
+	Alive       bool      `json:"alive"`
+	RunsTasks   bool      `json:"runs_tasks"`
+	Volumes     []string  `json:"volumes"`
+}
+
+// Settings is the API shape of the tasks.* settings.
+type Settings struct {
+	Timezone               string                     `json:"timezone"`
+	MaintenanceWindow      settings.MaintenanceWindow `json:"maintenance_window"`
+	MinFreeDiskGB          int64                      `json:"min_free_disk_gb"`
+	DatabaseOnDataVolume   bool                       `json:"database_on_data_volume"`
+	GeodataMaxRuntimeHours int                        `json:"geodata_max_runtime_hours"`
+}
+
+// SettingsPatch is the body of PUT /task-settings; nil fields stay.
+type SettingsPatch struct {
+	Timezone               *string                     `json:"timezone,omitempty"`
+	MaintenanceWindow      *settings.MaintenanceWindow `json:"maintenance_window,omitempty"`
+	MinFreeDiskGB          *int64                      `json:"min_free_disk_gb,omitempty"`
+	DatabaseOnDataVolume   *bool                       `json:"database_on_data_volume,omitempty"`
+	GeodataMaxRuntimeHours *int                        `json:"geodata_max_runtime_hours,omitempty"`
+}
+
+// SettingsWriter persists settings; *settings.SettingsStore satisfies it.
+type SettingsWriter interface {
+	Put(ctx context.Context, updates map[string]*string, adminID string) (map[string]string, error)
+}
+
+// CreateScheduleInput is the body of POST /task-schedules.
+type CreateScheduleInput struct {
+	TaskKey string          `json:"task_key"`
+	Label   *string         `json:"label,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Timing  Timing          `json:"timing"`
+}
+
+// PatchScheduleInput is the body of PATCH /task-schedules/{id}; nil fields
+// stay. Label set to an empty string clears it.
+type PatchScheduleInput struct {
+	Label   *string         `json:"label,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Timing  *Timing         `json:"timing,omitempty"`
+	Enabled *bool           `json:"enabled,omitempty"`
+}
+
+// RunFilter is the query of GET /task-runs.
+type RunFilter struct {
+	TaskKey       string
+	ScheduleID    string
+	Status        string
+	IncludeHidden bool
+	Limit         int
+	Before        string // cursor "<started_at RFC3339>,<id>"
+}
+
+// ---------------------------------------------------------------------------
+// Tasks
+// ---------------------------------------------------------------------------
+
+// ListTasks returns the catalogue (GET /tasks).
+func (e *Engine) ListTasks() []TaskInfo {
+	defs := e.cat.All()
+	out := make([]TaskInfo, 0, len(defs))
+	for _, d := range defs {
+		ti := TaskInfo{
+			Key: d.Key, JobType: d.JobType, Scope: d.Scope, Locality: d.Locality.String(), Resource: d.Resource,
+			Requests: d.Requests, Hidden: d.Hidden, UserSchedulable: d.UserSchedulable,
+			MinIntervalS: int64(d.MinInterval.Seconds()), Enabled: true, ParamFields: d.ParamFields,
+		}
+		if ti.Requests == nil {
+			ti.Requests = []string{}
+		}
+		if ti.ParamFields == nil {
+			ti.ParamFields = []ParamField{}
+		}
+		if d.Enabled != nil {
+			ti.Enabled, ti.DisabledReason = d.Enabled()
+			if ti.Enabled {
+				ti.DisabledReason = ""
+			}
+		}
+		if d.Locality == Instance {
+			ti.InstanceEveryS = int64(d.InstanceEvery.Seconds())
+		}
+		out = append(out, ti)
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Schedules
+// ---------------------------------------------------------------------------
+
+func (e *Engine) toSchedule(s scheduleRow) Schedule {
+	def, _ := e.cat.Lookup(s.TaskKey)
+	out := Schedule{
+		ID: s.ID, TaskKey: s.TaskKey, Builtin: s.BuiltinKey != nil, Retired: s.Retired, Label: s.Label,
+		Params: s.Params, Timing: s.Timing, Enabled: s.Enabled, NextRunAt: s.NextRunAt, LastRunAt: s.LastRunAt,
+		LastStatus: s.LastStatus, LastError: s.LastError, LastJobID: s.LastJobID,
+		ConsecutiveFailures: s.ConsecutiveFailures, RunningJobID: s.RunningJobID,
+		RerunRequested: s.RerunRequested,
+	}
+	if len(out.Params) == 0 {
+		out.Params = json.RawMessage("{}")
+	}
+	if s.Scope == ScopeUser {
+		out.OwnerUserID = s.UserID
+	}
+	if out.Builtin && def != nil && def.Builtin != nil && def.Builtin.Key == *s.BuiltinKey {
+		out.TimingLocked = def.Builtin.TimingFromConfig
+		out.Required = def.Builtin.Required
+	}
+	return out
+}
+
+// GetSchedule returns one schedule.
+func (e *Engine) GetSchedule(ctx context.Context, id string) (Schedule, error) {
+	s, _, err := e.loadSchedule(ctx, id)
+	if err != nil {
+		return Schedule{}, err
+	}
+	return e.toSchedule(s), nil
+}
+
+// ListSchedules returns the schedules of scope ("system", "user" or "" for both).
+func (e *Engine) ListSchedules(ctx context.Context, scope string) ([]Schedule, error) {
+	if scope != "" && scope != ScopeSystem && scope != ScopeUser {
+		return nil, invalid(ErrCodeInvalidRequest, "scope must be system or user")
+	}
+	rows, err := e.pool.Query(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`
+		FROM task_schedules s
+		WHERE ($1 = '' OR s.scope = $1)
+		ORDER BY s.task_key, s.created_at, s.id`, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Schedule{}
+	for rows.Next() {
+		var running *string
+		s, err := scanSchedule(rows, &running)
+		if err != nil {
+			return nil, err
+		}
+		s.RunningJobID = running
+		out = append(out, e.toSchedule(s))
+	}
+	return out, rows.Err()
+}
+
+// normalizeTiming applies defaults (zone from tasks.timezone, anchor = today)
+// and validates.
+func (e *Engine) normalizeTiming(t Timing, now time.Time) (Timing, error) {
+	zone, _ := effectiveTimezone(e.cfg.Settings)
+	n := t.Normalize(zone, now)
+	if err := n.Validate(); err != nil {
+		return n, invalid(ErrCodeInvalidTiming, "%s", strings.TrimPrefix(err.Error(), ErrInvalidTiming.Error()+": "))
+	}
+	return n, nil
+}
+
+// PreviewTiming returns the next three run times of t (POST /task-schedules/preview).
+func (e *Engine) PreviewTiming(t Timing) ([]time.Time, error) {
+	now := e.now()
+	n, err := e.normalizeTiming(t, now)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := NextRuns(n, now, 3)
+	if err != nil {
+		return nil, invalid(ErrCodeInvalidTiming, "%v", err)
+	}
+	return runs, nil
+}
+
+func validateParams(def *Definition, raw json.RawMessage) (json.RawMessage, error) {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		raw = json.RawMessage("{}")
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, invalid(ErrCodeInvalidParams, "params must be a JSON object")
+	}
+	if def.ValidateParams != nil {
+		if err := def.ValidateParams(raw); err != nil {
+			return nil, invalid(ErrCodeInvalidParams, "%v", err)
+		}
+	}
+	return raw, nil
+}
+
+// mergeParamFields validates a built-in's params patch against ParamFields
+// and merges it into current.
+func mergeParamFields(def *Definition, current, patch json.RawMessage) (json.RawMessage, error) {
+	var p map[string]any
+	if err := json.Unmarshal(patch, &p); err != nil || p == nil {
+		return nil, invalid(ErrCodeInvalidParams, "params must be a JSON object")
+	}
+	cur := map[string]any{}
+	if len(current) > 0 {
+		_ = json.Unmarshal(current, &cur)
+	}
+	for k, v := range p {
+		idx := slices.IndexFunc(def.ParamFields, func(f ParamField) bool { return f.Key == k })
+		if idx < 0 {
+			return nil, conflict(ErrCodeBuiltin, "param %q is not editable", k)
+		}
+		f := def.ParamFields[idx]
+		switch f.Kind {
+		case ParamKindBool:
+			if _, ok := v.(bool); !ok {
+				return nil, invalid(ErrCodeInvalidParams, "param %q must be a boolean", k)
+			}
+		case ParamKindEnum:
+			s, ok := v.(string)
+			if !ok || !slices.Contains(f.Options, s) {
+				return nil, invalid(ErrCodeInvalidParams, "param %q must be one of %s", k, strings.Join(f.Options, ", "))
+			}
+		}
+		cur[k] = v
+	}
+	merged := mustJSON(cur)
+	if def.ValidateParams != nil {
+		if err := def.ValidateParams(merged); err != nil {
+			return nil, invalid(ErrCodeInvalidParams, "%v", err)
+		}
+	}
+	return merged, nil
+}
+
+// CreateSchedule creates a system-scope schedule (POST /task-schedules).
+func (e *Engine) CreateSchedule(ctx context.Context, in CreateScheduleInput) (Schedule, error) {
+	def, ok := e.cat.Lookup(in.TaskKey)
+	if !ok {
+		return Schedule{}, notFound(ErrCodeUnknownTask)
+	}
+	if def.Scope != ScopeSystem || def.Locality != Cluster {
+		return Schedule{}, invalid(ErrCodeInvalidRequest, "task %q cannot have admin schedules", def.Key)
+	}
+	var now time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return Schedule{}, err
+	}
+	timing, err := e.normalizeTiming(in.Timing, now)
+	if err != nil {
+		return Schedule{}, err
+	}
+	if timing.Kind == KindEvent {
+		return Schedule{}, invalid(ErrCodeInvalidTiming, "event schedules cannot be created here")
+	}
+	if timing.Kind == KindOnce && !timing.RunAt.After(now) {
+		return Schedule{}, invalid(ErrCodeOncePast, "run_at lies in the past")
+	}
+	params, err := validateParams(def, in.Params)
+	if err != nil {
+		return Schedule{}, err
+	}
+	next, err := NextRun(timing, now)
+	if err != nil {
+		return Schedule{}, invalid(ErrCodeInvalidTiming, "%v", err)
+	}
+	var nextArg any
+	if !next.IsZero() {
+		nextArg = next
+	}
+	label := in.Label
+	if label != nil && strings.TrimSpace(*label) == "" {
+		label = nil
+	}
+	args := append([]any{def.Key, label, params, nextArg}, timingArgs(timing)...)
+	var id string
+	if err := e.pool.QueryRow(ctx, `
+		INSERT INTO task_schedules (task_key, scope, label, params, next_run_at, `+timingColumns+`)
+		VALUES ($1, 'system', $2, $3::jsonb, $4, `+timingValuesClause(5)+`)
+		RETURNING id::text`, args...).Scan(&id); err != nil {
+		return Schedule{}, fmt.Errorf("create schedule: %w", err)
+	}
+	e.Poke()
+	return e.GetSchedule(ctx, id)
+}
+
+// PatchSchedule edits a schedule (PATCH /task-schedules/{id}).
+func (e *Engine) PatchSchedule(ctx context.Context, id string, in PatchScheduleInput) (Schedule, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return Schedule{}, notFound(ErrCodeNotFound)
+	}
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		return Schedule{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var running *string
+	var now time.Time
+	s, err := scanSchedule(tx.QueryRow(ctx, `SELECT `+scheduleCols+`, `+runningJobCol+`, now()
+		FROM task_schedules s WHERE s.id = $1::uuid FOR UPDATE`, id), &running, &now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Schedule{}, notFound(ErrCodeNotFound)
+	}
+	if err != nil {
+		return Schedule{}, err
+	}
+	if s.Retired {
+		return Schedule{}, conflict(ErrCodeRetired, "schedule is retired")
+	}
+	def, known := e.cat.Lookup(s.TaskKey)
+	if s.Scope == ScopeUser {
+		if in.Label != nil || in.Params != nil || in.Timing != nil || in.Enabled == nil || *in.Enabled {
+			return Schedule{}, conflict(ErrCodeUserScope, "user schedules can only be disabled")
+		}
+	}
+	builtin := s.BuiltinKey != nil
+	var bdef *BuiltinSchedule
+	if builtin && known && def.Builtin != nil && def.Builtin.Key == *s.BuiltinKey {
+		bdef = def.Builtin
+	}
+	if !known && (in.Params != nil || in.Timing != nil || (in.Enabled != nil && *in.Enabled)) {
+		return Schedule{}, conflict(ErrCodeUnknownTask, "task %q is not known to this server", s.TaskKey)
+	}
+	if builtin {
+		if in.Label != nil {
+			return Schedule{}, conflict(ErrCodeBuiltin, "built-in schedules have no label")
+		}
+		if in.Timing != nil && bdef != nil && bdef.TimingFromConfig {
+			return Schedule{}, conflict(ErrCodeTimingLocked, "the timing of this schedule is set by the server configuration")
+		}
+		if in.Enabled != nil && !*in.Enabled && bdef != nil && bdef.Required {
+			return Schedule{}, conflict(ErrCodeRequired, "this schedule cannot be disabled")
+		}
+	}
+
+	label, params, timing, enabled := s.Label, s.Params, s.Timing, s.Enabled
+	timingChanged := false
+	if in.Label != nil {
+		if strings.TrimSpace(*in.Label) == "" {
+			label = nil
+		} else {
+			label = in.Label
+		}
+	}
+	if in.Params != nil {
+		if builtin {
+			if params, err = mergeParamFields(def, s.Params, in.Params); err != nil {
+				return Schedule{}, err
+			}
+		} else if params, err = validateParams(def, in.Params); err != nil {
+			return Schedule{}, err
+		}
+	}
+	if in.Timing != nil {
+		n, err := e.normalizeTiming(*in.Timing, now)
+		if err != nil {
+			return Schedule{}, err
+		}
+		if n.Kind != s.Timing.Kind && (n.Kind == KindEvent || s.Timing.Kind == KindEvent) {
+			return Schedule{}, invalid(ErrCodeInvalidTiming, "event timing cannot be changed here")
+		}
+		timingChanged = !sameTiming(n, s.Timing)
+		timing = n
+	}
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	becameEnabled := enabled && !s.Enabled
+
+	next, nextTrigger, rerun := s.NextRunAt, s.NextTrigger, s.RerunRequested
+	active := running != nil
+	switch {
+	case !enabled:
+		next, nextTrigger, rerun = nil, nil, false
+	case active:
+		// Completion computes the next time from the (new) timing.
+	case becameEnabled || (timingChanged && s.NextTrigger == nil):
+		switch timing.Kind {
+		case KindInterval, KindCalendar:
+			n, err := NextRun(timing, now)
+			if err != nil {
+				return Schedule{}, invalid(ErrCodeInvalidTiming, "%v", err)
+			}
+			next = &n
+		case KindOnce:
+			if timing.RunAt == nil || !timing.RunAt.After(now) {
+				if becameEnabled || timingChanged {
+					return Schedule{}, invalid(ErrCodeOncePast, "run_at lies in the past")
+				}
+			}
+			next = timing.RunAt
+		case KindEvent:
+			if s.PendingEvent != nil {
+				next = &now
+			} else {
+				next = nil
+			}
+		}
+		if becameEnabled {
+			nextTrigger = nil
+		}
+	}
+	args := append([]any{s.ID, label, params, enabled, next, nextTrigger, rerun}, timingArgs(timing)...)
+	if _, err := tx.Exec(ctx, `
+		UPDATE task_schedules
+		   SET label = $2, params = $3::jsonb, enabled = $4, next_run_at = $5, next_trigger = $6,
+		       rerun_requested = $7, `+timingSetClause(8)+`,
+		       ignore_window_once = CASE WHEN $4 THEN ignore_window_once ELSE false END,
+		       updated_at = now()
+		 WHERE id = $1::uuid`, args...); err != nil {
+		return Schedule{}, fmt.Errorf("update schedule: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Schedule{}, err
+	}
+	e.Poke()
+	return e.GetSchedule(ctx, id)
+}
+
+// DeleteSchedule deletes an admin-created system schedule.
+func (e *Engine) DeleteSchedule(ctx context.Context, id string) error {
+	s, _, err := e.loadSchedule(ctx, id)
+	if err != nil {
+		return err
+	}
+	if s.BuiltinKey != nil {
+		return conflict(ErrCodeBuiltin, "built-in schedules cannot be deleted")
+	}
+	if s.Scope == ScopeUser {
+		return conflict(ErrCodeUserScope, "user schedules cannot be deleted here")
+	}
+	_, err = e.pool.Exec(ctx, `DELETE FROM task_schedules WHERE id = $1::uuid AND builtin_key IS NULL AND scope = 'system'`, id)
+	return err
+}
+
+// ---------------------------------------------------------------------------
+// Runs
+// ---------------------------------------------------------------------------
+
+// ParseRunCursor parses "<started_at RFC3339>,<id>".
+func ParseRunCursor(c string) (time.Time, string, error) {
+	i := strings.LastIndex(c, ",")
+	if i < 0 {
+		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before must be <started_at>,<id>")
+	}
+	t, err := time.Parse(time.RFC3339Nano, c[:i])
+	if err != nil {
+		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before: invalid time")
+	}
+	if _, err := uuid.Parse(c[i+1:]); err != nil {
+		return time.Time{}, "", invalid(ErrCodeInvalidRequest, "before: invalid id")
+	}
+	return t, c[i+1:], nil
+}
+
+// RunCursor returns the keyset cursor of r.
+func RunCursor(r Run) string { return r.StartedAt.UTC().Format(time.RFC3339Nano) + "," + r.ID }
+
+// ListRuns returns engine runs newest first (GET /task-runs).
+func (e *Engine) ListRuns(ctx context.Context, f RunFilter) ([]Run, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	limit = min(limit, 200)
+	var beforeT *time.Time
+	var beforeID *string
+	if f.Before != "" {
+		t, id, err := ParseRunCursor(f.Before)
+		if err != nil {
+			return nil, err
+		}
+		beforeT, beforeID = &t, &id
+	}
+	if f.ScheduleID != "" {
+		if _, err := uuid.Parse(f.ScheduleID); err != nil {
+			return nil, invalid(ErrCodeInvalidRequest, "schedule_id must be a UUID")
+		}
+	}
+	hidden := e.cat.hiddenKeys()
+	if hidden == nil {
+		hidden = []string{}
+	}
+	rows, err := e.pool.Query(ctx, `
+		SELECT id::text, task_key, schedule_id::text, triggered_by, attempt, status, phase,
+		       progress_current, progress_total, started_at, finished_at, error,
+		       metadata->>'message_code', metadata->'params', worker_id, cancellable
+		  FROM background_jobs
+		 WHERE task_key IS NOT NULL
+		   AND ($1 = '' OR task_key = $1)
+		   AND ($2 = '' OR schedule_id = NULLIF($2, '')::uuid)
+		   AND ($3 = '' OR status = $3)
+		   AND ($4 OR NOT (task_key = ANY($5::text[])) OR status = 'failed')
+		   AND ($6::timestamptz IS NULL OR (started_at, id) < ($6::timestamptz, $7::uuid))
+		 ORDER BY started_at DESC, id DESC
+		 LIMIT $8`,
+		f.TaskKey, f.ScheduleID, f.Status, f.IncludeHidden, hidden, beforeT, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Run, error) {
+		var x Run
+		var params []byte
+		err := r.Scan(&x.ID, &x.TaskKey, &x.ScheduleID, &x.TriggeredBy, &x.Attempt, &x.Status, &x.Phase,
+			&x.ProgressCurrent, &x.ProgressTotal, &x.StartedAt, &x.FinishedAt, &x.Error,
+			&x.MessageCode, &params, &x.WorkerID, &x.Cancellable)
+		if len(params) > 0 {
+			x.Params = params
+		} else {
+			x.Params = json.RawMessage("{}")
+		}
+		return x, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []Run{}
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Workers and settings
+// ---------------------------------------------------------------------------
+
+// ListWorkers returns the registered workers (GET /task-workers).
+func (e *Engine) ListWorkers(ctx context.Context) ([]Worker, error) {
+	rows, err := e.pool.Query(ctx, `
+		SELECT worker_id, hostname, started_at, heartbeat_at,
+		       heartbeat_at > now() - make_interval(secs => $1), runs_tasks, volumes
+		  FROM task_workers ORDER BY started_at, worker_id`, e.leaseSeconds())
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Worker, error) {
+		var w Worker
+		err := r.Scan(&w.WorkerID, &w.Hostname, &w.StartedAt, &w.HeartbeatAt, &w.Alive, &w.RunsTasks, &w.Volumes)
+		if w.Volumes == nil {
+			w.Volumes = []string{}
+		}
+		return w, err
+	})
+	if out == nil {
+		out = []Worker{}
+	}
+	return out, err
+}
+
+// GetSettings returns the effective tasks.* settings.
+func (e *Engine) GetSettings() Settings {
+	zone, _ := effectiveTimezone(e.cfg.Settings)
+	gb, _ := strconv.ParseInt(settingValue(e.cfg.Settings, SettingMinFreeDiskGB), 10, 64)
+	h, _ := strconv.Atoi(settingValue(e.cfg.Settings, SettingGeodataMaxRuntimeH))
+	return Settings{
+		Timezone:               zone,
+		MaintenanceWindow:      effectiveWindow(e.cfg.Settings),
+		MinFreeDiskGB:          gb,
+		DatabaseOnDataVolume:   effectiveDatabaseOnDataVolume(e.cfg.Settings),
+		GeodataMaxRuntimeHours: h,
+	}
+}
+
+// PutSettings validates and stores a settings patch (PUT /task-settings).
+func (e *Engine) PutSettings(ctx context.Context, p SettingsPatch, adminID string) (Settings, error) {
+	w, ok := e.cfg.Settings.(SettingsWriter)
+	if !ok || w == nil {
+		return Settings{}, errors.New("tasks: settings store is not writable")
+	}
+	updates := map[string]*string{}
+	set := func(key, v string) {
+		updates[key] = &v
+	}
+	if p.Timezone != nil {
+		set(SettingTimezone, *p.Timezone)
+	}
+	if p.MaintenanceWindow != nil {
+		set(SettingMaintenanceWindow, string(mustJSON(*p.MaintenanceWindow)))
+	}
+	if p.MinFreeDiskGB != nil {
+		set(SettingMinFreeDiskGB, strconv.FormatInt(*p.MinFreeDiskGB, 10))
+	}
+	if p.DatabaseOnDataVolume != nil {
+		set(SettingDatabaseOnDataVolume, strconv.FormatBool(*p.DatabaseOnDataVolume))
+	}
+	if p.GeodataMaxRuntimeHours != nil {
+		set(SettingGeodataMaxRuntimeH, strconv.Itoa(*p.GeodataMaxRuntimeHours))
+	}
+	for key, v := range updates {
+		if err := settings.KeysByKey[key].Validate(*v); err != nil {
+			return Settings{}, invalid(ErrCodeInvalidSettings, "%v", err)
+		}
+	}
+	if len(updates) > 0 {
+		if _, err := w.Put(ctx, updates, adminID); err != nil {
+			if errors.Is(err, settings.ErrValidation) {
+				return Settings{}, invalid(ErrCodeInvalidSettings, "%v", err)
+			}
+			return Settings{}, err
+		}
+	}
+	return e.GetSettings(), nil
+}
