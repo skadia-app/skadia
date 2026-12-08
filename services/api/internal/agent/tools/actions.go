@@ -47,6 +47,7 @@ type PreparedAction struct {
 	ActionID        string
 	ToolName        string
 	Summary         string
+	SummaryParams   map[string]any
 	Preview         any
 	ConfirmationURL string
 	ExpiresAt       time.Time
@@ -119,23 +120,25 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 				return nil, fmt.Errorf("pending action exists without response channel")
 			}
 			return &PreparedAction{
-				ActionID:  actionID,
-				ToolName:  tool.Name,
-				Summary:   pending.Summary,
-				Preview:   previewFromPreparedOrArgs(preparedPayload.Preview, tool.Name, pending.Args),
-				ExpiresAt: pending.ExpiresAt,
-				Status:    ActionStatusPending,
-				Caller:    callerFromDetail(pending.Metadata),
-				Response:  response,
+				ActionID:      actionID,
+				ToolName:      tool.Name,
+				Summary:       pending.Summary,
+				SummaryParams: preparedPayload.SummaryParams,
+				Preview:       previewFromPreparedOrArgs(preparedPayload.Preview, tool.Name, pending.Args),
+				ExpiresAt:     pending.ExpiresAt,
+				Status:        ActionStatusPending,
+				Caller:        callerFromDetail(pending.Metadata),
+				Response:      response,
 			}, nil
 		}
 		return &PreparedAction{
-			ActionID: actionID,
-			ToolName: tool.Name,
-			Summary:  preparedPayload.Summary,
-			Preview:  preparedPayload.Preview,
-			Status:   ActionStatus(existing.ResultStatus),
-			Caller:   callerFromDetail(existing.ResultDetail),
+			ActionID:      actionID,
+			ToolName:      tool.Name,
+			Summary:       preparedPayload.Summary,
+			SummaryParams: preparedPayload.SummaryParams,
+			Preview:       preparedPayload.Preview,
+			Status:        ActionStatus(existing.ResultStatus),
+			Caller:        callerFromDetail(existing.ResultDetail),
 		}, nil
 	}
 	if e.Deps == nil || e.Deps.Confirm == nil {
@@ -159,14 +162,15 @@ func (e *ExecutionEnvelope) PrepareAction(ctx context.Context, req ConfirmableAc
 		return nil, err
 	}
 	return &PreparedAction{
-		ActionID:  actionID,
-		ToolName:  tool.Name,
-		Summary:   preparedPayload.Summary,
-		Preview:   preparedPayload.Preview,
-		ExpiresAt: expiresAt,
-		Status:    ActionStatusPending,
-		Caller:    req.Caller,
-		Response:  response,
+		ActionID:      actionID,
+		ToolName:      tool.Name,
+		Summary:       preparedPayload.Summary,
+		SummaryParams: preparedPayload.SummaryParams,
+		Preview:       preparedPayload.Preview,
+		ExpiresAt:     expiresAt,
+		Status:        ActionStatusPending,
+		Caller:        req.Caller,
+		Response:      response,
 	}, nil
 }
 
@@ -384,14 +388,14 @@ func (e *ExecutionEnvelope) completePendingActionError(ctx context.Context, row 
 	return completeErr
 }
 
-func (e *ExecutionEnvelope) actionSummary(ctx context.Context, tool *Tool, req ConfirmableActionRequest) (string, error) {
-	summary := tool.Description
+func (e *ExecutionEnvelope) actionSummary(ctx context.Context, tool *Tool, req ConfirmableActionRequest) (WriteSummary, error) {
+	summary := WriteSummary{Text: tool.Description}
 	if tool.SummaryForUser != nil {
 		got, err := tool.SummaryForUser(ctx, e.Deps, req.UserID, req.Args)
 		if err != nil {
-			return "", err
+			return WriteSummary{}, err
 		}
-		if got != "" {
+		if got.Text != "" {
 			summary = got
 		}
 	}
@@ -413,6 +417,7 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 				}
 			}
 			out.Summary = prepared.Summary
+			out.SummaryParams = prepared.SummaryParams
 			out.Preview = prepared.Preview
 		}
 	}
@@ -426,7 +431,8 @@ func (e *ExecutionEnvelope) prepareWritePayload(ctx context.Context, tool *Tool,
 		if err != nil {
 			return nil, err
 		}
-		out.Summary = summary
+		out.Summary = summary.Text
+		out.SummaryParams = summary.Params
 	}
 	if out.Preview == nil {
 		out.Preview = actionPreview(tool.Name, out.Args)

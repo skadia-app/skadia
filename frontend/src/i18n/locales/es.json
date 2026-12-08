@@ -7549,7 +7549,130 @@
           }
         }
       },
-      "confirmedDone": "Confirmado"
+      "confirmedDone": "Confirmado",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Modificar la actividad '{{activity}}': {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Renombrar la actividad '{{activity}}' a '{{title}}'"
+        },
+        "tag_activity": {
+          "summary": "Actividad '{{activity}}': {{action}} el tag '{{tag}}'"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}': {{action}} en {{count}} actividades",
+          "summary_one": "Tag '{{tag}}': {{action}} en {{count}} actividad",
+          "summary_other": "Tag '{{tag}}': {{action}} en {{count}} actividades"
+        },
+        "create_tag": {
+          "summary": "Crear nuevo tag '{{tag}}' ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Modificar el tag '{{tag}}': {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Eliminar el tag '{{tag}}' - afecta a {{assignments}} asignaciones de actividades, {{zone}}, {{routes}} vínculos de rutas y {{removals}} entradas del historial de eliminación"
+        },
+        "merge_tags": {
+          "summary": "Fusionar el tag '{{source}}' con '{{target}}'"
+        },
+        "create_automation_rule": {
+          "summary": "Crear nueva regla de automatización '{{rule}}' (disparador: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Modificar la regla '{{rule}}': {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Eliminar la regla '{{rule}}'"
+        },
+        "enable_automation_rule": {
+          "summary": "Activar la regla '{{rule}}'"
+        },
+        "disable_automation_rule": {
+          "summary": "Desactivar la regla '{{rule}}'"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Aplicar la regla '{{rule}}' retroactivamente a todas las actividades"
+        },
+        "start_recompute_activities": {
+          "summary": "Recalcular {{count}} actividades",
+          "summary_one": "Recalcular {{count}} actividad",
+          "summary_other": "Recalcular {{count}} actividades"
+        },
+        "save_planned_route": {
+          "summary": "Guardar la ruta '{{route}}'"
+        },
+        "create_gear": {
+          "summary": "Crear nuevo Gear: {{gear}} ({{type}}), componentes: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Modificar el Gear {{gear}}: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Retirar el Gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Asignar el Gear {{gear}} a la actividad {{activity}} como principal"
+        },
+        "add_gear_component": {
+          "summary": "Añadir el componente {{component}} ({{type}}) al Gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Establecer el estado del componente {{component}} en {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Registrar {{description}} del componente {{component}} el {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes",
+          "summary_one": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componente",
+          "summary_other": "Crear la rotación de cadenas {{name}} para el Gear {{gear}} con {{count}} componentes"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)",
+          "summary_one": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condición)",
+          "summary_other": "Reemplazar las condiciones predeterminadas del Gear {{gear}} ({{count}} condiciones)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Establecer el Gear {{gear}} como principal para {{count}} actividades",
+          "summary_one": "Establecer el Gear {{gear}} como principal para {{count}} actividad",
+          "summary_other": "Establecer el Gear {{gear}} como principal para {{count}} actividades"
+        },
+        "record_health_metric": {
+          "summary": "Registrar {{metric}} = {{value}} para el {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Crear la variante de perfil de enrutamiento '{{profile}}' a partir de '{{base}}'"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "añadir",
+          "remove": "quitar"
+        },
+        "kind": {
+          "auto_rule": "con regla automática",
+          "plain": "sin regla automática"
+        },
+        "zone": {
+          "none": "ninguna zona",
+          "one": "una zona"
+        },
+        "status": {
+          "active": "activo",
+          "stored": "almacenado",
+          "retired": "retirado"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "duración del sueño (horas)",
+          "weight_kg": "peso (kg)"
+        },
+        "description": {
+          "empty": "Evento de mantenimiento"
+        }
+      }
     },
     "toolCard": {
       "preview": "Vista previa",

@@ -661,7 +661,7 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Summary: "Live weather", ExpiresAt: &expiresAt})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolDeclined, ID: "m1", ToolCallID: "tc-c1", Tool: "query_weather_at_point_time", Reason: "timeout"})
 	// Pending confirmation left open at stream end must be normalized to declined/cancelled.
-	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c2", Tool: "create_gear", Summary: "Create gear"})
+	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolConfirmRequest, ID: "m1", ToolCallID: "tc-c2", Tool: "create_gear", Summary: "Create gear", SummaryParams: map[string]any{"gear": "Bike"}})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventChunk, ID: "m1", Delta: "Antwort."})
 	_ = sink.Send(agent.SSEEvent{
 		Type:          agent.EventDone,
@@ -687,6 +687,12 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	}
 	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "declined" || snap.confirmations[1].Reason != "cancelled" {
 		t.Fatalf("unexpected confirmations: %+v", snap.confirmations)
+	}
+	if snap.confirmations[1].SummaryParams["gear"] != "Bike" {
+		t.Fatalf("confirmation summary params not kept: %+v", snap.confirmations[1])
+	}
+	if !strings.Contains(string(snap.metadataJSON()), `"summary_params":{"gear":"Bike"}`) {
+		t.Fatalf("summary_params missing from stored metadata: %s", snap.metadataJSON())
 	}
 	if snap.usage == nil || snap.contextUsage == nil || snap.usage.TotalTokens != 2300 || snap.contextUsage.TotalTokens != 1350 {
 		t.Fatalf("unexpected usage snapshot: usage=%+v ctx=%+v", snap.usage, snap.contextUsage)

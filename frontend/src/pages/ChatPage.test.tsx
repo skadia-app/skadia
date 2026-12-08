@@ -576,6 +576,88 @@ describe('ChatPage', () => {
     expect(screen.queryByText(/NaN%/)).not.toBeInTheDocument()
   })
 
+  it('renders a live write confirmation from summary_params', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            summary_params: { activity: 'Old', title: 'New' },
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Aktivität 'Old' in 'New' umbenennen")).toBeInTheDocument()
+    expect(screen.queryByText("Rename activity 'Old' to 'New'")).not.toBeInTheDocument()
+  })
+
+  it('shows the English summary when a live confirmation has no summary_params', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          {
+            type: 'chat.tool_confirm_request',
+            tool_call_id: 'call-1',
+            tool: 'rename_activity',
+            summary: "Rename activity 'Old' to 'New'",
+            expires_at_iso: new Date(Date.now() + 60_000).toISOString(),
+          },
+          { type: 'chat.done' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText("Rename activity 'Old' to 'New'")).toBeInTheDocument()
+  })
+
+  it('renders persisted write confirmations from summary_params and falls back without them', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-asst',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Erledigt.',
+        metadata: {
+          confirmations: [
+            {
+              tool_call_id: 'tc-1',
+              tool: 'start_recompute_activities',
+              summary: 'Recompute 5 activities',
+              summary_params: { count: 5 },
+              status: 'confirmed',
+            },
+            {
+              tool_call_id: 'tc-2',
+              tool: 'retire_gear',
+              summary: 'Retire gear Old Bike',
+              status: 'declined',
+            },
+          ],
+        },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('5 Aktivitäten neu berechnen')).toBeInTheDocument()
+    expect(screen.getByText('Retire gear Old Bike')).toBeInTheDocument()
+  })
+
   it('renders chat.error from its code and retry_after_s', async () => {
     vi.stubGlobal(
       'fetch',

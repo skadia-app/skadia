@@ -5,6 +5,7 @@ import { Check, X } from 'lucide-react'
 import { confirmChatToolCall } from '@/api/chat'
 import { cn } from '@/lib/utils'
 import { useUnitFormatters } from '@/lib/useUnitFormatters'
+import { renderWriteSummary, type WriteSummaryParams } from './writeSummary'
 
 export interface ToolConfirmRequest {
   toolCallID: string
@@ -12,6 +13,7 @@ export interface ToolConfirmRequest {
   args?: unknown
   preview?: unknown
   summary: string
+  summaryParams?: WriteSummaryParams
   expiresAtISO: string
   sessionID: string
   status?: 'pending' | 'confirmed' | 'declined' | 'expired'
@@ -45,10 +47,7 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   const remainingSeconds = Math.ceil(remainingMs / 1000)
   const expired = effectiveStatus === 'expired' || (!isReadOnly && Number.isFinite(expiresAt) && remainingMs <= 0)
   const disabled = isReadOnly || busy || expired || effectiveStatus === 'confirmed' || effectiveStatus === 'declined'
-  const displaySummary = useMemo(
-    () => formatConfirmSummary(request.summary, request.preview, t),
-    [request.preview, request.summary, t],
-  )
+  const displaySummary = useMemo(() => formatConfirmSummary(request, t, i18n), [request, t, i18n])
   const previewText = useMemo(
     () => formatPreview(request.preview, t, formatDistance, locale),
     [formatDistance, locale, request.preview, t],
@@ -180,7 +179,12 @@ export default function ChatToolConfirm({ request, onConfirmed, onDeclined }: Ch
   )
 }
 
-function formatConfirmSummary(summary: string, preview: unknown, t: TFunction): string {
+function formatConfirmSummary(
+  request: ToolConfirmRequest,
+  t: TFunction,
+  i18n: { exists: (key: string) => boolean },
+): string {
+  const { summary, preview } = request
   if (isRecord(preview) && textValue(preview.kind) === 'external_read') {
     const purpose = textValue(preview.purpose)
     if (purpose === 'live_weather') {
@@ -191,7 +195,7 @@ function formatConfirmSummary(summary: string, preview: unknown, t: TFunction): 
     }
     return t('chatPage.confirm.preview.externalRead.summaries.default')
   }
-  return summary
+  return renderWriteSummary(t, i18n, request.tool, request.summaryParams, summary)
 }
 
 function formatLocalizedTimestamp(raw: string, locale: string): string {

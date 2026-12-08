@@ -7549,7 +7549,130 @@
           }
         }
       },
-      "confirmedDone": "Confermato"
+      "confirmedDone": "Confermato",
+      "tools": {
+        "update_activity_metadata": {
+          "summary": "Modifica l'attività '{{activity}}': {{fields}}"
+        },
+        "rename_activity": {
+          "summary": "Rinomina l'attività '{{activity}}' in '{{title}}'"
+        },
+        "tag_activity": {
+          "summary": "Attività '{{activity}}': {{action}} il tag '{{tag}}'"
+        },
+        "bulk_tag_activities": {
+          "summary": "Tag '{{tag}}': {{action}} per {{count}} attività",
+          "summary_one": "Tag '{{tag}}': {{action}} per {{count}} attività",
+          "summary_other": "Tag '{{tag}}': {{action}} per {{count}} attività"
+        },
+        "create_tag": {
+          "summary": "Crea nuovo tag '{{tag}}' ({{kind}})"
+        },
+        "update_tag": {
+          "summary": "Modifica il tag '{{tag}}': {{fields}}"
+        },
+        "delete_tag": {
+          "summary": "Elimina il tag '{{tag}}' - interessa {{assignments}} assegnazioni di attività, {{zone}}, {{routes}} collegamenti a percorsi e {{removals}} voci della cronologia di rimozione"
+        },
+        "merge_tags": {
+          "summary": "Unisci il tag '{{source}}' in '{{target}}'"
+        },
+        "create_automation_rule": {
+          "summary": "Crea nuova regola di automazione '{{rule}}' (trigger: {{trigger}})"
+        },
+        "update_automation_rule": {
+          "summary": "Modifica la regola '{{rule}}': {{fields}}"
+        },
+        "delete_automation_rule": {
+          "summary": "Elimina la regola '{{rule}}'"
+        },
+        "enable_automation_rule": {
+          "summary": "Attiva la regola '{{rule}}'"
+        },
+        "disable_automation_rule": {
+          "summary": "Disattiva la regola '{{rule}}'"
+        },
+        "apply_automation_rule_retroactively": {
+          "summary": "Applica retroattivamente la regola '{{rule}}' a tutte le attività"
+        },
+        "start_recompute_activities": {
+          "summary": "Ricalcola {{count}} attività",
+          "summary_one": "Ricalcola {{count}} attività",
+          "summary_other": "Ricalcola {{count}} attività"
+        },
+        "save_planned_route": {
+          "summary": "Salva il percorso '{{route}}'"
+        },
+        "create_gear": {
+          "summary": "Crea nuovo Gear: {{gear}} ({{type}}), componenti: {{components}}"
+        },
+        "update_gear_metadata": {
+          "summary": "Modifica il Gear {{gear}}: {{fields}}"
+        },
+        "retire_gear": {
+          "summary": "Ritira il Gear {{gear}}"
+        },
+        "set_activity_gear": {
+          "summary": "Assegna il Gear {{gear}} all'attività {{activity}} come principale"
+        },
+        "add_gear_component": {
+          "summary": "Aggiungi il componente {{component}} ({{type}}) al Gear {{gear}}"
+        },
+        "update_gear_component_status": {
+          "summary": "Imposta lo stato del componente {{component}} su {{status}}"
+        },
+        "record_gear_service_event": {
+          "summary": "Registra {{description}} per il componente {{component}} del {{date}}"
+        },
+        "create_chain_rotation": {
+          "summary": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componenti",
+          "summary_one": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componente",
+          "summary_other": "Crea la rotazione catene {{name}} per il Gear {{gear}} con {{count}} componenti"
+        },
+        "update_gear_default_predicates": {
+          "summary": "Sostituisci le condizioni predefinite del Gear {{gear}} ({{count}} condizioni)",
+          "summary_one": "Sostituisci le condizioni predefinite del Gear {{gear}} ({{count}} condizione)",
+          "summary_other": "Sostituisci le condizioni predefinite del Gear {{gear}} ({{count}} condizioni)"
+        },
+        "batch_set_activity_gear": {
+          "summary": "Imposta il Gear {{gear}} come principale per {{count}} attività",
+          "summary_one": "Imposta il Gear {{gear}} come principale per {{count}} attività",
+          "summary_other": "Imposta il Gear {{gear}} come principale per {{count}} attività"
+        },
+        "record_health_metric": {
+          "summary": "Registra {{metric}} = {{value}} per il {{date}}"
+        },
+        "create_routing_profile_variant": {
+          "summary": "Crea la variante di profilo di routing '{{profile}}' da '{{base}}'"
+        }
+      },
+      "summaryValues": {
+        "action": {
+          "add": "aggiungi",
+          "remove": "rimuovi"
+        },
+        "kind": {
+          "auto_rule": "con regola automatica",
+          "plain": "senza regola automatica"
+        },
+        "zone": {
+          "none": "nessuna zona",
+          "one": "una zona"
+        },
+        "status": {
+          "active": "attivo",
+          "stored": "in magazzino",
+          "retired": "ritirato"
+        },
+        "metric": {
+          "hrv_rmssd": "HRV (RMSSD)",
+          "sleep_hours": "durata del sonno (ore)",
+          "weight_kg": "peso (kg)"
+        },
+        "description": {
+          "empty": "Intervento di manutenzione"
+        }
+      }
     },
     "toolCard": {
       "preview": "Anteprima",

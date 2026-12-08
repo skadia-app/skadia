@@ -45,8 +45,8 @@ func TestCreateTagWriteToolCreatesAutoLocationTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	if !strings.Contains(prepared.Summary, "Auto-Regel") {
-		t.Fatalf("summary = %q, want Auto-Regel marker", prepared.Summary)
+	if !strings.Contains(prepared.Summary, "auto rule") {
+		t.Fatalf("summary = %q, want auto rule marker", prepared.Summary)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-create-tag")
 	result, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
@@ -172,10 +172,13 @@ func TestDeleteTagWriteToolSummarizesAndCascades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareConfirmation: %v", err)
 	}
-	for _, want := range []string{"1 Aktivitäts-Zuweisungen", "eine Zone", "1 Routen-Links", "1 Entfernungs-Historien"} {
+	for _, want := range []string{"1 activity assignments", "one zone", "1 route links", "1 removal history entries"} {
 		if !strings.Contains(prepared.Summary, want) {
 			t.Fatalf("summary %q missing %q", prepared.Summary, want)
 		}
+	}
+	if prepared.SummaryParams["zone"] != "one" || prepared.SummaryParams["assignments"] != 1 {
+		t.Fatalf("summary params = %#v, want zone=one assignments=1", prepared.SummaryParams)
 	}
 	confirmEnvelopeTool(t, envelope, sessionID, "call-delete-tag")
 	if _, err := envelope.ExecuteConfirmed(context.Background(), ToolExecutionRequest{
