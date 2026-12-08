@@ -597,6 +597,31 @@ func TestSteps_SegmentsRecordNoDataAsEmpty(t *testing.T) {
 	}
 }
 
+// A cell found on disk without its row (a run killed after the file was
+// written) is new to the area: it counts as added and written, so the
+// elevation readers reload and the routing tiles are rebuilt with it.
+func TestSteps_FoundCellsCountAsAdded(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-found", FeatureElevation)
+	e.demFn = func(cells []dem.HGTCell) []dem.CellResult {
+		return []dem.CellResult{{Cell: cells[0], Outcome: dem.CellSkipped, Bytes: 2500}}
+	}
+	res, err := e.run(StepDEMDownload, StepInput{Area: a})
+	if err != nil || res.CellsAdded != 1 || !res.Wrote || res.Stats.VolumeBytes != nil {
+		t.Fatalf("dem: %+v %v", res, err)
+	}
+	if !slices.Equal(e.reloads, []ReloadKind{ReloadElevation}) {
+		t.Fatalf("reloads %v", e.reloads)
+	}
+	b := e.h.addArea("st-found-seg", FeatureRoutingBRouter)
+	e.segFn = func(tiles []string) []osm.SegmentOutcome {
+		return []osm.SegmentOutcome{{Tile: tiles[0], Outcome: osm.CellSkipped, Bytes: 7000}}
+	}
+	if res, err := e.run(StepBRouterSegments, StepInput{Area: b}); err != nil || !res.Wrote {
+		t.Fatalf("segments: %+v %v", res, err)
+	}
+}
+
 func TestSteps_CoverageBuildRecordsCellsAndReloads(t *testing.T) {
 	e := newStepEnv(t)
 	a := e.h.addArea("st-cov", FeatureOSMData, FeatureCoverage)
