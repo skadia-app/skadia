@@ -1,0 +1,377 @@
+// Package tasks is the task engine of the API process: a catalogue of task
+// definitions, schedules stored in task_schedules, runs recorded as
+// background_jobs rows, and the loops that claim, supervise, complete and reap
+// them across several API instances.
+package tasks
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+)
+
+// Locality says where a task runs.
+type Locality int
+
+const (
+	// Cluster tasks are claimed once per due time by one task worker.
+	Cluster Locality = iota
+	// Instance tasks run on every instance for itself, without a schedule row.
+	Instance
+)
+
+// String returns the API name of the locality.
+func (l Locality) String() string {
+	if l == Instance {
+		return "instance"
+	}
+	return "cluster"
+}
+
+// Scope values of a task and its schedules.
+const (
+	ScopeSystem = "system"
+	ScopeUser   = "user"
+)
+
+// SystemUserID is the background_jobs.user_id of system-scope runs.
+const SystemUserID = database.SystemJobUserID
+
+// Resource classes (§4.6).
+const (
+	ResourceNone     = ""
+	ResourceGeodata  = "geodata"
+	ResourceUserBulk = "user_bulk"
+)
+
+// Volume names a worker may declare in SKADIA_TASK_VOLUMES.
+const (
+	VolumeOSM      = "osm"
+	VolumeDEM      = "dem"
+	VolumeRouting  = "routing"
+	VolumeBRouter  = "brouter"
+	VolumeCoverage = "coverage"
+	VolumeLibrary  = "library"
+)
+
+// AllVolumes lists every known volume name in canonical order.
+var AllVolumes = []string{VolumeOSM, VolumeDEM, VolumeRouting, VolumeBRouter, VolumeCoverage, VolumeLibrary}
+
+// NoLimit passed to Reporter.BeginUnit switches the runtime limit off for that unit.
+const NoLimit time.Duration = -1
+
+// Trigger values (background_jobs.triggered_by, task_schedules.next_trigger).
+const (
+	TriggerSchedule = "schedule"
+	TriggerManual   = "manual"
+	TriggerRetry    = "retry"
+	TriggerEvent    = "event"
+	TriggerStart    = "start"
+	TriggerTask     = "task"
+)
+
+// Causes carried by a cancelled run context (context.Cause). A task that keeps
+// state per subject inspects them with errors.Is.
+var (
+	ErrCauseCancelled     = errors.New("cancelled")
+	ErrCauseTimeout       = errors.New("timeout")
+	ErrCauseDiskLow       = errors.New("disk_low")
+	ErrCauseOwnershipLost = errors.New("ownership_lost")
+	ErrCauseShutdown      = errors.New("shutdown")
+)
+
+// Error codes stored in background_jobs.error by the engine.
+const (
+	CodeCancelled     = "cancelled"
+	CodeTimeout       = "timeout"
+	CodeDiskLow       = "disk_low"
+	CodeInterrupted   = "interrupted"
+	CodeShutdown      = "shutdown"
+	CodePanic         = "panic"
+	CodeOwnerNotAllow = "owner_not_permitted"
+)
+
+// ParamField describes one run parameter an admin may edit in the schedule
+// editor.
+type ParamField struct {
+	Key     string   `json:"key"`
+	Kind    string   `json:"kind"` // "enum" | "bool"
+	Options []string `json:"options,omitempty"`
+	Default any      `json:"default"`
+}
+
+// Param field kinds.
+const (
+	ParamKindEnum = "enum"
+	ParamKindBool = "bool"
+)
+
+// Definition is one task of the catalogue (§4.2).
+type Definition struct {
+	Key               string                                      // unique, dotted
+	JobType           string                                      // background_jobs.job_type; defaults to Key
+	Scope             string                                      // "system" | "user"
+	Locality          Locality                                    // Cluster or Instance
+	Resource          string                                      // "" | "geodata" | "user_bulk"
+	NeedsVolumes      []string                                    // subset of AllVolumes
+	VolumesFn         func(ctx context.Context) ([]string, error) // optional: evaluated at every claim in place of NeedsVolumes
+	BuildCapabilities []string                                    // capability keys that must be configured on the worker
+	MaxRuntime        time.Duration                               // required for Cluster tasks; default limit of a unit of work
+	Retry             []time.Duration                             // backoff after a failed attempt; nil = none
+	RetryInterrupted  bool                                        // may an attempt killed with its worker be retried
+	UserSchedulable   bool
+	MinInterval       time.Duration // lower bound for user schedules and user run-now
+	Hidden            bool          // grouped under "System maintenance"
+	Enabled           func() (ok bool, reason string)
+	ValidateParams    func(raw json.RawMessage) error
+	ParamFields       []ParamField
+	DiskGuard         bool     // cancel the run when free space on its volumes falls below half the reserve
+	Requests          []string // task keys whose run this task requests
+	RunNow            func(ctx context.Context) error
+	EventMinInterval  time.Duration
+	Run               func(ctx context.Context, rc RunContext) error
+	Builtin           *BuiltinSchedule
+	InstanceEvery     time.Duration // Locality Instance only
+}
+
+// BuiltinSchedule is the schedule the engine seeds for a task.
+type BuiltinSchedule struct {
+	Key              string
+	Timing           Timing
+	RunAtStart       bool
+	Required         bool // cannot be disabled; enabled again at every engine start
+	TimingFromConfig bool // timing rewritten from Timing at every engine start, read-only in the API
+}
+
+// RunContext is what a run receives besides its context.
+type RunContext struct {
+	JobID, UserID  string // UserID = "system" for system scope
+	Params         json.RawMessage
+	Event          json.RawMessage
+	Reporter       Reporter
+	TriggeredBy    string
+	Period         time.Duration // nominal period of the run's schedule; 0 for once and event schedules
+	ContinuesSince time.Time     // start of the first run of a chain stopped by orderly shutdowns; zero otherwise
+}
+
+// AdminRequested reports whether an admin asked for this run, so that the
+// maintenance window and freshness rules do not apply.
+func (rc RunContext) AdminRequested() bool { return rc.TriggeredBy == TriggerManual }
+
+// Reporter records progress of a run. There is no Complete or Fail: only the
+// engine ends a run.
+type Reporter interface {
+	SetPhase(phase string)
+	SetTotal(total int64)
+	SetProgress(current int64)
+	SetMessage(code string, params map[string]any)
+	// BeginUnit starts the next subject of a run over several and restarts
+	// the runtime clock with limit (0 = MaxRuntime, NoLimit = none).
+	BeginUnit(label string, limit time.Duration)
+	// PauseDiskGuard pauses the disk guard around a step that only removes data.
+	PauseDiskGuard(paused bool)
+}
+
+// SkippedError returned by Run is not a failure: the run ends completed with
+// metadata skipped=true and the schedule is due again after RetryAfter.
+type SkippedError struct {
+	RetryAfter time.Duration
+	Reason     string
+}
+
+func (e *SkippedError) Error() string {
+	return fmt.Sprintf("skipped: %s (retry after %s)", e.Reason, e.RetryAfter)
+}
+
+// Catalog holds task definitions. The package-level Register uses the
+// default catalogue; tests build their own.
+type Catalog struct {
+	mu   sync.RWMutex
+	defs map[string]*Definition
+}
+
+// NewCatalog returns an empty catalogue.
+func NewCatalog() *Catalog { return &Catalog{defs: map[string]*Definition{}} }
+
+var defaultCatalog = NewCatalog()
+
+// DefaultCatalog returns the catalogue used by Register.
+func DefaultCatalog() *Catalog { return defaultCatalog }
+
+// Register adds def to the default catalogue. It panics on an invalid or
+// duplicate definition (wiring error).
+func Register(def Definition) { defaultCatalog.Register(def) }
+
+// Register adds def to c. It panics on an invalid or duplicate definition.
+func (c *Catalog) Register(def Definition) {
+	if err := normalizeDefinition(&def); err != nil {
+		panic(fmt.Sprintf("tasks: invalid definition %q: %v", def.Key, err))
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, dup := c.defs[def.Key]; dup {
+		panic(fmt.Sprintf("tasks: duplicate task key %q", def.Key))
+	}
+	if def.Builtin != nil {
+		for _, other := range c.defs {
+			if other.Builtin != nil && other.Builtin.Key == def.Builtin.Key {
+				panic(fmt.Sprintf("tasks: duplicate builtin key %q", def.Builtin.Key))
+			}
+		}
+	}
+	d := def
+	c.defs[def.Key] = &d
+}
+
+// Lookup returns the definition for key.
+func (c *Catalog) Lookup(key string) (*Definition, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	d, ok := c.defs[key]
+	return d, ok
+}
+
+// All returns every definition sorted by key.
+func (c *Catalog) All() []*Definition {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]*Definition, 0, len(c.defs))
+	for _, d := range c.defs {
+		out = append(out, d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// clusterKeys returns the keys of all cluster tasks (the only ones claimable).
+func (c *Catalog) clusterKeys() []string {
+	var keys []string
+	for _, d := range c.All() {
+		if d.Locality == Cluster {
+			keys = append(keys, d.Key)
+		}
+	}
+	return keys
+}
+
+// hiddenKeys returns the keys of hidden tasks.
+func (c *Catalog) hiddenKeys() []string {
+	var keys []string
+	for _, d := range c.All() {
+		if d.Hidden {
+			keys = append(keys, d.Key)
+		}
+	}
+	return keys
+}
+
+func normalizeDefinition(def *Definition) error {
+	if def.Key == "" {
+		return errors.New("empty key")
+	}
+	if def.Run == nil {
+		return errors.New("Run is nil")
+	}
+	if def.JobType == "" {
+		def.JobType = def.Key
+	}
+	switch def.Scope {
+	case ScopeSystem, ScopeUser:
+	case "":
+		def.Scope = ScopeSystem
+	default:
+		return fmt.Errorf("unknown scope %q", def.Scope)
+	}
+	switch def.Resource {
+	case ResourceNone, ResourceGeodata, ResourceUserBulk:
+	default:
+		return fmt.Errorf("unknown resource class %q", def.Resource)
+	}
+	for _, v := range def.NeedsVolumes {
+		if !slices.Contains(AllVolumes, v) {
+			return fmt.Errorf("unknown volume %q", v)
+		}
+	}
+	for _, f := range def.ParamFields {
+		if f.Key == "" {
+			return errors.New("param field without key")
+		}
+		switch f.Kind {
+		case ParamKindBool:
+		case ParamKindEnum:
+			if len(f.Options) == 0 {
+				return fmt.Errorf("enum param field %q without options", f.Key)
+			}
+		default:
+			return fmt.Errorf("param field %q: unknown kind %q", f.Key, f.Kind)
+		}
+	}
+	switch def.Locality {
+	case Cluster:
+		if def.MaxRuntime <= 0 {
+			return errors.New("cluster task needs MaxRuntime")
+		}
+		if def.InstanceEvery != 0 {
+			return errors.New("InstanceEvery is for instance tasks only")
+		}
+	case Instance:
+		if def.InstanceEvery <= 0 {
+			return errors.New("instance task needs InstanceEvery")
+		}
+		if def.Builtin != nil {
+			return errors.New("instance task cannot have a builtin schedule")
+		}
+		if def.Resource != ResourceNone || len(def.NeedsVolumes) > 0 || def.VolumesFn != nil {
+			return errors.New("instance task cannot use resources or volumes")
+		}
+	default:
+		return fmt.Errorf("unknown locality %d", def.Locality)
+	}
+	if b := def.Builtin; b != nil {
+		if b.Key == "" {
+			return errors.New("builtin schedule without key")
+		}
+		if def.Scope != ScopeSystem {
+			return errors.New("builtin schedules are system scope")
+		}
+		t := b.Timing
+		// The timezone of a calendar builtin may be empty: the engine fills
+		// in the tasks.timezone setting when it seeds the row.
+		if t.Kind == KindCalendar && t.Timezone == "" {
+			t.Timezone = "UTC"
+		}
+		if t.Kind == KindCalendar && t.Every > 1 && t.Anchor == "" {
+			return errors.New("builtin calendar rhythm with every > 1 needs an anchor")
+		}
+		if err := t.Validate(); err != nil {
+			return fmt.Errorf("builtin timing: %w", err)
+		}
+	}
+	return nil
+}
+
+// periodOf returns the nominal period of a timing (RunContext.Period).
+func periodOf(t Timing) time.Duration {
+	switch t.Kind {
+	case KindInterval:
+		return time.Duration(t.IntervalSeconds) * time.Second
+	case KindCalendar:
+		every := max(t.Every, 1)
+		switch t.Frequency {
+		case FreqDaily:
+			return time.Duration(every) * 24 * time.Hour
+		case FreqWeekly:
+			return time.Duration(every) * 7 * 24 * time.Hour
+		case FreqMonthly:
+			return time.Duration(every) * 30 * 24 * time.Hour
+		}
+	}
+	return 0
+}

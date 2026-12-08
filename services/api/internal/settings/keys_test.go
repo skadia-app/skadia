@@ -39,3 +39,33 @@ func TestLibraryBoolValidation(t *testing.T) {
 		t.Error("expected validate 'yes' to fail")
 	}
 }
+
+func TestTasksKeysValidation(t *testing.T) {
+	for _, k := range []string{"tasks.timezone", "tasks.maintenance_window", "tasks.min_free_disk_gb", "tasks.database_on_data_volume", "tasks.geodata_max_runtime_hours"} {
+		kd, ok := KeysByKey[k]
+		if !ok {
+			t.Fatalf("missing key %q", k)
+		}
+		if err := kd.Validate(kd.Default); err != nil {
+			t.Errorf("default of %q invalid: %v", k, err)
+		}
+	}
+	bad := map[string][]string{
+		"tasks.timezone":                  {"", "Mars/Base"},
+		"tasks.maintenance_window":        {`{"enabled":true,"start":"02:00","end":"02:00"}`, `{"enabled":true,"start":"2am","end":"06:00"}`, `nope`, `{"enabled":true,"start":"00:00","end":"06:00","x":1}`},
+		"tasks.min_free_disk_gb":          {"-1", "x"},
+		"tasks.database_on_data_volume":   {"yes"},
+		"tasks.geodata_max_runtime_hours": {"-1", "721", "x"},
+	}
+	for k, vals := range bad {
+		for _, v := range vals {
+			if err := KeysByKey[k].Validate(v); err == nil {
+				t.Errorf("%s accepted %q", k, v)
+			}
+		}
+	}
+	w, err := ParseMaintenanceWindow(`{"enabled":true,"start":"22:00","end":"04:00"}`)
+	if err != nil || !w.Enabled || w.Start != "22:00" || w.End != "04:00" {
+		t.Fatalf("parse window = %+v, %v", w, err)
+	}
+}

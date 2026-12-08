@@ -1,0 +1,318 @@
+package tasks
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/skadia-app/skadia/services/api/internal/database"
+)
+
+const reaperLockKey = "skadia.tasks.reaper"
+
+// importInterruptedMessage is the errors entry of an interrupted import, in
+// the shape the frontend already shows.
+const importInterruptedMessage = "Import durch Server-Neustart unterbrochen. Bitte erneut starten."
+
+func (e *Engine) reaperLoop() {
+	ctx := e.loopsCtx
+	for {
+		e.ReapOnce(ctx)
+		if !sleepCtx(ctx, e.t.Reaper) {
+			return
+		}
+	}
+}
+
+// orphanRow is a running background_jobs row of a worker that is not alive.
+type orphanRow struct {
+	id           string
+	userID       string
+	jobType      string
+	taskKey      *string
+	shutdownMark bool
+	startedAt    time.Time
+	metadata     []byte
+	worker       string
+	noWorkerRow  bool
+	deadLong     bool
+}
+
+// ReapOnce runs one reaper pass (§4.7) if this instance gets the reaper lock.
+func (e *Engine) ReapOnce(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	lctx, cancel := e.stmtCtx(ctx)
+	var got bool
+	err := e.withHB(lctx, func(conn *pgx.Conn) error {
+		return conn.QueryRow(lctx, `SELECT pg_try_advisory_lock(hashtext($1))`, reaperLockKey).Scan(&got)
+	})
+	cancel()
+	if err != nil {
+		slog.Debug("tasks: reaper lock unavailable", "error", err)
+		return
+	}
+	if !got {
+		return
+	}
+	defer func() {
+		uctx, ucancel := e.stmtCtx(context.Background())
+		defer ucancel()
+		_ = e.withHB(uctx, func(conn *pgx.Conn) error {
+			_, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(hashtext($1))`, reaperLockKey)
+			return err
+		})
+	}()
+
+	e.reapJobs(ctx)
+	e.reapImportJobs(ctx)
+	e.repairSchedules(ctx)
+	e.reapWorkerRows(ctx)
+}
+
+func (e *Engine) reapJobs(ctx context.Context) {
+	sctx, cancel := e.stmtCtx(ctx)
+	rows, err := e.pool.Query(sctx, `
+		SELECT j.id::text, j.user_id, j.job_type, j.task_key, COALESCE(j.metadata ? 'shutdown_at', false),
+		       j.started_at, j.metadata, j.worker_id, w.worker_id IS NULL,
+		       COALESCE(w.heartbeat_at <= now() - make_interval(secs => $3), true)
+		  FROM background_jobs j
+		  LEFT JOIN task_workers w ON w.worker_id = j.worker_id
+		 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
+		   AND (w.worker_id IS NULL OR w.heartbeat_at <= now() - make_interval(secs => $2))
+		 ORDER BY j.started_at`,
+		e.cfg.WorkerID, e.leaseSeconds(), e.t.TakeoverAfter.Seconds())
+	if err != nil {
+		cancel()
+		slog.Warn("tasks: reaper: listing orphans failed", "error", err)
+		return
+	}
+	orphans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (orphanRow, error) {
+		var o orphanRow
+		err := r.Scan(&o.id, &o.userID, &o.jobType, &o.taskKey, &o.shutdownMark, &o.startedAt, &o.metadata,
+			&o.worker, &o.noWorkerRow, &o.deadLong)
+		return o, err
+	})
+	cancel()
+	if err != nil {
+		slog.Warn("tasks: reaper: reading orphans failed", "error", err)
+		return
+	}
+	for _, o := range orphans {
+		if ctx.Err() != nil {
+			return
+		}
+		e.endOrphan(ctx, o, true)
+	}
+}
+
+// endOrphan ends a running row whose code is gone: an engine run through
+// §4.9 (shutdown branch when it carries the shutdown mark, else interrupted
+// with RetryInterrupted), a resumable legacy job by takeover (reaper only),
+// anything else as interrupted.
+func (e *Engine) endOrphan(ctx context.Context, o orphanRow, fromReaper bool) {
+	if o.taskKey != nil {
+		out := outcome{kind: outcomeFailed, code: CodeInterrupted}
+		if o.shutdownMark {
+			out = outcome{kind: outcomeShutdown}
+		}
+		cctx, cancel := e.stmtCtx(ctx)
+		ok, err := e.completeRun(cctx, completion{jobID: o.id, expectedWorker: o.worker, out: out})
+		cancel()
+		if err != nil {
+			slog.Warn("tasks: ending orphaned run failed", "job_id", o.id, "error", err)
+			return
+		}
+		if ok {
+			e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
+			slog.Info("tasks: orphaned run ended", "job_id", o.id, "task", *o.taskKey, "shutdown", o.shutdownMark)
+		}
+		return
+	}
+	legacy := LegacyJob{ID: o.id, UserID: o.userID, JobType: o.jobType, StartedAt: o.startedAt, Metadata: o.metadata}
+	if fromReaper && e.hooks.Resumable != nil && e.hooks.Resumable(legacy) {
+		if !e.cfg.RunsTasks || e.closing.Load() {
+			return // non-workers leave resumable jobs to a task worker
+		}
+		if !o.noWorkerRow && !o.deadLong {
+			return // the owner may still be fencing itself; wait until TakeoverAfter
+		}
+		e.takeOver(ctx, o, legacy)
+		return
+	}
+	cctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	tag, err := e.pool.Exec(cctx, `
+		UPDATE background_jobs SET status = 'failed', finished_at = now(), error = $3, updated_at = now()
+		 WHERE id = $1::uuid AND status = 'running' AND worker_id = $2`, o.id, o.worker, CodeInterrupted)
+	if err != nil {
+		slog.Warn("tasks: failing interrupted job failed", "job_id", o.id, "error", err)
+		return
+	}
+	if tag.RowsAffected() > 0 {
+		e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
+		slog.Info("tasks: interrupted job failed", "job_id", o.id, "job_type", o.jobType)
+	}
+}
+
+// takeOver moves a resumable orphan to this worker and starts its resume
+// function after the commit.
+func (e *Engine) takeOver(ctx context.Context, o orphanRow, job LegacyJob) {
+	cctx, cancel := e.stmtCtx(ctx)
+	var id string
+	err := e.pool.QueryRow(cctx, `
+		UPDATE background_jobs SET worker_id = $3, updated_at = now()
+		 WHERE id = $1::uuid AND worker_id = $2 AND status = 'running'
+		RETURNING id::text`, o.id, o.worker, e.cfg.WorkerID).Scan(&id)
+	cancel()
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err != nil {
+		slog.Warn("tasks: taking over resumable job failed", "job_id", o.id, "error", err)
+		return
+	}
+	e.metrics.ReapedOrphans.WithLabelValues("background_jobs").Inc()
+	slog.Info("tasks: resumable job taken over", "job_id", o.id, "job_type", o.jobType, "from_worker", o.worker)
+	if e.hooks.Resume != nil {
+		e.hooks.Resume(job)
+	}
+}
+
+func (e *Engine) reapImportJobs(ctx context.Context) {
+	for _, table := range []string{"garmin_import_jobs", "strava_import_jobs"} {
+		sctx, cancel := e.stmtCtx(ctx)
+		tag, err := e.pool.Exec(sctx, `
+			UPDATE `+table+` j
+			   SET status = 'failed', completed_at = now(), errors = jsonb_build_array($3::text)
+			 WHERE j.status = 'running' AND j.worker_id IS NOT NULL AND j.worker_id <> $1
+			   AND NOT EXISTS (SELECT 1 FROM task_workers w
+			                    WHERE w.worker_id = j.worker_id
+			                      AND w.heartbeat_at > now() - make_interval(secs => $2))`,
+			e.cfg.WorkerID, e.leaseSeconds(), importInterruptedMessage)
+		cancel()
+		if err != nil {
+			slog.Warn("tasks: reaper: import jobs failed", "table", table, "error", err)
+			continue
+		}
+		if n := tag.RowsAffected(); n > 0 {
+			e.metrics.ReapedOrphans.WithLabelValues(table).Add(float64(n))
+			slog.Info("tasks: interrupted imports failed", "table", table, "count", n)
+		}
+	}
+}
+
+// repairSchedules gives enabled schedules without a due time and without a
+// running job their next time again (crash between completion and update).
+func (e *Engine) repairSchedules(ctx context.Context) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	tx, err := e.pool.Begin(sctx)
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(sctx)) }()
+	var now time.Time
+	rows, err := tx.Query(sctx, `
+		SELECT `+scheduleCols+`, now()
+		  FROM task_schedules s
+		 WHERE s.enabled AND NOT s.retired AND s.next_run_at IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM background_jobs j WHERE j.schedule_id = s.id AND j.status = 'running')
+		 FOR UPDATE SKIP LOCKED`)
+	if err != nil {
+		slog.Warn("tasks: schedule repair query failed", "error", err)
+		return
+	}
+	var list []scheduleRow
+	for rows.Next() {
+		s, err := scanSchedule(rows, &now)
+		if err != nil {
+			rows.Close()
+			return
+		}
+		list = append(list, s)
+	}
+	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
+	repaired := 0
+	for _, s := range list {
+		var next *time.Time
+		switch s.Timing.Kind {
+		case KindInterval, KindCalendar:
+			n, err := NextRun(s.Timing, now)
+			if err != nil || n.IsZero() {
+				continue
+			}
+			next = &n
+		case KindOnce:
+			if s.LastRunAt == nil && s.Timing.RunAt != nil {
+				next = s.Timing.RunAt
+			}
+		case KindEvent:
+			if s.PendingEvent != nil {
+				next = &now
+			}
+		}
+		if next == nil {
+			continue
+		}
+		if _, err := tx.Exec(sctx, `UPDATE task_schedules SET next_run_at = $2, updated_at = now() WHERE id = $1::uuid`, s.ID, *next); err != nil {
+			return
+		}
+		repaired++
+	}
+	if err := tx.Commit(sctx); err == nil && repaired > 0 {
+		slog.Info("tasks: schedules repaired", "count", repaired)
+	}
+}
+
+// reapWorkerRows deletes long-dead worker rows, terminates sessions of dead
+// registered workers and resets regions stuck in importing.
+func (e *Engine) reapWorkerRows(ctx context.Context) {
+	sctx, cancel := e.stmtCtx(ctx)
+	defer cancel()
+	// Sessions of registered, dead workers only (never unstamped sessions,
+	// never other applications).
+	if _, err := e.pool.Exec(sctx, `
+		SELECT pg_terminate_backend(a.pid)
+		  FROM pg_stat_activity a
+		  JOIN task_workers w ON a.application_name = $3 || w.worker_id
+		 WHERE w.worker_id <> $1
+		   AND w.heartbeat_at <= now() - make_interval(secs => $2)
+		   AND a.pid <> pg_backend_pid()
+		   AND a.usename = current_user`, e.cfg.WorkerID, e.leaseSeconds(), database.WorkerApplicationName("")); err != nil {
+		slog.Warn("tasks: terminating sessions of dead workers failed", "error", err)
+	}
+	if tag, err := e.pool.Exec(sctx, `
+		DELETE FROM task_workers WHERE worker_id <> $1 AND heartbeat_at < now() - make_interval(secs => $2)`,
+		e.cfg.WorkerID, e.t.WorkerRetention.Seconds()); err != nil {
+		slog.Warn("tasks: deleting dead worker rows failed", "error", err)
+	} else if tag.RowsAffected() > 0 {
+		slog.Info("tasks: dead worker rows deleted", "count", tag.RowsAffected())
+	}
+	if e.skipRegionReset {
+		return
+	}
+	// Regions stay 'importing' only while some geodata job runs: on an alive
+	// worker, or unstamped (another process of the installation).
+	if tag, err := e.pool.Exec(sctx, `
+		UPDATE osm_import_regions SET status = 'failed'
+		 WHERE status = 'importing'
+		   AND NOT EXISTS (
+		       SELECT 1 FROM background_jobs j
+		         LEFT JOIN task_workers w ON w.worker_id = j.worker_id
+		        WHERE j.status = 'running'
+		          AND (j.resource_class = 'geodata' OR j.job_type = ANY($1::text[]))
+		          AND (j.worker_id IS NULL OR w.heartbeat_at > now() - make_interval(secs => $2)))`,
+		e.legacyGeodataTypes(), e.leaseSeconds()); err != nil {
+		slog.Warn("tasks: resetting importing regions failed", "error", err)
+	} else if tag.RowsAffected() > 0 {
+		slog.Info("tasks: importing regions without a running import set to failed", "count", tag.RowsAffected())
+	}
+}
