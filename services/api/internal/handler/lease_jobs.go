@@ -44,6 +44,9 @@ var leaseJobHandlers = map[string]leaseJobRunFunc{
 	database.JobTypeStreamRecompute: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
 		return h.runStreamRecomputeJob(ctx, job, workerID, ttl)
 	},
+	database.JobTypeValueTransition: func(ctx context.Context, h *Handler, job *database.LeaseJob, workerID string, ttl time.Duration) error {
+		return h.runValueTransitionJob(ctx, job, workerID, ttl)
+	},
 }
 
 func leaseJobTypes() []string {
@@ -135,20 +138,28 @@ func (r *leaseJobRunner) loop(ctx context.Context) {
 	}
 }
 
-// ensureJobs inserts the stream_recompute jobs that pending queue rows
-// lack (a crash between commit and job insert, or a lost race with a
-// completing job), so every tick restores correctness without relying on
-// the in-process wake-up.
+// ensureJobs inserts the stream_recompute and value_transition jobs that
+// pending queue rows lack (a crash between commit and job insert, or a
+// lost race with a completing job), so every tick restores correctness
+// without relying on the in-process wake-up.
 func (r *leaseJobRunner) ensureJobs(ctx context.Context) {
 	n, err := r.db.EnsureDerivedRecomputeJobs(ctx)
-	if err != nil {
+	switch {
+	case err != nil:
 		if ctx.Err() == nil {
 			slog.Warn("lease jobs: stream recompute sweep failed", "error", err)
 		}
-		return
-	}
-	if n > 0 {
+	case n > 0:
 		slog.Info("lease jobs: stream recompute jobs restored", "count", n)
+	}
+	n, err = r.db.EnsureValueTransitionJobs(ctx)
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			slog.Warn("lease jobs: value transition sweep failed", "error", err)
+		}
+	case n > 0:
+		slog.Info("lease jobs: value transition jobs restored", "count", n)
 	}
 }
 
