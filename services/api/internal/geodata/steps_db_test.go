@@ -670,6 +670,37 @@ func TestSteps_CoverageBuildReloadsOnce(t *testing.T) {
 	}
 }
 
+// A build that returns nil after the run was stopped (a builder that missed
+// the cancellation) does not count as done: the step reports the stop, so
+// the attempt does not list it and a continued attempt builds again.
+func TestSteps_BuildStepsStoppedWithoutErrorAreNotDone(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-stop", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	a.BBox = BBox{MinLon: 10.2, MinLat: 46.5, MaxLon: 10.8, MaxLat: 46.9}
+	e.covCells = []Cell{{Kind: KindCoverageTile, Lat: 46, Lon: 10}}
+	e.tiles.cells = []Cell{{Kind: KindRoutingTile, Lat: 46, Lon: 10}}
+	for _, step := range []StepID{StepCoverageBuild, StepRoutingTiles} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tasks.ErrCauseShutdown)
+		res, err := e.steps.RunStep(ctx, step, StepInput{Area: a})
+		if !errors.Is(err, tasks.ErrCauseShutdown) || res.Wrote {
+			t.Fatalf("%s: %+v %v", step, res, err)
+		}
+	}
+	if len(e.covOpts) != 1 || len(e.tiles.opts) != 1 {
+		t.Fatalf("builds: coverage %d tiles %d", len(e.covOpts), len(e.tiles.opts))
+	}
+	// Nothing was recorded for the stopped builds.
+	for _, k := range []CellKind{KindCoverageTile, KindRoutingTile} {
+		if rows, _ := ListArtifacts(context.Background(), e.h.tx, k, nil); len(rows) != 0 {
+			t.Fatalf("%s rows %+v", k, rows)
+		}
+	}
+	if len(e.reloads) != 0 {
+		t.Fatalf("reloads %v", e.reloads)
+	}
+}
+
 func TestSteps_RoutingTilesRefuseWithoutCoverage(t *testing.T) {
 	e := newStepEnv(t)
 	a := e.h.addArea("st-tiles", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)

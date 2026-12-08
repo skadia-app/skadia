@@ -117,6 +117,14 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 				return err
 			}
 			defer tg.Release()
+			// Never write a tile whose build may have been cut short by a
+			// stop: a continued build keeps tiles written after it began.
+			if err := gctx.Err(); err != nil {
+				if ti != nil {
+					ti.release()
+				}
+				return err
+			}
 
 			bbox := graphpkg.TileBBox(tid)
 			core := tileBBoxToBound(bbox)
@@ -138,6 +146,9 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 	}
 
 	if err := g.Wait(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 

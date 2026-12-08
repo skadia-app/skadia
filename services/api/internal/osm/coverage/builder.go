@@ -155,7 +155,12 @@ func RunCoverageEnrichment(ctx context.Context, pool *pgxpool.Pool, bboxClause s
 		})
 	}
 
-	return g.Wait()
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	// A tile failure is logged and skipped, so a stop that hit the last
+	// tiles would otherwise end the run as complete.
+	return ctx.Err()
 }
 
 // processTile builds grids for a tile and enriches its ways.

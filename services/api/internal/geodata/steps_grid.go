@@ -297,10 +297,13 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 		BaseDir: s.cfg.Dirs.Coverage, BBox: &ll, Workers: s.cfg.CoverageWorkers,
 		KeepNewerThan: in.Attempt.StepStarted[string(StepCoverageBuild)],
 	}, prog.report)
+	// A stop is checked also after a build that returned nil: a builder
+	// that missed the cancellation may have ended early, and the step must
+	// not count as done. A continued attempt keeps the complete cells.
+	if ctx.Err() != nil {
+		return StepResult{}, stopped(ctx)
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return StepResult{}, stopped(ctx)
-		}
 		return StepResult{}, &StepError{Code: CodeCoverageFailed, Message: err.Error(), Err: err}
 	}
 	after, err := s.recordBuild(ctx, KindCoverageTile, b)
@@ -368,9 +371,10 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 		},
 	})
 	switch {
-	case err == nil:
 	case ctx.Err() != nil:
+		// Also after a nil return: a stopped build must not count as done.
 		return StepResult{}, stopped(ctx)
+	case err == nil:
 	case errors.Is(err, routing.ErrCoverageNotLoaded):
 		return StepResult{}, coverageNotLoaded()
 	case errors.Is(err, routing.ErrRebuildInProgress):
