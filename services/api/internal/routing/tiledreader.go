@@ -536,10 +536,11 @@ func (r *TiledGraphReader) Flush() {
 }
 
 // CacheStats returns cache hit/miss/eviction counters and byte usage.
-// usedBytes is an approximate snapshot (not mutex-protected).
 func (r *TiledGraphReader) CacheStats() (hits, misses, evictions, usedBytes, budgetBytes int64) {
-	return r.cache.hits.Load(), r.cache.misses.Load(), r.cache.evictions.Load(),
-		r.cache.usedBytes, r.cache.maxBytes
+	r.cache.mu.Lock()
+	usedBytes, budgetBytes = r.cache.usedBytes, r.cache.maxBytes
+	r.cache.mu.Unlock()
+	return r.cache.hits.Load(), r.cache.misses.Load(), r.cache.evictions.Load(), usedBytes, budgetBytes
 }
 
 // SetCacheBudget adjusts the tile cache budget at runtime.

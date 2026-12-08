@@ -63,8 +63,7 @@ func TestGraphManagerReloadConcurrent(t *testing.T) {
 				_ = m.Reader()
 				_ = m.UnifiedRouter()
 				_ = m.TileManager()
-				// CacheStats is left out: it reads the cache's byte counter
-				// without a lock by design (approximate snapshot).
+				_, _, _, _, _ = m.CacheStats()
 			}
 		})
 	}
