@@ -106,10 +106,8 @@ func TestPreselectOrderAndWriteRule(t *testing.T) {
 		t.Fatalf("want index/domains, got %+v %v", state, err)
 	}
 	state.preselect(preselection{
-		PreviousTurn:  []string{"bulk_tag_activities"},
-		KeywordReads:  []string{"gear_read_1", "update_gear_metadata"},
-		KeywordWrites: []string{"gear_read_2"},
-		CoreFill:      []string{"activity_read_0", "update_gear_metadata", "activity_read_1", "activity_read_2", "activity_read_3"},
+		PreviousTurn: []string{"bulk_tag_activities", "gear_read_1"},
+		CoreFill:     []string{"activity_read_0", "update_gear_metadata", "activity_read_1", "activity_read_2", "activity_read_3"},
 	})
 	got := state.allowedNames()
 	if got[0] != "resolve_entity" {
@@ -120,15 +118,12 @@ func TestPreselectOrderAndWriteRule(t *testing.T) {
 			t.Errorf("%s source %q, want previous_turn (with Requires)", name, state.source[name])
 		}
 	}
-	if state.source["gear_read_1"] != ToolSourceKeywords {
-		t.Errorf("gear_read_1 source %q", state.source["gear_read_1"])
+	if state.source["gear_read_1"] != ToolSourcePreviousTurn {
+		t.Errorf("gear_read_1 source %q, want previous_turn", state.source["gear_read_1"])
 	}
-	// Writes only from the previous turn or a positive write keyword hit.
+	// Writes only from the previous turn, never from the core fill.
 	if slices.Contains(got, "update_gear_metadata") {
-		t.Error("write tool preloaded from a read keyword list or the core fill")
-	}
-	if slices.Contains(got, "gear_read_2") {
-		t.Error("read tool preloaded from the write keyword list")
+		t.Error("write tool preloaded from the core fill")
 	}
 	if len(got) > profile.MaxTools {
 		t.Errorf("loaded %d tools, max_tools %d", len(got), profile.MaxTools)
@@ -283,15 +278,5 @@ func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
 	state.switchToIndex()
 	if state.mode != ExposureIndex || !slices.Contains(state.loaded, "gear_read_3") || !slices.Contains(state.loaded, "resolve_entity") {
 		t.Errorf("after switch: mode %s loaded %v", state.mode, state.loaded)
-	}
-}
-
-func TestPreselectionKeepsWriteCandidatesWithoutDomainHit(t *testing.T) {
-	p := buildPreselection("Lösche den Tag Alt", nil, nil)
-	if !slices.Contains(p.KeywordWrites, "delete_tag") {
-		t.Errorf("KeywordWrites = %v, want delete_tag for a write request without a domain word", p.KeywordWrites)
-	}
-	if len(p.CoreFill) == 0 {
-		t.Error("core fill empty")
 	}
 }

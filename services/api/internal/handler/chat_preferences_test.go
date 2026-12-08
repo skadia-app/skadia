@@ -651,7 +651,7 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 		Tools:           []string{"query_activities"},
 		Reason:          "budget",
 		Mode:            "index",
-		PreselectedFrom: map[string]string{"query_activities": "keywords"},
+		PreselectedFrom: map[string]string{"query_activities": "previous_turn"},
 		Evicted:         []string{"run_sql"},
 	})
 	_ = sink.Send(agent.SSEEvent{Type: agent.EventToolCall, ID: "m1", ToolCallID: "tc-1", Tool: "query_activities", Args: json.RawMessage(`{"limit":5}`)})
@@ -682,7 +682,7 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 		t.Fatalf("unexpected tool calls/content: %+v", snap)
 	}
 	if snap.loadedTools == nil || len(snap.loadedTools.Names) != 1 || snap.loadedTools.Mode != "index" ||
-		snap.loadedTools.PreselectedFrom["query_activities"] != "keywords" || len(snap.loadedTools.Evicted) != 1 {
+		snap.loadedTools.PreselectedFrom["query_activities"] != "previous_turn" || len(snap.loadedTools.Evicted) != 1 {
 		t.Fatalf("unexpected loadedTools: %+v", snap.loadedTools)
 	}
 	if len(snap.confirmations) != 2 || snap.confirmations[0].Status != "expired" || snap.confirmations[1].Status != "declined" || snap.confirmations[1].Reason != "cancelled" {

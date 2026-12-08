@@ -7497,7 +7497,6 @@
       "origin": {
         "core": "Always included",
         "previous_turn": "From the previous reply",
-        "keywords": "Matched to the question",
         "load_tools": "Loaded on demand"
       },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",

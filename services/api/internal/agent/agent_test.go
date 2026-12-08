@@ -259,7 +259,7 @@ func TestAgentStreamEmitsLoadedToolsAfterContextFit(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"get_agent_service_status", "geocode_place", "resolve_user_location", "resolve_route_place", "analyze_route_points"} {
-		if !containsToolName(loaded.Tools, want) {
+		if !slices.Contains(loaded.Tools, want) {
 			t.Fatalf("loaded tools = %#v, want required tool %q", loaded.Tools, want)
 		}
 	}

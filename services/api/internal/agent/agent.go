@@ -122,7 +122,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		sendChatError(sink, req.MessageID, err)
 		return err
 	}
-	exposure.preselect(buildPreselection(req.Message, profile, req.PreviousTurnTools))
+	exposure.preselect(buildPreselection(profile, req.PreviousTurnTools))
 
 	if err := sink.Send(SSEEvent{Type: EventThinking, ID: req.MessageID, Code: CodeAnalyze, Step: ThinkingAnalyze}); err != nil {
 		return err
@@ -577,7 +577,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		args = json.RawMessage(`{}`)
 	}
 	allowedTools := exposure.allowedNames()
-	if !containsToolName(allowedTools, call.Name) {
+	if !slices.Contains(allowedTools, call.Name) {
 		resultText := exposure.notLoadedMessage(call.Name)
 		event := SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: resultText, ToolStep: step}
 		if exposure.replayAllowed(call.Name) {

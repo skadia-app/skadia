@@ -7497,7 +7497,6 @@
       "origin": {
         "core": "Immer dabei",
         "previous_turn": "Aus der vorigen Antwort",
-        "keywords": "Passend zur Frage",
         "load_tools": "Nachgeladen"
       },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}}%)",

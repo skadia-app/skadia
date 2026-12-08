@@ -17,15 +17,9 @@ import (
 // sentence: umlauts, sharp s, or common German function words.
 var germanLiteral = regexp.MustCompile(`[äöüÄÖÜß]|(?i)\b(und|nicht|keine?|wurde|werden|bitte|oder|eine?n?|für|fuer|mit|ist|sind|der|die|das|zum|zur|vom)\b`)
 
-// germanLiteralCaps are the frozen keyword lists that still match user
-// messages in German. Their counts may only go down; every other non-test
-// file must have none.
-var germanLiteralCaps = map[string]int{
-	"intent.go":  29,
-	"match.go":   28,
-	"planner.go": 29,
-	"router.go":  58,
-}
+// germanLiteralCaps lists files that may keep German-looking string literals,
+// with their exact counts. It is empty: no non-test file may contain any.
+var germanLiteralCaps = map[string]int{}
 
 // germanLiteralScanTargets are the packages and files whose text reaches the
 // model or the browser.

@@ -33,7 +33,6 @@ const (
 const (
 	ToolSourceCore         = "core"
 	ToolSourcePreviousTurn = "previous_turn"
-	ToolSourceKeywords     = "keywords"
 	ToolSourceLoadTools    = "load_tools"
 )
 
@@ -353,15 +352,12 @@ func (s *exposureState) tryAddSkill(skill *Skill) bool {
 
 // preselection carries the candidates for index and domains mode.
 type preselection struct {
-	PreviousTurn   []string
-	KeywordReads   []string
-	KeywordWrites  []string
-	KeywordDomains []string
-	CoreFill       []string
+	PreviousTurn []string
+	CoreFill     []string
 }
 
 // preselect loads candidates in order until the budget or max_tools is
-// reached. Write tools come only from the previous turn or a keyword hit.
+// reached. Write tools come only from the previous turn.
 func (s *exposureState) preselect(p preselection) {
 	s.pre = p
 	if s.mode == ExposureFull {
@@ -369,16 +365,6 @@ func (s *exposureState) preselect(p preselection) {
 	}
 	for _, name := range p.PreviousTurn {
 		s.tryAddGroup(s.group(name), ToolSourcePreviousTurn)
-	}
-	for _, name := range p.KeywordReads {
-		if info, ok := s.catalog.lookup(name); ok && !info.Write {
-			s.tryAddGroup(s.group(name), ToolSourceKeywords)
-		}
-	}
-	for _, name := range p.KeywordWrites {
-		if info, ok := s.catalog.lookup(name); ok && info.Write {
-			s.tryAddGroup(s.group(name), ToolSourceKeywords)
-		}
 	}
 	// Skill texts of the preselected areas come after the tools: a tool
 	// definition is worth more than guidance for it.
@@ -395,8 +381,8 @@ func (s *exposureState) preselect(p preselection) {
 	}
 }
 
-// skillsForPreselection returns skills for the areas of previous-turn tools
-// and for keyword domains, in a stable order.
+// skillsForPreselection returns skills for the areas of previous-turn tools,
+// in a stable order.
 func (s *exposureState) skillsForPreselection(p preselection) []*Skill {
 	names := []string{}
 	for _, tool := range p.PreviousTurn {
@@ -404,7 +390,6 @@ func (s *exposureState) skillsForPreselection(p preselection) []*Skill {
 			names = append(names, areaSkills[info.Area]...)
 		}
 	}
-	names = append(names, p.KeywordDomains...)
 	out := []*Skill{}
 	for _, name := range names {
 		if skill := s.skills[name]; skill != nil && !slices.Contains(out, skill) {
@@ -887,13 +872,13 @@ func (s *exposureState) loadGroup(names []string) bool {
 }
 
 // buildPreselection derives the preselection candidates of a turn: the
-// previous turn's tools, the frozen keyword lists of the planner for the
-// current message, and the language-neutral core read tools.
-func buildPreselection(message string, profile *ModelProfile, previousTurn []string) preselection {
-	p := preselection{PreviousTurn: slices.Clone(previousTurn)}
-	p.KeywordReads, p.KeywordWrites, p.KeywordDomains = keywordCandidates(message, profile)
-	p.CoreFill = unroutedCoreReadTools(profile)
-	return p
+// previous turn's tools and the language-neutral core read tools. The message
+// text does not influence it, so all UI languages are treated the same.
+func buildPreselection(profile *ModelProfile, previousTurn []string) preselection {
+	return preselection{
+		PreviousTurn: slices.Clone(previousTurn),
+		CoreFill:     unroutedCoreReadTools(profile),
+	}
 }
 
 // switchToIndex runs the rest of a full-mode turn in index mode when trimming

@@ -7497,7 +7497,6 @@
       "origin": {
         "core": "Toujours inclus",
         "previous_turn": "Issu de la réponse précédente",
-        "keywords": "Adapté à la question",
         "load_tools": "Chargé à la demande"
       },
       "tokenUsage": "{{used}}/{{total}} tok ({{percent}} %)",
