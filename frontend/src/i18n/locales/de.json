@@ -7555,6 +7555,33 @@
       "preview": "Vorschau",
       "args": "Argumente",
       "result": "Ergebnis"
+    },
+    "codes": {
+      "analyze": "Analysiere Frage",
+      "reasoning": "Denke nach",
+      "hop": "Schritt {{n}}/{{max}}",
+      "model_wait": "Das Modell arbeitet noch. Du kannst die Sitzung wechseln oder eine neue Sitzung starten.",
+      "chat_disabled": "Der Chat ist derzeit deaktiviert.",
+      "context_window_exceeded": "Chat nicht verfügbar: Die Anfrage passt nicht in das konfigurierte Kontextfenster.",
+      "context_window_too_small": "Chat nicht verfügbar: Das Kontextfenster ist zu klein (mindestens {{required}} Tokens nötig, {{configured}} konfiguriert).",
+      "truncated_max_tokens": "Die Antwort wurde abgeschnitten, weil das Längenlimit erreicht wurde. Bitte stelle eine kleinere Anfrage.",
+      "truncated_reasoning": "Das Modell hat sein Denkbudget aufgebraucht, bevor es antworten konnte. Bitte stelle eine kleinere Anfrage.",
+      "content_filter": "Die Antwort wurde vom Inhaltsfilter des Modellanbieters blockiert.",
+      "timeout": "Chat nicht verfügbar: Zeitlimit überschritten. Bitte stelle eine kleinere Anfrage.",
+      "llm_role_disabled": "Chat nicht verfügbar: Das Chat-Modell ist deaktiviert.",
+      "llm_role_incomplete": "Chat nicht verfügbar: Die Modellkonfiguration für den Chat ist unvollständig.",
+      "rate_limited": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es gleich noch einmal.",
+      "rate_limited_retry": "Der Modellanbieter hat gerade zu viele Anfragen erhalten. Bitte versuche es in {{retry_after_s}} s noch einmal.",
+      "provider_overloaded": "Der Modellanbieter ist gerade überlastet. Bitte versuche es später noch einmal.",
+      "upstream_auth": "Chat nicht verfügbar: Die Anmeldung beim Modellanbieter ist fehlgeschlagen. Bitte prüfe den API-Schlüssel.",
+      "upstream_rejected": "Der Modellanbieter hat die Anfrage abgelehnt.",
+      "unavailable": "Chat nicht verfügbar: Das Modell oder ein Tool ist derzeit nicht erreichbar.",
+      "unknown": "Chat nicht verfügbar: unbekannter Fehler.",
+      "create_missing_object": "Dieser Eintrag ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
+      "create_missing_object_named": "Der Eintrag „{{name}}“ ({{object}}) existiert noch nicht. Soll ich ihn anlegen?",
+      "objects": {
+        "tag": "Tag"
+      }
     }
   },
   "analyticsStats": {

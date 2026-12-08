@@ -7555,6 +7555,33 @@
       "preview": "Anteprima",
       "args": "Argomenti",
       "result": "Risultato"
+    },
+    "codes": {
+      "analyze": "Analisi della domanda",
+      "reasoning": "Sto ragionando",
+      "hop": "Passaggio {{n}}/{{max}}",
+      "model_wait": "Il modello sta ancora lavorando. Puoi cambiare sessione o avviarne una nuova.",
+      "chat_disabled": "La chat è attualmente disattivata.",
+      "context_window_exceeded": "Chat non disponibile: la richiesta non rientra nella finestra di contesto configurata.",
+      "context_window_too_small": "Chat non disponibile: la finestra di contesto è troppo piccola (servono almeno {{required}} token, ne sono configurati {{configured}}).",
+      "truncated_max_tokens": "La risposta è stata troncata perché è stato raggiunto il limite di lunghezza. Fai una domanda più breve.",
+      "truncated_reasoning": "Il modello ha esaurito il suo budget di ragionamento prima di poter rispondere. Fai una domanda più breve.",
+      "content_filter": "La risposta è stata bloccata dal filtro dei contenuti del fornitore del modello.",
+      "timeout": "Chat non disponibile: tempo scaduto. Fai una domanda più breve.",
+      "llm_role_disabled": "Chat non disponibile: il modello della chat è disattivato.",
+      "llm_role_incomplete": "Chat non disponibile: la configurazione del modello per la chat è incompleta.",
+      "rate_limited": "Il fornitore del modello ha ricevuto troppe richieste. Riprova tra poco.",
+      "rate_limited_retry": "Il fornitore del modello ha ricevuto troppe richieste. Riprova tra {{retry_after_s}} s.",
+      "provider_overloaded": "Il fornitore del modello è al momento sovraccarico. Riprova più tardi.",
+      "upstream_auth": "Chat non disponibile: l’accesso al fornitore del modello non è riuscito. Controlla la chiave API.",
+      "upstream_rejected": "Il fornitore del modello ha rifiutato la richiesta.",
+      "unavailable": "Chat non disponibile: il modello o uno strumento al momento non è raggiungibile.",
+      "unknown": "Chat non disponibile: errore sconosciuto.",
+      "create_missing_object": "Questo elemento ({{object}}) non esiste ancora. Devo crearlo?",
+      "create_missing_object_named": "L’elemento «{{name}}» ({{object}}) non esiste ancora. Devo crearlo?",
+      "objects": {
+        "tag": "tag"
+      }
     }
   },
   "analyticsStats": {

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction, i18n as I18n } from 'i18next'
 import { useClickOutside } from '@/hooks/useClickOutside'
 import { Plus, Trash2, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -9,6 +10,7 @@ import { getToken, refreshToken, clearToken, redirectToLogin } from '@/lib/auth'
 import { API_BASE } from '@/api/client'
 import ChatMessageList, { type StreamMessage } from '@/components/chat/ChatMessageList'
 import ChatInput from '@/components/chat/ChatInput'
+import { renderAgentCode } from '@/components/chat/agentCodes'
 import { supportedLanguageFrom } from '@/i18n/localizedString'
 import { localeForLanguage } from '@/i18n/languages'
 
@@ -16,7 +18,22 @@ function generateId(): string {
   return crypto.randomUUID()
 }
 
-function chatMessageToStream(msg: ChatMessage): StreamMessage {
+// persistedContent renders a stored message from its code. For errors only
+// the appended error text (metadata.error_text) is replaced, so a partial
+// answer streamed before the error stays.
+function persistedContent(msg: ChatMessage, t: TFunction, i18n: I18n): string {
+  const meta = msg.metadata
+  if (!meta?.code) return msg.content
+  const errorText = meta.error_text
+  if (errorText) {
+    if (!msg.content.endsWith(errorText)) return msg.content
+    const partial = msg.content.slice(0, msg.content.length - errorText.length)
+    return partial + renderAgentCode(t, i18n, meta.code, meta.params, errorText)
+  }
+  return renderAgentCode(t, i18n, meta.code, meta.params, msg.content)
+}
+
+function chatMessageToStream(msg: ChatMessage, t: TFunction, i18n: I18n): StreamMessage {
   const meta = msg.metadata
   const toolCalls = Array.isArray(msg.tool_calls)
     ? msg.tool_calls.map(tc => ({
@@ -54,7 +71,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
   return {
     id: msg.id,
     role: msg.role === 'assistant' ? 'assistant' : 'user',
-    content: msg.content,
+    content: persistedContent(msg, t, i18n),
     ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
     ...(loadedTools ? { loadedTools } : {}),
     ...(confirmations ? { confirmations } : {}),
@@ -134,7 +151,9 @@ export default function ChatPage() {
     getMessages(activeSessionId)
       .then(data => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
-        setMessages(data.filter(m => m.role === 'user' || m.role === 'assistant').map(chatMessageToStream))
+        setMessages(
+          data.filter(m => m.role === 'user' || m.role === 'assistant').map(m => chatMessageToStream(m, t, i18n)),
+        )
       })
       .catch(() => {
         if (cancelled || activeSessionIdRef.current !== sessionId) return
@@ -364,6 +383,8 @@ export default function ChatPage() {
               expires_at_iso?: string
               sources?: string[]
               error?: string
+              code?: string
+              params?: Record<string, string | number>
               question?: string
               reason?: string
               mode?: string
@@ -387,11 +408,19 @@ export default function ChatPage() {
 
             switch (evt.type) {
               case 'chat.thinking':
-                setThinking(evt.step ?? t('chatPage.thinking.default'))
+                setThinking(renderAgentCode(t, i18n, evt.code, evt.params, evt.step ?? t('chatPage.thinking.default')))
                 break
 
               case 'chat.progress':
-                setThinking(evt.delta ?? evt.step ?? t('chatPage.thinking.progress'))
+                setThinking(
+                  renderAgentCode(
+                    t,
+                    i18n,
+                    evt.code,
+                    evt.params,
+                    evt.delta ?? evt.step ?? t('chatPage.thinking.progress'),
+                  ),
+                )
                 break
 
               case 'chat.tools_loaded':
@@ -526,7 +555,13 @@ export default function ChatPage() {
                     m.id === assistantId
                       ? {
                           ...m,
-                          content: evt.question ?? t('chatPage.inline.needsClarification'),
+                          content: renderAgentCode(
+                            t,
+                            i18n,
+                            evt.code,
+                            evt.params,
+                            evt.question ?? t('chatPage.inline.needsClarification'),
+                          ),
                           isStreaming: false,
                         }
                       : m,
@@ -558,7 +593,13 @@ export default function ChatPage() {
 
               case 'chat.error':
                 {
-                  const errorMessage = evt.error ?? t('chatPage.inline.unknownError')
+                  const errorMessage = renderAgentCode(
+                    t,
+                    i18n,
+                    evt.code,
+                    evt.params,
+                    evt.error ?? t('chatPage.inline.unknownError'),
+                  )
                   setThinking(null)
                   addToast({
                     type: 'error',
@@ -612,7 +653,7 @@ export default function ChatPage() {
         }
       }
     },
-    [activeSessionId, isStreaming, addToast, t],
+    [activeSessionId, isStreaming, addToast, t, i18n],
   )
 
   const activeSession = sessions.find(s => s.id === activeSessionId)

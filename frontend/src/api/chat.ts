@@ -46,6 +46,11 @@ export interface PersistedChatMetadata {
   hops?: number
   stop_reason?: 'completed' | 'hop_limit'
   context_window?: number
+  code?: string
+  // error_text is the English fallback appended to the content of an error
+  // message; the view replaces only this part.
+  error_text?: string
+  params?: Record<string, string | number>
 }
 
 export interface ChatMessage {

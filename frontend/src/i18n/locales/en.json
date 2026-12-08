@@ -7555,6 +7555,33 @@
       "preview": "Preview",
       "args": "Arguments",
       "result": "Result"
+    },
+    "codes": {
+      "analyze": "Analyzing question",
+      "reasoning": "Thinking",
+      "hop": "Step {{n}}/{{max}}",
+      "model_wait": "The model is still working. You can switch sessions or start a new one.",
+      "chat_disabled": "Chat is currently disabled.",
+      "context_window_exceeded": "Chat unavailable: the request does not fit into the configured context window.",
+      "context_window_too_small": "Chat unavailable: the context window is too small (at least {{required}} tokens required, {{configured}} configured).",
+      "truncated_max_tokens": "The answer was cut off because the length limit was reached. Please ask a smaller question.",
+      "truncated_reasoning": "The model used up its thinking budget before it could answer. Please ask a smaller question.",
+      "content_filter": "The answer was blocked by the model provider's content filter.",
+      "timeout": "Chat unavailable: time limit exceeded. Please ask a smaller question.",
+      "llm_role_disabled": "Chat unavailable: the chat model is disabled.",
+      "llm_role_incomplete": "Chat unavailable: the model configuration for chat is incomplete.",
+      "rate_limited": "The model provider has received too many requests. Please try again shortly.",
+      "rate_limited_retry": "The model provider has received too many requests. Please try again in {{retry_after_s}} s.",
+      "provider_overloaded": "The model provider is currently overloaded. Please try again later.",
+      "upstream_auth": "Chat unavailable: signing in to the model provider failed. Please check the API key.",
+      "upstream_rejected": "The model provider rejected the request.",
+      "unavailable": "Chat unavailable: the model or a tool is currently not reachable.",
+      "unknown": "Chat unavailable: unknown error.",
+      "create_missing_object": "This item ({{object}}) does not exist yet. Should I create it?",
+      "create_missing_object_named": "The item “{{name}}” ({{object}}) does not exist yet. Should I create it?",
+      "objects": {
+        "tag": "tag"
+      }
     }
   },
   "analyticsStats": {
