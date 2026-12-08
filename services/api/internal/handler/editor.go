@@ -690,7 +690,7 @@ func (h *Handler) applyGPSEditsToStreams(ctx context.Context, activityID string,
 				return fmt.Errorf("update GPS at %v: %w", modified[i].Time, err)
 			}
 		}
-		return database.BumpStreamsRevTx(ctx, tx, activityID)
+		return database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
 	})
 	if err != nil {
 		return false, err
@@ -730,7 +730,7 @@ func (h *Handler) applyHREditsToStreams(ctx context.Context, activityID string, 
 				return fmt.Errorf("update HR at %v: %w", modified[i].Time, err)
 			}
 		}
-		return database.BumpStreamsRevTx(ctx, tx, activityID)
+		return database.BumpStreamsRevKeepTimesTx(ctx, tx, activityID)
 	})
 }
 

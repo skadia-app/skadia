@@ -505,30 +505,28 @@ func sampleDEMCoveragePoints(pts []demCoveragePoint) []demCoveragePoint {
 // (demUsableSources): every stored row with lat and lng, inside or outside
 // the activity window, because the DEM rewrite rewrites all of them. The
 // positions are sampled to one per demCoverageSpacingM plus the first and
-// last (sampleDEMCoveragePoints). The test is the tile footprint, not the
-// sampled value: a NODATA hole inside a usable tile counts as covered,
-// while the rewrite leaves such a point uncovered (DEMRewriteStats). Pct is
-// rounded to one decimal; a partial result stays within 0.1–99.9 so it
-// never reads as none or complete.
+// last (sampleDEMCoveragePoints). A valid stored stream time range bounds
+// the chunks the load plans (loadActivityStreamRows). The test is the tile
+// footprint, not the sampled value: a NODATA hole inside a usable tile
+// counts as covered, while the rewrite leaves such a point uncovered
+// (DEMRewriteStats). Pct is rounded to one decimal; a partial result stays
+// within 0.1–99.9 so it never reads as none or complete.
 func (db *DB) DEMCoverage(ctx context.Context, q Querier, activityID string) (DEMCoverage, error) {
-	rows, err := q.Query(ctx, `
-		SELECT lat, lng FROM activity_streams
-		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
-		ORDER BY time`, activityID)
-	if err != nil {
-		return DEMCoverage{}, fmt.Errorf("load DEM coverage points: %w", err)
-	}
 	var pts []demCoveragePoint
-	for rows.Next() {
-		var p demCoveragePoint
-		if err := rows.Scan(&p.lat, &p.lng); err != nil {
-			rows.Close()
-			return DEMCoverage{}, fmt.Errorf("scan DEM coverage point: %w", err)
-		}
-		pts = append(pts, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	err := loadActivityStreamRows(ctx, q, activityID, `
+		SELECT lat, lng FROM activity_streams
+		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL`, `
+		ORDER BY time`,
+		nil, func() { pts = nil },
+		func(rows pgx.Rows) error {
+			var p demCoveragePoint
+			if err := rows.Scan(&p.lat, &p.lng); err != nil {
+				return fmt.Errorf("scan DEM coverage point: %w", err)
+			}
+			pts = append(pts, p)
+			return nil
+		})
+	if err != nil {
 		return DEMCoverage{}, fmt.Errorf("load DEM coverage points: %w", err)
 	}
 	if len(pts) == 0 {

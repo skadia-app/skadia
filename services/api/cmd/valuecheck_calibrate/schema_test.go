@@ -34,7 +34,7 @@ func (r *recordTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.Command
 
 func TestSchemaTx(t *testing.T) {
 	ctx := context.Background()
-	full := valueSchema{Decisions: true, DeviceRules: true, CheckCache: true, AutoCorrection: true, StreamsRev: true}
+	full := valueSchema{Decisions: true, DeviceRules: true, CheckCache: true, AutoCorrection: true, StreamsRev: true, StreamTimeRange: true}
 	if !full.complete() || len(full.missing()) != 0 {
 		t.Fatalf("full schema: complete=%t missing=%v", full.complete(), full.missing())
 	}
@@ -43,6 +43,7 @@ func TestSchemaTx(t *testing.T) {
 		`SELECT metric, policy FROM device_value_rules WHERE device_id = $1`,
 		`SELECT input_hash, result FROM activity_value_check_cache WHERE activity_id = $1`,
 		`SELECT enable_value_auto_correction FROM user_enrichment_settings WHERE user_id = $1`,
+		`SELECT streams_rev, COALESCE(stream_time_rev = streams_rev, false), stream_time_min, stream_time_max FROM activities WHERE id = $1`,
 	}
 	withStreamsRev := `SELECT a.streams_rev, a.started_at FROM activities a WHERE a.id = $1`
 

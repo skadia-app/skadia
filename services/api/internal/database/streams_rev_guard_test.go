@@ -46,8 +46,13 @@ var streamWriteMarkers = []string{
 }
 
 var bumpCallNames = map[string]bool{
-	"bumpStreamsRevTx": true,
-	"BumpStreamsRevTx": true,
+	"bumpStreamsRevTx":           true,
+	"BumpStreamsRevTx":           true,
+	"bumpStreamsRevWidenTx":      true,
+	"BumpStreamsRevWidenTx":      true,
+	"bumpStreamsRevKeepTimesTx":  true,
+	"BumpStreamsRevKeepTimesTx":  true,
+	"bumpStreamsRevAllDeletedTx": true,
 }
 
 type streamWriteSite struct {

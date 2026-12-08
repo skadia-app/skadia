@@ -89,8 +89,10 @@ func demCovInsert(tb testing.TB, pool *pgxpool.Pool, pts []demCoveragePoint, ext
 		p.Time = start.Add(time.Duration(len(pts)+i) * time.Second)
 		streams = append(streams, p)
 	}
-	if err := db.InsertStreams(ctx, activityID, streams); err != nil {
-		tb.Fatalf("InsertStreams: %v", err)
+	// ReplaceStreams, like the importer: the stored stream time range is
+	// valid, so DEMCoverage takes its bounded load.
+	if err := db.ReplaceStreams(ctx, activityID, streams); err != nil {
+		tb.Fatalf("ReplaceStreams: %v", err)
 	}
 	return activityID
 }

@@ -882,6 +882,10 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("split: copy gear assignment to new activity failed", "id", activityID, "new_id", newID, "error", err)
 		}
 
+		// Part 2 is new in this transaction and stores no stream rows yet.
+		if err := database.InitNewActivityStreamTimeRangeTx(ctx, tx, newID); err != nil {
+			return fmt.Errorf("init part 2 stream time range: %w", err)
+		}
 		if err := h.DB.InsertStreamsTx(ctx, tx, newID, part2Streams); err != nil {
 			return fmt.Errorf("insert part 2 streams: %w", err)
 		}
@@ -1045,7 +1049,7 @@ func mergeStreamFieldsTx(ctx context.Context, tx pgx.Tx, targetID, sourceID stri
 	if !wrote {
 		return nil
 	}
-	return database.BumpStreamsRevTx(ctx, tx, targetID)
+	return database.BumpStreamsRevKeepTimesTx(ctx, tx, targetID)
 }
 
 // mergeActivityTags copies all tag associations from sourceID to targetID.

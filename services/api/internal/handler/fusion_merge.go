@@ -1737,6 +1737,11 @@ func createMergedActivity(ctx context.Context, q database.Querier, src *model.Ac
 	if err != nil {
 		return nil, fmt.Errorf("create merged activity: %w", err)
 	}
+	// The merged activity is new in this transaction and stores no stream
+	// rows yet: finalizeStreamsMerge widens a valid stream time range.
+	if err := database.InitNewActivityStreamTimeRangeTx(ctx, q, newID); err != nil {
+		return nil, fmt.Errorf("create merged activity: %w", err)
+	}
 	result := *src
 	result.ID = newID
 	result.CreatedAt = createdAt
@@ -2574,12 +2579,20 @@ func copyTargetStreamsInto(ctx context.Context, q database.Querier, tempName, me
 // finalizeStreamsMerge kopiert alle Rows aus der TEMP TABLE in activity_streams.
 // activity_id ist bereits korrekt gesetzt (mergedID), kein Override nötig.
 func finalizeStreamsMerge(ctx context.Context, q database.Querier, tempName, mergedID string) error {
+	// The time span of the rows written widens the merged activity's stream
+	// time range (min/max are NULL for an empty TEMP TABLE: nothing to widen).
+	var lo, hi *time.Time
+	if err := q.QueryRow(ctx, fmt.Sprintf(
+		`SELECT min(time), max(time) FROM %s`, tempName,
+	)).Scan(&lo, &hi); err != nil {
+		return fmt.Errorf("stream time span of the merge: %w", err)
+	}
 	if _, err := q.Exec(ctx, fmt.Sprintf(
 		`INSERT INTO activity_streams SELECT * FROM %s ORDER BY time ASC`, tempName,
 	)); err != nil {
 		return err
 	}
-	return database.BumpStreamsRevTx(ctx, q, mergedID)
+	return database.BumpStreamsRevWidenTx(ctx, q, mergedID, lo, hi)
 }
 
 // pickRichestSource returns the activity with the most non-nil summary fields.

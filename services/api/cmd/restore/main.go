@@ -693,6 +693,11 @@ func restoreOne(
 				return fmt.Errorf("insert activity: %w", insertErr)
 			}
 			activityID = activity.ID
+			// The activity is new in this transaction and stores no stream
+			// rows yet: the stream insert below widens a valid time range.
+			if err := database.InitNewActivityStreamTimeRangeTx(ctx, tx, activityID); err != nil {
+				return fmt.Errorf("init stream time range: %w", err)
+			}
 
 			// Register file in user_files and link back to activity.file_id.
 			// ON CONFLICT: if the row already exists (idempotent re-run), still attempt
