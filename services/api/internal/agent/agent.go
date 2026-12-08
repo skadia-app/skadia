@@ -1187,7 +1187,7 @@ func compressOldToolResults(messages []conversationMessage) {
 		return
 	}
 	cutoff := boundaries[len(boundaries)-2]
-	const compressedSuffix = "...[komprimiert]"
+	const compressedSuffix = "...[compressed]"
 	for idx := 0; idx < cutoff; idx++ {
 		if messages[idx].Role == "tool" && !messages[idx].IsMeta && !messages[idx].IsReplay && !strings.HasSuffix(messages[idx].Content, compressedSuffix) {
 			messages[idx].Content = truncate(messages[idx].Content, 400) + compressedSuffix

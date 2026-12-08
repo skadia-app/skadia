@@ -15,7 +15,11 @@ import (
 
 // germanLiteral matches text the model or the browser could read as a German
 // sentence: umlauts, sharp s, or common German function words.
-var germanLiteral = regexp.MustCompile(`[äöüÄÖÜß]|(?i)\b(und|nicht|keine?|wurde|werden|bitte|oder|eine?n?|für|fuer|mit|ist|sind|der|die|das|zum|zur|vom)\b`)
+var germanLiteral = regexp.MustCompile(`[äöüÄÖÜß]|(?i)\b(und|nicht|keine?|wurde|werden|bitte|oder|eine?n?|für|fuer|mit|ist|sind|der|die|das|zum|zur|vom|komprimiert|gekuerzt|gekürzt|abgeschnitten)\b`)
+
+// germanLiteralSkillDir holds the skill YAML files whose text is sent to the
+// model; no line may look German.
+const germanLiteralSkillDir = "../../../../config/agent/skills"
 
 // germanLiteralCaps lists files that may keep German-looking string literals,
 // with their exact counts. It is empty: no non-test file may contain any.
@@ -98,4 +102,34 @@ func truncateForReport(value string) string {
 		return string([]rune(value)[:80]) + "..."
 	}
 	return value
+}
+
+func TestNoGermanTextInSkillFiles(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(germanLiteralSkillDir, "*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no skill files found in %s", germanLiteralSkillDir)
+	}
+	count := 0
+	var examples []string
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if !germanLiteral.MatchString(line) {
+				continue
+			}
+			count++
+			if len(examples) < 5 {
+				examples = append(examples, file+":"+strconv.Itoa(i+1)+": "+truncateForReport(strings.TrimSpace(line)))
+			}
+		}
+	}
+	if count != 0 {
+		t.Errorf("skill files have %d German-looking lines (allowed 0), e.g.\n  %s", count, strings.Join(examples, "\n  "))
+	}
 }
