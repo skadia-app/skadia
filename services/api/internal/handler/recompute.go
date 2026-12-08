@@ -703,12 +703,12 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 			demStream := database.DEMStreamUnchanged
 			if elevSource == valuecheck.SourceDEM {
-				corrected, _, err := h.DB.ApplyDEMCorrectionToStreamsTx(ctx, tx, data.Streams)
+				stats, err := h.DB.ApplyDEMCorrectionToStreamsTx(ctx, tx, data.Streams, database.SelectedDEMPolicy())
 				if err != nil {
 					return fmt.Errorf("re-apply DEM elevation: %w", err)
 				}
 				demStream = database.DEMStreamUncorrected
-				if corrected > 0 {
+				if stats.Corrected > 0 {
 					demStream = database.DEMStreamApplied
 				}
 			}

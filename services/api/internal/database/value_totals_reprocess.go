@@ -80,12 +80,11 @@ func (db *DB) ValueFileUnknown(ctx context.Context, activityID string, m valuech
 }
 
 // ApplyDEMCorrectionToStreamsTx replaces the altitude of the GPS points of
-// streams with the elevation model where it covers them and stays within
-// the correction threshold (the rule of CorrectActivityElevationFromDEM),
-// before the caller writes the streams in tx. It returns the number of
-// corrected points and the source of the last correction.
-func (db *DB) ApplyDEMCorrectionToStreamsTx(ctx context.Context, tx pgx.Tx, streams []model.StreamPoint) (int, string, error) {
-	return applyDEMCorrection(ctx, tx, streams)
+// streams with the elevation model where it has a value, under policy
+// (SelectedDEMPolicy for the selectable dem source), before the caller
+// writes the streams in tx. It returns what the rewrite did.
+func (db *DB) ApplyDEMCorrectionToStreamsTx(ctx context.Context, tx pgx.Tx, streams []model.StreamPoint, policy DEMRewritePolicy) (DEMRewriteStats, error) {
+	return applyDEMCorrection(ctx, tx, streams, policy)
 }
 
 // applyParserMetricsTx writes the parser metrics of a reprocessed file and
