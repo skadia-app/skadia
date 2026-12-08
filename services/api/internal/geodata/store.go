@@ -531,6 +531,10 @@ type ActionOptions struct {
 	// IgnoreDisk is the request's ignore_disk_check: stored as
 	// manual_ignore_disk when the action sets the manual marker.
 	IgnoreDisk bool
+	// BuildsSegments is the server's segment mode (Policy.BuildsSegments):
+	// in build mode the rebuild also has work for an area with BRouter
+	// routing only.
+	BuildsSegments bool
 }
 
 // NewArea is an area an admin adds.
@@ -923,14 +927,15 @@ func RequestRedownload(ctx context.Context, db DB, id string, opts ActionOptions
 }
 
 // RequestRebuild is "Abgeleitete Daten neu bauen": it adds rebuild and
-// bumps the revision. ErrNothingToBuild for an area without coverage or
-// routing tiles; ErrAreaWorking while a running attempt holds rebuild.
+// bumps the revision. ErrNothingToBuild for an area without derived data
+// (HasDerivedData); ErrAreaWorking while a running attempt holds rebuild.
+// In download mode the rebuild downloads the area's segments again.
 func RequestRebuild(ctx context.Context, db DB, id string, opts ActionOptions) (Area, error) {
 	return applyAction(ctx, db, id, opts, func(ctx context.Context, tx pgx.Tx, a *Area) (actionResult, error) {
 		if err := notDeleting(a); err != nil {
 			return actionResult{}, err
 		}
-		if !a.HasFeature(FeatureCoverage) && !a.HasFeature(FeatureRoutingBadRouter) {
+		if !HasDerivedData(*a, opts.BuildsSegments) {
 			return actionResult{}, ErrNothingToBuild
 		}
 		if err := refuseReRequest(ctx, tx, a, OpRebuild, false); err != nil {
@@ -938,6 +943,14 @@ func RequestRebuild(ctx context.Context, db DB, id string, opts ActionOptions) (
 		}
 		return actionResult{addOps: []Op{OpRebuild}, bump: true, work: true}, nil
 	})
+}
+
+// HasDerivedData reports whether the area has data this server derives from
+// map data, which the admin's rebuild builds again: coverage, routing tiles,
+// or BRouter segments when they are built here (buildsSegments).
+func HasDerivedData(a Area, buildsSegments bool) bool {
+	return a.HasFeature(FeatureCoverage) || a.HasFeature(FeatureRoutingBadRouter) ||
+		(buildsSegments && a.HasFeature(FeatureRoutingBRouter))
 }
 
 // RequestReimport is "Neu importieren": it adds reimport and bumps the
