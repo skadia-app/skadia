@@ -103,12 +103,22 @@ func TestDetectAndStoreLaps(t *testing.T) {
 		}
 	})
 
-	t.Run("file activity equals DetectLaps on the raw GPS stream", func(t *testing.T) {
+	t.Run("file activity equals DetectLaps on the raw GPS rows of the window", func(t *testing.T) {
 		userID := insertTestUser(t, pool)
 		id := newActivity(t, userID, false)
-		raw, err := db.GetActivityGPSStream(ctx, id)
+		all, err := db.GetActivityGPSStream(ctx, id)
 		if err != nil {
 			t.Fatal(err)
+		}
+		winStart, winEnd := start.Add(1000*time.Second), start.Add(2000*time.Second)
+		var raw []database.GPSStreamPoint
+		for _, p := range all {
+			if !p.Time.Before(winStart) && !p.Time.After(winEnd) {
+				raw = append(raw, p)
+			}
+		}
+		if len(raw) == len(all) {
+			t.Fatal("fixture: no GPS row outside the window")
 		}
 		want := DetectLaps(id, raw)
 		if len(want) == 0 {

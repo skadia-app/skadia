@@ -2087,9 +2087,9 @@ func getStreamPoints(ctx context.Context, q Querier, activityID string) ([]model
 // compute functions: time, distance_m, altitude_m, power_w, gps_accuracy_m.
 // This reduces network/memory overhead by ~16× compared to GetStreamPoints.
 //
-// It returns stored values; best-effort recalculation reads the effective
-// cumulative distance through GetEffectiveStreamPointsLightweight, which
-// delegates here when nothing is derived.
+// It returns every stored row; best-effort recalculation reads the window
+// rows with the effective cumulative distance through
+// GetEffectiveStreamPointsLightweight.
 func (db *DB) GetStreamPointsLightweight(ctx context.Context, activityID string) ([]model.StreamPointLight, error) {
 	rows, err := db.Pool.Query(ctx,
 		`SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m

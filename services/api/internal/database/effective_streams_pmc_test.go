@@ -33,23 +33,23 @@ func (e *vtEnv) pmcLoad(id string) ([]model.StreamPoint, EffectiveStreamMeta, mo
 	return pts, meta, srcs[id]
 }
 
-// The training-load loader of an activity with stored values equals
-// getStreamPoints on its fields; rows of one second are ordered by device
-// distance, which getStreamPoints leaves open.
-func TestEffectiveStreamPointsPMC_FileOnlyEqualsRaw(t *testing.T) {
+// The training-load loader of an activity with stored values equals the
+// window rows of getStreamPoints on its fields; rows of one second are
+// ordered by device distance, which getStreamPoints leaves open.
+func TestEffectiveStreamPointsPMC_FileOnlyEqualsRawWindow(t *testing.T) {
 	e := newVTEnv(t)
 	id := e.esActivity(esFixture{extras: true})
 	e.exec(`UPDATE activity_streams SET power_w = 150 + (EXTRACT(EPOCH FROM time)::int % 50)::int,
 	        cadence = 80 WHERE activity_id = $1 AND heart_rate IS NULL`, id)
-	pts, meta, _ := e.pmcLoad(id)
-	raw, err := e.db.GetStreamPoints(e.ctx, id)
+	pts, meta, src := e.pmcLoad(id)
+	all, err := e.db.GetStreamPoints(e.ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pts) != len(raw) || len(pts) == 0 {
-		t.Fatalf("%d rows, want %d", len(pts), len(raw))
+	raw := esWindowSorted(all, src.StartedAt, *src.EndedAt)
+	if len(raw) != len(all)-5 || len(pts) != len(raw) {
+		t.Fatalf("%d rows, want the %d window rows of %d", len(pts), len(raw), len(all))
 	}
-	sortSameSecondByDistance(raw)
 	// The fixture marks its three same-second rows 1, 2, 3 in distance order.
 	first := slices.IndexFunc(pts, func(p model.StreamPoint) bool { return p.HeartRate != nil && *p.HeartRate == 1 })
 	if first < 0 || first+2 >= len(pts) {

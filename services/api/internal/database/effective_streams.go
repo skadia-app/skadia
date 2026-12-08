@@ -18,12 +18,15 @@ import (
 // Effective stream layer: per-point distance, speed and grade that agree
 // with the effective totals of an activity.
 //
-// An activity whose distance is the file value and whose altitude is not
-// from the elevation model is loaded with the raw loader, unchanged. Any
-// other activity is loaded inside its window [started_at, ended_at] in the
-// order of the check (time, then device distance), and the per-point values
+// Every activity is loaded inside its window [started_at, ended_at] in the
+// order of the check (time, then device distance). An activity whose
+// distance is the file value and whose altitude is not from the elevation
+// model keeps its stored values; for any other activity the per-point values
 // are derived from the stored rows with valuecheck.DeriveEffective. Nothing
-// derived is stored.
+// derived is stored. A window that holds none of the activity's rows (it
+// ends at or before its start, or misses the rows) loads the rows
+// unwindowed with their stored values and reports the load stale
+// (queryEffectiveRows).
 
 // streamCapacityHintMax bounds a capacity hint against a corrupt
 // point_count (about twice the largest stream seen).
@@ -176,25 +179,119 @@ func loadEffectiveStreamSource(ctx context.Context, q Querier, activityID string
 	return model.EffectiveStreamSources{ActivityID: activityID, DistanceSource: string(valuecheck.SourceFile)}, nil
 }
 
-// Derived loads: the activity window, ordered like the check's stream
-// (time, then device distance; spec §7.1 same-second order). One SQL text
-// per column set; an open window end passes NULL.
+// Effective loads: the activity window, ordered like the check's stream
+// (time, then device distance; spec §7.1 same-second order). An open window
+// end passes NULL. Every load has a windowed text and an unwindowed one with
+// the same columns and order (effectiveLoad); the unwindowed text is the
+// fallback of a window that holds none of the activity's rows.
 const (
 	effectiveWindowSQL = ` FROM activity_streams
 		WHERE activity_id = $1 AND time >= $2 AND ($3::timestamptz IS NULL OR time <= $3)
 		ORDER BY time ASC, distance_m ASC NULLS LAST`
-	effectiveFullSQL  = `SELECT ` + streamPointColumnsSQL + effectiveWindowSQL
-	effectiveLightSQL = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m, lat, lng` + effectiveWindowSQL
-	effectivePMCSQL   = `SELECT ` + pmcColumnsSQL + `, lat, lng, altitude_m, distance_m, gps_accuracy_m` + effectiveWindowSQL
-	effectiveGPSSQL   = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m, distance_m, gps_accuracy_m` + effectiveWindowSQL
+	effectiveAllSQL = ` FROM activity_streams
+		WHERE activity_id = $1
+		ORDER BY time ASC, distance_m ASC NULLS LAST`
+
+	// Column sets. A derived load reads what the derivation needs besides
+	// the loader's own columns; a file-only load reads the columns of its
+	// raw counterpart.
+	effectiveFullCols     = `SELECT ` + streamPointColumnsSQL
+	effectiveLightCols    = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m, lat, lng`
+	effectiveLightRawCols = `SELECT time, distance_m, altitude_m, power_w, gps_accuracy_m`
+	effectivePMCCols      = `SELECT ` + pmcColumnsSQL + `, lat, lng, altitude_m, distance_m, gps_accuracy_m`
+	effectivePMCRawCols   = `SELECT ` + pmcColumnsSQL + `, distance_m`
+	effectiveGPSCols      = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m, distance_m, gps_accuracy_m`
+	effectiveGPSRawCols   = `SELECT time, lat, lng, speed_ms, heart_rate, power_w, altitude_m`
+
+	effectiveFullSQL = effectiveFullCols + effectiveWindowSQL
+
+	// effectiveGPSRawWindowSQL and effectiveGPSRawAllSQL are the GPS loads
+	// of a file-only activity: like GetActivityGPSStream, only rows with a
+	// position.
+	effectiveGPSRawWindowSQL = effectiveGPSRawCols + ` FROM activity_streams
+		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
+		  AND time >= $2 AND ($3::timestamptz IS NULL OR time <= $3)
+		ORDER BY time ASC, distance_m ASC NULLS LAST`
+	effectiveGPSRawAllSQL = effectiveGPSRawCols + ` FROM activity_streams
+		WHERE activity_id = $1 AND lat IS NOT NULL AND lng IS NOT NULL
+		ORDER BY time ASC, distance_m ASC NULLS LAST`
 )
 
-// queryEffectiveWindow runs one of the derived loads for src. The statement
+// effectiveLoad is the SQL of one effective load: window takes the activity
+// id, window start and window end (queryEffectiveWindow), all the activity id.
+type effectiveLoad struct{ window, all string }
+
+func newEffectiveLoad(cols string) effectiveLoad {
+	return effectiveLoad{window: cols + effectiveWindowSQL, all: cols + effectiveAllSQL}
+}
+
+var (
+	effectiveFullLoad     = newEffectiveLoad(effectiveFullCols)
+	effectiveLightLoad    = newEffectiveLoad(effectiveLightCols)
+	effectiveLightRawLoad = newEffectiveLoad(effectiveLightRawCols)
+	effectivePMCLoad      = newEffectiveLoad(effectivePMCCols)
+	effectivePMCRawLoad   = effectiveLoad{window: pmcFileWindowSQL, all: pmcFileSQL}
+	effectiveGPSLoad      = newEffectiveLoad(effectiveGPSCols)
+	effectiveGPSRawLoad   = effectiveLoad{window: effectiveGPSRawWindowSQL, all: effectiveGPSRawAllSQL}
+)
+
+// queryEffectiveWindow runs one of the windowed loads for src. The statement
 // is not prepared on the connection: a cached prepared statement switches
 // to a generic plan over every chunk of the hypertable after a few
 // executions, while a one-off statement is always planned for its window.
 func queryEffectiveWindow(ctx context.Context, q Querier, sql string, src model.EffectiveStreamSources) (pgx.Rows, error) {
 	return q.Query(ctx, sql, pgx.QueryExecModeCacheDescribe, src.ActivityID, src.StartedAt, src.EndedAt)
+}
+
+// queryEffectiveRows runs the load of src and calls scan for every row.
+// The load is windowed; when the window is degenerate, or holds none of the
+// rows the load selects, the unwindowed text runs instead, so an activity
+// whose stored window misses its rows still shows them. unwindowed reports
+// that rows came from the unwindowed text; the caller serves them as stored
+// and stale. The unwindowed text runs only after an empty windowed result,
+// so the common load stays one windowed query.
+func queryEffectiveRows(ctx context.Context, q Querier, load effectiveLoad, src model.EffectiveStreamSources, scan func(pgx.Rows) error) (unwindowed bool, err error) {
+	if !src.WindowDegenerate() {
+		rows, err := queryEffectiveWindow(ctx, q, load.window, src)
+		n, err := scanEffectiveRows(rows, err, scan)
+		if err != nil || n > 0 {
+			return false, err
+		}
+	}
+	rows, err := q.Query(ctx, load.all, src.ActivityID)
+	n, err := scanEffectiveRows(rows, err, scan)
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		slog.Debug("effective streams: no stream row inside the activity window, unwindowed rows loaded",
+			"activity_id", src.ActivityID, "started_at", src.StartedAt, "ended_at", src.EndedAt, "rows", n)
+	}
+	return n > 0, nil
+}
+
+// scanEffectiveRows scans rows (from a query that returned err) with scan
+// and closes them; it returns the number of rows scanned.
+func scanEffectiveRows(rows pgx.Rows, err error, scan func(pgx.Rows) error) (int, error) {
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, rows.Err()
+}
+
+// unwindowedMeta is the load description of rows served unwindowed: the
+// stored values, stale (the window and the effective totals do not cover
+// them).
+func unwindowedMeta(src model.EffectiveStreamSources) EffectiveStreamMeta {
+	return EffectiveStreamMeta{Sources: src, Stale: true}
 }
 
 // effectiveDerivation is the outcome of deriving one loaded window.
@@ -328,33 +425,37 @@ func (d effectiveDerivation) applyToPoints(pts []model.StreamPoint) {
 	}
 }
 
-// GetEffectiveStreams is GetStreams with effective per-point values.
+// fileMeta is the load description of windowed stored rows.
+func fileMeta(src model.EffectiveStreamSources) EffectiveStreamMeta {
+	return EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}
+}
+
+// GetEffectiveStreams is GetStreams with effective per-point values, limited
+// to the activity window (queryEffectiveRows: rows outside a window that
+// holds none of them are served unwindowed, stored and stale).
 func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]model.StreamResponse, EffectiveStreamMeta, error) {
 	src, err := loadEffectiveStreamSource(ctx, db.Pool, activityID)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}
-	if !src.Derives() {
-		streams, err := db.GetStreams(ctx, activityID)
-		return streams, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, err
-	}
-	rows, err := queryEffectiveWindow(ctx, db.Pool, effectiveFullSQL, src)
-	if err != nil {
-		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective streams: %w", err)
-	}
 	streams := make([]model.StreamResponse, 0, src.PointCountHint)
-	for rows.Next() {
+	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveFullLoad, src, func(rows pgx.Rows) error {
 		var s model.StreamResponse
 		if err := rows.Scan(streamResponseScanDest(&s)...); err != nil {
-			rows.Close()
-			return nil, EffectiveStreamMeta{}, fmt.Errorf("scan effective stream: %w", err)
+			return fmt.Errorf("scan effective stream: %w", err)
 		}
 		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
 		streams = append(streams, s)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective streams: %w", err)
+	}
+	switch {
+	case unwindowed:
+		return streams, unwindowedMeta(src), nil
+	case !src.Derives():
+		return streams, fileMeta(src), nil
 	}
 
 	// The derivation reads only these fields.
@@ -385,7 +486,7 @@ func (db *DB) GetEffectiveStreams(ctx context.Context, activityID string) ([]mod
 }
 
 // GetEffectiveStreamPoints is GetStreamPoints with effective per-point
-// values.
+// values, limited to the activity window like GetEffectiveStreams.
 func (db *DB) GetEffectiveStreamPoints(ctx context.Context, activityID string) ([]model.StreamPoint, EffectiveStreamMeta, error) {
 	src, err := loadEffectiveStreamSource(ctx, db.Pool, activityID)
 	if err != nil {
@@ -397,27 +498,24 @@ func (db *DB) GetEffectiveStreamPoints(ctx context.Context, activityID string) (
 // GetEffectiveStreamPointsFor is GetEffectiveStreamPoints with sources
 // loaded by the caller (LoadEffectiveStreamSources, once per bulk run).
 func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPoint, EffectiveStreamMeta, error) {
-	if !src.Derives() {
-		pts, err := getStreamPoints(ctx, db.Pool, src.ActivityID)
-		return pts, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, err
-	}
-	rows, err := queryEffectiveWindow(ctx, db.Pool, effectiveFullSQL, src)
-	if err != nil {
-		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points: %w", err)
-	}
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	for rows.Next() {
+	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveFullLoad, src, func(rows pgx.Rows) error {
 		var s model.StreamPoint
 		if err := rows.Scan(streamPointScanDest(&s)...); err != nil {
-			rows.Close()
-			return nil, EffectiveStreamMeta{}, fmt.Errorf("scan effective stream point: %w", err)
+			return fmt.Errorf("scan effective stream point: %w", err)
 		}
 		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
 		pts = append(pts, s)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points: %w", err)
+	}
+	switch {
+	case unwindowed:
+		return pts, unwindowedMeta(src), nil
+	case !src.Derives():
+		return pts, fileMeta(src), nil
 	}
 	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)
 	if err != nil {
@@ -428,35 +526,45 @@ func (db *DB) GetEffectiveStreamPointsFor(ctx context.Context, src model.Effecti
 }
 
 // GetEffectiveStreamPointsLightweight is GetStreamPointsLightweight with the
-// effective cumulative distance. A derived load also reads lat/lng for the
-// derivation; device speed is not read (the cumulative distance does not
-// use it).
+// effective cumulative distance, limited to the activity window like
+// GetEffectiveStreams (unwindowed rows keep their stored values). A derived
+// load also reads lat/lng for the derivation; device speed is not read (the
+// cumulative distance does not use it).
 func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPointLight, error) {
 	if !src.Derives() {
-		return db.GetStreamPointsLightweight(ctx, src.ActivityID)
-	}
-	rows, err := queryEffectiveWindow(ctx, db.Pool, effectiveLightSQL, src)
-	if err != nil {
-		return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
+		out := make([]model.StreamPointLight, 0, src.PointCountHint)
+		_, err := queryEffectiveRows(ctx, db.Pool, effectiveLightRawLoad, src, func(rows pgx.Rows) error {
+			var p model.StreamPointLight
+			if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM); err != nil {
+				return fmt.Errorf("scan effective stream point lightweight: %w", err)
+			}
+			out = append(out, p)
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
+		}
+		return out, nil
 	}
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
-	for rows.Next() {
+	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveLightLoad, src, func(rows pgx.Rows) error {
 		var p model.StreamPoint
 		if err := rows.Scan(&p.Time, &p.DistanceM, &p.AltitudeM, &p.PowerW, &p.GpsAccuracyM, &p.Lat, &p.Lng); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan effective stream point lightweight: %w", err)
+			return fmt.Errorf("scan effective stream point lightweight: %w", err)
 		}
 		pts = append(pts, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf("get effective stream points lightweight: %w", err)
 	}
-	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, false)
-	if err != nil {
-		return nil, err
+	if !unwindowed {
+		d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, false)
+		if err != nil {
+			return nil, err
+		}
+		d.applyToPoints(pts)
 	}
-	d.applyToPoints(pts)
 	out := make([]model.StreamPointLight, len(pts))
 	for i := range pts {
 		p := &pts[i]
@@ -465,45 +573,58 @@ func (db *DB) GetEffectiveStreamPointsLightweight(ctx context.Context, src model
 	return out, nil
 }
 
-// GetEffectiveGPSStream is GetActivityGPSStream with the effective speed.
-// A derived load reads every row of the window (the derivation needs the
-// device distance of rows without a position) and returns those with a
-// position.
+// GetEffectiveGPSStream is GetActivityGPSStream with the effective speed,
+// limited to the activity window like GetEffectiveStreams. A derived load
+// reads every row of the window (the derivation needs the device distance
+// of rows without a position) and returns those with a position.
 func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]GPSStreamPoint, EffectiveStreamMeta, error) {
 	src, err := loadEffectiveStreamSource(ctx, db.Pool, activityID)
 	if err != nil {
 		return nil, EffectiveStreamMeta{}, err
 	}
 	if !src.Derives() {
-		pts, err := db.GetActivityGPSStream(ctx, activityID)
-		return pts, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, err
-	}
-	rows, err := queryEffectiveWindow(ctx, db.Pool, effectiveGPSSQL, src)
-	if err != nil {
-		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective GPS stream: %w", err)
+		var out []GPSStreamPoint
+		unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveGPSRawLoad, src, func(rows pgx.Rows) error {
+			var p GPSStreamPoint
+			if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMs, &p.HeartRate, &p.PowerW, &p.AltitudeM); err != nil {
+				return fmt.Errorf("scan effective GPS stream point: %w", err)
+			}
+			out = append(out, p)
+			return nil
+		})
+		if err != nil {
+			return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective GPS stream: %w", err)
+		}
+		if unwindowed {
+			return out, unwindowedMeta(src), nil
+		}
+		return out, fileMeta(src), nil
 	}
 	type extra struct{ hr, power *int }
 	pts := make([]model.StreamPoint, 0, src.PointCountHint)
 	extras := make([]extra, 0, src.PointCountHint)
-	for rows.Next() {
+	unwindowed, err := queryEffectiveRows(ctx, db.Pool, effectiveGPSLoad, src, func(rows pgx.Rows) error {
 		var p model.StreamPoint
 		var x extra
 		if err := rows.Scan(&p.Time, &p.Lat, &p.Lng, &p.SpeedMS, &x.hr, &x.power, &p.AltitudeM, &p.DistanceM, &p.GpsAccuracyM); err != nil {
-			rows.Close()
-			return nil, EffectiveStreamMeta{}, fmt.Errorf("scan effective GPS stream point: %w", err)
+			return fmt.Errorf("scan effective GPS stream point: %w", err)
 		}
 		pts = append(pts, p)
 		extras = append(extras, x)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective GPS stream: %w", err)
 	}
-	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, false)
-	if err != nil {
-		return nil, EffectiveStreamMeta{}, err
+	meta := unwindowedMeta(src)
+	if !unwindowed {
+		d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, false)
+		if err != nil {
+			return nil, EffectiveStreamMeta{}, err
+		}
+		d.applyToPoints(pts)
+		meta = d.meta(src)
 	}
-	d.applyToPoints(pts)
 	var out []GPSStreamPoint
 	for i := range pts {
 		p := &pts[i]
@@ -513,7 +634,7 @@ func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]G
 		out = append(out, GPSStreamPoint{Time: p.Time, Lat: *p.Lat, Lng: *p.Lng, SpeedMs: p.SpeedMS,
 			HeartRate: extras[i].hr, PowerW: extras[i].power, AltitudeM: p.AltitudeM})
 	}
-	return out, d.meta(src), nil
+	return out, meta, nil
 }
 
 // pmcColumnsSQL is the column set the training load reads: the merge of
@@ -521,12 +642,18 @@ func (db *DB) GetEffectiveGPSStream(ctx context.Context, activityID string) ([]G
 // grade-adjusted speed, and the developer fields (foot-pod power).
 const pmcColumnsSQL = `time, power_w, heart_rate, cadence, speed_ms, grade_pct, gap_speed_ms, developer_fields`
 
-// pmcFileSQL is the load of an activity whose values are the stored ones:
-// getStreamPoints restricted to pmcColumnsSQL plus distance_m, which only
-// orders same-second rows (sortSameSecondByDistance) and is cleared again.
-// The SQL orders by time alone: a second sort key costs a full sort of the
-// activity per chunk, the stable sort in Go only touches equal-time runs.
-const pmcFileSQL = `SELECT ` + pmcColumnsSQL + `, distance_m FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`
+// pmcFileWindowSQL is the load of an activity whose values are the stored
+// ones: the window rows of getStreamPoints restricted to pmcColumnsSQL plus
+// distance_m, which only orders same-second rows (sortSameSecondByDistance)
+// and is cleared again. pmcFileSQL is its unwindowed fallback. The SQL
+// orders by time alone: a second sort key costs a full sort of the activity
+// per chunk, the stable sort in Go only touches equal-time runs.
+const (
+	pmcFileWindowSQL = effectivePMCRawCols + ` FROM activity_streams
+		WHERE activity_id = $1 AND time >= $2 AND ($3::timestamptz IS NULL OR time <= $3)
+		ORDER BY time ASC`
+	pmcFileSQL = effectivePMCRawCols + ` FROM activity_streams WHERE activity_id = $1 ORDER BY time ASC`
+)
 
 // sortSameSecondByDistance orders rows with equal time by distance_m
 // ascending, NULL last, like the derived loads' SQL order. pts must be
@@ -557,32 +684,23 @@ func compareDistanceNilLast(a, b model.StreamPoint) int {
 }
 
 // GetEffectiveStreamPointsPMC loads the stream points of an activity for
-// the training load with effective speed and grade. Only the fields
-// pmcColumnsSQL names are set, plus the position, altitude, distance and
-// accuracy of a derived load; every other field of a point is nil. For an
-// activity whose values are the stored ones the points equal those of
-// GetStreamPoints on the pmcColumnsSQL fields, up to the order of rows with
-// the same timestamp, which is by device distance here (NULL last). sources
-// come from LoadEffectiveStreamSources, once per bulk run.
+// the training load with effective speed and grade, limited to the activity
+// window like GetEffectiveStreams (unwindowed rows keep their stored
+// values). Only the fields pmcColumnsSQL names are set, plus the position,
+// altitude, distance and accuracy of a derived load; every other field of a
+// point is nil. For an activity whose values are the stored ones the points
+// equal the window rows of GetStreamPoints on the pmcColumnsSQL fields, up
+// to the order of rows with the same timestamp, which is by device distance
+// here (NULL last). sources come from LoadEffectiveStreamSources, once per
+// bulk run.
 func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.EffectiveStreamSources) ([]model.StreamPoint, EffectiveStreamMeta, error) {
 	derived := src.Derives()
-	var (
-		rows pgx.Rows
-		err  error
-	)
+	load := effectivePMCRawLoad
 	if derived {
-		rows, err = queryEffectiveWindow(ctx, db.Pool, effectivePMCSQL, src)
-	} else {
-		rows, err = db.Pool.Query(ctx, pmcFileSQL, src.ActivityID)
+		load = effectivePMCLoad
 	}
-	if err != nil {
-		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
-	}
-	var pts []model.StreamPoint
-	if derived {
-		pts = make([]model.StreamPoint, 0, src.PointCountHint)
-	}
-	for rows.Next() {
+	pts := make([]model.StreamPoint, 0, src.PointCountHint)
+	unwindowed, err := queryEffectiveRows(ctx, db.Pool, load, src, func(rows pgx.Rows) error {
 		var s model.StreamPoint
 		dest := []any{&s.Time, &s.PowerW, &s.HeartRate, &s.Cadence, &s.SpeedMS, &s.GradePct, &s.GapSpeedMS, &s.DeveloperFields}
 		if derived {
@@ -591,14 +709,13 @@ func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.Effecti
 			dest = append(dest, &s.DistanceM)
 		}
 		if err := rows.Scan(dest...); err != nil {
-			rows.Close()
-			return nil, EffectiveStreamMeta{}, fmt.Errorf("scan stream point for training load: %w", err)
+			return fmt.Errorf("scan stream point for training load: %w", err)
 		}
 		s.DeveloperFields, s.DeveloperFieldsFormat = splitStoredDeveloperFields(s.DeveloperFields)
 		pts = append(pts, s)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, EffectiveStreamMeta{}, fmt.Errorf("get effective stream points for training load: %w", err)
 	}
 	if !derived {
@@ -606,7 +723,12 @@ func (db *DB) GetEffectiveStreamPointsPMC(ctx context.Context, src model.Effecti
 		for i := range pts {
 			pts[i].DistanceM = nil
 		}
-		return pts, EffectiveStreamMeta{Sources: src, Stale: src.MirrorStale}, nil
+	}
+	switch {
+	case unwindowed:
+		return pts, unwindowedMeta(src), nil
+	case !derived:
+		return pts, fileMeta(src), nil
 	}
 	d, err := deriveEffectiveWindow(ctx, db.Pool, src, pts, true)
 	if err != nil {
