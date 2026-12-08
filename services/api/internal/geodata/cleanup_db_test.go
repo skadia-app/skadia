@@ -377,7 +377,7 @@ func TestCleanupDB_IntermediateKinds(t *testing.T) {
 		t.Fatalf("requested = %v", got)
 	}
 	// The listing names exactly what the phase deletes.
-	listed, err := IntermediateFiles(ctx, f.tx, f.dirs, IntermediateSource)
+	listed, err := IntermediateFiles(ctx, f.tx, f.dirs, string(IntermediateSource))
 	if err != nil || !slices.Equal(listed, []string{osmFile("cl-orphan-latest.osm.pbf"), osmFile("cl-orphan-latest-filtered.osm.pbf"),
 		osmFile("cl-orphan-latest.osm.pbf.part")}) {
 		t.Fatalf("source files = %v, %v", listed, err)
@@ -410,14 +410,14 @@ func TestCleanupDB_IntermediateRequestStaysWhenTheDirectoryIsMissing(t *testing.
 	f := newCleanupFixture(t)
 	ctx := context.Background()
 	f.cl.Dirs.OSM = filepath.Join(filepath.Dir(f.dirs.OSM), "unmounted")
-	if err := RequestIntermediateCleanup(ctx, f.tx, IntermediateFiltered); err != nil {
+	if err := RequestIntermediateCleanup(ctx, f.tx, string(IntermediateFiltered)); err != nil {
 		t.Fatal(err)
 	}
 	rep := &cleanupReporter{}
 	if did, err := f.cl.Phase(ctx, rep, nil); err != nil || did {
 		t.Fatalf("Phase = %v, %v", did, err)
 	}
-	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{IntermediateFiltered}) {
+	if got, _ := RequestedIntermediate(ctx, f.tx); !slices.Equal(got, []string{string(IntermediateFiltered)}) {
 		t.Fatalf("requests = %v", got)
 	}
 	if !slices.Equal(rep.messages, []string{MessageCleanupIntermediateKept}) {
