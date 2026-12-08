@@ -39,6 +39,9 @@ const (
 	// {area}: the area's explicit category list names no category this
 	// version knows; its import fails until an admin picks categories.
 	WarnCategoriesUnknown = "categories_unknown"
+	// {area, source}: a refresh or reimport of the area meets a source that
+	// no longer exists upstream; fetching it fails with source_gone.
+	WarnSourceGone = "source_gone"
 )
 
 // PlanVolume is the space one step needs on one volume.
@@ -559,21 +562,34 @@ type extractFile struct {
 	bytes    int64        // estimated size
 	present  int64        // size of the file on disk; 0 without one
 	filtered filteredCopy // the import's filtered copy of it
+	// stale: the file is missing or older than a source file on disk, so an
+	// import cuts it again (ensureExtract) when osm_extract does not run.
+	stale bool
 }
 
 // minExtractBytes is the smallest estimate of a rectangle's own file.
 const minExtractBytes = 10 * mb
 
+// startCountryBoundaryBytes is the allowance for the country boundaries
+// osm_extract copies whole out of a country or territory source (relations
+// with admin_level=2 and their members), which the extract keeps. A start
+// value: the copy is not measured separately.
+const startCountryBoundaryBytes = 20 * mb
+
 // extractEstimate returns the estimated size of a rectangle's own file: per
 // source its size times the share of its catalogue bbox the rectangle
-// covers (a source the catalogue does not know counts whole), at least
-// minExtractBytes.
-func extractEstimate(b BBox, sources []string, sizes map[string]planSize) int64 {
+// covers (a source the catalogue does not know counts whole), plus, with
+// boundaries (countryBoundariesWanted), startCountryBoundaryBytes per country
+// or territory source; at least minExtractBytes.
+func extractEstimate(b BBox, sources []string, sizes map[string]planSize, boundaries bool) int64 {
 	var est float64
 	for _, id := range sources {
 		share := 1.0
 		if r, ok := osm.RegionByID(id); ok {
 			share = bboxShare(b, RegionBBox(r))
+			if boundaries && (r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory) {
+				est += startCountryBoundaryBytes
+			}
 		}
 		est += share * float64(sizes[id].bytes)
 	}
@@ -680,12 +696,14 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 		// The extract on disk counts for a removal too, which may come
 		// with map data no longer wanted.
 		if path, err := e.Volumes.Dirs.SourcePath(a.ID); err == nil {
-			if size, _, ok, _ := statFile(path); ok {
+			size, mod, ok, _ := statFile(path)
+			if ok {
 				in.extract.present = size
 			}
+			in.extract.stale = !ok || e.sourceNewerThan(a.SourceIDs, mod)
 		}
 		if a.HasFeature(FeatureOSMData) {
-			in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes)
+			in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes, countryBoundariesWanted(a.Categories))
 			in.extract.filtered = e.filteredCopy(a.ID)
 		}
 	}
@@ -712,6 +730,21 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 		in.cells[kind] = c
 	}
 	return in, warns, nil
+}
+
+// sourceNewerThan reports whether a source file of ids on disk was written
+// after t (the rule of ensureExtract).
+func (e PlanEnv) sourceNewerThan(ids []string, t time.Time) bool {
+	for _, id := range ids {
+		path, err := e.Volumes.Dirs.SourcePath(id)
+		if err != nil {
+			continue
+		}
+		if _, mod, ok, _ := statFile(path); ok && mod.After(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // filteredCopy returns the state of the filtered copy of source id on the
@@ -775,18 +808,22 @@ func storeKnownSize(ctx context.Context, q Querier, id string, n int64, at time.
 }
 
 // tooOldToPatch reports whether a refresh of the source would need a new
-// download: more than maxPatchDiffs behind the replication server, or, when
-// that cannot be asked (or the probe budget is used up), data older than
+// download, by the rules of the source_fetch step: no stored replication URL
+// or sequence (never recorded, or reset by RefreshSourceURLs because the
+// feed changed), more than maxPatchDiffs behind the replication server (a
+// server behind the stored sequence leaves the file as it is), or, when the
+// server cannot be asked (or the probe budget is used up), data older than
 // maxPatchDiffs days.
 func (e PlanEnv) tooOldToPatch(ctx context.Context, s Source) bool {
-	if e.Replication != nil && s.ReplicationURL != nil && *s.ReplicationURL != "" && s.Sequence != nil {
+	if s.ReplicationURL == nil || *s.ReplicationURL == "" || s.Sequence == nil {
+		return true
+	}
+	if e.Replication != nil {
 		if pctx, cancel, ok := e.probeContext(ctx); ok {
 			cur, err := e.Replication.CurrentSequence(pctx, *s.ReplicationURL)
 			cancel()
 			if err == nil {
-				// A server behind the stored sequence is another feed (the
-				// replication URL changed): the diffs cannot continue the file.
-				return cur < *s.Sequence || cur-*s.Sequence > maxPatchDiffs
+				return cur-*s.Sequence > maxPatchDiffs
 			}
 		}
 	}
@@ -990,6 +1027,13 @@ func planStepsIn(a Area, in areaInputs, r rates, others []Area, freed map[string
 	notPresent := func(kind CellKind) int { return max(in.cells[kind].Total-in.cells[kind].Present, 0) }
 
 	var warns []PlanWarning
+	if s.Work.RefreshAt != nil || s.Work.HasOp(OpReimport) || s.Work.HasOp(OpRedownload) {
+		for _, id := range a.SourceIDs {
+			if sourceGone(id) {
+				warns = append(warns, PlanWarning{Code: WarnSourceGone, Params: map[string]any{"area": a.ID, "source": id}})
+			}
+		}
+	}
 	for _, d := range decideSteps(s, true) {
 		b.conditional = !certain[d.step]
 		switch d.step {
@@ -1084,21 +1128,25 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 	return warns
 }
 
-// extractStep estimates osm_extract of a rectangle: its own file on the osm
-// volume (persistent; replacing a file on disk adds only the growth) and,
-// transient, the parts cut out of the sources until they are merged, plus
-// the merged file beside an old one until the rename. The duration scales
-// with the sources, which the extract reads whole.
+// extractStep estimates osm_extract of a rectangle (extractNeed). The
+// duration scales with the sources, which the extract reads whole.
 func (b *stepBuilder) extractStep(a Area, in areaInputs) {
-	e := in.extract
-	vol := PlanVolume{Name: tasks.VolumeOSM, Persistent: e.bytes, Transient: e.bytes}
-	if e.present > 0 {
-		vol.Persistent = e.bytes - e.present
-		vol.Transient += e.bytes
-	}
-	st := PlanStep{Step: StepOSMExtract, dbMeasured: true, Volumes: []PlanVolume{vol}}
+	st := PlanStep{Step: StepOSMExtract, dbMeasured: true, Volumes: []PlanVolume{extractNeed(in.extract)}}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMExtract, in.sourceBytes(a))
 	b.add(st)
+}
+
+// extractNeed returns the space a build of the rectangle's own file needs on
+// the osm volume. osm.BuildExtract holds at most two copies of the new file
+// at a time (the parts and their merge, then the merge and the output; each
+// copy is the extract with its country boundaries, as e.bytes counts it),
+// beside the old file until the rename. Persistent is the growth of the
+// file (never below 0: a smaller new file does not lower the area's need);
+// transient is the rest of the peak.
+func extractNeed(e extractFile) PlanVolume {
+	peak := 2 * e.bytes
+	persistent := max(e.bytes-e.present, 0)
+	return PlanVolume{Name: tasks.VolumeOSM, Persistent: persistent, Transient: peak - persistent}
 }
 
 // importStep estimates osm_import: the filtered copy of the files it reads
@@ -1106,18 +1154,31 @@ func (b *stepBuilder) extractStep(a Area, in areaInputs) {
 // volume, the tables' growth on a first import and their peak on any. The
 // import keeps the filtered copy: a new one is persistent, one that replaces
 // a stale copy exists beside it until the rename, and a copy newer than its
-// file (not fetched or extracted in this plan) is reused.
+// file (not fetched or extracted in this plan) is reused. A rectangle whose
+// own file is missing or older than a source while osm_extract does not run
+// is cut again by the import, which then books the extract's space and time.
 func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 	filteredF, filteredMeasured := b.r.filteredPerByte, b.r.filteredPerByte > 0
 	if !filteredMeasured {
 		filteredF = startFilteredPerSourceByte
 	}
 	fetched := b.plan.HasStep(StepSourceFetch)
-	if a.Kind == AreaKindBBox {
-		fetched = b.plan.HasStep(StepOSMExtract)
-	}
 	vol := PlanVolume{Name: tasks.VolumeOSM}
 	st := PlanStep{Step: StepOSMImport, sizeMeasured: true}
+	// recut: the import cuts a rectangle's missing or stale file itself
+	// (ensureExtract) when osm_extract is not part of the run; its space
+	// and time are the import's then.
+	var recut bool
+	var recutSeconds float64
+	recutMeasured := true
+	if a.Kind == AreaKindBBox {
+		fetched = b.plan.HasStep(StepOSMExtract)
+		if !fetched && in.extract.stale {
+			recut, fetched = true, true
+			vol = extractNeed(in.extract)
+			recutSeconds, recutMeasured = b.sourceSeconds(StepOSMExtract, in.sourceBytes(a))
+		}
+	}
 	for _, size := range in.importFiles(a) {
 		if !size.measured {
 			st.sizeMeasured = false
@@ -1155,6 +1216,10 @@ func (b *stepBuilder) importStep(a Area, in areaInputs, sourceBytes int64) {
 		st.dbMeasured = st.dbMeasured && persistentMeasured
 	}
 	st.Seconds, st.secondsMeasured = b.sourceSeconds(StepOSMImport, sourceBytes)
+	if recut {
+		st.Seconds += recutSeconds
+		st.secondsMeasured = st.secondsMeasured && recutMeasured
+	}
 	b.add(st)
 }
 

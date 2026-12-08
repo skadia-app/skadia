@@ -32,7 +32,7 @@ const recordTimeout = 10 * time.Second
 // instead of an automatic retry; NeedsDecision and the run's queries read
 // them from here.
 var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout, CodeCategoriesUnknown,
-	CodeSourcesInvalid}
+	CodeSourcesInvalid, CodeSourceGone}
 
 // DiskPlanner estimates the work an area has to do (the work preview
 // restricted to the area as it stands): the run checks the need of the whole

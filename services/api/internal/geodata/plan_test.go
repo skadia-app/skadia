@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/settings"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
@@ -567,16 +568,28 @@ type fakeReplication struct{ cur int64 }
 
 func (f fakeReplication) CurrentSequence(context.Context, string) (int64, error) { return f.cur, nil }
 
-// A replication server behind the stored sequence serves another feed: the
-// source is too old to patch.
-func TestPlan_TooOldWhenServerIsBehind(t *testing.T) {
+// tooOldToPatch follows the source_fetch step: a server behind the stored
+// sequence leaves the file as it is; a source without stored sequence or
+// replication URL (a changed feed resets the sequence) needs a download.
+func TestPlan_TooOldToPatch(t *testing.T) {
 	url := "https://example.invalid/updates"
 	s := Source{ID: "tl", ReplicationURL: &url, Sequence: ptr(int64(5000)), State: SourcePresent}
-	for cur, want := range map[int64]bool{4990: true, 5000: false, 5090: false, 5091: true} {
+	for cur, want := range map[int64]bool{4990: false, 5000: false, 5090: false, 5091: true} {
 		e := PlanEnv{Replication: fakeReplication{cur: cur}}
 		if got := e.tooOldToPatch(context.Background(), s); got != want {
 			t.Errorf("server at %d: too old = %v", cur, got)
 		}
+	}
+	e := PlanEnv{Replication: fakeReplication{cur: 5000}}
+	reset := s
+	reset.Sequence = nil
+	if !e.tooOldToPatch(context.Background(), reset) {
+		t.Error("source without sequence is not too old")
+	}
+	noURL := s
+	noURL.ReplicationURL = nil
+	if !e.tooOldToPatch(context.Background(), noURL) {
+		t.Error("source without replication URL is not too old")
 	}
 }
 
@@ -587,23 +600,30 @@ func TestExtractEstimate(t *testing.T) {
 		t.Fatal("austria not in the catalogue")
 	}
 	q := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: (at.MinLon + at.MaxLon) / 2, MaxLat: (at.MinLat + at.MaxLat) / 2}
-	sizes := map[string]planSize{"austria": {bytes: 800 * mb}}
-	if got := extractEstimate(q, []string{"austria"}, sizes); got < 200*mb-1024 || got > 200*mb {
+	// A country source adds the allowance for its country boundaries.
+	sizes := map[string]planSize{"austria": {bytes: 800 * mb}, "bayern": {bytes: 800 * mb}}
+	if got := extractEstimate(q, []string{"austria"}, sizes, true); got < 200*mb+startCountryBoundaryBytes-1024 ||
+		got > 200*mb+startCountryBoundaryBytes {
 		t.Fatalf("quarter = %d MB", got/mb)
 	}
-	// At least 10 MB.
-	small := BBox{MinLon: at.MinLon, MinLat: at.MinLat, MaxLon: at.MinLon + 0.05, MaxLat: at.MinLat + 0.05}
-	if got := extractEstimate(small, []string{"austria"}, sizes); got != minExtractBytes {
+	// Without the boundaries category there is no allowance.
+	if got := extractEstimate(q, []string{"austria"}, sizes, false); got < 200*mb-1024 || got > 200*mb {
+		t.Fatalf("quarter without boundaries = %d MB", got/mb)
+	}
+	// At least 10 MB (a subdivision source has no boundary allowance).
+	by := RegionBBoxOf("bayern")
+	small := BBox{MinLon: by.MinLon, MinLat: by.MinLat, MaxLon: by.MinLon + 0.05, MaxLat: by.MinLat + 0.05}
+	if got := extractEstimate(small, []string{"bayern"}, sizes, true); got != minExtractBytes {
 		t.Fatalf("small = %d", got)
 	}
 	// A source the catalogue does not know counts whole.
-	if got := extractEstimate(q, []string{"testland"}, map[string]planSize{"testland": {bytes: 50 * mb}}); got != 50*mb {
+	if got := extractEstimate(q, []string{"testland"}, map[string]planSize{"testland": {bytes: 50 * mb}}, true); got != 50*mb {
 		t.Fatalf("unknown = %d MB", got/mb)
 	}
 }
 
-// osm_extract books the rectangle's own file and, transient, the parts
-// before the merge; a file on disk is replaced.
+// osm_extract books the rectangle's own file and, transient, the second copy
+// osm.BuildExtract holds at its peak; a file on disk is replaced.
 func TestPlan_ExtractStep(t *testing.T) {
 	a := Area{ID: "area-0000abcd", Kind: AreaKindBBox, SourceIDs: []string{"austria", "nord-est"}}
 	in := areaInputs{sizes: map[string]planSize{"austria": {bytes: 700 * mb}, "nord-est": {bytes: 380 * mb}},
@@ -619,9 +639,18 @@ func TestPlan_ExtractStep(t *testing.T) {
 	b = &stepBuilder{}
 	b.extractStep(a, in)
 	st, _ = b.plan.Step(StepOSMExtract)
-	if st.Volumes[0].Persistent != 10*mb || st.Volumes[0].Transient != 120*mb || st.secondsMeasured {
+	if st.Volumes[0].Persistent != 10*mb || st.Volumes[0].Transient != 110*mb || st.secondsMeasured {
 		t.Fatalf("replaced extract = %+v", st)
 	}
+	// A larger old file: no negative growth, the whole peak is transient.
+	in.extract.present = 100 * mb
+	b = &stepBuilder{}
+	b.extractStep(a, in)
+	st, _ = b.plan.Step(StepOSMExtract)
+	if st.Volumes[0].Persistent != 0 || st.Volumes[0].Transient != 120*mb {
+		t.Fatalf("smaller new extract = %+v", st)
+	}
+	in.extract.present = 50 * mb
 	// The import of a rectangle reads its own file; a fresh filtered copy
 	// is reused only when nothing was extracted.
 	in.extract.filtered = filteredCopy{exists: true, fresh: true}
@@ -637,5 +666,54 @@ func TestPlan_ExtractStep(t *testing.T) {
 	imp, _ = b.plan.Step(StepOSMImport)
 	if imp.Volumes[0].Transient != int64(startFilteredPerSourceByte*60*mb) {
 		t.Fatalf("import after extract = %+v", imp)
+	}
+	// A stale file without osm_extract: the import cuts it again and books
+	// the extract's need and time; the filtered copy is not reused.
+	in.extract.stale = true
+	b = &stepBuilder{r: rates{secPerMB: map[StepID]float64{StepOSMExtract: 0.1, StepOSMImport: 1}}}
+	b.importStep(a, in, in.importBytes(a))
+	imp, _ = b.plan.Step(StepOSMImport)
+	ex := extractNeed(in.extract)
+	if imp.Volumes[0].Persistent != ex.Persistent ||
+		imp.Volumes[0].Transient != max(ex.Transient, int64(startFilteredPerSourceByte*60*mb)) ||
+		imp.Seconds != 60+0.1*1080 {
+		t.Fatalf("import with re-cut = %+v (extract %+v)", imp, ex)
+	}
+}
+
+// A refresh or reimport of an installed area whose source no longer exists
+// upstream warns source_gone; the area's other work does not.
+func TestPlan_SourceGoneWarns(t *testing.T) {
+	if r, ok := osm.RegionByID("san-marino"); !ok || !r.SourceMissing {
+		t.Fatalf("san-marino: %+v", r)
+	}
+	gone := func(warns []PlanWarning) bool {
+		return slices.ContainsFunc(warns, func(w PlanWarning) bool {
+			return w.Code == WarnSourceGone && w.Params["area"] == "san-marino" && w.Params["source"] == "san-marino"
+		})
+	}
+	base := adoptedArea(FeatureOSMData)
+	base.ID, base.SourceIDs = "san-marino", []string{"san-marino"}
+	base.OSMImportedSources = map[string]ImportedSource{"san-marino": base.OSMImportedSources["tl"]}
+	in := planTestInputs(true)
+	in.sources["san-marino"] = in.sources["tl"]
+	in.sizes["san-marino"] = in.sizes["tl"]
+
+	now := time.Now()
+	refresh := base
+	refresh.RefreshRequestedAt = &now
+	if _, warns := planSteps(refresh, in, rates{}, nil); !gone(warns) {
+		t.Fatalf("refresh warns %+v", warns)
+	}
+	reimport := base
+	reimport.DesiredRev, reimport.RequestedOps = 2, []Op{OpReimport}
+	if _, warns := planSteps(reimport, in, rates{}, nil); !gone(warns) {
+		t.Fatalf("reimport warns %+v", warns)
+	}
+	// A new feature only (no refresh, no reimport): no warning.
+	other := base
+	other.DesiredRev, other.Features = 2, []Feature{FeatureOSMData, FeatureElevation}
+	if _, warns := planSteps(other, in, rates{}, nil); gone(warns) {
+		t.Fatalf("feature change warns %+v", warns)
 	}
 }

@@ -155,8 +155,9 @@ const minPartShare = 1e-9
 //
 //  1. Candidates are the entries of class country or territory whose
 //     polygon intersects the rectangle; collections and continents never
-//     are, nor source_missing entries (each such entry whose bbox meets the
-//     rectangle adds WarnSourceMissing).
+//     are, nor source_missing entries. Such an entry adds WarnSourceMissing
+//     when the chosen sources leave more than 1 % of the rectangle's part
+//     inside its bbox uncovered.
 //  2. A candidate country with subdivisions is replaced by its direct
 //     subdivisions intersecting the rectangle when there are at most two and
 //     their union covers the country's part of the rectangle (≤ 1 %
@@ -168,7 +169,11 @@ const minPartShare = 1e-9
 //     4a. A chosen source is dropped when the other chosen sources cover its
 //     part of the rectangle (≤ 1 % uncovered), tried from the largest
 //     download down: sources not on disk first, then by polygon area
-//     (generated entries have no size, the polygon area stands in).
+//     (generated entries have no size, the polygon area stands in). A
+//     source is never dropped while its country (the source's country
+//     ancestor, or the source itself) is the country of no remaining source:
+//     a buffer of a neighbour reaching over the border would otherwise leave
+//     that country with neither a real boundary nor a catalogue shape.
 //
 // Two countries that both come only from subdivision files add
 // WarnApproximateBorder (their border is the catalogue shape). Geometry runs
@@ -182,6 +187,7 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 		cands    []osm.Region
 		children = map[string][]osm.Region{}
 		ids      []string
+		missing  []osm.Region // source_missing entries whose bbox meets the rectangle
 	)
 	for _, r := range osm.Regions {
 		if !RegionBBox(r).Intersects(b) {
@@ -190,8 +196,7 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 		switch r.Class {
 		case osm.ClassCountry, osm.ClassTerritory:
 			if r.SourceMissing {
-				out.Warnings = append(out.Warnings, PlanWarning{Code: WarnSourceMissing,
-					Params: map[string]any{"source": r.ID}})
+				missing = append(missing, r)
 				continue
 			}
 			cands = append(cands, r)
@@ -258,6 +263,9 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 			break
 		}
 		others := slices.DeleteFunc(slices.Clone(chosen), func(o string) bool { return o == id })
+		if !countryRemains(id, others) {
+			continue
+		}
 		share, err := uncoveredShare(ctx, q, b, id, others)
 		if err != nil {
 			return SourceChoice{}, err
@@ -276,6 +284,22 @@ func ChooseSources(ctx context.Context, q Querier, b BBox) (SourceChoice, error)
 	if outside > coverTolerance {
 		out.Warnings = append(out.Warnings, PlanWarning{Code: WarnOutsideCoverage,
 			Params: map[string]any{"percent": int(outside*100 + 0.5)}})
+	}
+	for _, r := range missing {
+		// A vanished entry matters only where the chosen sources leave its
+		// part of the rectangle uncovered (italy covers san-marino's).
+		part := intersectBBox(b, RegionBBox(r))
+		if part.MinLon >= part.MaxLon || part.MinLat >= part.MaxLat {
+			continue
+		}
+		share, err := uncoveredShare(ctx, q, part, "", chosen)
+		if err != nil {
+			return SourceChoice{}, err
+		}
+		if share > coverTolerance {
+			out.Warnings = append(out.Warnings, PlanWarning{Code: WarnSourceMissing,
+				Params: map[string]any{"source": r.ID}})
+		}
 	}
 	out.Warnings = append(out.Warnings, approximateBorders(chosen, viaSubdivisions)...)
 	return out, nil
@@ -333,6 +357,30 @@ func approximateBorders(chosen []string, viaSubdivisions map[string]bool) []Plan
 		}
 	}
 	return warns
+}
+
+// sourceCountry returns the country a source belongs to: its country
+// (regionCountry: itself or its country ancestor), else the source itself
+// (a territory).
+func sourceCountry(id string) string {
+	if c, ok := regionCountry(id); ok {
+		return c.ID
+	}
+	return id
+}
+
+// countryRemains reports whether the country of source id is the country of
+// one of the others.
+func countryRemains(id string, others []string) bool {
+	c := sourceCountry(id)
+	return slices.ContainsFunc(others, func(o string) bool { return sourceCountry(o) == c })
+}
+
+// intersectBBox returns the common part of two boxes; an empty result has
+// MinLon >= MaxLon or MinLat >= MaxLat.
+func intersectBBox(a, b BBox) BBox {
+	return BBox{MinLon: max(a.MinLon, b.MinLon), MinLat: max(a.MinLat, b.MinLat),
+		MaxLon: min(a.MaxLon, b.MaxLon), MaxLat: min(a.MaxLat, b.MaxLat)}
 }
 
 func appendNew(s []string, v string) []string {

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/skadia-app/skadia/services/api/internal/osm"
 )
@@ -34,13 +36,19 @@ func TestChooseSourcesDB(t *testing.T) {
 		{"across three subdivisions", BBox{MinLon: 9.0, MinLat: 49.3, MaxLon: 10.5, MaxLat: 49.9}, []string{"germany"}, nil},
 		// Rule 4a: the covered candidates are dropped.
 		{"inside liechtenstein", BBox{MinLon: 9.51, MinLat: 47.13, MaxLon: 9.56, MaxLat: 47.18}, []string{"liechtenstein"}, nil},
-		{"monaco", BBox{MinLon: 7.40, MinLat: 43.72, MaxLon: 7.44, MaxLat: 43.76}, []string{"provence-alpes-cote-d-azur"}, nil},
+		// Monaco is a country of its own: its file stays although the French
+		// subdivision covers the rectangle (a country is never dropped).
+		{"monaco", BBox{MinLon: 7.40, MinLat: 43.72, MaxLon: 7.44, MaxLat: 43.76}, []string{"monaco", "provence-alpes-cote-d-azur"}, nil},
+		// The south edge crosses into Austria by a sliver that lies inside
+		// bayern's buffer: austria stays, it is the only source of its country.
+		{"edge just across DE/AT", BBox{MinLon: 12.05, MinLat: 47.62, MaxLon: 12.15, MaxLat: 47.80}, []string{"austria", "bayern"}, nil},
 		{"berlin enclave", BBox{MinLon: 13.3, MinLat: 52.45, MaxLon: 13.5, MaxLat: 52.55}, []string{"berlin"}, nil},
 		{"coast", BBox{MinLon: 4.0, MinLat: 52.9, MaxLon: 5.0, MaxLat: 53.5}, []string{"netherlands"}, []string{WarnOutsideCoverage}},
 		{"two countries from subdivisions", BBox{MinLon: 10.5, MinLat: 46.6, MaxLon: 12.5, MaxLat: 47.5},
 			[]string{"austria", "bayern", "nord-est"}, []string{WarnApproximateBorder}},
-		// san-marino no longer exists upstream: skipped with a warning.
-		{"source missing", BBox{MinLon: 12.40, MinLat: 43.90, MaxLon: 12.50, MaxLat: 43.98}, []string{"italy"}, []string{WarnSourceMissing}},
+		// san-marino no longer exists upstream: skipped, and no warning,
+		// because italy covers its part of the rectangle.
+		{"source missing covered", BBox{MinLon: 12.40, MinLat: 43.90, MaxLon: 12.50, MaxLat: 43.98}, []string{"italy"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := ChooseSources(ctx, tx, tc.box)
@@ -157,10 +165,14 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 	ctx := context.Background()
 	li, _ := osm.RegionByID("liechtenstein")
 	ie, _ := osm.RegionByID("ireland") // alias of the upstream entry
+	at, _ := osm.RegionByID("austria")
 	old := "https://example.invalid/old-updates"
+	// The same feed under the older path scheme.
+	atOld := strings.TrimSuffix(at.UpdatesURL, "/updates") + "-updates"
 	for _, s := range []Source{
 		{ID: "liechtenstein", PBFURL: "https://example.invalid/li.osm.pbf", ReplicationURL: &old, State: SourcePresent,
-			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700))},
+			SizeBytes: ptr(int64(3 * mb)), Sequence: ptr(int64(4700)), SourceTimestamp: ptr(time.Now().UTC())},
+		{ID: "austria", PBFURL: at.URL, ReplicationURL: &atOld, State: SourcePresent, Sequence: ptr(int64(4800))},
 		{ID: "ireland", PBFURL: "https://example.invalid/ie.osm.pbf", State: SourceKnown},
 		{ID: "testland", PBFURL: "https://example.invalid/tl.osm.pbf", ReplicationURL: &old, State: SourceKnown},
 	} {
@@ -169,13 +181,20 @@ func TestRefreshSourceURLsDB(t *testing.T) {
 		}
 	}
 	n, err := RefreshSourceURLs(ctx, tx)
-	if err != nil || n != 2 {
+	if err != nil || n != 3 {
 		t.Fatalf("changed %d, %v", n, err)
 	}
+	// Another feed: the sequence counted in the old one is cleared, the
+	// file stays present with its timestamp.
 	s, _ := GetSource(ctx, tx, "liechtenstein")
 	if s.PBFURL != li.URL || s.ReplicationURL == nil || *s.ReplicationURL != li.UpdatesURL ||
-		s.State != SourcePresent || s.Sequence == nil || *s.Sequence != 4700 {
+		s.State != SourcePresent || s.Sequence != nil || s.SourceTimestamp == nil {
 		t.Fatalf("liechtenstein = %+v", s)
+	}
+	// The same feed under the older path scheme keeps its sequence.
+	s, _ = GetSource(ctx, tx, "austria")
+	if s.ReplicationURL == nil || *s.ReplicationURL != at.UpdatesURL || s.Sequence == nil || *s.Sequence != 4800 {
+		t.Fatalf("austria = %+v", s)
 	}
 	s, _ = GetSource(ctx, tx, "ireland")
 	if s.PBFURL != ie.URL || s.ReplicationURL == nil || *s.ReplicationURL != ie.UpdatesURL {

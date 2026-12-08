@@ -54,6 +54,12 @@ const (
 	CodeFailedBeforeAdoption = "failed_before_adoption" // adopted region whose last import had failed
 )
 
+// CodeSourceGone: a download or patch is due for a source the catalogue marks
+// source_missing (the entry no longer exists upstream); params {area,
+// source}. The present file is kept; the area waits for an admin, who
+// recreates it from sources that exist.
+const CodeSourceGone = "source_gone"
+
 // NeedsDecision reports whether an area with this last_error code waits for
 // an admin action instead of being retried automatically.
 func NeedsDecision(code string) bool { return slices.Contains(decisionCodes, code) }
@@ -1088,14 +1094,21 @@ func EnsureSource(ctx context.Context, q Querier, id, pbfURL string) error {
 // a catalogue entry, pbf_url becomes the catalogue URL and replication_url
 // the catalogue's updates URL when they differ (an entry without updates URL
 // keeps the stored one). Renamed or moved upstream entries thereby stay
-// downloadable and patchable. It returns the number of rows changed. The
-// reconcile run calls it at its start; adoption writes the same values.
+// downloadable and patchable. When the replication URL names another feed
+// (sameFeed), the stored sequence is cleared: it counts in the old feed, so
+// the next patch treats the file as too old (a new download, or
+// source_too_old, as redownload_if_too_old says). A mere change of the path
+// scheme keeps it. It returns the number of rows changed. The reconcile run
+// calls it at its start; adoption writes the same values.
 func RefreshSourceURLs(ctx context.Context, q Querier) (int, error) {
 	srcs, err := ListSources(ctx, q, nil)
 	if err != nil {
 		return 0, err
 	}
-	var ids, urls, repls []string
+	var (
+		ids, urls, repls []string
+		resets           []bool
+	)
 	for _, s := range srcs {
 		r, ok := osm.RegionByID(s.ID)
 		if !ok || r.URL == "" {
@@ -1113,18 +1126,42 @@ func RefreshSourceURLs(ctx context.Context, q Querier) (int, error) {
 			continue
 		}
 		ids, urls, repls = append(ids, s.ID), append(urls, r.URL), append(repls, repl)
+		resets = append(resets, s.Sequence != nil && !sameFeed(stored, repl))
 	}
 	if len(ids) == 0 {
 		return 0, nil
 	}
 	tag, err := q.Exec(ctx, `
-		UPDATE geo_sources s SET pbf_url = u.url, replication_url = NULLIF(u.repl, ''), updated_at = now()
-		  FROM unnest($1::text[], $2::text[], $3::text[]) AS u(id, url, repl)
-		 WHERE s.id = u.id`, ids, urls, repls)
+		UPDATE geo_sources s SET pbf_url = u.url, replication_url = NULLIF(u.repl, ''),
+		       sequence = CASE WHEN u.reset THEN NULL ELSE s.sequence END, updated_at = now()
+		  FROM unnest($1::text[], $2::text[], $3::text[], $4::bool[]) AS u(id, url, repl, reset)
+		 WHERE s.id = u.id`, ids, urls, repls, resets)
 	if err != nil {
 		return 0, fmt.Errorf("refresh source URLs: %w", err)
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// sameFeed reports whether two replication URLs name the same feed: equal
+// after dropping the scheme and a trailing slash, with the catalogue host's
+// older path scheme "<path>-updates" read as "<path>/updates" (the old path
+// of an entry that still exists redirects to the new one; file headers carry
+// the old form). An empty URL names no feed and matches none.
+func sameFeed(a, b string) bool {
+	norm := func(u string) string {
+		u = strings.TrimSuffix(u, "/")
+		if i := strings.Index(u, "://"); i >= 0 {
+			u = u[i+3:]
+		}
+		if base, ok := strings.CutSuffix(u, "-updates"); ok {
+			u = base + "/updates"
+		}
+		return u
+	}
+	if a == "" || b == "" {
+		return false
+	}
+	return norm(a) == norm(b)
 }
 
 // UpsertSource writes every column of a source row (UpdatedAt is set by the

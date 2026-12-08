@@ -225,12 +225,18 @@ func HasWork(step StepID, s WorkState) bool {
 		return !sourcesPresent(a.SourceIDs, s.Sources)
 	case StepOSMExtract:
 		// Only a rectangle has an extract; it is cut again when the import
-		// would read changed sources (the import's own rules, without the
-		// category change: the extract holds every category).
+		// would read changed sources (the import's own rules). A category
+		// change needs no new cut (the extract holds every category), except
+		// boundaries switched on: the whole country boundaries are cut only
+		// with that category (countryBoundariesWanted).
 		if a.Kind != AreaKindBBox || !a.HasFeature(FeatureOSMData) {
 			return false
 		}
-		return a.OSMGeneration == 0 || s.Work.HasOp(OpReimport) || sourcesChanged(a, s.Sources)
+		if a.OSMGeneration == 0 || s.Work.HasOp(OpReimport) || sourcesChanged(a, s.Sources) {
+			return true
+		}
+		return s.Work.Rev > a.AppliedRev && s.ImportedCategories != nil &&
+			countryBoundariesWanted(a.Categories) && !countryBoundariesWanted(s.ImportedCategories)
 	case StepOSMImport:
 		if !a.HasFeature(FeatureOSMData) {
 			return false
@@ -269,7 +275,9 @@ func sourcesPresent(ids []string, sources []Source) bool {
 
 // sourcesChanged reports whether a source's sequence or data timestamp
 // differs from what the area's last import read (a source patched by an
-// earlier, failed run or by another area's run).
+// earlier, failed run or by another area's run). A sequence the source no
+// longer has is not a change by itself: RefreshSourceURLs clears it when the
+// feed changes and leaves the file as it is, whose timestamp then decides.
 func sourcesChanged(a Area, sources []Source) bool {
 	for _, id := range a.SourceIDs {
 		imp, ok := a.OSMImportedSources[id]
@@ -281,7 +289,8 @@ func sourcesChanged(a Area, sources []Source) bool {
 			return true
 		}
 		src := sources[i]
-		if !equalInt64Ptr(src.Sequence, imp.Sequence) || !equalTimePtr(src.SourceTimestamp, imp.SourceTimestamp) {
+		seqChanged := src.Sequence != nil && !equalInt64Ptr(src.Sequence, imp.Sequence)
+		if seqChanged || !equalTimePtr(src.SourceTimestamp, imp.SourceTimestamp) {
 			return true
 		}
 	}
