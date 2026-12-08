@@ -4,6 +4,43 @@ All notable user-facing, administrator-facing, security, operational and API-rel
 
 ---
 
+## Unreleased
+
+### Added
+
+- Administrators get a new tab `Aufgaben` in the admin settings that lists everything Skadia does on a schedule in the background, such as the automatic map data update and the cleanup of expired files and tokens. It shows the next and last run of each schedule with its result and a history of all runs, lets administrators run a schedule at once, change its timing (once, at an interval, daily, weekly or monthly, in a chosen time zone, with a preview of the next runs), switch it off, and add further schedules for the map data update. Settings for a daily maintenance window, a minimum free disk reserve and a time limit for map work, and a list of the running server instances belong to the tab.
+- Administrators can cancel running background jobs (map data import and update, tile and coverage builds and other jobs that support it) from the job indicator or the history; the job stops within seconds, is not repeated and sends no notification.
+- Several server instances can share one database: scheduled jobs run once per due time on one instance, a restarted or crashed instance no longer disturbs the jobs of the others, and the environment variables `SKADIA_TASK_WORKER` and `SKADIA_TASK_VOLUMES` choose which instances run scheduled jobs and which data volumes they have.
+- A job that a restart interrupts continues or starts again after the restart without being reported as a failure.
+- The automatic map data update skips regions that were updated recently, processes the oldest region first, gives every region its own time limit that grows with the size of the region, and starts new regions only inside the maintenance window.
+
+### Changed
+
+- The automatic map data update schedule moved into the new `Aufgaben` tab. The timing set under `Karten & Tiles` stays in effect and can be edited in both places. Existing weekly or monthly schedules are carried over; their hour is read as UTC until you change the time zone.
+- The `Neu verarbeiten` page of the workshop is shown to administrators only, because bulk reprocessing was already restricted to them.
+- Starting a map data update, import or other map job while another one runs is refused with a clear message instead of queueing a second one.
+- Cancelling a map data import now stops it at its next heartbeat and answers that the cancellation is requested; the job is then reported as cancelled.
+- Failure notifications for system jobs go to each administrator at most once per job type and day; cancelled jobs and jobs stopped by a restart send none.
+
+### Removed
+
+- The environment variable `RECONCILE_INITIAL_DELAY_SECONDS` is no longer read. The first run of the analysis comparison follows within two minutes after the server starts; the interval is still set with `RECONCILE_TICK_INTERVAL_HOURS`.
+- The database-side cleanup jobs for repeated-request keys (`pg_cron`) are removed; the server cleans these keys itself on every installation.
+
+### Fixed
+
+- Jobs left over from a stopped server no longer stay marked as running forever and no longer block new map jobs; they are ended automatically once their server instance is gone.
+- Restarting one server instance no longer ends the database sessions or jobs of other instances or command-line runs.
+
+### Upgrade notes
+
+- Remove `RECONCILE_INITIAL_DELAY_SECONDS` from your configuration; a leftover value is ignored.
+- The route for the post-import DEM maintenance moved from `POST /api/v1/dem/import` to `POST /api/v1/admin/dem/import` and requires an administrator. Update scripts that call it.
+- The upgrade ends all jobs that were still marked as running before the new version started once; start them again if you still need them.
+- Check the time of the automatic map data update under `Aufgaben` after the upgrade and set your time zone under `Einstellungen`.
+
+---
+
 ## 2026-12-07
 
 ### Added
