@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestPointToPointRoutingToolDefinitionsFitEightKContext(t *testing.T) {
 		t.Fatal("routing point-to-point query produced no tool definitions")
 	}
 
-	systemPrompt := agent.AssembleSystemPrompt(profile, nil, time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC))
+	systemPrompt := systemPromptForTest(profile, nil, time.Date(2026, 5, 14, 12, 0, 0, 0, time.UTC))
 	tokens := estimateChatRequestTokensForTest([]llmwire.ChatMessage{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: query},
@@ -61,7 +62,7 @@ func TestPointToPointRoutingToolDefinitionsFitFourKWithActiveRoutingSkill(t *tes
 		}
 	}
 
-	systemPrompt := agent.AssembleSystemPrompt(profile, activeSkills, time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
+	systemPrompt := systemPromptForTest(profile, activeSkills, time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
 	tokens := estimateChatRequestTokensForTest([]llmwire.ChatMessage{
 		{Role: "system", Content: systemPrompt},
 		{Role: "user", Content: query},
@@ -131,7 +132,7 @@ func TestCrossDomainAndLargeProfileFitContextBudgets(t *testing.T) {
 					activeSkills = append(activeSkills, skill)
 				}
 			}
-			systemPrompt := agent.AssembleSystemPrompt(profile, activeSkills, time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
+			systemPrompt := systemPromptForTest(profile, activeSkills, time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
 			tokens := estimateChatRequestTokensForTest([]llmwire.ChatMessage{
 				{Role: "system", Content: systemPrompt},
 				{Role: "user", Content: tc.query},
@@ -152,4 +153,14 @@ func estimateChatRequestTokensForTest(messages []llmwire.ChatMessage, tools []ll
 		Tools:    tools,
 	})
 	return (len(raw)+2)/3 + maxTokens
+}
+
+// systemPromptForTest builds the rules part of the system prompt plus the
+// given skill texts, as the agent sends them for preselected areas.
+func systemPromptForTest(profile agent.ModelProfile, skills []*agent.Skill, today time.Time) string {
+	parts := []string{agent.BaseSystemPrompt(profile, today)}
+	for _, skill := range skills {
+		parts = append(parts, "", skill.ToContextString())
+	}
+	return strings.Join(parts, "\n")
 }

@@ -8,35 +8,35 @@ import (
 )
 
 func TestDefaultProfilesExposeAgentPresets(t *testing.T) {
-	// 17 serialized JSON fields + 1 internal HasContextTokenOverride flag.
-	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 18 {
-		t.Fatalf("ModelProfile field count = %d, want 18", fields)
+	// 16 serialized JSON fields + 1 internal HasContextTokenOverride flag.
+	if fields := reflect.TypeOf(ModelProfile{}).NumField(); fields != 17 {
+		t.Fatalf("ModelProfile field count = %d, want 17", fields)
 	}
 
 	tests := map[string]ModelProfile{
 		"tiny": {
-			Enabled: true, MaxTools: 4, UseRouter: true, ToolExposure: "auto", MaxToolsPerTurn: 1, ToolResultLimit: 5,
+			Enabled: true, MaxTools: 4, ToolExposure: "auto", MaxToolsPerTurn: 1, ToolResultLimit: 5,
 			EnableSQLAgent: false, FewShotCount: 3, SystemPromptMode: "compact",
 			MaxContextTokens: 4096, HistoryMessages: 5,
 			Temperature: 0.2, TopP: 0.8, PresencePenalty: 0.3, MaxResponseTokens: 1000,
 			MaxHops: 5, ReplayTurns: 0,
 		},
 		"small": {
-			Enabled: true, MaxTools: 6, UseRouter: true, ToolExposure: "auto", MaxToolsPerTurn: 3, ToolResultLimit: 12,
+			Enabled: true, MaxTools: 6, ToolExposure: "auto", MaxToolsPerTurn: 3, ToolResultLimit: 12,
 			EnableSQLAgent: true, FewShotCount: 3, SystemPromptMode: "compact",
 			MaxContextTokens: 12000, HistoryMessages: 10,
 			Temperature: 0.3, TopP: 0.9, PresencePenalty: 0.3, MaxResponseTokens: 3000,
 			MaxHops: 6, ReplayTurns: 1,
 		},
 		"medium": {
-			Enabled: true, MaxTools: 10, UseRouter: true, ToolExposure: "auto", MaxToolsPerTurn: 4, ToolResultLimit: 15,
+			Enabled: true, MaxTools: 10, ToolExposure: "auto", MaxToolsPerTurn: 4, ToolResultLimit: 15,
 			EnableSQLAgent: true, FewShotCount: 2, SystemPromptMode: "standard",
 			MaxContextTokens: 32000, HistoryMessages: 20,
 			Temperature: 0.5, TopP: 0.9, PresencePenalty: 0.4, MaxResponseTokens: 6000,
 			MaxHops: 8, ReplayTurns: 2,
 		},
 		"large": {
-			Enabled: true, MaxTools: 20, UseRouter: false, ToolExposure: "auto", MaxToolsPerTurn: 5, ToolResultLimit: 50,
+			Enabled: true, MaxTools: 20, ToolExposure: "auto", MaxToolsPerTurn: 5, ToolResultLimit: 50,
 			EnableSQLAgent: true, FewShotCount: 0, SystemPromptMode: "rich",
 			MaxContextTokens: 128000, HistoryMessages: 30,
 			Temperature: 0.7, TopP: 0.95, PresencePenalty: 0.5, MaxResponseTokens: 12000,
@@ -155,9 +155,8 @@ func TestGetProfileAutoDetectionAndOverrides(t *testing.T) {
 
 	want := GetProfile("medium", "", nil)
 	want.MaxTools = 3
-	want.UseRouter = false
 	// A stored use_router=false without tool_exposure maps to full.
-	want.ToolExposure = ToolExposureFull
+	want.ToolExposure = ExposureFull
 	want.Temperature = 0.15
 	want.SystemPromptMode = "compact"
 	assertProfile(t, got, want)
@@ -182,7 +181,6 @@ func TestLoadProfileAppliesStoredBaseAndOverrides(t *testing.T) {
 
 	want := GetProfile("large", "", nil)
 	want.MaxTools = 8
-	want.UseRouter = true
 	want.Temperature = 0.25
 	want.HistoryMessages = 7
 	assertProfile(t, *got, want)
@@ -352,7 +350,7 @@ func TestResolveProfileTwoAxes(t *testing.T) {
 			if got.SystemPromptMode != capability.SystemPromptMode || got.MaxHops != capability.MaxHops || got.Temperature != capability.Temperature {
 				t.Fatalf("capability fields = mode %q hops %d temperature %g, want %s preset", got.SystemPromptMode, got.MaxHops, got.Temperature, tc.want.CapabilityProfile)
 			}
-			if got.ToolExposure != ToolExposureAuto {
+			if got.ToolExposure != ExposureAuto {
 				t.Fatalf("tool_exposure = %q, want auto", got.ToolExposure)
 			}
 		})
@@ -377,7 +375,7 @@ func TestBudgetProfileWindowThresholds(t *testing.T) {
 func TestMixProfileAxesAssignsEveryField(t *testing.T) {
 	budgetFields := map[string]bool{
 		"max_tools": true, "history_messages": true, "tool_result_limit": true, "max_response_tokens": true,
-		"max_context_tokens": true, "replay_turns": true, "use_router": true,
+		"max_context_tokens": true, "replay_turns": true,
 	}
 	capabilityFields := map[string]bool{
 		"temperature": true, "top_p": true, "presence_penalty": true, "few_shot_count": true,
@@ -416,20 +414,19 @@ func TestMixProfileAxesAssignsEveryField(t *testing.T) {
 
 func TestStoredCustomProfileToolExposureMapping(t *testing.T) {
 	tests := []struct {
-		name          string
-		overrides     string
-		wantExposure  string
-		wantUseRouter bool
+		name         string
+		overrides    string
+		wantExposure string
 	}{
-		{"use_router false maps to full", `{"use_router": false}`, ToolExposureFull, false},
-		{"use_router true maps to auto", `{"use_router": true}`, ToolExposureAuto, true},
-		{"tool_exposure wins over use_router", `{"use_router": false, "tool_exposure": "index"}`, ToolExposureIndex, true},
-		{"explicit auto wins over use_router", `{"use_router": false, "tool_exposure": "auto"}`, ToolExposureAuto, true},
-		{"tool_exposure full alone", `{"tool_exposure": "full"}`, ToolExposureFull, false},
-		{"tool_exposure domains alone", `{"tool_exposure": "domains"}`, ToolExposureDomains, true},
-		{"invalid tool_exposure falls back to use_router", `{"use_router": false, "tool_exposure": "everything"}`, ToolExposureFull, false},
-		{"max_tools never changes the mode", `{"max_tools": 30}`, ToolExposureAuto, true},
-		{"max_tools with use_router keeps the mapping", `{"max_tools": 1, "use_router": true}`, ToolExposureAuto, true},
+		{"use_router false maps to full", `{"use_router": false}`, ExposureFull},
+		{"use_router true maps to auto", `{"use_router": true}`, ExposureAuto},
+		{"tool_exposure wins over use_router", `{"use_router": false, "tool_exposure": "index"}`, ExposureIndex},
+		{"explicit auto wins over use_router", `{"use_router": false, "tool_exposure": "auto"}`, ExposureAuto},
+		{"tool_exposure full alone", `{"tool_exposure": "full"}`, ExposureFull},
+		{"tool_exposure domains alone", `{"tool_exposure": "domains"}`, ExposureDomains},
+		{"invalid tool_exposure falls back to use_router", `{"use_router": false, "tool_exposure": "everything"}`, ExposureFull},
+		{"max_tools never changes the mode", `{"max_tools": 30}`, ExposureAuto},
+		{"max_tools with use_router keeps the mapping", `{"max_tools": 1, "use_router": true}`, ExposureAuto},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -439,8 +436,8 @@ func TestStoredCustomProfileToolExposureMapping(t *testing.T) {
 				t.Fatal("stored setting not loaded")
 			}
 			got, _ := resolveProfileFromSetting(setting, ok, "auto", "qwen3-8b", 8000)
-			if got.ToolExposure != tc.wantExposure || got.UseRouter != tc.wantUseRouter {
-				t.Fatalf("tool_exposure=%q use_router=%v, want %q %v", got.ToolExposure, got.UseRouter, tc.wantExposure, tc.wantUseRouter)
+			if got.ToolExposure != tc.wantExposure {
+				t.Fatalf("tool_exposure=%q, want %q", got.ToolExposure, tc.wantExposure)
 			}
 		})
 	}
