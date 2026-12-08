@@ -32,15 +32,15 @@ const recordTimeout = 10 * time.Second
 // instead of an automatic retry (NeedsDecision).
 var decisionCodes = []string{CodeSourceTooOld, CodeDiskLow, CodeInterrupted, CodeTimeout}
 
-// Planner estimates the work an area has to do (the plan of § plan preview,
-// restricted to one area as it stands).
-type Planner interface {
-	PlanArea(ctx context.Context, a Area) (AreaPlan, error)
+// DiskPlanner estimates the disk space an area's pending work needs (from
+// the plan preview, restricted to the area as it stands).
+type DiskPlanner interface {
+	DiskPlan(ctx context.Context, a Area) (AreaDiskNeed, error)
 }
 
-// AreaPlan is the disk estimate of an area's pending work: the whole area,
+// AreaDiskNeed is the disk estimate of an area's pending work: the whole area,
 // checked before its first step, and each step, checked before it starts.
-type AreaPlan struct {
+type AreaDiskNeed struct {
 	Need  tasks.DiskNeed
 	Steps map[StepID]tasks.DiskNeed
 }
@@ -60,9 +60,9 @@ type InventoryScanner interface {
 type ReconcileConfig struct {
 	DB    DB
 	Steps StepRunner
-	// Planner provides the disk estimates; nil skips the checks before the
+	// DiskPlanner provides the disk estimates; nil skips the checks before the
 	// area and its steps (the disk guard still applies).
-	Planner Planner
+	DiskPlanner DiskPlanner
 	// TimeLimiter provides the time limit per area; nil uses the task's
 	// MaxRuntime.
 	TimeLimiter TimeLimiter
@@ -537,9 +537,9 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 		}
 	}
 
-	var plan AreaPlan
-	if r.cfg.Planner != nil && !run.ignoreDisk {
-		p, err := r.cfg.Planner.PlanArea(ctx, run.area)
+	var plan AreaDiskNeed
+	if r.cfg.DiskPlanner != nil && !run.ignoreDisk {
+		p, err := r.cfg.DiskPlanner.DiskPlan(ctx, run.area)
 		if err != nil {
 			if ctx.Err() != nil {
 				return outcomeStopped, nil
@@ -572,7 +572,7 @@ func (r *Reconciler) work(ctx context.Context, rep tasks.Reporter, run *areaRun)
 		if !HasWork(step, state) {
 			continue
 		}
-		if need, ok := plan.Steps[step]; ok && !run.ignoreDisk && r.cfg.Planner != nil && !emptyNeed(need) {
+		if need, ok := plan.Steps[step]; ok && !run.ignoreDisk && r.cfg.DiskPlanner != nil && !emptyNeed(need) {
 			if check := r.cfg.CheckDisk(ctx, need); !check.OK {
 				run.fail(step, insufficientDisk(check))
 				continue
