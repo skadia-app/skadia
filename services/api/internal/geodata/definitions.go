@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
@@ -106,6 +108,21 @@ func ReconcileDefinition(r *Reconciler, gate *AdoptionGate) tasks.Definition {
 			if err == nil && n > 0 {
 				slog.Info("geodata: run now marks waiting areas", "areas", n)
 			}
+			return err
+		},
+		// The end of a run releases the areas it could not record itself
+		// (its worker died or lost the run): the rule of the run start,
+		// applied as soon as the run's end is known, so that such an area
+		// shows interrupted instead of waiting to continue until the next
+		// run start. Like the run start it bumps the version: the ended run
+		// may have changed tables or files without bumping.
+		Ended: func(ctx context.Context, tx pgx.Tx) error {
+			n, err := ReleaseStaleAreas(ctx, tx)
+			if err != nil || n == 0 {
+				return err
+			}
+			slog.Info("geodata: released areas of ended runs", "areas", n)
+			_, err = BumpVersion(ctx, tx)
 			return err
 		},
 		Run: r.Run,

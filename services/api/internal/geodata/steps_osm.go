@@ -110,8 +110,9 @@ const (
 	defaultTileWorkers     = 2
 	defaultCoverageWorkers = 4
 	// dbSampleInterval is how often the import samples the database size
-	// for its peak.
-	dbSampleInterval = 30 * time.Second
+	// for its peak (pg_database_size is cheap). At 30 s a measured import
+	// reported a peak about 15 % below the one a 10 s sampler saw.
+	dbSampleInterval = 10 * time.Second
 )
 
 // StepsConfig wires the real steps of applying an area. DB and Dirs are
@@ -648,6 +649,8 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 		return StepResult{}, err
 	}
 	sourceBytes, _, _ := fileExists(path)
+	filteredPath := osm.FilteredPath(path)
+	filteredBefore, _, _ := fileExists(filteredPath)
 
 	before := s.databaseSize(ctx)
 	stopSampling := s.sampleDatabasePeak(ctx)
@@ -663,6 +666,13 @@ func (s *steps) osmImport(ctx context.Context, in StepInput) (StepResult, error)
 	}
 
 	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	// The filtered copy stays on the osm volume for the next import.
+	if filtered, ok, _ := fileExists(filteredPath); ok {
+		res.Stats.FilteredBytes = filtered
+		if filtered > filteredBefore {
+			res.Stats.VolumeBytes = map[string]int64{tasks.VolumeOSM: filtered - filteredBefore}
+		}
+	}
 	if before > 0 {
 		after := s.databaseSize(ctx)
 		if a.OSMGeneration == 0 && after > before {
@@ -707,20 +717,26 @@ func (s *steps) sampleDatabasePeak(ctx context.Context) func() int64 {
 	if s.cfg.DatabaseSize == nil {
 		return func() int64 { return 0 }
 	}
+	return samplePeak(ctx, dbSampleInterval, s.databaseSize)
+}
+
+// samplePeak calls size every interval until the returned function is
+// called, which returns the largest value seen (0 without samples).
+func samplePeak(ctx context.Context, every time.Duration, size func(context.Context) int64) func() int64 {
 	sctx, cancel := context.WithCancel(ctx)
 	var (
 		wg   sync.WaitGroup
 		peak int64
 	)
 	wg.Go(func() {
-		t := time.NewTicker(dbSampleInterval)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
 			case <-sctx.Done():
 				return
 			case <-t.C:
-				if n := s.databaseSize(sctx); n > peak {
+				if n := size(sctx); n > peak {
 					peak = n
 				}
 			}
@@ -763,6 +779,7 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 			sourceBytes += n
 		}
 	}
+	before := s.databaseSize(ctx)
 	err := s.cfg.Pipeline.RunEnrichmentAndSplittingErr(ctx, a.ID, osm.EnrichmentOptions{NoGlobalFallback: true},
 		newStepProgress(in.Reporter))
 	if err != nil {
@@ -771,5 +788,13 @@ func (s *steps) osmEnrich(ctx context.Context, in StepInput) (StepResult, error)
 		}
 		return StepResult{}, pipelineStepError(err)
 	}
-	return StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}, nil
+	res := StepResult{Wrote: true, Stats: StepStats{SourceBytes: sourceBytes}}
+	// The growth of the first enrichment of an area is the plan's figure;
+	// a later one rewrites the rows of a reimport and says nothing about it.
+	if a.EnrichedGeneration == 0 && before > 0 {
+		if after := s.databaseSize(ctx); after > before {
+			res.Stats.DBBytes = after - before
+		}
+	}
+	return res, nil
 }

@@ -1067,3 +1067,67 @@ func TestEngine_StartSeedsAndRunsInstanceTasks(t *testing.T) {
 		t.Fatal("built-in not seeded")
 	}
 }
+
+// The end hook runs inside the completion transaction: when the reaper ends
+// a run whose worker died, and when a run ends by itself. It sees the run
+// row already ended, and a failing hook does not roll the completion back.
+func TestEngine_EndedHookRunsInTheCompletion(t *testing.T) {
+	env := newEngineTestEnv(t)
+	var (
+		mu   sync.Mutex
+		seen []string
+	)
+	hook := func(fail bool) func(*Definition) {
+		return func(d *Definition) {
+			key := d.Key
+			d.Ended = func(ctx context.Context, tx pgx.Tx) error {
+				var st string
+				if err := tx.QueryRow(ctx, `SELECT status FROM background_jobs
+					WHERE task_key = $1 ORDER BY started_at DESC LIMIT 1`, key).Scan(&st); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx, `UPDATE background_jobs SET error = 'overwritten' WHERE task_key = $1`, key); err != nil {
+					return err
+				}
+				mu.Lock()
+				seen = append(seen, st)
+				mu.Unlock()
+				if fail {
+					return errors.New("hook failed")
+				}
+				return nil
+			}
+		}
+	}
+	ctx := context.Background()
+
+	// Ended by the reaper.
+	b := newBlocker(false)
+	def := env.register("ended", b.run, hook(false))
+	env.insertSchedule(def.Key, Timing{}, dueNow())
+	a, peer := env.engine("a"), env.engine("peer")
+	a.claimPass(ctx)
+	jobID := b.waitStart(t)
+	env.killWorker(a.WorkerID(), 10*time.Minute)
+	peer.reapJobs(ctx)
+	if st, errText, _ := env.jobStatus(jobID); st != "failed" || errText == nil || *errText != "overwritten" {
+		t.Fatalf("reaped run = %s %v (the hook's write is part of the completion)", st, errText)
+	}
+	close(b.release)
+	waitFor(t, "local job gone", func() bool { return a.LocalJobCount() == 0 })
+
+	// Ended by itself, with a failing hook: its write is rolled back, the
+	// completion stands.
+	done := env.register("ended-self", func(context.Context, RunContext) error { return nil }, hook(true))
+	id := env.insertSchedule(done.Key, Timing{}, dueNow())
+	peer.claimPass(ctx)
+	waitFor(t, "run completed", func() bool { r := env.runs(id); return len(r) == 1 && r[0].status == "completed" })
+	if _, errText, _ := env.jobStatus(env.runs(id)[0].id); errText != nil {
+		t.Fatalf("failing hook wrote error %q", *errText)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 || seen[0] != "failed" || seen[1] != "completed" {
+		t.Fatalf("hook saw %v", seen)
+	}
+}

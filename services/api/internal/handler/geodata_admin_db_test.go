@@ -369,6 +369,15 @@ func TestGeodataAPI_AreaStates(t *testing.T) {
 	if u := e.area("liechtenstein").Update; u.LastSeconds == nil || *u.LastSeconds != 30 {
 		t.Errorf("update = %+v", u)
 	}
+	// Merged figures of two runs: only the steps of the last run count.
+	e.exec(`UPDATE geo_areas SET last_run_stats = '{
+		"source_fetch":{"seconds":10,"run_at":"2026-12-01T00:00:00Z"},
+		"osm_import":{"seconds":20,"run_at":"2026-12-08T00:00:00Z"},
+		"osm_enrich":{"seconds":5,"run_at":"2026-12-08T00:00:00Z"}}'
+		WHERE id = 'liechtenstein'`)
+	if u := e.area("liechtenstein").Update; u.LastSeconds == nil || *u.LastSeconds != 25 {
+		t.Errorf("last run update = %+v", u)
+	}
 }
 
 func TestGeodataAPI_ContinuesAtAndHiresCells(t *testing.T) {

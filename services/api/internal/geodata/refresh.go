@@ -83,8 +83,9 @@ var freshnessSteps = []StepID{StepSourceFetch, StepOSMImport, StepOSMEnrich}
 func areaFresh(a Area, sources map[string]Source, p RefreshParams, period time.Duration, now time.Time) bool {
 	threshold := period / 2
 	var work float64
+	last := LastRun(a.LastRunStats)
 	for _, s := range freshnessSteps {
-		work += a.LastRunStats[string(s)].Seconds
+		work += last[string(s)].Seconds
 	}
 	threshold = max(threshold, time.Duration(2*work*float64(time.Second)))
 	var oldest *time.Time

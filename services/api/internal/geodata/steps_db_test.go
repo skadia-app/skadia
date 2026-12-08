@@ -670,6 +670,37 @@ func TestSteps_CoverageBuildReloadsOnce(t *testing.T) {
 	}
 }
 
+// A build that returns nil after the run was stopped (a builder that missed
+// the cancellation) does not count as done: the step reports the stop, so
+// the attempt does not list it and a continued attempt builds again.
+func TestSteps_BuildStepsStoppedWithoutErrorAreNotDone(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-stop", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	a.BBox = BBox{MinLon: 10.2, MinLat: 46.5, MaxLon: 10.8, MaxLat: 46.9}
+	e.covCells = []Cell{{Kind: KindCoverageTile, Lat: 46, Lon: 10}}
+	e.tiles.cells = []Cell{{Kind: KindRoutingTile, Lat: 46, Lon: 10}}
+	for _, step := range []StepID{StepCoverageBuild, StepRoutingTiles} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tasks.ErrCauseShutdown)
+		res, err := e.steps.RunStep(ctx, step, StepInput{Area: a})
+		if !errors.Is(err, tasks.ErrCauseShutdown) || res.Wrote {
+			t.Fatalf("%s: %+v %v", step, res, err)
+		}
+	}
+	if len(e.covOpts) != 1 || len(e.tiles.opts) != 1 {
+		t.Fatalf("builds: coverage %d tiles %d", len(e.covOpts), len(e.tiles.opts))
+	}
+	// Nothing was recorded for the stopped builds.
+	for _, k := range []CellKind{KindCoverageTile, KindRoutingTile} {
+		if rows, _ := ListArtifacts(context.Background(), e.h.tx, k, nil); len(rows) != 0 {
+			t.Fatalf("%s rows %+v", k, rows)
+		}
+	}
+	if len(e.reloads) != 0 {
+		t.Fatalf("reloads %v", e.reloads)
+	}
+}
+
 func TestSteps_RoutingTilesRefuseWithoutCoverage(t *testing.T) {
 	e := newStepEnv(t)
 	a := e.h.addArea("st-tiles", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
@@ -861,5 +892,46 @@ func TestSteps_StoppedDownloadContinuesWithItsValidator(t *testing.T) {
 	}
 	if h.area("st-resume").Pending() {
 		t.Fatal("not applied")
+	}
+}
+
+// The import records the filtered copy it keeps: its size, and the bytes it
+// added to the osm volume (none when an existing copy is reused).
+func TestSteps_ImportRecordsTheFilteredCopy(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-filt", FeatureOSMData)
+	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: Work{Rev: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	e.pipe.importFn = func(_ context.Context, reg osm.Region, cfg osm.PipelineConfig) error {
+		insertPOI(t, e.h.tx, reg.ID, 9_100_000+int64(len(e.pipe.imports)), 10.5, 46.7)
+		return os.WriteFile(osm.FilteredPath(cfg.SourcePath), make([]byte, 3000), 0o644)
+	}
+	res, err := e.run(StepOSMImport, StepInput{Area: a, Work: Work{Rev: 1}})
+	if err != nil || res.Stats.FilteredBytes != 3000 || res.Stats.VolumeBytes[tasks.VolumeOSM] != 3000 {
+		t.Fatalf("new copy: %+v %v", res.Stats, err)
+	}
+	res, err = e.run(StepOSMImport, StepInput{Area: a, Work: Work{Rev: 1}})
+	if err != nil || res.Stats.FilteredBytes != 3000 || res.Stats.VolumeBytes != nil {
+		t.Fatalf("reused copy: %+v %v", res.Stats, err)
+	}
+}
+
+// The first enrichment of an area records the growth of the database; a
+// later one (after a reimport) does not.
+func TestSteps_FirstEnrichmentRecordsDatabaseGrowth(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-enr-db", FeatureOSMData)
+	insertWayRegion(t, e.h.tx, "st-enr-db", 8_300_101)
+	size := int64(1000)
+	steps := NewSteps(StepsConfig{DB: e.h.tx, Dirs: e.dirs, Pipeline: e.pipe,
+		DatabaseSize: func(context.Context) (int64, error) { size += 500; return size, nil }})
+	res, err := steps.RunStep(context.Background(), StepOSMEnrich, StepInput{Area: a})
+	if err != nil || res.Stats.DBBytes != 500 {
+		t.Fatalf("first enrichment: %+v %v", res.Stats, err)
+	}
+	a.EnrichedGeneration = 1
+	if res, err = steps.RunStep(context.Background(), StepOSMEnrich, StepInput{Area: a}); err != nil || res.Stats.DBBytes != 0 {
+		t.Fatalf("later enrichment: %+v %v", res.Stats, err)
 	}
 }

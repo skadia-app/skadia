@@ -63,9 +63,14 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 100 * mb}) {
 		t.Fatalf("fetch = %+v", fetch)
 	}
+	// The first enrichment grows the tables too: the start value per
+	// source byte.
+	if enr := findStep(t, p, StepOSMEnrich); enr.DatabasePersistent != startDBEnrichPerSourceByte*100*mb {
+		t.Fatalf("enrich = %+v", enr)
+	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 500*mb || imp.Basis != BasisDefault ||
-		imp.Volumes[0].Transient != 100*mb {
+	if imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
+		imp.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: int64(startFilteredPerSourceByte * 100 * mb)}) {
 		t.Fatalf("import = %+v", imp)
 	}
 	dem := findStep(t, p, StepDEMDownload)
@@ -102,14 +107,14 @@ func TestPlan_MeasuredRates(t *testing.T) {
 		secPerMBFetch: map[string]float64{FetchDownload: 1, FetchPatch: 50},
 		secPerCell:    map[StepID]float64{StepDEMDownload: 30},
 		bytesPerCell:  map[CellKind]float64{KindDEMCell: 20 * mb},
-		dbPerByte:     4, dbPeakPerByte: 6,
+		dbPerByte:     4, dbPeakPerByte: 15, filteredPerByte: 0.7, dbEnrichPerByte: 1.2,
 	}
 	p, _ := planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {
 		t.Fatalf("duration = %v %s", p.Seconds, p.Basis)
 	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 600*mb {
+	if imp.Basis != BasisMeasured || imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1500*mb {
 		t.Fatalf("import = %+v", imp)
 	}
 	if dem := findStep(t, p, StepDEMDownload); dem.Volumes[0].Persistent != 40*mb || dem.Basis != BasisMeasured {
@@ -118,10 +123,17 @@ func TestPlan_MeasuredRates(t *testing.T) {
 	if !p.DiskNeed().DatabaseMeasured {
 		t.Fatal("database need not measured")
 	}
-	// One step without a figure: the start value wins when it is larger.
+	// One step without a figure: the larger of the measured sum (350 s) and
+	// the start value for the whole area (100 MB at 3 s, a plan with grid
+	// steps).
 	r.secPerCell = nil
 	p, _ = planSteps(a, planTestInputs(false), r, nil)
-	if p.Basis != BasisDefault || p.Seconds != 1000 {
+	if p.Basis != BasisDefault || p.Seconds != 350 {
+		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
+	}
+	r.secPerMB = map[StepID]float64{StepOSMImport: 0.5, StepOSMEnrich: 0.1}
+	p, _ = planSteps(a, planTestInputs(false), r, nil)
+	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMB*100 {
 		t.Fatalf("partial duration = %v %s", p.Seconds, p.Basis)
 	}
 }
@@ -177,8 +189,12 @@ func TestPlan_RefreshRunsOSMStepsOnly(t *testing.T) {
 	if fetch.DownloadBytes != 0 || fetch.Volumes[0].Transient != 100*mb || fetch.Volumes[0].Persistent != 0 {
 		t.Fatalf("patch = %+v", fetch)
 	}
-	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 500*mb {
+	if imp := findStep(t, p, StepOSMImport); imp.DatabasePersistent != 0 || imp.DatabaseTransient != 1300*mb {
 		t.Fatalf("reimport database = %+v", imp)
+	}
+	// Map data alone: the lower start value per source megabyte.
+	if p.Basis != BasisDefault || p.Seconds != StartSecondsPerSourceMBMapOnly*100 {
+		t.Fatalf("refresh duration = %v %s", p.Seconds, p.Basis)
 	}
 	// The import and what follows it run only when the patch finds news.
 	for _, st := range p.Steps {
@@ -418,8 +434,8 @@ func TestTimeLimit(t *testing.T) {
 	if got := TimeLimit(nil, small); got != 24*time.Hour {
 		t.Fatalf("default lower bound = %v", got)
 	}
-	large := AreaPlan{Seconds: 4500 * StartSecondsPerSourceMB} // 4.5 GB at the start value
-	if got := TimeLimit(nil, large); got != 3*45000*time.Second {
+	large := AreaPlan{Seconds: 28000 * StartSecondsPerSourceMB} // a 28 GB continent file at the start value
+	if got := TimeLimit(nil, large); got != 3*84000*time.Second {
 		t.Fatalf("three times the estimate = %v", got)
 	}
 	set := timeLimitSettings{tasks.SettingGeodataMaxRuntimeH: "48"}
@@ -439,5 +455,95 @@ func TestTimeLimit(t *testing.T) {
 	}
 	if got := TimeLimit(nil, AreaPlan{Seconds: 1e300}); got != 3*maxEstimate {
 		t.Fatalf("huge estimate: limit %v, want %v", got, 3*maxEstimate)
+	}
+}
+
+// The import keeps its filtered copy: a new copy is persistent, a copy that
+// replaces a stale one is transient, and a copy newer than its source is
+// reused when the plan does not fetch the source.
+func TestPlan_ImportBooksTheFilteredCopy(t *testing.T) {
+	r := rates{filteredPerByte: 0.5}
+	osmVol := func(p AreaPlan) PlanVolume { return findStep(t, p, StepOSMImport).Volumes[0] }
+
+	reimport := adoptedArea(FeatureOSMData)
+	reimport.RequestedOps, reimport.DesiredRev = []Op{OpReimport}, reimport.AppliedRev+1
+	in := planTestInputs(true)
+	in.filtered = map[string]filteredCopy{"tl": {exists: true, fresh: true}}
+	p, _ := planSteps(reimport, in, r, nil)
+	if p.HasStep(StepSourceFetch) || osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM}) {
+		t.Fatalf("reused copy: %v %+v", stepNames(p), osmVol(p))
+	}
+	in.filtered["tl"] = filteredCopy{exists: true}
+	if p, _ = planSteps(reimport, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Transient: 50 * mb}) {
+		t.Fatalf("stale copy: %+v", osmVol(p))
+	}
+	in.filtered["tl"] = filteredCopy{}
+	if p, _ = planSteps(reimport, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 50 * mb}) ||
+		!findStep(t, p, StepOSMImport).sizeMeasured {
+		t.Fatalf("missing copy: %+v", findStep(t, p, StepOSMImport))
+	}
+	// A refresh fetches the source: the fresh copy is rewritten.
+	refresh := adoptedArea(FeatureOSMData)
+	refresh.RefreshRequestedAt = ptr(time.Now())
+	in.filtered["tl"] = filteredCopy{exists: true, fresh: true}
+	if p, _ = planSteps(refresh, in, r, nil); osmVol(p) != (PlanVolume{Name: tasks.VolumeOSM, Transient: 50 * mb}) {
+		t.Fatalf("refresh: %+v", osmVol(p))
+	}
+}
+
+func TestLastRunPicksTheLatestMarker(t *testing.T) {
+	early, late := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	stats := map[string]StepStats{
+		"source_fetch":   {Seconds: 1, RunAt: &early},
+		"osm_import":     {Seconds: 2, RunAt: &late},
+		"dem_download":   {Seconds: 3, RunAt: &early},
+		"coverage_build": {Seconds: 4},
+	}
+	last := LastRun(stats)
+	if len(last) != 1 || last["osm_import"].Seconds != 2 {
+		t.Fatalf("last run = %v", last)
+	}
+	// Figures without markers (written before the marker existed) all stand.
+	legacy := map[string]StepStats{"osm_import": {Seconds: 2}, "osm_enrich": {Seconds: 1}}
+	if got := LastRun(legacy); len(got) != 2 {
+		t.Fatalf("legacy = %v", got)
+	}
+}
+
+// A measured database factor may lower the estimate only where it is
+// representative: the peak never goes below its start value, the lasting
+// growth only when it was measured on regions at least half the size of
+// the source planned.
+func TestPlan_DatabaseFactorsAreFloored(t *testing.T) {
+	a := newPlanArea(FeatureOSMData) // first import of a 100 MB source
+	imp := func(r rates) PlanStep {
+		p, _ := planSteps(a, planTestInputs(false), r, nil)
+		return findStep(t, p, StepOSMImport)
+	}
+	// Measured on a 60 MB region (at least half of 100 MB): the lasting
+	// factor stands, the low peak is raised to the start value.
+	s := imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb, dbPeakPerByte: 6})
+	if s.DatabasePersistent != 300*mb || s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || !s.dbMeasured {
+		t.Fatalf("representative: %+v", s)
+	}
+	// Measured on a 40 MB region only: the start value is the floor.
+	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.DatabaseTransient != 1500*mb || !s.dbMeasured {
+		t.Fatalf("small regions: %+v", s)
+	}
+	// A larger measured factor from small regions stands.
+	s = imp(rates{dbPerByte: 6, dbPerByteMaxSource: 40 * mb, dbPeakPerByte: 15})
+	if s.DatabasePersistent != 600*mb || !s.dbMeasured {
+		t.Fatalf("larger measured factor: %+v", s)
+	}
+	// A floored figure is measured; only a factor without any measurement
+	// is a start value.
+	s = imp(rates{dbPeakPerByte: 6})
+	if s.DatabasePersistent != startDBPerSourceByte*100*mb || s.dbMeasured {
+		t.Fatalf("persistent not measured: %+v", s)
+	}
+	s = imp(rates{dbPerByte: 3, dbPerByteMaxSource: 60 * mb})
+	if s.DatabaseTransient != startDBPeakPerSourceByte*100*mb || s.dbMeasured {
+		t.Fatalf("peak not measured: %+v", s)
 	}
 }

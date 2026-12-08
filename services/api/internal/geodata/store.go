@@ -81,11 +81,41 @@ type StepStats struct {
 	DBBytes     int64            `json:"db_bytes,omitempty"`
 	DBPeakBytes int64            `json:"db_peak_bytes,omitempty"`
 	SourceBytes int64            `json:"source_bytes,omitempty"`
-	Cells       int              `json:"cells,omitempty"`
+	// FilteredBytes is the size of the filtered copy of the sources that
+	// osm_import keeps on the osm volume (written or reused).
+	FilteredBytes int64 `json:"filtered_bytes,omitempty"`
+	Cells         int   `json:"cells,omitempty"`
+	// RunAt marks the attempt the figures come from: the time its finalize
+	// recorded them. last_run_stats keeps the figures of earlier runs for
+	// the steps a later run did not execute (the preview learns its rates
+	// from them); LastRun picks the steps of the last run.
+	RunAt *time.Time `json:"run_at,omitempty"`
 	// Fetch is how source_fetch got every source of the step: FetchDownload
 	// or FetchPatch; empty when the sources were handled differently, so
 	// that the rate of each kind is learned only from runs of that kind.
 	Fetch string `json:"fetch,omitempty"`
+}
+
+// LastRun returns the figures of the last successful run among stats: the
+// steps that carry the latest RunAt. Figures written before the marker
+// existed carry none; while no step carries one, all of them stand.
+func LastRun(stats map[string]StepStats) map[string]StepStats {
+	var latest *time.Time
+	for _, st := range stats {
+		if st.RunAt != nil && (latest == nil || st.RunAt.After(*latest)) {
+			latest = st.RunAt
+		}
+	}
+	if latest == nil {
+		return stats
+	}
+	out := make(map[string]StepStats, len(stats))
+	for k, st := range stats {
+		if st.RunAt != nil && st.RunAt.Equal(*latest) {
+			out[k] = st
+		}
+	}
+	return out
 }
 
 // The kinds of a source_fetch run (StepStats.Fetch).
