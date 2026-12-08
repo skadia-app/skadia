@@ -253,6 +253,9 @@ func TestSegments_BuildFromCatalogueSourceAndRectangleExtract(t *testing.T) {
 	if b.Cell != "E10_N45" || !slices.Equal(b.Sources, []string{rectFile, catFile}) || b.SegmentsDir != e.dirs.BRouter {
 		t.Fatalf("build %+v", b)
 	}
+	if b.Bounds != (osm.ExtractBBox{MinLon: 10, MinLat: 45, MaxLon: 15, MaxLat: 50}) {
+		t.Fatalf("bounds %+v", b.Bounds)
+	}
 	if b.Clip != (osm.ExtractBBox{MinLon: 10 - SegmentSourceBuffer, MinLat: 45 - SegmentSourceBuffer,
 		MaxLon: 15 + SegmentSourceBuffer, MaxLat: 50 + SegmentSourceBuffer}) {
 		t.Fatalf("clip %+v", b.Clip)
@@ -358,6 +361,55 @@ func TestSegments_BuildFailureRecordsTheCell(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	if r := e.segRows()["E10_N45"]; r.State != ArtifactFailed || r.Error == nil || r.Error.Message != "builder ran out of memory" {
+		t.Fatalf("row %+v", r)
+	}
+}
+
+// A failed build of a present cell keeps its file and records the cell
+// failed; the next build that succeeds counts only the change of the file
+// on disk towards the volume, not its whole size.
+func TestSegments_BuildFailureKeepsTheExistingFile(t *testing.T) {
+	e := newSegEnv(t, BRouterModeBuild)
+	a := e.importedArea("sg-keepfile", AreaKindCatalog, recBBox, []string{"sg-keepfile"}, FeatureOSMData, FeatureRoutingBRouter)
+	e.writeFile("sg-keepfile"+SourceFileSuffix, 4000)
+	old := filepath.Join(e.dirs.BRouter, "E10_N45.rd5")
+	if err := os.WriteFile(old, make([]byte, 9000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.putSegment("E10_N45", ArtifactPresent, nil)
+	e.build = func(osm.SegmentCellBuild) (osm.SegmentCellResult, error) {
+		return osm.SegmentCellResult{}, errors.New("segment build wrote no output for the cell (12 routable ways in it)")
+	}
+	res, err := e.run(StepBRouterSegments, StepInput{Area: a})
+	if stepCode(err) != CodeCellsFailed {
+		t.Fatalf("err = %v", err)
+	}
+	if fi, serr := os.Stat(old); serr != nil || fi.Size() != 9000 {
+		t.Fatalf("existing segment: %v %v", fi, serr)
+	}
+	if r := e.segRows()["E10_N45"]; r.State != ArtifactFailed || r.Error == nil || r.Error.Code != CodeCellsFailed {
+		t.Fatalf("row %+v", r)
+	}
+	if res.Wrote || res.Stats.VolumeBytes != nil {
+		t.Fatalf("result %+v", res)
+	}
+
+	// The retry replaces the 9000 bytes on disk with a smaller build.
+	e.build = func(b osm.SegmentCellBuild) (osm.SegmentCellResult, error) {
+		data := make([]byte, 5000)
+		if err := os.WriteFile(filepath.Join(b.SegmentsDir, b.Cell+".rd5"), data, 0o644); err != nil {
+			return osm.SegmentCellResult{}, err
+		}
+		return osm.SegmentCellResult{Bytes: int64(len(data))}, nil
+	}
+	res, err = e.run(StepBRouterSegments, StepInput{Area: a})
+	if err != nil || !res.Wrote {
+		t.Fatalf("retry: %+v %v", res, err)
+	}
+	if res.Stats.VolumeBytes != nil {
+		t.Fatalf("a smaller replacement grew the volume: %v", res.Stats.VolumeBytes)
+	}
+	if r := e.segRows()["E10_N45"]; r.State != ArtifactPresent || r.SizeBytes == nil || *r.SizeBytes != 5000 {
 		t.Fatalf("row %+v", r)
 	}
 }
