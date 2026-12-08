@@ -579,3 +579,53 @@ func TestPlanDB_RectangleInsideArea(t *testing.T) {
 		t.Fatalf("plan = %v %+v", stepNames(ap), ap.Sources)
 	}
 }
+
+// TestPlanDB_CountsCellsToBuild: a derived step of a stored area counts the
+// outdated cells only; the forced rebuild every cell.
+func TestPlanDB_CountsCellsToBuild(t *testing.T) {
+	tx := adoptTestTx(t)
+	ctx := context.Background()
+	insertPlanArea(t, tx, "pc-a", planTestBox, []string{}, FeatureOSMData, FeatureCoverage) // cells 47_9, 47_10
+	// A neighbour east of 47_10 imported again without rebuilding: the
+	// cells that read its data (47_10, not 47_9) are outdated.
+	b := adoptedArea(FeatureOSMData, FeatureCoverage)
+	b.ID, b.BBox, b.SourceIDs, b.OSMImportedSources = "pc-b", BBox{MinLon: 11.2, MinLat: 47.3, MaxLon: 11.8, MaxLat: 47.7}, []string{}, nil
+	b.OSMGeneration = 2
+	if err := InsertAreaRow(ctx, tx, b); err != nil {
+		t.Fatal(err)
+	}
+	origin := OriginAdopted
+	if err := UpsertArtifacts(ctx, tx, []Artifact{
+		{Kind: KindCoverageTile, Cell: "47_9", State: ArtifactPresent, Origin: &origin},
+		{Kind: KindCoverageTile, Cell: "47_10", State: ArtifactPresent, Origin: &origin},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddOps(ctx, tx, "pc-a", OpRebuildOutdated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BumpRevision(ctx, tx, "pc-a"); err != nil {
+		t.Fatal(err)
+	}
+	env := planTestEnv(tx, inventoryTestDirs(t), nil, okCheck)
+	a, err := GetArea(ctx, tx, "pc-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := PlanArea(ctx, env, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cov, ok := p.Step(StepCoverageBuild)
+	if !ok || len(p.Steps) != 1 || cov.Cells != 1 {
+		t.Fatalf("rebuild_outdated plan = %+v", p.Steps)
+	}
+
+	fp, err := BuildPlan(ctx, env, []PlanChange{{Op: ChangeRebuild, ID: "pc-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cov, ok := fp.Areas[0].Step(StepCoverageBuild); !ok || cov.Cells != 2 {
+		t.Fatalf("forced rebuild plan = %+v", fp.Areas[0].Steps)
+	}
+}

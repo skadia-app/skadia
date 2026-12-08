@@ -51,14 +51,15 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	gate := geodata.NewAdoptionGate(tx)
 	rec := geodata.NewReconciler(geodata.ReconcileConfig{DB: tx, Steps: geodata.StepSet{}})
 	ref := geodata.NewRefresher(geodata.RefreshConfig{DB: tx})
+	reb := geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{DB: tx})
 	cat := tasks.NewCatalog()
-	registerGeodataTasks(cat.Register, rec, ref, gate)
+	registerGeodataTasks(cat.Register, rec, ref, reb, gate)
 
 	if _, ok := cat.Lookup("geodata.osm_update"); ok {
 		t.Error("the retired geodata.osm_update is still registered")
 	}
 	var defs []*tasks.Definition
-	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey} {
+	for _, key := range []string{geodata.ReconcileKey, geodata.RefreshKey, geodata.RebuildDerivedKey} {
 		def, ok := cat.Lookup(key)
 		if !ok {
 			t.Fatalf("%s not registered", key)
@@ -78,6 +79,13 @@ func TestRegisterGeodataTasks_GatedUntilAdoption(t *testing.T) {
 	if rc.Resource != tasks.ResourceGeodata || rc.VolumesFn == nil || rc.RunNow == nil || rc.Builtin == nil || !rc.Builtin.Required {
 		t.Errorf("reconcile definition = resource %q, volumesFn %v, runNow %v, builtin %+v",
 			rc.Resource, rc.VolumesFn != nil, rc.RunNow != nil, rc.Builtin)
+	}
+
+	rd, _ := cat.Lookup(geodata.RebuildDerivedKey)
+	if rd.Resource != tasks.ResourceNone || rd.Builtin == nil || rd.Builtin.Required ||
+		rd.Builtin.Timing.Frequency != tasks.FreqMonthly || rd.Builtin.Timing.Day != 1 || rd.Builtin.Timing.Time != "02:00" ||
+		len(rd.Requests) != 1 || rd.Requests[0] != geodata.ReconcileKey {
+		t.Errorf("rebuild_derived definition = resource %q, builtin %+v, requests %v", rd.Resource, rd.Builtin, rd.Requests)
 	}
 
 	runGeodataAdoption(ctx, tx, geodata.AdoptEnv{}, gate, time.Millisecond)

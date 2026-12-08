@@ -98,8 +98,9 @@ func TestHasWork_Decisions(t *testing.T) {
 			s.Area.DerivedGeneration = map[Feature]int64{FeatureCoverage: 3, FeatureRoutingBadRouter: 3}
 		}, []StepID{StepOSMEnrich}},
 		{"rebuild", func(s *WorkState) {
+			// Downloaded segments are checked against upstream.
 			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpRebuild}
-		}, []StepID{StepCoverageBuild, StepRoutingTiles}},
+		}, []StepID{StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}},
 		{"reimport", func(s *WorkState) {
 			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpReimport}
 		}, []StepID{StepOSMImport}},
@@ -128,7 +129,8 @@ func TestHasWork_Decisions(t *testing.T) {
 		}, []StepID{StepOSMImport}},
 		{"step in done never repeats", func(s *WorkState) {
 			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpRebuild}
-			s.Attempt = Attempt{Rev: 4, Ops: []Op{OpRebuild}, Done: []string{string(StepCoverageBuild)}}
+			s.Attempt = Attempt{Rev: 4, Ops: []Op{OpRebuild},
+				Done: []string{string(StepBRouterSegments), string(StepCoverageBuild)}}
 		}, []StepID{StepRoutingTiles}},
 		{"elevation added in this attempt", func(s *WorkState) {
 			s.Area.DesiredRev, s.Work.Rev = 4, 4
@@ -272,5 +274,145 @@ func TestAttemptStepBookkeeping(t *testing.T) {
 	raw, err := json.Marshal(Attempt{NoData: true, Rev: 1})
 	if err != nil || string(raw) != `{"rev":1,"no_data":true}` {
 		t.Fatalf("attempt json = %s, %v", raw, err)
+	}
+}
+
+// TestHasWork_DerivedPolicy covers the derived steps on outdated cells, the
+// rebuild ops and the policy with_updates (refresh passes).
+func TestHasWork_DerivedPolicy(t *testing.T) {
+	withUpdates := Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}
+	build := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}
+	refresh := func(s *WorkState) {
+		s.Work.RefreshAt = new(hwT0)
+		s.Attempt.Done = []string{string(StepSourceFetch)}
+	}
+	outdated := func(kinds ...CellKind) map[CellKind]bool {
+		m := map[CellKind]bool{}
+		for _, k := range kinds {
+			m[k] = true
+		}
+		return m
+	}
+	cases := []struct {
+		name string
+		edit func(s *WorkState)
+		want []StepID
+	}{
+		{"manual: refresh after an import leaves the derived data", func(s *WorkState) {
+			refresh(s)
+			s.Area.OSMGeneration, s.Area.EnrichedGeneration = 3, 3
+			s.CellsOutdated = outdated(KindCoverageTile, KindRoutingTile)
+		}, nil},
+		{"with_updates: refresh after an import rebuilds and checks upstream", func(s *WorkState) {
+			refresh(s)
+			s.Policy = withUpdates
+			s.Area.OSMGeneration, s.Area.EnrichedGeneration = 3, 3
+		}, []StepID{StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}},
+		{"with_updates: refresh with outdated tiles only", func(s *WorkState) {
+			refresh(s)
+			s.Policy = withUpdates
+			s.Area.Features = []Feature{FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter}
+			s.CellsOutdated = outdated(KindRoutingTile)
+		}, []StepID{StepRoutingTiles}},
+		{"with_updates: refresh never downloads elevation", func(s *WorkState) {
+			refresh(s)
+			s.Policy = withUpdates
+			s.Area.Features = []Feature{FeatureOSMData, FeatureElevation}
+			s.CellsComplete[KindDEMCell] = false
+		}, nil},
+		{"with_updates: nothing outdated in a built-here segment area", func(s *WorkState) {
+			refresh(s)
+			s.Policy = Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeBuild}
+		}, nil},
+		{"outdated cells in a pass with a revision", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev = 4, 4
+			s.CellsOutdated = outdated(KindCoverageTile)
+		}, []StepID{StepCoverageBuild}},
+		{"missing coverage cells in a pass with a revision", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev = 4, 4
+			s.CellsComplete[KindCoverageTile] = false
+		}, []StepID{StepCoverageBuild}},
+		{"rebuild_outdated: outdated cells and the upstream check", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpRebuildOutdated}
+			s.CellsOutdated = outdated(KindRoutingTile)
+		}, []StepID{StepBRouterSegments, StepRoutingTiles}},
+		{"rebuild_outdated: nothing outdated, segments built here", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpRebuildOutdated}
+			s.Policy = build
+		}, nil},
+		{"build mode: outdated segments in a pass with a revision", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev = 4, 4
+			s.Policy = build
+			s.CellsOutdated = outdated(KindBRouterSegment)
+		}, []StepID{StepBRouterSegments}},
+		{"build mode: rebuild forces the segments", func(s *WorkState) {
+			s.Area.DesiredRev, s.Work.Rev, s.Work.Ops = 4, 4, []Op{OpRebuild}
+			s.Policy = build
+		}, []StepID{StepBRouterSegments, StepCoverageBuild, StepRoutingTiles}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := hwImported()
+			s.CellsComplete[KindCoverageTile] = true
+			s.CellsComplete[KindRoutingTile] = true
+			tc.edit(&s)
+			if got := hwSteps(s); !slices.Equal(got, tc.want) {
+				t.Fatalf("steps with work = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStepCellScope(t *testing.T) {
+	a := Area{AppliedRev: 3}
+	pass := Work{Rev: 4}
+	refreshPass := Work{Rev: 3, RefreshAt: new(hwT0)}
+	forced := Work{Rev: 4, Ops: []Op{OpRebuild}}
+	outdatedOnly := Work{Rev: 4, Ops: []Op{OpRebuildOutdated}}
+	manual := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeDownload}
+	withUpdates := Policy{DerivedRebuild: DerivedRebuildWithUpdates, BRouterMode: BRouterModeDownload}
+	build := Policy{DerivedRebuild: DerivedRebuildManual, BRouterMode: BRouterModeBuild}
+	for _, tc := range []struct {
+		name string
+		step StepID
+		w    Work
+		p    Policy
+		want CellScope
+	}{
+		{"elevation", StepDEMDownload, forced, build, CellScope{}},
+		{"coverage", StepCoverageBuild, pass, manual, CellScope{Outdated: true}},
+		{"tiles forced", StepRoutingTiles, forced, manual, CellScope{All: true, Outdated: true}},
+		{"tiles outdated only", StepRoutingTiles, outdatedOnly, manual, CellScope{Outdated: true}},
+		{"downloaded segments", StepBRouterSegments, pass, manual, CellScope{}},
+		{"downloaded segments forced", StepBRouterSegments, forced, manual, CellScope{CheckUpstream: true}},
+		{"downloaded segments rebuild_outdated", StepBRouterSegments, outdatedOnly, manual, CellScope{CheckUpstream: true}},
+		{"downloaded segments with_updates refresh", StepBRouterSegments, refreshPass, withUpdates, CellScope{CheckUpstream: true}},
+		{"downloaded segments with_updates revision", StepBRouterSegments, pass, withUpdates, CellScope{}},
+		{"built segments", StepBRouterSegments, pass, build, CellScope{Outdated: true}},
+		{"built segments forced", StepBRouterSegments, forced, build, CellScope{All: true, Outdated: true}},
+		{"zero policy reads as download", StepBRouterSegments, forced, Policy{}, CellScope{CheckUpstream: true}},
+	} {
+		if got := StepCellScope(tc.step, tc.w, a, tc.p); got != tc.want {
+			t.Errorf("%s: scope = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestWorkState_SetCells(t *testing.T) {
+	var s WorkState
+	s.SetCells(map[CellKind]CellStatus{
+		KindDEMCell:        {},
+		KindCoverageTile:   {Failed: []string{"1_2"}},
+		KindRoutingTile:    {Outdated: []string{"1_2"}},
+		KindBRouterSegment: {Missing: []string{"E0_N0"}, Outdated: []string{"E5_N0"}},
+	})
+	want := map[CellKind][2]bool{ // complete, outdated
+		KindDEMCell: {true, false}, KindCoverageTile: {false, false},
+		KindRoutingTile: {true, true}, KindBRouterSegment: {false, true},
+	}
+	for kind, w := range want {
+		if s.CellsComplete[kind] != w[0] || s.CellsOutdated[kind] != w[1] {
+			t.Errorf("%s: complete %v outdated %v, want %v", kind, s.CellsComplete[kind], s.CellsOutdated[kind], w)
+		}
 	}
 }
