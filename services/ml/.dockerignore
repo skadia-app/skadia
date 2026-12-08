@@ -9,3 +9,6 @@
 **/opencode.json
 **/opencode.jsonc
 **/.opencode-copy-*.tmp
+**/AGENTS.md
+**/CLAUDE.md
+**/GEMINI.md
