@@ -56,6 +56,10 @@ export const JOB_TYPE_LABEL_KEYS: Record<string, string> = {
   shadowfs_rename: 'shadowfsRename',
   compression_toggle: 'compressionToggle',
   device_orphan_cleanup: 'deviceOrphanCleanup',
+  value_check: 'valueCheck',
+  stream_recompute: 'streamRecompute',
+  value_transition: 'valueTransition',
+  value_bulk: 'valueBulk',
 }
 
 const JOB_STATUS_LABEL_KEYS = new Set(['running', 'completed', 'failed'])

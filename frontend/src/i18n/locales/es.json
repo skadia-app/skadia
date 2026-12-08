@@ -1272,7 +1272,11 @@
       "shadowfsReconcile": "Comprobar coherencia del almacenamiento de archivos",
       "shadowfsRename": "Renombrar almacenamiento de archivos",
       "compressionToggle": "Cambiar compresión de datos",
-      "deviceOrphanCleanup": "Limpiar dispositivos huérfanos"
+      "deviceOrphanCleanup": "Limpiar dispositivos huérfanos",
+      "valueCheck": "Comprobación de valores",
+      "streamRecompute": "Recálculo de los datos del recorrido",
+      "valueTransition": "Cambio de valor",
+      "valueBulk": "Modificación masiva de valores"
     },
     "status": {
       "running": "En ejecución",
@@ -7872,7 +7876,8 @@
       "to": "Hasta",
       "countries": "Países",
       "reset": "Restablecer filtros",
-      "removeFilter": "Quitar filtro: {{label}}"
+      "removeFilter": "Quitar filtro: {{label}}",
+      "valueReviewOpen": "Comprobación de valores abierta"
     },
     "lifts": {
       "title": "Trayectos en remonte",
@@ -10252,6 +10257,258 @@
         "label": "Desplazamiento",
         "description": "Se aplica automáticamente para desplazamientos detectados."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distancia",
+      "elevation": "Desnivel",
+      "movingTime": "Tiempo en movimiento"
+    },
+    "source": {
+      "file": "Valor importado",
+      "fileDevice": "Valor importado (del dispositivo)",
+      "fileUnknown": "Valor importado desconocido (corregido antes de la comprobación de valores)",
+      "gps": "Grabación GPS",
+      "recordingElevation": "Altitud grabada",
+      "recordingMovingTime": "Calculado a partir de la grabación",
+      "group": "Valor de la grabación asociada",
+      "dem": "Modelo de elevación (DEM)",
+      "unknownCode": "Fuente desconocida"
+    },
+    "fileOrigin": {
+      "device_session": "Indicado por el dispositivo de grabación",
+      "parser_derived": "Calculado a partir de los puntos grabados",
+      "stream_min": "Reducido según los datos de movimiento",
+      "platform": "Tomado de la plataforma de origen",
+      "edited": "Modificado manualmente",
+      "unknown": "Origen desconocido"
+    },
+    "movingMethod": {
+      "displacement": "a partir del cambio de posición",
+      "device_speed": "a partir de la velocidad del dispositivo"
+    },
+    "quality": {
+      "good": "Buena",
+      "fair": "Media",
+      "poor": "Baja"
+    },
+    "qualityReason": {
+      "no_gps": "Ningún punto GPS utilizable",
+      "gps_coverage_low": "El GPS cubre menos del 90 % del tiempo",
+      "large_gaps": "Hueco sin puntos GPS de más de 10 minutos",
+      "gps_rejected_high": "Muchos puntos GPS descartados como atípicos",
+      "gps_bridged": "Tramos largos unidos en línea recta sobre huecos del GPS",
+      "stationary_heavy": "Al menos la mitad del tiempo parado",
+      "altitude_gps_only": "La altitud procede probablemente del GPS",
+      "altitude_source_unknown": "No se puede determinar el origen de la altitud",
+      "altitude_steps": "Saltos de altitud sin movimiento correspondiente",
+      "altitude_start_drift": "La altitud deriva durante los primeros minutos",
+      "altitude_ambiguous": "Dos series de altitud con las mismas marcas de tiempo",
+      "window_mismatch": "La grabación no coincide con el período de la actividad",
+      "moving_time_device_speed": "Derivado de la velocidad del dispositivo",
+      "unknownCode": "Nota desconocida"
+    },
+    "eligibility": {
+      "no_streams": "No hay datos de grabación disponibles",
+      "manual": "Actividad creada manualmente",
+      "multisport_parent": "Actividad multideporte; los valores están en sus partes",
+      "pool_swim": "La natación en piscina no se comprueba",
+      "open_water": "Aguas abiertas: los valores solo se comprueban como avisos",
+      "virtual_or_indoor": "Actividad virtual o en interior",
+      "no_gps": "Sin datos GPS",
+      "no_altitude": "Sin datos de altitud",
+      "distance_sensor": "La distancia procede de un sensor, no del GPS",
+      "unknownCode": "No se comprueba"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}}: corrección automática, {{from}} → {{to}}",
+        "deviceRule": "{{metric}}: corrección por regla del dispositivo, {{from}} → {{to}}",
+        "hint": "{{metric}} parece poco plausible: {{from}}, sugerencia {{to}}",
+        "hintNoSuggestion": "{{metric}} parece poco plausible: {{from}}",
+        "fallback": "{{metric}}: la fuente elegida no está disponible, se aplica el valor importado",
+        "pending": "{{metric}}: cambio en curso …",
+        "failed": "{{metric}}: no se pudo realizar el cambio",
+        "split": "Dividiendo la actividad …",
+        "splitFailedBefore": "Error al dividir, la actividad no ha cambiado",
+        "splitFailedAfter": "Actividad dividida, pero no se pudo volver a aplicar el modelo de elevación a la parte 1"
+      },
+      "actions": {
+        "confirm": "Confirmar",
+        "undo": "Deshacer",
+        "details": "Detalles",
+        "hideDetails": "Ocultar detalles",
+        "apply": "Aplicar",
+        "ignore": "Ignorar",
+        "retry": "Reintentar",
+        "reapplyDem": "Volver a aplicar el modelo de elevación",
+        "openEditor": "Abrir en el editor",
+        "refreshStatus": "Actualizar estado"
+      },
+      "liftIncluded": "Los valores incluyen el tramo en remonte; los indicadores de arriba descuentan {{lift}}.",
+      "started": "{{metric}}: cambio en curso en segundo plano."
+    },
+    "reason": {
+      "dist_lower_bound": "La distancia importada ({{file_value}}) es menor que la línea recta a lo largo de la grabación ({{lower_bound_m}}).",
+      "dist_frozen": "El contador de distancia se quedó parado durante {{frozen_points}} puntos grabados mientras la posición cambiaba {{frozen_distance_m}}.",
+      "elev_gain": "El desnivel positivo importado ({{file_value}}) es inferior al mínimo que indica la grabación ({{elev_bound_m}}); mayor subida entre dos puntos: {{max_rise_m}}.",
+      "elev_loss": "El desnivel negativo importado ({{file_value}}) es inferior al mínimo que indica la grabación ({{elev_bound_m}}); mayor bajada entre dos puntos: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "El tiempo en movimiento importado ({{file_value}}) supera la duración total de la grabación ({{elapsed_s}}).",
+      "moving_below_recording": "El tiempo en movimiento importado ({{file_value}}) es mucho menor que el calculado a partir de la grabación ({{candidate_value}}).",
+      "dist_differs": "La distancia importada ({{file_value}}) difiere de la distancia GPS ({{candidate_value}}).",
+      "dist_group_evidence": "La distancia importada ({{file_value}}) difiere de la de la grabación simultánea ({{sibling_value}}).",
+      "elev_gain_differs": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
+      "elev_gain_differsBand": "El desnivel positivo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
+      "elev_loss_differs": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado ({{candidate_value}}).",
+      "elev_loss_differsBand": "El desnivel negativo importado ({{file_value}}) difiere del valor grabado, que está entre {{candidate_value}} y {{band_upper_value}}.",
+      "moving_differs": "El tiempo en movimiento importado ({{file_value}}) difiere del calculado a partir de la grabación ({{candidate_value}}).",
+      "source_unavailable": "La fuente elegida no está disponible para esta actividad; se aplica el valor importado.",
+      "dem_unavailable": "El modelo de elevación no está disponible para esta actividad; se aplica el valor importado.",
+      "migrated": "Tomado de una corrección anterior.",
+      "unknownCode": "El valor parece poco plausible."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "El modelo de elevación no está disponible en este servidor.",
+      "no_gps": "La actividad no tiene datos GPS.",
+      "coverage_partial": "El modelo de elevación no cubre todo el recorrido.",
+      "source_unavailable": "La fuente elegida ya no está disponible.",
+      "not_applicable": "No aplicable a esta actividad.",
+      "no_original_file": "Falta el archivo original.",
+      "parse_failed": "No se pudo leer el archivo original.",
+      "unsupported": "Este cambio no es compatible.",
+      "split_invalid": "La actividad ya no permite dividir en este punto.",
+      "unknownCode": "No se pudo realizar el cambio."
+    },
+    "demReason": {
+      "capability_unavailable": "El modelo de elevación no está configurado en este servidor.",
+      "not_checked": "Aún no comprobado.",
+      "no_gps": "Sin datos GPS.",
+      "no_original_file": "Falta el archivo original.",
+      "coverage_partial": "Modelo de elevación no cargado por completo para esta región ({{pct}} %)",
+      "coverage_none": "No hay ningún modelo de elevación cargado para esta región.",
+      "unknownCode": "El modelo de elevación no está disponible."
+    },
+    "selector": {
+      "title": "Fuente del valor",
+      "recordingRequiresSwitchBack": "Se restablece la altitud grabada; el modelo de elevación se elimina.",
+      "demValueAfterApply": "El valor se conoce una vez aplicado el modelo.",
+      "groupMember": "Grabación asociada",
+      "splitPending": "El desnivel cambia cuando termina la división."
+    },
+    "details": {
+      "title": "Detalles de la comprobación",
+      "source": "Fuente",
+      "value": "Valor",
+      "quality": "Calidad",
+      "reasons": "Notas",
+      "fileOrigin": "Origen del valor importado",
+      "current": "Actual",
+      "method": "Método"
+    },
+    "derived": {
+      "charts_one": "Gráficos: {{fields}} sigue la fuente elegida.",
+      "charts_other": "Gráficos: {{fields}} siguen la fuente elegida.",
+      "laps_one": "Vueltas: {{fields}} sigue la fuente elegida.",
+      "laps_other": "Vueltas: {{fields}} siguen la fuente elegida.",
+      "field": {
+        "distance_m": "Distancia",
+        "speed_ms": "Velocidad",
+        "grade_pct": "Pendiente",
+        "gap_speed_ms": "Ritmo ajustado a la pendiente",
+        "vertical_speed_ms": "Velocidad vertical",
+        "ascent_rate_ms": "Velocidad de ascenso"
+      }
+    },
+    "badge": {
+      "computed": "calculado"
+    },
+    "recomputePending": "Se están recalculando los valores derivados (mejores marcas, segmentos, subidas) …",
+    "pollingStopped": "El estado ya no se actualiza automáticamente",
+    "deviceRule": {
+      "offerStrict": "¿Aplicar esta corrección a todas las actividades futuras de este dispositivo?",
+      "offerTrust": "¿Confiar a partir de ahora en los valores importados de este dispositivo?",
+      "accept": "Crear regla",
+      "dismiss": "No, gracias",
+      "created": "Regla del dispositivo guardada",
+      "deleted": "Regla del dispositivo eliminada",
+      "applyTitle": "Aplicar la regla a las actividades existentes",
+      "applyConfirm": "Aplicar",
+      "applyRunning": "Comprobando actividades …",
+      "applyDone": "La regla se ha aplicado.",
+      "applyBusy": "Ya hay una comprobación en curso. Espera a que termine.",
+      "noActivities": "Este dispositivo no tiene actividades.",
+      "count": {
+        "deviceRule_one": "{{count}} actividad se corregirá con la regla",
+        "deviceRule_other": "{{count}} actividades se corregirán con la regla",
+        "auto_one": "{{count}} actividad se corregirá automáticamente",
+        "auto_other": "{{count}} actividades se corregirán automáticamente",
+        "hints_one": "{{count}} actividad recibirá un aviso",
+        "hints_other": "{{count}} actividades recibirán un aviso",
+        "removals_one": "{{count}} actividad volverá al valor importado",
+        "removals_other": "{{count}} actividades volverán al valor importado"
+      }
+    },
+    "deviceRules": {
+      "title": "Comprobación de valores para este dispositivo",
+      "description": "Elige cómo se tratan la distancia, el desnivel y el tiempo en movimiento de este dispositivo.",
+      "policy": {
+        "none": "Sin regla",
+        "strict": "Estricta",
+        "trust": "Confianza"
+      },
+      "policyHelp": {
+        "strict": "Corrige automáticamente los valores imposibles y poco plausibles con la fuente calculada si su calidad es buena, aunque la corrección automática esté desactivada en general.",
+        "trust": "No corrige nada automáticamente y solo muestra un aviso para valores imposibles."
+      },
+      "firmware": "Firmware"
+    },
+    "settings": {
+      "title": "Comprobación de valores",
+      "description": "Comprueba la distancia, el desnivel y el tiempo en movimiento de las actividades importadas en busca de valores imposibles.",
+      "autoCorrection": "Corregir automáticamente los valores imposibles",
+      "autoCorrectionHelp": "Si la opción está desactivada, solo aparecen avisos. Cada corrección se puede deshacer en la actividad.",
+      "revertAll": "Deshacer las correcciones automáticas",
+      "revertAllConfirm": "¿Restablecer todos los valores corregidos automáticamente al valor importado? Tus propias decisiones y las reglas de dispositivo se conservan.",
+      "revertAllRunning": "Deshaciendo correcciones …",
+      "revertAllNone": "No hay correcciones automáticas.",
+      "revertAllDone_one": "{{count}} valor restablecido",
+      "revertAllDone_other": "{{count}} valores restablecidos"
+    },
+    "list": {
+      "filter": "Comprobación de valores abierta",
+      "bulkConfirm": "Confirmar las correcciones automáticas",
+      "bulkConfirmHelp": "Confirma todas las correcciones automáticas abiertas; los avisos no cambian.",
+      "bulkApply": "Aplicar las sugerencias",
+      "bulkApplyHelp": "Aplica la sugerencia de cada aviso abierto; las correcciones automáticas no cambian.",
+      "bulkIgnore": "Ignorar los avisos",
+      "bulkIgnoreHelp": "Mantiene el valor importado en cada aviso abierto; las correcciones automáticas no cambian.",
+      "bulkRunning": "Procesando valores …",
+      "bulkNone": "No hay nada que procesar.",
+      "allOpen": "Todos los elementos abiertos",
+      "bulkDone_one": "{{count}} valor procesado",
+      "bulkDone_other": "{{count}} valores procesados"
+    },
+    "split": {
+      "requiresRecorded": "El desnivel de esta actividad procede del modelo de elevación. Para dividirla, se restablece la altitud grabada y después se vuelve a aplicar el modelo de elevación a la parte 1.",
+      "requiresRecordedPending": "Se está aplicando el modelo de elevación a esta actividad. Podrás dividirla cuando termine.",
+      "oneStep": "Dividir y volver a aplicar el modelo de elevación",
+      "oneStepNoDem": "Dividir (modelo de elevación no disponible después)",
+      "oneStepUnavailable": "No se puede dividir: falta el archivo original.",
+      "running": "Dividiendo la actividad …",
+      "notFound": "No se encontró la segunda parte; revisa la actividad.",
+      "alreadySplit": "La actividad ya está dividida en este punto.",
+      "inProgress": "La actividad se está dividiendo."
+    },
+    "errors": {
+      "versionConflict": "El valor se modificó entretanto. La vista se ha actualizado.",
+      "demUnavailable": "El modelo de elevación no está disponible para esta actividad.",
+      "noOriginalFile": "Falta el archivo original.",
+      "sourceUnavailable": "La fuente elegida no está disponible.",
+      "notApplicable": "No se realiza ninguna comprobación de valores para esta actividad.",
+      "generic": "No se pudo modificar el valor.",
+      "alreadyRunning": "Ya hay una tarea de este tipo en curso.",
+      "splitInProgress": "La actividad se está dividiendo; el desnivel se podrá modificar después."
     }
   },
   "placeSearch": {

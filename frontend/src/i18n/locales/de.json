@@ -1272,7 +1272,11 @@
       "shadowfsReconcile": "Dateispeicher-Konsistenzprüfung",
       "shadowfsRename": "Dateispeicher-Umbenennung",
       "compressionToggle": "Datenkompression umschalten",
-      "deviceOrphanCleanup": "Verwaiste Geräte bereinigen"
+      "deviceOrphanCleanup": "Verwaiste Geräte bereinigen",
+      "valueCheck": "Wertprüfung",
+      "streamRecompute": "Verlaufsdaten neu berechnen",
+      "valueTransition": "Wert umstellen",
+      "valueBulk": "Werte gesammelt bearbeiten"
     },
     "status": {
       "running": "Läuft",
@@ -7872,7 +7876,8 @@
       "to": "Bis",
       "countries": "Länder",
       "reset": "Filter zurücksetzen",
-      "removeFilter": "Filter entfernen: {{label}}"
+      "removeFilter": "Filter entfernen: {{label}}",
+      "valueReviewOpen": "Wertprüfung offen"
     },
     "lifts": {
       "title": "Liftfahrten",
@@ -10252,6 +10257,258 @@
         "label": "Pendeln",
         "description": "Automatisch für erkannte Pendelaktivitäten gesetzt."
       }
+    }
+  },
+  "valueCheck": {
+    "metric": {
+      "distance": "Distanz",
+      "elevation": "Höhenmeter",
+      "movingTime": "Bewegungszeit"
+    },
+    "source": {
+      "file": "Importierter Wert",
+      "fileDevice": "Importierter Wert (vom Gerät)",
+      "fileUnknown": "Importierter Wert unbekannt (vor der Wertprüfung korrigiert)",
+      "gps": "GPS-Aufzeichnung",
+      "recordingElevation": "Aufgezeichnete Höhe",
+      "recordingMovingTime": "Aus der Aufzeichnung berechnet",
+      "group": "Wert der zugehörigen Aufzeichnung",
+      "dem": "Höhenmodell (DEM)",
+      "unknownCode": "Unbekannte Quelle"
+    },
+    "fileOrigin": {
+      "device_session": "Vom Aufzeichnungsgerät gemeldet",
+      "parser_derived": "Aus den Aufzeichnungspunkten berechnet",
+      "stream_min": "Aus dem Bewegungsverlauf nach unten korrigiert",
+      "platform": "Von der Quellplattform übernommen",
+      "edited": "Manuell geändert",
+      "unknown": "Herkunft unbekannt"
+    },
+    "movingMethod": {
+      "displacement": "aus der Ortsveränderung",
+      "device_speed": "aus der Gerätegeschwindigkeit"
+    },
+    "quality": {
+      "good": "Gut",
+      "fair": "Mittel",
+      "poor": "Schwach"
+    },
+    "qualityReason": {
+      "no_gps": "Keine brauchbaren GPS-Punkte",
+      "gps_coverage_low": "GPS deckt weniger als 90 % der Zeit ab",
+      "large_gaps": "Lücke ohne GPS-Punkte von mehr als 10 Minuten",
+      "gps_rejected_high": "Viele GPS-Punkte als Ausreißer verworfen",
+      "gps_bridged": "Große Strecken über GPS-Lücken geradlinig überbrückt",
+      "stationary_heavy": "Mindestens die Hälfte der Zeit im Stillstand",
+      "altitude_gps_only": "Höhe stammt vermutlich aus dem GPS",
+      "altitude_source_unknown": "Herkunft der Höhe nicht bestimmbar",
+      "altitude_steps": "Höhensprünge ohne passende Bewegung",
+      "altitude_start_drift": "Höhe driftet in den ersten Minuten",
+      "altitude_ambiguous": "Zwei Höhenverläufe unter denselben Zeitstempeln",
+      "window_mismatch": "Aufzeichnung passt nicht zum Zeitraum der Aktivität",
+      "moving_time_device_speed": "Aus der Gerätegeschwindigkeit abgeleitet",
+      "unknownCode": "Unbekannter Hinweis"
+    },
+    "eligibility": {
+      "no_streams": "Keine Aufzeichnungsdaten vorhanden",
+      "manual": "Manuell angelegte Aktivität",
+      "multisport_parent": "Multisport-Aktivität; die Werte stehen an den Teilaktivitäten",
+      "pool_swim": "Beckenschwimmen wird nicht geprüft",
+      "open_water": "Freiwasser: Die Werte werden nur als Hinweis geprüft",
+      "virtual_or_indoor": "Virtuelle oder Indoor-Aktivität",
+      "no_gps": "Keine GPS-Daten",
+      "no_altitude": "Keine Höhendaten",
+      "distance_sensor": "Die Distanz stammt von einem Sensor, nicht aus dem GPS",
+      "unknownCode": "Wird nicht geprüft"
+    },
+    "notice": {
+      "title": {
+        "auto": "{{metric}} automatisch korrigiert: {{from}} → {{to}}",
+        "deviceRule": "{{metric}} per Geräteregel korrigiert: {{from}} → {{to}}",
+        "hint": "{{metric}} wirkt unplausibel: {{from}}, Vorschlag {{to}}",
+        "hintNoSuggestion": "{{metric}} wirkt unplausibel: {{from}}",
+        "fallback": "{{metric}}: gewählte Quelle nicht verfügbar, importierter Wert gilt",
+        "pending": "{{metric}} wird umgestellt …",
+        "failed": "{{metric}} konnte nicht umgestellt werden",
+        "split": "Aktivität wird geteilt …",
+        "splitFailedBefore": "Teilen fehlgeschlagen, die Aktivität ist unverändert",
+        "splitFailedAfter": "Geteilt, das Höhenmodell konnte auf Teil 1 nicht erneut angewendet werden"
+      },
+      "actions": {
+        "confirm": "Bestätigen",
+        "undo": "Rückgängig",
+        "details": "Details",
+        "hideDetails": "Details ausblenden",
+        "apply": "Übernehmen",
+        "ignore": "Ignorieren",
+        "retry": "Erneut versuchen",
+        "reapplyDem": "Höhenmodell erneut anwenden",
+        "openEditor": "Im Editor öffnen",
+        "refreshStatus": "Status aktualisieren"
+      },
+      "liftIncluded": "Werte inklusive Liftstrecke; die Kennzahlen oben ziehen {{lift}} ab.",
+      "started": "{{metric}} wird im Hintergrund umgestellt."
+    },
+    "reason": {
+      "dist_lower_bound": "Die importierte Distanz ({{file_value}}) ist kürzer als die Luftlinie entlang der Aufzeichnung ({{lower_bound_m}}).",
+      "dist_frozen": "Der Distanzzähler stand über {{frozen_points}} Aufzeichnungspunkte still, während sich die Position um {{frozen_distance_m}} änderte.",
+      "elev_gain": "Der importierte Aufstieg ({{file_value}}) liegt unter dem Mindestwert der Aufzeichnung ({{elev_bound_m}}); größter Anstieg zwischen zwei Punkten: {{max_rise_m}}.",
+      "elev_loss": "Der importierte Abstieg ({{file_value}}) liegt unter dem Mindestwert der Aufzeichnung ({{elev_bound_m}}); größter Abfall zwischen zwei Punkten: {{max_drop_m}}.",
+      "moving_exceeds_elapsed": "Die importierte Bewegungszeit ({{file_value}}) ist länger als die gesamte Aufzeichnungsdauer ({{elapsed_s}}).",
+      "moving_below_recording": "Die importierte Bewegungszeit ({{file_value}}) ist deutlich kürzer als die aus der Aufzeichnung berechnete ({{candidate_value}}).",
+      "dist_differs": "Die importierte Distanz ({{file_value}}) weicht von der GPS-Distanz ({{candidate_value}}) ab.",
+      "dist_group_evidence": "Die importierte Distanz ({{file_value}}) weicht von der Distanz der gleichzeitigen Aufzeichnung ({{sibling_value}}) ab.",
+      "elev_gain_differs": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
+      "elev_gain_differsBand": "Der importierte Aufstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
+      "elev_loss_differs": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ({{candidate_value}}) ab.",
+      "elev_loss_differsBand": "Der importierte Abstieg ({{file_value}}) weicht vom aufgezeichneten Wert ab, der zwischen {{candidate_value}} und {{band_upper_value}} liegt.",
+      "moving_differs": "Die importierte Bewegungszeit ({{file_value}}) weicht von der aus der Aufzeichnung berechneten ({{candidate_value}}) ab.",
+      "source_unavailable": "Die gewählte Quelle ist für diese Aktivität nicht verfügbar; der importierte Wert gilt.",
+      "dem_unavailable": "Das Höhenmodell ist für diese Aktivität nicht verfügbar; der importierte Wert gilt.",
+      "migrated": "Aus einer früheren Korrektur übernommen.",
+      "unknownCode": "Der Wert wirkt unplausibel."
+    },
+    "transitionFailure": {
+      "capability_unavailable": "Das Höhenmodell ist auf diesem Server nicht verfügbar.",
+      "no_gps": "Die Aktivität hat keine GPS-Daten.",
+      "coverage_partial": "Das Höhenmodell deckt die Strecke nicht vollständig ab.",
+      "source_unavailable": "Die gewählte Quelle ist nicht mehr verfügbar.",
+      "not_applicable": "Für diese Aktivität nicht anwendbar.",
+      "no_original_file": "Die Originaldatei fehlt.",
+      "parse_failed": "Die Originaldatei konnte nicht gelesen werden.",
+      "unsupported": "Diese Umstellung wird nicht unterstützt.",
+      "split_invalid": "Die Aktivität erlaubt das Teilen an dieser Stelle nicht mehr.",
+      "unknownCode": "Die Umstellung ist fehlgeschlagen."
+    },
+    "demReason": {
+      "capability_unavailable": "Das Höhenmodell ist auf diesem Server nicht eingerichtet.",
+      "not_checked": "Noch nicht geprüft.",
+      "no_gps": "Keine GPS-Daten.",
+      "no_original_file": "Die Originaldatei fehlt.",
+      "coverage_partial": "Höhenmodell für diese Region nicht vollständig geladen ({{pct}} %)",
+      "coverage_none": "Für diese Region ist kein Höhenmodell geladen.",
+      "unknownCode": "Das Höhenmodell ist nicht verfügbar."
+    },
+    "selector": {
+      "title": "Quelle des Werts",
+      "recordingRequiresSwitchBack": "Die aufgezeichnete Höhe wird wiederhergestellt; das Höhenmodell wird dabei entfernt.",
+      "demValueAfterApply": "Der Wert steht nach dem Anwenden fest.",
+      "groupMember": "Zugehörige Aufzeichnung",
+      "splitPending": "Die Höhe ändert sich, sobald das Teilen abgeschlossen ist."
+    },
+    "details": {
+      "title": "Details zur Prüfung",
+      "source": "Quelle",
+      "value": "Wert",
+      "quality": "Qualität",
+      "reasons": "Hinweise",
+      "fileOrigin": "Herkunft des importierten Werts",
+      "current": "Aktuell",
+      "method": "Berechnung"
+    },
+    "derived": {
+      "charts_one": "Diagramme: {{fields}} folgt der gewählten Quelle.",
+      "charts_other": "Diagramme: {{fields}} folgen der gewählten Quelle.",
+      "laps_one": "Runden: {{fields}} folgt der gewählten Quelle.",
+      "laps_other": "Runden: {{fields}} folgen der gewählten Quelle.",
+      "field": {
+        "distance_m": "Distanz",
+        "speed_ms": "Geschwindigkeit",
+        "grade_pct": "Steigung",
+        "gap_speed_ms": "Steigungsbereinigtes Tempo",
+        "vertical_speed_ms": "Vertikalgeschwindigkeit",
+        "ascent_rate_ms": "Steigrate"
+      }
+    },
+    "badge": {
+      "computed": "berechnet"
+    },
+    "recomputePending": "Abgeleitete Werte (Bestzeiten, Segmente, Anstiege) werden neu berechnet …",
+    "pollingStopped": "Status wird nicht mehr automatisch aktualisiert",
+    "deviceRule": {
+      "offerStrict": "Diese Korrektur künftig für alle Aktivitäten dieses Geräts anwenden?",
+      "offerTrust": "Den importierten Werten dieses Geräts künftig vertrauen?",
+      "accept": "Regel anlegen",
+      "dismiss": "Nein, danke",
+      "created": "Geräteregel gespeichert",
+      "deleted": "Geräteregel entfernt",
+      "applyTitle": "Regel auf vorhandene Aktivitäten anwenden",
+      "applyConfirm": "Anwenden",
+      "applyRunning": "Aktivitäten werden geprüft …",
+      "applyDone": "Die Regel wurde angewendet.",
+      "applyBusy": "Es läuft bereits eine Prüfung. Bitte warte, bis sie fertig ist.",
+      "noActivities": "Für dieses Gerät gibt es keine Aktivitäten.",
+      "count": {
+        "deviceRule_one": "{{count}} Aktivität wird per Regel korrigiert",
+        "deviceRule_other": "{{count}} Aktivitäten werden per Regel korrigiert",
+        "auto_one": "{{count}} Aktivität wird automatisch korrigiert",
+        "auto_other": "{{count}} Aktivitäten werden automatisch korrigiert",
+        "hints_one": "{{count}} Aktivität erhält einen Hinweis",
+        "hints_other": "{{count}} Aktivitäten erhalten einen Hinweis",
+        "removals_one": "{{count}} Aktivität wird auf den importierten Wert zurückgesetzt",
+        "removals_other": "{{count}} Aktivitäten werden auf den importierten Wert zurückgesetzt"
+      }
+    },
+    "deviceRules": {
+      "title": "Wertprüfung für dieses Gerät",
+      "description": "Lege fest, wie Distanz, Höhenmeter und Bewegungszeit dieses Geräts behandelt werden.",
+      "policy": {
+        "none": "Keine Regel",
+        "strict": "Streng",
+        "trust": "Vertrauen"
+      },
+      "policyHelp": {
+        "strict": "Korrigiert unmögliche und unplausible Werte automatisch auf die berechnete Quelle, wenn deren Qualität gut ist, auch wenn die automatische Korrektur allgemein ausgeschaltet ist.",
+        "trust": "Korrigiert nichts automatisch und zeigt nur bei unmöglichen Werten einen Hinweis."
+      },
+      "firmware": "Firmware"
+    },
+    "settings": {
+      "title": "Wertprüfung",
+      "description": "Prüft Distanz, Höhenmeter und Bewegungszeit importierter Aktivitäten auf unmögliche Werte.",
+      "autoCorrection": "Unmögliche Werte automatisch korrigieren",
+      "autoCorrectionHelp": "Ist die Option aus, erscheinen nur Hinweise. Jede Korrektur lässt sich in der Aktivität rückgängig machen.",
+      "revertAll": "Automatische Korrekturen zurücknehmen",
+      "revertAllConfirm": "Alle automatisch korrigierten Werte auf den importierten Wert zurücksetzen? Eigene Entscheidungen und Geräteregeln bleiben erhalten.",
+      "revertAllRunning": "Korrekturen werden zurückgenommen …",
+      "revertAllNone": "Es gibt keine automatischen Korrekturen.",
+      "revertAllDone_one": "{{count}} Wert zurückgesetzt",
+      "revertAllDone_other": "{{count}} Werte zurückgesetzt"
+    },
+    "list": {
+      "filter": "Wertprüfung offen",
+      "bulkConfirm": "Automatische Korrekturen bestätigen",
+      "bulkConfirmHelp": "Bestätigt alle offenen automatischen Korrekturen; Hinweise bleiben unverändert.",
+      "bulkApply": "Vorschläge übernehmen",
+      "bulkApplyHelp": "Übernimmt den Vorschlag aller offenen Hinweise; automatische Korrekturen bleiben unverändert.",
+      "bulkIgnore": "Hinweise ignorieren",
+      "bulkIgnoreHelp": "Behält bei allen offenen Hinweisen den importierten Wert; automatische Korrekturen bleiben unverändert.",
+      "bulkRunning": "Werte werden verarbeitet …",
+      "bulkNone": "Es gibt nichts zu verarbeiten.",
+      "allOpen": "Alle offenen Einträge",
+      "bulkDone_one": "{{count}} Wert verarbeitet",
+      "bulkDone_other": "{{count}} Werte verarbeitet"
+    },
+    "split": {
+      "requiresRecorded": "Die Höhe dieser Aktivität stammt aus dem Höhenmodell. Zum Teilen wird die aufgezeichnete Höhe wiederhergestellt und das Höhenmodell danach auf Teil 1 erneut angewendet.",
+      "requiresRecordedPending": "Für diese Aktivität wird gerade das Höhenmodell angewendet. Teilen ist möglich, sobald das abgeschlossen ist.",
+      "oneStep": "Teilen und Höhenmodell erneut anwenden",
+      "oneStepNoDem": "Teilen (Höhenmodell danach nicht verfügbar)",
+      "oneStepUnavailable": "Teilen ist nicht möglich: Die Originaldatei fehlt.",
+      "running": "Aktivität wird geteilt …",
+      "notFound": "Der zweite Teil wurde nicht gefunden; bitte die Aktivität prüfen.",
+      "alreadySplit": "Die Aktivität ist an dieser Stelle schon geteilt.",
+      "inProgress": "Die Aktivität wird gerade geteilt."
+    },
+    "errors": {
+      "versionConflict": "Der Wert wurde zwischenzeitlich geändert. Die Anzeige wurde aktualisiert.",
+      "demUnavailable": "Das Höhenmodell ist für diese Aktivität nicht verfügbar.",
+      "noOriginalFile": "Die Originaldatei fehlt.",
+      "sourceUnavailable": "Die gewählte Quelle ist nicht verfügbar.",
+      "notApplicable": "Für diese Aktivität wird keine Wertprüfung durchgeführt.",
+      "generic": "Der Wert konnte nicht geändert werden.",
+      "alreadyRunning": "Es läuft bereits ein Auftrag dieser Art.",
+      "splitInProgress": "Die Aktivität wird gerade geteilt; die Höhe kann danach wieder geändert werden."
     }
   },
   "placeSearch": {
