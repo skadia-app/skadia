@@ -283,11 +283,19 @@ export function areaErrorText(err: GeoErrorInfo): string {
         ? i18n.t('geodata.errors.insufficient_disk', { missing })
         : i18n.t('geodata.errors.insufficient_diskNoAmount')
     }
+    case 'cells_failed': {
+      const failed = num(params.failed)
+      if (failed != null) return i18n.t('geodata.errors.cells_failed', { count: failed })
+      break
+    }
     default:
       break
   }
   const key = `geodata.errors.${err.code.replace(/\./g, '_')}`
-  if (i18n.exists(key)) return i18n.t(key, { ...params, step })
+  if (i18n.exists(key)) {
+    const volume = typeof params.volume === 'string' ? volumeLabel(params.volume) : undefined
+    return i18n.t(key, { ...params, step, ...(volume ? { volume } : {}) })
+  }
   if (err.message) return i18n.t('geodata.errors.withMessage', { message: err.message })
   return i18n.t('geodata.errors.unknown', { code: err.code })
 }
