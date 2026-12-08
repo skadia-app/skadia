@@ -7,6 +7,7 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,53 @@ func ParseMaintenanceWindow(v string) (MaintenanceWindow, error) {
 		return w, fmt.Errorf("tasks.maintenance_window start and end must differ")
 	}
 	return w, nil
+}
+
+// GeodataFeatureKeys lists the features of a geodata area (geodata.AllFeatures,
+// kept in sync by a test there; duplicated here to avoid an import cycle).
+var GeodataFeatureKeys = []string{"osm_data", "elevation", "routing_brouter", "routing_badrouter", "coverage"}
+
+// GeodataDefaults is the value of the geodata.defaults setting: the features
+// and the automatic-update switch the dialog preselects for a new area.
+// Consumers restrict Features to the features this server offers.
+type GeodataDefaults struct {
+	Features   []string `json:"features"`
+	AutoUpdate bool     `json:"auto_update"`
+}
+
+// DefaultGeodataDefaults is the stored default of geodata.defaults: every
+// feature, automatic updates on.
+const DefaultGeodataDefaults = `{"features":["osm_data","elevation","routing_brouter","routing_badrouter","coverage"],"auto_update":true}`
+
+// ParseGeodataDefaults parses and validates a geodata.defaults value: both
+// fields present, at least one feature, only known features, none twice.
+func ParseGeodataDefaults(v string) (GeodataDefaults, error) {
+	var raw struct {
+		Features   []string `json:"features"`
+		AutoUpdate *bool    `json:"auto_update"`
+	}
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults must be JSON {features,auto_update}: %v", err)
+	}
+	if raw.AutoUpdate == nil {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults: auto_update is required")
+	}
+	if len(raw.Features) == 0 {
+		return GeodataDefaults{}, fmt.Errorf("geodata.defaults: features must name at least one feature")
+	}
+	seen := make(map[string]bool, len(raw.Features))
+	for _, f := range raw.Features {
+		if !slices.Contains(GeodataFeatureKeys, f) {
+			return GeodataDefaults{}, fmt.Errorf("geodata.defaults: unknown feature %q", f)
+		}
+		if seen[f] {
+			return GeodataDefaults{}, fmt.Errorf("geodata.defaults: feature %q named twice", f)
+		}
+		seen[f] = true
+	}
+	return GeodataDefaults{Features: raw.Features, AutoUpdate: *raw.AutoUpdate}, nil
 }
 
 func boolString(key string) func(string) error {
@@ -380,6 +428,15 @@ var AllKeys = []KeyDef{
 				return fmt.Errorf("tasks.geodata_max_runtime_hours must be integer 0-720, got %q", v)
 			}
 			return nil
+		},
+	},
+
+	// ── Geodata areas ───────────────────────────────────────────────────
+	{
+		Key: "geodata.defaults", Default: DefaultGeodataDefaults, Group: "geodata",
+		Validate: func(v string) error {
+			_, err := ParseGeodataDefaults(v)
+			return err
 		},
 	},
 }
