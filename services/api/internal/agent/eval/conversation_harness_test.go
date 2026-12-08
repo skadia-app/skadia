@@ -243,10 +243,19 @@ func (m *scriptedModel) stream(_ context.Context, _ agent.LLMConfig, params llmw
 			}
 			return m.emitCalls(calls)
 		}
-		// Like a model that reads the tool directory: load what is missing.
+		// Like a model that reads the tool directory: load everything the
+		// rest of the turn needs that is not offered, in one call.
 		if slices.Contains(offered, agent.MetaToolLoadTools) && m.loadCalls < 3 {
 			m.loadCalls++
-			args, _ := json.Marshal(map[string]any{"names": missing})
+			needed := []string{}
+			for _, later := range m.script[m.next:] {
+				for _, call := range later {
+					if !slices.Contains(offered, call.Tool) && !slices.Contains(needed, call.Tool) {
+						needed = append(needed, call.Tool)
+					}
+				}
+			}
+			args, _ := json.Marshal(map[string]any{"names": needed})
 			return m.emitCalls([]scriptedCall{{Tool: agent.MetaToolLoadTools, Args: args}})
 		}
 		m.missing = append(m.missing, missing...)
@@ -369,6 +378,7 @@ type turnOutcome struct {
 	Missing     []string           `json:"missing,omitempty"`
 	ScriptDone  bool               `json:"script_done,omitempty"`
 	Hops        int                `json:"hops"`
+	StopReason  string             `json:"stop_reason,omitempty"`
 	Passed      bool               `json:"passed"`
 	Failures    []string           `json:"failures,omitempty"`
 	DurationMS  int64              `json:"duration_ms"`
@@ -497,6 +507,7 @@ func runScenario(ctx context.Context, run harnessRun, scenario conversationScena
 				result.Error = event.Error
 			case agent.EventDone:
 				result.Hops = event.Hops
+				result.StopReason = event.StopReason
 			}
 		}
 		if err != nil && result.Error == "" {

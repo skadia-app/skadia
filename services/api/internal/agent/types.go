@@ -40,6 +40,22 @@ const (
 	EventError              = "chat.error"
 )
 
+// Stop reasons of chat.done. A turn that ends with chat.error, a user
+// question, or a cancellation carries no stop reason.
+const (
+	// StopReasonCompleted: the model answered in a round in which tools were
+	// still allowed (it requested no further tool calls, or it chose
+	// answer_without_tools).
+	StopReasonCompleted = "completed"
+	// StopReasonHopLimit: the round limit (ModelProfile.MaxHops) ended the
+	// tool loop. Either the answer came from the last round, which offers no
+	// tools and is only reached when every earlier counted round ended with
+	// tool calls, or the model still returned tool calls in that last round.
+	// It says that the answer was written without further tool access, not
+	// that the model would necessarily have called more tools.
+	StopReasonHopLimit = "hop_limit"
+)
+
 type SSEEvent struct {
 	Type       string          `json:"type"`
 	ID         string          `json:"id"`
@@ -61,10 +77,13 @@ type SSEEvent struct {
 	Evicted         []string          `json:"evicted,omitempty"`
 	Sources         []string          `json:"sources,omitempty"`
 	Hops            int               `json:"hops,omitempty"`
-	ContextWindow   int               `json:"context_window,omitempty"`
-	Usage           *TokenUsage       `json:"usage,omitempty"`
-	ContextUsage    *TokenUsage       `json:"context_usage,omitempty"`
-	Error           string            `json:"error,omitempty"`
+	// StopReason tells in chat.done why the tool loop ended
+	// (StopReasonCompleted or StopReasonHopLimit).
+	StopReason    string      `json:"stop_reason,omitempty"`
+	ContextWindow int         `json:"context_window,omitempty"`
+	Usage         *TokenUsage `json:"usage,omitempty"`
+	ContextUsage  *TokenUsage `json:"context_usage,omitempty"`
+	Error         string      `json:"error,omitempty"`
 }
 
 type TokenUsage struct {

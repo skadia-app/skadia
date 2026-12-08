@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	// defaultMaxHops is used when the profile sets no round limit.
 	defaultMaxHops          = 5
 	defaultResultCharFactor = 200
 	defaultContextWindow    = 8000
@@ -145,12 +146,15 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	var usage TokenUsage
 	var lastHopUsage TokenUsage
 	hasStreamedContent := false
+	maxHops := maxHopsForProfile(profile)
 	hops := 0
 	metaSteps := 0
 	firstCall := true
 	lastOffer := ""
-	for hops < defaultMaxHops {
-		toolsAllowed := hops < defaultMaxHops-1
+	stopReason := ""
+	for hops < maxHops {
+		// The last round offers no tools, so the model has to answer.
+		toolsAllowed := hops < maxHops-1
 		offer := func() []llmwire.ToolDefinition {
 			if toolsAllowed {
 				if defs := exposure.activeDefs(); len(defs) > 0 {
@@ -218,10 +222,18 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 				return fmt.Errorf("response truncated during reasoning phase (max_tokens reached)")
 			}
 			hasStreamedContent = hasStreamedContent || res.streamed
+			stopReason = StopReasonCompleted
+			if !toolsAllowed {
+				stopReason = StopReasonHopLimit
+			}
 			break
 		}
 
-		toolCalls = capRegistryToolCalls(toolCalls, profile.MaxToolsPerTurn)
+		// Every call keeps its place in the assistant message and gets a
+		// result, so call/result pairs stay complete. Calls run in the
+		// delivered order; registry calls over the per-step limit are
+		// answered with notExecutedToolResult instead of running.
+		overLimit := registryCallsOverLimit(toolCalls, profile.MaxToolsPerTurn)
 		messages = append(messages, conversationMessage{
 			Role:             "assistant",
 			Content:          res.content,
@@ -230,9 +242,16 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			ReasoningDetails: res.reasoningDetails,
 		})
 		executedRegistryTool := false
-		for _, call := range toolCalls {
+		for idx, call := range toolCalls {
 			if content, isMeta, isErr := exposure.handleMetaCall(call); isMeta {
 				messages = append(messages, conversationMessage{Role: "tool", Content: content, ToolCallID: call.ID, IsError: isErr, IsMeta: true})
+				continue
+			}
+			if overLimit[idx] {
+				if err := a.reportNotExecutedToolCall(req, call, sink); err != nil {
+					return err
+				}
+				messages = append(messages, conversationMessage{Role: "tool", Content: notExecutedToolResult, ToolCallID: call.ID})
 				continue
 			}
 			executedRegistryTool = true
@@ -263,10 +282,15 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		if err := sink.Send(SSEEvent{
 			Type: EventThinking,
 			ID:   req.MessageID,
-			Step: fmt.Sprintf(ThinkingHopFmt, hops, defaultMaxHops),
+			Step: fmt.Sprintf(ThinkingHopFmt, hops, maxHops),
 		}); err != nil {
 			return err
 		}
+	}
+	if stopReason == "" {
+		// The loop ran out of rounds: the model returned tool calls even in
+		// the last round.
+		stopReason = StopReasonHopLimit
 	}
 
 	if !hasStreamedContent && hops > 0 {
@@ -306,7 +330,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		}
 	}
 
-	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, ContextWindow: contextWindow}
+	done := SSEEvent{Type: EventDone, ID: req.MessageID, Sources: []string{"llm"}, Hops: hops, StopReason: stopReason, ContextWindow: contextWindow}
 	if usage.TotalTokens > 0 {
 		done.Usage = &usage
 	}
@@ -321,13 +345,16 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 		maxTokens = profile.MaxResponseTokens
 	}
 	params := llmwire.ChatRequest{
-		Model:                    cfg.Model,
-		Messages:                 toLLMMessages(messages),
-		Temperature:              floatPtr(profile.Temperature),
-		TopP:                     floatPtr(profile.TopP),
-		MaxTokens:                intPtr(maxTokens),
-		IncludeUsage:             cfg.SupportsStreamingUsage(),
-		DisableParallelToolCalls: allowTools && toolChoice != "none" && cfg.SupportsParallelToolControl(),
+		Model:        cfg.Model,
+		Messages:     toLLMMessages(messages),
+		Temperature:  floatPtr(profile.Temperature),
+		TopP:         floatPtr(profile.TopP),
+		MaxTokens:    intPtr(maxTokens),
+		IncludeUsage: cfg.SupportsStreamingUsage(),
+		// Parallel tool calls are only switched off when the profile allows a
+		// single registry call per step; otherwise calls over the limit get a
+		// not_executed result.
+		DisableParallelToolCalls: allowTools && toolChoice != "none" && profile.MaxToolsPerTurn <= 1 && cfg.SupportsParallelToolControl(),
 	}
 	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
 		params.PresencePenalty = floatPtr(profile.PresencePenalty)
@@ -545,15 +572,7 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 		}
 		return resultText, false, fmt.Errorf("tool %q was not available for this turn", call.Name)
 	}
-	var publicArgs json.RawMessage
-	if gate, ok := a.tools.(interface {
-		PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool)
-	}); ok {
-		if sanitized, include := gate.PublicToolCallArgs(call.Name, args); include {
-			publicArgs = sanitized
-		}
-	}
-	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: publicArgs}); err != nil {
+	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args)}); err != nil {
 		return "", false, err
 	}
 	if a.tools == nil {
@@ -592,29 +611,69 @@ func (a *Agent) executeToolCall(ctx context.Context, req ChatRequest, call pendi
 	return resultText, false, err
 }
 
-// capRegistryToolCalls keeps at most maxCalls registry tool calls of a step;
-// meta tool calls are not counted.
-func capRegistryToolCalls(calls []pendingToolCall, maxCalls int) []pendingToolCall {
+// notExecutedToolResult is the tool result of a registry call over the
+// per-step limit. The model may call the tool again in the next step.
+const notExecutedToolResult = `{"status":"not_executed","reason":"per_step_limit"}`
+
+// maxHopsForProfile returns the round limit of a turn.
+func maxHopsForProfile(profile *ModelProfile) int {
+	if profile == nil || profile.MaxHops <= 0 {
+		return defaultMaxHops
+	}
+	return profile.MaxHops
+}
+
+// registryCallsOverLimit marks, in delivered order, the registry tool calls
+// of a step after the first maxCalls. Meta tool calls are never marked and do
+// not count towards the limit.
+func registryCallsOverLimit(calls []pendingToolCall, maxCalls int) []bool {
 	if maxCalls <= 0 {
 		maxCalls = 1
 	}
-	out := make([]pendingToolCall, 0, len(calls))
+	over := make([]bool, len(calls))
 	registry := 0
-	for _, call := range calls {
+	skipped := 0
+	for idx, call := range calls {
 		if isMetaTool(call.Name) {
-			out = append(out, call)
 			continue
 		}
 		if registry >= maxCalls {
+			over[idx] = true
+			skipped++
 			continue
 		}
 		registry++
-		out = append(out, call)
 	}
-	if dropped := len(calls) - len(out); dropped > 0 {
-		slog.Warn("chat tool-call cap reached", "count", len(calls), "max", maxCalls)
+	if skipped > 0 {
+		slog.Info("chat tool calls over the per-step limit", "count", len(calls), "max", maxCalls, "not_executed", skipped)
 	}
-	return out
+	return over
+}
+
+// publicToolCallArgs returns the arguments of a call that may be shown to the
+// user, or nil.
+func (a *Agent) publicToolCallArgs(name string, args json.RawMessage) json.RawMessage {
+	if gate, ok := a.tools.(interface {
+		PublicToolCallArgs(toolName string, args json.RawMessage) (json.RawMessage, bool)
+	}); ok {
+		if sanitized, include := gate.PublicToolCallArgs(name, args); include {
+			return sanitized
+		}
+	}
+	return nil
+}
+
+// reportNotExecutedToolCall sends the call and its not_executed result like a
+// regular tool call, so it shows in the chat and in the stored history.
+func (a *Agent) reportNotExecutedToolCall(req ChatRequest, call pendingToolCall, sink SSESink) error {
+	args := json.RawMessage(call.Args)
+	if len(strings.TrimSpace(string(args))) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	if err := sink.Send(SSEEvent{Type: EventToolCall, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Args: a.publicToolCallArgs(call.Name, args)}); err != nil {
+		return err
+	}
+	return sink.Send(SSEEvent{Type: EventToolResult, ID: req.MessageID, ToolCallID: call.ID, Tool: call.Name, Summary: notExecutedToolResult})
 }
 
 // fitExposedRequest fits a request into the context window. It trims, in

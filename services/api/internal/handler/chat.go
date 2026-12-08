@@ -517,17 +517,7 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 		if len(snap.sources) > 0 {
 			sourcesJSON, _ = json.Marshal(snap.sources)
 		}
-		meta := persistedChatMetadata{
-			LoadedTools:   snap.loadedTools,
-			Confirmations: snap.confirmations,
-			Usage:         snap.usage,
-			ContextUsage:  snap.contextUsage,
-			Hops:          snap.hops,
-			ContextWindow: snap.contextWindow,
-		}
-		if meta.LoadedTools != nil || len(meta.Confirmations) > 0 || meta.Usage != nil || meta.ContextUsage != nil || meta.Hops > 0 || meta.ContextWindow > 0 {
-			metadataJSON, _ = json.Marshal(meta)
-		}
+		metadataJSON = snap.metadataJSON()
 		assistantMsg := &model.ChatMessage{
 			SessionID: sessionID,
 			Role:      "assistant",
@@ -576,7 +566,9 @@ type persistedChatMetadata struct {
 	Usage         *agent.TokenUsage       `json:"usage,omitempty"`
 	ContextUsage  *agent.TokenUsage       `json:"context_usage,omitempty"`
 	Hops          int                     `json:"hops,omitempty"`
-	ContextWindow int                     `json:"context_window,omitempty"`
+	// StopReason is the stop_reason of chat.done (completed or hop_limit).
+	StopReason    string `json:"stop_reason,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
 }
 
 type chatPersistSnapshot struct {
@@ -588,8 +580,28 @@ type chatPersistSnapshot struct {
 	usage         *agent.TokenUsage
 	contextUsage  *agent.TokenUsage
 	hops          int
+	stopReason    string
 	contextWindow int
 	isError       bool
+}
+
+// metadataJSON returns the value of chat_messages.metadata, or nil when the
+// turn has no metadata.
+func (snap chatPersistSnapshot) metadataJSON() []byte {
+	meta := persistedChatMetadata{
+		LoadedTools:   snap.loadedTools,
+		Confirmations: snap.confirmations,
+		Usage:         snap.usage,
+		ContextUsage:  snap.contextUsage,
+		Hops:          snap.hops,
+		StopReason:    snap.stopReason,
+		ContextWindow: snap.contextWindow,
+	}
+	if meta.LoadedTools == nil && len(meta.Confirmations) == 0 && meta.Usage == nil && meta.ContextUsage == nil && meta.Hops == 0 && meta.StopReason == "" && meta.ContextWindow == 0 {
+		return nil
+	}
+	raw, _ := json.Marshal(meta)
+	return raw
 }
 
 type chatPersistSink struct {
@@ -603,6 +615,7 @@ type chatPersistSink struct {
 	usage            *agent.TokenUsage
 	contextUsage     *agent.TokenUsage
 	hops             int
+	stopReason       string
 	contextWindow    int
 	doneSent         bool
 	errorSent        bool
@@ -660,6 +673,7 @@ func (s *chatPersistSink) snapshot() chatPersistSnapshot {
 		usage:         usageCopy,
 		contextUsage:  ctxUsageCopy,
 		hops:          s.hops,
+		stopReason:    s.stopReason,
 		contextWindow: s.contextWindow,
 		isError:       s.isError,
 	}
@@ -792,6 +806,7 @@ func (s *chatPersistSink) Send(event agent.SSEEvent) error {
 		s.doneSent = true
 		s.sources = append([]string(nil), event.Sources...)
 		s.hops = event.Hops
+		s.stopReason = event.StopReason
 		s.contextWindow = event.ContextWindow
 		if event.Usage != nil {
 			cp := *event.Usage
