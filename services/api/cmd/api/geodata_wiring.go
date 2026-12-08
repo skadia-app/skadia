@@ -56,8 +56,11 @@ type geodataRuntime struct {
 	refresher  *geodata.Refresher
 	rebuilder  *geodata.DerivedRebuilder
 	gate       *geodata.AdoptionGate
-	handler    *handler.GeodataHandler
-	adoptEnv   geodata.AdoptEnv
+	// inventory records grid files geo_artifacts does not know yet; one
+	// instance for the storage listing and the reconcile run start.
+	inventory *geodata.InventoryPass
+	handler   *handler.GeodataHandler
+	adoptEnv  geodata.AdoptEnv
 }
 
 // newGeodataRuntime wires the reload hooks, the steps of applying areas,
@@ -132,6 +135,7 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 	rc := geodata.NewReconcileConfig(pool, geodata.NewSteps(stepsCfg), env, d.settings)
 	rc.VersionChanged = reloader.VersionBumped
 	gate := geodata.NewAdoptionGate(pool)
+	inventory := geodata.NewInventoryPass(pool, dirs)
 
 	return geodataRuntime{
 		reloader:   reloader,
@@ -140,15 +144,19 @@ func newGeodataRuntime(d geodataDeps) geodataRuntime {
 		rebuilder: geodata.NewDerivedRebuilder(geodata.RebuildDerivedConfig{
 			DB: pool, Policy: policy, Versions: versions,
 		}),
-		gate: gate,
+		gate:      gate,
+		inventory: inventory,
 		handler: &handler.GeodataHandler{
-			DB:          pool,
-			Volumes:     volumes,
-			Configured:  configured,
-			Settings:    d.settings,
-			Sizes:       env.Sizes,
-			Replication: env.Replication,
-			Adopted:     geodataAdopted(gate, pool),
+			DB:            pool,
+			Volumes:       volumes,
+			Configured:    configured,
+			Settings:      d.settings,
+			Sizes:         env.Sizes,
+			Replication:   env.Replication,
+			Adopted:       geodataAdopted(gate, pool),
+			Versions:      versions,
+			Policy:        policy,
+			InventoryPass: inventory,
 		},
 		adoptEnv: geodata.AdoptEnv{Dirs: dirs, Configured: configured},
 	}
