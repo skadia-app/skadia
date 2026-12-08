@@ -437,13 +437,17 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 		t.Fatalf("fusionQueueTimers after StopPendingTimers = %d, want 0", remainingTimers)
 	}
 
-	// Verify shutdown.IsClosed() blocks new triggers and failInterruptedJob hides
-	// restart-interrupted fusion_queue_compute rows without notifying.
+	// Verify shutdown.IsClosed() blocks new triggers and restart-interrupted
+	// fusion_queue_compute rows (as the scheduler's reaper ends them) stay
+	// hidden from the active jobs.
 	jobID, created, err := db.InsertBackgroundJobGuarded(ctx, userID, "fusion_queue_compute", nil, nil, 0)
 	if err != nil || !created {
 		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
 	}
-	h.failInterruptedJob(ctx, database.BackgroundJob{ID: jobID, JobType: "fusion_queue_compute"})
+	if _, err := db.Pool.Exec(ctx,
+		`UPDATE background_jobs SET status = 'failed', finished_at = now(), error = 'interrupted' WHERE id = $1`, jobID); err != nil {
+		t.Fatalf("mark interrupted: %v", err)
+	}
 	active, err := db.ListActiveBackgroundJobs(ctx, userID, false, nil)
 	if err != nil {
 		t.Fatalf("ListActiveBackgroundJobs: %v", err)

@@ -12,7 +12,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	osmpkg "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 func (h *Handler) BuildCoverage(w http.ResponseWriter, r *http.Request) {
@@ -69,18 +69,18 @@ func (h *Handler) BuildCoverage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entityName := "Coverage-Grids"
-	jobID, created, err := h.DB.InsertBackgroundJobGuarded(r.Context(), userID,
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID,
 		"coverage_build", nil, &entityName, 0)
 	if err != nil {
 		httputil.WriteError(w, http.StatusInternalServerError, "Job creation failed", err.Error(), r.URL.Path)
 		return
 	}
-	if !created {
-		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_running"})
+	if busy {
+		writeGeodataBusy(w, "coverage_build")
 		return
 	}
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		err := coverage.RunBuildCoverage(ctx, h.DB.Pool, opts, func(current, total int64) {
 			if current == 0 && total > 0 {
 				_ = h.DB.UpdateBackgroundJobTotal(ctx, jobID, total)
@@ -89,7 +89,7 @@ func (h *Handler) BuildCoverage(w http.ResponseWriter, r *http.Request) {
 			}
 		})
 		if err != nil {
-			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, err.Error())
+			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, true, legacyJobErrorText(ctx, err))
 		} else {
 			_ = h.DB.CompleteBackgroundJob(context.Background(), jobID, false, "")
 			capabilities.InvalidateCache()

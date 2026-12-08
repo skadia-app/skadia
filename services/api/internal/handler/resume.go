@@ -13,6 +13,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/bestefforts"
 	"github.com/skadia-app/skadia/services/api/internal/database"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 // resumableJobTypes defines which job types can be automatically resumed after
@@ -31,128 +32,93 @@ var segmentRecalculationWorkerRunning atomic.Bool
 // Jobs older than this are considered truly stuck and will be marked as failed.
 const maxResumableJobAge = 4 * time.Hour
 
-// ResumeInterruptedJobs inspects all background_jobs with status='running'
-// (leftovers from the previous server process) and either resumes or cancels them.
-// Must be called after the Handler is fully initialised.
+// ResumeInterruptedJobs restarts the worker of segment recalculation runs
+// that a previous process left unfinished. The runs keep their own lease
+// (segment_recalculation_runs.claimed_by), so calling it on every instance at
+// startup is safe. Interrupted background_jobs rows are handled by the
+// scheduler's reaper, which resumes them through IsResumableJob and ResumeJob.
 func (h *Handler) ResumeInterruptedJobs(ctx context.Context) {
-	// Reset aggressive PG import settings that may persist after container crash
-	for _, stmt := range []string{
-		"ALTER SYSTEM RESET maintenance_work_mem",
-		"ALTER SYSTEM RESET max_parallel_maintenance_workers",
-		"ALTER SYSTEM RESET work_mem",
-		"ALTER SYSTEM RESET max_parallel_workers_per_gather",
-		"SELECT pg_reload_conf()",
-	} {
-		if _, err := h.DB.Pool.Exec(ctx, stmt); err != nil {
-			slog.Warn("resume: PG settings reset failed (non-fatal)", "error", err)
-		}
-	}
-
-	// Kill stale PostgreSQL queries from previous API instance.
-	// After a container restart, orphaned connections may still hold row locks
-	// from long-running enrichment UPDATEs or import DELETEs. Our new pool
-	// connections are <2s old, so any query running >2min belongs to the old instance.
-	var terminated int
-	rows, err := h.DB.Pool.Query(ctx, `
-		SELECT pg_terminate_backend(pid), pid, left(query, 80), query_start
-		FROM pg_stat_activity
-		WHERE usename = current_user
-		  AND pid != pg_backend_pid()
-		  AND (
-			(state = 'active' AND query_start < now() - interval '2 minutes')
-			OR (state = 'idle in transaction' AND state_change < now() - interval '2 minutes')
-		  )`)
-	if err != nil {
-		slog.Warn("resume: stale connection query failed (non-fatal)", "error", err)
-	} else {
-		defer rows.Close()
-		for rows.Next() {
-			var ok bool
-			var pid int
-			var query string
-			var queryStart time.Time
-			if scanErr := rows.Scan(&ok, &pid, &query, &queryStart); scanErr == nil && ok {
-				terminated++
-				slog.Warn("resume: terminated stale connection",
-					"pid", pid, "running_since", queryStart, "query", query)
-			}
-		}
-	}
-	if terminated > 0 {
-		slog.Info("resume: terminated stale connections from previous instance", "count", terminated)
-	}
-
-	// Stale 'importing' regions zurücksetzen (Import war nicht abgeschlossen).
-	// Must run unconditionally — even when no stale background_jobs exist,
-	// osm_import_regions can be stuck on 'importing' from a crashed import.
-	if res, err := h.DB.Pool.Exec(ctx,
-		`UPDATE osm_import_regions SET status = 'failed' WHERE status = 'importing'`); err != nil {
-		slog.Warn("resume: failed to reset stale importing regions", "error", err)
-	} else if res.RowsAffected() > 0 {
-		slog.Info("resume: reset stale importing regions", "count", res.RowsAffected())
-	}
-
 	h.resumeSegmentRecalculationRuns(ctx)
-
-	jobs, err := h.DB.ListStaleRunningJobs(ctx)
-	if err != nil {
-		slog.Warn("resume: failed to list stale jobs", "error", err)
-		return
-	}
-	if len(jobs) == 0 {
-		return
-	}
-
-	slog.Info("resume: found stale running jobs", "count", len(jobs))
-
-	for _, job := range jobs {
-		age := time.Since(job.StartedAt)
-
-		// Too old — definitely stuck, not just interrupted.
-		if age > maxResumableJobAge {
-			slog.Warn("resume: job too old, marking failed",
-				"job_id", job.ID, "job_type", job.JobType, "age", age.Round(time.Second))
-			h.failInterruptedJob(ctx, job)
-			continue
-		}
-
-		if !resumableJobTypes[job.JobType] {
-			slog.Info("resume: non-resumable job type, marking failed",
-				"job_id", job.ID, "job_type", job.JobType)
-			h.failInterruptedJob(ctx, job)
-			continue
-		}
-		if !h.resumeJobAllowedByCapabilities(job.JobType) {
-			slog.Warn("resume: job blocked by deployment capabilities, marking failed",
-				"job_id", job.ID, "job_type", job.JobType, "deployment_profile", h.deploymentProfile())
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
-			continue
-		}
-
-		switch job.JobType {
-		case "segment_recompute":
-			h.resumeSegmentRecompute(job)
-		case "segment_publish":
-			h.resumeSegmentPublish(job)
-		case "recalc_best_efforts":
-			h.resumeBestEffortsRecalc(job)
-		case "recalc_best_efforts_all":
-			h.resumeAllUsersBestEffortsRecalc(job)
-		default:
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
-		}
-	}
-
 }
 
-func (h *Handler) failInterruptedJob(ctx context.Context, job database.BackgroundJob) {
-	if job.JobType == "fusion_queue_compute" {
-		_ = h.DB.CompleteBackgroundJobWithOptions(ctx, job.ID, true, "interrupted", database.CompleteJobOptions{
-			SuppressFailureNotification: true,
-		})
+// IsResumableJob reports whether an orphaned background job may be resumed:
+// its type is resumable, it is not older than maxResumableJobAge, and this
+// deployment can run it. The scheduler fails every other orphan as
+// interrupted.
+func (h *Handler) IsResumableJob(j tasks.LegacyJob) bool {
+	if !resumableJobTypes[j.JobType] {
+		return false
+	}
+	if time.Since(j.StartedAt) > maxResumableJobAge {
+		return false
+	}
+	if !h.resumeJobAllowedByCapabilities(j.JobType) {
+		return false
+	}
+	switch j.JobType {
+	case "recalc_best_efforts", "recalc_best_efforts_all":
+		return h.BestEfforts != nil
+	}
+	return true
+}
+
+// ResumeJob starts the resume function of a job the scheduler has taken
+// over. The function runs through tasks.GoJob; the row is already owned by
+// this process.
+func (h *Handler) ResumeJob(j tasks.LegacyJob) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	job, err := h.DB.GetBackgroundJobByType(ctx, j.UserID, j.JobType, j.ID)
+	cancel()
+	if err != nil || job == nil {
+		slog.Warn("resume: loading taken-over job failed", "job_id", j.ID, "job_type", j.JobType, "error", err)
+		h.failUnresumableJob(j.ID)
 		return
 	}
-	_ = h.DB.FailBackgroundJob(ctx, job.ID)
+	if job.Status != "running" {
+		return
+	}
+	switch job.JobType {
+	case "segment_recompute":
+		h.resumeSegmentRecompute(*job)
+	case "segment_publish":
+		h.resumeSegmentPublish(*job)
+	case "recalc_best_efforts":
+		h.resumeBestEffortsRecalc(*job)
+	case "recalc_best_efforts_all":
+		h.resumeAllUsersBestEffortsRecalc(*job)
+	default:
+		h.failUnresumableJob(job.ID)
+	}
+}
+
+// failUnresumableJob ends a taken-over job that cannot be resumed the way the
+// reaper ends an orphan: failed with error 'interrupted', without a
+// notification.
+func (h *Handler) failUnresumableJob(jobID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = h.DB.CompleteBackgroundJobWithOptions(ctx, jobID, true, tasks.CodeInterrupted, database.CompleteJobOptions{
+		SuppressFailureNotification: true,
+	})
+}
+
+// finishResumedJob ends the row of a resume function whose work returned.
+// When the process is stopping or lost the row, the row stays running so
+// that the reaper hands it to a live worker; otherwise it is completed, as
+// failed with the stop code when ctx was cancelled.
+func (h *Handler) finishResumedJob(ctx context.Context, jobID string, workErr error) {
+	if keepRowForHandOver(ctx) {
+		slog.Info("resume: job stopped, left for the next worker", "job_id", jobID, "reason", legacyJobStopCode(ctx))
+		return
+	}
+	failed := workErr != nil || ctx.Err() != nil
+	errText := ""
+	if failed {
+		errText = legacyJobErrorText(ctx, workErr)
+	}
+	if err := h.DB.CompleteBackgroundJob(context.Background(), jobID, failed, errText); err != nil {
+		slog.Warn("resume: complete job failed", "job_id", jobID, "error", err)
+	}
 }
 
 func (h *Handler) resumeSegmentRecalculationRuns(ctx context.Context) {
@@ -230,11 +196,11 @@ func bestEffortsCheckpointFromJob(job database.BackgroundJob) allUsersBestEffort
 
 func (h *Handler) resumeBestEffortsRecalc(job database.BackgroundJob) {
 	if h.BestEfforts == nil {
-		_ = h.DB.FailBackgroundJob(context.Background(), job.ID)
+		h.failUnresumableJob(job.ID)
 		return
 	}
 	checkpoint := bestEffortsCheckpointFromJob(job)
-	shutdown.Go(job.ID, func(ctx context.Context) {
+	tasks.GoJob(job.ID, func(ctx context.Context) {
 		err := h.BestEfforts.RecalcAllFromCheckpoint(ctx, job.UserID, checkpoint.LastActivityID, func(progress bestefforts.RecalcProgress) {
 			_ = h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(progress.Done))
 			if progress.Total > 0 {
@@ -248,22 +214,20 @@ func (h *Handler) resumeBestEffortsRecalc(job database.BackgroundJob) {
 				TotalUsers:     1,
 			})
 		})
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			slog.Error("resume: best-efforts recalc failed", "job_id", job.ID, "user_id", job.UserID, "error", err)
-			_ = h.DB.CompleteBackgroundJob(context.Background(), job.ID, true, err.Error())
-			return
 		}
-		_ = h.DB.CompleteBackgroundJob(context.Background(), job.ID, false, "")
+		h.finishResumedJob(ctx, job.ID, err)
 	})
 }
 
 func (h *Handler) resumeAllUsersBestEffortsRecalc(job database.BackgroundJob) {
 	if h.BestEfforts == nil {
-		_ = h.DB.FailBackgroundJob(context.Background(), job.ID)
+		h.failUnresumableJob(job.ID)
 		return
 	}
 	checkpoint := bestEffortsCheckpointFromJob(job)
-	shutdown.Go(job.ID, func(ctx context.Context) {
+	tasks.GoJob(job.ID, func(ctx context.Context) {
 		runAllUsersBestEffortsRecalcFromCheckpoint(ctx, h.DB, h.BestEfforts, job.ID, checkpoint)
 	})
 }
@@ -277,20 +241,18 @@ func (h *Handler) resumeSegmentPublish(job database.BackgroundJob) {
 	}
 	if segmentID == "" {
 		slog.Warn("resume: segment_publish job has no entity_id", "job_id", job.ID)
-		_ = h.DB.FailBackgroundJob(context.Background(), job.ID)
+		h.failUnresumableJob(job.ID)
 		return
 	}
 
 	slog.Info("resume: restarting segment publish recompute",
 		"job_id", job.ID, "segment_id", segmentID)
 
-	shutdown.Go("resume-segment-publish-"+segmentID, func(ctx context.Context) {
-		failed := false
-
+	tasks.GoJob(job.ID, func(ctx context.Context) {
 		ids, err := h.DB.ListAllActivityIDsForSegmentRecompute(ctx, segmentID)
 		if err != nil {
 			slog.Error("resume segment_publish: list activities failed", "job_id", job.ID, "error", err)
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
+			h.finishResumedJob(ctx, job.ID, err)
 			return
 		}
 
@@ -299,6 +261,9 @@ func (h *Handler) resumeSegmentPublish(job database.BackgroundJob) {
 		}
 
 		for i, actID := range ids {
+			if ctx.Err() != nil {
+				break
+			}
 			act, err := h.DB.GetActivity(ctx, actID)
 			if err != nil || act == nil {
 				continue
@@ -313,15 +278,17 @@ func (h *Handler) resumeSegmentPublish(job database.BackgroundJob) {
 				h.DB.UpdateBackgroundJobProgress(ctx, job.ID, int64(i+1))
 			}
 		}
+		if ctx.Err() != nil {
+			h.finishResumedJob(ctx, job.ID, nil)
+			return
+		}
 		slog.Info("resume segment_publish: recompute done", "job_id", job.ID, "segment_id", segmentID)
 
 		if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
 			slog.Warn("resume segment_publish: final rank update failed", "segment_id", segmentID, "error", err)
 		}
 
-		if err := h.DB.CompleteBackgroundJob(ctx, job.ID, failed, ""); err != nil {
-			slog.Warn("resume segment_publish: complete job failed", "job_id", job.ID, "error", err)
-		}
+		h.finishResumedJob(ctx, job.ID, nil)
 	})
 }
 
@@ -334,21 +301,19 @@ func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
 	}
 	if segmentID == "" {
 		slog.Warn("resume: segment_recompute job has no entity_id", "job_id", job.ID)
-		_ = h.DB.FailBackgroundJob(context.Background(), job.ID)
+		h.failUnresumableJob(job.ID)
 		return
 	}
 
 	slog.Info("resume: restarting segment recompute",
 		"job_id", job.ID, "segment_id", segmentID, "user_id", job.UserID)
 
-	shutdown.Go("resume-segment-recompute-"+segmentID, func(ctx context.Context) {
-		failed := false
-
+	tasks.GoJob(job.ID, func(ctx context.Context) {
 		// List activity IDs and reset progress.
 		ids, err := h.DB.ListActivityIDsForSegmentRecompute(ctx, job.UserID, segmentID)
 		if err != nil {
 			slog.Error("resume: list activities failed", "job_id", job.ID, "error", err)
-			_ = h.DB.FailBackgroundJob(ctx, job.ID)
+			h.finishResumedJob(ctx, job.ID, err)
 			return
 		}
 
@@ -357,6 +322,9 @@ func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
 		}
 
 		for i, actID := range ids {
+			if ctx.Err() != nil {
+				break
+			}
 			if err := h.recomputeSegmentEffortsForActivity(ctx, segmentID, actID, job.UserID); err != nil {
 				slog.Warn("resume: activity match failed",
 					"segment_id", segmentID,
@@ -370,14 +338,16 @@ func (h *Handler) resumeSegmentRecompute(job database.BackgroundJob) {
 				}
 			}
 		}
+		if ctx.Err() != nil {
+			h.finishResumedJob(ctx, job.ID, nil)
+			return
+		}
 		slog.Info("resume: segment recompute done", "job_id", job.ID, "segment_id", segmentID)
 
 		if err := h.DB.UpdateSegmentEffortRanks(ctx, segmentID); err != nil {
 			slog.Warn("resume: final rank update failed", "segment_id", segmentID, "error", err)
 		}
 
-		if err := h.DB.CompleteBackgroundJob(ctx, job.ID, failed, ""); err != nil {
-			slog.Warn("resume: complete job failed", "job_id", job.ID, "error", err)
-		}
+		h.finishResumedJob(ctx, job.ID, nil)
 	})
 }
