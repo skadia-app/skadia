@@ -42,6 +42,7 @@ func TestDeleteOSMRegionRefreshesCountryIndexInBackground(t *testing.T) {
 	cleanup := func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM public.osm_import_regions WHERE region_id = $1`, region)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM public.osm_boundaries WHERE osm_id = $1`, osmID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM public.background_jobs WHERE job_type = 'osm_delete' AND entity_id = $1`, region)
 		_, _ = osm.RefreshCountryBoundaryIndex(context.Background(), pool, true)
 	}
 	cleanup()
@@ -83,6 +84,15 @@ func TestDeleteOSMRegionRefreshesCountryIndexInBackground(t *testing.T) {
 	h.DeleteOSMRegion(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var jobStatus, jobUser string
+	if err := pool.QueryRow(ctx, `
+		SELECT status, user_id FROM public.background_jobs
+		WHERE job_type = 'osm_delete' AND entity_id = $1`, region).Scan(&jobStatus, &jobUser); err != nil {
+		t.Fatalf("osm_delete job row: %v", err)
+	}
+	if jobStatus != "completed" || jobUser != database.SystemJobUserID {
+		t.Fatalf("osm_delete job = (%s, %s), want (completed, %s)", jobStatus, jobUser, database.SystemJobUserID)
 	}
 
 	deadline := time.Now().Add(30 * time.Second)
