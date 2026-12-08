@@ -7496,6 +7496,7 @@
       },
       "origin": {
         "core": "Always included",
+        "core_fill": "Preloaded",
         "previous_turn": "From the previous reply",
         "load_tools": "Loaded on demand"
       },
