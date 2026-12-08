@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -178,14 +179,19 @@ type RuleTraitOption struct {
 
 // SubTypeDef describes a sub-sport variation within a parent sport.
 type SubTypeDef struct {
-	SubType          string           `json:"sub_type"`
-	LabelDE          string           `json:"label_de"`
-	DetailDE         string           `json:"detail_de"`
-	AutoTitleDE      string           `json:"auto_title_de"`
-	MovingThreshold  *float64         `json:"moving_threshold,omitempty"`
-	Selectable       bool             `json:"selectable"`
-	Traits           SportTraits      `json:"traits"`
-	ModifierDefaults ModifierDefaults `json:"modifier_defaults,omitempty"`
+	SubType     string `json:"sub_type"`
+	LabelDE     string `json:"label_de"`
+	DetailDE    string `json:"detail_de"`
+	AutoTitleDE string `json:"auto_title_de"`
+	// Labels, Details and AutoTitles hold the per-locale texts keyed by
+	// interface locale; the *DE fields remain for existing callers.
+	Labels           map[string]string `json:"-"`
+	Details          map[string]string `json:"-"`
+	AutoTitles       map[string]string `json:"-"`
+	MovingThreshold  *float64          `json:"moving_threshold,omitempty"`
+	Selectable       bool              `json:"selectable"`
+	Traits           SportTraits       `json:"traits"`
+	ModifierDefaults ModifierDefaults  `json:"modifier_defaults,omitempty"`
 }
 
 // SportDef holds every piece of metadata for a single sport type.
@@ -194,6 +200,8 @@ type SportDef struct {
 	CategoryKey      string                `json:"category_key"`
 	LabelDE          string                `json:"label_de"`
 	AutoTitleDE      string                `json:"auto_title_de"`
+	Labels           map[string]string     `json:"-"`
+	AutoTitles       map[string]string     `json:"-"`
 	SegmentGroup     string                `json:"segment_group"`
 	TypicallyHasGPS  bool                  `json:"typically_has_gps"`
 	MovingThreshold  float64               `json:"moving_threshold"`
@@ -639,6 +647,8 @@ func titleCase(s string) string {
 }
 
 func cloneSportDef(def SportDef) SportDef {
+	def.Labels = maps.Clone(def.Labels)
+	def.AutoTitles = maps.Clone(def.AutoTitles)
 	def.Traits = cloneSportTraits(def.Traits)
 	def.ModifierDefaults = cloneModifierDefaults(def.ModifierDefaults)
 	def.SubTypeOrder = append([]string(nil), def.SubTypeOrder...)
@@ -653,6 +663,9 @@ func cloneSportDef(def SportDef) SportDef {
 }
 
 func cloneSubTypeDef(def SubTypeDef) SubTypeDef {
+	def.Labels = maps.Clone(def.Labels)
+	def.Details = maps.Clone(def.Details)
+	def.AutoTitles = maps.Clone(def.AutoTitles)
 	def.Traits = cloneSportTraits(def.Traits)
 	def.ModifierDefaults = cloneModifierDefaults(def.ModifierDefaults)
 	if def.MovingThreshold != nil {
