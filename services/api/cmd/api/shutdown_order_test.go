@@ -68,3 +68,34 @@ func TestMainStopsServingThroughStopServing(t *testing.T) {
 		t.Fatal("main calls srv.Shutdown outside stopServing")
 	}
 }
+
+// After the worker registration every startup failure goes through
+// exitStartup, which removes the worker row before the process exits.
+func TestMainDeregistersTheWorkerOnFailedStartup(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	text := string(source)
+	start := strings.Index(text, "exitStartup := func(code int) {")
+	if start < 0 {
+		t.Fatal("main has no exitStartup after the worker registration")
+	}
+	if reg := strings.Index(text, "taskEngine.RegisterWorker(ctx)"); reg < 0 || reg > start {
+		t.Fatal("exitStartup must follow the worker registration")
+	}
+	end := strings.Index(text[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("end of main not found")
+	}
+	body := text[start : start+end]
+	if n := strings.Count(body, "os.Exit("); n != 1 {
+		t.Fatalf("main calls os.Exit %d times after the registration, want only the one inside exitStartup", n)
+	}
+	if !strings.Contains(body, "taskEngine.Deregister(") {
+		t.Fatal("exitStartup does not deregister the worker")
+	}
+	if strings.Contains(body, "exitIfMaintenanceMode(ctx, db.Pool, os.Exit)") {
+		t.Fatal("the maintenance mode check after the registration exits without deregistering")
+	}
+}
