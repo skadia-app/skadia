@@ -10211,7 +10211,9 @@
       "derivedFrom": "I dati di routing si basano sui dati cartografici del {{date}}",
       "derivedOutdated": "I dati di routing si basano su dati cartografici più vecchi",
       "slowUpdate": "Un aggiornamento dura circa {{duration}}, più della pianificazione (ogni {{period}}): aggiornato circa ogni {{every}}",
-      "nextAttempt": "prossimo tentativo automatico: {{time}}"
+      "nextAttempt": "prossimo tentativo automatico: {{time}}",
+      "timeLimit": "Limite di tempo per il lavoro cartografico:",
+      "diskRechecked": "Lo spazio su disco viene ricontrollato a ogni tentativo automatico."
     },
     "age": {
       "days_one": "{{count}} giorno",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Disattiva aggiornamenti automatici",
       "delete": "Rimuovi",
       "allCategories": "tutte le categorie",
-      "more": "Altre azioni per {{label}}"
+      "more": "Altre azioni per {{label}}",
+      "cancelRun": "Annulla"
     },
     "steps": {
       "source_fetch": "Caricare il file cartografico",
@@ -10571,6 +10574,21 @@
     },
     "source_remove": {
       "file_kept": "Il file della mappa {{source}} non ha potuto essere eliminato ed è rimasto sul server. L’area è stata comunque rimossa. Elimina il file manualmente per liberare spazio."
+    },
+    "cancelRun": {
+      "title": "Annullare il lavoro sui geodati per {{label}}?",
+      "message": "Interrompe il lavoro in corso sui geodati. I passaggi già completati vengono mantenuti; le zone in attesa vengono applicate con la prossima esecuzione.",
+      "confirm": "Annulla esecuzione",
+      "requested": "Annullamento richiesto"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "aggiornata",
+      "working": "in corso",
+      "pending": "in attesa",
+      "attention": "richiede attenzione",
+      "failed": "non riuscita",
+      "deleting": "rimozione in corso"
     }
   }
 }

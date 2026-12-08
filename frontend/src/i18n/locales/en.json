@@ -10211,7 +10211,9 @@
       "derivedFrom": "Routing data is based on map data from {{date}}",
       "derivedOutdated": "Routing data is based on older map data",
       "slowUpdate": "An update takes about {{duration}}, longer than the schedule (every {{period}}): updated about every {{every}}",
-      "nextAttempt": "next automatic attempt: {{time}}"
+      "nextAttempt": "next automatic attempt: {{time}}",
+      "timeLimit": "Time limit for map work:",
+      "diskRechecked": "The disk space is checked again at every automatic attempt."
     },
     "age": {
       "days_one": "{{count}} day",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Automatic updates off",
       "delete": "Remove",
       "allCategories": "all categories",
-      "more": "More actions for {{label}}"
+      "more": "More actions for {{label}}",
+      "cancelRun": "Cancel"
     },
     "steps": {
       "source_fetch": "Load map file",
@@ -10571,6 +10574,21 @@
     },
     "source_remove": {
       "file_kept": "The map file {{source}} could not be deleted and was kept on the server. The area was removed anyway. Delete the file manually to free the space."
+    },
+    "cancelRun": {
+      "title": "Cancel the geodata work for {{label}}?",
+      "message": "Stops the running geodata work. Steps already done are kept; waiting areas are applied with the next run.",
+      "confirm": "Cancel run",
+      "requested": "Cancellation requested"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "up to date",
+      "working": "running",
+      "pending": "waiting",
+      "attention": "needs attention",
+      "failed": "failed",
+      "deleting": "being removed"
     }
   }
 }

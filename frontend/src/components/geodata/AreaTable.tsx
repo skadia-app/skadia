@@ -1,7 +1,7 @@
 // The area table of the Daten tab: one row per area with its features and
 // their cells, the data date, the state with its reason and hints, the
 // primary row action and the [⋯] menu.
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Check, CircleDot, Clock, Loader2, MoreHorizontal, X } from 'lucide-react'
 import {
@@ -13,6 +13,7 @@ import {
   sortFeatures,
 } from '@/api/geodata'
 import type { ActiveJob } from '@/api/jobs'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { i18n } from '@/i18n/i18n'
 import {
   SOURCE_AGE_HINT_DAYS,
@@ -37,8 +38,11 @@ const buttonClass =
 const linkButtonClass =
   'text-xs underline underline-offset-2 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-neutral-100 cursor-pointer'
 
-/** Row actions: work requests, plus the category reset of the categories hint. */
-export type AreaRowAction = GeoAreaAction | 'all_categories'
+/**
+ * Row actions: work requests, the category reset of the categories hint,
+ * and cancelling the run that applies the area.
+ */
+export type AreaRowAction = GeoAreaAction | 'all_categories' | 'cancel'
 
 export interface AreaTableProps {
   areas: GeoArea[]
@@ -52,6 +56,10 @@ export interface AreaTableProps {
   onEdit: (area: GeoArea) => void
   onToggleAutoUpdate: (area: GeoArea) => void
   onDelete: (area: GeoArea) => void
+  /** Opens the Aufgaben tab (schedules and the time limit live there). */
+  onOpenTasks?: () => void
+  /** Row actions are blocked, e.g. until the existing geodata is taken over. */
+  actionsDisabled?: boolean
   now?: Date
 }
 
@@ -59,14 +67,23 @@ export interface AreaTableProps {
 const NO_RETRY_CODES = new Set<string>([GEO_ERROR_CODES.noData, GEO_ERROR_CODES.failedBeforeAdoption])
 
 interface PrimaryAction {
-  action: GeoAreaAction
+  action: AreaRowAction
   label: string
 }
 
+/** Steps whose failure concerns the map data itself. */
+const OSM_STEPS = new Set<string>(['source_fetch', 'osm_import', 'osm_enrich'])
+
 function primaryAction(area: GeoArea): PrimaryAction | null {
   const t = i18n.t.bind(i18n)
-  if (area.state === 'working' || area.state === 'deleting') return null
+  if (area.state === 'working') {
+    return area.working_job_id ? { action: 'cancel', label: t('geodata.actions.cancelRun') } : null
+  }
   const code = area.last_error?.code
+  if (area.state === 'deleting') {
+    // A failed removal stays pending; retrying it is the way out.
+    return code ? { action: 'retry', label: t('geodata.actions.retry') } : null
+  }
   if (code === GEO_ERROR_CODES.sourceTooOld) {
     const bytes = redownloadBytes(area)
     return {
@@ -150,38 +167,21 @@ function FeatureStatusText({ feature, status }: { feature: GeoFeature; status: G
 
 function RowMenu({
   area,
+  disabled,
   onEdit,
   onToggleAutoUpdate,
   onAction,
   onDelete,
 }: {
   area: GeoArea
+  disabled: boolean
   onEdit: () => void
   onToggleAutoUpdate: () => void
   onAction: (action: GeoAreaAction) => void
   onDelete: () => void
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  const menuId = useId()
   const busy = area.state === 'working' || area.state === 'deleting'
-
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
 
   const items: { key: string; label: string; run: () => void; danger?: boolean; disabled?: boolean }[] = [
     { key: 'edit', label: t('geodata.actions.editFeatures'), run: onEdit, disabled: area.state === 'deleting' },
@@ -212,44 +212,27 @@ function RowMenu({
   })
 
   return (
-    <div ref={ref} className="relative inline-block">
-      <button
-        type="button"
-        className={buttonClass}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        aria-label={t('geodata.actions.more', { label: area.label })}
-        onClick={() => setOpen(o => !o)}
-      >
-        <MoreHorizontal size={14} aria-hidden="true" />
-      </button>
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          className="absolute right-0 z-20 mt-1 min-w-56 rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 py-1 shadow-lg"
-        >
-          {items.map(item => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              disabled={item.disabled}
-              onClick={() => {
-                setOpen(false)
-                item.run()
-              }}
-              className={`block w-full px-3 py-1.5 text-left text-sm cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed ${
-                item.danger ? 'text-red-600 dark:text-red-400' : 'text-neutral-800 dark:text-neutral-200'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <button type="button" className={buttonClass} aria-label={t('geodata.actions.more', { label: area.label })}>
+          <MoreHorizontal size={14} aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-56">
+        {items.map(item => (
+          <DropdownMenuItem
+            key={item.key}
+            disabled={item.disabled}
+            onSelect={item.run}
+            className={`text-sm data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed ${
+              item.danger ? 'text-red-600 dark:text-red-400' : 'text-neutral-800 dark:text-neutral-200'
+            }`}
+          >
+            {item.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -267,12 +250,16 @@ function AreaRow({
   onEdit,
   onToggleAutoUpdate,
   onDelete,
+  onOpenTasks,
+  actionsDisabled = false,
   now,
 }: RowProps) {
   const { t } = useTranslation()
   const features = sortFeatures(area.features)
   const hasOSM = features.includes('osm_data')
-  const autoOn = area.auto_update && refreshEnabled
+  // Without an enabled refresh schedule the server reports no period.
+  const scheduleOn = refreshEnabled && area.update.period_seconds != null
+  const autoOn = area.auto_update && scheduleOn
   const age = hasOSM ? ageInDays(area.osm.source_timestamp, now) : null
   const old = age != null && age > SOURCE_AGE_HINT_DAYS
   const derived = outdatedBuiltFrom(area)
@@ -299,7 +286,10 @@ function AreaRow({
           : err?.step
             ? t('geodata.state.failed', { reason, step: stepLabel(err.step) })
             : t('geodata.state.failedNoStep', { reason })
-      if (area.osm.has_data) stateText = t('geodata.state.withData', { text: stateText })
+      // "Daten vorhanden" only where the failure concerns the map data.
+      if (area.osm.has_data && (area.osm.last_import_failed || OSM_STEPS.has(err?.step ?? ''))) {
+        stateText = t('geodata.state.withData', { text: stateText })
+      }
       break
     }
     case 'attention':
@@ -320,14 +310,35 @@ function AreaRow({
   }
 
   // ── Hints ──
+  const tasksLink = onOpenTasks ? (
+    <>
+      {' '}
+      <button type="button" className={linkButtonClass} onClick={onOpenTasks}>
+        {t('geodata.changeInTasks')}
+      </button>
+    </>
+  ) : null
   const hints: ReactNode[] = []
   if (hasOSM && !autoOn) {
     hints.push(
-      old && age != null
-        ? t('geodata.hints.oldAutoOff', { age: formatAge(age) })
-        : area.auto_update
-          ? t('geodata.hints.scheduleOff')
-          : t('geodata.hints.autoOff'),
+      old && age != null ? (
+        t('geodata.hints.oldAutoOff', { age: formatAge(age) })
+      ) : area.auto_update ? (
+        <span key="schedule">
+          {t('geodata.hints.scheduleOff')}
+          {tasksLink}
+        </span>
+      ) : (
+        t('geodata.hints.autoOff')
+      ),
+    )
+  }
+  if (err?.code === GEO_ERROR_CODES.timeout && tasksLink) {
+    hints.push(
+      <span key="timeout">
+        {t('geodata.hints.timeLimit')}
+        {tasksLink}
+      </span>,
     )
   }
   if (derived.outdated && area.state !== 'working') {
@@ -336,7 +347,12 @@ function AreaRow({
         {derived.date
           ? t('geodata.hints.derivedFrom', { date: formatDate(derived.date) })
           : t('geodata.hints.derivedOutdated')}{' '}
-        <button type="button" className={linkButtonClass} onClick={() => onAction(area, 'rebuild')}>
+        <button
+          type="button"
+          className={linkButtonClass}
+          disabled={actionsDisabled}
+          onClick={() => onAction(area, 'rebuild')}
+        >
           {t('geodata.actions.rebuild')}
         </button>
       </span>,
@@ -353,17 +369,21 @@ function AreaRow({
       }),
     )
   }
-  if (area.state === 'failed' && area.next_attempt_at) {
+  if (area.next_attempt_at && area.state !== 'working') {
     hints.push(t('geodata.hints.nextAttempt', { time: formatDateTime(area.next_attempt_at, now) }))
   }
-  if (hasOSM && area.categories.length > 0) {
+  if (err?.code === GEO_ERROR_CODES.insufficientDisk) {
+    hints.push(t('geodata.hints.diskRechecked'))
+  }
+  // An explicit list that equals the full list is "all categories".
+  if (hasOSM && area.categories.length > 0 && area.categories.length < area.categories_all.length) {
     hints.push(
       <span key="categories">
         {t('geodata.categoriesCount', { count: area.categories.length, total: area.categories_all.length })}{' '}
         <button
           type="button"
           className={linkButtonClass}
-          disabled={area.state === 'working' || area.state === 'deleting'}
+          disabled={actionsDisabled || area.state === 'working' || area.state === 'deleting'}
           onClick={() => onAction(area, 'all_categories')}
         >
           {t('geodata.actions.allCategories')}
@@ -418,7 +438,7 @@ function AreaRow({
             <button
               type="button"
               className={buttonClass}
-              disabled={busy}
+              disabled={busy || actionsDisabled}
               onClick={() => onAction(area, primary.action)}
             >
               {primary.label}
@@ -426,6 +446,7 @@ function AreaRow({
           )}
           <RowMenu
             area={area}
+            disabled={actionsDisabled}
             onEdit={() => onEdit(area)}
             onToggleAutoUpdate={() => onToggleAutoUpdate(area)}
             onAction={action => onAction(area, action)}
@@ -437,11 +458,36 @@ function AreaRow({
   )
 }
 
+/** Text announced when an area changes its state (e.g. a run ends). */
+function useStateAnnouncement(areas: readonly GeoArea[]): string {
+  const { t } = useTranslation()
+  const previous = useRef<Map<string, GeoArea['state']> | null>(null)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const prev = previous.current
+    const next = new Map(areas.map(a => [a.id, a.state] as const))
+    previous.current = next
+    if (!prev) return
+    const changed = areas.filter(a => prev.has(a.id) && prev.get(a.id) !== a.state)
+    if (changed.length === 0) return
+    setMessage(
+      changed
+        .map(a => t('geodata.stateAnnouncement', { label: a.label, state: t(`geodata.stateNames.${a.state}`) }))
+        .join(' '),
+    )
+  }, [areas, t])
+  return message
+}
+
 export default function AreaTable({ areas, now, ...rest }: AreaTableProps) {
   const { t } = useTranslation()
   const at = now ?? new Date()
+  const announcement = useStateAnnouncement(areas)
   return (
     <div className="overflow-x-auto">
+      <div role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </div>
       <table className="w-full">
         <thead>
           <tr>

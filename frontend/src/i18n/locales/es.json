@@ -10211,7 +10211,9 @@
       "derivedFrom": "Los datos de enrutamiento se basan en los datos cartográficos del {{date}}",
       "derivedOutdated": "Los datos de enrutamiento se basan en datos cartográficos más antiguos",
       "slowUpdate": "Una actualización tarda unos {{duration}}, más que la programación (cada {{period}}): se actualiza aproximadamente cada {{every}}",
-      "nextAttempt": "próximo intento automático: {{time}}"
+      "nextAttempt": "próximo intento automático: {{time}}",
+      "timeLimit": "Límite de tiempo del trabajo cartográfico:",
+      "diskRechecked": "El espacio en disco se vuelve a comprobar en cada intento automático."
     },
     "age": {
       "days_one": "{{count}} día",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Desactivar actualizaciones automáticas",
       "delete": "Eliminar",
       "allCategories": "todas las categorías",
-      "more": "Más acciones para {{label}}"
+      "more": "Más acciones para {{label}}",
+      "cancelRun": "Cancelar"
     },
     "steps": {
       "source_fetch": "Cargar el archivo cartográfico",
@@ -10571,6 +10574,21 @@
     },
     "source_remove": {
       "file_kept": "No se pudo eliminar el archivo de mapa {{source}} y se conservó en el servidor. El área se eliminó de todos modos. Elimina el archivo manualmente para liberar espacio."
+    },
+    "cancelRun": {
+      "title": "¿Cancelar el trabajo de geodatos de {{label}}?",
+      "message": "Detiene el trabajo de geodatos en curso. Los pasos ya terminados se conservan; las zonas en espera se aplican en la próxima ejecución.",
+      "confirm": "Cancelar ejecución",
+      "requested": "Cancelación solicitada"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "actualizada",
+      "working": "en curso",
+      "pending": "en espera",
+      "attention": "requiere atención",
+      "failed": "con error",
+      "deleting": "eliminándose"
     }
   }
 }

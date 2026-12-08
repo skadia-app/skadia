@@ -10211,7 +10211,9 @@
       "derivedFrom": "Routing-Daten basieren auf Kartendaten vom {{date}}",
       "derivedOutdated": "Routing-Daten basieren auf älteren Kartendaten",
       "slowUpdate": "Update dauert ca. {{duration}}, länger als der Zeitplan (alle {{period}}): wird etwa alle {{every}} aktualisiert",
-      "nextAttempt": "nächster automatischer Versuch: {{time}}"
+      "nextAttempt": "nächster automatischer Versuch: {{time}}",
+      "timeLimit": "Zeitlimit für Kartenarbeit:",
+      "diskRechecked": "Der Speicherplatz wird bei jedem automatischen Versuch erneut geprüft."
     },
     "age": {
       "days_one": "{{count}} Tag",
@@ -10239,7 +10241,8 @@
       "autoUpdateOff": "Automatische Updates aus",
       "delete": "Entfernen",
       "allCategories": "alle Kategorien",
-      "more": "Weitere Aktionen für {{label}}"
+      "more": "Weitere Aktionen für {{label}}",
+      "cancelRun": "Abbrechen"
     },
     "steps": {
       "source_fetch": "Kartendatei laden",
@@ -10571,6 +10574,21 @@
     },
     "source_remove": {
       "file_kept": "Die Kartendatei {{source}} konnte nicht gelöscht werden und blieb auf dem Server erhalten. Das Gebiet wurde trotzdem entfernt. Lösche die Datei von Hand, um den Speicherplatz freizugeben."
+    },
+    "cancelRun": {
+      "title": "Geodaten-Arbeit für {{label}} abbrechen?",
+      "message": "Stoppt die laufende Geodaten-Arbeit. Bereits fertige Schritte bleiben erhalten; wartende Gebiete werden beim nächsten Lauf angewendet.",
+      "confirm": "Lauf abbrechen",
+      "requested": "Abbruch angefordert"
+    },
+    "stateAnnouncement": "{{label}}: {{state}}",
+    "stateNames": {
+      "ok": "aktuell",
+      "working": "läuft",
+      "pending": "wartet",
+      "attention": "braucht Aufmerksamkeit",
+      "failed": "fehlgeschlagen",
+      "deleting": "wird entfernt"
     }
   }
 }
