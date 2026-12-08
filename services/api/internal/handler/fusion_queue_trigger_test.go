@@ -345,7 +345,7 @@ func TestRunFusionQueueCompute_CancelledUsesDetachedCompletion(t *testing.T) {
 	if notifs := countUserRows(t, db, "notifications", userID); notifs != 0 {
 		t.Fatalf("notifications after cancel = %d, want 0", notifs)
 	}
-	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	active, err := db.ListActiveBackgroundJobs(ctx, userID, false, nil)
 	if err != nil {
 		t.Fatalf("ListActiveBackgroundJobs: %v", err)
 	}
@@ -444,7 +444,7 @@ func TestTriggerFusionQueueCompute_NegativeAgeClampedAndStopPendingTimers(t *tes
 		t.Fatalf("InsertBackgroundJobGuarded: created=%v err=%v", created, err)
 	}
 	h.failInterruptedJob(ctx, database.BackgroundJob{ID: jobID, JobType: "fusion_queue_compute"})
-	active, err := db.ListActiveBackgroundJobs(ctx, userID)
+	active, err := db.ListActiveBackgroundJobs(ctx, userID, false, nil)
 	if err != nil {
 		t.Fatalf("ListActiveBackgroundJobs: %v", err)
 	}
