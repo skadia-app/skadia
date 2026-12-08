@@ -261,6 +261,9 @@ type RebuildOptions struct {
 	// Cells, when non-nil, limits the build to exactly these tiles
 	// (graph.TileBuildOptions.Cells).
 	Cells []uint32
+	// Skipped receives the tiles of Cells without OSM data, which are not
+	// built (graph.TileBuildOptions.Skipped).
+	Skipped func(tileIDs []uint32)
 	// SkipLandmarks leaves out the landmark preprocessing after the build
 	// (the caller runs RebuildLandmarks once after all its builds).
 	SkipLandmarks bool
@@ -301,7 +304,7 @@ func (m *GraphManager) RebuildTilesOpts(ctx context.Context, pool *pgxpool.Pool,
 	}
 
 	results, err := graph.BuildAllTilesOpts(ctx, pool, opts.TileDir, opts.HGTDirs, adapter, graph.TileBuildOptions{
-		Workers: opts.Workers, FilterBBox: opts.FilterBBox, Cells: opts.Cells, Force: opts.Force,
+		Workers: opts.Workers, FilterBBox: opts.FilterBBox, Cells: opts.Cells, Skipped: opts.Skipped, Force: opts.Force,
 		KeepNewerThan: opts.KeepNewerThan, Progress: progressFn,
 	})
 	if err != nil {

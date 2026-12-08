@@ -31,7 +31,11 @@ type BuildCoverageOptions struct {
 	// Cells, when non-nil, limits the build to exactly these tiles (tile
 	// ids) among those discovered; a listed tile without data is not built.
 	// Ignored with SingleTile.
-	Cells   []uint32
+	Cells []uint32
+	// Skipped, when set, is called once before the build with the tiles of
+	// Cells that have no data and are therefore not built. A file of such a
+	// tile from an earlier build is not touched here; the caller decides.
+	Skipped func(tileIDs []uint32)
 	Workers int
 	// KeepNewerThan skips a tile whose files of every layer this build writes
 	// exist and were written at or after this time (a build that was stopped
@@ -104,6 +108,9 @@ func RunBuildCoverage(ctx context.Context, pool *pgxpool.Pool, opts BuildCoverag
 		tileIDs, err = discoverCoverageTiles(ctx, pool, coverageBBoxClause(opts))
 		if err != nil {
 			return fmt.Errorf("discover tiles: %w", err)
+		}
+		if opts.Skipped != nil && opts.Cells != nil {
+			opts.Skipped(graphpkg.AbsentCells(tileIDs, opts.Cells))
 		}
 		tileIDs = onlyCells(tileIDs, opts.Cells)
 	}
