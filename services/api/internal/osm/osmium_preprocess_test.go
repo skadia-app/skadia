@@ -77,3 +77,30 @@ func TestOsmiumPreprocessFailedFilterLeavesNoCachedFile(t *testing.T) {
 		t.Fatalf("filtered file = %q", b)
 	}
 }
+
+// Several sources are merged into one file with one version per object.
+func TestOsmiumPreprocessMergesSeveralSources(t *testing.T) {
+	dir := t.TempDir()
+	fakeOsmium(t, filepath.Join(dir, "fail"))
+	var raws []string
+	for _, n := range []string{"a", "b"} {
+		raw := filepath.Join(dir, n+"-latest.osm.pbf")
+		if err := os.WriteFile(raw, []byte("raw"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		raws = append(raws, raw)
+	}
+	got, err := OsmiumPreprocess(context.Background(), dir, raws, nopProgress{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "import-ready.osm.pbf"); got != want {
+		t.Fatalf("result = %q, want %q", got, want)
+	}
+	if _, err := os.Stat(got); err != nil {
+		t.Fatalf("merged file: %v", err)
+	}
+	if _, err := os.Stat(got + ".merge.tmp"); !os.IsNotExist(err) {
+		t.Fatalf("merge temp left behind (stat err %v)", err)
+	}
+}

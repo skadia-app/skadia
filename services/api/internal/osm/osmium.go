@@ -91,13 +91,10 @@ func OsmiumPreprocess(ctx context.Context, dataDir string, rawPBFs []string, rep
 	mergedPBF := filepath.Join(dataDir, "import-ready.osm.pbf")
 	slog.Info("osm import: merging filtered PBFs", "count", len(filteredPBFs))
 
-	args := []string{"merge"}
-	args = append(args, filteredPBFs...)
-	args = append(args, "-o", mergedPBF, "--overwrite", "-f", "pbf,compress=lz4")
-
-	cmd := extproc.Command(ctx, "osmium", args...)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
+	// Sources of different states can hold different versions of an object
+	// at their common border; a plain merge keeps both, which the importer
+	// refuses. Keep one version per object.
+	if err := mergeLatest(ctx, filteredPBFs, mergedPBF, "pbf,compress=lz4"); err != nil {
 		return "", fmt.Errorf("osmium merge: %w", err)
 	}
 

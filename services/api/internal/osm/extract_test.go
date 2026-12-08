@@ -27,7 +27,7 @@ func TestExtractArgs(t *testing.T) {
 		{MergeArgs([]string{"/w/a", "/w/b"}, "/w/m", "pbf"), []string{
 			"merge", "/w/a", "/w/b", "-o", "/w/m", "--overwrite", "-f", "pbf"}},
 		{TimeFilterArgs("/w/m", "/d/x.tmp", "pbf,compress=lz4"), []string{
-			"time-filter", "/w/m", "-o", "/d/x.tmp", "--overwrite", "-f", "pbf,compress=lz4"}},
+			"time-filter", "-F", "pbf", "/w/m", "-o", "/d/x.tmp", "--overwrite", "-f", "pbf,compress=lz4"}},
 	}
 	for i, c := range cases {
 		if !slices.Equal(c.got, c.want) {
