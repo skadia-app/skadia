@@ -501,6 +501,8 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodDelete, "/api/v1/admin/geodata/areas/{id}", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/storage", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/cleanup", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/geodata/cleanup-intermediate", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/geodata/defaults", adminScope(ScopeAdminOps))
 	// DEM
@@ -522,7 +524,6 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodPut, "/api/v1/admin/task-settings", adminScope(ScopeAdminOps))
 	// Routing infrastructure
 	add(http.MethodGet, "/api/v1/admin/routing/vf-encoding-coverage", adminScope(ScopeAdminOps))
-	add(http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/routing/build-brouter-segments", adminScope(ScopeAdminOps))
 	add(http.MethodPut, "/api/v1/admin/routing/cache-budget", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/routing/brouter-profiles", adminScope(ScopeAdminOps))

@@ -220,6 +220,8 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 		{http.MethodDelete, "/api/v1/admin/geodata/areas/{id}"},
 		{http.MethodPost, "/api/v1/admin/geodata/areas/{id}/{action}"},
 		{http.MethodGet, "/api/v1/admin/geodata/storage"},
+		{http.MethodPost, "/api/v1/admin/geodata/cleanup"},
+		{http.MethodPost, "/api/v1/admin/geodata/cleanup-intermediate"},
 		{http.MethodGet, "/api/v1/admin/geodata/defaults"},
 		{http.MethodPut, "/api/v1/admin/geodata/defaults"},
 	} {
@@ -254,6 +256,7 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 		{http.MethodPost, "/api/v1/admin/routing/download-brouter-segments"},
 		{http.MethodPost, "/api/v1/admin/build-coverage"},
 		{http.MethodPost, "/api/v1/admin/routing/rebuild-tiles"},
+		{http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks"},
 	} {
 		if _, ok := policy[key(rt.method, rt.pattern)]; ok {
 			t.Errorf("removed endpoint %s %s is still in the policy", rt.method, rt.pattern)
@@ -262,7 +265,6 @@ func TestDefaultAPIScopePolicy_GeodataAreas(t *testing.T) {
 	// The expert actions and read-only status endpoints stay.
 	for _, rt := range []struct{ method, pattern string }{
 		{http.MethodPost, "/api/v1/admin/routing/build-brouter-segments"},
-		{http.MethodPost, "/api/v1/admin/routing/rebuild-landmarks"},
 		{http.MethodPost, "/api/v1/admin/osm-import/retry-enrichment"},
 		{http.MethodPost, "/api/v1/admin/dem/import"},
 		{http.MethodGet, "/api/v1/admin/osm-regions/status"},
