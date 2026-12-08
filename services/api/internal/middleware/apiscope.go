@@ -503,6 +503,7 @@ func DefaultAPIScopePolicy() map[RouteKey]ScopeRule {
 	add(http.MethodGet, "/api/v1/admin/dem-status", adminScope(ScopeAdminOps))
 	add(http.MethodPost, "/api/v1/admin/dem/download", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/dem/status", adminScope(ScopeAdminOps))
+	add(http.MethodPost, "/api/v1/admin/dem/import", adminScope(ScopeAdminOps))
 	// Background jobs
 	add(http.MethodGet, "/api/v1/admin/tasks", adminScope(ScopeAdminOps))
 	add(http.MethodGet, "/api/v1/admin/task-schedules", adminScope(ScopeAdminOps))
