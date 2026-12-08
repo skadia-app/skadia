@@ -195,10 +195,14 @@ func (h *Handler) StartOSMImport(w http.ResponseWriter, r *http.Request) {
 	// Initialer progress_total = geschätzte Gesamtgröße in Bytes (int64, kann >2 GB sein)
 	progressTotal := int64(totalSizeMB) * 1024 * 1024
 
-	jobID, err := h.DB.InsertBackgroundJob(r.Context(), userID, "osm_import", nil, &entityName, progressTotal)
+	jobID, busy, err := h.insertGeodataJob(r.Context(), userID, "osm_import", nil, &entityName, progressTotal)
 	if err != nil {
 		slog.Error("failed to insert osm import job", "error", err)
 		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", err.Error(), r.URL.Path)
+		return
+	}
+	if busy {
+		writeGeodataBusy(w, "osm_import")
 		return
 	}
 
