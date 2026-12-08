@@ -916,3 +916,22 @@ func TestSteps_ImportRecordsTheFilteredCopy(t *testing.T) {
 		t.Fatalf("reused copy: %+v %v", res.Stats, err)
 	}
 }
+
+// The first enrichment of an area records the growth of the database; a
+// later one (after a reimport) does not.
+func TestSteps_FirstEnrichmentRecordsDatabaseGrowth(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-enr-db", FeatureOSMData)
+	insertWayRegion(t, e.h.tx, "st-enr-db", 8_300_101)
+	size := int64(1000)
+	steps := NewSteps(StepsConfig{DB: e.h.tx, Dirs: e.dirs, Pipeline: e.pipe,
+		DatabaseSize: func(context.Context) (int64, error) { size += 500; return size, nil }})
+	res, err := steps.RunStep(context.Background(), StepOSMEnrich, StepInput{Area: a})
+	if err != nil || res.Stats.DBBytes != 500 {
+		t.Fatalf("first enrichment: %+v %v", res.Stats, err)
+	}
+	a.EnrichedGeneration = 1
+	if res, err = steps.RunStep(context.Background(), StepOSMEnrich, StepInput{Area: a}); err != nil || res.Stats.DBBytes != 0 {
+		t.Fatalf("later enrichment: %+v %v", res.Stats, err)
+	}
+}

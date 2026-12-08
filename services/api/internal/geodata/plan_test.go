@@ -63,8 +63,13 @@ func TestPlan_AddAllFeatures(t *testing.T) {
 	if fetch.DownloadBytes != 100*mb || fetch.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: 100 * mb}) {
 		t.Fatalf("fetch = %+v", fetch)
 	}
+	// The first enrichment grows the tables too: the start value per
+	// source byte.
+	if enr := findStep(t, p, StepOSMEnrich); enr.DatabasePersistent != startDBEnrichPerSourceByte*100*mb {
+		t.Fatalf("enrich = %+v", enr)
+	}
 	imp := findStep(t, p, StepOSMImport)
-	if imp.DatabasePersistent != 500*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
+	if imp.DatabasePersistent != 400*mb || imp.DatabaseTransient != 1300*mb || imp.Basis != BasisDefault ||
 		imp.Volumes[0] != (PlanVolume{Name: tasks.VolumeOSM, Persistent: int64(startFilteredPerSourceByte * 100 * mb)}) {
 		t.Fatalf("import = %+v", imp)
 	}
@@ -102,7 +107,7 @@ func TestPlan_MeasuredRates(t *testing.T) {
 		secPerMBFetch: map[string]float64{FetchDownload: 1, FetchPatch: 50},
 		secPerCell:    map[StepID]float64{StepDEMDownload: 30},
 		bytesPerCell:  map[CellKind]float64{KindDEMCell: 20 * mb},
-		dbPerByte:     4, dbPeakPerByte: 6, filteredPerByte: 0.7,
+		dbPerByte:     4, dbPeakPerByte: 6, filteredPerByte: 0.7, dbEnrichPerByte: 1.2,
 	}
 	p, _ := planSteps(a, planTestInputs(false), r, nil)
 	if p.Basis != BasisMeasured || p.Seconds != 100+200+50+60 {

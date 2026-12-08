@@ -59,7 +59,7 @@ func TestPlanDB_AddRegionProbesSizeOnce(t *testing.T) {
 	if len(p.Areas) != 1 || p.Areas[0].ID != "liechtenstein" || p.OK {
 		t.Fatalf("plan = %+v", p)
 	}
-	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBPerSourceByte+startDBPeakPerSourceByte)*3*mb {
+	if p.Totals.DownloadBytes != 3*mb || p.Totals.DatabaseBytes != (startDBPerSourceByte+startDBEnrichPerSourceByte+startDBPeakPerSourceByte)*3*mb {
 		t.Fatalf("totals = %+v", p.Totals)
 	}
 	if len(p.Totals.FileSystems) != 1 || p.Totals.FileSystems[0].OK || p.Totals.FileSystems[0].FreeBytes != 5<<30 {
@@ -449,5 +449,21 @@ func TestPlanDB_CellSizeMedianNeedsFiveCells(t *testing.T) {
 	}
 	if r.bytesPerCell[KindCoverageTile] != 20*mb {
 		t.Fatalf("coverage median = %v", r.bytesPerCell[KindCoverageTile])
+	}
+}
+
+// The rates of the filtered copy and of the first enrichment's growth come
+// from the steps' stats.
+func TestPlanDB_FilteredAndEnrichmentRates(t *testing.T) {
+	tx := adoptTestTx(t)
+	r, err := loadRates(context.Background(), tx, []Area{{LastRunStats: map[string]StepStats{
+		string(StepOSMImport): {Seconds: 10, SourceBytes: 100 * mb, FilteredBytes: 70 * mb},
+		string(StepOSMEnrich): {Seconds: 5, SourceBytes: 100 * mb, DBBytes: 90 * mb},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.filteredPerByte != 0.7 || r.dbEnrichPerByte != 0.9 {
+		t.Fatalf("rates %+v", r)
 	}
 }
