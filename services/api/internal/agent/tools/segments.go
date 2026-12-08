@@ -38,7 +38,7 @@ func SegmentTools() []*Tool {
 		{
 			Name:        "query_segments",
 			Description: "Search segments and user-owned effort history, including personal record and recent attempts.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"include_efforts":{"type":"boolean","default":true},"days":{"type":"integer","minimum":1,"default":365},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"sport_query":{"type":"string","description":"Natural sport phrase to resolve via Skadia taxonomy"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"in_leaderboard":{"type":"boolean"}},"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"query":{"type":"string"},"include_efforts":{"type":"boolean","default":true},"days":{"type":"integer","minimum":1,"default":365},"date_from":{"type":"string","format":"date"},"date_to":{"type":"string","format":"date"},"limit":{"type":"integer","minimum":1,"maximum":20,"default":5},"sport_query":{"type":"string","description":"Sport, preferably as canonical key (e.g. cycling, running, hiking); the user's wording also works"},"sport_type":{"type":"string"},"sub_type":{"type":"string"},"is_electric":{"type":"boolean"},"is_indoor":{"type":"boolean"},"is_virtual":{"type":"boolean"},"is_commute":{"type":"boolean"},"in_leaderboard":{"type":"boolean"}},"additionalProperties":false}`),
 			Permission:  PermissionRead,
 			IsUserOwned: true,
 			ExecuteRead: executeQuerySegments,

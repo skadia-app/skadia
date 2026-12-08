@@ -94,10 +94,10 @@ func (r *LLMResolver) Resolve(ctx context.Context, userID, role string) (LLMConf
 		}
 	}
 	if system == nil || !system.Enabled {
-		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleDisabled, "KI-Rolle %q ist nicht aktiviert. Bitte in den KI-Einstellungen eine Verbindung speichern", role)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleDisabled, "LLM role %q is not enabled; save a connection in the AI settings", role)
 	}
 	if system.APIBase == nil || strings.TrimSpace(*system.APIBase) == "" || system.ModelName == nil || strings.TrimSpace(*system.ModelName) == "" {
-		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "KI-Rolle %q ist unvollständig. Bitte API-Basis-URL und Modell in den KI-Einstellungen speichern", role)
+		return LLMConfig{}, wrapLLMResolveError(ErrLLMRoleIncomplete, "LLM role %q is incomplete; save the API base URL and model in the AI settings", role)
 	}
 	baseURL, err := model.NormalizeLLMAPIBaseWithPolicy(system.BackendType, *system.APIBase, r.cfg.EndpointPolicy)
 	if err != nil {

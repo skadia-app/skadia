@@ -78,7 +78,7 @@ func prepareCreateRoutingProfileVariant(ctx context.Context, deps *Deps, userID 
 			"name":         prepared.Name,
 			"base_profile": prepared.BaseProfile,
 			"profile_diff": prepared.Diff,
-			"note":         "Die Variante wird als neues Profil angelegt; bestehende Profile werden nicht überschrieben.",
+			"note":         "The variant is created as a new profile; existing profiles are not overwritten.",
 		},
 		Args: normalized,
 	}, nil
@@ -118,7 +118,7 @@ RETURNING id::text`,
 		"name":          prepared.Name,
 		"base_profile":  prepared.BaseProfile,
 		"profile_diff":  prepared.Diff,
-		"activate_note": "Aktivierung als Standardprofil ist absichtlich nicht Teil dieser Aktion.",
+		"activate_note": "Activation as the default profile is intentionally not part of this action.",
 	}, nil
 }
 

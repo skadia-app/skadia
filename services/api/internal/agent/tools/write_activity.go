@@ -183,7 +183,7 @@ func executeTagActivity(ctx context.Context, deps *WriteExecutionDeps, userID st
 		return map[string]any{
 			"code":           "TAG_NOT_FOUND",
 			"ask_user":       true,
-			"question":       fmt.Sprintf("Der Tag '%s' existiert noch nicht. Soll ich ihn anlegen?", in.TagName),
+			"question":       fmt.Sprintf("The tag %q does not exist yet. Should I create it?", in.TagName),
 			"next_tool":      "create_tag",
 			"suggested_args": map[string]any{"name": in.TagName},
 		}, fmt.Errorf("TAG_NOT_FOUND")

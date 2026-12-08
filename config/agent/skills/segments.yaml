@@ -1,5 +1,5 @@
 name: segments
-description: "Segmente, Bestzeiten, PRs, Leaderboard, Runden"
+description: "Segments, best times, PRs, leaderboard, laps"
 schema_excerpt: |
   segments: id UUID, name TEXT, sport_group TEXT, distance_m REAL,
     elevation_gain_m REAL, allowed_predicates JSONB, start_point GEOMETRY, end_point GEOMETRY
@@ -8,18 +8,18 @@ schema_excerpt: |
     avg_hr SMALLINT, distance_m REAL, elevation_gain_m REAL, in_leaderboard BOOL
   activity_detected_laps: activity_id, lap_number, distance_m, duration_s, avg_hr
 domain_knowledge: |
-  - PR (Personal Record) = schnellste effort pro Segment
-  - segment_efforts.elapsed_time_s ist die Gesamtzeit, moving_time_s ohne Pausen
+  - PR (Personal Record) = fastest effort per segment
+  - segment_efforts.elapsed_time_s is the total time, moving_time_s excludes pauses
   - sport_group: bike, foot, swim, ski, paddle, generic
-  - allowed_predicates beschreibt erlaubte Sport-Tuples; NULL = alle, [] = keine
-  - query_segments kann sport_type/sub_type und Modifier wie is_electric/is_indoor/is_virtual/is_commute filtern
-  - in_leaderboard=false kennzeichnet Efforts, die nicht in PR/Leaderboard zaehlen sollen
-  - sport_query kann Freitext wie "Gravel", "MTB" oder "Rennrad" backendseitig auf Sport/Subsport abbilden
-  - Segmente können manuell erstellt oder aus OSM-Liften importiert sein
+  - allowed_predicates beschreibt allowed sport tuples; NULL = all, [] = none
+  - query_segments can filter by sport_type/sub_type and modifiers such as is_electric/is_indoor/is_virtual/is_commute
+  - in_leaderboard=false marks efforts that must not count towards PR/leaderboard
+  - sport_query can map free text such as "gravel", "MTB" or "road bike" to sport/sub sport on the backend
+  - Segments can be created manually or imported from OSM lifts
 tools:
   - query_segments
 few_shot_examples:
-  - q: "Was ist meine Bestzeit auf dem Hausberg-Segment?"
+  - q: "What is my best time on the Hausberg segment?"
     tool: query_segments
     args: '{"query": "Hausberg", "include_efforts": true}'
-    answer: "Hausberg: PR 12:34 min (15.02.2026). Letzter Versuch: 13:12 am 01.03."
+    answer: "Hausberg: PR 12:34 min (15 Feb 2026). Latest attempt: 13:12 on 1 Mar."
