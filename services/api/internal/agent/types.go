@@ -110,6 +110,9 @@ type TokenUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+	// CachedPromptTokens is the part of PromptTokens the provider read from
+	// its prompt cache, when the provider reports it.
+	CachedPromptTokens int `json:"cached_prompt_tokens,omitempty"`
 }
 
 type ToolRuntime interface {

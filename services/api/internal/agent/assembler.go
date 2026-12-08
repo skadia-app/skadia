@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const systemPromptCompact = `Du bist ein Sport-Datenassistent. Heute ist {today}.
+const systemPromptCompact = `Du bist ein Sport-Datenassistent.
 
 ## Regeln
 1. Antworte NUR mit Fakten aus den Daten — keine Vermutungen, keine Bewertungen, keine Tipps.
@@ -56,12 +56,30 @@ const systemPromptRichSuffix = `
 - VO2max: maximale Sauerstoffaufnahme (ml/kg/min)`
 
 // BaseSystemPrompt returns the rules part of the system prompt for the
-// profile's prompt mode, without skills, tool directory or examples.
-func BaseSystemPrompt(profile ModelProfile, today time.Time) string {
-	if today.IsZero() {
-		today = time.Now()
+// profile's prompt mode, without skills, tool directory or examples. It holds
+// nothing that changes per turn, so it can open the cached request prefix.
+func BaseSystemPrompt(profile ModelProfile) string {
+	return promptForMode(profile.SystemPromptMode)
+}
+
+// TurnContext holds what the model needs to know about the current turn
+// beyond the conversation. It forms the start of the variable part of the
+// system prompt, which follows the fixed part.
+type TurnContext struct {
+	// Today is the date of the turn; zero omits it.
+	Today time.Time
+}
+
+// Prompt renders the turn context, or "" when there is nothing to say.
+func (c TurnContext) Prompt() string {
+	lines := []string{}
+	if !c.Today.IsZero() {
+		lines = append(lines, "Today is "+c.Today.Format("Monday, 2006-01-02")+".")
 	}
-	return strings.ReplaceAll(promptForMode(profile.SystemPromptMode), "{today}", today.Format("02.01.2006"))
+	if len(lines) == 0 {
+		return ""
+	}
+	return "## Current context\n" + strings.Join(lines, "\n")
 }
 
 func skillsWithoutRoutingExamples(skills []*Skill) []*Skill {

@@ -37,6 +37,8 @@ type Config struct {
 	// DisableFirstStepToolForcing turns off tool_choice=required in the first
 	// step of index and domains mode (used to measure the forcing).
 	DisableFirstStepToolForcing bool
+	// Now returns the current time for the turn context; nil uses time.Now.
+	Now func() time.Time
 }
 
 type Agent struct {
@@ -49,6 +51,7 @@ type Agent struct {
 	defaultProfile string
 	streamChat     ChatStreamFunc
 	forceFirstTool bool
+	now            func() time.Time
 }
 
 func New(cfg Config) *Agent {
@@ -62,6 +65,10 @@ func New(cfg Config) *Agent {
 		defaultProfile: cfg.DefaultProfile,
 		streamChat:     cfg.StreamChat,
 		forceFirstTool: !cfg.DisableFirstStepToolForcing,
+		now:            cfg.Now,
+	}
+	if a.now == nil {
+		a.now = time.Now
 	}
 	if a.defaultProfile == "" {
 		a.defaultProfile = "auto"
@@ -110,7 +117,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 	}
 
 	contextWindow := effectiveContextWindow(profile, cfg)
-	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile, time.Now()), a.forceFirstTool)
+	exposure, err := selectExposure(a.toolCatalog(ctx, prefs, req.IsAdmin, profile), a.skills, profile, contextWindow, BaseSystemPrompt(*profile), TurnContext{Today: a.now()}, a.forceFirstTool)
 	if err != nil {
 		_ = sink.Send(SSEEvent{Type: EventError, ID: req.MessageID, Error: contextWindowTooSmallMessage(err)})
 		return err
@@ -121,7 +128,8 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 		return err
 	}
 
-	messages := buildConversation(exposure.systemPrompt(), req.History, req.Message, profile.HistoryMessages, replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed})
+	// The system message is set from the exposure before every step.
+	messages := buildConversation("", req.History, req.Message, profile.HistoryMessages, replayOptions{Turns: profile.ReplayTurns, Allowed: exposure.replayAllowed})
 	resultLimit := profile.ToolResultLimit * defaultResultCharFactor
 	if resultLimit <= 0 {
 		resultLimit = 1000
@@ -166,7 +174,7 @@ func (a *Agent) Stream(ctx context.Context, req ChatRequest, sink SSESink) error
 			}
 			return nil
 		}
-		messages[0].Content = exposure.systemPrompt()
+		messages[0] = exposure.systemMessage()
 		fit, ok := fitExposedRequest(messages, exposure, offer, toolsAllowed, profile, contextWindow)
 		if !ok {
 			msg := "Chat nicht verfügbar: Anfrage passt nicht in das konfigurierte Kontextfenster."
@@ -355,6 +363,9 @@ func (a *Agent) chatParams(cfg LLMConfig, profile *ModelProfile, messages []conv
 		// single registry call per step; otherwise calls over the limit get a
 		// not_executed result.
 		DisableParallelToolCalls: allowTools && toolChoice != "none" && profile.MaxToolsPerTurn <= 1 && cfg.SupportsParallelToolControl(),
+		// Tool definitions and the fixed system part form a stable prefix;
+		// backends with explicit cache breakpoints mark it.
+		PromptCache: true,
 	}
 	if profile.PresencePenalty != 0 && cfg.BackendType != model.LLMBackendAnthropic {
 		params.PresencePenalty = floatPtr(profile.PresencePenalty)
@@ -712,7 +723,7 @@ func fitExposedRequest(messages []conversationMessage, exposure *exposureState, 
 	messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
 	if adjustOffer && over() && exposure.mode == ExposureFull {
 		exposure.switchToIndex()
-		messages[0].Content = exposure.systemPrompt()
+		messages[0] = exposure.systemMessage()
 		messages = trimConversationToContext(messages, offer(), maxTokens, contextWindow)
 	}
 	for adjustOffer && over() {
@@ -843,8 +854,11 @@ func (a *Agent) loadPrefs(ctx context.Context, userID string) (*ChatPreferences,
 }
 
 type conversationMessage struct {
-	Role            string
-	Content         string
+	Role    string
+	Content string
+	// SystemSuffix is, for the system message, the variable part of the
+	// system prompt; Content is then the fixed part.
+	SystemSuffix    string
 	ToolCallID      string
 	ToolCalls       []pendingToolCall
 	IsError         bool
@@ -920,7 +934,12 @@ func toLLMMessages(messages []conversationMessage) []llmwire.ChatMessage {
 	for _, msg := range messages {
 		switch msg.Role {
 		case "system":
-			out = append(out, llmwire.ChatMessage{Role: "system", Content: msg.Content})
+			// The fixed part leads, so it is a stable prefix for caching.
+			out = append(out, llmwire.ChatMessage{
+				Role:            "system",
+				Content:         joinSystemPrompt(msg.Content, msg.SystemSuffix),
+				StablePrefixLen: len(msg.Content),
+			})
 		case "assistant":
 			if len(msg.ToolCalls) > 0 {
 				out = append(out, llmwire.ChatMessage{
@@ -1030,6 +1049,9 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 				if evTotal > hopUsage.TotalTokens {
 					hopUsage.TotalTokens = evTotal
 				}
+				if event.Usage.CachedPromptTokens > hopUsage.CachedPromptTokens {
+					hopUsage.CachedPromptTokens = event.Usage.CachedPromptTokens
+				}
 				if sum := hopUsage.PromptTokens + hopUsage.CompletionTokens; sum > hopUsage.TotalTokens {
 					hopUsage.TotalTokens = sum
 				}
@@ -1107,6 +1129,7 @@ func collectLLMStream(messageID string, stream ChatStream, sink SSESink, usage *
 		usage.PromptTokens += hopUsage.PromptTokens
 		usage.CompletionTokens += hopUsage.CompletionTokens
 		usage.TotalTokens += hopUsage.TotalTokens
+		usage.CachedPromptTokens += hopUsage.CachedPromptTokens
 	}
 	return buildResult(calls), nil
 }

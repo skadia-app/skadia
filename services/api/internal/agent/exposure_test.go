@@ -49,7 +49,7 @@ func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
 	base := strings.Repeat("rule ", 100)
 	profile := testProfile(10)
 
-	full, err := selectExposure(catalog, nil, profile, 64000, base, true)
+	full, err := selectExposure(catalog, nil, profile, 64000, base, TurnContext{}, true)
 	if err != nil || full.mode != ExposureFull {
 		t.Fatalf("64k: mode %v err %v, want full", full, err)
 	}
@@ -60,7 +60,7 @@ func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
 		t.Errorf("full offers %d of %d visible tools", len(full.allowedNames()), len(catalog.Visible))
 	}
 
-	index, err := selectExposure(catalog, nil, profile, 12000, base, true)
+	index, err := selectExposure(catalog, nil, profile, 12000, base, TurnContext{}, true)
 	if err != nil || index.mode != ExposureIndex {
 		t.Fatalf("12k: mode %+v err %v, want index", index, err)
 	}
@@ -73,7 +73,7 @@ func TestSelectExposureFollowsBudgetEquation(t *testing.T) {
 		t.Error("full should not fit 12000")
 	}
 
-	_, err = selectExposure(catalog, nil, profile, 1500, base, true)
+	_, err = selectExposure(catalog, nil, profile, 1500, base, TurnContext{}, true)
 	var tooSmall *ContextWindowTooSmallError
 	if !errors.As(err, &tooSmall) || tooSmall.Configured != 1500 || tooSmall.Required <= 1500 {
 		t.Fatalf("1500: err %v, want ContextWindowTooSmallError", err)
@@ -84,7 +84,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(10)
 	profile.ToolExposure = ExposureFull
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 		t.Errorf("mode %s reason %s, want auto fallback with reason", state.mode, state.reason)
 	}
 	profile.ToolExposure = ExposureDomains
-	state, err = selectExposure(catalog, nil, profile, 64000, "rules", true)
+	state, err = selectExposure(catalog, nil, profile, 64000, "rules", TurnContext{}, true)
 	if err != nil || state.mode != ExposureDomains || state.reason != "profile_setting" {
 		t.Errorf("explicit domains: %+v %v", state, err)
 	}
@@ -101,7 +101,7 @@ func TestSelectExposureExplicitModeFallsBackToAuto(t *testing.T) {
 func TestPreselectOrderAndWriteRule(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(6)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
 	if err != nil || state.mode == ExposureFull {
 		t.Fatalf("want index/domains, got %+v %v", state, err)
 	}
@@ -138,7 +138,7 @@ func TestPreselectOrderAndWriteRule(t *testing.T) {
 func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(4)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestLoadToolsEvictsLeastRecentlyUsedUnprotected(t *testing.T) {
 func TestLoadToolsFailureKeepsOffer(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(3)
-	state, err := selectExposure(catalog, nil, profile, 12000, "rules", true)
+	state, err := selectExposure(catalog, nil, profile, 12000, "rules", TurnContext{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestLoadToolsFailureKeepsOffer(t *testing.T) {
 func TestLoadToolsAreasAndCallLimit(t *testing.T) {
 	catalog := testCatalog(1200)
 	profile := testProfile(30)
-	state, err := selectExposure(catalog, map[string]*Skill{"gear": {Name: "gear", Description: "gear skill"}}, profile, 30000, "rules", true)
+	state, err := selectExposure(catalog, map[string]*Skill{"gear": {Name: "gear", Description: "gear skill"}}, profile, 30000, "rules", TurnContext{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestLoadToolsAreasAndCallLimit(t *testing.T) {
 func TestDisabledWritesHintInEveryMode(t *testing.T) {
 	catalog := testCatalog(1200)
 	for _, window := range []int{64000, 12000} {
-		state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", true)
+		state, err := selectExposure(catalog, nil, testProfile(10), window, "rules", TurnContext{}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestDisabledWritesHintInEveryMode(t *testing.T) {
 			t.Errorf("%s mode prompt lacks the disabled write tools hint", state.mode)
 		}
 	}
-	state, _ := selectExposure(catalog, nil, testProfile(10), 12000, "rules", true)
+	state, _ := selectExposure(catalog, nil, testProfile(10), 12000, "rules", TurnContext{}, true)
 	prompt := state.systemPrompt()
 	if !strings.Contains(prompt, "- update_gear_metadata [write]: update_gear_metadata does things.") {
 		t.Errorf("index directory lacks marked write line:\n%s", prompt)
@@ -274,7 +274,7 @@ func TestEverySkillFileBelongsToExactlyOneArea(t *testing.T) {
 
 func TestSwitchToIndexKeepsCalledTools(t *testing.T) {
 	catalog := testCatalog(1200)
-	state, err := selectExposure(catalog, nil, testProfile(5), 64000, "rules", true)
+	state, err := selectExposure(catalog, nil, testProfile(5), 64000, "rules", TurnContext{}, true)
 	if err != nil || state.mode != ExposureFull {
 		t.Fatalf("%+v %v", state, err)
 	}

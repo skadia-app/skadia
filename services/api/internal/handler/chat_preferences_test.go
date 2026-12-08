@@ -609,8 +609,8 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 		Sources:       []string{"llm"},
 		Hops:          2,
 		ContextWindow: 32768,
-		Usage:         &agent.TokenUsage{PromptTokens: 2000, CompletionTokens: 300, TotalTokens: 2300},
-		ContextUsage:  &agent.TokenUsage{PromptTokens: 1200, CompletionTokens: 150, TotalTokens: 1350},
+		Usage:         &agent.TokenUsage{PromptTokens: 2000, CompletionTokens: 300, TotalTokens: 2300, CachedPromptTokens: 1500},
+		ContextUsage:  &agent.TokenUsage{PromptTokens: 1200, CompletionTokens: 150, TotalTokens: 1350, CachedPromptTokens: 900},
 	})
 
 	doneSent, errSent := sink.streamTerminated()
@@ -630,6 +630,17 @@ func TestChatPersistSinkCapturesStructuredMetadataUnplannedResultsAndCleanErrors
 	}
 	if snap.usage == nil || snap.contextUsage == nil || snap.usage.TotalTokens != 2300 || snap.contextUsage.TotalTokens != 1350 {
 		t.Fatalf("unexpected usage snapshot: usage=%+v ctx=%+v", snap.usage, snap.contextUsage)
+	}
+	// The cache count is stored with the usage in chat_messages.metadata.
+	var stored struct {
+		Usage        agent.TokenUsage `json:"usage"`
+		ContextUsage agent.TokenUsage `json:"context_usage"`
+	}
+	if err := json.Unmarshal(snap.metadataJSON(), &stored); err != nil {
+		t.Fatalf("metadata JSON: %v", err)
+	}
+	if stored.Usage.CachedPromptTokens != 1500 || stored.ContextUsage.CachedPromptTokens != 900 {
+		t.Fatalf("stored cache counts = %d / %d, want 1500 / 900", stored.Usage.CachedPromptTokens, stored.ContextUsage.CachedPromptTokens)
 	}
 
 	// EventError preserves specific message cleanly without hardcoded "(Fehler)" prefix.

@@ -12,15 +12,19 @@ import (
 // (POST /v1/messages with stream:true) into Skadia's canonical ChatStreamEvent
 // sequence.
 type AnthropicSSEStream struct {
-	reader           *bufio.Reader
-	current          ChatStreamEvent
-	err              error
-	done             bool
-	sawMessageStop   bool
-	inputTokens      int
-	nextToolIndex    int64
-	blockToToolIndex map[int]int64
-	blockHasArgs     map[int]bool
+	reader         *bufio.Reader
+	current        ChatStreamEvent
+	err            error
+	done           bool
+	sawMessageStop bool
+	// Input token counts by kind: uncached input, cache reads, cache writes.
+	// Their sum is the prompt size.
+	inputTokens         int
+	cacheReadTokens     int
+	cacheCreationTokens int
+	nextToolIndex       int64
+	blockToToolIndex    map[int]int64
+	blockHasArgs        map[int]bool
 }
 
 func NewAnthropicSSEStream(r io.Reader) *AnthropicSSEStream {
@@ -151,9 +155,9 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 			s.err = fmt.Errorf("parse anthropic message_start: %w", err)
 			return ChatStreamEvent{}, false, true
 		}
-		s.inputTokens = payload.Message.Usage.InputTokens +
-			payload.Message.Usage.CacheReadInputTokens +
-			payload.Message.Usage.CacheCreationInputTokens
+		s.inputTokens = payload.Message.Usage.InputTokens
+		s.cacheReadTokens = payload.Message.Usage.CacheReadInputTokens
+		s.cacheCreationTokens = payload.Message.Usage.CacheCreationInputTokens
 		return ChatStreamEvent{}, false, false
 
 	case "content_block_start":
@@ -279,8 +283,14 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 			Delta struct {
 				StopReason string `json:"stop_reason"`
 			} `json:"delta"`
+			// Counts in message_delta are cumulative; input counts are only
+			// present in some responses and then replace the message_start
+			// values.
 			Usage *struct {
-				OutputTokens int `json:"output_tokens"`
+				OutputTokens             int  `json:"output_tokens"`
+				InputTokens              *int `json:"input_tokens"`
+				CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+				CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(rawData), &payload); err != nil {
@@ -291,10 +301,21 @@ func (s *AnthropicSSEStream) handleFrame(eventName, rawData string) (ChatStreamE
 			FinishReason: mapAnthropicStopReason(payload.Delta.StopReason),
 		}
 		if payload.Usage != nil {
+			if payload.Usage.InputTokens != nil {
+				s.inputTokens = *payload.Usage.InputTokens
+			}
+			if payload.Usage.CacheReadInputTokens != nil {
+				s.cacheReadTokens = *payload.Usage.CacheReadInputTokens
+			}
+			if payload.Usage.CacheCreationInputTokens != nil {
+				s.cacheCreationTokens = *payload.Usage.CacheCreationInputTokens
+			}
+			prompt := s.inputTokens + s.cacheReadTokens + s.cacheCreationTokens
 			ev.Usage = &ChatUsage{
-				PromptTokens:     s.inputTokens,
-				CompletionTokens: payload.Usage.OutputTokens,
-				TotalTokens:      s.inputTokens + payload.Usage.OutputTokens,
+				PromptTokens:       prompt,
+				CompletionTokens:   payload.Usage.OutputTokens,
+				TotalTokens:        prompt + payload.Usage.OutputTokens,
+				CachedPromptTokens: s.cacheReadTokens,
 			}
 		}
 		if ev.FinishReason == "" && ev.Usage == nil {
