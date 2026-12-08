@@ -937,10 +937,14 @@ func countryShapes(sourceIDs []string) []countryShape {
 
 // countryShapes inserts the country shapes of a rectangle into
 // osm_boundaries (source_region = the area, so they leave with its data)
-// and indexes them. Shape ids come from database.CountryShapeOSMID; the
-// lookups there let any real boundary win over a shape.
+// and indexes them; none without the boundaries category
+// (countryBoundariesWanted). Shape ids come from database.CountryShapeOSMID;
+// the lookups there let any real boundary win over a shape.
 func (s *steps) countryShapes(ctx context.Context, a Area) error {
-	shapes := countryShapes(a.SourceIDs)
+	var shapes []countryShape
+	if countryBoundariesWanted(a.Categories) {
+		shapes = countryShapes(a.SourceIDs)
+	}
 	// Written also when the run is being stopped: the import is done.
 	rctx, cancel := recordContext(ctx)
 	defer cancel()

@@ -225,12 +225,18 @@ func HasWork(step StepID, s WorkState) bool {
 		return !sourcesPresent(a.SourceIDs, s.Sources)
 	case StepOSMExtract:
 		// Only a rectangle has an extract; it is cut again when the import
-		// would read changed sources (the import's own rules, without the
-		// category change: the extract holds every category).
+		// would read changed sources (the import's own rules). A category
+		// change needs no new cut (the extract holds every category), except
+		// boundaries switched on: the whole country boundaries are cut only
+		// with that category (countryBoundariesWanted).
 		if a.Kind != AreaKindBBox || !a.HasFeature(FeatureOSMData) {
 			return false
 		}
-		return a.OSMGeneration == 0 || s.Work.HasOp(OpReimport) || sourcesChanged(a, s.Sources)
+		if a.OSMGeneration == 0 || s.Work.HasOp(OpReimport) || sourcesChanged(a, s.Sources) {
+			return true
+		}
+		return s.Work.Rev > a.AppliedRev && s.ImportedCategories != nil &&
+			countryBoundariesWanted(a.Categories) && !countryBoundariesWanted(s.ImportedCategories)
 	case StepOSMImport:
 		if !a.HasFeature(FeatureOSMData) {
 			return false

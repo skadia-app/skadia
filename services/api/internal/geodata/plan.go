@@ -578,16 +578,16 @@ const startCountryBoundaryBytes = 20 * mb
 
 // extractEstimate returns the estimated size of a rectangle's own file: per
 // source its size times the share of its catalogue bbox the rectangle
-// covers (a source the catalogue does not know counts whole), plus
-// startCountryBoundaryBytes per country or territory source, at least
-// minExtractBytes.
-func extractEstimate(b BBox, sources []string, sizes map[string]planSize) int64 {
+// covers (a source the catalogue does not know counts whole), plus, with
+// boundaries (countryBoundariesWanted), startCountryBoundaryBytes per country
+// or territory source; at least minExtractBytes.
+func extractEstimate(b BBox, sources []string, sizes map[string]planSize, boundaries bool) int64 {
 	var est float64
 	for _, id := range sources {
 		share := 1.0
 		if r, ok := osm.RegionByID(id); ok {
 			share = bboxShare(b, RegionBBox(r))
-			if r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory {
+			if boundaries && (r.Class == osm.ClassCountry || r.Class == osm.ClassTerritory) {
 				est += startCountryBoundaryBytes
 			}
 		}
@@ -703,7 +703,7 @@ func (e PlanEnv) loadInputs(ctx context.Context, a Area) (areaInputs, []PlanWarn
 			in.extract.stale = !ok || e.sourceNewerThan(a.SourceIDs, mod)
 		}
 		if a.HasFeature(FeatureOSMData) {
-			in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes)
+			in.extract.bytes = extractEstimate(a.BBox, a.SourceIDs, in.sizes, countryBoundariesWanted(a.Categories))
 			in.extract.filtered = e.filteredCopy(a.ID)
 		}
 	}
