@@ -1,6 +1,6 @@
 // Admin API of the task engine: catalogue, schedules, runs, workers and settings.
 // All routes live under /api/v1/admin and require an admin session.
-import { apiClient } from './client'
+import { ApiError, apiClient } from './client'
 
 export type TaskScope = 'system' | 'user'
 export type TaskLocality = 'cluster' | 'instance'
@@ -214,4 +214,11 @@ export async function fetchTaskSettings(): Promise<TaskSettings> {
 
 export async function putTaskSettings(settings: TaskSettings): Promise<TaskSettings> {
   return apiClient<TaskSettings>('/admin/task-settings', { method: 'PUT', body: settings })
+}
+
+/** Error code of a failed admin call (`error` or `code` of the JSON body), e.g. `not_running`. */
+export function taskApiErrorCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null
+  const code = err.json?.error ?? err.json?.code
+  return typeof code === 'string' ? code : null
 }
