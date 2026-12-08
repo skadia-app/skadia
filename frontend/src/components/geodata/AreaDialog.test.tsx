@@ -67,18 +67,63 @@ describe('AreaDialog', () => {
     mocks.addToast.mockReset()
   })
 
-  it('lists catalogue regions with installed ones marked and not selectable, filtered by search and continent', async () => {
+  it('groups countries by continent with collections apart and without entries no longer available', async () => {
     renderDialog()
     const installed = await screen.findByRole('checkbox', { name: /Region A/ })
     expect(installed).toBeDisabled()
     expect(screen.getByText('bereits vorhanden')).toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Kontinent'), 'Asia')
-    expect(screen.queryByRole('checkbox', { name: /Region B/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('checkbox', { name: /Region C/ })).toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Kontinent'), '')
-    await userEvent.type(screen.getByLabelText('Region suchen'), 'region b')
-    expect(screen.getByRole('checkbox', { name: /Region B/ })).toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: /Region C/ })).not.toBeInTheDocument()
+    const groups = screen
+      .getAllByRole('list')
+      .map(l => l.getAttribute('aria-labelledby'))
+      .filter(id => id !== null)
+    const titles = groups.map(id => document.getElementById(id ?? '')?.textContent)
+    expect(titles).toEqual(['Asien', 'Europa', 'Russland', 'Große Zusammenstellungen'])
+    const europe = within(screen.getByRole('list', { name: 'Europa' }))
+    expect(europe.getAllByRole('checkbox').map(c => c.getAttribute('value'))).toEqual([
+      'azores',
+      'region-a',
+      'region-b',
+    ])
+    expect(
+      within(screen.getByRole('list', { name: 'Russland' })).getByRole('checkbox', { name: /Russland/ }),
+    ).toBeEnabled()
+    const large = within(screen.getByRole('list', { name: 'Große Zusammenstellungen' }))
+    expect(large.getAllByRole('checkbox').map(c => c.getAttribute('value'))).toEqual(['alps', 'asia', 'europe'])
+    expect(screen.getByText(/überschneiden sich mit Ländern/)).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /San Marino/ })).not.toBeInTheDocument()
+    // Sizes only where known.
+    expect(screen.getByRole('checkbox', { name: /Region B/ }).closest('label')).toHaveTextContent('380 MB')
+    expect(screen.getByRole('checkbox', { name: /Azoren/ }).closest('label')?.textContent).toBe('Azoren')
+  })
+
+  it('opens subdivisions below their country, one level at a time', async () => {
+    renderDialog()
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    expect(screen.queryByRole('checkbox', { name: /Region B North/ })).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Teilregionen von Region B anzeigen' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('checkbox', { name: /Region B North/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Region B Coast/ })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Teilregionen von Region B North anzeigen' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Region B Coast/ }))
+    expect(screen.getByText('Ausgewählt: Region B Coast')).toBeInTheDocument()
+  })
+
+  it('searches all entries with their country as context and filters by continent', async () => {
+    renderDialog()
+    await screen.findByRole('checkbox', { name: /Region B/ })
+    await userEvent.type(screen.getByLabelText('Region suchen'), 'coast')
+    const hit = screen.getByRole('checkbox', { name: /Region B Coast/ })
+    expect(hit.closest('label')).toHaveTextContent('Region B CoastRegion B')
+    const regions = within(screen.getByRole('group', { name: 'Region' }))
+    expect(regions.getAllByRole('checkbox')).toHaveLength(1)
+    await userEvent.clear(screen.getByLabelText('Region suchen'))
+    await userEvent.selectOptions(screen.getByLabelText('Kontinent'), 'asia')
+    expect(regions.getAllByRole('checkbox').map(c => c.getAttribute('value'))).toEqual(['region-c'])
+    await userEvent.click(screen.getByRole('button', { name: 'Alle angezeigten auswählen' }))
+    expect(screen.getByRole('checkbox', { name: /Region C/ })).toBeChecked()
   })
 
   it('starts from the server standard and applies the presets', async () => {
@@ -289,7 +334,8 @@ describe('AreaDialog', () => {
       return makeArea({ id: req.region_id })
     })
     const { onClose } = renderDialog()
-    await userEvent.click(await screen.findByRole('button', { name: 'Alle angezeigten auswählen' }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /Region C/ }))
     const add = screen.getByRole('button', { name: 'Hinzufügen' })
     await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
     await userEvent.click(add)

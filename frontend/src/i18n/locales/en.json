@@ -10409,6 +10409,11 @@
       "addedBefore": "Already added: {{labels}}.",
       "selectVisible": "Select all shown",
       "clearSelection": "Clear selection",
+      "showSubdivisions": "Show subregions of {{name}}",
+      "largeGroupNote": "These regions overlap countries; their map files are large.",
+      "largeGroup": "Large collections",
+      "searchResults": "Search results",
+      "groupOther": "Other",
       "autoUpdateNeedsMapData": "Automatic updates exist only with map data."
     },
     "bboxPicker": {

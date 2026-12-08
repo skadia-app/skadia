@@ -10409,6 +10409,11 @@
       "addedBefore": "Bereits hinzugefügt: {{labels}}.",
       "selectVisible": "Alle angezeigten auswählen",
       "clearSelection": "Auswahl aufheben",
+      "showSubdivisions": "Teilregionen von {{name}} anzeigen",
+      "largeGroupNote": "Diese Regionen überschneiden sich mit Ländern; ihre Kartendateien sind groß.",
+      "largeGroup": "Große Zusammenstellungen",
+      "searchResults": "Suchergebnisse",
+      "groupOther": "Weitere",
       "autoUpdateNeedsMapData": "Automatische Updates gibt es nur mit Kartendaten."
     },
     "bboxPicker": {

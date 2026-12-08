@@ -10409,6 +10409,11 @@
       "addedBefore": "Ya añadidas: {{labels}}.",
       "selectVisible": "Seleccionar todas las mostradas",
       "clearSelection": "Quitar selección",
+      "showSubdivisions": "Mostrar las subregiones de {{name}}",
+      "largeGroupNote": "Estas regiones se solapan con países; sus archivos cartográficos son grandes.",
+      "largeGroup": "Grandes agrupaciones",
+      "searchResults": "Resultados de búsqueda",
+      "groupOther": "Otras",
       "autoUpdateNeedsMapData": "Las actualizaciones automáticas solo existen con datos cartográficos."
     },
     "bboxPicker": {
