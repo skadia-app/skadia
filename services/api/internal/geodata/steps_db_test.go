@@ -422,7 +422,8 @@ func TestSteps_SourceFetchDownloadsAndRecordsTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	if !res.Wrote || res.Stats.SourceBytes != 4096 || res.Stats.VolumeBytes[tasks.VolumeOSM] != 4096 {
+	if !res.Wrote || res.Stats.SourceBytes != 4096 || res.Stats.VolumeBytes[tasks.VolumeOSM] != 4096 ||
+		res.Stats.Fetch != FetchDownload {
 		t.Fatalf("result %+v", res)
 	}
 	d := e.fetch.downloads[0]
@@ -449,8 +450,8 @@ func TestSteps_SourceFetchPatchesAndHandlesTooOld(t *testing.T) {
 	}
 	now := time.Now()
 	refresh := Work{Rev: 1, RefreshAt: &now}
-	if _, err := e.run(StepSourceFetch, StepInput{Area: a, Work: refresh}); err != nil {
-		t.Fatalf("patch: %v", err)
+	if res, err := e.run(StepSourceFetch, StepInput{Area: a, Work: refresh}); err != nil || res.Stats.Fetch != FetchPatch {
+		t.Fatalf("patch: %+v %v", res.Stats, err)
 	}
 	s := e.source("st-patch")
 	if !slices.Equal(e.fetch.patches, []int{4200}) || *s.Sequence != 4203 || s.PatchedAt == nil ||

@@ -358,7 +358,11 @@ const maxPatchDiffs = 90
 
 // rates are this installation's medians.
 type rates struct {
-	secPerMB      map[StepID]float64 // source_fetch, osm_import, osm_enrich
+	secPerMB map[StepID]float64 // osm_import, osm_enrich
+	// secPerMBFetch is the source_fetch rate per fetch kind (FetchDownload,
+	// FetchPatch): a download and a patch of the same file take very
+	// different times.
+	secPerMBFetch map[string]float64
 	secPerCell    map[StepID]float64 // the four cell steps
 	bytesPerCell  map[CellKind]float64
 	dbPerByte     float64 // first-import database growth per source byte
@@ -384,8 +388,10 @@ var cellStepKind = map[StepID]CellKind{
 }
 
 func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
-	r := rates{secPerMB: map[StepID]float64{}, secPerCell: map[StepID]float64{}, bytesPerCell: map[CellKind]float64{}}
+	r := rates{secPerMB: map[StepID]float64{}, secPerMBFetch: map[string]float64{}, secPerCell: map[StepID]float64{},
+		bytesPerCell: map[CellKind]float64{}}
 	perMB := map[StepID][]float64{}
+	perMBFetch := map[string][]float64{}
 	perCell := map[StepID][]float64{}
 	var dbF, peakF []float64
 	for _, a := range areas {
@@ -398,6 +404,13 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 				continue
 			}
 			if st.SourceBytes <= 0 {
+				continue
+			}
+			if step == StepSourceFetch {
+				// Only runs that fetched every source the same way.
+				if st.Fetch == FetchDownload || st.Fetch == FetchPatch {
+					perMBFetch[st.Fetch] = append(perMBFetch[st.Fetch], st.Seconds/(float64(st.SourceBytes)/mb))
+				}
 				continue
 			}
 			perMB[step] = append(perMB[step], st.Seconds/(float64(st.SourceBytes)/mb))
@@ -413,6 +426,9 @@ func loadRates(ctx context.Context, q Querier, areas []Area) (rates, error) {
 	}
 	for step, v := range perMB {
 		r.secPerMB[step], _ = median(v)
+	}
+	for kind, v := range perMBFetch {
+		r.secPerMBFetch[kind], _ = median(v)
 	}
 	for step, v := range perCell {
 		r.secPerCell[step], _ = median(v)
@@ -871,8 +887,12 @@ func (b *stepBuilder) fetchStep(s WorkState, in areaInputs) []PlanWarning {
 		} else {
 			vol.Transient = max(vol.Transient, size.bytes) // patch output
 		}
-		if sec, ok := b.sourceSeconds(StepSourceFetch, size.bytes); ok {
-			st.Seconds += sec
+		kind := FetchPatch
+		if download {
+			kind = FetchDownload
+		}
+		if rate, ok := b.r.secPerMBFetch[kind]; ok {
+			st.Seconds += rate * float64(size.bytes) / mb
 		} else {
 			secMeasured = false
 		}

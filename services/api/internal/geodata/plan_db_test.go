@@ -152,6 +152,30 @@ func TestPlanDB_MeasuredFiguresAndLongRun(t *testing.T) {
 	}
 }
 
+// Downloads and patches are learned apart; a fetch that handled its sources
+// differently teaches neither rate.
+func TestPlanDB_FetchRatesPerKind(t *testing.T) {
+	tx := adoptTestTx(t)
+	stats := func(st StepStats) Area {
+		return Area{LastRunStats: map[string]StepStats{string(StepSourceFetch): st}}
+	}
+	r, err := loadRates(context.Background(), tx, []Area{
+		stats(StepStats{Seconds: 100, SourceBytes: 100 * mb, Fetch: FetchDownload}),
+		stats(StepStats{Seconds: 300, SourceBytes: 100 * mb, Fetch: FetchDownload}),
+		stats(StepStats{Seconds: 1000, SourceBytes: 100 * mb, Fetch: FetchPatch}),
+		stats(StepStats{Seconds: 9000, SourceBytes: 100 * mb}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.secPerMBFetch[FetchDownload] != 2 || r.secPerMBFetch[FetchPatch] != 10 || len(r.secPerMBFetch) != 2 {
+		t.Fatalf("fetch rates = %v", r.secPerMBFetch)
+	}
+	if _, ok := r.secPerMB[StepSourceFetch]; ok {
+		t.Fatalf("fetch counted as a source step rate: %v", r.secPerMB)
+	}
+}
+
 func TestPlanDB_ApplyRunAdapters(t *testing.T) {
 	tx := adoptTestTx(t)
 	ctx := context.Background()
