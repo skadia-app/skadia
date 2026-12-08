@@ -18,7 +18,7 @@ func replayRun(t *testing.T, preset string, scenario conversationScenario) harne
 		Profile:    preset,
 		Prefs:      scenarioPrefs(reg, scenario),
 		Skills:     loadHarnessSkills(t),
-		Runtime:    newFixtureToolRuntime(reg, suite.ToolResults),
+		Runtime:    newFixtureToolRuntime(reg, suite.resultsFor(scenario)),
 		StreamFor:  scriptedStreamFor(suite),
 	}
 }
