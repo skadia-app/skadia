@@ -34,9 +34,6 @@ const (
 	demWriterTransition
 	// demWriterPrimitive is a write primitive; its callers are classified.
 	demWriterPrimitive
-	// demWriterOpen keeps today's behaviour until an open product decision
-	// is answered.
-	demWriterOpen
 )
 
 type demWriterClass struct {
@@ -68,12 +65,14 @@ var demStreamWriters = map[string]demWriterClass{
 	"internal/handler/editor.go:applyHREditsToStreams":      {demWriterStored, "editor heart rate edits keep the stored altitude"},
 	"internal/handler/activity_edit_ops.go:mergeStreamFieldsTx": {demWriterStored,
 		"merges fields of stored streams (no production caller)"},
+	"internal/handler/activity_edit_ops.go:splitActivityTx": {demWriterStored,
+		"part 2 copies stored rows; never over model altitude: a plain split is refused then, the split in one step restores the recorded altitude first"},
 	"internal/database/gdpr.go:DeleteUserData": {demWriterStored, "user deletion"},
 
 	// The elevation model transition.
 	"internal/database/dem.go:ApplyDEMElevation": {demWriterTransition, "applies the elevation model to the stored stream"},
 	"internal/handler/value_transitions.go:restoreRecordedAltitude": {demWriterTransition,
-		"switch-back from dem restores the recorded altitude with DEMStreamRestored"},
+		"switch-back from dem restores the recorded altitude with DEMStreamRestored (DEMStreamUncorrected, the dem fallback, before a split in one step)"},
 
 	// Primitives.
 	"internal/database/activities_db.go:copyStreams":                {demWriterPrimitive, "COPY primitive"},
@@ -82,11 +81,6 @@ var demStreamWriters = map[string]demWriterClass{
 	"internal/database/stream_rewrite.go:ReplaceStreams":            {demWriterPrimitive, "replace primitive"},
 	"internal/database/stream_rewrite.go:RewriteStreams":            {demWriterPrimitive, "read-modify-write primitive of stored rows"},
 	"internal/handler/original_streams.go:replaceStreamsAndTrackTx": {demWriterPrimitive, "replace primitive with the track"},
-
-	// Split of an activity: part 2 copies the stored rows of part 1, model
-	// altitude included, without a decision.
-	"internal/handler/activity_edit_ops.go:SplitActivity": {demWriterOpen,
-		"split of an activity whose altitude is model altitude keeps today's behaviour until decided"},
 }
 
 // demStreamWritePrimitives are the functions whose calls write stream rows.

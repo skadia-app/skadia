@@ -6,8 +6,8 @@ package handler
 //   - Original stream data is never deleted (edits are logical).
 //   - Every operation is recorded in the activity_edits table (audit log).
 //   - For trim: update activity metadata to reflect the trimmed window.
-//   - For split: create a second activity record; streams are shared via
-//     the edit metadata (actual stream re-assignment is deferred to enrichment).
+//   - For split: create a second activity record with a copy of the stored
+//     stream points of its window.
 //   - For merge: copy selected stream columns or metadata from source→target.
 //   - Every operation also appends a record to the .edits.json sidecar in S3.
 //
@@ -25,7 +25,8 @@ package handler
 //	                           the recorded windows, and against other edits)
 //	  activity_streams:<id>    WithActivityStreamsLock (the one transaction
 //	                           that writes window, audit rows and totals)
-//	    activities row, activity_value_decisions rows
+//	    value transition row   LockValueTransitionTx (split in one step only)
+//	      activities row, activity_value_decisions rows
 //	                           ApplyActivityTotalsTx in the same transaction
 //	                           (it takes the stream lock again, which is
 //	                           re-entrant within the transaction)
@@ -664,149 +665,171 @@ func (h *Handler) currentEditWindow(ctx context.Context, activityID, userID stri
 
 // ── Split ─────────────────────────────────────────────────────────────────────
 
-// SplitActivity splits an activity at a given timestamp.
-// A new activity record is created for the second part; both activities share
-// streams (the split boundary is stored in edit metadata).
-//
-// POST /api/v1/activities/{id}/split
-// Body: { "split_at": "RFC3339" }
-func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
-	userID, ok := httputil.RequireUserID(w, r)
-	if !ok {
-		return
-	}
-	activityID := chi.URLParam(r, "id")
+// Problem code of a split refused while the stored altitude is elevation
+// model altitude: the second part would have no original file and could
+// never get its recorded altitude back.
+const splitCodeRequiresRecordedAltitude = "split_requires_recorded_altitude"
 
-	// Ownership check.
-	activity, err := h.DB.GetActivity(r.Context(), activityID)
+// splitRequest is the body of POST /activities/{id}/split.
+type splitRequest struct {
+	SplitAt string `json:"split_at"` // RFC3339
+	// ReapplyElevationModel asks for the split in one step while the
+	// stored altitude is elevation model altitude: restore the recorded
+	// altitude, split, apply the elevation model to the first part again.
+	ReapplyElevationModel bool `json:"reapply_elevation_model"`
+}
+
+// splitOneStepAvailability is the problem member reapply_elevation_model of
+// a refused split: whether the split in one step can run, else its reason.
+type splitOneStepAvailability struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// splitRequiresRecordedAltitudeProblem is the 422 body of a refused split.
+type splitRequiresRecordedAltitudeProblem struct {
+	model.ProblemDetail
+	ReapplyElevationModel splitOneStepAvailability `json:"reapply_elevation_model"`
+}
+
+// errSplitRequiresRecordedAltitude refuses a plain split while the stored
+// altitude is elevation model altitude (or a transition to it is pending);
+// oneStep says whether the split in one step is available.
+type errSplitRequiresRecordedAltitude struct {
+	oneStep splitOneStepAvailability
+}
+
+func (e *errSplitRequiresRecordedAltitude) Error() string {
+	return "the split needs the recorded altitude"
+}
+
+// splitRejection is a split point the activity's window or stream points do
+// not allow; status is the HTTP status of the request path.
+type splitRejection struct {
+	status int
+	msg    string
+}
+
+func (e *splitRejection) Error() string { return e.msg }
+
+// errAlreadySplit: the activity was already split at this point.
+var errAlreadySplit = errors.New("already split at this point")
+
+// activitySplit is one split: activityID keeps part 1, newID becomes part 2.
+// splitAtText is stored in the audit rows (the idempotency guard compares it).
+type activitySplit struct {
+	activityID, userID, newID string
+	splitAt                   time.Time
+	splitAtText               string
+}
+
+// splitParts are the stream points and window values of both parts.
+type splitParts struct {
+	part1, part2       []model.StreamPoint
+	metrics1, metrics2 editor.WindowTotals
+	title              *string
+}
+
+// prepareSplitTx validates the split against the activity's window and its
+// stored points inside the caller's stream-lock transaction and returns the
+// parts (*splitRejection when the point is not allowed,
+// database.ErrActivityNotFound when the activity is gone). The stored streams
+// keep the whole recording (trims are logical), so both parts are cut from
+// the activity's current window, resolved from its stored edits exactly as a
+// reprocess replays them: a trimmed-off start or end stays off, an untrimmed
+// side stays open.
+func (h *Handler) prepareSplitTx(ctx context.Context, tx pgx.Tx, s activitySplit) (splitParts, error) {
+	var p splitParts
+	act, err := loadEditActivityTx(ctx, tx, s.activityID)
 	if err != nil {
-		slog.Error("split: get activity failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
+		return p, err
 	}
-	if activity == nil || activity.UserID != userID {
-		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
-		return
+	p.title = act.title
+	if !s.splitAt.After(act.startedAt) {
+		return p, &splitRejection{http.StatusBadRequest, "split_at must be after activity start"}
 	}
-
-	var req struct {
-		SplitAt string `json:"split_at"` // RFC3339
+	if act.endedAt != nil && !s.splitAt.Before(*act.endedAt) {
+		return p, &splitRejection{http.StatusBadRequest, "split_at must be before activity end"}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
-		return
-	}
-	splitAt, err := time.Parse(time.RFC3339, req.SplitAt)
+	streams, err := h.DB.GetStreamPointsTx(ctx, tx, s.activityID)
 	if err != nil {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "split_at is not a valid RFC3339 timestamp", r.URL.Path)
-		return
+		return p, fmt.Errorf("load streams: %w", err)
 	}
-
-	// Serialize against a reprocess and other edits of this activity, then
-	// read the activity again under the lock.
-	ctx := r.Context()
-	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	edits, err := database.ListActivityWindowEditsTx(ctx, tx, s.activityID, s.userID)
 	if err != nil {
-		slog.Error("split: acquire activity lock failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
-		return
+		return p, err
 	}
-	defer unlock()
-	activity, err = h.DB.GetActivity(ctx, activityID)
-	if err != nil || activity == nil {
-		slog.Error("split: reload activity failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
-		return
-	}
-
-	// Idempotency guard: check whether a split at this exact timestamp has already
-	// been applied to this activity. Prevents double-splits on retried requests.
-	{
-		var existingCount int
-		_ = h.DB.Pool.QueryRow(r.Context(),
-			`SELECT COUNT(*) FROM activity_edits
-			 WHERE activity_id = $1 AND user_id = $2 AND edit_type = 'split'
-			   AND edit_data->>'split_at' = $3`,
-			activityID, userID, req.SplitAt,
-		).Scan(&existingCount)
-		if existingCount > 0 {
-			httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_split"})
-			return
-		}
-	}
-
-	// Validate that the split point falls within the activity window.
-	if !splitAt.After(activity.StartedAt) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "split_at must be after activity start", r.URL.Path)
-		return
-	}
-	if activity.EndedAt != nil && !splitAt.Before(*activity.EndedAt) {
-		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "split_at must be before activity end", r.URL.Path)
-		return
-	}
-
-	// Load streams and split into two windows.
-	streams, err := h.DB.GetStreamPoints(r.Context(), activityID)
+	current, _, err := editor.ResolveWindow(edits)
 	if err != nil {
-		slog.Error("split: get streams failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load streams", r.URL.Path)
-		return
+		return p, fmt.Errorf("resolve current window: %w", err)
 	}
+	p.part1 = editor.Window{From: current.From, To: &s.splitAt}.Filter(streams)
+	p.part2 = editor.Window{From: &s.splitAt, To: current.To}.Filter(streams)
+	if p.metrics1, err = editor.WindowMetrics(p.part1, act.sportType, act.subType); err != nil {
+		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity start (fewer than 2 stream points in part 1)"}
+	}
+	if p.metrics2, err = editor.WindowMetrics(p.part2, act.sportType, act.subType); err != nil {
+		return p, &splitRejection{http.StatusUnprocessableEntity, "split point too close to activity end (fewer than 2 stream points in part 2)"}
+	}
+	return p, nil
+}
 
-	// The stored streams keep the whole recording (trims are logical), so
-	// both parts are cut from the activity's current window, resolved from
-	// its stored edits exactly as a reprocess replays them: a trimmed-off
-	// start or end stays off, an untrimmed side stays open.
-	current, err := h.currentEditWindow(r.Context(), activityID, userID)
+// splitAlreadyAppliedTx reports whether a split at this point was recorded
+// for the activity by the user (the request text or its UTC form).
+func splitAlreadyAppliedTx(ctx context.Context, tx pgx.Tx, s activitySplit) (bool, error) {
+	var n int
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM activity_edits
+		WHERE activity_id = $1 AND user_id = $2 AND edit_type = 'split'
+		  AND edit_data->>'split_at' IN ($3, $4)`,
+		s.activityID, s.userID, s.splitAtText, s.splitAt.UTC().Format(time.RFC3339)).Scan(&n); err != nil {
+		return false, fmt.Errorf("read split audit rows: %w", err)
+	}
+	return n > 0, nil
+}
+
+// splitActivityTx splits the activity inside the caller's stream-lock
+// transaction, which holds the activity's post-process lock outside (lock
+// order: see the top of this file): part 1 keeps the activity (window and
+// totals up to the split point), part 2 is created as s.newID with a copy
+// of the stored rows of its window, its track, the primary gear and no value
+// decisions. Both parts get their audit row and their totals
+// (applyWindowTotals). The caller makes sure the stored altitude is not
+// elevation model altitude.
+func (h *Handler) splitActivityTx(ctx context.Context, tx pgx.Tx, s activitySplit) (ch1, ch2 database.TotalsChange, err error) {
+	p, err := h.prepareSplitTx(ctx, tx, s)
 	if err != nil {
-		slog.Error("split: resolve current window failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to resolve the activity's edits", r.URL.Path)
-		return
+		return ch1, ch2, err
 	}
-	part1Streams := editor.Window{From: current.From, To: &splitAt}.Filter(streams)
-	part2Streams := editor.Window{From: &splitAt, To: current.To}.Filter(streams)
-
-	subType := derefString(activity.SubType)
-	metrics1, err := editor.WindowMetrics(part1Streams, activity.SportType, subType)
-	if err != nil {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "split point too close to activity start (fewer than 2 stream points in part 1)", r.URL.Path)
-		return
-	}
-	metrics2, err := editor.WindowMetrics(part2Streams, activity.SportType, subType)
-	if err != nil {
-		httputil.WriteError(w, http.StatusUnprocessableEntity, "Unprocessable", "split point too close to activity end (fewer than 2 stream points in part 2)", r.URL.Path)
-		return
-	}
-
-	// Determine suffix for the new activity title.
-	origTitle := "(Teil 2)"
-	if activity.Title != nil && *activity.Title != "" {
-		origTitle = *activity.Title + " (Teil 2)"
-	}
-
-	// Both parts, their streams, audit rows and totals commit together: a
-	// reprocess replays each part's window from its audit row. The part 2
-	// stream copy is half of one activity's stream, which one transaction
-	// holds without trouble.
-	newID := uuid.New().String()
-	editData, _ := json.Marshal(map[string]any{
-		"split_at":        req.SplitAt,
-		"new_activity_id": newID,
+	editData1, _ := json.Marshal(map[string]any{
+		"split_at":        s.splitAtText,
+		"new_activity_id": s.newID,
 		"part":            1,
 	})
 	editData2, _ := json.Marshal(map[string]any{
-		"split_at":             req.SplitAt,
-		"original_activity_id": activityID,
+		"split_at":             s.splitAtText,
+		"original_activity_id": s.activityID,
 		"part":                 2,
 	})
-	var ch1, ch2 database.TotalsChange
-	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
-		// Part 1: window first, its audit row and totals follow below once
-		// part 2 exists.
-		if err := applyWindowColumns(ctx, tx, activityID, metrics1); err != nil {
-			return fmt.Errorf("update part 1 window: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+
+	// Determine suffix for the new activity title.
+	origTitle := "(Teil 2)"
+	if p.title != nil && *p.title != "" {
+		origTitle = *p.title + " (Teil 2)"
+	}
+
+	// Both parts, their streams, audit rows and totals commit together. The
+	// part 2 stream copy is half of one activity's stream, which one
+	// transaction holds without trouble. Part 1: window first, its audit
+	// row and totals follow below once part 2 exists.
+	if err := applyWindowColumns(ctx, tx, s.activityID, p.metrics1); err != nil {
+		return ch1, ch2, fmt.Errorf("update part 1 window: %w", err)
+	}
+
+	// Create the new activity for part 2 by copying the original's
+	// properties. The governed totals of the INSERT are its initial values;
+	// applyWindowTotals stores them as file values below.
+	_, err = tx.Exec(ctx, `
 		INSERT INTO activities (
 			id, user_id,
 			sport_type, sub_type, parsed_sport_type, parsed_sub_type,
@@ -848,95 +871,278 @@ func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
 			     ELSE ST_SetSRID(ST_MakePoint($20::float8, $19::float8), 4326) END,
 			true
 		FROM activities WHERE id = $1`,
-			activityID, newID, origTitle,
-			metrics2.StartedAt,
-			metrics2.EndedAt,
-			metrics2.ElapsedS,
-			nilIfZero(metrics2.MovingS),
-			nilIfZero(metrics2.DistanceM),
-			nilIfZero(metrics2.AvgSpeedMS),
-			nilIfZero(metrics2.MaxSpeedMS),
-			metrics2.AvgHR, metrics2.MaxHR,
-			metrics2.AvgPW, metrics2.MaxPW,
-			metrics2.AvgCad, metrics2.AvgTemp,
-			metrics2.StartLat, metrics2.StartLng,
-			metrics2.EndLat, metrics2.EndLng,
-		); err != nil {
-			return fmt.Errorf("create split activity: %w", err)
-		}
+		s.activityID, s.newID, origTitle,
+		p.metrics2.StartedAt,
+		p.metrics2.EndedAt,
+		p.metrics2.ElapsedS,
+		nilIfZero(p.metrics2.MovingS),
+		nilIfZero(p.metrics2.DistanceM),
+		nilIfZero(p.metrics2.AvgSpeedMS),
+		nilIfZero(p.metrics2.MaxSpeedMS),
+		p.metrics2.AvgHR, p.metrics2.MaxHR,
+		p.metrics2.AvgPW, p.metrics2.MaxPW,
+		p.metrics2.AvgCad, p.metrics2.AvgTemp,
+		p.metrics2.StartLat, p.metrics2.StartLng,
+		p.metrics2.EndLat, p.metrics2.EndLng,
+	)
+	if err != nil {
+		return ch1, ch2, fmt.Errorf("create split activity: %w", err)
+	}
 
-		// Mirror the source activity's primary gear assignment onto the new
-		// activity. Best-effort inside a savepoint: split should not fail if
-		// no gear was assigned. Source value 'split' is informational; the row
-		// remains semantically a primary assignment.
-		if err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-			_, err := sp.Exec(ctx, `
+	// Mirror the source activity's primary gear assignment onto the new
+	// activity. Best-effort inside a savepoint: split should not fail if
+	// no gear was assigned. Source value 'split' is informational; the row
+	// remains semantically a primary assignment.
+	if err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `
 				INSERT INTO activity_gear_assignments
 					(id, user_id, activity_id, gear_id, role_key, source, quantity)
 				SELECT gen_random_uuid(), aga.user_id, $2::uuid, aga.gear_id, 'primary', 'split', 1
 				FROM activity_gear_assignments aga
 				WHERE aga.activity_id = $1::uuid AND aga.role_key = 'primary'
-				ON CONFLICT (activity_id) WHERE role_key = 'primary' DO NOTHING`, activityID, newID)
-			return err
-		}); err != nil {
-			slog.Warn("split: copy gear assignment to new activity failed", "id", activityID, "new_id", newID, "error", err)
-		}
-
-		// Part 2 is new in this transaction and stores no stream rows yet.
-		if err := database.InitNewActivityStreamTimeRangeTx(ctx, tx, newID); err != nil {
-			return fmt.Errorf("init part 2 stream time range: %w", err)
-		}
-		if err := h.DB.InsertStreamsTx(ctx, tx, newID, part2Streams); err != nil {
-			return fmt.Errorf("insert part 2 streams: %w", err)
-		}
-		var trackPts []model.TrackPoint
-		for _, p := range part2Streams {
-			if p.Lat != nil && p.Lng != nil {
-				trackPts = append(trackPts, model.TrackPoint{Lat: *p.Lat, Lng: *p.Lng})
-			}
-		}
-		if err := h.DB.InsertTrackTx(ctx, tx, newID, trackPts); err != nil {
-			return fmt.Errorf("insert part 2 track: %w", err)
-		}
-
-		// Audit rows precede the totals: the check reads them as "window
-		// edited". Part 2 starts without decisions.
-		if err := insertWindowEdit(ctx, tx, activityID, userID, editor.AuditEditSplit, editData); err != nil {
-			return err
-		}
-		if err := insertWindowEdit(ctx, tx, newID, userID, editor.AuditEditSplit, editData2); err != nil {
-			return err
-		}
-		var err error
-		if ch1, err = h.applyWindowTotals(ctx, tx, activityID, part1Streams, metrics1); err != nil {
-			return fmt.Errorf("apply part 1 totals: %w", err)
-		}
-		if ch2, err = h.applyWindowTotals(ctx, tx, newID, part2Streams, metrics2); err != nil {
-			return fmt.Errorf("apply part 2 totals: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		slog.Error("split: write parts failed", "id", activityID, "error", err)
-		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to split activity", r.URL.Path)
-		return
+				ON CONFLICT (activity_id) WHERE role_key = 'primary' DO NOTHING`, s.activityID, s.newID)
+		return err
+	}); err != nil {
+		slog.Warn("split: copy gear assignment to new activity failed", "id", s.activityID, "new_id", s.newID, "error", err)
 	}
+
+	// Part 2 is new in this transaction and stores no stream rows yet.
+	if err := database.InitNewActivityStreamTimeRangeTx(ctx, tx, s.newID); err != nil {
+		return ch1, ch2, fmt.Errorf("init part 2 stream time range: %w", err)
+	}
+	if err := h.DB.InsertStreamsTx(ctx, tx, s.newID, p.part2); err != nil {
+		return ch1, ch2, fmt.Errorf("insert part 2 streams: %w", err)
+	}
+
+	var trackPts []model.TrackPoint
+	for _, pt := range p.part2 {
+		if pt.Lat != nil && pt.Lng != nil {
+			trackPts = append(trackPts, model.TrackPoint{Lat: *pt.Lat, Lng: *pt.Lng})
+		}
+	}
+	if err := h.DB.InsertTrackTx(ctx, tx, s.newID, trackPts); err != nil {
+		return ch1, ch2, fmt.Errorf("insert part 2 track: %w", err)
+	}
+
+	// Audit rows precede the totals: the check reads them as "window
+	// edited", and a reprocess replays each part's window from its row.
+	// Part 2 starts without decisions.
+	if err := insertWindowEdit(ctx, tx, s.activityID, s.userID, editor.AuditEditSplit, editData1); err != nil {
+		return ch1, ch2, err
+	}
+	if err := insertWindowEdit(ctx, tx, s.newID, s.userID, editor.AuditEditSplit, editData2); err != nil {
+		return ch1, ch2, err
+	}
+	if ch1, err = h.applyWindowTotals(ctx, tx, s.activityID, p.part1, p.metrics1); err != nil {
+		return ch1, ch2, fmt.Errorf("apply part 1 totals: %w", err)
+	}
+	if ch2, err = h.applyWindowTotals(ctx, tx, s.newID, p.part2, p.metrics2); err != nil {
+		return ch1, ch2, fmt.Errorf("apply part 2 totals: %w", err)
+	}
+	return ch1, ch2, nil
+}
+
+// afterSplit runs the follow-up steps of a committed split (best effort):
+// the derived recompute of both parts, the library path and the edit
+// sidecar of part 1.
+func (h *Handler) afterSplit(ctx context.Context, s activitySplit, ch1, ch2 database.TotalsChange) {
 	for _, ch := range []database.TotalsChange{ch1, ch2} {
 		if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
 			slog.Warn("split: after totals change failed", "id", ch.ActivityID, "error", err)
 		}
 	}
-	h.refreshActivityFilePathBestEffort(ctx, userID, activityID, "")
-
-	splitAtStr := req.SplitAt
-	h.appendSidecarEdits(ctx, userID, activityID, []editor.Edit{
+	h.refreshActivityFilePathBestEffort(ctx, s.userID, s.activityID, "")
+	splitAtStr := s.splitAtText
+	h.appendSidecarEdits(ctx, s.userID, s.activityID, []editor.Edit{
 		{Type: "trim_end", Timestamp: &splitAtStr},
 	})
+}
+
+// SplitActivity splits an activity at a given timestamp.
+// A new activity record is created for the second part with a copy of the
+// stored stream points of its window. Both parts are cut from the activity's
+// current window (prepareSplitTx), under the activity's post-process lock and
+// stream lock (lock order: see the top of this file).
+//
+// While the stored altitude is elevation model altitude (or a transition to
+// it is pending) a plain split is refused with 422
+// split_requires_recorded_altitude: the second part would have no original
+// file to restore the recorded altitude from. The problem member
+// reapply_elevation_model {available, reason} says whether the split in one
+// step can run; it needs an original file with stream points (reason
+// no_original_file otherwise). With "reapply_elevation_model": true the
+// split in one step is recorded as the activity's elevation transition and
+// the user's value_transition job restores the recorded altitude, splits
+// and applies the elevation model to part 1 again (202 with the job and the
+// id part 2 gets); value_check.elevation.transition reports it until done.
+// Without elevation model altitude the flag changes nothing. While a split
+// in one step is pending or running, the same request (same split_at, with
+// the flag) returns 202 with the same part 2 id and a split at another point
+// is refused with 409 split_in_progress (member split of the pending one).
+//
+// POST /api/v1/activities/{id}/split
+// Body: { "split_at": "RFC3339", "reapply_elevation_model": false }
+// Response: 201 {activity_id, new_activity_id}; 200 {status: already_split};
+// 202 {job_id, status: "started", activity_id, new_activity_id, split_at};
+// 409 split_in_progress.
+func (h *Handler) SplitActivity(w http.ResponseWriter, r *http.Request) {
+	userID, ok := httputil.RequireUserID(w, r)
+	if !ok {
+		return
+	}
+	activityID := chi.URLParam(r, "id")
+
+	// Ownership check.
+	activity, err := h.DB.GetActivity(r.Context(), activityID)
+	if err != nil {
+		slog.Error("split: get activity failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+		return
+	}
+	if activity == nil || activity.UserID != userID {
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	}
+
+	var req splitRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "invalid JSON body", r.URL.Path)
+		return
+	}
+	splitAt, err := time.Parse(time.RFC3339, req.SplitAt)
+	if err != nil {
+		httputil.WriteError(w, http.StatusBadRequest, "Bad Request", "split_at is not a valid RFC3339 timestamp", r.URL.Path)
+		return
+	}
+
+	s := activitySplit{activityID: activityID, userID: userID, newID: uuid.New().String(), splitAt: splitAt, splitAtText: req.SplitAt}
+	var ch1, ch2 database.TotalsChange
+	queued := false
+	ctx := r.Context()
+	// Serialize against a reprocess and other edits of this activity.
+	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
+	if err != nil {
+		slog.Error("split: acquire activity lock failed", "id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to lock activity", r.URL.Path)
+		return
+	}
+	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		ch1, ch2, queued = database.TotalsChange{}, database.TotalsChange{}, false
+		// Idempotency guard: a retried request does not split twice.
+		if done, err := splitAlreadyAppliedTx(ctx, tx, s); err != nil {
+			return err
+		} else if done {
+			return errAlreadySplit
+		}
+		st, err := database.SplitAltitudeStateTx(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		// A split at another point waits for the pending split.
+		if ps := st.PendingSplit; ps != nil && !ps.At.Equal(splitAt) {
+			return &database.SplitInProgressError{Split: *ps}
+		}
+		if st.ModelAltitude {
+			oneStep := splitOneStepAvailability{Available: st.HasOriginal}
+			if !st.HasOriginal {
+				oneStep.Reason = valueTransitionCodeNoOriginal
+			}
+			if !req.ReapplyElevationModel || !oneStep.Available {
+				return &errSplitRequiresRecordedAltitude{oneStep: oneStep}
+			}
+			// A retried request for the pending split keeps it (and the
+			// id of part 2).
+			if ps := st.PendingSplit; ps != nil {
+				s.newID, queued = ps.NewActivityID, true
+				return nil
+			}
+			if _, err := h.prepareSplitTx(ctx, tx, s); err != nil {
+				return err
+			}
+			queued = true
+			return database.EnqueueSplitTransitionTx(ctx, tx, activityID, userID,
+				database.ValueTransitionSplit{At: splitAt, NewActivityID: s.newID})
+		}
+		ch1, ch2, err = h.splitActivityTx(ctx, tx, s)
+		return err
+	})
+	unlock()
+	var rejected *splitRejection
+	var needsRecorded *errSplitRequiresRecordedAltitude
+	var inProgress *database.SplitInProgressError
+	switch {
+	case err == nil:
+	case errors.Is(err, errAlreadySplit):
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "already_split"})
+		return
+	case errors.As(err, &rejected):
+		title := "Bad Request"
+		if rejected.status == http.StatusUnprocessableEntity {
+			title = "Unprocessable"
+		}
+		httputil.WriteError(w, rejected.status, title, rejected.msg, r.URL.Path)
+		return
+	case errors.As(err, &needsRecorded):
+		writeSplitRequiresRecordedAltitude(w, r, needsRecorded.oneStep)
+		return
+	case errors.As(err, &inProgress):
+		writeSplitInProgress(w, r, inProgress.Split)
+		return
+	case errors.Is(err, database.ErrActivityNotFound):
+		httputil.WriteError(w, http.StatusNotFound, "Not Found", "activity not found", r.URL.Path)
+		return
+	default:
+		slog.Error("split failed", "id", activityID, "new_id", s.newID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to split activity", r.URL.Path)
+		return
+	}
+	if queued {
+		jobID, err := h.startValueTransitionJob(ctx, userID)
+		if err != nil {
+			// The transition is committed; the runner's sweep starts the job.
+			slog.Error("split: start value transition job failed", "activity_id", activityID, "error", err)
+		}
+		httputil.WriteJSON(w, http.StatusAccepted, map[string]string{
+			"job_id":          jobID,
+			"status":          "started",
+			"activity_id":     activityID,
+			"new_activity_id": s.newID,
+			"split_at":        splitAt.UTC().Format(time.RFC3339),
+		})
+		return
+	}
+	h.afterSplit(ctx, s, ch1, ch2)
 
 	httputil.WriteJSON(w, http.StatusCreated, map[string]string{
 		"activity_id":     activityID,
-		"new_activity_id": newID,
+		"new_activity_id": s.newID,
 	})
+}
+
+// writeSplitRequiresRecordedAltitude writes 422
+// split_requires_recorded_altitude with the availability of the split in
+// one step.
+func writeSplitRequiresRecordedAltitude(w http.ResponseWriter, r *http.Request, oneStep splitOneStepAvailability) {
+	detail := "the activity's elevation comes from the elevation model; split it with reapply_elevation_model to keep the model on the first part"
+	if !oneStep.Available {
+		detail = "the activity's elevation comes from the elevation model and no original file with recorded points is stored, so it cannot be split"
+	}
+	body := splitRequiresRecordedAltitudeProblem{
+		ProblemDetail: model.ProblemDetail{
+			Type:     "https://skadia.io/errors/" + splitCodeRequiresRecordedAltitude,
+			Title:    "Split Requires Recorded Elevation",
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   detail,
+			Code:     splitCodeRequiresRecordedAltitude,
+			Instance: r.URL.Path,
+		},
+		ReapplyElevationModel: oneStep,
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Error("failed to encode JSON response", "error", err)
+	}
 }
 
 // nilIfZero returns nil for a zero value, for columns that store no value

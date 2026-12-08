@@ -32,6 +32,24 @@ const ValueTransitionFailedTransient = "transient_failure"
 // writes nothing.
 var ErrValueTransitionSuperseded = errors.New("value transition superseded")
 
+// ErrValueSplitInProgress refuses an elevation request while a split in one
+// step (ValueTransition.Split) is pending or running for the activity: the
+// request would replace the split's transition row and the split would
+// never happen. Distance and moving time use their own rows and are not
+// affected; a failed split no longer blocks. Returned as
+// *SplitInProgressError.
+var ErrValueSplitInProgress = errors.New("value transition: split in progress")
+
+// SplitInProgressError is ErrValueSplitInProgress with the pending split.
+type SplitInProgressError struct {
+	Split ValueTransitionSplit
+}
+
+func (e *SplitInProgressError) Error() string { return ErrValueSplitInProgress.Error() }
+
+// Unwrap returns ErrValueSplitInProgress.
+func (e *SplitInProgressError) Unwrap() error { return ErrValueSplitInProgress }
+
 // ValueTransition is a claimed row of activity_value_transitions.
 // RequestedAt identifies the request: every write and FinishValueTransition
 // act only while the row still carries it.
@@ -42,6 +60,18 @@ type ValueTransition struct {
 	Target      valuecheck.Source
 	RequestedAt time.Time
 	Attempts    int
+	// Split, when set, makes the transition (elevation, target dem) a split
+	// of the activity in one step: restore the recorded altitude, split,
+	// apply the elevation model to the first part again.
+	Split *ValueTransitionSplit
+}
+
+// ValueTransitionSplit is the split a transition carries out: the activity
+// is split at At, the second part is created with the id NewActivityID
+// (chosen when the split is requested, so a resumed run finds it).
+type ValueTransitionSplit struct {
+	At            time.Time
+	NewActivityID string
 }
 
 // ValueTransitionKey identifies a transition row.
@@ -130,17 +160,47 @@ func nullableSource(s valuecheck.Source) *string {
 // activity to target ("" clears the decision) in tx. The latest request
 // wins: a re-request replaces the target, bumps requested_at (a running
 // worker then finds its claim superseded), resets the attempts and clears
-// a stored failure. The caller holds the activity's stream lock and starts
-// the user's job after the commit (InsertValueTransitionJob).
+// a stored failure. A pending split in one step is never replaced: the
+// request then writes nothing and returns ErrValueSplitInProgress. The caller
+// holds the activity's stream lock and starts the user's job after the
+// commit (InsertValueTransitionJob).
 func EnqueueValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID, userID string, m valuecheck.Metric, target valuecheck.Source) error {
+	return enqueueValueTransitionTx(ctx, tx, activityID, userID, m, target, nil)
+}
+
+// EnqueueSplitTransitionTx requests the split of the activity in one step
+// (ValueTransition.Split) as its elevation transition to dem in tx. It
+// replaces a pending or failed elevation transition of the activity like
+// EnqueueValueTransitionTx, but not another pending split
+// (ErrValueSplitInProgress). Until it is done or failed no other elevation
+// request replaces or cancels it (ErrValueSplitInProgress). The caller holds the
+// activity's stream lock.
+func EnqueueSplitTransitionTx(ctx context.Context, tx pgx.Tx, activityID, userID string, split ValueTransitionSplit) error {
+	if split.At.IsZero() || split.NewActivityID == "" {
+		return errors.New("enqueue split transition: split point and second part id are required")
+	}
+	return enqueueValueTransitionTx(ctx, tx, activityID, userID, valuecheck.MetricElevation, valuecheck.SourceDEM, &split)
+}
+
+func enqueueValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID, userID string, m valuecheck.Metric, target valuecheck.Source, split *ValueTransitionSplit) error {
 	if !validValueTransition(m, target) {
 		return fmt.Errorf("enqueue value transition: invalid target %q for %s", target, m)
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO activity_value_transitions (activity_id, user_id, metric, target_source)
-		VALUES ($1, $2, $3, $4)
+	var splitAt *time.Time
+	var splitID *string
+	if split != nil {
+		splitAt, splitID = &split.At, &split.NewActivityID
+	}
+	// The conflict update's WHERE is evaluated on the locked current row, so
+	// a pending split is kept atomically even without the stream lock: the
+	// statement then affects no row.
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO activity_value_transitions AS t (activity_id, user_id, metric, target_source, split_at, split_activity_id)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (activity_id, metric) DO UPDATE
 		SET target_source = EXCLUDED.target_source,
+		    split_at = EXCLUDED.split_at,
+		    split_activity_id = EXCLUDED.split_activity_id,
 		    requested_at = now(),
 		    attempts = 0,
 		    failed_code = NULL,
@@ -148,20 +208,91 @@ func EnqueueValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID, userID
 		    failed_streams_rev = NULL,
 		    failed_dem_tiles = NULL,
 		    failed_coverage_pct = NULL
-	`, activityID, userID, string(m), nullableSource(target)); err != nil {
+		WHERE t.split_at IS NULL OR t.failed_code IS NOT NULL
+	`, activityID, userID, string(m), nullableSource(target), splitAt, splitID)
+	if err != nil {
 		return fmt.Errorf("enqueue value transition: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// The conflict update locked the row it skipped: read its split.
+		ps, err := PendingSplitTransition(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		if ps == nil {
+			return fmt.Errorf("enqueue value transition: no row written and no pending split")
+		}
+		return &SplitInProgressError{Split: *ps}
 	}
 	return nil
 }
 
 // CancelValueTransitionTx deletes the metric's pending or failed transition
 // of the activity in tx (a request that is carried out without the queue
-// replaces it). The caller holds the activity's stream lock.
+// replaces it). A pending split in one step is kept: the call deletes
+// nothing and returns a *SplitInProgressError (ErrValueSplitInProgress).
+// The caller holds the activity's stream lock.
 func CancelValueTransitionTx(ctx context.Context, tx pgx.Tx, activityID string, m valuecheck.Metric) error {
+	// The row lock keeps the row as read until the transaction ends, so the
+	// check and the delete act on the same request.
+	var splitAt *time.Time
+	var splitID, failedCode *string
+	err := tx.QueryRow(ctx, `
+		SELECT split_at, split_activity_id::text, failed_code
+		FROM activity_value_transitions WHERE activity_id = $1 AND metric = $2
+		FOR UPDATE
+	`, activityID, string(m)).Scan(&splitAt, &splitID, &failedCode)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("cancel value transition: %w", err)
+	}
+	if ps := transitionSplit(splitAt, splitID); ps != nil && failedCode == nil {
+		return &SplitInProgressError{Split: *ps}
+	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM activity_value_transitions WHERE activity_id = $1 AND metric = $2
 	`, activityID, string(m)); err != nil {
 		return fmt.Errorf("cancel value transition: %w", err)
+	}
+	return nil
+}
+
+// PendingSplitTransition returns the split in one step that is pending or
+// running for the activity (its elevation transition carries a split and
+// has not failed), nil for none. Inside a write the caller holds the
+// activity's stream lock.
+func PendingSplitTransition(ctx context.Context, q Querier, activityID string) (*ValueTransitionSplit, error) {
+	var splitAt *time.Time
+	var splitID *string
+	err := q.QueryRow(ctx, `
+		SELECT split_at, split_activity_id::text
+		FROM activity_value_transitions
+		WHERE activity_id = $1 AND metric = $2 AND split_at IS NOT NULL AND failed_code IS NULL`,
+		activityID, string(valuecheck.MetricElevation)).Scan(&splitAt, &splitID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read pending split transition: %w", err)
+	}
+	return transitionSplit(splitAt, splitID), nil
+}
+
+// requireNoPendingSplitTx returns ErrValueSplitInProgress when a request for
+// metric m must wait for a split in one step of the activity: only the
+// elevation row carries a split. The caller holds the stream lock.
+func requireNoPendingSplitTx(ctx context.Context, tx pgx.Tx, activityID string, m valuecheck.Metric) error {
+	if m != valuecheck.MetricElevation {
+		return nil
+	}
+	ps, err := PendingSplitTransition(ctx, tx, activityID)
+	if err != nil {
+		return err
+	}
+	if ps != nil {
+		return &SplitInProgressError{Split: *ps}
 	}
 	return nil
 }
@@ -183,7 +314,8 @@ func (db *DB) ClaimValueTransitions(ctx context.Context, userID string, limit in
 		skipMetrics[i] = string(k.Metric)
 	}
 	rows, err := db.Pool.Query(ctx, `
-		SELECT activity_id::text, user_id::text, metric, COALESCE(target_source, ''), requested_at, attempts
+		SELECT activity_id::text, user_id::text, metric, COALESCE(target_source, ''), requested_at, attempts,
+		       split_at, split_activity_id::text
 		FROM activity_value_transitions
 		WHERE user_id = $1
 		  AND failed_code IS NULL
@@ -199,15 +331,25 @@ func (db *DB) ClaimValueTransitions(ctx context.Context, userID string, limit in
 	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ValueTransition, error) {
 		var it ValueTransition
 		var metric, target string
-		err := r.Scan(&it.ActivityID, &it.UserID, &metric, &target, &it.RequestedAt, &it.Attempts)
+		var splitAt *time.Time
+		var splitID *string
+		err := r.Scan(&it.ActivityID, &it.UserID, &metric, &target, &it.RequestedAt, &it.Attempts, &splitAt, &splitID)
 		it.Metric = valuecheck.Metric(metric)
 		it.Target = valuecheck.Source(target)
+		it.Split = transitionSplit(splitAt, splitID)
 		return it, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("claim value transitions: %w", err)
 	}
 	return items, nil
+}
+
+func transitionSplit(at *time.Time, id *string) *ValueTransitionSplit {
+	if at == nil || id == nil {
+		return nil
+	}
+	return &ValueTransitionSplit{At: *at, NewActivityID: *id}
 }
 
 // LockValueTransitionTx locks the claimed transition's row in tx and checks
@@ -349,6 +491,8 @@ type ValueTransitionState struct {
 	FailedStreamsRev  *int64
 	FailedDEMTiles    string
 	FailedCoveragePct *float64
+	// Split is the split the transition carries out (nil for none).
+	Split *ValueTransitionSplit
 }
 
 // ValueTransitionStates returns the pending and failed transitions of the
@@ -356,7 +500,8 @@ type ValueTransitionState struct {
 func ValueTransitionStates(ctx context.Context, q Querier, activityID string) (map[valuecheck.Metric]ValueTransitionState, error) {
 	rows, err := q.Query(ctx, `
 		SELECT metric, COALESCE(target_source, ''), requested_at, COALESCE(failed_code, ''),
-		       failed_streams_rev, COALESCE(failed_dem_tiles, ''), failed_coverage_pct
+		       failed_streams_rev, COALESCE(failed_dem_tiles, ''), failed_coverage_pct,
+		       split_at, split_activity_id::text
 		FROM activity_value_transitions
 		WHERE activity_id = $1
 	`, activityID)
@@ -368,10 +513,13 @@ func ValueTransitionStates(ctx context.Context, q Querier, activityID string) (m
 	for rows.Next() {
 		var metric, target string
 		var st ValueTransitionState
+		var splitAt *time.Time
+		var splitID *string
 		if err := rows.Scan(&metric, &target, &st.RequestedAt, &st.FailedCode,
-			&st.FailedStreamsRev, &st.FailedDEMTiles, &st.FailedCoveragePct); err != nil {
+			&st.FailedStreamsRev, &st.FailedDEMTiles, &st.FailedCoveragePct, &splitAt, &splitID); err != nil {
 			return nil, fmt.Errorf("value transition states: %w", err)
 		}
+		st.Split = transitionSplit(splitAt, splitID)
 		st.Target = valuecheck.Source(target)
 		st.Clear = target == ""
 		st.State = ValueTransitionPending

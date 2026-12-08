@@ -54,7 +54,7 @@ var valueTransitionTargets = map[transitionKey]valueTransitionTarget{
 	{metric: valuecheck.MetricElevation, target: valuecheck.SourceRecording}: runElevationSwitchBack,
 	{metric: valuecheck.MetricElevation, target: ""}:                         runElevationSwitchBack,
 
-	{metric: valuecheck.MetricDistance, target: valuecheck.SourceGPS}:  runDistanceGPSTransition,
+	{metric: valuecheck.MetricDistance, target: valuecheck.SourceGPS}:  applyQueuedDistanceDecision,
 	{metric: valuecheck.MetricDistance, target: valuecheck.SourceFile}: runDistanceFileTransition,
 	{metric: valuecheck.MetricDistance, target: ""}:                    runDistanceFileTransition,
 }
@@ -131,12 +131,8 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 	case ch.ActivityID != "":
 		// Committed; only a follow-up step (AfterTotalsChange) failed.
 		slog.Error("value_transition: follow-up after the elevation model failed", "activity_id", item.ActivityID, "error", err)
-	case errors.Is(err, database.ErrValueTransitionSuperseded):
-		return database.TransitionResult{Err: err, Superseded: true}
-	case errors.Is(err, database.ErrActivityNotFound):
-		// Deleted meanwhile: its transition rows are gone with it.
-		return database.TransitionResult{}
 	case errors.As(err, &refused):
+		// Wraps only ErrDEMNoGPS or ErrDEMCoverageIncomplete.
 		res := database.TransitionResult{Err: err, Permanent: true, StreamsRev: &refused.StreamsRev, DEMTiles: refused.DEMTiles}
 		switch {
 		case errors.Is(err, database.ErrDEMCoverageIncomplete):
@@ -147,12 +143,8 @@ func runDEMApplyTransition(ctx context.Context, h *Handler, item database.ValueT
 			res.FailedCode = valueTransitionCodeNoGPS
 		}
 		return res
-	case errors.Is(err, database.ErrValueSourceUnavailable):
-		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
-	case errors.Is(err, database.ErrValueCheckNotApplicable):
-		return database.TransitionResult{FailedCode: valueTransitionCodeNotApplies, Err: err, Permanent: true}
 	default:
-		return database.TransitionResult{Err: err}
+		return valueWriteFailureResult(err)
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
 	return database.TransitionResult{}
@@ -175,14 +167,16 @@ func demNoOriginalResult(ctx context.Context, h *Handler, streamsRev int64) data
 	}
 }
 
-// queuedDecisionResult maps the outcome of ApplyQueuedValueDecision to the
-// transition's result: a refused decision is permanent, a deleted activity
-// has nothing left to do.
-func queuedDecisionResult(err error) database.TransitionResult {
+// valueWriteFailureResult maps the error of a transition's totals write
+// (ApplyQueuedValueDecision, ApplyDEMElevation, restoreRecordedAltitude) to
+// the transition's result: a refused decision is permanent, a deleted
+// activity has nothing left to do.
+func valueWriteFailureResult(err error) database.TransitionResult {
 	switch {
 	case errors.Is(err, database.ErrValueTransitionSuperseded):
 		return database.TransitionResult{Err: err, Superseded: true}
 	case errors.Is(err, database.ErrActivityNotFound):
+		// Deleted meanwhile: its transition rows are gone with it.
 		return database.TransitionResult{}
 	case errors.Is(err, database.ErrValueSourceUnavailable):
 		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
@@ -194,11 +188,12 @@ func queuedDecisionResult(err error) database.TransitionResult {
 
 // applyQueuedDistanceDecision applies the transition's decision under the
 // stream lock and the transition's row lock and refreshes the .meta
-// companion.
+// companion. It is the worker target of distance gps: the cleaned GPS
+// distance becomes the effective distance.
 func applyQueuedDistanceDecision(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
 	ch, err := h.DB.ApplyQueuedValueDecision(ctx, item, database.TotalsOptions{})
 	if err != nil && ch.ActivityID == "" {
-		return queuedDecisionResult(err)
+		return valueWriteFailureResult(err)
 	}
 	if err != nil {
 		// Committed; only a follow-up step (AfterTotalsChange) failed.
@@ -206,12 +201,6 @@ func applyQueuedDistanceDecision(ctx context.Context, h *Handler, item database.
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
 	return database.TransitionResult{}
-}
-
-// runDistanceGPSTransition makes the cleaned GPS distance the effective
-// distance (user decision gps).
-func runDistanceGPSTransition(ctx context.Context, h *Handler, item database.ValueTransition) database.TransitionResult {
-	return applyQueuedDistanceDecision(ctx, h, item)
 }
 
 // runDistanceFileTransition makes the imported file distance (target file)
@@ -290,23 +279,28 @@ func runElevationSwitchBack(ctx context.Context, h *Handler, item database.Value
 		}
 	}
 	restore, ch, err := h.restoreRecordedAltitude(ctx, item, elevationSwitchBackDecision(item.Target), orig)
-	switch {
-	case err == nil:
-	case errors.Is(err, database.ErrValueTransitionSuperseded):
-		return database.TransitionResult{Err: err, Superseded: true}
-	case errors.Is(err, database.ErrActivityNotFound):
-		// Deleted meanwhile: its transition rows are gone with it.
-		return database.TransitionResult{}
-	case errors.Is(err, database.ErrValueSourceUnavailable):
-		return database.TransitionResult{FailedCode: valueTransitionCodeSourceGone, Err: err, Permanent: true}
-	case errors.Is(err, database.ErrValueCheckNotApplicable):
-		return database.TransitionResult{FailedCode: valueTransitionCodeNotApplies, Err: err, Permanent: true}
-	case errors.Is(err, database.ErrEmptyStreamReplacement):
+	if err != nil {
+		return restoreFailureResult(err)
+	}
+	h.afterAltitudeRestore(ctx, item, orig, restore, ch)
+	return database.TransitionResult{AltitudeRestore: restore}
+}
+
+// restoreFailureResult maps an error of restoreRecordedAltitude to the
+// transition's result: valueWriteFailureResult, and an original without
+// stream points is permanent.
+func restoreFailureResult(err error) database.TransitionResult {
+	if errors.Is(err, database.ErrEmptyStreamReplacement) {
 		// The original parses to no stream points while rows are stored.
 		return database.TransitionResult{FailedCode: valueTransitionCodeParseFailed, Err: err, Permanent: true}
-	default:
-		return database.TransitionResult{Err: err}
 	}
+	return valueWriteFailureResult(err)
+}
+
+// afterAltitudeRestore runs the follow-up steps of a committed
+// restoreRecordedAltitude: the derived recompute, the heatmap after a
+// re-parse and the .meta companion.
+func (h *Handler) afterAltitudeRestore(ctx context.Context, item database.ValueTransition, orig *switchBackOriginal, restore *database.AltitudeRestore, ch database.TotalsChange) {
 	if err := h.DB.AfterTotalsChange(ctx, ch); err != nil {
 		// Committed; only a follow-up step failed.
 		slog.Error("value_transition: follow-up after the elevation switch-back failed", "activity_id", item.ActivityID, "error", err)
@@ -314,12 +308,11 @@ func runElevationSwitchBack(ctx context.Context, h *Handler, item database.Value
 	if restore != nil {
 		slog.Info("value_transition: recorded altitude restored", "activity_id", item.ActivityID,
 			"reparsed", restore.Reparsed, "unmatched_rows", restore.UnmatchedRows)
-		if restore.Reparsed {
+		if restore.Reparsed && orig != nil {
 			h.rebuildSwitchBackHeatmap(ctx, item, orig.data)
 		}
 	}
 	h.refreshActivityMetaCompanion(ctx, item.UserID, item.ActivityID)
-	return database.TransitionResult{AltitudeRestore: restore}
 }
 
 // loadSwitchBackOriginal loads and parses the activity's original file. A
@@ -361,9 +354,16 @@ func (h *Handler) loadSwitchBackOriginal(ctx context.Context, activityID string)
 // whole transaction rolls back. It returns how the altitude was restored
 // (nil when the stored altitude was not elevation model altitude) and the
 // committed change for AfterTotalsChange.
+//
+// ud elevation dem (the split in one step) keeps the user's elevation model
+// decision over the restored altitude: it is stored as the dem_unavailable
+// fallback (database.DEMStreamUncorrected) until the model is applied
+// again; a stored altitude that is not elevation model altitude is left as
+// it is (nothing is written).
 func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.ValueTransition, ud database.UserDecision, orig *switchBackOriginal) (*database.AltitudeRestore, database.TotalsChange, error) {
 	var restore *database.AltitudeRestore
 	var ch database.TotalsChange
+	keepDEM := ud.Metric == valuecheck.MetricElevation && !ud.Clear && ud.Source == valuecheck.SourceDEM
 	err := h.DB.WithActivityStreamsLock(ctx, item.ActivityID, func(tx pgx.Tx) error {
 		restore, ch = nil, database.TotalsChange{}
 		if err := database.LockValueTransitionTx(ctx, tx, item); err != nil {
@@ -374,6 +374,9 @@ func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.Val
 			return err
 		}
 		if !dem {
+			if keepDEM {
+				return nil
+			}
 			ch, err = h.DB.ApplyActivityTotalsTx(ctx, tx, item.ActivityID, database.TotalsOptions{UserDecision: &ud})
 			return err
 		}
@@ -415,6 +418,9 @@ func (h *Handler) restoreRecordedAltitude(ctx context.Context, item database.Val
 			UserDecision:      &ud,
 			DEMStream:         database.DEMStreamRestored,
 			AltitudeRewritten: true,
+		}
+		if keepDEM {
+			opt.DEMStream = database.DEMStreamUncorrected
 		}
 		file, err := switchBackElevationFile(ctx, tx, item.ActivityID, points, startedAt, endedAt, orig.data)
 		if err != nil {
@@ -485,6 +491,9 @@ func (h *Handler) rebuildSwitchBackHeatmap(ctx context.Context, item database.Va
 // permanently.
 func (h *Handler) runValueTransition(ctx context.Context, item database.ValueTransition) database.TransitionResult {
 	run, ok := valueTransitionTargets[transitionKey{metric: item.Metric, target: item.Target}]
+	if item.Split != nil {
+		run, ok = runSplitTransition, true
+	}
 	if !ok {
 		return database.TransitionResult{
 			FailedCode: valueTransitionCodeUnsupported,

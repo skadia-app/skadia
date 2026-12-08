@@ -47,6 +47,10 @@ const (
 	valueCodeNotApplicable        = "value_check_not_applicable"
 	valueCodeNothingToAcknowledge = "nothing_to_acknowledge"
 	valueCodeInvalidIfMatch       = "invalid_if_match"
+	// valueCodeSplitInProgress refuses an elevation request (and another
+	// split) while a split in one step of the activity is pending or
+	// running (409).
+	valueCodeSplitInProgress = "split_in_progress"
 )
 
 // valueDecisionMetrics are the metrics of the API.
@@ -148,7 +152,9 @@ func (h *Handler) valueDecisionTarget(w http.ResponseWriter, r *http.Request) (u
 // while the stored altitude is elevation model altitude returns 202 and
 // restores the recorded altitude first (422 no_original_file without an
 // original with stream points). file for a distance whose imported value is
-// not stored returns 202 and re-reads the original file first.
+// not stored returns 202 and re-reads the original file first. Any elevation
+// request returns 409 split_in_progress while a split in one step of the
+// activity is pending or running.
 func (h *Handler) PutActivityValueDecision(w http.ResponseWriter, r *http.Request) {
 	userID, activity, m, ifVersion, ok := h.valueDecisionTarget(w, r)
 	if !ok {
@@ -222,9 +228,24 @@ func (h *Handler) requestDistanceDecision(w http.ResponseWriter, r *http.Request
 // refused with 422 dem_unavailable while value_check reports the elevation
 // model unavailable (and not applied). A distance file or clear request
 // whose stored file distance is unknown checks first that the original
-// file can be read (a storage read, outside the stream lock).
+// file can be read (a storage read, outside the stream lock). An elevation
+// request while a split in one step of the activity is pending or running
+// is refused with 409 split_in_progress (checked here first so no other
+// refusal hides it, and again under the stream lock).
 func (h *Handler) requestValueDecision(w http.ResponseWriter, r *http.Request, userID, activityID string, ud database.UserDecision, opt database.ValueRequestOptions) {
 	ctx := r.Context()
+	if ud.Metric == valuecheck.MetricElevation {
+		ps, err := database.PendingSplitTransition(ctx, h.DB.Pool, activityID)
+		if err != nil {
+			slog.Error("value decision: read pending split failed", "activity_id", activityID, "error", err)
+			httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
+			return
+		}
+		if ps != nil {
+			writeSplitInProgress(w, r, *ps)
+			return
+		}
+	}
 	switch {
 	case ud.Metric == valuecheck.MetricDistance && (ud.Clear || ud.Source == valuecheck.SourceFile):
 		unknown, err := h.DB.ValueFileUnknown(ctx, activityID, valuecheck.MetricDistance)
@@ -389,8 +410,39 @@ func (h *Handler) writeValueCheckState(w http.ResponseWriter, r *http.Request, a
 
 // writeValueDecisionError maps the errors of the value decision write path
 // to problem responses; a version mismatch carries the current state.
+// splitInProgressProblem is the 409 split_in_progress problem with the
+// pending split.
+type splitInProgressProblem struct {
+	model.ProblemDetail
+	Split database.ActivityValueTransitionSplit `json:"split"`
+}
+
+// writeSplitInProgress writes 409 split_in_progress: a split in one step of
+// the activity is pending or running (value_check.elevation.transition.split)
+// and keeps its elevation transition until it is done or failed. Member
+// split {split_at, new_activity_id} is the pending split.
+func writeSplitInProgress(w http.ResponseWriter, r *http.Request, split database.ValueTransitionSplit) {
+	body := splitInProgressProblem{
+		ProblemDetail: model.ProblemDetail{
+			Type:     "https://skadia.io/errors/" + valueCodeSplitInProgress,
+			Title:    "Split In Progress",
+			Status:   http.StatusConflict,
+			Detail:   "the activity is being split; elevation changes are possible once the split is done",
+			Code:     valueCodeSplitInProgress,
+			Instance: r.URL.Path,
+		},
+		Split: database.ActivityValueTransitionSplit{SplitAt: split.At, NewActivityID: split.NewActivityID},
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusConflict)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Error("failed to encode JSON response", "error", err)
+	}
+}
+
 func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request, activityID string, err error) {
 	var demRefused *database.DEMUnavailableError
+	var inProgress *database.SplitInProgressError
 	switch {
 	case errors.Is(err, database.ErrValueDecisionVersion):
 		vc, getErr := h.activityValueCheck(r.Context(), activityID)
@@ -415,6 +467,8 @@ func (h *Handler) writeValueDecisionError(w http.ResponseWriter, r *http.Request
 		if encErr := json.NewEncoder(w).Encode(body); encErr != nil {
 			slog.Error("failed to encode JSON response", "error", encErr)
 		}
+	case errors.As(err, &inProgress):
+		writeSplitInProgress(w, r, inProgress.Split)
 	case errors.As(err, &demRefused):
 		writeDEMUnavailable(w, r, demRefused.Reason, demRefused.CoveragePct)
 	case errors.Is(err, database.ErrRecordedAltitudeUnrestorable):
