@@ -2,12 +2,8 @@ package geodata
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
-	"syscall"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,56 +18,12 @@ type FileSystem struct {
 	stat       tasks.FSStat
 }
 
-// StatFS is the default file system probe (statfs of the directory). Total
-// bytes are derived from its counters (blocks × block size).
-func StatFS(dir string) (tasks.FSStat, error) {
-	fi, err := os.Stat(dir)
-	if err != nil {
-		return tasks.FSStat{}, err
-	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return tasks.FSStat{}, errors.New("no device information")
-	}
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(dir, &fs); err != nil {
-		return tasks.FSStat{}, err
-	}
-	//nolint:unconvert // field widths differ per platform
-	return tasks.FSStat{
-		Dev:  uint64(st.Dev),
-		Free: int64(fs.Bavail) * int64(fs.Bsize),
-		Counters: [6]uint64{uint64(fs.Blocks), uint64(fs.Bfree), uint64(fs.Bavail),
-			uint64(fs.Files), uint64(fs.Ffree), uint64(fs.Bsize)},
-	}, nil
-}
-
-// sameFileSystem mirrors the grouping of the tasks disk check: the same
-// device, or identical non-zero statfs counters (subvolumes, bind mounts).
-func sameFileSystem(a, b tasks.FSStat) bool {
-	return a.Dev == b.Dev || (a.Counters != [6]uint64{} && a.Counters == b.Counters)
-}
-
-// nearestExistingDir walks up from dir to the nearest existing ancestor.
-func nearestExistingDir(dir string) string {
-	d := filepath.Clean(dir)
-	for {
-		if _, err := os.Stat(d); err == nil {
-			return d
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return d
-		}
-		d = parent
-	}
-}
-
 // Volumes describes where the geodata volumes live, for the storage summary
 // and the file system totals of a plan.
 type Volumes struct {
 	Dirs Dirs
-	// Probe identifies the file system of an existing directory; nil: StatFS.
+	// Probe identifies the file system of an existing directory; nil:
+	// tasks.StatFS.
 	Probe tasks.FSProbe
 	// Settings is read for tasks.database_on_data_volume; nil: the default.
 	Settings tasks.SettingsSource
@@ -92,13 +44,13 @@ func (v Volumes) databaseOnDataVolume() bool {
 func (v Volumes) FileSystems() []FileSystem {
 	probe := v.Probe
 	if probe == nil {
-		probe = StatFS
+		probe = tasks.StatFS
 	}
 	dirs := v.Dirs.Volumes()
 	var out []FileSystem
 	add := func(label string, st tasks.FSStat) {
 		for i := range out {
-			if sameFileSystem(out[i].stat, st) {
+			if tasks.SameFS(out[i].stat, st) {
 				if !slices.Contains(out[i].Volumes, label) {
 					out[i].Volumes = append(out[i].Volumes, label)
 				}
@@ -107,7 +59,7 @@ func (v Volumes) FileSystems() []FileSystem {
 		}
 		out = append(out, FileSystem{
 			Volumes: []string{label}, FreeBytes: st.Free,
-			TotalBytes: int64(st.Counters[0] * st.Counters[5]), stat: st,
+			TotalBytes: st.Total, stat: st,
 		})
 	}
 	for _, vol := range VolumesFor(AllFeatures) {
@@ -115,7 +67,7 @@ func (v Volumes) FileSystems() []FileSystem {
 		if !ok {
 			continue
 		}
-		st, err := probe(nearestExistingDir(dir))
+		st, err := probe(tasks.NearestExisting(dir))
 		if err != nil {
 			continue
 		}

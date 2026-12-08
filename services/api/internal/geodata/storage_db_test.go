@@ -13,7 +13,7 @@ func ptr[T any](v T) *T { return &v }
 // fakeProbe puts every directory on one file system with free bytes.
 func fakeProbe(free int64) tasks.FSProbe {
 	return func(string) (tasks.FSStat, error) {
-		return tasks.FSStat{Dev: 7, Free: free, Counters: [6]uint64{1000, 0, 0, 0, 0, 4096}}, nil
+		return tasks.FSStat{Dev: 7, Free: free, Total: 1000 * 4096, Counters: [6]uint64{1000, 0, 0, 0, 0, 4096}}, nil
 	}
 }
 
