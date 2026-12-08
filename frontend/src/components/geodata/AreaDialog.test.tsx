@@ -9,6 +9,7 @@ import AreaDialog from './AreaDialog'
 import { ALL_CATEGORIES, CATALOG, makeArea, makePlan, planFilesystem } from './geodataTestData'
 
 const mocks = vi.hoisted(() => ({
+  settings: vi.fn(),
   plan: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
@@ -23,9 +24,41 @@ vi.mock('@/api/geodata', async importOriginal => ({
   updateGeoArea: mocks.update,
 }))
 
+vi.mock('@/api/adminSettings', () => ({ getAdminSettings: mocks.settings }))
+
+// The map itself is tested in BBoxPicker.test.tsx; here a stand-in reports
+// its props and emits rectangles.
+vi.mock('@/lib/maplibre', () => ({}))
+vi.mock('@/hooks/useBaseMapStyle', () => ({ useBaseMapStyle: () => ({ style: null, styleKey: null }) }))
+vi.mock('./BBoxPicker', async importOriginal => ({
+  ...(await importOriginal<typeof import('./BBoxPicker')>()),
+  default: (props: {
+    value: unknown
+    onChange: (b: unknown) => void
+    areas?: { label: string }[]
+    maxSqDeg: number
+  }) => (
+    <div
+      data-testid="bbox-picker"
+      data-max={props.maxSqDeg}
+      data-areas={(props.areas ?? []).map(a => a.label).join('|')}
+    >
+      <button type="button" onClick={() => props.onChange(SMALL_RECT)}>
+        draw small
+      </button>
+      <button type="button" onClick={() => props.onChange(LARGE_RECT)}>
+        draw large
+      </button>
+    </div>
+  ),
+}))
+
 vi.mock('@/lib/toast', () => ({
   useToast: () => ({ addToast: mocks.addToast }),
 }))
+
+const SMALL_RECT = { min_lon: 10.5, min_lat: 45.5, max_lon: 11, max_lat: 46 }
+const LARGE_RECT = { min_lon: 10, min_lat: 45, max_lon: 13, max_lat: 47 }
 
 const ALL: GeoFeature[] = ['osm_data', 'elevation', 'routing_brouter', 'routing_badrouter', 'coverage']
 const PLAN_WAIT = { timeout: 3000 }
@@ -58,6 +91,8 @@ function checkbox(name: RegExp | string) {
 
 describe('AreaDialog', () => {
   beforeEach(() => {
+    mocks.settings.mockReset()
+    mocks.settings.mockResolvedValue({ geodata: { max_bbox_sq_deg: { value: '4', source: 'db' } } })
     mocks.plan.mockReset()
     mocks.plan.mockImplementation(async () => makePlan())
     mocks.create.mockReset()
@@ -117,7 +152,7 @@ describe('AreaDialog', () => {
     await userEvent.type(screen.getByLabelText('Region suchen'), 'coast')
     const hit = screen.getByRole('checkbox', { name: /Region B Coast/ })
     expect(hit.closest('label')).toHaveTextContent('Region B CoastRegion B')
-    const regions = within(screen.getByRole('group', { name: 'Region' }))
+    const regions = within(screen.getByRole('tabpanel', { name: 'Land wählen' }))
     expect(regions.getAllByRole('checkbox')).toHaveLength(1)
     await userEvent.clear(screen.getByLabelText('Region suchen'))
     await userEvent.selectOptions(screen.getByLabelText('Kontinent'), 'asia')
@@ -396,5 +431,106 @@ describe('AreaDialog', () => {
       await screen.findByText(/So nicht möglich: Das Gebiet wird gerade angewendet/, undefined, PLAN_WAIT),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Speichern' })).toBeEnabled()
+  })
+
+  describe('rectangle', () => {
+    async function openRectangleTab(areas: GeoArea[] = []) {
+      render(
+        <AreaDialog
+          mode="add"
+          areas={areas}
+          offered={ALL}
+          defaults={{ features: ['osm_data', 'elevation'], auto_update: true }}
+          allCategories={ALL_CATEGORIES}
+          onClose={vi.fn()}
+        />,
+        { wrapper },
+      )
+      await userEvent.click(screen.getByRole('tab', { name: 'Ausschnitt zeichnen' }))
+      expect(screen.getByRole('tab', { name: 'Ausschnitt zeichnen' })).toHaveAttribute('aria-selected', 'true')
+    }
+
+    it('plans and adds a named rectangle with the outlines of existing areas', async () => {
+      mocks.create.mockImplementation(async () => makeArea({ id: 'area-0a1b2c3d', kind: 'bbox', label: 'Gardasee' }))
+      await openRectangleTab([makeArea({ id: 'region-a', label: 'Region A' })])
+      const picker = screen.getByTestId('bbox-picker')
+      await waitFor(() => expect(picker).toHaveAttribute('data-max', '4'))
+      expect(picker).toHaveAttribute('data-areas', 'Region A')
+      expect(screen.getByText('Der Name ist für alle Nutzer dieses Servers sichtbar.')).toBeInTheDocument()
+      expect(screen.getByText('Zeichne einen Ausschnitt und gib ihm einen Namen.')).toBeInTheDocument()
+
+      await userEvent.click(screen.getByRole('button', { name: 'draw small' }))
+      const add = screen.getByRole('button', { name: 'Hinzufügen' })
+      expect(add).toBeDisabled()
+      expect(mocks.plan).not.toHaveBeenCalled()
+
+      await userEvent.type(screen.getByLabelText('Name'), '  Gardasee ')
+      await waitFor(() => expect(add).toBeEnabled(), PLAN_WAIT)
+      expect(mocks.plan).toHaveBeenLastCalledWith([
+        {
+          op: 'add',
+          area: {
+            kind: 'bbox',
+            label: 'Gardasee',
+            bbox: SMALL_RECT,
+            features: ['osm_data', 'elevation'],
+            auto_update: true,
+          },
+        },
+      ])
+      await userEvent.click(add)
+      await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1))
+      expect(mocks.create.mock.calls[0][0]).toEqual({
+        kind: 'bbox',
+        label: 'Gardasee',
+        bbox: SMALL_RECT,
+        features: ['osm_data', 'elevation'],
+        auto_update: true,
+      })
+    })
+
+    it('does not plan a rectangle larger than the server allows', async () => {
+      await openRectangleTab()
+      await waitFor(() => expect(screen.getByTestId('bbox-picker')).toHaveAttribute('data-max', '4'))
+      await userEvent.type(screen.getByLabelText('Name'), 'Groß')
+      await userEvent.click(screen.getByRole('button', { name: 'draw large' }))
+      expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+      await new Promise(r => setTimeout(r, 700))
+      expect(mocks.plan).not.toHaveBeenCalled()
+    })
+
+    it('names the rule of a rectangle the server refuses, and a rectangle without source', async () => {
+      const { ApiError } = await import('@/api/client')
+      mocks.settings.mockResolvedValue({})
+      mocks.plan.mockRejectedValueOnce(
+        new ApiError(422, '', { error: 'bbox_invalid', details: { rule: 'area', max_sq_deg: 2 } }),
+      )
+      await openRectangleTab()
+      await userEvent.type(screen.getByLabelText('Name'), 'Groß')
+      await userEvent.click(screen.getByRole('button', { name: 'draw large' }))
+      expect(
+        await screen.findByText(
+          'So nicht möglich: Der Ausschnitt ist 6 Quadratgrad groß, erlaubt sind höchstens 2.',
+          undefined,
+          PLAN_WAIT,
+        ),
+      ).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+
+      mocks.plan.mockRejectedValueOnce(new ApiError(422, '', { error: 'no_source' }))
+      await userEvent.click(screen.getByRole('button', { name: 'draw small' }))
+      expect(
+        await screen.findByText(/Für diesen Ausschnitt gibt es keine Kartendatei/, undefined, PLAN_WAIT),
+      ).toBeInTheDocument()
+    })
+
+    it('keeps the region choice when switching tabs', async () => {
+      renderDialog()
+      await userEvent.click(await screen.findByRole('checkbox', { name: /Region B/ }))
+      await userEvent.click(screen.getByRole('tab', { name: 'Ausschnitt zeichnen' }))
+      expect(screen.getByRole('button', { name: 'Hinzufügen' })).toBeDisabled()
+      await userEvent.click(screen.getByRole('tab', { name: 'Land wählen' }))
+      expect(screen.getByRole('checkbox', { name: /Region B/ })).toBeChecked()
+    })
   })
 })
