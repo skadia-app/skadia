@@ -177,7 +177,7 @@ func (m rvtShadowFS) Get(_ context.Context, _, fileID string) (io.ReadCloser, er
 	defer m.mu.Unlock()
 	blob, ok := m.blobs[fileID]
 	if !ok {
-		return nil, fmt.Errorf("file %s not found", fileID)
+		return nil, fmt.Errorf("file %s: %w", fileID, shadowfs.ErrNotFound)
 	}
 	return io.NopCloser(bytes.NewReader(blob)), nil
 }

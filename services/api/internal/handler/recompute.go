@@ -28,7 +28,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/enrichment"
 	"github.com/skadia-app/skadia/services/api/internal/event"
 	"github.com/skadia-app/skadia/services/api/internal/fitimport"
-	"github.com/skadia-app/skadia/services/api/internal/gpximport"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
 	"github.com/skadia-app/skadia/services/api/internal/importutil"
 	"github.com/skadia-app/skadia/services/api/internal/model"
@@ -38,7 +37,6 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/sidecar"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
 	"github.com/skadia-app/skadia/services/api/internal/strava"
-	"github.com/skadia-app/skadia/services/api/internal/tcximport"
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
@@ -617,12 +615,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 	var data *model.ActivityData
 	var fromSidecar bool
 	switch info.FileFormat {
-	case "fit":
-		data, err = parseFITForReprocess(fileBytes, info.OriginalFilename)
-	case "gpx":
-		data, err = gpximport.ParseGPX(bytes.NewReader(fileBytes), info.OriginalFilename)
-	case "tcx":
-		data, err = tcximport.ParseTCX(bytes.NewReader(fileBytes), info.OriginalFilename)
+	case "fit", "gpx", "tcx":
+		data, err = parseOriginalStreams(info, fileBytes)
 	case "manual", "strava_csv":
 		fromSidecar = true
 		mf, parseErr := sidecar.ParseManualActivityFile(fileBytes)
@@ -712,19 +706,8 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 					demStream = database.DEMStreamApplied
 				}
 			}
-			if err := h.DB.ReplaceStreamsTx(ctx, tx, activityID, data.Streams); err != nil {
-				return fmt.Errorf("replace streams: %w", err)
-			}
-			if err := h.DB.DeleteTrackTx(ctx, tx, activityID); err != nil {
+			if err := h.replaceStreamsAndTrackTx(ctx, tx, activityID, userID, data); err != nil {
 				return err
-			}
-			if err := h.DB.InsertTrackWithRateTx(ctx, tx, activityID, data.TrackPoints, data.HasHighRateTrack); err != nil {
-				return err
-			}
-			if len(data.TrackPoints) >= 2 {
-				if err := h.DB.SyncTrackPublicIfNeededTx(ctx, tx, activityID, userID); err != nil {
-					return err
-				}
 			}
 			if demStream != database.DEMStreamUnchanged {
 				ch, err := h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{DEMStream: demStream})
@@ -747,25 +730,9 @@ func (h *Handler) reprocessActivity(ctx context.Context, activityID, userID stri
 			}
 		}
 
-		// Heatmap rows are derived data, rebuilt best-effort below; failures
-		// are logged and do not affect streams or track.
-		// Refresh heatmap data (lines + points)
-		if err := h.DB.DeleteHeatmapData(ctx, activityID); err != nil {
-			slog.Error("reprocess: delete heatmap data failed", "id", activityID, "error", err)
-		}
-		var excludeHeatmap bool
-		_ = h.DB.Pool.QueryRow(ctx, "SELECT exclude_from_heatmap FROM activities WHERE id = $1", activityID).Scan(&excludeHeatmap)
-		if !excludeHeatmap && len(data.TrackPoints) >= 2 {
-			var subTypePtr *string
-			if activitySubType != "" {
-				subTypePtr = &activitySubType
-			}
-			interval, _ := h.DB.GetUserHeatmapInterval(ctx, userID)
-			if err := h.DB.InsertHeatmapData(ctx, userID, activityID, activitySport, subTypePtr, data.StartedAt, interval); err != nil {
-				slog.Error("reprocess: insert heatmap data failed", "id", activityID, "error", err)
-			}
-			h.DB.InvalidateTerraIncognitaCache(ctx, userID)
-		}
+		// Heatmap rows are derived data, rebuilt best-effort; failures are
+		// logged and do not affect streams or track.
+		h.rebuildActivityHeatmap(ctx, userID, activityID, activitySport, activitySubType, data)
 	}
 
 	// 5. Delete + re-insert sensors.

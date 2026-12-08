@@ -358,6 +358,73 @@ func (db *DB) RequestDEMApply(ctx context.Context, activityID, userID string) (a
 	return alreadyDEM, nil
 }
 
+// ErrRecordedAltitudeUnrestorable: the stored altitude of the activity is
+// elevation model altitude and no original file with stream points is
+// stored, so the recorded altitude cannot be restored.
+var ErrRecordedAltitudeUnrestorable = errors.New("the recorded altitude cannot be restored without an original file")
+
+// RequestElevationSwitchBack records the user's elevation decision ud
+// (file, recording, or Clear) under the activity's stream lock. While the
+// stored altitude is elevation model altitude the decision needs the
+// recorded altitude back: with restorable (an original file with stream
+// points is stored) it enqueues the transition and returns queued, and the
+// caller starts the user's job after the commit (InsertValueTransitionJob);
+// without, it returns ErrRecordedAltitudeUnrestorable. Otherwise it cancels
+// a pending or failed elevation transition and applies the decision at once
+// (ApplyActivityTotalsTx, then AfterTotalsChange): the stored altitude is
+// already the recorded one, also under the dem_unavailable fallback.
+// ErrValueCheckNotApplicable for a multisport parent; the errors of
+// ApplyActivityTotalsTx. A failure of AfterTotalsChange is returned with
+// the committed change (ch.ActivityID set).
+func (db *DB) RequestElevationSwitchBack(ctx context.Context, activityID, userID string, ud UserDecision, restorable bool) (queued bool, ch TotalsChange, err error) {
+	if ud.Metric != valuecheck.MetricElevation || (!ud.Clear && ud.Source == valuecheck.SourceDEM) {
+		return false, TotalsChange{}, fmt.Errorf("%w: switch-back takes an elevation decision other than dem", ErrInvalidValueDecision)
+	}
+	err = db.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
+		queued, ch = false, TotalsChange{}
+		var parent bool
+		if err := tx.QueryRow(ctx, `SELECT `+multisportParentSQL+` FROM activities a WHERE a.id = $1`,
+			activityID).Scan(&parent); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrActivityNotFound
+			}
+			return fmt.Errorf("load activity: %w", err)
+		}
+		if parent {
+			return ErrValueCheckNotApplicable
+		}
+		dem, err := StoredAltitudeIsDEMTx(ctx, tx, activityID)
+		if err != nil {
+			return err
+		}
+		if dem {
+			if !restorable {
+				return ErrRecordedAltitudeUnrestorable
+			}
+			target := ud.Source
+			if ud.Clear {
+				target = ""
+			}
+			queued = true
+			return EnqueueValueTransitionTx(ctx, tx, activityID, userID, valuecheck.MetricElevation, target)
+		}
+		if err := CancelValueTransitionTx(ctx, tx, activityID, valuecheck.MetricElevation); err != nil {
+			return err
+		}
+		ch, err = db.ApplyActivityTotalsTx(ctx, tx, activityID, TotalsOptions{UserDecision: &ud})
+		return err
+	})
+	if err != nil {
+		return false, TotalsChange{}, fmt.Errorf("request elevation switch-back: %w", err)
+	}
+	if !queued {
+		if err := db.AfterTotalsChange(ctx, ch); err != nil {
+			return false, ch, fmt.Errorf("request elevation switch-back: %w", err)
+		}
+	}
+	return queued, ch, nil
+}
+
 // applyDEMCorrection replaces the altitude of GPS-bearing stream points with
 // the DEM elevation (dem.get_elevation) where the model has a value and the
 // deviation from the recorded altitude stays within policy.MaxDeviationM.

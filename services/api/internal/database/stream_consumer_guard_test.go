@@ -142,6 +142,7 @@ var streamConsumers = map[string]streamConsumer{
 	"internal/handler/route_from_activity.go:RouteFromActivity":                          {consumerRaw, "route geometry from the recording"},
 	"internal/handler/route_from_activity.go:RouteFromActivityWaypoints":                 {consumerRaw, "route geometry from the recording"},
 	"internal/handler/streams.go:GetStreams":                                             {consumerEffective, "API streams are effective by default; values=stored returns the stored rows"},
+	"internal/handler/value_transitions.go:restoreRecordedAltitude":                      {consumerRaw, "switch-back reads the stored rows to restore their recorded altitude"},
 	"internal/importer/duplicate_detector.go:CheckTier1":                                 {consumerRaw, "compares recordings"},
 	"internal/importer/duplicate_detector.go:CheckTier2WithMaxDuration":                  {consumerRaw, "compares recordings"},
 	"internal/importer/service.go:PostProcess":                                           {consumerEffective, "best efforts on import"},

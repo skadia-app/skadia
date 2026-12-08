@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -18,69 +19,65 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/valuecheck"
 )
 
-// ResetActivityElevation makes the imported file elevation effective again:
-// it stores the user's elevation decision for the file value, then re-parses
-// the original file (streams + metrics scope) to restore the recorded
-// altitude. The decision is stored first, so the reprocess does not re-apply
-// the elevation model of a dem decision. An activity without a readable
-// original file is refused with 422 and nothing changes: its altitude
-// could not be restored. Runs as a background job.
+// ResetActivityElevation makes the imported file elevation effective again
+// (the user's elevation decision file). While the stored altitude is
+// elevation model altitude the recorded altitude must come back first: the
+// request records the elevation transition to file under the activity's
+// stream lock (database.RequestElevationSwitchBack) and starts the user's
+// value_transition job, which restores the altitude from the original file
+// and stores the decision (202). That needs an original with stream points
+// (fit, gpx, tcx); without one the request is refused with 422
+// no_original_file and nothing changes. Otherwise the stored altitude is
+// already the recorded one and the decision is stored at once (200 with the
+// activity's value_check).
 //
 // POST /api/v1/activities/{id}/reset-elevation
 //
 // Response: 202 Accepted  { "job_id": "<uuid>", "status": "started" }
+// or 200 OK with the value check.
 func (h *Handler) ResetActivityElevation(w http.ResponseWriter, r *http.Request) {
 	userID, ok := httputil.RequireUserID(w, r)
 	if !ok {
 		return
 	}
-	activity, activityID, ok := h.requireActivity(w, r, userID)
+	_, activityID, ok := h.requireActivity(w, r, userID)
 	if !ok {
 		return
 	}
-	if !h.requireReadableOriginalFile(w, r, activityID,
-		"the original file cannot be read, so the recorded elevation cannot be restored") {
+	info, err := h.DB.GetActivityReprocessInfo(r.Context(), activityID)
+	if err != nil {
+		slog.Error("reset elevation: load original file info failed", "activity_id", activityID, "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "failed to load activity", r.URL.Path)
 		return
 	}
-	h.startResetJob(w, r, userID, activityID, activity.Title, "elevation_reset", 2, h.runElevationResetJob)
-}
-
-func (h *Handler) runElevationResetJob(jobID, activityID, userID string) {
-	ctx := context.Background()
-
-	defer func() {
-		if rec := recover(); rec != nil {
-			slog.Error("elevation reset job panicked", "panic", rec, "job_id", jobID)
-			h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
-		}
-	}()
-
-	slog.Info("elevation reset: starting", "job_id", jobID, "activity_id", activityID)
-
-	// Phase 1: the file elevation becomes the user's decision.
-	if _, err := h.DB.ApplyActivityTotals(ctx, activityID, database.TotalsOptions{
-		UserDecision: &database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile},
-	}); err != nil {
-		slog.Error("elevation reset: apply file elevation failed", "error", err, "activity_id", activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, valueDecisionJobError(err))
+	restorable := info != nil && info.FileID != "" && originalCarriesStreams(info.FileFormat)
+	queued, ch, err := h.DB.RequestElevationSwitchBack(r.Context(), activityID, userID,
+		database.UserDecision{Metric: valuecheck.MetricElevation, Source: valuecheck.SourceFile}, restorable)
+	switch {
+	case err == nil:
+	case ch.ActivityID != "":
+		// Committed; only a follow-up step (AfterTotalsChange) failed.
+		slog.Error("reset elevation: follow-up after the decision failed", "activity_id", activityID, "error", err)
+	case errors.Is(err, database.ErrRecordedAltitudeUnrestorable):
+		httputil.WriteProblem(w, http.StatusUnprocessableEntity, "No Original File",
+			"no original file with recorded points is stored, so the recorded elevation cannot be restored",
+			valueTransitionCodeNoOriginal, r.URL.Path)
+		return
+	default:
+		h.writeValueDecisionError(w, r, activityID, err)
 		return
 	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 1)
-
-	// Phase 2: re-parse the original file (streams + metrics scope) to
-	// restore the recorded altitude and the file values; it also rewrites
-	// the .meta companion with the new decision.
-	scope := map[string]bool{"streams": true, "metrics": true}
-	if err := h.reprocessActivity(ctx, activityID, userID, scope, 0, false, nil); err != nil {
-		slog.Error("elevation reset: reprocess failed", "error", err, "activity_id", activityID)
-		h.refreshActivityMetaCompanion(ctx, userID, activityID)
-		h.DB.CompleteBackgroundJob(ctx, jobID, true, "")
+	if !queued {
+		h.refreshActivityMetaCompanion(r.Context(), userID, activityID)
+		h.writeValueCheckState(w, r, activityID, valuecheck.MetricElevation)
 		return
 	}
-	h.DB.UpdateBackgroundJobProgress(ctx, jobID, 2)
-
-	slog.Info("elevation reset: complete", "job_id", jobID, "activity_id", activityID)
-	h.DB.CompleteBackgroundJob(ctx, jobID, false, "")
+	jobID, err := h.startValueTransitionJob(r.Context(), userID)
+	if err != nil {
+		// The transition is committed; the runner's sweep starts the job.
+		slog.Error("reset elevation: start value transition job failed", "activity_id", activityID, "error", err)
+	}
+	httputil.WriteJSON(w, http.StatusAccepted, map[string]string{"job_id": jobID, "status": "started"})
 }
 
 // QueryElevation returns DEM elevations for a list of [lng, lat] coordinate pairs.

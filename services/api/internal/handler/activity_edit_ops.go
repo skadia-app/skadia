@@ -210,7 +210,36 @@ const (
 // (trimReplace without bounds) deletes the records only; the caller rebuilds
 // the values with a reprocess. recorded reports whether anything was
 // written.
+//
+// The window's file elevation comes from the recorded altitude, as in a
+// reprocess. While the stored altitude is elevation model altitude, the
+// recorded altitude is read from the parsed original file before the locks
+// (loadTrimRecordedAltitude); an attempt that finds the stored altitude or
+// the original changed meanwhile writes nothing and is repeated.
 func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, start, end *time.Time, mode trimMode) (recorded bool, err error) {
+	removeOnly := mode == trimReplace && start == nil && end == nil
+	for attempt := 1; ; attempt++ {
+		var alt trimRecordedAltitude
+		if !removeOnly {
+			if alt, err = h.loadTrimRecordedAltitude(ctx, activityID); err != nil {
+				return false, err
+			}
+		}
+		recorded, err = h.recordTrimLocked(ctx, activityID, userID, start, end, mode, alt)
+		if attempt < trimAltitudeAttempts && (errors.Is(err, errAltitudeStateChanged) || errors.Is(err, errOriginalReplaced)) {
+			continue
+		}
+		return recorded, err
+	}
+}
+
+// trimAltitudeAttempts bounds the attempts of a trim whose stored altitude
+// or original file changes between reading the recorded altitude and taking
+// the locks.
+const trimAltitudeAttempts = 3
+
+// recordTrimLocked is one attempt of recordTrim under the locks.
+func (h *Handler) recordTrimLocked(ctx context.Context, activityID, userID string, start, end *time.Time, mode trimMode, alt trimRecordedAltitude) (bool, error) {
 	// Serialize against a reprocess and other edits of this activity, then
 	// read the activity and its windows under the locks.
 	unlock, err := h.DB.AcquireActivityPostProcessLock(ctx, activityID)
@@ -218,10 +247,11 @@ func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, sta
 		return false, fmt.Errorf("acquire activity lock: %w", err)
 	}
 	defer unlock()
+	var recorded bool
 	var ch database.TotalsChange
 	err = h.DB.WithActivityStreamsLock(ctx, activityID, func(tx pgx.Tx) error {
 		var err error
-		recorded, ch, err = h.recordTrimTx(ctx, tx, activityID, userID, start, end, mode)
+		recorded, ch, err = h.recordTrimTx(ctx, tx, activityID, userID, start, end, mode, alt)
 		return err
 	})
 	if err != nil {
@@ -234,8 +264,73 @@ func (h *Handler) recordTrim(ctx context.Context, activityID, userID string, sta
 	return recorded, nil
 }
 
+// trimRecordedAltitude is what a trim reads before its locks to derive the
+// window's file elevation from the recorded altitude.
+type trimRecordedAltitude struct {
+	// dem reports that the stored altitude was elevation model altitude.
+	dem bool
+	// orig is the parsed original file while dem; nil when the activity has
+	// no original with stream points (no recorded altitude to derive from).
+	orig *switchBackOriginal
+}
+
+// loadTrimRecordedAltitude reads, while the stored altitude of the activity
+// is elevation model altitude, its original file parsed as a reprocess
+// parses it. A missing or unparsable original leaves orig nil; a transient
+// storage failure fails the trim.
+func (h *Handler) loadTrimRecordedAltitude(ctx context.Context, activityID string) (trimRecordedAltitude, error) {
+	dem, err := database.StoredAltitudeIsDEMTx(ctx, h.DB.Pool, activityID)
+	if err != nil || !dem {
+		return trimRecordedAltitude{}, err
+	}
+	info, raw, err := h.loadOriginalActivityFile(ctx, activityID)
+	if err != nil {
+		if classifyOriginalFileError(err).permanent {
+			slog.Warn("trim: no original file for the recorded altitude", "activity_id", activityID, "error", err)
+			return trimRecordedAltitude{dem: true}, nil
+		}
+		return trimRecordedAltitude{}, fmt.Errorf("load original file: %w", err)
+	}
+	data, err := parseOriginalStreams(info, raw)
+	if err != nil {
+		slog.Warn("trim: original file without recorded altitude", "activity_id", activityID, "error", err)
+		return trimRecordedAltitude{dem: true}, nil
+	}
+	return trimRecordedAltitude{dem: true, orig: &switchBackOriginal{fileID: info.FileID, data: data}}, nil
+}
+
+// trimElevationPoints returns the points the window's file elevation is
+// derived from (windowFileTotals), checked in tx: the stored window points
+// while they carry the recorded altitude; while the stored altitude is
+// elevation model altitude, the window of the parsed original (the points a
+// reprocess derives it from), or nil when there is no recorded altitude,
+// which keeps the stored file elevation. errAltitudeStateChanged or
+// errOriginalReplaced: alt no longer matches the stored state.
+func trimElevationPoints(ctx context.Context, tx pgx.Tx, activityID string, window editor.Window, points []model.StreamPoint, alt trimRecordedAltitude) ([]model.StreamPoint, error) {
+	dem, err := database.StoredAltitudeIsDEMTx(ctx, tx, activityID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !dem:
+		return points, nil
+	case !alt.dem:
+		return nil, errAltitudeStateChanged
+	case alt.orig == nil:
+		return nil, nil
+	}
+	var fileID *string
+	if err := tx.QueryRow(ctx, `SELECT file_id::text FROM activities WHERE id = $1`, activityID).Scan(&fileID); err != nil {
+		return nil, fmt.Errorf("load activity file: %w", err)
+	}
+	if fileID == nil || *fileID != alt.orig.fileID {
+		return nil, errOriginalReplaced
+	}
+	return window.Filter(alt.orig.data.Streams), nil
+}
+
 // recordTrimTx is recordTrim inside the caller's stream-lock transaction.
-func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userID string, start, end *time.Time, mode trimMode) (bool, database.TotalsChange, error) {
+func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userID string, start, end *time.Time, mode trimMode, alt trimRecordedAltitude) (bool, database.TotalsChange, error) {
 	var none database.TotalsChange
 	activity, err := loadEditActivityTx(ctx, tx, activityID)
 	if err != nil {
@@ -324,6 +419,10 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 	if err != nil {
 		return false, none, err
 	}
+	elevationPoints, err := trimElevationPoints(ctx, tx, activityID, trimWindow, points, alt)
+	if err != nil {
+		return false, none, err
+	}
 
 	// A reprocess replays the window from the audit records.
 	editData, _ := json.Marshal(map[string]any{
@@ -335,7 +434,7 @@ func (h *Handler) recordTrimTx(ctx context.Context, tx pgx.Tx, activityID, userI
 			return false, none, err
 		}
 	}
-	ch, err := h.applyWindowEditTx(ctx, tx, activityID, userID, editor.AuditEditTrim, editData, points, totals)
+	ch, err := h.applyWindowEditTx(ctx, tx, activityID, userID, editor.AuditEditTrim, editData, elevationPoints, totals)
 	if err != nil {
 		return false, none, err
 	}
@@ -477,13 +576,18 @@ func insertWindowEdit(ctx context.Context, q database.Querier, activityID, userI
 	return nil
 }
 
-// windowFileTotals builds the file totals of a trimmed or split window from
-// its stream points with origin edited. Distance and speeds apply only for a
-// positive window distance, elevation only when the window has altitude; the
-// other metrics keep their stored file values. A window's moving time, gain
-// and loss are values even when zero; a reprocess that replays the window
-// (applyEditWindow, database.FileTotalsFromData) stores the same file values.
-func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) database.FileTotals {
+// windowFileTotals builds the file totals of a trimmed or split window with
+// origin edited: moving time, distance and speeds from m, gain and loss from
+// the window's recorded altitude in elevationPoints (the stored window
+// points, or the parsed original's while the stored altitude is elevation
+// model altitude; see trimElevationPoints). Distance and speeds apply only
+// for a positive window distance, elevation only when elevationPoints have
+// altitude;
+// the other metrics keep their stored file values. A window's moving time,
+// gain and loss are values even when zero; a reprocess that replays the
+// window (applyEditWindow, database.FileTotalsFromData) stores the same file
+// values.
+func windowFileTotals(elevationPoints []model.StreamPoint, m editor.WindowTotals) database.FileTotals {
 	ft := database.FileTotals{
 		MovingTimeS: new(float64(m.MovingS)),
 		Origins: model.TotalsOrigins{
@@ -503,7 +607,7 @@ func windowFileTotals(points []model.StreamPoint, m editor.WindowTotals) databas
 			ft.MaxSpeedMS = new(m.MaxSpeedMS)
 		}
 	}
-	if gain, loss, ok := windowElevationTotals(points); ok {
+	if gain, loss, ok := windowElevationTotals(elevationPoints); ok {
 		ft.Only = append(ft.Only, valuecheck.MetricElevation)
 		ft.ElevationGainM, ft.ElevationLossM = gain, loss
 	}
@@ -526,23 +630,24 @@ func windowElevationTotals(points []model.StreamPoint) (gain, loss *float64, ok 
 // elevation, moving time, speeds; windowFileTotals) through the value
 // decision write path inside tx: they become the activity's file values with
 // origin edited, and its decisions are re-evaluated against them. It is the
-// only writer of the governed totals of trim and split.
-func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
-	ft := windowFileTotals(points, m)
+// only writer of the governed totals of trim and split. elevationPoints are
+// the window points the file elevation is derived from (windowFileTotals).
+func (h *Handler) applyWindowTotals(ctx context.Context, tx pgx.Tx, activityID string, elevationPoints []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
+	ft := windowFileTotals(elevationPoints, m)
 	return h.DB.ApplyActivityTotalsTx(ctx, tx, activityID, database.TotalsOptions{File: &ft})
 }
 
 // applyWindowEditTx applies a trim window to an activity in tx: the window
 // columns, the audit row (before the totals, so the check sees the edited
 // window) and the governed totals.
-func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte, points []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
+func (h *Handler) applyWindowEditTx(ctx context.Context, tx pgx.Tx, activityID, userID, editType string, editData []byte, elevationPoints []model.StreamPoint, m editor.WindowTotals) (database.TotalsChange, error) {
 	if err := applyWindowColumns(ctx, tx, activityID, m); err != nil {
 		return database.TotalsChange{}, err
 	}
 	if err := insertWindowEdit(ctx, tx, activityID, userID, editType, editData); err != nil {
 		return database.TotalsChange{}, err
 	}
-	return h.applyWindowTotals(ctx, tx, activityID, points, m)
+	return h.applyWindowTotals(ctx, tx, activityID, elevationPoints, m)
 }
 
 // currentEditWindow returns the window the activity covers after its stored

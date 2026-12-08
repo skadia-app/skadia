@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -260,9 +261,9 @@ func TestValueCorrections_ResetDistanceMigrated(t *testing.T) {
 // correct-elevation requests the elevation model transition (202); the
 // value_transition job rewrites the altitude from the model and stores the
 // dem decision with its totals and mirror, silently. A second request
-// answers 200 with the value check. reset-elevation stores the file
-// decision before the re-parse, so the reprocess restores the recorded
-// altitude instead of re-applying the model.
+// answers 200 with the value check. reset-elevation requests the switch-back
+// (202): the job restores the recorded altitude from the original file and
+// stores the file decision, although the tiles are still there.
 func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 	e, fs := newVCEnv(t)
 	e.vtrCleanupJobs()
@@ -342,11 +343,8 @@ func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 	}
 
 	// reset-elevation: the tile is still there, yet the recorded altitude
-	// comes back because the file decision is stored before the re-parse.
-	status, msg := e.runJob("elevation_reset", id, func(jobID string) { e.h.runElevationResetJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("reset-elevation job %s (%s), want completed", status, msg)
-	}
+	// comes back from the original file.
+	e.vcResetElevation(id)
 	if alt := e.firstAltitude(id); alt != 800 {
 		t.Fatalf("stored altitude %.2f after reset, want recorded 800", alt)
 	}
@@ -366,6 +364,7 @@ func TestValueCorrections_CorrectAndResetElevation(t *testing.T) {
 // values.
 func TestValueCorrections_ResetElevationMigrated(t *testing.T) {
 	e, _ := newVCEnv(t)
+	e.vtrCleanupJobs()
 	e.setSwitch(false)
 	_, total := rvtTrack()
 	id, _ := e.activity(rvtFIT(t, rvtRound(total)))
@@ -379,10 +378,7 @@ func TestValueCorrections_ResetElevationMigrated(t *testing.T) {
 		VALUES ($1, $2, 'elevation', 'dem', 'user', 42, 42, 'migrated', 1, 'acknowledged', now())`,
 		id, e.userID)
 
-	status, msg := e.runJob("elevation_reset", id, func(jobID string) { e.h.runElevationResetJob(jobID, id, e.userID) })
-	if status != "completed" {
-		t.Fatalf("reset-elevation job %s (%s), want completed", status, msg)
-	}
+	e.vcResetElevation(id)
 	r, _ := e.row(id, valuecheck.MetricElevation)
 	c := e.cols(id)
 	if rvtStr(r.Source) != "file" || !rvtNear(r.FileValue, 300, 1e-6) || !rvtNear(c.GainM, 300, 1e-6) || rvtStr(c.ElevationSource) != "device" {
@@ -394,8 +390,35 @@ func TestValueCorrections_ResetElevationMigrated(t *testing.T) {
 	}
 }
 
-// The endpoints keep their routes and the 202 {job_id} response; the job
-// runs in the background to completion.
+// vcResetElevation posts reset-elevation for an activity with elevation
+// model altitude, expects 202 and runs the value_transition job to
+// completion.
+func (e *rvtEnv) vcResetElevation(id string) {
+	e.t.Helper()
+	rec := e.postCorrection(id, "reset-elevation")
+	if rec.Code != http.StatusAccepted {
+		e.t.Fatalf("reset-elevation: status %d (%s), want 202", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["job_id"] == "" || body["status"] != "started" {
+		e.t.Fatalf("reset-elevation: body %s, want job_id and status started", rec.Body.String())
+	}
+	jobID, err := e.vtrRun(vtrTTL)
+	if err != nil {
+		e.t.Fatalf("run: %v", err)
+	}
+	if status, processed, failed := e.vtrJob(jobID); status != "completed" || processed != 1 || failed != 0 {
+		e.t.Fatalf("reset-elevation job %s processed %d failed %d, want completed 1/0", status, processed, failed)
+	}
+	if _, ok := e.vtrState(id, valuecheck.MetricElevation); ok {
+		e.t.Fatal("switch-back kept its transition row")
+	}
+}
+
+// The distance endpoints keep their routes and the 202 {job_id} response;
+// the job runs in the background to completion. reset-elevation without
+// elevation model altitude stores the file decision at once: 200 with the
+// value check.
 func TestValueCorrections_EndpointContract(t *testing.T) {
 	e, _ := newVCEnv(t)
 	e.setSwitch(false)
@@ -409,7 +432,6 @@ func TestValueCorrections_EndpointContract(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
 		{"correct-distance", "gps"},
 		{"reset-distance", "file"},
-		{"reset-elevation", ""},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+id+"/"+tc.path, nil)
 		req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
@@ -430,6 +452,21 @@ func TestValueCorrections_EndpointContract(t *testing.T) {
 				t.Fatalf("%s: distance decision %s, want %s", tc.path, rvtStr(row.Source), tc.want)
 			}
 		}
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/activities/"+id+"/reset-elevation", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.UserIDKey, e.userID))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset-elevation: status %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	var vc database.ActivityValueCheck
+	if err := json.Unmarshal(rec.Body.Bytes(), &vc); err != nil || vc.Metric(valuecheck.MetricElevation).Version == 0 {
+		t.Fatalf("reset-elevation: body %s, want the value check with the elevation decision", rec.Body.String())
+	}
+	if row, _ := e.row(id, valuecheck.MetricElevation); rvtStr(row.Source) != "file" || rvtStr(row.Origin) != "user" {
+		t.Fatalf("reset-elevation: elevation decision %s/%s, want user file", rvtStr(row.Source), rvtStr(row.Origin))
 	}
 }
 
@@ -469,22 +506,28 @@ func (e *rvtEnv) jobCount(id string) int {
 // The resets that need the original file refuse an activity whose file is
 // not stored or cannot be read: 422, no job, no decision change. A distance
 // reset with a known file value needs no file and still runs.
+// reset-elevation checks only that an original with stream points is
+// stored; an unreadable one is found by its job, whose transition then
+// fails with no_original_file and changes nothing.
 func TestValueCorrections_ResetRefusedWithoutOriginalFile(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		remove func(e *rvtEnv, id, fileID string)
+		// elevationQueued: reset-elevation answers 202 and its job fails.
+		elevationQueued bool
 	}{
 		{"no file", func(e *rvtEnv, id, _ string) {
 			e.exec(`UPDATE activities SET file_id = NULL WHERE id = $1`, id)
-		}},
+		}, false},
 		{"unreadable file", func(e *rvtEnv, _, fileID string) {
 			e.fs.mu.Lock()
 			delete(e.fs.blobs, fileID)
 			e.fs.mu.Unlock()
-		}},
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, _ := newVCEnv(t)
+			e.vtrCleanupJobs()
 			e.setSwitch(false)
 			_, total := rvtTrack()
 			id, fileID := e.activity(rvtFIT(t, rvtRound(total*0.5)))
@@ -501,15 +544,37 @@ func TestValueCorrections_ResetRefusedWithoutOriginalFile(t *testing.T) {
 				id, e.userID, total)
 			tc.remove(e, id, fileID)
 			jobs := e.jobCount(id)
+			rev := e.streamsRev(id)
 
-			for _, path := range []string{"reset-elevation", "reset-distance"} {
-				rec := e.postCorrection(id, path)
-				if rec.Code != http.StatusUnprocessableEntity {
-					t.Fatalf("%s: status %d (%s), want 422", path, rec.Code, rec.Body.String())
+			rec := e.postCorrection(id, "reset-distance")
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("reset-distance: status %d (%s), want 422", rec.Code, rec.Body.String())
+			}
+			rec = e.postCorrection(id, "reset-elevation")
+			if tc.elevationQueued {
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("reset-elevation: status %d (%s), want 202", rec.Code, rec.Body.String())
+				}
+				if _, err := e.vtrRun(vtrTTL); err != nil {
+					t.Fatalf("run: %v", err)
+				}
+				st, ok := e.vtrState(id, valuecheck.MetricElevation)
+				if !ok || st.State != database.ValueTransitionFailed || st.FailedCode != valueTransitionCodeNoOriginal {
+					t.Fatalf("transition %+v (exists %t), want failed no_original_file", st, ok)
+				}
+			} else {
+				if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), valueTransitionCodeNoOriginal) {
+					t.Fatalf("reset-elevation: status %d (%s), want 422 no_original_file", rec.Code, rec.Body.String())
+				}
+				if _, ok := e.vtrState(id, valuecheck.MetricElevation); ok || e.vtrRunningJobs() != 0 {
+					t.Fatal("refused reset-elevation queued work")
 				}
 			}
 			if got := e.jobCount(id); got != jobs {
 				t.Fatalf("refused resets created jobs: %d → %d", jobs, got)
+			}
+			if got := e.streamsRev(id); got != rev {
+				t.Fatalf("streams_rev %d → %d", rev, got)
 			}
 			if r, _ := e.row(id, valuecheck.MetricElevation); rvtStr(r.Source) != "dem" || r.Version != 1 {
 				t.Fatalf("elevation decision changed: %s version %d", rvtStr(r.Source), r.Version)
@@ -524,7 +589,7 @@ func TestValueCorrections_ResetRefusedWithoutOriginalFile(t *testing.T) {
 			// With a known file value the distance reset needs no file.
 			e.exec(`UPDATE activity_value_decisions SET file_value = $2, file_origin = 'device_session'
 				WHERE activity_id = $1 AND metric = 'distance'`, id, rvtRound(total*0.5))
-			rec := e.postCorrection(id, "reset-distance")
+			rec = e.postCorrection(id, "reset-distance")
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("reset-distance with known file value: status %d (%s), want 202", rec.Code, rec.Body.String())
 			}
