@@ -343,9 +343,10 @@ type LandmarkOptions struct {
 
 // RebuildLandmarks runs the landmark preprocessing over all tiles of the
 // directory and reloads this process's tile reader, also after a failure
-// (the preprocessing rewrites the tile files as it goes). It returns the
-// number of landmarks. Returns ErrRebuildInProgress while a tile build or
-// another landmark run is active.
+// (the preprocessing rewrites the tile files as it goes). While it runs the
+// tile reader cache is held at landmarkCacheBytes (shrinkTileCache). It
+// returns the number of landmarks. Returns ErrRebuildInProgress while a
+// tile build or another landmark run is active.
 func (m *GraphManager) RebuildLandmarks(ctx context.Context, pool *pgxpool.Pool, opts LandmarkOptions) (int, error) {
 	if !m.mu.TryLock() {
 		return 0, ErrRebuildInProgress
@@ -354,11 +355,61 @@ func (m *GraphManager) RebuildLandmarks(ctx context.Context, pool *pgxpool.Pool,
 	if opts.Fresh {
 		cleanupCheckpoints(opts.TileDir)
 	}
+	restore := m.shrinkTileCache(landmarkCacheBytes)
 	n, err := m.runLandmarks(ctx, pool, opts.TileDir, opts.Progress)
 	if _, rerr := m.Reload(opts.TileDir, opts.CacheBytes); rerr != nil {
 		err = errors.Join(err, fmt.Errorf("reload tiles after landmarks: %w", rerr))
 	}
+	restore()
 	return n, err
+}
+
+// landmarkCacheBytes is the tile reader cache budget while the landmark
+// preprocessing runs. The preprocessing holds a graph over all tiles in
+// memory (about 0.24 GiB per million nodes), next to a cache of up to
+// several GiB in the same memory limit. Routing goes on meanwhile with a
+// cache that fits the tiles of a few routes; a miss loads the tile from
+// disk again.
+const landmarkCacheBytes int64 = 512 << 20
+
+// shrinkTileCache lowers the budget of the tile reader cache to at most
+// budget and drops the cached tiles, so that their memory is free for the
+// landmark preprocessing; requests keep being served and load tiles on a
+// miss. The returned func sets the budget back, unless it was changed in
+// between (an admin's cache setting wins) or the reader was replaced (a new
+// reader starts with its own budget). Without a reader both do nothing.
+func (m *GraphManager) shrinkTileCache(budget int64) (restore func()) {
+	r := m.tiledReader.Load()
+	if r == nil {
+		return func() {}
+	}
+	_, _, _, _, prev := r.CacheStats()
+	if prev <= budget {
+		return func() {}
+	}
+	r.SetCacheBudget(budget)
+	// The tiles are rewritten by the preprocessing and the cache is
+	// flushed after it anyway; dropping them now frees their memory before
+	// the preprocessing allocates its graph.
+	r.Flush()
+	slog.Info("tile cache reduced for the landmark preprocessing", "budget_bytes", budget, "previous_bytes", prev)
+	return func() {
+		if m.tiledReader.Load() != r {
+			return
+		}
+		// Raising the budget evicts nothing: set it under the cache lock
+		// only while it is still the one set here.
+		c := r.cache
+		c.mu.Lock()
+		restored := c.maxBytes == budget
+		if restored {
+			c.maxBytes = prev
+		}
+		c.mu.Unlock()
+		if restored {
+			slog.Info("tile cache budget restored after the landmark preprocessing", "budget_bytes", prev)
+		}
+	}
 }
 
 // runLandmarks runs the unified landmark preprocessing; the caller holds mu.

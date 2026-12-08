@@ -3,6 +3,7 @@ package geodata
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,10 @@ import (
 
 // BuildVersion is a number per kind that developers bump when the builder
 // of the kind changes its output for the same inputs. It is part of every
-// input version, so a bump makes every cell of the kind outdated.
+// input version, so a bump makes every cell of the kind with a stored
+// version outdated. A cell without a stored version (adopted, or built
+// before the versions were recorded) predates every bump above 1: once the
+// number of its kind is above 1, CellsToBuild counts it as outdated too.
 var BuildVersion = map[CellKind]int{
 	KindRoutingTile:      1,
 	KindCoverageTile:     1,
@@ -105,19 +109,24 @@ func inputBox(c Cell) (BBox, bool) {
 	return BBox{MinLon: b.MinLon - m, MinLat: b.MinLat - m, MaxLon: b.MaxLon + m, MaxLat: b.MaxLat + m}, true
 }
 
-// InputAreas returns the areas whose map data a cell of kind is built from:
-// areas whose map data is in the tables (mapDataInTables) and whose bbox
-// intersects the cell's input box (the cell and its eight neighbours for
-// coverage and routing tiles, the cell plus SegmentSourceBuffer for
-// segments), sorted by id. Elevation cells and landmarks have none.
+// InputAreas returns the areas whose map data a cell of kind is built from,
+// sorted by id: for coverage and routing tiles the areas whose map data is
+// in the tables (mapDataInTables) and whose bbox intersects the cell and
+// its eight neighbours; for segments the areas whose source file the build
+// reads (segmentSourceArea) and whose bbox intersects the cell plus
+// SegmentSourceBuffer. Elevation cells and landmarks have none.
 func InputAreas(c Cell, areas []Area) []Area {
 	box, ok := inputBox(c)
 	if !ok {
 		return nil
 	}
+	feeds := mapDataInTables
+	if c.Kind == KindBRouterSegment {
+		feeds = segmentSourceArea
+	}
 	var out []Area
 	for _, a := range areas {
-		if mapDataInTables(a) && a.BBox.Intersects(box) {
+		if feeds(a) && a.BBox.Intersects(box) {
 			out = append(out, a)
 		}
 	}
@@ -137,6 +146,16 @@ func mapDataInTables(a Area) bool {
 		return false
 	}
 	return a.HasFeature(FeatureOSMData) || a.HasOp(OpRemoveOSM) || a.HasOp(OpDelete)
+}
+
+// segmentSourceArea reports whether the segment build reads the area's
+// source file: it was imported (osm_generation > 0), has osm_data and no
+// removal (remove_osm, delete) is pending. The build reads files, not the
+// tables, so an area on its way out feeds no segment: its file may be gone
+// already, or go with the removal, and a segment built from it would keep
+// the removed map data.
+func segmentSourceArea(a Area) bool {
+	return a.OSMGeneration > 0 && a.HasFeature(FeatureOSMData) && !a.removing()
 }
 
 // Version documents. Hashed as JSON; field order is fixed by the structs and
@@ -311,6 +330,77 @@ func hashFile(path string) (string, error) {
 	fileHashes.m[path] = h
 	fileHashes.Unlock()
 	return h.hash, nil
+}
+
+// tileFormats caches the format version in the header of routing tile
+// files by path, size and mtime: CellsToBuild reads it for every tile
+// without a stored version.
+var tileFormats = struct {
+	sync.Mutex
+	m map[string]tileFormat
+}{m: map[string]tileFormat{}}
+
+type tileFormat struct {
+	size    int64
+	mtime   time.Time
+	version uint32
+	ok      bool
+}
+
+// tileFileFormat returns the format version in the header of the routing
+// tile file at path. ok is false when the file is missing, cannot be read or
+// has no tile header: nothing can be told from it then.
+func tileFileFormat(path string) (version uint32, ok bool) {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() {
+		return 0, false
+	}
+	tileFormats.Lock()
+	f, hit := tileFormats.m[path]
+	tileFormats.Unlock()
+	if hit && f.size == fi.Size() && f.mtime.Equal(fi.ModTime()) {
+		return f.version, f.ok
+	}
+	f = tileFormat{size: fi.Size(), mtime: fi.ModTime()}
+	f.version, f.ok = readTileFormat(path)
+	tileFormats.Lock()
+	tileFormats.m[path] = f
+	tileFormats.Unlock()
+	return f.version, f.ok
+}
+
+// readTileFormat reads the format version from the tile header (magic,
+// then the version, little endian).
+func readTileFormat(path string) (uint32, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer file.Close()
+	var h [8]byte
+	if _, err := io.ReadFull(file, h[:]); err != nil || string(h[0:4]) != graph.Magic {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(h[4:8]), true
+}
+
+// tileFormatOutdated reports whether the file of routing tile id in dir
+// carries another format version than graph.FormatVersion. A missing or
+// unreadable file tells nothing (false): the inventory decides about it.
+func tileFormatOutdated(dir, id string) bool {
+	if dir == "" {
+		return false
+	}
+	c, err := ParseCell(KindRoutingTile, id)
+	if err != nil {
+		return false
+	}
+	name, ok := c.FileName()
+	if !ok {
+		return false
+	}
+	v, ok := tileFileFormat(filepath.Join(dir, name))
+	return ok && v != graph.FormatVersion
 }
 
 // segmentBuilderFiles returns the content hashes of the profile files the
@@ -491,13 +581,16 @@ func (s CellStatus) All() []string {
 // CellsToBuild sorts the given cells of kind (normally desired cells) into
 // those that need a build or download. A present or empty cell is outdated
 // when its stored input version differs from InputVersions. A cell without
-// a stored version (built before versions were recorded) counts as current
-// until something it is built from changes, as far as the stored state
-// tells:
+// a stored version (adopted, or built before versions were recorded)
+// counts as current until something it is built from changes, as far as the
+// stored state and its file tell. Such a cell is outdated once the
+// BuildVersion of its kind is above 1 (it predates the bump), and else:
 //
-//   - coverage_tile, routing_tile: current while every area of InputAreas
-//     with the cell's feature has built that feature from its current import
-//     (derived_generation = osm_generation);
+//   - coverage_tile: current while every area of InputAreas with the
+//     feature has built it from its current import (derived_generation =
+//     osm_generation);
+//   - routing_tile: as coverage_tile, and while the header of its file
+//     carries graph.FormatVersion (a file in an older format is outdated);
 //   - routing_landmarks: current while no present routing tile has a
 //     version (no tile was built since);
 //   - dem_cell: current;
@@ -542,10 +635,13 @@ func CellsToBuild(ctx context.Context, q Querier, env VersionEnv, kind CellKind,
 		var outdated bool
 		if r.InputVersion != nil {
 			outdated = *r.InputVersion != current[id]
+		} else if BuildVersion[kind] > 1 {
+			outdated = true
 		} else {
 			switch kind {
 			case KindRoutingTile:
-				outdated = !generationsCurrent(id, kind, FeatureRoutingBadRouter, areas)
+				outdated = !generationsCurrent(id, kind, FeatureRoutingBadRouter, areas) ||
+					tileFormatOutdated(env.Dirs.Routing, id)
 			case KindCoverageTile:
 				outdated = !generationsCurrent(id, kind, FeatureCoverage, areas)
 			case KindBRouterSegment:
