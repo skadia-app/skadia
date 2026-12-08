@@ -10358,7 +10358,11 @@
       "freed": "gibt {{size}} frei",
       "conditional": "(nur wenn neue Daten)",
       "conditionalNote": "Schritte „nur wenn neue Daten“ laufen nur, wenn das Update neue Kartendaten bringt; die Angaben sind eine obere Schätzung.",
-      "rejected": "So nicht möglich: {{reason}}"
+      "rejected": "So nicht möglich: {{reason}}",
+      "sourceSizeUnknown": "Größe unbekannt",
+      "sourcePresent": "vorhanden",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Quellen: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: dauert ca. {{duration}}. Währenddessen läuft keine andere Geodaten-Arbeit; ein Neustart des Servers während Import oder Anreichern lässt diesen Schritt neu beginnen.",
@@ -10369,7 +10373,12 @@
       "source_shared": "{{area}}: Die Kartendatei bleibt erhalten, weil {{areas}} sie nutzt.",
       "size_unknown": "Die Größe der Kartendatei {{source}} ist unbekannt; Download und Speicherplatz sind ohne sie gerechnet.",
       "disk_check_failed": "Der freie Speicherplatz konnte nicht auf jedem Laufwerk geprüft werden.",
-      "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst."
+      "categories_unknown": "{{area}}: Keine der gewählten Kategorien gibt es in dieser Version; der Import schlägt fehl, bis du die Kategorien neu wählst.",
+      "inside_area": "Der Ausschnitt liegt vollständig in {{area}}; das lohnt sich nur für andere Funktionen.",
+      "approximate_border": "Die Ländergrenze zwischen {{a}} und {{b}} ist nur näherungsweise bekannt. Füge eines der Länder als ganze Region hinzu, um sie genau zu machen.",
+      "source_missingNoSource": "{{area}}: Eine Region dieses Gebiets gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
+      "source_missing": "{{area}}: Die Region {{source}} gibt es nicht mehr; ihre Kartendatei kann nicht mehr geladen werden. Lege das Gebiet neu an.",
+      "outside_coverage": "Teile des Ausschnitts liegen außerhalb der verfügbaren Kartendaten (offenes Meer ist der Normalfall)."
     },
     "presets": {
       "all": "Alles (Server-Standard)",

@@ -10358,7 +10358,11 @@
       "freed": "libera {{size}}",
       "conditional": "(solo con datos nuevos)",
       "conditionalNote": "Los pasos «solo con datos nuevos» se ejecutan solo si la actualización trae datos cartográficos nuevos; las cifras son una estimación máxima.",
-      "rejected": "No es posible así: {{reason}}"
+      "rejected": "No es posible así: {{reason}}",
+      "sourceSizeUnknown": "tamaño desconocido",
+      "sourcePresent": "presente",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Fuentes: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: tarda unos {{duration}}. Mientras tanto no se ejecuta ningún otro trabajo de geodatos; un reinicio del servidor durante la importación o el enriquecimiento hace que ese paso empiece de nuevo.",
@@ -10369,7 +10373,12 @@
       "source_shared": "{{area}}: el archivo cartográfico se conserva porque {{areas}} lo usa.",
       "size_unknown": "Se desconoce el tamaño del archivo cartográfico {{source}}; la descarga y el espacio en disco se calculan sin él.",
       "disk_check_failed": "No se pudo comprobar el espacio libre en todas las unidades.",
-      "categories_unknown": "{{area}}: ninguna de las categorías elegidas existe en esta versión; la importación falla hasta que vuelvas a elegir las categorías."
+      "categories_unknown": "{{area}}: ninguna de las categorías elegidas existe en esta versión; la importación falla hasta que vuelvas a elegir las categorías.",
+      "inside_area": "El recorte está completamente dentro de {{area}}; solo tiene sentido para otras funciones.",
+      "approximate_border": "La frontera entre {{a}} y {{b}} es solo aproximada. Añade uno de los países como región completa para hacerla exacta.",
+      "source_missingNoSource": "{{area}}: una región de esta zona ya no existe; su archivo cartográfico ya no se puede descargar. Vuelve a añadir la zona.",
+      "source_missing": "{{area}}: la región {{source}} ya no existe; su archivo cartográfico ya no se puede descargar. Vuelve a añadir la zona.",
+      "outside_coverage": "Partes del recorte quedan fuera de los datos cartográficos disponibles (el mar abierto es el caso habitual)."
     },
     "presets": {
       "all": "Todo (estándar del servidor)",

@@ -10358,7 +10358,11 @@
       "freed": "libère {{size}}",
       "conditional": "(seulement si nouvelles données)",
       "conditionalNote": "Les étapes « seulement si nouvelles données » ne s'exécutent que si la mise à jour apporte de nouvelles données cartographiques ; les chiffres sont une estimation haute.",
-      "rejected": "Impossible ainsi : {{reason}}"
+      "rejected": "Impossible ainsi : {{reason}}",
+      "sourceSizeUnknown": "taille inconnue",
+      "sourcePresent": "présente",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Sources : {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}} : dure environ {{duration}}. Aucun autre travail sur les géodonnées ne s'exécute pendant ce temps ; un redémarrage du serveur pendant l'import ou l'enrichissement fait recommencer cette étape.",
@@ -10369,7 +10373,12 @@
       "source_shared": "{{area}} : le fichier cartographique est conservé, car {{areas}} l'utilise.",
       "size_unknown": "La taille du fichier cartographique {{source}} est inconnue ; le téléchargement et l'espace disque sont calculés sans lui.",
       "disk_check_failed": "L'espace libre n'a pas pu être vérifié sur tous les disques.",
-      "categories_unknown": "{{area}} : aucune des catégories choisies n'existe dans cette version ; l'import échoue tant que tu ne choisis pas de nouveau les catégories."
+      "categories_unknown": "{{area}} : aucune des catégories choisies n'existe dans cette version ; l'import échoue tant que tu ne choisis pas de nouveau les catégories.",
+      "inside_area": "L'extrait se trouve entièrement dans {{area}} ; cela n'est utile que pour d'autres fonctions.",
+      "approximate_border": "La frontière entre {{a}} et {{b}} n'est qu'approximative. Ajoute l'un des pays comme région entière pour la rendre exacte.",
+      "source_missingNoSource": "{{area}} : une région de cette zone n'existe plus ; son fichier cartographique ne peut plus être téléchargé. Ajoute de nouveau la zone.",
+      "source_missing": "{{area}} : la région {{source}} n'existe plus ; son fichier cartographique ne peut plus être téléchargé. Ajoute de nouveau la zone.",
+      "outside_coverage": "Des parties de l'extrait se trouvent en dehors des données cartographiques disponibles (la haute mer est le cas habituel)."
     },
     "presets": {
       "all": "Tout (standard du serveur)",

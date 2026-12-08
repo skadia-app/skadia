@@ -10358,7 +10358,11 @@
       "freed": "frees {{size}}",
       "conditional": "(only with new data)",
       "conditionalNote": "Steps marked “only with new data” run only when the update brings new map data; the figures are an upper estimate.",
-      "rejected": "Not possible like this: {{reason}}"
+      "rejected": "Not possible like this: {{reason}}",
+      "sourceSizeUnknown": "size unknown",
+      "sourcePresent": "present",
+      "sourceItem": "{{name}} ({{detail}})",
+      "sources": "Sources: {{sources}}"
     },
     "planWarnings": {
       "long_run": "{{area}}: takes about {{duration}}. No other geodata work runs meanwhile; restarting the server during the import or the enrichment starts that step over.",
@@ -10369,7 +10373,12 @@
       "source_shared": "{{area}}: the map file is kept because {{areas}} uses it.",
       "size_unknown": "The size of the map file {{source}} is unknown; download and disk space are calculated without it.",
       "disk_check_failed": "The free space could not be checked on every drive.",
-      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again."
+      "categories_unknown": "{{area}}: none of the chosen categories exists in this version; the import fails until you choose the categories again.",
+      "inside_area": "The section lies entirely within {{area}}; this is only useful for other functions.",
+      "approximate_border": "The border between {{a}} and {{b}} is only approximate. Add one of the countries as a whole region to make it exact.",
+      "source_missingNoSource": "{{area}}: a region of this area no longer exists; its map file can no longer be downloaded. Add the area again.",
+      "source_missing": "{{area}}: the region {{source}} no longer exists; its map file can no longer be downloaded. Add the area again.",
+      "outside_coverage": "Parts of the section lie outside the available map data (open sea is the usual case)."
     },
     "presets": {
       "all": "Everything (server standard)",
