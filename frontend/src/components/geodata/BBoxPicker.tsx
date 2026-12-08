@@ -352,6 +352,8 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
   const disabledRef = useRef(disabled)
   const drawModeRef = useRef(drawMode)
   const emitRef = useRef(emit)
+  // Rectangle the map was last fitted to or drawn as: typing the same one again does not move the map.
+  const lastFittedRef = useRef<BBox | null>(null)
   const setDraftsFromMapRef = useRef((b: BBox | null) => setDrafts(toDrafts(b, locale)))
   valueRef.current = value
   areasRef.current = areas
@@ -386,6 +388,17 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
 
     const initial = valueRef.current ?? unionOf((areasRef.current ?? []).map(a => a.bbox))
     if (initial) fitTo(map, initial, false)
+    lastFittedRef.current = valueRef.current
+    // The container may still be laid out at its final size only after the
+    // first load (dialog opening); refit a prefilled rectangle then, unless a
+    // newer one was fitted or drawn in the meantime.
+    const prefilled = valueRef.current
+    map.once('load', () => {
+      if (prefilled && sameBBox(lastFittedRef.current, prefilled)) {
+        map.resize()
+        fitTo(map, prefilled, false)
+      }
+    })
 
     const addOverlays = () => {
       if (!map.getSource(SRC_AREAS)) map.addSource(SRC_AREAS, { type: 'geojson', data: areaData(areasRef.current) })
@@ -461,6 +474,7 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
       window.removeEventListener('mouseup', onWindowUp)
       const spans = b !== null && b.min_lon < b.max_lon && b.min_lat < b.max_lat
       if (spans) {
+        lastFittedRef.current = b
         emitRef.current(b)
         // A finished rectangle ends draw mode and gives panning back.
         setDrawMode(false)
@@ -555,15 +569,14 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
     if (disabled) setDrawMode(false)
   }, [disabled])
 
-  /** After typing, bring a usable rectangle into view when it is off-screen. */
+  /** Commit of typed coordinates (blur or Enter): fit the map to a usable rectangle. */
   const revealValue = () => {
     const map = mapRef.current
     if (!map || !value || validateBBox(value, Number.POSITIVE_INFINITY)?.rule === 'range') return
-    const bounds = map.getBounds?.()
-    if (bounds && bounds.contains([value.min_lon, value.min_lat]) && bounds.contains([value.max_lon, value.max_lat])) {
-      return
-    }
-    fitTo(map, value, true)
+    if (sameBBox(lastFittedRef.current, value)) return
+    lastFittedRef.current = value
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    fitTo(map, value, !reduceMotion)
   }
 
   // ── Messages ──────────────────────────────────────────────────────────────
@@ -666,6 +679,9 @@ export default function BBoxPicker({ value, onChange, areas, maxSqDeg, disabled 
                   value={drafts[f]}
                   onChange={e => onFieldChange(f, e.target.value)}
                   onBlur={revealValue}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') revealValue()
+                  }}
                   aria-invalid={invalid || undefined}
                   aria-describedby={message ? messageId : undefined}
                   className={`${inputClass} ${invalid ? inputErrClass : inputOkClass}`}

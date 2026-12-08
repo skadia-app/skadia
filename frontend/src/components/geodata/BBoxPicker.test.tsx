@@ -14,6 +14,7 @@ const mockState = vi.hoisted(() => ({
     data: Record<string, unknown>
     dragPan: { enable: ReturnType<typeof vi.fn>; disable: ReturnType<typeof vi.fn> }
     fitBounds: ReturnType<typeof vi.fn>
+    resize: ReturnType<typeof vi.fn>
     emit: (key: string, e?: unknown) => void
   }>,
 }))
@@ -40,6 +41,10 @@ vi.mock('@/lib/maplibre', () => {
     dragPan = { enable: vi.fn(), disable: vi.fn() }
     fitBounds = vi.fn()
     remove = vi.fn()
+    resize = vi.fn()
+    once(event: string, cb: Handler) {
+      this.on(event, cb)
+    }
     setStyle = vi.fn()
     constructor() {
       mockState.instances.push(this)
@@ -244,6 +249,51 @@ describe('BBoxPicker', () => {
     // The typed text stays as typed (no reformat to "11,3").
     expect(west()).toHaveValue('11,30')
     expect(east()).toHaveValue('12.4')
+  })
+
+  it('fits the map to a typed rectangle on blur, once per rectangle', async () => {
+    const user = userEvent.setup()
+    render(<Controlled />)
+    const map = mockState.instances[0]
+    await user.type(west(), '11,3')
+    await user.type(south(), '46,2')
+    await user.type(east(), '12,4')
+    await user.type(north(), '46,9')
+    // One call from the initial fit to the existing areas.
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    await user.tab()
+    expect(map.fitBounds).toHaveBeenCalledTimes(2)
+    expect(map.fitBounds).toHaveBeenLastCalledWith(
+      [
+        [11.3, 46.2],
+        [12.4, 46.9],
+      ],
+      expect.objectContaining({ padding: 40, animate: true }),
+    )
+    await user.click(west())
+    await user.tab()
+    expect(map.fitBounds).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not fit an invalid typed rectangle', async () => {
+    const user = userEvent.setup()
+    render(<Controlled />)
+    const map = mockState.instances[0]
+    await user.type(west(), '200')
+    await user.type(south(), '46,2')
+    await user.type(east(), '201')
+    await user.type(north(), '46,9')
+    await user.tab()
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+  })
+
+  it('refits a prefilled rectangle once the map has loaded', () => {
+    render(<Controlled initial={DOLO} />)
+    const map = mockState.instances[0]
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
+    map.emit('load')
+    expect(map.resize).toHaveBeenCalled()
+    expect(map.fitBounds).toHaveBeenCalledTimes(2)
   })
 
   it('emits null when a field becomes incomplete or not a number', async () => {
