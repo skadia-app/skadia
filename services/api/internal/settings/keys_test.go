@@ -69,3 +69,34 @@ func TestTasksKeysValidation(t *testing.T) {
 		t.Fatalf("parse window = %+v, %v", w, err)
 	}
 }
+
+func TestGeodataDefaultsValidation(t *testing.T) {
+	kd, ok := KeysByKey["geodata.defaults"]
+	if !ok || kd.Group != "geodata" {
+		t.Fatalf("geodata.defaults missing or in the wrong group: %+v", kd)
+	}
+	if err := kd.Validate(kd.Default); err != nil {
+		t.Fatalf("default invalid: %v", err)
+	}
+	d, err := ParseGeodataDefaults(kd.Default)
+	if err != nil || !d.AutoUpdate || len(d.Features) != len(GeodataFeatureKeys) {
+		t.Fatalf("parse default = %+v, %v", d, err)
+	}
+	if err := kd.Validate(`{"features":["routing_brouter"],"auto_update":false}`); err != nil {
+		t.Fatalf("subset rejected: %v", err)
+	}
+	for _, v := range []string{
+		``,
+		`nope`,
+		`{"features":["osm_data"]}`,
+		`{"features":[],"auto_update":true}`,
+		`{"auto_update":true}`,
+		`{"features":["maps"],"auto_update":true}`,
+		`{"features":["osm_data","osm_data"],"auto_update":true}`,
+		`{"features":["osm_data"],"auto_update":true,"x":1}`,
+	} {
+		if err := kd.Validate(v); err == nil {
+			t.Errorf("accepted %q", v)
+		}
+	}
+}
