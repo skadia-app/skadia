@@ -322,10 +322,13 @@ func (s *steps) coverageBuild(ctx context.Context, in StepInput) (StepResult, er
 
 // routingTiles builds the routing tiles of the bbox. It refuses to start
 // when the coverage grids are not loaded (tiles would carry zero landscape
-// weights). Existing tiles are rebuilt (force) when the area had a build
-// before or a rebuild was asked for; a continued build keeps tiles written
-// since the step first began. The builder reloads this process's tile
-// reader; the other routing reload hooks run afterwards.
+// weights). Existing tiles of the bbox are always rebuilt (force): the step
+// runs because the data under them changed (new OSM data, new elevation
+// cells, a rebuild), and a tile on the edge of the bbox may have been built
+// for a neighbouring area, or before the area's map data was removed and
+// imported again, without this area's ways. A continued build keeps the
+// tiles written since the step first began. The builder reloads this
+// process's tile reader; the other routing reload hooks run afterwards.
 func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, error) {
 	if s.cfg.Tiles == nil {
 		return StepResult{}, unavailable(StepRoutingTiles, "routing tile builder")
@@ -348,7 +351,7 @@ func (s *steps) routingTiles(ctx context.Context, in StepInput) (StepResult, err
 	err := s.cfg.Tiles.RebuildTilesOpts(ctx, s.cfg.Pool, routing.RebuildOptions{
 		TileDir: s.cfg.Dirs.Routing, CacheBytes: s.cfg.TileCacheBytes, HGTDirs: hgtDirs,
 		Workers: s.cfg.TileWorkers, FilterBBox: b.LonLat(),
-		Force:           a.DerivedGeneration[FeatureRoutingBadRouter] > 0 || in.Work.HasOp(OpRebuild),
+		Force:           true,
 		KeepNewerThan:   in.Attempt.StepStarted[string(StepRoutingTiles)],
 		RequireCoverage: true,
 		Progress: func(_ uint32, _ string, pct int) {
