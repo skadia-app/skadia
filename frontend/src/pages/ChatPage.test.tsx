@@ -440,6 +440,67 @@ describe('ChatPage', () => {
     })
   })
 
+  it('shows a visible notice when the answer stopped at the work-step limit', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: 'Teilergebnis.' },
+          { type: 'chat.done', stop_reason: 'hop_limit' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText(/möglicherweise unvollständig/)).toBeInTheDocument()
+  })
+
+  it('shows no work-step notice when the answer completed normally', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          { type: 'chat.chunk', delta: 'Fertig.' },
+          { type: 'chat.done', stop_reason: 'completed' },
+        ]),
+      ),
+    )
+
+    renderPage()
+    await sendMessage()
+
+    expect(await screen.findByText('Fertig.')).toBeInTheDocument()
+    expect(screen.queryByText(/möglicherweise unvollständig/)).not.toBeInTheDocument()
+  })
+
+  it('shows the work-step notice for persisted messages with stop_reason hop_limit', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce([
+      {
+        id: 'm-hop',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Zwischenstand.',
+        metadata: { stop_reason: 'hop_limit' },
+        created_at: '2026-12-07T10:00:05Z',
+      },
+      {
+        id: 'm-ok',
+        session_id: 'session-1',
+        role: 'assistant',
+        content: 'Alles erledigt.',
+        metadata: { stop_reason: 'completed' },
+        created_at: '2026-12-07T10:01:00Z',
+      },
+    ])
+
+    renderPage()
+
+    expect(await screen.findByText('Zwischenstand.')).toBeInTheDocument()
+    expect(screen.getAllByText(/möglicherweise unvollständig/)).toHaveLength(1)
+  })
+
   it('rehydrates persisted tool calls, loaded tools, read-only confirmations, error badge, and last-hop context usage', async () => {
     vi.mocked(getMessages).mockResolvedValueOnce([
       {

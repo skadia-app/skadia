@@ -61,6 +61,7 @@ function chatMessageToStream(msg: ChatMessage): StreamMessage {
     ...(meta?.usage ? { usage: meta.usage } : {}),
     ...(meta?.context_usage ? { contextUsage: meta.context_usage } : {}),
     ...(meta?.hops != null ? { hops: meta.hops } : {}),
+    ...(meta?.stop_reason ? { stopReason: meta.stop_reason } : {}),
     ...(meta?.context_window ? { contextWindow: meta.context_window } : {}),
     ...(msg.is_error ? { isError: true } : {}),
   }
@@ -371,6 +372,7 @@ export default function ChatPage() {
               usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               context_usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
               hops?: number
+              stop_reason?: 'completed' | 'hop_limit'
               context_window?: number
             }
             try {
@@ -545,6 +547,7 @@ export default function ChatPage() {
                           ...(evt.usage ? { usage: evt.usage } : {}),
                           ...(evt.context_usage ? { contextUsage: evt.context_usage } : {}),
                           ...(evt.hops != null ? { hops: evt.hops } : {}),
+                          ...(evt.stop_reason ? { stopReason: evt.stop_reason } : {}),
                           ...(evt.context_window ? { contextWindow: evt.context_window } : {}),
                         }
                       : m,

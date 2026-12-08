@@ -7483,6 +7483,7 @@
       "reason": "Motivo",
       "evicted": "Esclusi",
       "doesNotFit": "La messa a disposizione dei tool scelta non rientrava nella finestra di contesto del modello ed è stata adattata.",
+      "hopLimit": "La risposta potrebbe essere incompleta: è stato raggiunto il numero massimo di passaggi di lavoro per questa risposta. Puoi fare una domanda di approfondimento o aumentare «Passaggi di lavoro max.» in Impostazioni › AI & ML › Assistente IA.",
       "modes": {
         "full": "Tutti i tool",
         "index": "Elenco, caricato su richiesta",

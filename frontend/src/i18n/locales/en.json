@@ -7483,6 +7483,7 @@
       "reason": "Reason",
       "evicted": "Displaced",
       "doesNotFit": "The selected tool provision did not fit into the model's context window and was adjusted.",
+      "hopLimit": "The answer may be incomplete: the maximum number of work steps for this answer was reached. You can ask a follow-up or raise “Max. work steps” under Settings › AI & ML › AI assistant.",
       "modes": {
         "full": "All tools",
         "index": "Directory, loaded on demand",

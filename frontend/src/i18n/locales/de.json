@@ -7483,6 +7483,7 @@
       "reason": "Grund",
       "evicted": "Verdrängt",
       "doesNotFit": "Die gewählte Bereitstellung der Tools passte nicht ins Kontextfenster des Modells und wurde angepasst.",
+      "hopLimit": "Die Antwort ist möglicherweise unvollständig: Die maximale Zahl an Arbeitsschritten für diese Antwort wurde erreicht. Du kannst nachfragen oder „Max. Arbeitsschritte“ unter Einstellungen › KI & ML › AI-Agent erhöhen.",
       "modes": {
         "full": "Alle Tools",
         "index": "Verzeichnis, bei Bedarf nachgeladen",

@@ -7483,6 +7483,7 @@
       "reason": "Motivo",
       "evicted": "Desplazadas",
       "doesNotFit": "La provisión de tools elegida no cabía en la ventana de contexto del modelo y se ha ajustado.",
+      "hopLimit": "La respuesta puede estar incompleta: se alcanzó el número máximo de pasos de trabajo para esta respuesta. Puedes hacer una pregunta de seguimiento o aumentar «Pasos de trabajo máx.» en Ajustes › AI & ML › Asistente de IA.",
       "modes": {
         "full": "Todas las tools",
         "index": "Directorio, cargado bajo demanda",
