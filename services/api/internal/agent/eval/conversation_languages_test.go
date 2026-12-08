@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"unicode"
 
@@ -14,39 +15,59 @@ import (
 
 const frontendI18nDir = "../../../../../frontend/src/i18n"
 
-// answerLanguageWords holds function words per UI language for the test-only
-// answer-language detector. Every UI language needs an entry.
+// answerLanguageWords holds function words per UI language (articles,
+// pronouns, prepositions, auxiliaries, conjunctions) for the test-only
+// answer-language detector. Every UI language needs an entry. A word that
+// belongs to several languages is simply listed in each; answerLanguageSets
+// drops it for all of them.
 var answerLanguageWords = map[string][]string{
-	"de": {"der", "die", "das", "und", "ist", "nicht", "ich", "du", "dein", "deine", "mit", "für", "auf", "ein", "eine", "einen", "zu", "von", "hier", "wurde", "hat", "habe", "bei", "dir", "noch", "auch", "kann", "sind"},
-	"en": {"the", "and", "is", "are", "you", "your", "with", "for", "of", "to", "this", "that", "here", "was", "have", "has", "can", "it", "on", "be", "not", "in", "my", "were"},
-	"fr": {"le", "les", "et", "est", "pour", "avec", "tu", "ton", "ta", "tes", "voici", "une", "des", "du", "été", "pas", "je", "ce", "sur", "à", "au", "aux", "peux", "sont", "vous", "ai"},
-	"it": {"il", "gli", "è", "per", "ho", "hai", "sono", "ecco", "della", "dei", "che", "non", "lo", "nel", "alla", "ti", "puoi", "anche", "questo", "questa", "tuo", "tua", "stato", "degli"},
-	"es": {"el", "los", "las", "y", "es", "para", "tu", "tus", "aquí", "está", "has", "ha", "que", "por", "no", "he", "puedes", "este", "esta", "también", "sido", "son", "tienes", "al"},
+	"de": {"der", "die", "das", "und", "ist", "nicht", "ich", "du", "dein", "deine", "mit", "für", "auf", "ein", "eine", "einen", "zu", "von", "hier", "wurde", "hat", "habe", "bei", "dir", "noch", "auch", "kann", "sind", "oder", "möchtest", "dass", "den", "dem", "sich", "wir", "über", "nach", "keine", "kein", "wie", "im", "hast", "bist", "dieses", "diese", "dieser", "gibt", "wird", "aus", "um", "als", "war", "deinem", "deinen", "was", "in", "es"},
+	"en": {"the", "and", "is", "are", "you", "your", "with", "for", "of", "to", "this", "that", "here", "was", "have", "has", "can", "it", "on", "be", "not", "in", "my", "were", "he", "we", "they", "but", "from", "what", "which", "their", "there", "been"},
+	"fr": {"le", "les", "et", "est", "pour", "avec", "tu", "ton", "ta", "tes", "voici", "une", "des", "du", "été", "pas", "je", "ce", "sur", "à", "au", "aux", "peux", "sont", "vous", "ai", "on", "dans", "mais", "cette", "ces", "mes", "mon", "elle", "nous", "vos", "votre", "ils", "elles", "dont", "avoir", "tout", "autre", "moi", "toi", "où", "très", "aussi", "être", "avez", "avons", "ont", "fait", "sans", "par", "leur", "leurs", "nos", "notre", "lui", "ça", "cela", "qu", "j", "n", "ou"},
+	"it": {"il", "gli", "è", "per", "ho", "hai", "sono", "ecco", "della", "dei", "che", "non", "lo", "nel", "alla", "ti", "puoi", "anche", "questo", "questa", "tuo", "tua", "stato", "degli", "tue", "tuoi", "su", "stata", "ancora", "delle", "nella", "sul", "in", "ha", "di", "sei", "più", "come", "nei", "dal", "dalla", "alle", "quest"},
+	"es": {"el", "los", "las", "y", "es", "para", "tu", "tus", "aquí", "está", "has", "que", "por", "no", "he", "puedes", "este", "esta", "también", "sido", "son", "tienes", "al", "según", "se", "del", "tiene", "ya", "qué", "pero", "como", "más", "muy", "sus", "esto", "hay", "desde", "sobre", "fue"},
 }
+
+// answerLanguageSets builds the lookup sets once. Words listed for more than
+// one language are ambiguous and count for none.
+var answerLanguageSets = sync.OnceValue(func() map[string]map[string]bool {
+	owners := map[string]int{}
+	for _, list := range answerLanguageWords {
+		for _, w := range slices.Compact(slices.Sorted(slices.Values(list))) {
+			owners[w]++
+		}
+	}
+	sets := map[string]map[string]bool{}
+	for lang, list := range answerLanguageWords {
+		set := map[string]bool{}
+		for _, w := range list {
+			if owners[w] == 1 {
+				set[w] = true
+			}
+		}
+		sets[lang] = set
+	}
+	return sets
+})
 
 // detectAnswerLanguage returns the UI language whose function words occur most
 // often in text, or "" when no language wins.
 func detectAnswerLanguage(text string) string {
 	counts := map[string]int{}
-	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+	// Typographic apostrophes count like plain ones.
+	text = strings.ReplaceAll(strings.ToLower(text), "\u2019", "'")
+	words := strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && r != '\''
 	})
-	sets := map[string]map[string]bool{}
-	for lang, list := range answerLanguageWords {
-		set := map[string]bool{}
-		for _, w := range list {
-			set[w] = true
-		}
-		sets[lang] = set
-	}
+	sets := answerLanguageSets()
 	for _, word := range words {
-		// French and Italian elisions: l'aide, dell'anno.
-		if idx := strings.IndexRune(word, '\''); idx >= 0 {
-			word = word[idx+1:]
-		}
-		for lang, set := range sets {
-			if set[word] {
-				counts[lang]++
+		// Both parts of an elision or contraction count: l'aide,
+		// dell'anno, don't.
+		for _, part := range strings.Split(word, "'") {
+			for lang, set := range sets {
+				if set[part] {
+					counts[lang]++
+				}
 			}
 		}
 	}
@@ -150,9 +171,66 @@ func TestAnswerLanguageDetectorCoversAllUILanguages(t *testing.T) {
 			t.Errorf("detectAnswerLanguage(%s sample) = %q", lang, got)
 		}
 	}
+	// Short answers as small models give them; each once ended in a tie.
+	short := map[string][]string{
+		"fr": {"Salut ! Ravi d'avoir pu t'aider. Y a-t-il autre chose dont tu as besoin aujourd'hui ?"},
+		"de": {"Du hast dieses Jahr 4210,7 km Rad gefahren (151 Aktivitäten)."},
+		"it": {"Quest’anno hai fatto 4210,7 km in bici su 151 attività.", "Ecco le tue ultime tre attività: 1. Morning Ride, ciclismo, 42,3 km", "La tua bici Gravel Two ha ormai 3.120,2 chilometri.", "Il tag \"Saison-2025\" esiste già."},
+		"es": {"Según la factura de tu bici Aero One, se montó la cadena Chain X11-Pro.", "¡Hola! ¡Mucho gusto! ¿En qué puedo ayudarte hoy?", "Tu bici Gravel Two tiene ya 3120.2 km recorridos en 87 actividades."},
+	}
+	for lang, texts := range short {
+		for _, text := range texts {
+			if got := detectAnswerLanguage(text); got != lang {
+				t.Errorf("detectAnswerLanguage(%q) = %q, want %s", text, got, lang)
+			}
+		}
+	}
 	for lang := range answerLanguageWords {
 		if !model.IsSupportedUserLocale(lang) {
 			t.Errorf("detector lists unsupported language %q", lang)
+		}
+	}
+}
+
+func TestAnswerLanguageSharedWordsCountForNoLanguage(t *testing.T) {
+	owners := map[string][]string{}
+	for lang, list := range answerLanguageWords {
+		for _, w := range slices.Compact(slices.Sorted(slices.Values(list))) {
+			owners[w] = append(owners[w], lang)
+		}
+	}
+	// Guards against a vacuous test: these overlaps exist in the raw lists.
+	for _, w := range []string{"du", "tu", "has"} {
+		if len(owners[w]) < 2 {
+			t.Errorf("%q should be listed for several languages, got %v", w, owners[w])
+		}
+	}
+	for w, langs := range owners {
+		if len(langs) < 2 {
+			continue
+		}
+		for lang, set := range answerLanguageSets() {
+			if set[w] {
+				t.Errorf("%q is listed for %v but still counts for %s", w, langs, lang)
+			}
+		}
+		if got := detectAnswerLanguage(w); got != "" {
+			t.Errorf("detectAnswerLanguage(%q) = %q, want no language", w, got)
+		}
+	}
+
+	cases := []struct{ text, want string }{
+		{"He has been there.", "en"},
+		{"Has he been there?", "en"},
+		{"Tu peux voir le résumé du trajet pour moi.", "fr"},
+		{"Du hast die Kette gewechselt, das ist gut.", "de"},
+		{"Was ist das für eine Kette?", "de"},
+		{"Tu bici tiene un total de 3.120,2 kilómetros.", "es"},
+		{"Tu as du temps", ""},
+	}
+	for _, c := range cases {
+		if got := detectAnswerLanguage(c.text); got != c.want {
+			t.Errorf("detectAnswerLanguage(%q) = %q, want %q", c.text, got, c.want)
 		}
 	}
 }
