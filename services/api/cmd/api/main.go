@@ -57,6 +57,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/shutdown"
 	"github.com/skadia-app/skadia/services/api/internal/sport"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 const (
@@ -579,8 +580,10 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Database
-	db, err := database.New(ctx, cfg.DatabaseURL)
+	// Database. The server's sessions carry its task worker id, so every job
+	// row this process sets running names its owner (worker stamping).
+	workerID := newTaskWorkerID()
+	db, err := database.NewForWorker(ctx, cfg.DatabaseURL, workerID)
 	if err != nil {
 		slog.Error("failed to connect to database", "error", err)
 		os.Exit(1)
@@ -594,6 +597,31 @@ func main() {
 		slog.Error("failed to run migrations", "error", err)
 		os.Exit(1)
 	}
+
+	// Settings store — write-through cache over server_settings table.
+	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
+
+	// Task engine. Its worker row is written right after the migrations,
+	// before the HTTP listener starts or any job row can be inserted, so a
+	// stamped job row always names a registered worker. The engine starts
+	// (seeding, heartbeat, claims, reaper) once every task is registered.
+	resumeHooks := &legacyResumeHooks{}
+	taskCfg, err := taskEngineConfig(cfg, workerID, settingsStore)
+	if err != nil {
+		slog.Error("invalid task worker configuration", "error", err)
+		os.Exit(1)
+	}
+	taskEngine, err := tasks.New(db.Pool, taskCfg, resumeHooks.hooks())
+	if err != nil {
+		slog.Error("failed to create the task engine", "error", err)
+		os.Exit(1)
+	}
+	if err := taskEngine.RegisterWorker(ctx); err != nil {
+		slog.Error("failed to register the task worker", "error", err)
+		os.Exit(1)
+	}
+	tasks.SetDefault(taskEngine)
+
 	if devReconcile, err := db.ReconcileDevAuthUser(ctx, cfg.DevAuth); err != nil {
 		slog.Error("failed to reconcile dev auth user", "error", err)
 		os.Exit(1)
@@ -694,58 +722,11 @@ func main() {
 		}
 	}()
 
-	// Mark all jobs that were still 'running' at startup as failed.
-	// These are leftovers from the previous server process (crash or restart).
-	// This must happen before InsertBackgroundJob calls so the partial unique
-	// background-job indexes do not block new jobs from being inserted.
-	if _, cleanErr := db.Pool.Exec(context.Background(), `
-		UPDATE background_jobs
-		SET status = 'failed',
-		    finished_at = NOW(),
-		    error = 'Durch Server-Neustart unterbrochen'
-		WHERE status = 'running'`); cleanErr != nil {
-		slog.Warn("startup: failed to clean up stale running jobs", "error", cleanErr)
-	} else {
-		slog.Info("startup: stale running jobs marked as failed")
-	}
-
-	// Clean up garmin_import_jobs and strava_import_jobs the same way.
-	// These use separate tables (not background_jobs) so the UPDATE above does not
-	// reach them.  Without this, a job interrupted by a container restart stays
-	// status='running' for up to 2 hours and the frontend reconnects in a loop,
-	// showing "Verbinde mit laufendem Import…" indefinitely.
-	for _, importTable := range [2]string{"garmin_import_jobs", "strava_import_jobs"} {
-		var q string
-		switch importTable {
-		case "garmin_import_jobs":
-			q = `UPDATE garmin_import_jobs
-			     SET status = 'failed', completed_at = NOW(),
-			         errors = jsonb_build_array('Import durch Server-Neustart unterbrochen. Bitte erneut starten.')
-			     WHERE status = 'running'`
-		case "strava_import_jobs":
-			q = `UPDATE strava_import_jobs
-			     SET status = 'failed', completed_at = NOW(),
-			         errors = jsonb_build_array('Import durch Server-Neustart unterbrochen. Bitte erneut starten.')
-			     WHERE status = 'running'`
-		}
-		if res, cleanErr := db.Pool.Exec(context.Background(), q); cleanErr != nil {
-			slog.Warn("startup: failed to clean up stale "+importTable+" jobs", "error", cleanErr)
-		} else if res.RowsAffected() > 0 {
-			slog.Info("startup: stale "+importTable+" jobs marked as failed", "count", res.RowsAffected())
-		}
-	}
-
-	// NOTE: Stale running jobs are handled later via h.ResumeInterruptedJobs
-	// after the Handler is fully initialised (needs DB + Handler for matching).
-
 	// PMC service — always created; used by event consumer and recompute endpoint.
 	pmcService := &pmc.Service{DB: db}
 
 	// Best Efforts service — always created; used by recompute and recalc endpoints.
 	bestEffortsService := &bestefforts.Service{Store: db}
-
-	// Settings store — write-through cache over server_settings table.
-	settingsStore := settings.NewSettingsStore(db, cfg.SettingsEncryptionKey, cfg.StorageBackend)
 
 	// Seed library.default_schema.* settings if not yet stored.
 	{
@@ -1458,8 +1439,14 @@ func main() {
 	}
 	metricsSrv := newInternalMetricsServer(os.Getenv(metricsAddrEnv), observability.NewMetricsHandler(prometheus.DefaultGatherer))
 
-	// Resume interrupted background jobs from previous server process.
-	go h.ResumeInterruptedJobs(context.Background())
+	// Start the task engine: seed the built-in schedules, then heartbeat,
+	// reaper (which takes over or ends the jobs of instances that are gone),
+	// claims and the instance-local maintenance.
+	installLegacyResumeHooks(resumeHooks, h)
+	if err := taskEngine.Start(ctx); err != nil {
+		slog.Error("failed to start the task engine", "error", err)
+		os.Exit(1)
+	}
 
 	// Start ML Service health probe (updates cached availability every 30s).
 	capabilities.StartMLProbe(ctx, cfg.MLServiceURL)
@@ -1588,20 +1575,31 @@ func main() {
 	importSvc.Close()
 	h.StopPendingTimers()
 
-	// Phase 1: Cancel all background jobs and wait for graceful completion.
-	// 20s timeout — docker-compose stop_grace_period is 30s, leaves 10s buffer.
-	if !shutdown.Shutdown(20 * time.Second) {
+	// Phase 1: The task engine stops claiming, marks its running scheduled
+	// jobs and cancels its local jobs with the cause "shutdown" (they start
+	// again after the restart); then all background jobs are cancelled and
+	// awaited. 20s timeout — docker-compose stop_grace_period is 30s, leaves
+	// 10s buffer.
+	taskEngine.BeginShutdown(context.Background())
+	drained := shutdown.Shutdown(20 * time.Second)
+	if !drained {
 		slog.Warn("shutdown: background jobs did not finish, killing stale DB queries")
 		// Active DB queries from orphaned goroutines would block locks indefinitely.
 		// Kill them so PostgreSQL can release row-locks before SIGKILL arrives.
+		// Only this process's sessions: other instances and command-line runs
+		// that share the database user keep their queries.
 		db.Pool.Exec(context.Background(), `
 			SELECT pg_cancel_backend(pid)
 			FROM pg_stat_activity
 			WHERE usename = current_user
+			  AND application_name = $1
 			  AND pid != pg_backend_pid()
 			  AND state = 'active'
-			  AND query_start < now() - interval '5 seconds'`)
+			  AND query_start < now() - interval '5 seconds'`, taskEngine.ApplicationName())
 	}
+	// Stop the heartbeat; the worker row is deleted only when everything
+	// drained, otherwise its lease expires once the process is gone.
+	taskEngine.FinishShutdown(context.Background(), drained)
 
 	// Phase 2: Cancel main context (tickers, probes, scheduler)
 	cancel()
