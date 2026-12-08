@@ -1,18 +1,22 @@
 package handler
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/dem"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/httputil"
-	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 )
 
-// GetDEMRegionStatus returns DEM coverage per imported region + disk space info.
+// GetDEMRegionStatus returns the elevation coverage of every area with the
+// elevation feature, the elevation sources in the database and the free disk
+// space.
 // GET /api/v1/admin/dem/status
 func (h *Handler) GetDEMRegionStatus(w http.ResponseWriter, r *http.Request) {
 	if !h.requireFeatureConfigured(w, r, capabilities.KeyDEMCorrection) {
@@ -48,85 +52,13 @@ func (h *Handler) GetDEMRegionStatus(w http.ResponseWriter, r *http.Request) {
 	demDir := h.demDataDir()
 	hgtDir := filepath.Join(demDir, "glo30")
 
-	regRows, err := h.DB.Pool.Query(r.Context(), `SELECT region_id FROM osm_import_regions WHERE status IN ('imported', 'needs_redownload')`)
-	type rBBox struct {
-		ID   string
-		BBox [4]float64
+	areas, err := geodata.ListAreas(r.Context(), h.DB.Pool)
+	if err != nil {
+		slog.Error("dem status: list areas", "error", err)
+		httputil.WriteError(w, http.StatusInternalServerError, "Internal Error", "could not list areas", r.URL.Path)
+		return
 	}
-	var regs []rBBox
-	if err == nil {
-		defer regRows.Close()
-		for regRows.Next() {
-			var id string
-			regRows.Scan(&id)
-			if reg, ok := osmregions.RegionByID(id); ok {
-				regs = append(regs, rBBox{ID: reg.ID, BBox: [4]float64{reg.MinLat, reg.MinLon, reg.MaxLat, reg.MaxLon}})
-			}
-		}
-	}
-
-	// Use tile status manifest to distinguish land vs ocean tiles.
-	// Without manifest: all BBox tiles count as "needed" (overcount).
-	// With manifest: only known land tiles count as "needed" (accurate).
-	manifest := dem.LoadTileStatus(hgtDir)
-	hasManifest := manifest.HasManifest()
-
-	var regionStatus []dem.RegionDEMStatus
-	missingTiles := -1 // -1 = unknown (no manifest); ≥0 = accurate count from manifest
-	if hasManifest {
-		missingTiles = 0
-	}
-	if len(regs) > 0 {
-		allMissing := make(map[dem.HGTCell]bool) // deduplicated across regions
-
-		for _, r := range regs {
-			allCells := dem.HGTCellsForBBox(r.BBox)
-
-			reg, _ := osmregions.RegionByID(r.ID)
-			label := r.ID
-			if reg.Label != "" {
-				label = reg.Label
-			}
-
-			if hasManifest {
-				// Manifest available: count only known land tiles as "needed"
-				landCells := manifest.LandTilesForCells(allCells)
-				present := 0
-				for _, c := range landCells {
-					if _, err := os.Stat(filepath.Join(hgtDir, c.FileName())); err == nil {
-						present++
-					} else {
-						allMissing[c] = true
-					}
-				}
-				regionStatus = append(regionStatus, dem.RegionDEMStatus{
-					ID: r.ID, Label: label,
-					TilesNeeded: len(landCells), TilesPresent: present,
-					Complete: len(landCells) == 0 || present >= len(landCells),
-				})
-			} else {
-				// No manifest yet: count HGT files on disk, show as "X Kacheln"
-				// without claiming anything about completeness
-				present := 0
-				for _, c := range allCells {
-					if _, err := os.Stat(filepath.Join(hgtDir, c.FileName())); err == nil {
-						present++
-					}
-				}
-				regionStatus = append(regionStatus, dem.RegionDEMStatus{
-					ID: r.ID, Label: label,
-					TilesNeeded:  -1, // -1 = unknown (no manifest)
-					TilesPresent: present,
-					Complete:     false, // can't determine without manifest
-				})
-			}
-		}
-
-		missingTiles = len(allMissing)
-	}
-	if regionStatus == nil {
-		regionStatus = []dem.RegionDEMStatus{}
-	}
+	regionStatus, missingTiles := elevationAreaStatus(elevationAreas(areas), hgtDir)
 
 	// Disk space
 	var diskFreeBytes int64
@@ -142,6 +74,83 @@ func (h *Handler) GetDEMRegionStatus(w http.ResponseWriter, r *http.Request) {
 		"missing_tiles":   missingTiles,
 		"disk_free_bytes": diskFreeBytes,
 	})
+}
+
+// elevationAreas returns the areas that want elevation data. An area being
+// deleted no longer wants anything.
+func elevationAreas(areas []geodata.Area) []geodata.Area {
+	return slices.DeleteFunc(slices.Clone(areas), func(a geodata.Area) bool {
+		return !a.HasFeature(geodata.FeatureElevation) || a.HasOp(geodata.OpDelete)
+	})
+}
+
+// elevationAreaStatus counts the elevation cells of each area in hgtDir.
+// With the tile status manifest only known land cells count as needed and
+// missingTiles is the number of distinct missing land cells; without it
+// TilesNeeded and missingTiles are -1 (unknown).
+func elevationAreaStatus(areas []geodata.Area, hgtDir string) (regionStatus []dem.RegionDEMStatus, missingTiles int) {
+	// Use tile status manifest to distinguish land vs ocean tiles.
+	// Without manifest: all BBox tiles count as "needed" (overcount).
+	// With manifest: only known land tiles count as "needed" (accurate).
+	manifest := dem.LoadTileStatus(hgtDir)
+	hasManifest := manifest.HasManifest()
+
+	missingTiles = -1 // -1 = unknown (no manifest); ≥0 = accurate count from manifest
+	if hasManifest {
+		missingTiles = 0
+	}
+	if len(areas) > 0 {
+		allMissing := make(map[dem.HGTCell]bool) // deduplicated across areas
+
+		for _, a := range areas {
+			allCells := dem.HGTCellsForBBox(a.BBox.LatLon())
+			label := a.Label
+			if label == "" {
+				label = a.ID
+			}
+
+			if hasManifest {
+				// Manifest available: count only known land tiles as "needed"
+				landCells := manifest.LandTilesForCells(allCells)
+				present := 0
+				for _, c := range landCells {
+					if _, err := os.Stat(filepath.Join(hgtDir, c.FileName())); err == nil {
+						present++
+					} else {
+						allMissing[c] = true
+					}
+				}
+				regionStatus = append(regionStatus, dem.RegionDEMStatus{
+					ID: a.ID, Label: label,
+					TilesNeeded: len(landCells), TilesPresent: present,
+					Complete: len(landCells) == 0 || present >= len(landCells),
+				})
+			} else {
+				// No manifest yet: count HGT files on disk, show as "X Kacheln"
+				// without claiming anything about completeness
+				present := 0
+				for _, c := range allCells {
+					if _, err := os.Stat(filepath.Join(hgtDir, c.FileName())); err == nil {
+						present++
+					}
+				}
+				regionStatus = append(regionStatus, dem.RegionDEMStatus{
+					ID: a.ID, Label: label,
+					TilesNeeded:  -1, // -1 = unknown (no manifest)
+					TilesPresent: present,
+					Complete:     false, // can't determine without manifest
+				})
+			}
+		}
+
+		if hasManifest {
+			missingTiles = len(allMissing)
+		}
+	}
+	if regionStatus == nil {
+		regionStatus = []dem.RegionDEMStatus{}
+	}
+	return regionStatus, missingTiles
 }
 
 func (h *Handler) demDataDir() string {
