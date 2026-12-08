@@ -132,10 +132,15 @@ type fakeTiles struct {
 	err  error
 	// cells are the tiles a build writes.
 	cells []Cell
+	// skip are the requested tiles the builder reports as having no data.
+	skip []Cell
 }
 
 func (f *fakeTiles) RebuildTilesOpts(_ context.Context, _ *pgxpool.Pool, o routing.RebuildOptions) error {
 	f.opts = append(f.opts, o)
+	if o.Skipped != nil && len(f.skip) > 0 {
+		o.Skipped(tileIDsOf(f.skip))
+	}
 	if f.err != nil {
 		return f.err
 	}
@@ -163,6 +168,7 @@ type stepEnv struct {
 	segFn    func(tiles []string) []osm.SegmentOutcome
 	covOpts  []coverage.BuildCoverageOptions
 	covCells []Cell
+	covSkip  []Cell // requested tiles the coverage builder reports as having no data
 	steps    *Steps
 }
 
@@ -217,6 +223,9 @@ func newStepEnv(t *testing.T) *stepEnv {
 		},
 		BuildCoverage: func(_ context.Context, o coverage.BuildCoverageOptions, _ func(int64, int64)) error {
 			e.covOpts = append(e.covOpts, o)
+			if o.Skipped != nil && len(e.covSkip) > 0 {
+				o.Skipped(tileIDsOf(e.covSkip))
+			}
 			for _, c := range e.covCells {
 				name, _ := c.FileName()
 				for _, l := range CoverageLayers {
@@ -981,5 +990,89 @@ func TestSteps_FirstEnrichmentRecordsDatabaseGrowth(t *testing.T) {
 	a.EnrichedGeneration = 1
 	if res, err = steps.RunStep(context.Background(), StepOSMEnrich, StepInput{Area: a}); err != nil || res.Stats.DBBytes != 0 {
 		t.Fatalf("later enrichment: %+v %v", res.Stats, err)
+	}
+}
+
+// tileIDsOf returns the tile ids of cells.
+func tileIDsOf(cells []Cell) []uint32 {
+	out := make([]uint32, len(cells))
+	for i, c := range cells {
+		out[i] = graph.TileIDFromCoord(float64(c.Lat)+0.5, float64(c.Lon)+0.5)
+	}
+	return out
+}
+
+// writeStale writes a file of an earlier build for c below dir (every layer
+// directory for a coverage cell) and returns its paths.
+func writeStale(t *testing.T, dir string, c Cell) []string {
+	t.Helper()
+	name, _ := c.FileName()
+	dirs := []string{dir}
+	if c.Kind == KindCoverageTile {
+		dirs = nil
+		for _, l := range CoverageLayers {
+			dirs = append(dirs, filepath.Join(dir, l))
+		}
+	}
+	var paths []string
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(d, name)
+		if err := os.WriteFile(p, make([]byte, 64), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// A requested tile the builder skipped for lack of data loses the file of an
+// earlier build and is recorded empty; a tile the run wrote is untouched.
+func TestSteps_SkippedRoutingTileLosesItsStaleFile(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-skip-tile", FeatureOSMData, FeatureElevation, FeatureCoverage, FeatureRoutingBadRouter)
+	a.BBox = BBox{MinLon: 10.2, MinLat: 46.5, MaxLon: 11.8, MaxLat: 46.9}
+	skipped := Cell{Kind: KindRoutingTile, Lat: 46, Lon: 10}
+	built := Cell{Kind: KindRoutingTile, Lat: 46, Lon: 11}
+	stale := writeStale(t, e.dirs.Routing, skipped)
+	e.tiles.cells = []Cell{built}
+	e.tiles.skip = []Cell{skipped}
+	if _, err := e.run(StepRoutingTiles, StepInput{Area: a}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale[0]); !os.IsNotExist(err) {
+		t.Fatalf("stale tile stays: %v", err)
+	}
+	name, _ := built.FileName()
+	if _, err := os.Stat(filepath.Join(e.dirs.Routing, name)); err != nil {
+		t.Fatalf("built tile gone: %v", err)
+	}
+	rows, _ := ListArtifacts(context.Background(), e.h.tx, KindRoutingTile, nil)
+	if rows["46_10"].State != ArtifactEmpty || rows["46_11"].State != ArtifactPresent {
+		t.Fatalf("rows %+v", rows)
+	}
+}
+
+func TestSteps_SkippedCoverageTileLosesItsStaleFiles(t *testing.T) {
+	e := newStepEnv(t)
+	a := e.h.addArea("st-skip-cov", FeatureOSMData, FeatureCoverage)
+	a.BBox = BBox{MinLon: 10.2, MinLat: 46.5, MaxLon: 11.8, MaxLat: 46.9}
+	skipped := Cell{Kind: KindCoverageTile, Lat: 46, Lon: 10}
+	stale := writeStale(t, e.dirs.Coverage, skipped)
+	e.covCells = []Cell{{Kind: KindCoverageTile, Lat: 46, Lon: 11}}
+	e.covSkip = []Cell{skipped}
+	if _, err := e.run(StepCoverageBuild, StepInput{Area: a}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stale {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("stale file %s stays: %v", p, err)
+		}
+	}
+	rows, _ := ListArtifacts(context.Background(), e.h.tx, KindCoverageTile, nil)
+	if rows["46_10"].State != ArtifactEmpty || rows["46_11"].State != ArtifactPresent {
+		t.Fatalf("rows %+v", rows)
 	}
 }
