@@ -203,13 +203,24 @@ type Reporter interface {
 }
 
 // SkippedError returned by Run is not a failure: the run ends completed with
-// metadata skipped=true and the schedule is due again after RetryAfter.
+// metadata skipped=true and the schedule is due again after RetryAfter (at
+// least a minute).
+//
+// A Final skip says that trying again soon cannot help, for example because
+// the subject of the run no longer exists. RetryAfter is then ignored: the
+// schedule continues with its regular next run as after a success — a once
+// schedule is disabled, interval and calendar schedules wait for their next
+// regular time. A skip never starts a retry of the task's Retry policy.
 type SkippedError struct {
 	RetryAfter time.Duration
 	Reason     string
+	Final      bool
 }
 
 func (e *SkippedError) Error() string {
+	if e.Final {
+		return fmt.Sprintf("skipped: %s (final)", e.Reason)
+	}
 	return fmt.Sprintf("skipped: %s (retry after %s)", e.Reason, e.RetryAfter)
 }
 
