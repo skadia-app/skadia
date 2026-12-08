@@ -141,11 +141,14 @@ type GeodataAreaSource struct {
 
 // GeodataFeatureStatus is the state of one feature of an area.
 type GeodataFeatureStatus struct {
-	State              string     `json:"state"`
-	CellsPresent       int        `json:"cells_present"`
-	CellsEmpty         int        `json:"cells_empty"`
-	CellsFailed        int        `json:"cells_failed"`
-	CellsTotal         int        `json:"cells_total"`
+	State        string `json:"state"`
+	CellsPresent int    `json:"cells_present"`
+	CellsEmpty   int    `json:"cells_empty"`
+	CellsFailed  int    `json:"cells_failed"`
+	CellsTotal   int    `json:"cells_total"`
+	// CellsOutdated counts the present or empty cells of the area built
+	// from inputs that changed since (they need a rebuild).
+	CellsOutdated      int        `json:"cells_outdated"`
 	BuiltFromTimestamp *time.Time `json:"built_from_timestamp,omitempty"`
 }
 
@@ -164,22 +167,25 @@ type areaViewInputs struct {
 	artifacts map[geodata.CellKind]map[string]geodata.Artifact // rows per kind, by cell
 	hires     map[string]bool                                  // HGT cell ids with a higher-resolution file
 	period    *int64                                           // shortest refresh period, seconds
+	outdated  map[string]map[geodata.CellKind]int              // outdated cells per area and kind
 }
 
 // areaViews returns the views of the areas with the given ids (every area
 // for nil), ordered by id. withContinue fills continues_at (admin views).
 func (g *GeodataHandler) areaViews(ctx context.Context, ids []string, withContinue bool) ([]GeodataAreaView, error) {
-	areas, err := geodata.ListAreas(ctx, g.DB)
+	all, err := geodata.ListAreas(ctx, g.DB)
 	if err != nil {
 		return nil, err
 	}
+	areas := all
 	if ids != nil {
-		areas = slices.DeleteFunc(areas, func(a geodata.Area) bool { return !slices.Contains(ids, a.ID) })
+		areas = slices.DeleteFunc(slices.Clone(all), func(a geodata.Area) bool { return !slices.Contains(ids, a.ID) })
 	}
 	in, err := g.loadViewInputs(ctx, areas, ids != nil)
 	if err != nil {
 		return nil, err
 	}
+	in.outdated = g.outdatedCells(ctx, areas, all)
 	out := make([]GeodataAreaView, 0, len(areas))
 	for _, a := range areas {
 		v := buildAreaView(a, in)
@@ -255,6 +261,32 @@ func (g *GeodataHandler) loadViewInputs(ctx context.Context, areas []geodata.Are
 	}
 	in.period = g.refreshPeriod(ctx)
 	return in, nil
+}
+
+// outdatedCells counts, per area and grid kind of its features, the cells
+// whose stored input version differs from the current one (CellsToBuild
+// under the current policy). all are every area: shared cells take their
+// inputs from each area they lie in. A failure is logged and leaves the
+// area without counts: the overview still shows the rest.
+func (g *GeodataHandler) outdatedCells(ctx context.Context, areas, all []geodata.Area) map[string]map[geodata.CellKind]int {
+	out := make(map[string]map[geodata.CellKind]int, len(areas))
+	if len(areas) == 0 {
+		return out
+	}
+	env := g.versionEnv(g.policyReader()())
+	for _, a := range areas {
+		st, err := geodata.AreaCellStatus(ctx, g.DB, env, a, all)
+		if err != nil {
+			slog.Warn("geodata: comparing the cell versions of an area failed", "area", a.ID, "error", err)
+			continue
+		}
+		counts := make(map[geodata.CellKind]int, len(st))
+		for kind, cs := range st {
+			counts[kind] = len(cs.Outdated)
+		}
+		out[a.ID] = counts
+	}
+	return out
 }
 
 // loadAreaArtifacts reads the cell rows of kinds, by kind and cell: only
@@ -488,6 +520,7 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 			}
 		}
 		complete = st.CellsPresent+st.CellsEmpty == st.CellsTotal
+		st.CellsOutdated = in.outdated[a.ID][k]
 	}
 	derived := f.IsDerived()
 	built := a.DerivedGeneration[f]
@@ -516,7 +549,7 @@ func featureStatus(a geodata.Area, f geodata.Feature, working bool, in areaViewI
 		st.State = featureStateFailed
 	case pending && !complete:
 		st.State = featureStatePending
-	case derived && built > 0 && built < a.OSMGeneration:
+	case derived && built > 0 && built < a.OSMGeneration, st.CellsOutdated > 0:
 		st.State = featureStateOutdated
 	default:
 		st.State = featureStateOK

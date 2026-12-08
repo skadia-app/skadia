@@ -68,6 +68,15 @@ type GeodataHandler struct {
 	// so an area or source written earlier would make the first run load
 	// the data again. nil: adopted.
 	Adopted func(ctx context.Context) (bool, error)
+	// Versions is the environment of the input versions plans and the area
+	// overview compare stored cells with (its Mode follows the policy). A
+	// zero Dirs falls back to Volumes.Dirs.
+	Versions geodata.VersionEnv
+	// Policy returns the derived data policy; nil: read from Settings.
+	Policy func() geodata.Policy
+	// InventoryPass records grid files geo_artifacts does not know yet
+	// before GET /storage lists them (throttled); nil: none.
+	InventoryPass *geodata.InventoryPass
 }
 
 // geodataMaxBody bounds request bodies of the geodata API.
@@ -90,6 +99,7 @@ const (
 	geodataErrInvalidArea     = "invalid_area"
 	geodataErrSettingsMissing = "settings_unavailable"
 	geodataErrAdoptionPending = "adoption_pending"
+	geodataErrValueNotOffered = "value_not_offered"
 )
 
 // Routes registers the admin routes on r, the router of /api/v1/admin (the
@@ -103,6 +113,8 @@ func (g *GeodataHandler) Routes(r chi.Router) {
 	r.Delete("/geodata/areas/{id}", g.DeleteArea)
 	r.Post("/geodata/areas/{id}/{action}", g.AreaAction)
 	r.Get("/geodata/storage", g.GetStorage)
+	r.Post("/geodata/cleanup", g.Cleanup)
+	r.Post("/geodata/cleanup-intermediate", g.CleanupIntermediate)
 	r.Get("/geodata/defaults", g.GetDefaults)
 	r.Put("/geodata/defaults", g.PutDefaults)
 }
@@ -158,7 +170,31 @@ func (g *GeodataHandler) planEnv() geodata.PlanEnv {
 		Replication:  g.Replication,
 		Now:          g.Now,
 		MaxBBoxSqDeg: g.maxBBoxSqDeg(),
+		Versions:     g.Versions,
+		Policy:       g.policyReader(),
 	}
+}
+
+// policyReader returns the function that reads the derived data policy.
+func (g *GeodataHandler) policyReader() func() geodata.Policy {
+	if g.Policy != nil {
+		return g.Policy
+	}
+	var src tasks.SettingsSource
+	if g.Settings != nil {
+		src = g.Settings
+	}
+	return geodata.PolicyReader(src, g.Configured)
+}
+
+// versionEnv returns the environment of the input versions under the
+// current policy.
+func (g *GeodataHandler) versionEnv(p geodata.Policy) geodata.VersionEnv {
+	env := g.Versions
+	if env.Dirs == (geodata.Dirs{}) {
+		env.Dirs = g.Volumes.Dirs
+	}
+	return p.VersionEnv(env)
 }
 
 // maxBBoxSqDeg returns the largest rectangle area in square degrees (the
@@ -835,6 +871,13 @@ func (g *GeodataHandler) GetStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if g.InventoryPass != nil {
+		// Files copied by hand or left by a killed run appear in the
+		// listing; a failed pass leaves the rows as they are.
+		if _, err := g.InventoryPass.RunIfDue(ctx); err != nil {
+			slog.Warn("geodata: inventory pass failed", "error", err)
+		}
+	}
 	s, err := geodata.Storage(ctx, g.DB, g.Volumes)
 	if err != nil {
 		writeGeodataError(w, r, err)
@@ -861,64 +904,233 @@ func (g *GeodataHandler) defaults() geodata.Defaults {
 	return d
 }
 
-// geodataDefaultsBody is the JSON shape of GET/PUT /defaults.
-type geodataDefaultsBody struct {
-	Features   []string `json:"features"`
-	AutoUpdate *bool    `json:"auto_update"`
+// geodataDefaultsView is the body of GET/PUT /defaults: the server
+// standard for new areas, the derived data policy and the policy values
+// this server offers.
+type geodataDefaultsView struct {
+	Features       []string               `json:"features"`
+	AutoUpdate     bool                   `json:"auto_update"`
+	DerivedRebuild string                 `json:"derived_rebuild"`
+	BRouterMode    string                 `json:"brouter_mode"`
+	Offered        geodataDefaultsOffered `json:"offered"`
 }
 
-func defaultsBody(d geodata.Defaults) geodataDefaultsBody {
-	au := d.AutoUpdate
-	return geodataDefaultsBody{Features: geodata.FeatureStrings(d.Features), AutoUpdate: &au}
+// geodataDefaultsOffered are the values the policy settings accept here.
+type geodataDefaultsOffered struct {
+	DerivedRebuild []string `json:"derived_rebuild"`
+	BRouterMode    []string `json:"brouter_mode"`
 }
 
-// GetDefaults returns the server standard for new areas.
+// geodataDefaultsUpdate is the body of PUT /defaults. Every field is
+// optional; offered is read-only and ignored.
+type geodataDefaultsUpdate struct {
+	Features       []string        `json:"features"`
+	AutoUpdate     *bool           `json:"auto_update"`
+	DerivedRebuild *string         `json:"derived_rebuild"`
+	BRouterMode    *string         `json:"brouter_mode"`
+	Offered        json.RawMessage `json:"offered"`
+}
+
+func (g *GeodataHandler) defaultsView() geodataDefaultsView {
+	d := g.defaults()
+	p := g.policyReader()()
+	return geodataDefaultsView{
+		Features:       geodata.FeatureStrings(d.Features),
+		AutoUpdate:     d.AutoUpdate,
+		DerivedRebuild: p.DerivedRebuild,
+		BRouterMode:    p.BRouterMode,
+		Offered: geodataDefaultsOffered{
+			DerivedRebuild: geodata.DerivedRebuildOffered(),
+			BRouterMode:    geodata.BRouterModesOffered(g.Configured),
+		},
+	}
+}
+
+// GetDefaults returns the server standard for new areas and the derived
+// data policy with the values this server offers.
 // GET /api/v1/admin/geodata/defaults
 func (g *GeodataHandler) GetDefaults(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, defaultsBody(g.defaults()))
+	httputil.WriteJSON(w, http.StatusOK, g.defaultsView())
 }
 
-// PutDefaults stores the server standard for new areas. The features must
-// be offered by this server and include their requirements.
-// PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules.
+// writeNotOffered answers 422 value_not_offered for a policy value this
+// server does not offer.
+func writeNotOffered(w http.ResponseWriter, field, value string, err error) {
+	httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrValueNotOffered, err.Error(),
+		map[string]any{"field": field, "value": value})
+}
+
+// PutDefaults stores the fields given: the server standard for new areas
+// (a field left out keeps its value; the features must be offered by this
+// server and include their requirements) and the policy settings (only
+// offered values).
+// PUT /api/v1/admin/geodata/defaults → 200 defaults; 422 rules or
+// value_not_offered (details.field names the setting).
 func (g *GeodataHandler) PutDefaults(w http.ResponseWriter, r *http.Request) {
 	if !g.ready(w) {
 		return
 	}
-	var req geodataDefaultsBody
+	var req geodataDefaultsUpdate
 	if !decodeGeodataBody(w, r, &req, false) {
 		return
 	}
-	if req.AutoUpdate == nil {
-		writeGeodataInvalid(w, "auto_update is required")
-		return
+	updates := map[string]*string{}
+	if req.Features != nil || req.AutoUpdate != nil {
+		cur := g.defaults()
+		fs := cur.Features
+		if req.Features != nil {
+			var err error
+			if fs, err = geodata.ValidateFeatures(req.Features, g.Configured); err != nil {
+				writeGeodataError(w, r, err)
+				return
+			}
+		}
+		autoUpdate := cur.AutoUpdate
+		if req.AutoUpdate != nil {
+			autoUpdate = *req.AutoUpdate
+		}
+		raw, err := json.Marshal(struct {
+			Features   []string `json:"features"`
+			AutoUpdate bool     `json:"auto_update"`
+		}{geodata.FeatureStrings(fs), autoUpdate})
+		if err != nil {
+			writeGeodataError(w, r, err)
+			return
+		}
+		value := string(raw)
+		updates[geodata.DefaultsKey] = &value
 	}
-	fs, err := geodata.ValidateFeatures(req.Features, g.Configured)
-	if err != nil {
-		writeGeodataError(w, r, err)
-		return
+	if req.DerivedRebuild != nil {
+		if err := geodata.CheckDerivedRebuild(*req.DerivedRebuild); err != nil {
+			writeNotOffered(w, "derived_rebuild", *req.DerivedRebuild, err)
+			return
+		}
+		updates[geodata.DerivedRebuildKey] = req.DerivedRebuild
+	}
+	if req.BRouterMode != nil {
+		if err := geodata.CheckBRouterMode(*req.BRouterMode, g.Configured); err != nil {
+			writeNotOffered(w, "brouter_mode", *req.BRouterMode, err)
+			return
+		}
+		updates[geodata.BRouterModeKey] = req.BRouterMode
 	}
 	if g.Settings == nil {
 		httputil.WriteMachineError(w, http.StatusServiceUnavailable, geodataErrSettingsMissing,
 			"the settings store is not available", nil)
 		return
 	}
-	raw, err := json.Marshal(struct {
-		Features   []string `json:"features"`
-		AutoUpdate bool     `json:"auto_update"`
-	}{geodata.FeatureStrings(fs), *req.AutoUpdate})
+	if len(updates) > 0 {
+		if _, err := g.Settings.Put(r.Context(), updates, middleware.GetUserID(r.Context())); err != nil {
+			writeGeodataError(w, r, err)
+			return
+		}
+	}
+	httputil.WriteJSON(w, http.StatusOK, g.defaultsView())
+}
+
+// ---------------------------------------------------------------------------
+// Cleanup
+// ---------------------------------------------------------------------------
+
+// cleanupRequest is the body of POST /cleanup.
+type cleanupRequest struct {
+	Kind    string   `json:"kind"`
+	Cells   []string `json:"cells"`
+	Confirm bool     `json:"confirm"`
+}
+
+// cleanupRequested is the 202 body of POST /cleanup.
+type cleanupRequested struct {
+	Requested int `json:"requested"`
+}
+
+// Cleanup asks the next reconcile run to delete cells of one kind that no
+// area needs. Every cell must be a valid id of the kind, have a row and be
+// desired by no area; the run checks again before it deletes.
+// POST /api/v1/admin/geodata/cleanup {kind, cells, confirm: true} → 202
+// {requested}; 422 confirm_required, or invalid_cell, wrong_kind, no_row,
+// desired with details.cell naming the first refused cell; 409 adoption
+// pending.
+func (g *GeodataHandler) Cleanup(w http.ResponseWriter, r *http.Request) {
+	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
+		return
+	}
+	var req cleanupRequest
+	if !decodeGeodataBody(w, r, &req, false) {
+		return
+	}
+	if !req.Confirm {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrConfirmRequired,
+			"deleting cells deletes their files; confirm with \"confirm\": true", nil)
+		return
+	}
+	if len(req.Cells) == 0 {
+		writeGeodataInvalid(w, "cells must name at least one cell")
+		return
+	}
+	n, err := geodata.RequestCellCleanup(r.Context(), g.DB, geodata.CellKind(req.Kind), req.Cells)
+	if ce, ok := errors.AsType[*geodata.CleanupError](err); ok {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, ce.Code, ce.Error(),
+			map[string]any{"cell": ce.Cell, "kind": req.Kind})
+		return
+	}
 	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	value := string(raw)
-	if _, err := g.Settings.Put(r.Context(), map[string]*string{geodata.DefaultsKey: &value},
-		middleware.GetUserID(r.Context())); err != nil {
+	g.requestRun(r.Context())
+	httputil.WriteJSON(w, http.StatusAccepted, cleanupRequested{Requested: n})
+}
+
+// cleanupIntermediateRequest is the body of POST /cleanup-intermediate.
+type cleanupIntermediateRequest struct {
+	Kind    string `json:"kind"`
+	Confirm bool   `json:"confirm"`
+}
+
+// cleanupIntermediateRequested is the 202 body of POST
+// /cleanup-intermediate.
+type cleanupIntermediateRequested struct {
+	Kind string `json:"kind"`
+}
+
+// CleanupIntermediate asks the next reconcile run to delete every
+// intermediate file of one kind (source, filtered or dem_source).
+// POST /api/v1/admin/geodata/cleanup-intermediate {kind, confirm: true} →
+// 202 {kind}; 422 confirm_required, or wrong_kind with details.kind for a
+// kind that cannot be deleted; 409 adoption pending.
+func (g *GeodataHandler) CleanupIntermediate(w http.ResponseWriter, r *http.Request) {
+	if !g.ready(w) {
+		return
+	}
+	if !g.requireAdopted(w, r) {
+		return
+	}
+	var req cleanupIntermediateRequest
+	if !decodeGeodataBody(w, r, &req, false) {
+		return
+	}
+	if !req.Confirm {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodataErrConfirmRequired,
+			"deleting intermediate files cannot be undone; confirm with \"confirm\": true", nil)
+		return
+	}
+	err := geodata.RequestIntermediateCleanup(r.Context(), g.DB, req.Kind)
+	if errors.Is(err, geodata.ErrUnknownIntermediate) {
+		httputil.WriteMachineError(w, http.StatusUnprocessableEntity, geodata.CleanupWrongKind, err.Error(),
+			map[string]any{"kind": req.Kind})
+		return
+	}
+	if err != nil {
 		writeGeodataError(w, r, err)
 		return
 	}
-	httputil.WriteJSON(w, http.StatusOK, defaultsBody(g.defaults()))
+	g.requestRun(r.Context())
+	httputil.WriteJSON(w, http.StatusAccepted, cleanupIntermediateRequested{Kind: req.Kind})
 }
