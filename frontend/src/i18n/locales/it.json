@@ -1738,7 +1738,7 @@
         "time": "Ora",
         "nextUpdate": "Prossimo aggiornamento: {{date}}",
         "customHint": "La pianificazione è stata impostata in Admin › Attività e qui non può essere mostrata esattamente. La selezione mostra il valore più vicino; una modifica qui sostituisce la pianificazione.",
-        "futureHint": "Gli aggiornamenti automatici saranno attivati in una versione futura. Al momento questa impostazione salva solo la pianificazione.",
+        "runsHint": "Admin › Attività mostra le prossime esecuzioni e la cronologia.",
         "options": {
           "manual": "Disattivato (manuale)",
           "weekly": "Settimanale",

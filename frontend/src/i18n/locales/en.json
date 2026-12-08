@@ -1738,7 +1738,7 @@
         "time": "Time",
         "nextUpdate": "Next update: {{date}}",
         "customHint": "The schedule was set under Admin › Tasks and cannot be shown exactly here. The selection shows the closest value; a change here replaces the schedule.",
-        "futureHint": "Automatic updates will be enabled in a future version. This setting currently only stores the plan.",
+        "runsHint": "Admin › Tasks shows the next runs and the history.",
         "options": {
           "manual": "Off (manual)",
           "weekly": "Weekly",
