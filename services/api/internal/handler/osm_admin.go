@@ -25,7 +25,7 @@ import (
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	osmregions "github.com/skadia-app/skadia/services/api/internal/osm"
 	"github.com/skadia-app/skadia/services/api/internal/osm/coverage"
-	"github.com/skadia-app/skadia/services/api/internal/shutdown"
+	"github.com/skadia-app/skadia/services/api/internal/tasks"
 )
 
 var validRegionID = regexp.MustCompile(`^[a-z0-9_-]+$`)
@@ -611,7 +611,7 @@ func (h *Handler) RetryOSMEnrichment(w http.ResponseWriter, r *http.Request) {
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
 	regionFilter := strings.Join(req.Regions, ",")
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		defer capabilities.InvalidateCache()
 		reporter := &jobReporter{db: h.DB, jobID: jobID}
 		pipeline := &osmregions.Pipeline{Pool: h.DB.Pool, DataDir: h.Config.OSMDataDir, DBURL: os.Getenv("DATABASE_URL")}
@@ -697,7 +697,7 @@ func (h *Handler) TriggerOSMRegionUpdate(w http.ResponseWriter, r *http.Request)
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	shutdown.Go(jobID, func(jobCtx context.Context) {
+	tasks.GoJob(jobID, func(jobCtx context.Context) {
 		progress := legacyUpdateProgress{r: &jobReporter{db: h.DB, jobID: jobID}}
 		out, _ := h.updateRegion(jobCtx, region, progress)
 		h.finishRegionUpdateJob(jobID, out)
@@ -797,7 +797,7 @@ func (h *Handler) BatchUpdateAllRegions(w http.ResponseWriter, r *http.Request) 
 	}
 	h.setBackgroundJobI18nMetadata(r.Context(), jobID, jobMeta)
 
-	shutdown.Go(jobID, func(ctx context.Context) {
+	tasks.GoJob(jobID, func(ctx context.Context) {
 		h.runBatchUpdate(ctx, jobID, targets, req.RebuildTiles)
 	})
 
