@@ -15,6 +15,7 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/gdprartifacts"
+	"github.com/skadia-app/skadia/services/api/internal/geodata"
 	"github.com/skadia-app/skadia/services/api/internal/middleware"
 	"github.com/skadia-app/skadia/services/api/internal/shadowfs"
 	"github.com/skadia-app/skadia/services/api/internal/systemstatus"
@@ -331,34 +332,36 @@ func TestCollectNATSJetStreamSnapshotAcceptsSplitSkadiaStreams(t *testing.T) {
 func TestCollectOSMComponentDegradesOnFailedRegion(t *testing.T) {
 	h := newTestHandler(t, fusionTestPool(t))
 	h.Config = &HandlerConfig{DeploymentProfile: "full"}
-	var beforeImported, beforeFailed int
-	if err := h.DB.Pool.QueryRow(context.Background(), `
-		SELECT count(*) FILTER (WHERE status = 'imported'),
-		       count(*) FILTER (WHERE status = 'failed')
-		FROM osm_import_regions
-	`).Scan(&beforeImported, &beforeFailed); err != nil {
-		t.Fatalf("query existing osm_import_regions: %v", err)
-	}
-	okRegionID := "ok-region-" + uuid.NewString()
-	failedRegionID := "failed-region-" + uuid.NewString()
-	_, err := h.DB.Pool.Exec(context.Background(), `
-		INSERT INTO osm_import_regions (region_id, label, continent, status)
-		VALUES ($1, 'OK Region', 'Test', 'imported'),
-		       ($2, 'Failed Region', 'Test', 'failed')`, okRegionID, failedRegionID)
+	ctx := context.Background()
+	before, err := osmSnapshotFromAreas(ctx, h.DB.Pool)
 	if err != nil {
-		t.Fatalf("insert osm_import_regions: %v", err)
+		t.Fatalf("read existing areas: %v", err)
+	}
+	suffix := uuid.NewString()[:8]
+	okArea := segmentTestArea("ok-area-"+suffix, "OK Area", "ok-area-"+suffix)
+	okArea.OSMGeneration = 1
+	failedArea := segmentTestArea("failed-area-"+suffix, "Failed Area", "failed-area-"+suffix)
+	failedArea.LastError = &geodata.ErrorInfo{Code: "step_failed"}
+	t.Cleanup(func() {
+		_, _ = h.DB.Pool.Exec(context.Background(), `DELETE FROM geo_areas WHERE id = ANY($1)`,
+			[]string{okArea.ID, failedArea.ID})
+	})
+	for _, a := range []geodata.Area{okArea, failedArea} {
+		if err := geodata.InsertAreaRow(ctx, h.DB.Pool, a); err != nil {
+			t.Fatalf("insert area %s: %v", a.ID, err)
+		}
 	}
 	caps := capabilities.Capabilities{Features: map[string]capabilities.FeatureState{
 		capabilities.KeyOSMImport: {Configured: true, Available: true},
 	}}
 
-	got := h.collectOSMComponent(context.Background(), caps)
+	got := h.collectOSMComponent(ctx, caps)
 
 	if got.State != systemstatus.StatusDegraded || got.ReasonCode != "osm_regions_failed" {
 		t.Fatalf("OSM status = %+v, want degraded osm_regions_failed", got)
 	}
-	wantFailed := strconv.Itoa(beforeFailed + 1)
-	wantImported := strconv.Itoa(beforeImported + 1)
+	wantFailed := strconv.Itoa(before.FailedCount + 1)
+	wantImported := strconv.Itoa(before.ImportedCount + 1)
 	if got.Details["failed_region_count"] != wantFailed || got.Details["imported_region_count"] != wantImported {
 		t.Fatalf("OSM status details = %+v, want imported=%s failed=%s", got.Details, wantImported, wantFailed)
 	}
