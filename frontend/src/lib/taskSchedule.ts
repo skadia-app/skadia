@@ -1,0 +1,403 @@
+// Pure helpers for the schedule editor and the tasks view: form <-> timing
+// conversion, validation, time-zone arithmetic and maintenance-window checks.
+import type {
+  MaintenanceWindow,
+  ScheduleParams,
+  ScheduleTiming,
+  TaskDefinition,
+  TaskSchedule,
+  UpdateTaskScheduleRequest,
+} from '@/api/tasks'
+
+export type ScheduleFrequency = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly'
+export type IntervalUnit = 'minutes' | 'hours' | 'days'
+
+export interface ScheduleForm {
+  frequency: ScheduleFrequency
+  /** Every N days / weeks / months (calendar frequencies). */
+  every: number
+  /** `YYYY-MM-DD`, required when `every > 1`. */
+  anchor: string
+  /** `HH:MM` */
+  time: string
+  /** ISO weekday, 1 = Monday. */
+  weekday: number
+  day: number
+  timezone: string
+  intervalValue: number
+  intervalUnit: IntervalUnit
+  /** `YYYY-MM-DD` and `HH:MM` of a single run, local to `timezone`. */
+  onceDate: string
+  onceTime: string
+}
+
+export type ScheduleFormError =
+  | 'time'
+  | 'weekday'
+  | 'day'
+  | 'every'
+  | 'anchor'
+  | 'timezone'
+  | 'interval'
+  | 'intervalMin'
+  | 'onceDate'
+
+const UNIT_SECONDS: Record<IntervalUnit, number> = { minutes: 60, hours: 3600, days: 86400 }
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+export function isValidTimeZone(zone: string): boolean {
+  if (!zone) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** IANA zones offered by the browser, with UTC guaranteed to be present. */
+export function supportedTimeZones(): string[] {
+  let zones: string[] = []
+  try {
+    zones = Intl.supportedValuesOf('timeZone')
+  } catch {
+    zones = []
+  }
+  return zones.includes('UTC') ? zones : ['UTC', ...zones]
+}
+
+interface ZonedParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+  /** ISO weekday, 1 = Monday. */
+  weekday: number
+}
+
+const WEEKDAY_INDEX: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 }
+
+/** Wall-clock parts of an instant in a zone. */
+export function zonedParts(instant: Date, zone: string): ZonedParts {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    weekday: 'short',
+    hourCycle: 'h23',
+  })
+  const parts: Record<string, string> = {}
+  for (const p of fmt.formatToParts(instant)) parts[p.type] = p.value
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour) % 24,
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+    weekday: WEEKDAY_INDEX[parts.weekday] ?? 1,
+  }
+}
+
+/** `HH:MM` of an instant in a zone. */
+export function zonedTimeOfDay(instant: Date, zone: string): string {
+  const p = zonedParts(instant, zone)
+  return `${pad2(p.hour)}:${pad2(p.minute)}`
+}
+
+/** `YYYY-MM-DD` of an instant in a zone. */
+export function zonedDate(instant: Date, zone: string): string {
+  const p = zonedParts(instant, zone)
+  return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
+}
+
+function zoneOffsetMs(instant: number, zone: string): number {
+  const p = zonedParts(new Date(instant), zone)
+  const asUTC = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  return asUTC - Math.floor(instant / 1000) * 1000
+}
+
+/**
+ * Instant of a local wall-clock time in a zone. A time skipped by a DST change
+ * resolves to the instant after the gap; an ambiguous one to its first
+ * occurrence.
+ */
+export function zonedLocalToInstant(date: string, time: string, zone: string): Date {
+  const [y, mo, d] = date.split('-').map(Number)
+  const [h, mi] = time.split(':').map(Number)
+  const wall = Date.UTC(y, mo - 1, d, h, mi)
+  // Offsets a day before and after cover both sides of any DST change that
+  // night; zones never change twice within two days.
+  const offsetBefore = zoneOffsetMs(wall - 86400000, zone)
+  const offsetAfter = zoneOffsetMs(wall + 86400000, zone)
+  const candidates = [wall - offsetBefore, wall - offsetAfter].sort((a, b) => a - b)
+  for (const c of candidates) {
+    const at = new Date(c)
+    if (zonedDate(at, zone) === date && zonedTimeOfDay(at, zone) === time) return at
+  }
+  // Skipped by a DST change: the wall time read with the earlier offset lands
+  // after the gap.
+  return new Date(wall - offsetBefore)
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+/**
+ * First day on or after today (in `zone`) that matches the calendar rule:
+ * today for daily, the next `weekday` for weekly, the next `day` (clamped to
+ * the month's last day) for monthly.
+ */
+export function nextMatchingDay(
+  frequency: 'daily' | 'weekly' | 'monthly',
+  weekday: number,
+  day: number,
+  zone: string,
+  now: Date = new Date(),
+): string {
+  const today = zonedParts(now, zone)
+  const base = Date.UTC(today.year, today.month - 1, today.day)
+  const fmt = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  if (frequency === 'daily') return fmt(base)
+  if (frequency === 'weekly') {
+    const delta = (weekday - today.weekday + 7) % 7
+    return fmt(base + delta * 86400000)
+  }
+  let year = today.year
+  let month = today.month
+  for (let i = 0; i < 2; i++) {
+    const clamped = Math.min(day, daysInMonth(year, month))
+    if (i > 0 || clamped >= today.day) {
+      return `${year}-${pad2(month)}-${pad2(clamped)}`
+    }
+    month += 1
+    if (month > 12) {
+      month = 1
+      year += 1
+    }
+  }
+  return fmt(base)
+}
+
+export function defaultScheduleForm(timezone: string): ScheduleForm {
+  return {
+    frequency: 'daily',
+    every: 1,
+    anchor: '',
+    time: '03:00',
+    weekday: 1,
+    day: 1,
+    timezone,
+    intervalValue: 1,
+    intervalUnit: 'hours',
+    onceDate: '',
+    onceTime: '03:00',
+  }
+}
+
+/** Form state for an existing timing. `event` timings have no form. */
+export function formFromTiming(timing: ScheduleTiming, fallbackZone: string): ScheduleForm {
+  const form = defaultScheduleForm(timing.timezone || fallbackZone)
+  switch (timing.kind) {
+    case 'interval': {
+      const secs = timing.interval_seconds ?? 3600
+      const unit: IntervalUnit = secs % 86400 === 0 ? 'days' : secs % 3600 === 0 ? 'hours' : 'minutes'
+      return {
+        ...form,
+        frequency: 'interval',
+        intervalUnit: unit,
+        intervalValue: Math.max(1, Math.round(secs / UNIT_SECONDS[unit])),
+      }
+    }
+    case 'calendar':
+      return {
+        ...form,
+        frequency: timing.frequency ?? 'daily',
+        every: timing.every ?? 1,
+        anchor: timing.anchor ?? '',
+        time: timing.time ?? form.time,
+        weekday: timing.weekday ?? form.weekday,
+        day: timing.day ?? form.day,
+      }
+    case 'once': {
+      if (!timing.run_at) return { ...form, frequency: 'once' }
+      const at = new Date(timing.run_at)
+      return {
+        ...form,
+        frequency: 'once',
+        onceDate: zonedDate(at, form.timezone),
+        onceTime: zonedTimeOfDay(at, form.timezone),
+      }
+    }
+    default:
+      return form
+  }
+}
+
+export type BuildTimingResult = { ok: true; timing: ScheduleTiming } | { ok: false; errors: ScheduleFormError[] }
+
+/** Validate the form and build the API timing object. */
+export function buildTiming(form: ScheduleForm): BuildTimingResult {
+  const errors: ScheduleFormError[] = []
+  if (!isValidTimeZone(form.timezone)) errors.push('timezone')
+
+  if (form.frequency === 'interval') {
+    if (!Number.isInteger(form.intervalValue) || form.intervalValue < 1) {
+      errors.push('interval')
+    } else if (form.intervalValue * UNIT_SECONDS[form.intervalUnit] < 60) {
+      errors.push('intervalMin')
+    }
+    if (errors.length > 0) return { ok: false, errors }
+    return {
+      ok: true,
+      timing: { kind: 'interval', interval_seconds: form.intervalValue * UNIT_SECONDS[form.intervalUnit] },
+    }
+  }
+
+  if (form.frequency === 'once') {
+    if (!DATE_RE.test(form.onceDate)) errors.push('onceDate')
+    if (!TIME_RE.test(form.onceTime)) errors.push('time')
+    if (errors.length > 0) return { ok: false, errors }
+    const at = zonedLocalToInstant(form.onceDate, form.onceTime, form.timezone)
+    return { ok: true, timing: { kind: 'once', run_at: at.toISOString(), timezone: form.timezone } }
+  }
+
+  if (!TIME_RE.test(form.time)) errors.push('time')
+  if (!Number.isInteger(form.every) || form.every < 1 || form.every > 99) errors.push('every')
+  if (form.frequency === 'weekly' && !(Number.isInteger(form.weekday) && form.weekday >= 1 && form.weekday <= 7)) {
+    errors.push('weekday')
+  }
+  if (form.frequency === 'monthly' && !(Number.isInteger(form.day) && form.day >= 1 && form.day <= 31)) {
+    errors.push('day')
+  }
+  if (form.every > 1 && !DATE_RE.test(form.anchor)) errors.push('anchor')
+  if (errors.length > 0) return { ok: false, errors }
+
+  const timing: ScheduleTiming = {
+    kind: 'calendar',
+    frequency: form.frequency,
+    every: form.every,
+    time: form.time,
+    timezone: form.timezone,
+  }
+  if (form.frequency === 'weekly') timing.weekday = form.weekday
+  if (form.frequency === 'monthly') timing.day = form.day
+  if (form.every > 1) timing.anchor = form.anchor
+  return { ok: true, timing }
+}
+
+/** Membership of a `HH:MM` time in a window (§ start = end is invalid). */
+export function timeInWindow(time: string, window: Pick<MaintenanceWindow, 'start' | 'end'>): boolean {
+  const { start, end } = window
+  if (start < end) return time >= start && time < end
+  if (start > end) return time >= start || time < end
+  return false
+}
+
+export function isValidWindow(window: Pick<MaintenanceWindow, 'start' | 'end'>): boolean {
+  return TIME_RE.test(window.start) && TIME_RE.test(window.end) && window.start !== window.end
+}
+
+/**
+ * Whether the maintenance window applies to a task: tasks of class `geodata`
+ * and tasks that request a run of one.
+ */
+export function windowAppliesToTask(
+  task: TaskDefinition | undefined,
+  tasksByKey: Map<string, TaskDefinition>,
+): boolean {
+  if (!task) return false
+  if (task.resource === 'geodata') return true
+  return (task.requests ?? []).some(key => tasksByKey.get(key)?.resource === 'geodata')
+}
+
+/**
+ * Whether a schedule's run at `instant` would start outside an enabled window.
+ * `windowZone` is the zone of the window (`tasks.timezone`).
+ */
+export function startsOutsideWindow(instant: Date, window: MaintenanceWindow, windowZone: string): boolean {
+  if (!window.enabled || !isValidWindow(window)) return false
+  return !timeInWindow(zonedTimeOfDay(instant, windowZone), window)
+}
+
+export interface ScheduleEditState {
+  form: ScheduleForm
+  enabled: boolean
+  params: ScheduleParams
+}
+
+export type BuildPatchResult =
+  | { ok: true; patch: UpdateTaskScheduleRequest }
+  | { ok: false; errors: ScheduleFormError[] }
+
+/** Whether the editor may change a schedule's timing. */
+export function timingEditable(schedule: Pick<TaskSchedule, 'timing_locked' | 'timing'>): boolean {
+  return !schedule.timing_locked && schedule.timing.kind !== 'event'
+}
+
+/** Current params of a schedule for the task's editable fields, defaults filled in. */
+export function initialParams(
+  schedule: Pick<TaskSchedule, 'params'>,
+  task: TaskDefinition | undefined,
+): ScheduleParams {
+  const out: ScheduleParams = {}
+  for (const field of task?.param_fields ?? []) {
+    const current = schedule.params?.[field.key]
+    if (current !== undefined) out[field.key] = current
+    else if (field.default !== null && field.default !== undefined) out[field.key] = field.default
+    else out[field.key] = field.kind === 'bool' ? false : (field.options?.[0] ?? '')
+  }
+  return out
+}
+
+/**
+ * PATCH body for the editor state: only what changed, and only what the
+ * schedule lets an admin change (no timing when locked, no `enabled` for a
+ * required schedule, params limited to the task's `param_fields`).
+ */
+export function buildSchedulePatch(
+  schedule: TaskSchedule,
+  task: TaskDefinition | undefined,
+  state: ScheduleEditState,
+  fallbackZone: string,
+): BuildPatchResult {
+  const patch: UpdateTaskScheduleRequest = {}
+
+  if (timingEditable(schedule)) {
+    const built = buildTiming(state.form)
+    if (!built.ok) return built
+    const original = buildTiming(formFromTiming(schedule.timing, fallbackZone))
+    if (!original.ok || JSON.stringify(original.timing) !== JSON.stringify(built.timing)) {
+      patch.timing = built.timing
+    }
+  }
+
+  if (!schedule.required && state.enabled !== schedule.enabled) {
+    patch.enabled = state.enabled
+  }
+
+  const fields = task?.param_fields ?? []
+  if (fields.length > 0) {
+    const before = initialParams(schedule, task)
+    const changed = fields.some(f => before[f.key] !== state.params[f.key])
+    if (changed) {
+      const params: ScheduleParams = {}
+      for (const f of fields) params[f.key] = state.params[f.key]
+      patch.params = params
+    }
+  }
+
+  return { ok: true, patch }
+}
