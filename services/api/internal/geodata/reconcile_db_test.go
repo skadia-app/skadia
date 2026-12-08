@@ -323,9 +323,7 @@ func TestReconcile_NewAreaRunsEveryStepAndFinalizes(t *testing.T) {
 
 type fixedLimit time.Duration
 
-func (l fixedLimit) TimeLimit(context.Context, Area) (time.Duration, error) {
-	return time.Duration(l), nil
-}
+func (l fixedLimit) TimeLimit(AreaPlan) time.Duration { return time.Duration(l) }
 
 func TestReconcile_FailureContinuesWithIndependentStepsAndNextArea(t *testing.T) {
 	h := newRecHarness(t)
@@ -1011,5 +1009,32 @@ func TestReconcile_AreaVolumes(t *testing.T) {
 	v, err := AreaVolumes(context.Background(), h.tx)
 	if err != nil || !slices.Equal(v, []string{tasks.VolumeOSM, tasks.VolumeBRouter, tasks.VolumeCoverage}) {
 		t.Fatalf("volumes = %v, %v", v, err)
+	}
+}
+
+// countingPlanner counts its calls and returns a plan with a measured
+// duration; planLimit returns that duration as the limit.
+type countingPlanner struct{ calls *int }
+
+func (p countingPlanner) DiskPlan(_ context.Context, a Area) (AreaPlan, error) {
+	*p.calls++
+	return AreaPlan{ID: a.ID, Seconds: 7200}, nil
+}
+
+type planLimit struct{}
+
+func (planLimit) TimeLimit(p AreaPlan) time.Duration { return time.Duration(p.Seconds) * time.Second }
+
+func TestReconcile_EstimateComputedOncePerArea(t *testing.T) {
+	h := newRecHarness(t)
+	calls := 0
+	h.planner = countingPlanner{&calls}
+	h.limiter = planLimit{}
+	h.addArea("rc-once", FeatureOSMData)
+	if err := h.run(context.Background(), tasks.TriggerManual); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if calls != 1 || len(h.rep.limits) != 1 || h.rep.limits[0] != 2*time.Hour {
+		t.Fatalf("planner calls %d, limits %v", calls, h.rep.limits)
 	}
 }

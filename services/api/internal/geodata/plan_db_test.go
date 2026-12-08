@@ -165,8 +165,7 @@ func TestPlanDB_ApplyRunAdapters(t *testing.T) {
 	if err != nil || !p.HasStep(StepSourceFetch) || !p.HasStep(StepOSMImport) {
 		t.Fatalf("plan = %+v %v", p, err)
 	}
-	limit, err := cfg.TimeLimiter.TimeLimit(ctx, a)
-	if err != nil || limit != TimeLimit(nil, p) {
-		t.Fatalf("limit = %v %v, want %v", limit, err, TimeLimit(nil, p))
+	if limit := cfg.TimeLimiter.TimeLimit(p); limit != TimeLimit(nil, p) {
+		t.Fatalf("limit = %v, want %v", limit, TimeLimit(nil, p))
 	}
 }
