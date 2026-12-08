@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/skadia-app/skadia/services/api/internal/capabilities"
 	"github.com/skadia-app/skadia/services/api/internal/tasks"
@@ -42,7 +45,7 @@ func (h *Handler) OSMUpdateTaskDefinition(settings tasks.SettingsSource) tasks.D
 			},
 		},
 		Run: func(ctx context.Context, rc tasks.RunContext) error {
-			return h.RunOSMUpdateTask(ctx, osmUpdateRunContext{ctx: ctx, rc: rc, settings: settings})
+			return h.RunOSMUpdateTask(ctx, osmUpdateRunContext{ctx: ctx, rc: rc, settings: settings, h: h})
 		},
 	}
 }
@@ -52,6 +55,32 @@ type osmUpdateRunContext struct {
 	ctx      context.Context
 	rc       tasks.RunContext
 	settings tasks.SettingsSource
+	h        *Handler
+}
+
+// PassOverRegions reads the timed-out regions from the message of the
+// latest ended run of this job; only a run this job requested itself
+// (triggered_by 'task') uses them.
+func (c osmUpdateRunContext) PassOverRegions(ctx context.Context) []string {
+	if c.rc.TriggeredBy != tasks.TriggerTask || c.h == nil || c.h.DB == nil {
+		return nil
+	}
+	var regions []string
+	err := c.h.DB.Pool.QueryRow(ctx, `
+		SELECT COALESCE(ARRAY(SELECT jsonb_array_elements_text(
+		           CASE WHEN jsonb_typeof(metadata->'params'->$3) = 'array' THEN metadata->'params'->$3 ELSE '[]'::jsonb END)),
+		       '{}')
+		  FROM background_jobs
+		 WHERE task_key = $1 AND id <> $2::uuid AND status <> 'running'
+		 ORDER BY started_at DESC, id DESC
+		 LIMIT 1`, osmUpdateScheduleKey, c.rc.JobID, osmUpdateTimedOutParam).Scan(&regions)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("osm update: reading the regions of the previous run failed", "error", err)
+		}
+		return nil
+	}
+	return regions
 }
 
 func (c osmUpdateRunContext) TriggeredBy() string         { return c.rc.TriggeredBy }
